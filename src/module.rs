@@ -106,6 +106,10 @@ pub struct ModuleStatus {
     /// The latest download failed or was not a usable module: the last usable copy applies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale: Option<String>,
+    /// Lines left out because Sluice does not support them or this profile lacks what they
+    /// refer to, each with the reason; the rest of the module applies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
 }
 
 pub(crate) fn split_params(text: &str) -> Vec<String> {
@@ -229,6 +233,35 @@ fn substitute(text: &str, declared: &[(String, String)], given: &[(String, Strin
     out
 }
 
+/// Takes out the lines that cannot apply on their own: ones Sluice does not read, rules for
+/// policies this profile does not have, and settings a module may not change. One such line
+/// leaves the rest of the module working; each is reported with its reason.
+fn sift(module: &mut Parsed, known: &HashSet<String>) -> Vec<String> {
+    let mut ignored = Vec::new();
+    for (name, lines) in &mut module.sections {
+        lines.retain(|line| {
+            let problem = match name.as_str() {
+                "General" | "MITM" => match line.split_once('=') {
+                    None => Some(format!("bad [{name}] line")),
+                    Some((key, _)) if name == "General" && !PORTABLE_GENERAL.contains(&key.trim()) => Some(format!("a module may not set [General] {}", key.trim())),
+                    Some((key, _)) if name == "MITM" && key.trim() != "hostname" => Some(format!("a module may set only [MITM] hostname, not {}", key.trim())),
+                    Some(_) => Config::parse(&format!("[{name}]\n{line}\n")).err().map(|e| format!("{e:#}")),
+                },
+                "Rule" => match crate::rule::Rule::parse(line) {
+                    Err(e) => Some(format!("{e:#}")),
+                    Ok(rule) if !rule.policy.starts_with('@') && !known.contains(&rule.policy) =>
+                        Some(format!("uses {:?}, which this profile does not have", rule.policy)),
+                    Ok(_) => None,
+                },
+                n => Config::parse(&format!("[{n}]\n{line}\n")).err().map(|e| format!("{e:#}")),
+            };
+            if let Some(problem) = &problem { ignored.push(format!("[{name}] {line} — {problem}")); }
+            problem.is_none()
+        });
+    }
+    ignored
+}
+
 /// The profile's text with one module's lines merged in; also the number of lines added.
 fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
     let mut sections = split_sections(profile);
@@ -314,7 +347,7 @@ fn join_sections(sections: &Sections) -> String {
 /// built-ins. Source-scoped references (`@subscription/node`) are checked when the
 /// profile loads.
 fn known_policies(cfg: &Config, base: &Path) -> HashSet<String> {
-    let mut known: HashSet<String> = ["DIRECT", "REJECT", "REJECT-DROP", "REJECT-TINYGIF"].iter().map(|s| s.to_string()).collect();
+    let mut known: HashSet<String> = ["DIRECT", "REJECT"].iter().map(|s| s.to_string()).collect();
     known.extend(cfg.groups.iter().map(|g| g.name.clone()));
     known.extend(cfg.proxies.iter().map(|(n, _)| n.clone()));
     known.extend(cfg.providers.iter().map(|p| p.name.clone()));
@@ -381,7 +414,8 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
         let source = if module.location.starts_with("http://") || module.location.starts_with("https://") { module.location.clone() } else { std::env::current_dir()?.join(base).join(&module.location).to_string_lossy().into_owned() };
         let rebased = crate::profile_import::rebase_resources(&substituted, &source);
         let rebased = match rebased { Ok(body) => body, Err(e) => { if strict { return Err(e); } status.error=Some(e.to_string()); continue; } };
-        let parsed = parse_module(&rebased);
+        let mut parsed = parse_module(&rebased);
+        status.ignored = sift(&mut parsed, &known);
         let result = merge(&text, &parsed).and_then(|(merged, added)| {
             let candidate = Config::parse(&merged)?;
             check_policies(&candidate, rules, &known)?;
@@ -400,6 +434,7 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
     }
     for status in &statuses {
         if let Some(error) = &status.error { log::warn!("module {:?} not applied: {error}", status.name); }
+        for line in &status.ignored { log::info!("module {:?} line ignored: {line}", status.name); }
     }
     let source = cfg.source.clone();
     let mut out = Config::parse(&text)?;
@@ -539,8 +574,10 @@ mod tests {
         let files = [("a.sgmodule", bad_policy), ("b.sgmodule", listener), ("c.sgmodule", nodes), ("d.sgmodule", mac_only), ("g.sgmodule", good)];
         let cfg = effective(&profile, &files, false).await.unwrap();
         let status: HashMap<&str, &ModuleStatus> = cfg.module_status.iter().map(|s| (s.name.as_str(), s)).collect();
-        assert!(status["A"].error.as_deref().unwrap().contains("Nowhere"));
-        assert!(status["B"].error.as_deref().unwrap().contains("http-listen"));
+        // A rule for a policy the profile lacks and a setting a module may not change are left
+        // out on their own; the module is otherwise applied (here, with nothing left).
+        assert!(status["A"].error.is_none() && status["A"].ignored[0].contains("Nowhere"), "{:?}", status["A"]);
+        assert!(status["B"].error.is_none() && status["B"].ignored[0].contains("http-listen"), "{:?}", status["B"]);
         assert!(status["C"].error.as_deref().unwrap().contains("[Proxy]"));
         assert!(status["D"].skipped.is_some() && status["D"].error.is_none());
         assert!(status["E"].error.as_deref().unwrap().contains("could not be read"));
@@ -548,6 +585,8 @@ mod tests {
         assert!(!status["Off"].enabled && status["Off"].lines == 0);
         assert_eq!(cfg.rules.len(), 3, "only the good module's rule was added");
         assert!(effective(&profile, &files, true).await.is_err(), "a strict check refuses a module that does not fit");
+        let profile = format!("{PROFILE}[Module]\nA = a.sgmodule\nB = b.sgmodule\n");
+        assert!(effective(&profile, &files, true).await.is_ok(), "ignored lines do not fail a strict check");
         let profile = format!("{PROFILE}[Module]\nE = missing.sgmodule\n");
         assert!(effective(&profile, &[], true).await.is_err(), "and one that cannot be read");
         let bad_host = "[Host]\nexample.test = not an address\n";
@@ -556,6 +595,25 @@ mod tests {
         assert!(cfg.module_status[0].error.is_some(), "a bad [Host] value skips its module");
         assert!(cfg.hosts.is_empty() && cfg.module_status[1].error.is_none());
         crate::dns::Resolver::new(&cfg).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unsupported_lines_are_ignored_one_by_one() {
+        let mixed = "#!name=Mixed\n[Rule]\nUSER-AGENT,Foo*,REJECT\nDOMAIN,ok.example,REJECT\nDOMAIN,group.example,Missing\n\
+            [URL Rewrite]\n^https://ads\\. _ reject-dict\n^https://x\\. _ reject-video\n\
+            [Script]\ntile = type=generic,script-path=tile.js\n\
+            [MITM]\nhostname = %APPEND% ads.example\ntcp-connection = true\n";
+        let profile = format!("{PROFILE}[Module]\nMixed = mixed.sgmodule\n");
+        let cfg = effective(&profile, &[("mixed.sgmodule", mixed)], true).await.unwrap();
+        let status = &cfg.module_status[0];
+        assert_eq!(status.error, None);
+        assert_eq!(status.lines, 3, "{status:?}");
+        assert_eq!(status.ignored.len(), 5, "{:#?}", status.ignored);
+        for (line, reason) in [("USER-AGENT", "[Rule]"), ("Missing", "does not have"), ("reject-video", "[URL Rewrite]"), ("type=generic", "[Script]"), ("tcp-connection", "[MITM]")] {
+            assert!(status.ignored.iter().any(|i| i.contains(line) && i.contains(reason)), "{line}: {:#?}", status.ignored);
+        }
+        assert!(cfg.rules.iter().any(|r| format!("{:?}", r.matcher).contains("ok.example")));
+        assert_eq!(cfg.rewrites.url.len(), 1);
     }
 
     #[test]

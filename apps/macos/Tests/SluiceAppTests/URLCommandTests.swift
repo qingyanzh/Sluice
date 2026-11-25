@@ -1,0 +1,39 @@
+import XCTest
+@testable import SluiceApp
+
+final class URLCommandTests: XCTestCase {
+    private func parse(_ text: String) -> URLCommand? { URLCommand.parse(URL(string: text)!) }
+
+    func testLinksMapToCommands() {
+        XCTAssertEqual(parse("sluice://open/requests"), .open(.requests))
+        XCTAssertEqual(parse("SLUICE://open/EgressGuard"), .open(.egressGuard))
+        XCTAssertEqual(parse("sluice://open"), .open(nil))
+        XCTAssertEqual(parse("sluice://open/dashboard"), .dashboard)
+        XCTAssertEqual(parse("sluice://system-proxy/on"), .systemProxy(true))
+        XCTAssertEqual(parse("sluice://system-proxy/off"), .systemProxy(false))
+        XCTAssertEqual(parse("sluice://system-proxy/toggle"), .systemProxy(nil))
+        XCTAssertEqual(parse("sluice://system-proxy"), .systemProxy(nil))
+        XCTAssertEqual(parse("sluice://enhanced-mode/on"), .enhancedMode(true))
+        XCTAssertEqual(parse("sluice://mode/global"), .mode(.global))
+        XCTAssertEqual(parse("sluice://profile?name=%E5%B7%A5%E4%BD%9C"), .profile("工作"))
+        XCTAssertEqual(parse("sluice://select?group=Proxy&node=HK%2001"), .select(group: "Proxy", option: "HK 01"))
+        XCTAssertEqual(parse("sluice://reload"), .reload)
+        XCTAssertEqual(parse("sluice://test"), .testAll)
+        XCTAssertEqual(parse("sluice://update-subscriptions"), .updateSubscriptions)
+    }
+
+    func testUnknownOrIncompleteLinksAreRefused() {
+        for link in ["sluice://open/nowhere", "sluice://system-proxy/maybe", "sluice://mode/fast", "sluice://profile",
+                     "sluice://profile?name=", "sluice://select?group=Proxy", "sluice://format-disk", "https://open/requests"] {
+            XCTAssertNil(parse(link), link)
+        }
+    }
+
+    func testOnlyShowingAPageRunsWithoutAsking() {
+        XCTAssertFalse(URLCommand.open(.policy).changesSomething)
+        XCTAssertFalse(URLCommand.dashboard.changesSomething)
+        for command: URLCommand in [.systemProxy(false), .enhancedMode(nil), .mode(.direct), .profile("x"), .select(group: "g", option: "o"), .reload, .testAll, .updateSubscriptions] {
+            XCTAssertTrue(command.changesSomething, "\(command)")
+        }
+    }
+}

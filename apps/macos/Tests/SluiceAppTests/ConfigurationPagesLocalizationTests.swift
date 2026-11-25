@@ -21,7 +21,7 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             "URL 匹配",
             "URL 正则",
             "URL 重写",
-            "https://、tls:// 或 quic://，多台用逗号分隔",
+            "https://、h3://、tls:// 或 quic://，多台用逗号分隔",
             "使用默认值",
             "例如 192.0.2.1 或 server:https://1.1.1.1/dns-query",
             "例如 Example (\\w+)",

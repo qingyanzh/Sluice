@@ -146,8 +146,10 @@ struct ModuleStatus: Decodable, Equatable {
     var skipped: String?
     /// The latest download failed or was not a module: the last usable copy applies.
     var stale: String?
+    /// Lines left out (unsupported, or for something this profile lacks), each with its reason.
+    var ignored: [String] = []
 
-    enum CodingKeys: String, CodingKey { case name, location, enabled, title, description, arguments, lines, error, skipped, stale }
+    enum CodingKeys: String, CodingKey { case name, location, enabled, title, description, arguments, lines, error, skipped, stale, ignored }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
@@ -160,6 +162,7 @@ struct ModuleStatus: Decodable, Equatable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         skipped = try c.decodeIfPresent(String.self, forKey: .skipped)
         stale = try c.decodeIfPresent(String.self, forKey: .stale)
+        ignored = try c.decodeIfPresent([String].self, forKey: .ignored) ?? []
     }
 }
 
@@ -301,6 +304,7 @@ private struct ModuleCard: View {
     let remove: () -> Void
     @State private var hovering = false
     @State private var confirmingRemoval = false
+    @State private var showingIgnored = false
 
     private var state: (String, Color) {
         if !entry.enabled { return (L("已停用"), DS.ink2) }
@@ -349,6 +353,22 @@ private struct ModuleCard: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn)
                     Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle").foregroundStyle(DS.ink3)
+                            Text(String(format: L("已忽略 %lld 行，其余照常生效"), ignored.count)).font(DS.small).foregroundStyle(DS.ink2)
+                            Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink3)
+                        }
+                    }.buttonStyle(.plain)
+                    if showingIgnored {
+                        ForEach(Array(ignored.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {

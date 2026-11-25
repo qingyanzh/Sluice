@@ -50,8 +50,25 @@ final class HelperSystemProxyTests: XCTestCase {
         XCTAssertEqual(config["HTTPSPort"] as? Int, 6252)
         XCTAssertEqual(config["SOCKSProxy"] as? String, "::1")
         XCTAssertEqual(config["SOCKSPort"] as? Int, 6253)
-        XCTAssertEqual(config["ExceptionsList"] as? [String], ["*.local"])
+        XCTAssertEqual(config["ExceptionsList"] as? [String], ["*.local"] + HelperSystemProxy.localExceptions.filter { $0 != "*.local" })
+        XCTAssertEqual(config["ExcludeSimpleHostnames"] as? Int, 1)
         XCTAssertEqual(original["HTTPEnable"] as? Int, 0)
+    }
+
+    func testLocalExceptionsAreAddedOnceAndTheUsersOwnStayFirst() throws {
+        let original: [String: Any] = ["ExceptionsList": ["intranet.example", "10.0.0.0/8"]]
+        let enabled = plan(original, enabled: true)
+        let current = try XCTUnwrap(enabled.updates["wifi"])
+        let list = try XCTUnwrap(current["ExceptionsList"] as? [String])
+        XCTAssertEqual(Array(list.prefix(2)), ["intranet.example", "10.0.0.0/8"])
+        XCTAssertEqual(list.count, Set(list).count)
+        XCTAssertTrue(list.contains("192.168.0.0/16") && list.contains("fe80::/10"))
+        // Taking over again (another listener, a reclaim) does not grow the list.
+        let repeated = HelperSystemProxy.configuration(current, enabled: true, httpHost: "127.0.0.1", httpPort: 6252, socksHost: "", socksPort: 0)
+        XCTAssertEqual(repeated["ExceptionsList"] as? [String], list)
+        let restored = try XCTUnwrap(plan(current, snapshots: enabled.snapshots, enabled: false).updates["wifi"])
+        XCTAssertEqual(restored["ExceptionsList"] as? [String], ["intranet.example", "10.0.0.0/8"])
+        XCTAssertNil(restored["ExcludeSimpleHostnames"])
     }
     func testRejectsRemoteAddressesInvalidPortsAndCommandTextBeforeAccessingPreferences() {
         for (host, port) in [("1.2.3.4", 80), ("127.0.0.1; id", 80), ("127.0.0.1", -1), ("::1", 65536), ("", 80)] {

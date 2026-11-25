@@ -162,8 +162,8 @@ struct ProfileConfigEntrySheet: View {
             }
             switch rewrite.kind {
             case .url:
-                SheetPicker(label: "操作", selection: $rewrite.action, choices: [.init(value: "302", title: "302 重定向"), .init(value: "307", title: "307 重定向"), .init(value: "reject", title: "拒绝请求"), .init(value: "header", title: "内部改写 URL")])
-                if rewrite.action != "reject" { SheetField(label: "替换 URL", prompt: "支持 $1 等捕获组", text: $rewrite.replacement) }
+                SheetPicker(label: "操作", selection: $rewrite.action, choices: [.init(value: "302", title: "302 重定向"), .init(value: "307", title: "307 重定向"), .init(value: "reject", title: "拒绝请求（404）"), .init(value: "reject-200", title: "拒绝：空响应"), .init(value: "reject-dict", title: "拒绝：空 JSON 对象"), .init(value: "reject-array", title: "拒绝：空 JSON 数组"), .init(value: "reject-img", title: "拒绝：透明图片"), .init(value: "header", title: "内部改写 URL")])
+                if !rewrite.action.hasPrefix("reject") { SheetField(label: "替换 URL", prompt: "支持 $1 等捕获组", text: $rewrite.replacement) }
             case .header:
                 SheetPicker(label: "操作", selection: $rewrite.action, choices: [.init(value: "header-add", title: "追加"), .init(value: "header-del", title: "删除"), .init(value: "header-replace", title: "替换已有的头")])
                 SheetField(label: "头名称", prompt: "例如 User-Agent", text: $rewrite.headerName)

@@ -133,6 +133,11 @@ macro_rules! outln {
 }
 
 fn main() {
+    // A script worker (`script::worker_main`) is a child of `sluice run`: no signals, logging
+    // or runtime of its own, and nothing else on its command line.
+    if std::env::args().nth(1).as_deref() == Some("script-worker") && std::env::args().len() == 2 {
+        sluice::script::worker_main();
+    }
     diag::install_panic_hook();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     unsafe {
@@ -339,6 +344,8 @@ async fn run() -> Result<()> {
             outln!("{}", path.display());
         }
         ["run", path] => {
+            // Scripts run in sandboxed `sluice script-worker` children of this process.
+            sluice::script::enable_process_host();
             let cfg = read_config(path)?;
             diag::set_crash_config(path);
             diag::init_logging(cfg.general.loglevel.as_deref().unwrap_or("info"));

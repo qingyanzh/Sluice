@@ -19,7 +19,7 @@ use regex::Regex;
 pub enum UrlAction {
     Found,
     TempRedirect,
-    Reject,
+    Reject(Rejection),
     /// Rewrite the request URL in place and send it on.
     Header,
 }
@@ -60,12 +60,55 @@ pub struct Rewrites {
     pub local: Vec<crate::map_local::MapLocal>,
 }
 
+/// How a rejected request is answered. Some apps retry or show an error on a failed
+/// request but give up quietly on an empty one, so a rejection can answer with one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejection {
+    /// `reject`: 404 with no body.
+    NotFound,
+    /// `reject-200`: 200 with no body.
+    Empty,
+    /// `reject-img`: a transparent 1×1 GIF.
+    Image,
+    /// `reject-dict`: the JSON object `{}`.
+    Dict,
+    /// `reject-array`: the JSON array `[]`.
+    Array,
+}
+
+impl Rejection {
+    /// A transparent 1×1 GIF.
+    pub const GIF: &'static [u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+
+    fn parse(kind: &str) -> Option<Self> {
+        Some(match kind {
+            "reject" => Self::NotFound,
+            "reject-200" => Self::Empty,
+            "reject-img" => Self::Image,
+            "reject-dict" => Self::Dict,
+            "reject-array" => Self::Array,
+            _ => return None,
+        })
+    }
+
+    /// Status, content type and body of the answer.
+    pub fn response(self) -> (u16, Option<&'static str>, &'static [u8]) {
+        match self {
+            Self::NotFound => (404, None, b""),
+            Self::Empty => (200, None, b""),
+            Self::Image => (200, Some("image/gif"), Self::GIF),
+            Self::Dict => (200, Some("application/json"), b"{}"),
+            Self::Array => (200, Some("application/json"), b"[]"),
+        }
+    }
+}
+
 /// What a URL rewrite decided for a request.
 #[derive(Debug, PartialEq, Eq)]
 pub enum UrlOutcome {
     Pass,
     Redirect(u16, String),
-    Reject,
+    Reject(Rejection),
     Rewritten(String),
 }
 
@@ -126,12 +169,15 @@ impl UrlRewrite {
     pub fn parse(line: &str) -> Result<Self> {
         let t = tokens(line)?;
         let [re, replacement, kind] = t.as_slice() else { bail!("expected `regex replacement 302|307|reject|header`") };
-        let action = match kind.to_ascii_lowercase().as_str() {
+        let kind = kind.to_ascii_lowercase();
+        let action = match kind.as_str() {
             "302" => UrlAction::Found,
             "307" => UrlAction::TempRedirect,
-            "reject" => UrlAction::Reject,
             "header" => UrlAction::Header,
-            k => bail!("unknown URL rewrite type {k:?} (302, 307, reject or header)"),
+            k => match Rejection::parse(k) {
+                Some(r) => UrlAction::Reject(r),
+                None => bail!("unknown URL rewrite type {k:?} (302, 307, header, reject, reject-200, reject-img, reject-dict or reject-array)"),
+            },
         };
         Ok(UrlRewrite { re: regex(re)?, replacement: replacement.clone(), action })
     }
@@ -184,7 +230,7 @@ impl Rewrites {
         match r.action {
             UrlAction::Found => UrlOutcome::Redirect(302, to),
             UrlAction::TempRedirect => UrlOutcome::Redirect(307, to),
-            UrlAction::Reject => UrlOutcome::Reject,
+            UrlAction::Reject(r) => UrlOutcome::Reject(r),
             UrlAction::Header => UrlOutcome::Rewritten(to),
         }
     }
@@ -238,6 +284,19 @@ mod tests {
     }
 
     #[test]
+    fn rejections_answer_with_an_empty_response_of_the_chosen_kind() {
+        for (kind, rejection, status, body) in [("reject", Rejection::NotFound, 404, &b""[..]), ("REJECT-200", Rejection::Empty, 200, b""),
+            ("reject-img", Rejection::Image, 200, Rejection::GIF), ("reject-dict", Rejection::Dict, 200, b"{}"), ("reject-array", Rejection::Array, 200, b"[]")] {
+            let rw = Rewrites { url: vec![UrlRewrite::parse(&format!(r"^https://ads\. _ {kind}")).unwrap()], ..Default::default() };
+            assert_eq!(rw.rewrite_url("https://ads.example/track"), UrlOutcome::Reject(rejection), "{kind}");
+            let (s, _, b) = rejection.response();
+            assert_eq!((s, b), (status, body), "{kind}");
+        }
+        assert_eq!(Rejection::GIF.len(), 43);
+        assert!(UrlRewrite::parse(r"^https://ads\. _ reject-tinygif").is_err());
+    }
+
+    #[test]
     fn url_rewrites() {
         let rw = Rewrites {
             url: vec![
@@ -250,7 +309,7 @@ mod tests {
         };
         assert_eq!(rw.rewrite_url("https://old.test/a?b=1"), UrlOutcome::Redirect(302, "https://new.test/a?b=1".into()));
         assert_eq!(rw.rewrite_url("https://t.test/x"), UrlOutcome::Redirect(307, "https://t2.test/x".into()));
-        assert_eq!(rw.rewrite_url("http://ads.x.com/"), UrlOutcome::Reject);
+        assert_eq!(rw.rewrite_url("http://ads.x.com/"), UrlOutcome::Reject(Rejection::NotFound));
         assert_eq!(rw.rewrite_url("http://h.test/p"), UrlOutcome::Rewritten("http://h2.test/v2/p".into()));
         assert_eq!(rw.rewrite_url("https://other.test/"), UrlOutcome::Pass);
         assert!(UrlRewrite::parse("^a b 301").is_err());

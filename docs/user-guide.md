@@ -58,6 +58,8 @@ cargo build --release
 5. 将 Sluice.app 复制到“应用程序”目录，在“设置”打开“系统代理”。首次使用需安装或批准辅助程序；完成后由同一辅助程序设置网络服务的 HTTP、HTTPS 和 SOCKS 代理，日常切换无需重复输入管理员密码。
 6. 访问目标网站，在“请求”查看匹配规则和实际出站，在“日志”查看错误。
 
+开启系统代理时，本机和局域网地址不经过代理：`localhost`、`*.local`、不带点的主机名、`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、`100.64.0.0/10` 和 IPv6 的 `::1`、`fc00::/7`、`fe80::/10` 加在系统代理的例外列表里，路由器、打印机和 NAS 在内核重启时也能访问。系统设置里原有的例外排在前面并保留；关闭系统代理时例外列表恢复原样。
+
 仅启动内核不会让应用自动使用代理；从界面开启系统代理时会按需启动内核。自动启动与手动开关使用同一切换队列，启动期间的新选择会替换待执行模式。反复点击系统代理或增强模式时，界面先显示最后一次选择，后台按顺序完成切换；失败时会恢复实际状态并显示错误。不遵循系统代理的软件需要单独设置代理，或使用增强模式。
 
 如果 macOS 正在更新网络设置，辅助程序会短暂等待并自动重试。若仍提示网络设置正在更新，请稍等片刻再切换。
@@ -103,6 +105,22 @@ curl --proxy socks5h://127.0.0.1:6253 https://example.com/
 - 在可手动选择的策略组里切换节点（内核运行时；不输入关键词时不列出节点，避免淹没其他项）。
 
 用 `↑` `↓` 选择，回车执行，`Esc` 或点击面板外关闭。内核正在重载、重启或接管网络时，会暂时隐藏不能执行的项。
+
+### 链接与快捷指令
+
+`sluice://` 链接可以从快捷指令（“打开 URL”动作）、终端（`open "sluice://…"`）或其他应用控制 Sluice：
+
+| 链接 | 作用 |
+| --- | --- |
+| `sluice://open/<页面>` | 打开页面，如 `requests`、`policy`、`nodes`、`egressGuard`、`logs`；`sluice://open/dashboard` 打开面板 |
+| `sluice://system-proxy/on`、`/off`、`/toggle` | 开关系统代理 |
+| `sluice://enhanced-mode/on`、`/off`、`/toggle` | 开关增强模式 |
+| `sluice://mode/rule`、`/global`、`/direct` | 切换出站模式 |
+| `sluice://profile?name=<配置名>` | 切换配置 |
+| `sluice://select?group=<策略组>&node=<节点>` | 在策略组里选择节点 |
+| `sluice://reload`、`sluice://test`、`sluice://update-subscriptions` | 重载配置、测试全部节点、更新全部订阅 |
+
+中文名称要做 URL 编码。任何网页都能打开链接，所以除了打开页面，其余操作默认每次先询问；在“设置 → 通用”打开“允许链接控制 Sluice”（或在询问时选“始终允许”）后不再询问。无法识别的链接会在通知条提示。
 
 ### 界面风格
 
@@ -836,7 +854,8 @@ AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy
 - **叠加方式**：载入配置时，启用的模块的 `[Rule]`、`[URL Rewrite]`、`[Header Rewrite]`、`[Body Rewrite]`、`[Map Local]`、`[Host]` 排在配置自己的这些行前面，所以模块的规则先匹配；多个模块之间，列在前面的优先。模块里的 `FINAL` 不使用，兜底仍是配置自己的。`[MITM]` 只能写 `hostname`，`[General]` 只能写可移植的键（GeoIP/GeoSite/ASN 数据库、日志级别、IPv6、DNS 服务器、`always-real-ip`、`skip-proxy`、嗅探端口等），值可以用 `%APPEND%` 追加或 `%INSERT%` 插到最前。配置文件本身不改。
 - **限制**：模块不能加节点、策略组、订阅、监听端口、增强模式或 CA；规则只能引用这份配置已有的策略组、节点（含节点库里的）和 `DIRECT`、`REJECT`。模块可以包含 `[Script]`，脚本的类型和运行限制见第 7 节。
 - **头部和参数**：支持 `#!name`、`#!desc`、`#!system`（不含 `mac` 时不应用）、`#!requirement`（按 `SYSTEM`、`LANGUAGE` 判断）和 `#!arguments=名称:默认值,…`。模块里的 `{{{名称}}}` 换成配置里给的值，没有给就用默认值。`argument` 的写法是 URL 编码的 `键=值&键=值`。
-- **出错时**：载入配置时，读不到或内容不合规的模块只跳过它自己，配置照常使用，原因显示在模块卡片上；保存配置时的检查更严格：内容不合规或本地文件不存在会拒绝保存，远程模块暂时下载不了不影响保存。远程模块按 `update-interval`（默认 86400 秒）更新，和订阅共用下载缓存；下载失败或下载到的内容不是模块（如维护页面）时，继续使用上次可用的版本，缓存不被覆盖，卡片上提示“更新失败，仍在使用上次下载的版本”。命令行 `sluice module-preview <地址或文件> <配置目录>` 输出模块的名称、参数和各节；`GET /v1/modules` 和 `sluice catalog` 的 `modules` 列出每个模块的状态。
+- **不支持的行**：模块里 Sluice 不认识的行（如其他客户端特有的规则类型、脚本类型或重写类型）、引用了这份配置没有的策略组的规则、模块不允许改的设置，只忽略这一行，模块的其余部分照常生效；卡片上显示“已忽略 N 行”，点开可看每一行和原因。保存配置时的严格检查也不因这些行拒绝。规则里的 `REJECT-DROP`、`REJECT-TINYGIF`、`REJECT-NO-DROP` 按 `REJECT` 处理。
+- **出错时**：载入配置时，读不到或整体不合规（如含 `[Proxy]` 等不允许的节）的模块只跳过它自己，配置照常使用，原因显示在模块卡片上；保存配置时的检查更严格：内容不合规或本地文件不存在会拒绝保存，远程模块暂时下载不了不影响保存。远程模块按 `update-interval`（默认 86400 秒）更新，和订阅共用下载缓存；下载失败或下载到的内容不是模块（如维护页面）时，继续使用上次可用的版本，缓存不被覆盖，卡片上提示“更新失败，仍在使用上次下载的版本”。命令行 `sluice module-preview <地址或文件> <配置目录>` 输出模块的名称、参数和各节；`GET /v1/modules` 和 `sluice catalog` 的 `modules` 列出每个模块的状态。
 
 ### 在应用里添加和编辑规则
 
@@ -993,6 +1012,14 @@ IP-CIDR,10.0.0.0/8,Corp,no-resolve
 - 增强模式下，Sluice 会自动为绑定的网卡补一条限定该网卡的默认路由，退出时删除。
 - 只写 `Name = direct` 时等同于 `DIRECT`。
 
+代理节点也可以写 `interface=`（以及 `allow-other-interface`、`dns-follow-interface`），这个节点自己的连接（连到代理服务器的 TCP、QUIC 和 UDP）从指定网卡出去，比如让某个节点固定走第二块网卡或手机热点。节点还可以写 `block-quic=true`：经这个节点的 QUIC（UDP 443）直接被拒绝，浏览器立即改用 TCP，不必等 QUIC 超时，适合 UDP 不稳定或不支持 UDP 的节点和链路；其他 UDP 不受影响。
+
+```ini
+[Proxy]
+Hotspot-HK = trojan, hk.example, 443, password=secret, interface=en7, allow-other-interface=true
+Slow-UDP = ss, jp.example, 8388, encrypt-method=aes-128-gcm, password=pw, block-quic=true
+```
+
 上游 DNS 默认复用启动时检测到的物理网络的 DNS 服务器（不含 VPN 推送的服务器；同一网卡换网后跟随新网络 DHCP 给的服务器，手动设置的 DNS 保持不变），也可像示例配置那样设置 `dns-server`。加密 DNS 与静态域名的写法见 `examples/tun-test.conf`，例如：
 
 ```ini
@@ -1007,7 +1034,7 @@ iana.org = server:tls://8.8.8.8
 wikipedia.org = server:quic://dns.adguard-dns.com
 ```
 
-`encrypted-dns-server` 支持 DoH（`https://`）、DoT（`tls://`）、DoQ（`quic://`），用于解析器的真实查询（`dns-bootstrap-server` 同样）。DoH 复用一条 h2 连接；DoT 每台服务器保留最多 4 条空闲连接，空闲 15 秒内的连接直接用于下一次查询，1.5 秒没有回答就丢弃并新建，所以不会每次查询都做一次 TLS 握手，请求列表里也不会堆满 Sluice 自己的 853 端口连接；普通 A 查询仍可走 fake-IP 流程。应按实际网络选择可达的上游；配置了加密 DNS 也不代表所有 DNS 请求都不会回退到普通上游。开启 `encrypted-dns-follow-outbound-mode` 后，加密 DNS 服务器本身的连接也按规则走；规则把它拒绝（例如落到 `FINAL,REJECT`）时，它负责的域名都无法解析。此时内核在 30 秒内不再重复连接它（不会刷满请求列表），并在日志和通知条提示“DNS 服务器被你的规则拒绝”；给它的地址加一条走代理的规则（如 `IP-CIDR,1.1.1.1/32,Proxy`），或关闭这个选项。DoQ 服务器目前只能直连：规则让它直连时照常使用，规则拒绝它或让它走代理时不连接它（不会悄悄直连），需要经代理的加密 DNS 请用 DoH 或 DoT。解析代理服务器自己的域名时例外：这时始终从物理网卡直连 `dns-bootstrap-server`，不按规则走，因为规则可能把这条 DNS 连接交给正等着这个域名的代理（例如“境内”选了代理），形成循环，代理节点的地址缓存过期后所有代理连接都会失败。
+`encrypted-dns-server` 支持 DoH（`https://`）、HTTP/3 上的 DoH（`h3://host/path`，路径默认 `/dns-query`）、DoT（`tls://`）、DoQ（`quic://`），用于解析器的真实查询（`dns-bootstrap-server` 同样）。DoH 复用一条 h2 连接；DoT 每台服务器保留最多 4 条空闲连接，空闲 15 秒内的连接直接用于下一次查询，1.5 秒没有回答就丢弃并新建，所以不会每次查询都做一次 TLS 握手，请求列表里也不会堆满 Sluice 自己的 853 端口连接；普通 A 查询仍可走 fake-IP 流程。应按实际网络选择可达的上游；配置了加密 DNS 也不代表所有 DNS 请求都不会回退到普通上游。开启 `encrypted-dns-follow-outbound-mode` 后，加密 DNS 服务器本身的连接也按规则走；规则把它拒绝（例如落到 `FINAL,REJECT`）时，它负责的域名都无法解析。此时内核在 30 秒内不再重复连接它（不会刷满请求列表），并在日志和通知条提示“DNS 服务器被你的规则拒绝”；给它的地址加一条走代理的规则（如 `IP-CIDR,1.1.1.1/32,Proxy`），或关闭这个选项。DoQ 和 `h3://` 服务器目前只能直连：规则让它直连时照常使用，规则拒绝它或让它走代理时不连接它（不会悄悄直连），需要经代理的加密 DNS 请用 DoH 或 DoT。解析代理服务器自己的域名时例外：这时始终从物理网卡直连 `dns-bootstrap-server`，不按规则走，因为规则可能把这条 DNS 连接交给正等着这个域名的代理（例如“境内”选了代理），形成循环，代理节点的地址缓存过期后所有代理连接都会失败。
 
 `[Host]` 的域名忽略大小写与末尾点；同一个域名写了多次时用最前面的一行（模块排在配置自己的行前面，所以列在前面的模块优先），通配符同样按从上到下第一个匹配的。
 
@@ -1029,7 +1056,7 @@ IP-CIDR:10.20.0.0/16 = 10.20.0.2
 ```
 
 - 每行是“条件 = DNS 服务器列表”。条件与 `subnet` 策略组相同：`SSID:`、`BSSID:`、`ROUTER:`、`TYPE:WIFI` / `TYPE:WIRED` / `TYPE:CELLULAR`、`IP-CIDR:`，必须写前缀。按声明顺序首个匹配的行生效；都不匹配时使用 `[General]` 的 `dns-server` 和 `encrypted-dns-server`。
-- 服务器列表可混写普通地址和 `https://`、`tls://`、`quic://`。与 `[General]` 一样，有加密服务器时优先使用加密服务器，普通地址用于解析加密服务器自身的域名；只写普通地址时直接使用。
+- 服务器列表可混写普通地址和 `https://`、`h3://`、`tls://`、`quic://`。与 `[General]` 一样，有加密服务器时优先使用加密服务器，普通地址用于解析加密服务器自身的域名；只写普通地址时直接使用。
 - 匹配的行替换的是默认上游；`[Host]` 中的静态答案和 `server:` 分域服务器仍然优先。
 - 网络每 2 秒重新采样一次，与 `subnet` 组共用。切换到另一行或回到 `[General]` 时，DNS 缓存会清空，日志会记录当前使用的条件。内核启动后完成第一次采样前，查询使用 `[General]` 的设置。
 - 增强模式下系统 DNS 仍指向 fake-IP 服务器，`[Network DNS]` 只改变 Sluice 向哪里发真实查询；`dns-server` 关于裸 IP 的限制不适用于这里。
@@ -1099,7 +1126,7 @@ ca-key = ~/Library/Application Support/Sluice/ca.key
 
 打开“高级配置 → 重写与解密”，可在同一页使用 MITM 解密开关、主机列表、HTTP 抓包开关和证书状态（与面板共用 MITM 设置模型和证书检查）。HTTPS 重写及本地映射需要将主机加入 MITM 列表，并让客户端信任证书；明文 HTTP 不需要证书。
 
-“URL 重写”“请求头重写”（包括响应头）、“正文重写”“本地映射”表格分别编辑当前配置的对应节，支持添加、编辑和删除。表单提供 URL 正则和操作选项：URL 可选择 302、307、拒绝或内部改写；头和正文可选择请求或响应方向；正文一行规则可包含多对有序替换，支持空替换和捕获组；本地映射可选择文本、文件或地址、Base64，以及状态码和响应头。内核格式不能无损表达的引号或换行会提示修改，配置文件中已有的未知行会保留。保存先检查配置，检查通过后保存并应用；编辑期间配置发生变化时需重新打开编辑器。
+“URL 重写”“请求头重写”（包括响应头）、“正文重写”“本地映射”表格分别编辑当前配置的对应节，支持添加、编辑和删除。表单提供 URL 正则和操作选项：URL 可选择 302、307、拒绝（404、空响应、空 JSON 对象或数组、透明图片）或内部改写；头和正文可选择请求或响应方向；正文一行规则可包含多对有序替换，支持空替换和捕获组；本地映射可选择文本、文件或地址、Base64，以及状态码和响应头。内核格式不能无损表达的引号或换行会提示修改，配置文件中已有的未知行会保留。保存先检查配置，检查通过后保存并应用；编辑期间配置发生变化时需重新打开编辑器。
 
 下面的片段适用于上面已启用 MITM 的 `example.com`；`https?` 表示也匹配明文 HTTP。重写行按空白分隔，含空格的值用双引号包住；不要添加行尾注释。
 
@@ -1120,7 +1147,7 @@ http-response ^https?://example\.com/ header-add X-Sluice-Rewrite ok
 http-response ^https?://example\.com/ "Example Domain" "Sluice Domain"
 ```
 
-- `[URL Rewrite]` 格式为 `URL正则 替换内容 302|307|reject|header`，第一条命中即决定结果。`302`、`307` 返回对应重定向；`reject` 返回 404，仍须填写占位替换值（上例为 `_`）；`header` 在内部修改请求 URL 后继续转发，不是修改某个 Header。替换支持 `$1` 等正则捕获组。
+- `[URL Rewrite]` 格式为 `URL正则 替换内容 302|307|reject|reject-200|reject-img|reject-dict|reject-array|header`，第一条命中即决定结果。`302`、`307` 返回对应重定向；`reject` 返回 404；`reject-200` 返回空的 200，`reject-img` 返回 1×1 透明 GIF，`reject-dict`、`reject-array` 返回 `{}`、`[]`（JSON）。有些应用请求失败会反复重试或报错，拿到空响应则安静放弃，屏蔽广告和统计接口时用后四种更合适。各种拒绝都仍须填写占位替换值（上例为 `_`）；`header` 在内部修改请求 URL 后继续转发，不是修改某个 Header。替换支持 `$1` 等正则捕获组。
 - `[Header Rewrite]` 格式为 `http-request|http-response URL正则 操作 头名称 [值]`。`header-add` 追加，`header-del` 删除，`header-replace` 仅替换已存在的头。所有同方向且命中的行依次执行；未写方向时默认为请求。
 - `[Body Rewrite]` 格式为 `http-request|http-response URL正则 内容正则 替换内容 [内容正则 替换内容…]`，同方向命中的行按顺序执行，每对内容正则替换全部匹配，也支持捕获组；未写方向时默认为请求。适合文本内容，当前按 UTF-8 文本处理，不适合二进制。匹配响应 Body 重写时会移除请求的 `Accept-Encoding`；若响应仍带非 `identity` 的内容编码，则跳过响应 Body 重写。需重写的 Body 最多缓冲 8 MiB，超限会导致请求失败（502）。
 
@@ -1153,7 +1180,7 @@ curl --proxy http://127.0.0.1:6252 \
 
 “高级配置 → 脚本”列出当前配置和已启用模块里的脚本：类型、触发条件、来源、BLAKE3 内容哈希、上次运行的时间、耗时和错误。配置自己的开关保存为 `enabled=false`；模块脚本的开关保留到本次内核退出，热重载会保留。整页的“脚本”开关改写 `[General] scripting`（默认 `true`）。定时脚本可点“运行”，也可用 ⌘K 搜索“运行脚本”。停止代理时可查看配置，执行需要内核运行。
 
-脚本在内核中的 QuickJS-NG 运行，命令行、Helper 和 Network Extension 使用同一套接口；不需要应用保持打开。HTTPS 的请求和响应脚本需要先配置 MITM 并信任 CA；规则、DNS、事件和定时脚本不需要 MITM。
+脚本由 QuickJS-NG 执行，命令行、Helper 和 Network Extension 使用同一套接口；不需要应用保持打开。命令行和 Helper 的内核把脚本放在独立的子进程（`sluice script-worker`）里运行：子进程先放弃 root（改为配置所属的用户），再进入 macOS 的纯计算沙盒，不能读写文件或联网；存储、通知、`$httpClient` 和策略查询都经管道交给内核处理。脚本引擎崩溃或失控只影响子进程，内核会结束并重建它。Network Extension 里没有可以启动的程序，子进程无法启动时（例如系统不允许进入沙盒）也会退回到内核进程内执行，并在日志里警告。HTTPS 的请求和响应脚本需要先配置 MITM 并信任 CA；规则、DNS、事件和定时脚本不需要 MITM。
 
 ```ini
 [General]
@@ -1236,7 +1263,7 @@ $done();
 | `$surge` | 兼容 setSelectGroupPolicy、selectGroupDetails（组列表）、setOutboundMode、retestGroup；需要 Helper 的 setEnhancedModeEnabled 返回 false。 |
 | `$httpAPI` | 有限的进程内子集：GET `/v1/policies`（也接受 `/v1/policy_groups`）、`/v1/mode`（也接受 `/v1/outbound`）、`/v1/guard`；POST `/v1/mode`/`/v1/outbound` 的 `{mode}`、`/v1/policies/select` 的 `{group,policy}`。可用第四个 callback 接收结果，不通过本机控制端口。其他路径返回 unsupported。 |
 
-`$httpClient` 拒绝回环、链路本地、未指定和多播地址以及内核监听端口，允许普通局域网地址。每次重定向都重新校验，实际连接固定到校验过的 IP；脚本自己的 HTTP、路由和 DNS 不会再触发脚本或 MITM。宿主不提供文件系统、进程、`require`、`fetch` 或 WebView；`$task`、`$prefs`、`$notify`、`$loon` 不提供。每次执行默认 5 秒（可配置至 300 秒），每个 worker 内存 32 MiB、NE 为 16 MiB，栈 512 KiB；两个 worker、等待队列最多 256 项。Helper 下仍在内核进程内执行，尚未做独立的非特权子进程隔离。
+`$httpClient` 拒绝回环、链路本地、未指定和多播地址以及内核监听端口，允许普通局域网地址。每次重定向都重新校验，实际连接固定到校验过的 IP；脚本自己的 HTTP、路由和 DNS 不会再触发脚本或 MITM。宿主不提供文件系统、进程、`require`、`fetch` 或 WebView；`$task`、`$prefs`、`$notify`、`$loon` 不提供。每次执行默认 5 秒（可配置至 300 秒），每个 worker 内存 32 MiB、NE 为 16 MiB，栈 512 KiB；两个 worker、等待队列最多 256 项。子进程超过时限 2 秒仍未结束时会被结束并重建。
 
 控制 API：`GET /v1/scripts` 返回全局开关和脚本状态，`GET /v1/scripts/notifications` 返回缓冲通知；`POST /v1/scripts/<名称>/run` 手动运行 cron，`POST /v1/scripts/<名称>/enabled?enabled=true|false` 修改本次内核的开关。名称按 URL 路径编码，POST 需要控制 API 的 Bearer token。HTTP 详情的 `scripts` 含 name/type/time_ms/ms/outcome/error/notes。
 
@@ -1380,9 +1407,9 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | --- | --- |
 | 配置导入 | 其他客户端的配置和订阅只取节点（第 3、4 节），策略组、规则、DNS、MITM、重写和脚本不随节点导入；Sluice 原生配置可直接使用本节支持的脚本，模块单独添加；跟随外部完整配置更新组和规则的“托管配置”不再支持，只有 Sluice 内置模板可以托管。 |
 | 自动策略 | 支持 `select`、`url-test`、`fallback`、`load-balance`、`relay`、`smart` 和 `subnet`。智能评分采用本地首响应/失败历史模型，不采集系统重传比例；网络环境读取当前以 macOS 为准，不支持运营商条件。 |
-| HTTP 自动化 | 支持 MITM、静态重写、Map Local、模块（`[Module]`）和 `[Script]` 的 HTTP 请求/响应、规则、DNS、事件及 cron（见第 7 节）；不支持 generic、WebView、Loon/QX 接口、媒体通知、唤醒系统或独立子进程隔离。 |
-| DNS 环境切换 | 支持加密 DNS、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
-| 局域网设备 | 支持“局域网连接”（`allow-lan`，可加用户名密码和地址范围）和网关模式（`gateway-mode`，增强模式加 Helper 时转发其他设备的流量并回答它们的 DNS）。没有 DHCP 服务、按设备名或 MAC 分流和设备视图；可以用 `SRC-IP` 规则按设备地址分流。 |
+| HTTP 自动化 | 支持 MITM、静态重写、Map Local、模块（`[Module]`）和 `[Script]` 的 HTTP 请求/响应、规则、DNS、事件及 cron（见第 7 节）；不支持 generic、WebView、Loon/QX 接口、媒体通知或唤醒系统（模块里的这类行单独忽略）。脚本在沙盒子进程中运行，Network Extension 除外。 |
+| DNS 环境切换 | 支持加密 DNS（DoH、HTTP/3 DoH、DoT、DoQ）、`[Host]`、`always-real-ip` 和按网络切换上游的 `[Network DNS]`；不支持按网络切换其他 `[General]` 设置。 |
+| 局域网设备 | 支持“局域网连接”（`allow-lan`，可加用户名密码和地址范围）和网关模式（`gateway-mode`，增强模式加 Helper 时转发其他设备的流量并回答它们的 DNS）。“代理服务”页列出最近经本机上网的局域网设备（地址、设备名、MAC、请求数和流量）。没有 DHCP 服务，不按设备名或 MAC 分流；可以用 `SRC-IP` 规则按设备地址分流。 |
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
 
 协议参数和传输限制见[协议与链式能力](#协议与链式能力)，系统扩展的验证边界见 [Network Extension 与 ICMP](#network-extension-与-icmp)。未进行两款产品的同机速度、稳定性或功耗对比测试。

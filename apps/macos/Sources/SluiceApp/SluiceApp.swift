@@ -22,6 +22,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     /// which is not an upstream change when it returns to the same network.
     private var pathsBeforeSleep: [String: String]?
     private var forgetSleepPaths: DispatchWorkItem?
+    /// `sluice://` links that arrived before the main window installed the core.
+    private var pendingLinks: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            guard let core, E2ELaunch.current == nil else { pendingLinks += urls; return }
+            for url in urls { URLCommand.handle(url, core: core) }
+        }
+    }
 
     @MainActor
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
@@ -54,6 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
         DesktopCards.shared.install(core: core)
+        if E2ELaunch.current == nil, !pendingLinks.isEmpty {
+            let links = pendingLinks
+            pendingLinks = []
+            DispatchQueue.main.async { MainActor.assumeIsolated { for url in links { URLCommand.handle(url, core: core) } } }
+        }
         if E2ELaunch.current == nil { GuardPresetFeed.shared.start(core: core); GuardAppScan.shared.start(core: core); GuardFlowFeed.shared.start(core: core) }
         guard menuBar == nil else { return }
         menuBar = MenuBarStatusItem(core: core, showDashboard: {
