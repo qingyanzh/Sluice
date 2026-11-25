@@ -30,6 +30,35 @@ final class MitmSettingsTests: XCTestCase {
         XCTAssertFalse(globs.covers("ads.gstatic.com"), "an exclusion wins"); XCTAssertFalse(globs.covers("gstatic.com.evil.test"))
     }
 
+    func testABroadWildcardWritesVisibleAPIExclusionsOnce() {
+        XCTAssertTrue(["*", "*.com", "*:8443"].allSatisfy(MitmSettings.isBroad))
+        XCTAssertFalse(["*.example.com", "a.test", "-*"].contains(where: MitmSettings.isBroad))
+
+        var settings = MitmSettings("[MITM]\nhostname = api.openai.com\n")
+        settings.include("*")
+        XCTAssertEqual(settings.hostnames.last, "*")
+        XCTAssertTrue(settings.hostnames.contains("-*.anthropic.com") && settings.hostnames.contains("-github.com"))
+        XCTAssertFalse(settings.hostnames.contains("-*.openai.com"), "a host the list names is not excluded")
+        XCTAssertFalse(settings.covers("api.anthropic.com")); XCTAssertTrue(settings.covers("api.openai.com"))
+        XCTAssertTrue(settings.covers("www.example.com"))
+        XCTAssertEqual(settings.listedAPIExclusions.count, MitmSettings.commonAPIExclusions.count - 1)
+
+        // Removed exclusions stay removed while a wildcard is already there.
+        settings.hostnames.removeAll { $0 == "-*.anthropic.com" }
+        settings.include("*.com")
+        XCTAssertFalse(settings.hostnames.contains("-*.anthropic.com"))
+
+        // Specific hosts never bring them in; the editor sheet adds them the same way.
+        var specific = MitmSettings("")
+        specific.include("*.example.com")
+        XCTAssertEqual(specific.hostnames, ["*.example.com"])
+        var typed = MitmSettings("[MITM]\nhostname = a.test\n")
+        typed.hostnames = ["a.test", "-*.openai.com", "*"]
+        typed.excludeCommonAPIs(ifBroadenedFrom: ["a.test"])
+        XCTAssertEqual(typed.hostnames.filter { $0 == "-*.openai.com" }.count, 1)
+        XCTAssertEqual(typed.hostnames.suffix(3), ["a.test", "-*.openai.com", "*"])
+    }
+
     func testNotesAreWordedAndToned() throws {
         let json = #"{"id":1,"time_ms":1763000000000,"network":"https","target":"a.test:443","policy":"P","rule":"FINAL","outbound":"JP","process":null,"src":null,"peak_up":2048,"peak_down":900000,"rule_ms":3,"connect_ms":120,"notes":[{"kind":"rule","node":"HK","detail":"FINAL"},{"kind":"failed","node":"HK","ms":40,"detail":"refused"},{"kind":"retry","node":"JP"},{"kind":"connected","node":"JP","ms":120}]}"#
         let c = try JSONDecoder().decode(Connection.self, from: Data(json.utf8))
@@ -79,6 +108,6 @@ final class MitmSettingsTests: XCTestCase {
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
         }
         try shoot(DashboardDetailPanel(row: row, active: false, initialTab: .timing).frame(width: 1000, height: 380), NSSize(width: 1000, height: 380), "dashboard-timing.png")
-        try shoot(MitmPopover(suggestedHost: "www.gstatic.com"), NSSize(width: 380, height: 420), "mitm-popover.png")
+        try shoot(MitmPopover(settings: MitmSettings("[MITM]\nhostname = *.gstatic.com\nenable = false\n"), suggestedHost: "www.gstatic.com"), NSSize(width: 380, height: 420), "mitm-popover.png")
     }
 }

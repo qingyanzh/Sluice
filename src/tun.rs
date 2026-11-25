@@ -19,6 +19,16 @@ use crate::util::{Host, Target};
 
 /// Creates the utun device as a point-to-point link `address -> peer`; returns it and its name.
 pub fn create(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(tun::AsyncDevice, String)> {
+    // A core that is not root gets the device, already configured, from netops.
+    if let Some((fd, name)) = crate::privileged::open_utun(address, peer, mtu)? {
+        use std::os::fd::IntoRawFd;
+        let mut c = tun::Configuration::default();
+        c.raw_fd(fd.into_raw_fd()).mtu(mtu);
+        #[cfg(target_os = "macos")]
+        c.platform_config(|p| { p.packet_information(true); });
+        let dev = tun::create_as_async(&c).map_err(|e| anyhow!("use the TUN device from netops: {e}"))?;
+        return Ok((dev, name));
+    }
     let mut c = tun::Configuration::default();
     c.address(address).destination(peer).netmask((255, 255, 255, 255)).mtu(mtu).up();
     // utun frames every packet with a 4-byte address-family header; with this on, the

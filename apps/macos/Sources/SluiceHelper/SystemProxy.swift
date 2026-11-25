@@ -24,7 +24,16 @@ enum HelperSystemProxy {
         ["HTTPSEnable", "HTTPSProxy", "HTTPSPort"],
         ["SOCKSEnable", "SOCKSProxy", "SOCKSPort"],
         ["ProxyAutoConfigEnable", "ProxyAutoConfigURLString", "ProxyAutoConfigJavaScript"],
-        ["ProxyAutoDiscoveryEnable"]
+        ["ProxyAutoDiscoveryEnable"],
+        ["ExceptionsList", "ExcludeSimpleHostnames"]
+    ]
+    /// Local and private destinations bypass the proxy while Sluice holds it: LAN devices,
+    /// printers and routers stay reachable even when the core is stopped or restarting,
+    /// and their traffic never takes a detour through the kernel. The user's own
+    /// exceptions are kept in front and restored as they were.
+    static let localExceptions = [
+        "localhost", "*.local", "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "169.254.0.0/16", "100.64.0.0/10", "::1", "fc00::/7", "fe80::/10"
     ]
     private static func fields(_ config: [String: Any], _ keys: [String]) -> [String: Any] {
         config.filter { keys.contains($0.key) }
@@ -79,7 +88,12 @@ enum HelperSystemProxy {
                 config[flag as String] = 0
             }
         }
-        if enabled { config["ProxyAutoConfigEnable"] = 0; config["ProxyAutoDiscoveryEnable"] = 0 }
+        if enabled {
+            config["ProxyAutoConfigEnable"] = 0; config["ProxyAutoDiscoveryEnable"] = 0
+            let own = original["ExceptionsList"] as? [String] ?? []
+            config["ExceptionsList"] = own + localExceptions.filter { !own.contains($0) }
+            config["ExcludeSimpleHostnames"] = 1
+        }
         return config
     }
 

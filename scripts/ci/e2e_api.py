@@ -178,9 +178,9 @@ class Checks:
         conn = http.client.HTTPConnection(self.api, timeout=12)
         try:
             headers = {}
-            if method != "GET":
-                directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
-                headers["Authorization"] = "Bearer " + (directory / f"api-token-{self.api.rsplit(':', 1)[1]}").read_text()
+            # Every endpoint but /v1/status needs the token.
+            directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+            headers["Authorization"] = "Bearer " + (directory / f"api-token-{self.api.rsplit(':', 1)[1]}").read_text()
             conn.request(method, path, body=b"" if method == "POST" else None, headers=headers)
             response = conn.getresponse()
             data = json.loads(response.read())

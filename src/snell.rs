@@ -282,7 +282,7 @@ impl Snell {
         let fallback = Snell::new(self.config.clone())?;
         let config = self.config.clone();
         let (app, mut side) = pipe_pair();
-        tokio::spawn(async move {
+        tokio::spawn(crate::util::with_binding(crate::util::binding(), async move {
             let mut normal: Option<tokio::sync::mpsc::Sender<Packet>> = None;
             let mut quic = HashMap::<String, tokio::sync::mpsc::Sender<Packet>>::new();
             while let Some(packet) = side.rx.recv().await {
@@ -361,7 +361,7 @@ impl Snell {
                 }
                 if let Some(tx) = &normal { let _ = tx.send(packet).await; }
             }
-        });
+        }));
         Ok(app)
     }
 }

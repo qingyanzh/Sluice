@@ -35,7 +35,20 @@ enum ProxyIntruder {
         guard let colon = hostPort.lastIndex(of: ":"), let port = Int(hostPort[hostPort.index(after: colon)...]) else { return nil }
         let host = hostPort[..<colon].trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         guard ["127.0.0.1", "::1", "localhost"].contains(host) else { return nil }
-        return ListenConflict.parseOwners(await ListenConflict.output(port: port)).first?.process
+        guard let owner = ListenConflict.parseOwners(await ListenConflict.output(port: port)).first else { return nil }
+        return name(owner: owner, path: executable(pid: Int32(owner.pid)))
+    }
+
+    /// `lsof` cuts the command to nine characters ("easygpt-l" for EasyGPT.app's
+    /// easygpt-locale-helper): the executable's path names the app instead.
+    static func name(owner: ListenConflict.Owner, path: String?, running: [(String?, String?)] = NSWorkspace.shared.runningApplications.map { ($0.bundleIdentifier, $0.localizedName) }) -> String {
+        name(path: path, running: running) ?? owner.process
+    }
+
+    static func executable(pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        guard pid > 0, proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 }
 
@@ -57,6 +70,34 @@ struct ProxyReclaimPacer: Equatable {
 
     /// Repeatedly taken: worth a stronger notice.
     func repeated(now: Date) -> Bool { recent.filter { now.timeIntervalSince($0) < Self.window }.count >= 3 }
+
+    /// After a failed attempt (another program was still writing the settings, one network
+    /// service after another, or held them locked): try again this many seconds later. Changes
+    /// that arrive meanwhile are not lost either; after `maxFailures` in a row Sluice waits
+    /// for the next change.
+    static func retryDelay(failures: Int) -> TimeInterval {
+        [1, 2, 4, 8, 15, 30][min(max(failures, 1), 6) - 1]
+    }
+    static let maxFailures = 8
+
+    /// Runs `attempt` (given the failures so far; true when done) until it succeeds with no
+    /// change in the meantime, waiting `retryDelay` after each failure.
+    @MainActor static func keepTrying(attempt: (Int) async -> Bool, changedMeanwhile: () -> Bool,
+                                      sleep: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) async {
+        var failures = 0
+        _ = changedMeanwhile()
+        while !Task.isCancelled {
+            if await attempt(failures) {
+                failures = 0
+                if !changedMeanwhile() { return }
+            } else {
+                failures += 1
+                guard failures < maxFailures else { return }
+                await sleep(retryDelay(failures: failures))
+                _ = changedMeanwhile()
+            }
+        }
+    }
 
     mutating func noteReclaim(now: Date) {
         if let last = recent.last, now.timeIntervalSince(last) > Self.quiet { recent = [] }
@@ -126,10 +167,21 @@ extension Core {
     }
 
     /// The global proxy settings changed: if Sluice should hold them and does not, take them back.
+    /// A change that arrives while an attempt runs is remembered and checked once it ends, and
+    /// a failed attempt is tried again: EasyGPT's helper ran `networksetup` on each service in
+    /// turn, the attempt in the middle of that failed, and with no later change to react to
+    /// the PAC file stayed (2026-11-25).
     func systemProxySettingsChanged() {
-        guard proxyClaimed == true, !attachedToOtherCore, proxyReclaimTask == nil else { return }
+        guard proxyClaimed == true, !attachedToOtherCore else { return }
+        guard proxyReclaimTask == nil else { proxyReclaimAgain = true; return }
         proxyReclaimTask = Task { [weak self] in
-            await self?.reclaimSystemProxy()
+            await ProxyReclaimPacer.keepTrying(
+                attempt: { failures in await self?.reclaimSystemProxy(reportFailure: failures > 0) ?? true },
+                changedMeanwhile: {
+                    guard let self else { return false }
+                    defer { self.proxyReclaimAgain = false }
+                    return self.proxyReclaimAgain
+                })
             self?.proxyReclaimTask = nil
         }
     }
@@ -138,20 +190,23 @@ extension Core {
         proxyClaimed == true && state == .running && canToggleTakeover && !settingSystemProxy && !sleepingNow
     }
 
-    private func reclaimSystemProxy() async {
-        guard keepsProxy else { return }
+    /// False only when writing the proxy failed; nothing to do counts as done. The first
+    /// failure is only logged: it is tried again a second later, usually once the other
+    /// program has finished writing.
+    private func reclaimSystemProxy(reportFailure: Bool) async -> Bool {
+        guard keepsProxy else { return true }
         let config = effectiveSummary
         var status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: true)
-        guard status.isAvailable, !status.isSluice else { return }
+        guard status.isAvailable, !status.isSluice else { return true }
         if status.otherAddresses.isEmpty {
             // Empty, not pointing elsewhere: right after wake the global settings read empty
             // until DHCP gives macOS a primary service, which is not another program. Two
             // readings, half a second apart, with one. Pointing at another program's address
             // is taken back at once: guarded apps would be sending there meanwhile.
             try? await Task.sleep(for: .milliseconds(500))
-            guard keepsProxy, await SystemProxy.hasPrimaryService() else { return }
+            guard keepsProxy, await SystemProxy.hasPrimaryService() else { return true }
             status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: true)
-            guard status.isAvailable, !status.isSluice else { return }
+            guard status.isAvailable, !status.isSluice else { return true }
         }
         var who: [String] = status.otherOwners
         for address in status.otherAddresses {
@@ -162,9 +217,9 @@ extension Core {
         if wait > 0 {
             appendLog(level: "WARN", message: "system proxy taken again by \(name); taking it back in \(Int(wait)) s", recordEvent: false)
             try? await Task.sleep(for: .seconds(wait))
-            guard keepsProxy else { return }
+            guard keepsProxy else { return true }
             let again = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: true)
-            guard again.isAvailable, !again.isSluice else { return }
+            guard again.isAvailable, !again.isSluice else { return true }
         }
         proxyReclaimPacer.noteReclaim(now: Date())
         do {
@@ -174,10 +229,12 @@ extension Core {
             events.post(.warning, title: repeated ? L("\(name) 反复改写系统代理，Sluice 持续改回") : L("系统代理被 \(name) 改走，已改回"),
                         hint: repeated ? L("两个代理软件同时运行会互相争抢，建议退出 \(name)") : L("流量继续经过 Sluice"),
                         key: "takeover.proxy")
+            return true
         } catch {
-            appendLog(level: "ERROR", message: "could not take the system proxy back from \(name): \(error.localizedDescription)", recordEvent: false)
-            events.post(.critical, title: L("系统代理被 \(name) 改走，未能改回"), hint: L("读取系统代理的应用会经 \(name) 联网"),
-                        detail: error.localizedDescription, key: "takeover.proxy")
+            appendLog(level: reportFailure ? "ERROR" : "WARN", message: "could not take the system proxy back from \(name): \(error.localizedDescription)", recordEvent: false)
+            if reportFailure { events.post(.critical, title: L("系统代理被 \(name) 改走，未能改回"), hint: L("读取系统代理的应用会经 \(name) 联网"),
+                        detail: error.localizedDescription, key: "takeover.proxy") }
+            return false
         }
     }
 

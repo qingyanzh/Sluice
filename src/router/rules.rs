@@ -1,0 +1,198 @@
+//! Rule matching: the first rule that matches a target, with the plain-rule fast path and index.
+use super::*;
+
+impl Router {
+    pub(super) async fn ip_of(target: &Target, no_resolve: bool, cache: &mut Option<Option<IpAddr>>) -> Option<IpAddr> {
+        match &target.host {
+            Host::Ip(ip) => Some(*ip),
+            Host::Domain(_) if no_resolve => None,
+            Host::Domain(d) => {
+                if cache.is_none() {
+                    let ip = crate::util::resolve(d, target.port).await.ok().and_then(|a| a.first().map(|a| a.ip()));
+                    *cache = Some(ip);
+                }
+                cache.flatten()
+            }
+        }
+    }
+
+    pub(super) async fn match_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
+        let mut resolved = None;
+        let mut script_cache = HashMap::new();
+        let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
+            Host::Domain(name) => Some(name.as_str()),
+            Host::Ip(_) => None,
+        });
+        let ip = match &target.host { Host::Ip(ip) => Some(*ip), Host::Domain(_) => None };
+        // The earliest DOMAIN, DOMAIN-SUFFIX or IP-CIDR rule that matches; only the other
+        // rules in front of it are checked one by one.
+        let first = self.rule_index.first(domain, ip);
+        for &i in self.rule_index.scan(ip.is_some()) {
+            if first.is_some_and(|first| i > first) { break; }
+            let rule = &self.rules[i];
+            // Most of these are plain comparisons too: decided here, without the boxed future
+            // `eval` needs for the rules that may wait (DNS, process lookup, scripts).
+            let hit = match Self::eval_plain(&rule.matcher, target, ctx, domain, resolved) {
+                Some(hit) => hit,
+                None => self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await,
+            };
+            if hit {
+                return rule;
+            }
+        }
+        match first {
+            Some(i) => &self.rules[i],
+            None => self.rules.last().expect("FINAL rule validated"),
+        }
+    }
+
+    /// Every rule in order, as before the index: the reference the index is tested against.
+    #[cfg(test)]
+    pub(super) async fn match_rule_in_order(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
+        let mut resolved = None;
+        let mut script_cache = HashMap::new();
+        for rule in &self.rules {
+            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await { return rule; }
+        }
+        self.rules.last().expect("FINAL rule validated")
+    }
+
+    /// `Some(hit)` for a matcher decided without waiting for anything; `None` sends it to `eval`.
+    /// Must agree with `eval` exactly.
+    pub(super) fn eval_plain(m: &Matcher, target: &Target, ctx: &ConnInfo, domain: Option<&str>, resolved: Option<Option<IpAddr>>) -> Option<bool> {
+        Some(match m {
+            Matcher::Final => true,
+            Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } => {
+                domain.is_some_and(|name| m.match_domain(name))
+            }
+            Matcher::IpCidr { cidr, no_resolve, .. } => match (&target.host, resolved) {
+                (Host::Ip(ip), _) => cidr.contains(*ip),
+                (Host::Domain(_), _) if *no_resolve => false,
+                (Host::Domain(_), Some(ip)) => ip.is_some_and(|ip| cidr.contains(ip)),
+                (Host::Domain(_), None) => return None,
+            },
+            Matcher::DstPort { range, .. } => range.contains(target.port),
+            Matcher::InPort { range, .. } => ctx.in_port.is_some_and(|p| range.contains(p)),
+            Matcher::SrcPort { range, .. } => ctx.src.is_some_and(|s| range.contains(s.port())),
+            Matcher::SrcIp { cidr, .. } => ctx.src.is_some_and(|s| cidr.contains(s.ip())),
+            Matcher::Protocol(p) => p.covers(ctx.proto),
+            Matcher::UrlRegex(re) => ctx.url.as_deref().is_some_and(|u| re.is_match(u)),
+            _ => return None,
+        })
+    }
+
+    /// Whether `m` matches; boxed because logical rules recurse.
+    pub(super) fn eval<'a>(
+        &'a self,
+        m: &'a Matcher,
+        target: &'a Target,
+        ctx: &'a ConnInfo,
+        resolved: &'a mut Option<Option<IpAddr>>,
+        script_cache: &'a mut HashMap<(String, bool), bool>,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move {
+            let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
+                Host::Domain(name) => Some(name.as_str()),
+                Host::Ip(_) => None,
+            });
+            match m {
+                Matcher::Script { name, requires_resolve } => {
+                    if ctx.internal || crate::script::internal() { return false; }
+                    let key = (name.clone(), *requires_resolve);
+                    if let Some(value) = script_cache.get(&key) { return *value; }
+                    let ip = if *requires_resolve { Self::ip_of(target, false, resolved).await } else { resolved.flatten() };
+                    ctx.process().await;
+                    let request = serde_json::json!({"hostname":domain,"destPort":target.port,
+                        "sourceIP":ctx.src.map(|s| s.ip().to_string()),"sourcePort":ctx.src.map(|s| s.port()),
+                        "listenPort":ctx.in_port,"protocol":ctx.proto.name(),"processPath":ctx.known_owner().and_then(|o| o.path.as_deref()),
+                        "userAgent":null,"url":ctx.url,"dnsResult":ip.map(|ip| ip.to_string())});
+                    let result = self.scripts.run_named(name,"rule",serde_json::json!({"$request":request})).await.value["matched"].as_bool()==Some(true);
+                    script_cache.insert(key,result); result
+                }
+                Matcher::Final => true,
+                Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } => {
+                    domain.is_some_and(|name| m.match_domain(name))
+                }
+                Matcher::IpCidr { cidr, no_resolve, .. } => {
+                    Self::ip_of(target, *no_resolve, resolved).await.is_some_and(|ip| cidr.contains(ip))
+                }
+                Matcher::GeoIp { country, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
+                    Some(ip) => self.country(ip).as_deref() == Some(country.as_str()),
+                    None => false,
+                },
+                Matcher::GeoSite { tag, set } => {
+                    let hit = {
+                        let data = set.data.read().unwrap();
+                        data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
+                    };
+                    if hit { set.hit(); }
+                    hit
+                }
+                Matcher::IpAsn { asn, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
+                    Some(ip) => self.asn_of(ip) == Some(*asn),
+                    None => false,
+                },
+                Matcher::DstPort { range, .. } => range.contains(target.port),
+                Matcher::InPort { range, .. } => ctx.in_port.is_some_and(|p| range.contains(p)),
+                Matcher::SrcPort { range, .. } => ctx.src.is_some_and(|s| range.contains(s.port())),
+                Matcher::SrcIp { cidr, .. } => ctx.src.is_some_and(|s| cidr.contains(s.ip())),
+                Matcher::Protocol(p) => p.covers(ctx.proto),
+                Matcher::OutboundMode(mode) => self.mode() == *mode,
+                Matcher::UrlRegex(re) => ctx.url.as_deref().is_some_and(|u| re.is_match(u)),
+                Matcher::ProcessName(name) => ctx.process().await.is_some_and(|p| p.eq_ignore_ascii_case(name)),
+                Matcher::ProcessNameRegex(re) => ctx.process().await.is_some_and(|p| re.is_match(p)),
+                Matcher::ProcessPath(path) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()) == Some(path.as_str())
+                }
+                Matcher::ProcessPathRegex(re) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(|p| re.is_match(p))
+                }
+                Matcher::ProcessBundle(id) => {
+                    ctx.process().await;
+                    ctx.known_owner().and_then(|o| o.path.as_deref()).and_then(crate::guard::cached_bundle_identifier).as_deref() == Some(id.as_str())
+                }
+                Matcher::And(v) => {
+                    for sub in v {
+                        if !self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
+                            return false;
+                        }
+                    }
+                    true
+                }
+                Matcher::Or(v) => {
+                    for sub in v {
+                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
+                            return true;
+                        }
+                    }
+                    false
+                }
+                Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved, script_cache).await,
+                Matcher::RuleSet { set, no_resolve } => {
+                    let (domain_hit, has_ip, others) = {
+                        let data = set.data.read().unwrap();
+                        (domain.is_some_and(|name| data.match_domain(name)), data.has_ip_rules(), data.others())
+                    };
+                    if domain_hit
+                        || (has_ip
+                            && Self::ip_of(target, *no_resolve, &mut *resolved)
+                                .await
+                                .is_some_and(|ip| set.data.read().unwrap().match_ip(ip)))
+                    {
+                        set.hit();
+                        return true;
+                    }
+                    for sub in others.iter() {
+                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
+                            set.hit();
+                            return true;
+                        }
+                    }
+                    false
+                }
+            }
+        })
+    }
+}

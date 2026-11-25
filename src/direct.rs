@@ -66,7 +66,7 @@ impl BoundDirect {
     }
 
     /// The binding for new connections; `None` falls back to the normal egress.
-    async fn binding(&self) -> Result<Option<Binding>> {
+    pub(crate) async fn binding(&self) -> Result<Option<Binding>> {
         if let Some((at, b)) = self.cache.lock().unwrap().as_ref() {
             if at.elapsed() < REFRESH { return Ok(b.clone()); }
         }

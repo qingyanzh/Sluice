@@ -33,6 +33,7 @@ pub mod ssr;
 pub mod rewrite;
 pub mod router;
 pub mod rule;
+mod rule_index;
 pub mod ruleset;
 pub mod resource_cache;
 pub mod geosite;
@@ -78,3 +79,5 @@ mod singbox_profile;
 mod mrs;
 
 pub mod script;
+pub mod capability;
+pub mod privileged;

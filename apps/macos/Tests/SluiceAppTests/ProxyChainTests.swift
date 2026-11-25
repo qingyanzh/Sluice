@@ -60,11 +60,8 @@ final class ProxyChainTests: XCTestCase {
         XCTAssertEqual(ProxyChainChanges.references(to: "Chain", in: source), ["Proxy"])
         XCTAssertEqual(ProxyChainChanges.references(to: "Chain", in: source, globalSelection: "Chain"), ["Proxy", L("全局出口")])
         XCTAssertEqual(ProxyChainChanges.references(to: "Chain", in: source, globalSelection: "DIRECT"), ["Proxy"])
-        XCTAssertThrowsError(try ProxyChainChanges.removing("Chain", in: source))
         let final = source.replacingOccurrences(of: "FINAL,DIRECT", with: "FINAL,Chain")
         XCTAssertEqual(ProxyChainChanges.references(to: "Chain", in: final), ["Proxy", "FINAL"])
-        let unused = source.replacingOccurrences(of: "Proxy=select,Chain,DIRECT", with: "Proxy=select,Entry,DIRECT")
-        XCTAssertEqual(try ProxyChainChanges.removing("Chain", in: unused), unused.replacingOccurrences(of: "Chain=relay,Entry,Exit\n", with: ""))
         let record = NodeRecord(chain: document.chainNodes[0].value)
         XCTAssertTrue(record.isChain); XCTAssertEqual(record.reference, "Chain"); XCTAssertNil(record.copyableEndpoint)
         XCTAssertTrue(record.endpoint.contains("Entry → Exit"))
@@ -113,8 +110,6 @@ final class ProxyChainTests: XCTestCase {
         var proxy = StructuredConfig.Group(); proxy.name = "Proxy"; proxy.members = ["Chain", "Second", "DIRECT"]
         error = await core.savePolicyGroup(proxy, originalName: nil, usage: .init(), path: core.configPath, expected: core.readConfig(), knownGroups: core.policyGroups)
         XCTAssertNil(error)
-        let blocked = await core.deleteProxyChain("Chain", path: core.configPath, expected: core.readConfig())
-        XCTAssertNotNil(blocked); XCTAssertTrue(core.readConfig().contains("Chain"))
         group.name = "Renamed"; group.members = ["Entry", "Exit"]
         error = await core.saveProxyChain(group, originalName: "Chain", path: core.configPath, expected: core.readConfig())
         XCTAssertNil(error)

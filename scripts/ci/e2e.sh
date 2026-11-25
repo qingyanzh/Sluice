@@ -130,7 +130,8 @@ pids+=("$core_pid")
 ready=0
 for _ in {1..60}; do
     if curl --disable -fsS --max-time 1 "$E2E_HTTP_URL/health" > /dev/null 2>&1 \
-        && curl --disable -fsS --max-time 1 "http://$E2E_API/v1/profile" > "$work/initial-profile.json" 2>/dev/null; then
+        && curl --disable -fsS --max-time 1 -H "Authorization: Bearer $(cat "${SLUICE_API_TOKEN_DIR:-$HOME/Library/Application Support/Sluice}/api-token-${E2E_API##*:}" 2>/dev/null)" \
+            "http://$E2E_API/v1/profile" > "$work/initial-profile.json" 2>/dev/null; then
         ready=1
         break
     fi

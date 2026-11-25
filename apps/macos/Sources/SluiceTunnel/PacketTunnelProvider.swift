@@ -155,6 +155,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// The app's hot profile switch: the core already runs the new profile, and recovery
+    /// (wake, network change) must start it from that one, not the path the tunnel began with.
+    override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+        guard let message = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
+              let path = message["configPath"] as? String, path.hasPrefix("/") else { completionHandler?(nil); return }
+        lifecycle.async {
+            guard self.path != nil else { completionHandler?(nil); return }
+            self.path = path
+            completionHandler?(Data("ok".utf8))
+        }
+    }
+
     override func sleep(completionHandler: @escaping () -> Void) {
         lifecycle.async { self.sleeping = true; self.recovery?.cancel(); self.closeCore(); completionHandler() }
     }

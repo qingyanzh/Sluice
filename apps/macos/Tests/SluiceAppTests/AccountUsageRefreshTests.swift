@@ -166,7 +166,13 @@ final class AccountUsageRefreshTests: XCTestCase {
         var closeOnUsage = false
         var checked: [String] = []
         var queried: [String] = []
-        let refresh = AccountUsageRefresh(defaults: defaults, claudeAvailable: { true }, activeClaudeKey: { active }) { request in
+        // Folders as an isolated layout has them (the original login in Claude's place), not as
+        // this Mac's own Claude happens to be arranged.
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent("claude-layout-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: support) }
+        let layout = ClaudeDataLayout(support: support)
+        let refresh = AccountUsageRefresh(defaults: defaults, claudeAvailable: { true }, activeClaudeKey: { active },
+                                          claudeRequest: { request in
             let directory = try XCTUnwrap(request.directory?.lastPathComponent)
             if request.action == .desktopStatus {
                 checked.append(directory)
@@ -176,7 +182,7 @@ final class AccountUsageRefreshTests: XCTestCase {
             if closeOnUsage { active = nil }
             return .init(desktopUsage: .init(snapshot: .init(session: nil, week: nil, checkedAt: .now),
                                              email: "account@example.test", plan: "Pro"))
-        }
+        }, claudeDirectory: { layout.directory($0) })
         let closed = try await refresh.refreshSavedClaude()
         XCTAssertEqual(closed, .checkedLocally)
         XCTAssertTrue(checked.isEmpty)

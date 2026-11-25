@@ -181,6 +181,7 @@ impl Ca {
             std::fs::read_to_string(p)
                 .with_context(|| format!("read MITM CA {} (create one with `sluice mitm gen-ca`, or set ca-p12)", p.display()))
         };
+        if let Some(problem) = key_exposure(&key) { log::warn!("MITM CA: {problem}"); }
         Self::from_pem(&read(&cert)?, &read(&key)?)
     }
 
@@ -224,18 +225,48 @@ pub fn gen_ca(force: bool) -> Result<()> {
     }
     std::fs::create_dir_all(&dir)?;
     let (cert_pem, key_pem) = Ca::generate()?;
-    std::fs::write(&crt, cert_pem)?;
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&key)?;
-        f.write_all(key_pem.as_bytes())?;
-    }
+    write_ca(&dir, &cert_pem, &key_pem)?;
     println!("wrote {} and {}", crt.display(), key.display());
     println!("Sluice does not install it. To trust it for HTTPS decryption, run:");
     println!("  sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \"{}\"", crt.display());
     println!("then list the hosts to decrypt under [MITM] hostname = ...");
     Ok(())
+}
+
+/// Writes a new CA pair into `dir` as `ca.key` (owner-only) and `ca.crt`. Both are written to
+/// fresh files first and renamed into place, key first: a failure leaves the old pair whole, an
+/// old key file's looser permissions are not inherited, and a link planted at either name is
+/// replaced rather than followed.
+fn write_ca(dir: &Path, cert_pem: &str, key_pem: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let stage = |name: &str, body: &str, mode: u32| -> Result<std::path::PathBuf> {
+        let path = dir.join(format!(".{name}.{}.{:08x}", std::process::id(), rand::random::<u32>()));
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).custom_flags(libc::O_NOFOLLOW).open(&path)
+            .with_context(|| format!("create {}", path.display()))?;
+        f.write_all(body.as_bytes())?;
+        f.sync_all()?;
+        Ok(path)
+    };
+    let key = stage("ca.key", key_pem, 0o600)?;
+    let cert = match stage("ca.crt", cert_pem, 0o644) {
+        Ok(cert) => cert,
+        Err(e) => { let _ = std::fs::remove_file(&key); return Err(e); }
+    };
+    if let Err(e) = std::fs::rename(&key, dir.join("ca.key")) {
+        let _ = std::fs::remove_file(&key);
+        let _ = std::fs::remove_file(&cert);
+        return Err(e.into());
+    }
+    std::fs::rename(&cert, dir.join("ca.crt"))?;
+    Ok(())
+}
+
+/// Why a CA key file is exposed, if it is: readable by its group or by everyone.
+fn key_exposure(path: &Path) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o777;
+    (mode & 0o077 != 0).then(|| format!("{} is readable by other users (mode {mode:o}); run chmod 600 on it", path.display()))
 }
 
 /// One `hostname` entry: a glob (`*` wildcard) with an optional `:port` (default 443).
@@ -295,9 +326,24 @@ impl Mitm {
     /// `None` when no hostnames are listed.
     pub fn new(cfg: &MitmConfig) -> Result<Option<Self>> {
         if cfg.hostnames.is_empty() || cfg.disabled {
+            crate::capability::set("mitm", "off", "");
             return Ok(None);
         }
-        Ok(Some(Self::with_ca(cfg, Ca::load(cfg)?)?))
+        let mitm = Ca::load(cfg).and_then(|ca| Self::with_ca(cfg, ca));
+        match &mitm {
+            Ok(_) => {
+                let exposed = cfg.ca_p12.is_none().then(|| {
+                    let key = cfg.ca_key.as_deref().map(expand).unwrap_or_else(|| default_dir().map(|d| d.join("ca.key")));
+                    key.ok().and_then(|k| key_exposure(&k))
+                }).flatten();
+                match exposed {
+                    Some(problem) => crate::capability::set("mitm", "error", format!("CA key exposed: {problem}")),
+                    None => crate::capability::set("mitm", "ready", format!("{} host patterns", cfg.hostnames.len())),
+                }
+            }
+            Err(e) => crate::capability::set("mitm", "error", format!("{e:#}")),
+        }
+        Ok(Some(mitm?))
     }
 
     pub fn with_ca(cfg: &MitmConfig, ca: Ca) -> Result<Self> {
@@ -615,7 +661,15 @@ impl Session {
                 debug!("URL rewrite {url} -> {code} {to}");
                 return Ok(simple(StatusCode::from_u16(code)?, Some(&to)));
             }
-            UrlOutcome::Reject => return Ok(simple(StatusCode::NOT_FOUND, None)),
+            UrlOutcome::Reject(rejection) => {
+                debug!("URL rewrite {url} -> {rejection:?}");
+                let (status, kind, body) = rejection.response();
+                let mut response = Response::new(full(if req.method() == http::Method::HEAD { Vec::new() } else { body.to_vec() }));
+                *response.status_mut() = StatusCode::from_u16(status)?;
+                if let Some(kind) = kind { response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind)); }
+                response.headers_mut().insert(header::CONTENT_LENGTH, body.len().into());
+                return Ok(response);
+            }
             UrlOutcome::Rewritten(to) => url = to,
         }
         if let Some(map) = rw.local.iter().find(|map| map.matches(&url)) {
@@ -903,6 +957,29 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
 
 #[cfg(test)]
 mod tests {
+    /// A replaced CA key is owner-only even when the old file was not, a link planted at
+    /// either name is replaced instead of written through, and the pair loads.
+    #[test]
+    fn a_new_ca_is_written_owner_only_without_following_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-ca-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ca.key"), "old").unwrap();
+        std::fs::set_permissions(dir.join("ca.key"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, "untouched").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("ca.crt")).unwrap();
+        assert!(key_exposure(&dir.join("ca.key")).is_some(), "a 644 key is reported");
+        let (cert, key) = Ca::generate().unwrap();
+        write_ca(&dir, &cert, &key).unwrap();
+        assert_eq!(std::fs::metadata(dir.join("ca.key")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(key_exposure(&dir.join("ca.key")).is_none());
+        assert!(!std::fs::symlink_metadata(dir.join("ca.crt")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "untouched");
+        Ca::from_pem(&std::fs::read_to_string(dir.join("ca.crt")).unwrap(), &std::fs::read_to_string(dir.join("ca.key")).unwrap()).unwrap();
+        assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')), "no staging files left");
+    }
+
     use super::*;
 
     #[tokio::test]

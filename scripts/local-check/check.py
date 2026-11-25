@@ -258,7 +258,7 @@ socks5-listen = 127.0.0.1:{socks_port}
 api-listen = 127.0.0.1:{api_port}
 dns-server = 127.0.0.1
 [Proxy Group]
-P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/mode
+P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/status
 ''' + file_sources)
     process = None
 
@@ -288,6 +288,11 @@ P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/mode
                     raise
                 time.sleep(0.1)
         call('POST', '/v1/dns/flush', expected=401, authenticated=False)
+        # Reads need the token too (requests, DNS and events are a browsing history); only
+        # readiness is open.
+        for path in ['connections', 'dns', 'profile', 'stats']:
+            call('GET', '/v1/' + path, expected=401, authenticated=False)
+        assert set(call('GET', '/v1/status', authenticated=False)) == {'pid', 'ready'}
         for path in ['subscriptions', 'policies', 'route?target=127.0.0.1:80', 'mode', 'traffic',
                      'dns', 'connections', 'connections/active', 'stats', 'profile']:
             call('GET', '/v1/' + path)
@@ -301,9 +306,9 @@ P = select, DIRECT, REJECT, url=http://127.0.0.1:{api_port}/v1/mode
             call(method, '/v1/profile?' + urlencode({'path': str(config)}))
         call('POST', '/v1/reload')
         call('POST', '/v1/dns/flush')
-        test = call('POST', f'/v1/nodes/DIRECT/test?url=http://127.0.0.1:{api_port}/v1/mode&timeout=1000')
-        # HEAD isn't an API method; a valid local 404 still tests the TCP/HTTP path.
-        assert test['ok'] and test['status'] == 404, test
+        test = call('POST', f'/v1/nodes/DIRECT/test?url=http://127.0.0.1:{api_port}/v1/status&timeout=1000')
+        # `HEAD /v1/status` is the API's one open answer: a local 2xx for the latency path.
+        assert test['ok'] and test['status'] == 200, test
         call('POST', '/v1/policies/P/test')
         bundle = call('POST', '/v1/diag')
         assert Path(bundle['path']).is_file()

@@ -441,6 +441,11 @@ struct NodeDetailSheet: View {
                         Spacer(minLength: 16)
                         LatencyBadge(latency: core.nodeLatencies[node.reference] ?? latency, testing: core.isTesting(node: node.reference))
                     }
+                    HStack {
+                        Text("近 24 小时可用率").font(DS.label).foregroundStyle(DS.ink2)
+                        Spacer(minLength: 16)
+                        NodeQualityBadge(node: node.reference)
+                    }
                 }
                 if let result = core.nodeTests[node.reference] {
                     row("连接耗时", result.connectMs.map { "\($0) ms" } ?? "—")
