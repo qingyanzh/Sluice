@@ -3058,3 +3058,8 @@
 "其他程序" = "another program";
 "%@ 正在运行，断网保护会拦截它自己发出的流量" = "%@ is running; the kill switch blocks the traffic it sends itself";
 "检测到泄漏：%@ 正在运行，Sluice 正在接管" = "Leak found while %@ is running; Sluice is taking over";
+
+"Claude 账号文件夹没有切换" = "Claude account folders were not switched";
+"Claude 或它启动的 Claude Code 仍在运行；这次用参数打开所选账号，从程序坞打开仍是原来的账号" = "Claude, or Claude Code it started, is still running; opened the chosen account directly this time, and the Dock still opens the previous one";
+"目标位置已有同名文件夹，为免覆盖没有移动；这次用参数打开所选账号" = "A folder with that name is already there, so nothing was moved to avoid overwriting it; opened the chosen account directly this time";
+"账号文件夹不在同一个磁盘上，为免长时间复制没有移动；这次用参数打开所选账号" = "The account folders are on different disks, so nothing was moved to avoid a long copy; opened the chosen account directly this time";

@@ -86,7 +86,10 @@ enum ClaudeQuotaAdvisor {
     func open(_ key: String, replacingCurrent: Bool) async throws {
         guard !inProgress else { throw ClaudeDesktopSession.Failure(message: "正在切换 Claude 账号") }
         inProgress = true
-        defer { inProgress = false }
+        // No usage reading while account folders move.
+        let refresher = AccountUsageRefresh.shared, paused = refresher.claudeSuspended
+        refresher.claudeSuspended = true
+        defer { inProgress = false; refresher.claudeSuspended = paused }
         try await ClaudeDesktopSession.open(profile: key == "default" ? nil : UUID(uuidString: key), replacingCurrent: replacingCurrent)
         UserDefaults.standard.set(key, forKey: "claudeDesktop.lastOpened")
     }
