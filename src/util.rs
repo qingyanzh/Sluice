@@ -201,6 +201,15 @@ pub async fn with_binding<F: std::future::Future>(binding: Option<Binding>, f: F
     }
 }
 
+/// Runs the synchronous `f` with `binding` in scope (sockets made later, outside the task
+/// that holds the binding, such as a port-hopping socket factory).
+pub fn in_binding<R>(binding: Option<Binding>, f: impl FnOnce() -> R) -> R {
+    match binding {
+        Some(b) => BINDING.sync_scope(b, f),
+        None => f(),
+    }
+}
+
 /// Pins a socket to the physical interface, or to the interface of the DIRECT policy in
 /// scope. Loopback is left alone: it isn't reachable through that interface, and the TUN
 /// routes never capture it anyway.

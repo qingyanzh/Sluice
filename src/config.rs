@@ -62,6 +62,8 @@ pub enum ProxyDef {
     Muxed { inner: Box<ProxyDef>, mux: crate::singmux::MuxOptions },
     /// Preserve an explicit per-node UDP policy without changing TCP transport.
     UdpDisabled(Box<ProxyDef>),
+    /// Where the node's own connections leave this Mac, and whether QUIC goes through it.
+    Egress { inner: Box<ProxyDef>, egress: NodeEgress },
     Masque(crate::masque::Config),
     TrustTunnel(crate::trust_tunnel::Config),
     Snell(crate::snell::Config),
@@ -142,17 +144,56 @@ pub enum ProxyDef {
     },
 }
 
+/// `interface=` (with `allow-other-interface`, `dns-follow-interface`) pins the node's own
+/// connections to an interface, as on a `direct` policy; `block-quic=true` refuses QUIC
+/// (UDP 443) through the node so browsers fall back to TCP at once instead of timing out on
+/// a node or a path that handles QUIC badly.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeEgress {
+    pub interface: crate::direct::Config,
+    pub block_quic: bool,
+}
+
+impl NodeEgress {
+    fn take(params: &mut HashMap<String, String>) -> Result<Option<Self>> {
+        let block_quic = match params.remove("block-quic").as_deref() {
+            None | Some("false" | "0") => false,
+            Some("true" | "1") => true,
+            Some(_) => bail!("block-quic must be true or false"),
+        };
+        let interface = crate::direct::Config::parse(params)?;
+        let egress = NodeEgress { interface, block_quic };
+        Ok((egress != NodeEgress::default()).then_some(egress))
+    }
+
+    fn parts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        self.interface.to_line(&mut parts);
+        parts.remove(0); // "direct"
+        if self.block_quic { parts.push("block-quic=true".into()); }
+        parts
+    }
+}
+
 impl ProxyDef {
+    /// The node's egress settings, when it has them.
+    pub fn egress(&self) -> Option<&NodeEgress> {
+        match self {
+            Self::Egress { egress, .. } => Some(egress),
+            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => inner.egress(),
+            _ => None,
+        }
+    }
     pub fn underlying(&self) -> &Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => inner.underlying(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying(), _ => self }
     }
     pub fn underlying_mut(&mut self) -> &mut Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => inner.underlying_mut(), _ => self }
+        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying_mut(), _ => self }
     }
     pub fn tls_options(&self) -> crate::transport::TlsOptions {
         match self {
             Self::TlsConfigured { options, .. } => options.clone(),
-            Self::UdpDisabled(inner) | Self::Muxed { inner, .. } => inner.tls_options(),
+            Self::UdpDisabled(inner) | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.tls_options(),
             _ => Default::default(),
         }
     }
@@ -160,12 +201,12 @@ impl ProxyDef {
     pub fn mux_options(&self) -> Option<&crate::singmux::MuxOptions> {
         match self {
             Self::Muxed { mux, .. } => Some(mux),
-            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } => inner.mux_options(),
+            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Egress { inner, .. } => inner.mux_options(),
             _ => None,
         }
     }
     pub fn udp_enabled(&self) -> bool {
-        if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } = self { return inner.udp_enabled(); }
+        if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } = self { return inner.udp_enabled(); }
         if let Self::Snell(config) = self { return config.supports_udp(); }
         !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. }
             | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
@@ -174,7 +215,7 @@ impl ProxyDef {
     pub fn endpoint(&self) -> crate::util::Target {
         let (server, port) = match self {
             Self::UdpDisabled(inner) => return inner.endpoint(),
-            Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } => return inner.endpoint(),
+            Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => return inner.endpoint(),
             Self::Masque(config) => (&config.server, &config.port),
             Self::TrustTunnel(config) => (&config.server, &config.port),
             Self::Snell(config) => (&config.server, &config.port),
@@ -196,6 +237,7 @@ impl ProxyDef {
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
         if let Self::UdpDisabled(inner) = self { return format!("{}, udp=false", inner.to_line(name)); }
+        if let Self::Egress { inner, egress } = self { return format!("{}, {}", inner.to_line(name), egress.parts().join(", ")); }
         if let Self::Muxed { inner, mux } = self { return format!("{}, {}", inner.to_line(name), mux.parts().join(", ")); }
         if let Self::TlsConfigured { inner, options } = self {
             let mut line = inner.to_line(name);
@@ -239,7 +281,7 @@ impl ProxyDef {
             }
         };
         match self {
-            Self::UdpDisabled(_) | Self::TlsConfigured { .. } | Self::Muxed { .. } => unreachable!(),
+            Self::UdpDisabled(_) | Self::TlsConfigured { .. } | Self::Muxed { .. } | Self::Egress { .. } => unreachable!(),
             ProxyDef::Masque(config) => parts.extend(config.parts()),
             ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
             ProxyDef::Snell(config) => parts.extend(config.parts()),
@@ -885,6 +927,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
     };
     let mux = crate::singmux::MuxOptions::take(&mut params)?;
+    let egress = NodeEgress::take(&mut params)?;
     if !params.is_empty() {
         let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
         unknown.sort_unstable();
@@ -904,6 +947,10 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     };
     let def = match stream_tls_options.filter(|options| options.alpn.is_some() || options.client_fingerprint.is_some()) {
         Some(options) => ProxyDef::TlsConfigured { inner: Box::new(def), options },
+        None => def,
+    };
+    let def = match egress {
+        Some(egress) => ProxyDef::Egress { inner: Box::new(def), egress },
         None => def,
     };
     Ok((name.to_string(), if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def }))

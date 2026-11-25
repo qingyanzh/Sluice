@@ -80,6 +80,8 @@ pub struct Router {
     dns: Arc<crate::dns::Resolver>,
     outbounds: HashMap<String, Outbound>,
     udp_disabled: HashSet<String>,
+    /// Nodes with `interface=` (their own connections' binding) or `block-quic=true`.
+    node_egress: HashMap<String, (Option<crate::direct::BoundDirect>, bool)>,
     groups: Vec<GroupDef>,
     proxy_targets: HashMap<String, Target>,
     proxy_defs: Vec<(String, ProxyDef)>,
@@ -286,7 +288,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
     let tls_options = def.tls_options();
     let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
     Ok(match def.underlying().clone() {
-        ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } => unreachable!(),
+        ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } | ProxyDef::Egress { .. } => unreachable!(),
         ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
         ProxyDef::Tuic(config) => Outbound::Tuic(config),
         ProxyDef::Juicity(config) => Outbound::Juicity(config),
@@ -431,6 +433,8 @@ impl Router {
             rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()),
             outbounds,
             udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
+            node_egress: cfg.proxies.iter().filter_map(|(name, def)| def.egress().map(|e| (name.clone(), (
+                (!e.interface.interface.is_empty()).then(|| crate::direct::BoundDirect::new(e.interface.clone())), e.block_quic)))).collect(),
             groups: cfg.groups.clone(),
             ipv6: cfg.general.ipv6.unwrap_or(true),
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
@@ -1543,6 +1547,10 @@ impl Router {
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         if self.udp_disabled.contains(outbound) { bail!("UDP disabled for outbound {outbound:?}"); }
+        if first.port == 443 && self.node_egress.get(outbound).is_some_and(|(_, block_quic)| *block_quic) {
+            bail!("QUIC blocked for outbound {outbound:?} (block-quic=true): the client falls back to TCP");
+        }
+        let binding = self.node_binding(outbound).await?;
         // One absolute deadline for the whole setup (relay hops and protocol handshakes), like
         // opening a TCP stream: a server that accepts TCP and never answers TLS would otherwise
         // hold the flow's task and socket forever, since idle handling starts after setup.
@@ -1572,7 +1580,7 @@ impl Router {
             Outbound::Hysteria(h) => h.open_udp().await?,
             Outbound::Mux(m) => m.open_udp(first).await?,
         }) });
-        let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, setup).await {
+        let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, crate::util::with_binding(binding, setup)).await {
             Ok(result) => result,
             Err(_) => Err(anyhow!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs())),
         };
@@ -1716,7 +1724,22 @@ impl Router {
         })
     }
 
+    /// The binding a node with `interface=` puts its own connections under (`None`: as usual).
+    async fn node_binding(&self, outbound: &str) -> Result<Option<crate::util::Binding>> {
+        match self.node_egress.get(outbound) {
+            Some((Some(bound), _)) => bound.binding().await,
+            _ => Ok(None),
+        }
+    }
+
     fn open_raw<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
+        Box::pin(async move {
+            let binding = self.node_binding(outbound).await?;
+            crate::util::with_binding(binding, self.open_unbound(outbound, target)).await
+        })
+    }
+
+    fn open_unbound<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
         // `[General] ipv6 = false` keeps this Mac off IPv6. A node's own IPv6 exit, asked for by
         // a guard's `exit-family=ipv6` or by an exit check, is the node's business: allowed.
@@ -2826,6 +2849,35 @@ pub(crate) fn option_probe_url(kind: &GroupKind, option: &str, group_url: &str) 
 
 #[cfg(test)]
 mod tests {
+    /// A node's `interface=` and `block-quic=true` survive the profile round trip; the node's
+    /// own connections resolve the interface first (a missing one fails instead of leaving
+    /// by the usual egress), and QUIC through a `block-quic` node fails at once.
+    #[tokio::test]
+    async fn node_interface_and_block_quic() {
+        let line = "Pinned = ss, proxy.example, 8388, encrypt-method=aes-128-gcm, password=pw, interface=sluice-none0, dns-follow-interface=true, block-quic=true";
+        let (_, def) = crate::config::parse_proxy(line).unwrap();
+        let egress = def.egress().unwrap();
+        assert_eq!((egress.interface.interface.as_str(), egress.interface.dns_follow_interface, egress.block_quic), ("sluice-none0", true, true));
+        let again = def.to_line("Pinned");
+        assert_eq!(crate::config::parse_proxy(&again).unwrap().1.to_line("Pinned"), again);
+        assert!(crate::config::parse_proxy("X = ss, p.example, 1, encrypt-method=aes-128-gcm, password=pw, block-quic=maybe").is_err());
+        assert!(crate::config::parse_proxy("X = ss, p.example, 1, encrypt-method=aes-128-gcm, password=pw, allow-other-interface=true").is_err());
+        let (_, plain) = crate::config::parse_proxy("Plain = ss, p.example, 1, encrypt-method=aes-128-gcm, password=pw").unwrap();
+        assert!(plain.egress().is_none());
+
+        let cfg = Config::parse(&format!("[Proxy]\n{line}\nQuic = ss, proxy.example, 8388, encrypt-method=aes-128-gcm, password=pw, block-quic=true\n[Rule]\nFINAL,Pinned\n")).unwrap();
+        let router = Router::new(&cfg).unwrap();
+        let web = Target::new("example.com", 443);
+        let error = router.open("Pinned", &web).await.err().unwrap();
+        assert!(format!("{error:#}").contains("interface sluice-none0 is not available"), "{error:#}");
+        let quic = router.open_udp("Quic", &web).await.err().unwrap();
+        assert!(quic.to_string().contains("QUIC blocked"), "{quic}");
+        // Other UDP still goes through the node.
+        if let Err(other) = router.open_udp("Quic", &Target::new("127.0.0.1", 53)).await {
+            assert!(!other.to_string().contains("QUIC blocked"), "{other}");
+        }
+    }
+
     #[test]
     fn direct_in_a_manual_group_is_tested_against_a_directly_reachable_site() {
         let group = crate::config::DEFAULT_TEST_URL;

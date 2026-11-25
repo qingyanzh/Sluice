@@ -402,6 +402,7 @@ struct SettingsSectionContent: View {
                                     detail: "自动开启上次使用的系统代理或增强模式",
                                     isOn: $core.autoStart, status: "", statusOn: core.autoStart)
                         LoginItemCard()
+                        LinkControlCard()
                         UpdateSettingsCard()
                     }
         case .appearance:
@@ -427,6 +428,21 @@ struct SettingsSectionContent: View {
                         ReportsSettingsCard()
                     }
         }
+    }
+}
+
+/// Whether `sluice://` links (Shortcuts, scripts, other apps) may change settings without
+/// asking each time. Off by default: any web page can open a link.
+private struct LinkControlCard: View {
+    @EnvironmentObject var core: Core
+    @State private var allowed: Bool?
+
+    var body: some View {
+        FeatureCard(icon: "link", title: "允许链接控制 Sluice",
+                    detail: "快捷指令、脚本和其他应用可用 sluice:// 链接开关代理、切换配置和节点；关闭时每次先询问",
+                    isOn: Binding(get: { allowed ?? core.preferences.bool(forKey: URLCommand.allowKey) },
+                                  set: { allowed = $0; core.preferences.set($0, forKey: URLCommand.allowKey) }),
+                    status: "", statusOn: allowed ?? core.preferences.bool(forKey: URLCommand.allowKey))
     }
 }
 

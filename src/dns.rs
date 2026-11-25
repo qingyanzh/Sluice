@@ -338,6 +338,8 @@ pub enum Server {
     Tls { host: String, port: u16 },
     /// DNS over QUIC: `quic://host[:port]`.
     Quic { host: String, port: u16 },
+    /// DNS over HTTPS on HTTP/3: `h3://host[:port]/path`.
+    Https3 { host: String, port: u16, path: String },
     /// The system's own servers (`system`, `syslib`).
     System,
 }
@@ -375,6 +377,11 @@ impl Server {
             let (host, port) = encrypted(auth, 443)?;
             return Ok(Server::Https { host, port, path: path.to_string() });
         }
+        if let Some(rest) = s.strip_prefix("h3://") {
+            let (auth, path) = rest.find('/').map_or((rest, "/dns-query"), |i| (&rest[..i], &rest[i..]));
+            let (host, port) = encrypted(auth, 443)?;
+            return Ok(Server::Https3 { host, port, path: path.to_string() });
+        }
         if let Some(rest) = s.strip_prefix("tls://") {
             let (host, port) = encrypted(rest, 853)?;
             return Ok(Server::Tls { host, port });
@@ -384,7 +391,7 @@ impl Server {
             return Ok(Server::Quic { host, port });
         }
         if s.contains("://") {
-            bail!("unsupported DNS server {s:?} (use https://, tls://, quic:// or an IP address)");
+            bail!("unsupported DNS server {s:?} (use https://, h3://, tls://, quic:// or an IP address)");
         }
         let (h, port) = host_port(s, 53)?;
         let ip: IpAddr = h.parse().with_context(|| format!("DNS server {s:?} must be an IP address"))?;
@@ -392,7 +399,7 @@ impl Server {
     }
 
     pub fn is_encrypted(&self) -> bool {
-        matches!(self, Server::Https { .. } | Server::Tls { .. } | Server::Quic { .. })
+        matches!(self, Server::Https { .. } | Server::Https3 { .. } | Server::Tls { .. } | Server::Quic { .. })
     }
 }
 
@@ -403,6 +410,7 @@ impl std::fmt::Display for Server {
             Server::Https { host, port, path } => write!(f, "https://{}{path}", Target::new(host, *port)),
             Server::Tls { host, port } => write!(f, "tls://{}", Target::new(host, *port)),
             Server::Quic { host, port } => write!(f, "quic://{}", Target::new(host, *port)),
+            Server::Https3 { host, port, path } => write!(f, "h3://{}{path}", Target::new(host, *port)),
             Server::System => write!(f, "system"),
         }
     }
@@ -761,6 +769,63 @@ async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
         bail!("DoQ {host}: short answer");
     }
     Ok(resp[2..].to_vec())
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// Accept a loopback test server's self-signed certificate.
+    static DOH3_TEST_INSECURE: ();
+}
+
+/// RFC 8484 over HTTP/3: like DoH, from this Mac over QUIC (so, like DoQ, it cannot go
+/// through a proxy). One connection per query, as for DoQ.
+async fn doh3_exchange(host: &str, port: u16, path: &str, msg: &[u8]) -> Result<Vec<u8>> {
+    use bytes::Buf;
+    const MAX_MESSAGE: usize = 65535;
+    let addr = BOOTSTRAP
+        .scope((), crate::util::resolve(host, port))
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("{host}: no address"))?;
+    #[cfg(test)]
+    let insecure = DOH3_TEST_INSECURE.try_with(|_| ()).is_ok();
+    #[cfg(not(test))]
+    let insecure = false;
+    let tls = crate::trojan::quic_tls_config(insecure, b"h3")?;
+    let config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls)?));
+    let endpoint =
+        quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?;
+    let conn = endpoint.connect_with(config, addr, host)?.await.context("QUIC handshake")?;
+    let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await?;
+    let driver = tokio::spawn(async move { let _ = driver.wait_idle().await; });
+    let result = async {
+        let request = http::Request::builder()
+            .method("POST")
+            .uri(format!("https://{}{path}", Target::new(host, port)))
+            .header("content-type", "application/dns-message")
+            .header("accept", "application/dns-message")
+            .body(())?;
+        let mut stream = sender.send_request(request).await?;
+        stream.send_data(Bytes::copy_from_slice(msg)).await?;
+        stream.finish().await?;
+        let response = stream.recv_response().await?;
+        if response.status() != http::StatusCode::OK { bail!("DoH3 {host}: HTTP {}", response.status()); }
+        let mut out = Vec::new();
+        while let Some(mut chunk) = stream.recv_data().await? {
+            if out.len() + chunk.remaining() > MAX_MESSAGE { bail!("DoH3 {host}: answer larger than a DNS message"); }
+            while chunk.has_remaining() {
+                let part = chunk.chunk();
+                out.extend_from_slice(part);
+                let n = part.len();
+                chunk.advance(n);
+            }
+        }
+        Ok(out)
+    }.await;
+    conn.close(0u32.into(), b"");
+    driver.abort();
+    result
 }
 
 // ---------------------------------------------------------------- [Host]
@@ -1501,6 +1566,10 @@ async fn ask(up: Arc<Upstream>, wire: Arc<[u8]>, follow: bool) -> Result<Vec<u8>
                 if follow { doq_route_allows(host, *port).await?; }
                 doq_exchange(host, *port, &wire).await
             }
+            Server::Https3 { host, port, path } => {
+                if follow { doq_route_allows(host, *port).await?; }
+                doh3_exchange(host, *port, path, &wire).await
+            }
         }
     };
     // Encrypted servers may need a TLS handshake (and a proxy) first: give them longer.
@@ -1749,9 +1818,46 @@ mod tests {
         );
         assert_eq!(Server::parse("tls://8.8.8.8").unwrap(), Server::Tls { host: "8.8.8.8".into(), port: 853 });
         assert_eq!(Server::parse("quic://dns.adguard.com:784").unwrap(), Server::Quic { host: "dns.adguard.com".into(), port: 784 });
+        assert_eq!(Server::parse("h3://dns.google/dns-query").unwrap(), Server::Https3 { host: "dns.google".into(), port: 443, path: "/dns-query".into() });
+        assert_eq!(Server::parse("h3://[2001:db8::1]:8443").unwrap(), Server::Https3 { host: "2001:db8::1".into(), port: 8443, path: "/dns-query".into() });
+        assert_eq!(Server::parse("h3://dns.google/q").unwrap().to_string(), "h3://dns.google:443/q");
+        assert!(Server::parse("h3://dns.google").unwrap().is_encrypted());
         assert_eq!(Server::parse("syslib").unwrap(), Server::System);
         assert!(Server::parse("dns.google").is_err());
-        assert!(Server::parse("h3://x").is_err());
+    }
+
+    /// A DoH3 query is POSTed as application/dns-message over HTTP/3 and the answer read back.
+    #[tokio::test]
+    async fn doh3_posts_the_query_and_reads_the_answer() {
+        use bytes::Buf;
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
+        let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = endpoint.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let conn = endpoint.accept().await.unwrap().await.unwrap();
+            let mut http = h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(conn)).await.unwrap();
+            let resolver = http.accept().await.unwrap().unwrap();
+            let (request, mut stream) = resolver.resolve_request().await.unwrap();
+            assert_eq!((request.method().as_str(), request.uri().path()), ("POST", "/q"));
+            assert_eq!(request.headers()["content-type"], "application/dns-message");
+            let mut body = Vec::new();
+            while let Some(mut chunk) = stream.recv_data().await.unwrap() { body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining())); }
+            let mut answer = body.clone();
+            answer.extend_from_slice(b"-answer");
+            stream.send_response(http::Response::builder().status(200).body(()).unwrap()).await.unwrap();
+            stream.send_data(Bytes::from(answer)).await.unwrap();
+            stream.finish().await.unwrap();
+            let _ = http.accept().await;
+        });
+        let reply = tokio::time::timeout(Duration::from_secs(5),
+            DOH3_TEST_INSECURE.scope((), doh3_exchange("127.0.0.1", port, "/q", b"query"))).await.unwrap().unwrap();
+        assert_eq!(reply, b"query-answer");
+        server.abort();
     }
 
     #[test]

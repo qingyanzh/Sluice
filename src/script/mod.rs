@@ -5,12 +5,15 @@ pub(crate) mod dns;
 mod events;
 mod capabilities;
 mod http_client;
+mod worker;
+pub use worker::{enable_process_host, worker_main};
+use worker::{Bridge, LocalBridge, ProcessWorker, WorkerJob};
 pub(crate) mod http;
 pub use config::ScriptConfig;
 use std::{collections::HashMap, sync::{Arc, Mutex, RwLock, Weak, mpsc}, time::{Duration, Instant}};
 use anyhow::{anyhow, Result};
 use rquickjs::{Context, Function, Module, Runtime};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use crate::router::Router;
 
@@ -25,7 +28,7 @@ pub fn parse_cron(expression: &str) -> Result<croner::Cron> {
     Ok(croner::parser::CronParser::builder().seconds(croner::parser::Seconds::Optional).build().parse(expression)?)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptRun {
     pub name: String,
     #[serde(rename = "type")]
@@ -59,25 +62,49 @@ impl ScriptHost {
     pub fn new(cfg: &crate::config::Config) -> Arc<Self> {
         let (queue, receiver) = mpsc::sync_channel::<Job>(256);
         let receiver = Arc::new(Mutex::new(receiver));
+        let uid = cfg.script_store_uid;
+        let ne = cfg.general.enhanced_backend.as_deref() == Some("network-extension");
+        let memory_mb = if ne { 16 } else { 32 };
         for index in 0..2 {
             let receiver = receiver.clone();
-            let ne = cfg.general.enhanced_backend.as_deref() == Some("network-extension");
             std::thread::Builder::new().name(format!("sluice-script-{index}")).spawn(move || {
                 let mut rt = None;
                 let mut cache = HashMap::new();
+                let mut process: Option<ProcessWorker> = None;
+                let mut host_failed = false;
                 loop {
                     let Ok(job) = receiver.lock().unwrap().recv() else { break };
                     if job.reply.is_closed() { continue; }
-                    let runtime = rt.get_or_insert_with(|| {
-                        let runtime = Runtime::new().expect("QuickJS runtime");
-                        runtime.set_memory_limit(if ne {16} else {32} * 1024*1024);
-                        runtime.set_max_stack_size(512*1024);
-                        runtime
-                    });
-                    let output = run(runtime, &mut cache, &job);
-                    let failed = output.run.error.is_some() || runtime.is_job_pending();
+                    let bridge = Arc::new(LocalBridge::new(job.script.clone(), job.router.clone(), job.handle.clone(), job.store.clone(), job.canceled.clone()));
+                    let work = WorkerJob::new(&job.script, job.globals.clone());
+                    if let Some(exe) = worker::process_host().filter(|_| !host_failed) {
+                        if process.is_none() {
+                            match ProcessWorker::spawn(exe, uid, memory_mb) {
+                                Ok(worker) => process = Some(worker),
+                                Err(e) => { log::warn!("script worker unavailable, scripts run in the kernel: {e:#}"); host_failed = true; }
+                            }
+                        }
+                    }
+                    let output = match process.as_mut() {
+                        Some(worker) => worker.execute(work, &bridge).unwrap_or_else(|e| {
+                            process = None;
+                            Output { value: json!({}), run: ScriptRun { name: job.script.name.clone(), kind: job.script.kind.clone(), time_ms: crate::live::now_ms(),
+                                outcome: "error".into(), error: Some(format!("{e:#}")), ..Default::default() } }
+                        }),
+                        None => {
+                            let runtime = rt.get_or_insert_with(|| {
+                                let runtime = Runtime::new().expect("QuickJS runtime");
+                                runtime.set_memory_limit(memory_mb * 1024 * 1024);
+                                runtime.set_max_stack_size(512*1024);
+                                runtime
+                            });
+                            let output = run(runtime, &mut cache, &work, bridge.clone());
+                            if output.run.error.is_some() || runtime.is_job_pending() { rt = None; }
+                            output
+                        }
+                    };
+                    bridge.finish();
                     let _ = job.reply.send(output);
-                    if failed { rt = None; }
                 }
             }).expect("script worker thread");
         }
@@ -146,11 +173,11 @@ pub async fn load(cfg: &mut crate::config::Config, base: &std::path::Path, stric
     Ok(())
 }
 
-fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output {
+fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, bridge: Arc<dyn Bridge>) -> Output {
     let started = Instant::now();
-    let deadline = started + job.script.limit();
-    let canceled=job.canceled.clone();
-    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline || canceled.load(std::sync::atomic::Ordering::Acquire))));
+    let deadline = started + job.limit();
+    let stop = bridge.clone();
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline || stop.stopped())));
     let rejected=Arc::new(Mutex::new(HashMap::<u64,String>::new()));
     let rejections=rejected.clone();
     rt.set_host_promise_rejection_tracker(Some(Box::new(move |_,promise,reason,handled| {
@@ -161,62 +188,34 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
     })));
     let done = Arc::new(Mutex::new(None::<Value>));
     let notes = Arc::new(Mutex::new(Vec::new()));
-    let (tx, rx) = mpsc::channel::<(u32, Value)>();
-    let tasks = Arc::new(Mutex::new(Vec::<tokio::task::JoinHandle<()>>::new()));
     let result: Result<()> = (|| {
         let context = Context::full(rt)?;
         context.with(|ctx| -> Result<()> {
             let d = done.clone();
             ctx.globals().set("__done", Function::new(ctx.clone(), move |v: String| { let mut d = d.lock().unwrap(); if d.is_none() { *d = serde_json::from_str(&v).ok(); } })?)?;
-            let n = notes.clone(); let name = job.script.name.clone(); let debug = job.script.debug;
+            let n = notes.clone(); let debug = job.debug; let b = bridge.clone();
             ctx.globals().set("__log", Function::new(ctx.clone(), move |level: String, message: String| {
-                log::log!(target: &format!("script:{name}"), match level.as_str() {"warn" => log::Level::Warn, "error" => log::Level::Error, _ => log::Level::Info}, "{message}");
+                b.log(&level, &message);
                 let mut notes = n.lock().unwrap(); if debug && notes.len() < 100 { notes.push(message.chars().take(2048).collect()); }
             })?)?;
-            let store = job.store.clone(); let scope = job.script.path.clone();
-            ctx.globals().set("__store", Function::new(ctx.clone(), move |op: String, key: String, value: String| -> String {
-                if op == "read" { json!(store.read(&scope, &key)).to_string() }
-                else { let value = serde_json::from_str::<Value>(&value).ok(); match value { Some(Value::String(v)) => json!(store.write(&scope, &key, Some(v)).is_ok()).to_string(), Some(Value::Null) => json!(store.write(&scope, &key, None).is_ok()).to_string(), _ => "false".into() } }
-            })?)?;
-            let router = job.router.clone(); let handle = job.handle.clone();
-            let cookies=Arc::new(Mutex::new(http_client::CookieJar::default()));
-            let task_list = tasks.clone();
-            // The limit of 20 requests in flight is kept here, where the requests run: the
-            // script can drop its own callbacks (`__reply`), which must not free a slot while
-            // the request is still going. A slot is released when the request has finished.
-            let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            ctx.globals().set("__http", Function::new(ctx.clone(), move |id: u32, method: String, options: String| {
-                let tx = tx.clone(); let router = router.clone(); let cookies=cookies.clone();
-                use std::sync::atomic::Ordering;
-                if in_flight.fetch_add(1, Ordering::AcqRel) >= HTTP_IN_FLIGHT {
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
-                    let _ = tx.send((id, json!({"error":"too many HTTP requests","response":null,"data":null})));
-                    return;
-                }
-                let in_flight = in_flight.clone();
-                let task = handle.spawn(async move {
-                    let result = http_client::request(router, &method, &options, cookies).await;
-                    in_flight.fetch_sub(1, Ordering::AcqRel);
-                    let _ = tx.send((id, result));
-                });
-                let mut tasks = task_list.lock().unwrap();
-                tasks.retain(|t| !t.is_finished());
-                tasks.push(task);
-            })?)?;
+            let b = bridge.clone();
+            ctx.globals().set("__store", Function::new(ctx.clone(), move |op: String, key: String, value: String| -> String { b.store(&op, &key, &value) })?)?;
+            let b = bridge.clone();
+            ctx.globals().set("__http", Function::new(ctx.clone(), move |id: u32, method: String, options: String| b.http(id, method, options))?)?;
             let mut globals = job.globals.clone();
-            globals["$argument"] = json!(job.script.argument);
-            globals["$script"] = json!({"name":job.script.name,"type":job.script.kind,"startTime":crate::live::now_ms(),"sessionID":format!("{:016x}",rand::random::<u64>())});
+            globals["$argument"] = json!(job.argument);
+            globals["$script"] = json!({"name":job.name,"type":job.kind,"startTime":crate::live::now_ms(),"sessionID":format!("{:016x}",rand::random::<u64>())});
             globals["$environment"] = json!({"system": if cfg!(target_os="macos") {"macOS"} else {"Linux"}, "sluice-version":env!("SLUICE_VERSION"), "language":"zh-Hans"});
             ctx.eval::<(), _>(format!("Object.assign(globalThis, {});", globals))?;
             ctx.eval::<(), _>(include_str!("bootstrap.js"))?;
-            capabilities::install(&ctx, job)?;
-            let source = job.script.source.as_deref().ok_or_else(|| anyhow!("{}", job.script.error.as_deref().unwrap_or("script source not loaded")))?;
-            let key = format!("{}:{}", job.script.path, blake3::hash(source.as_bytes()));
+            capabilities::install(&ctx, bridge.clone())?;
+            let source = job.source.as_deref().ok_or_else(|| anyhow!("{}", job.source_error.as_deref().unwrap_or("script source not loaded")))?;
+            let key = format!("{}:{}", job.path, blake3::hash(source.as_bytes()));
             let module = if let Some(bytes) = cache.get(&key) {
                 // Only bytecode compiled by this worker is loaded; never accept external bytecode.
                 unsafe { Module::load(ctx.clone(), bytes) }?
             } else {
-                let module = Module::declare(ctx.clone(), job.script.path.clone(), source)?;
+                let module = Module::declare(ctx.clone(), job.path.clone(), source)?;
                 if cache.len() >= 64 || cache.values().map(Vec::len).sum::<usize>() > 4*1024*1024 { cache.clear(); }
                 let bytecode = module.write(Default::default())?;
                 if bytecode.len() <= 4*1024*1024 {
@@ -228,12 +227,12 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
             let (_, promise) = module.eval()?;
             let outcome = (|| -> Result<()> {
                 loop {
-                    if Instant::now() >= deadline || job.reply.is_closed() { return Err(anyhow!("script timed out or canceled")); }
+                    if Instant::now() >= deadline || bridge.stopped() { return Err(anyhow!("script timed out or canceled")); }
                     if promise.state() == rquickjs::promise::PromiseState::Rejected { promise.result::<()>().unwrap()?; }
                     if done.lock().unwrap().is_some() { break; }
-                    if let Some((id, result)) = rx.try_iter().next() { ctx.eval::<(), _>(format!("__reply({id},{result});"))?; }
+                    if let Some((id, result)) = bridge.poll() { ctx.eval::<(), _>(format!("__reply({id},{result});"))?; }
                     ctx.eval::<(), _>("__tick();")?;
-                    while ctx.execute_pending_job() { if Instant::now() >= deadline || job.reply.is_closed() { return Err(anyhow!("script timed out or canceled")); } }
+                    while ctx.execute_pending_job() { if Instant::now() >= deadline || bridge.stopped() { return Err(anyhow!("script timed out or canceled")); } }
                     if done.lock().unwrap().is_some() { break; }
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -242,13 +241,13 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &Job) -> Output 
             outcome.map_err(|e| if e.to_string().contains("Exception") { anyhow!("{:?}", ctx.catch()) } else { e })
         })
     })();
-    for task in tasks.lock().unwrap().drain(..) { task.abort(); }
-    if let Err(e) = job.store.flush() { log::warn!("script store: {e:#}"); }
+    // The runtime outlives the run: it must not keep this run's bridge.
+    rt.set_interrupt_handler(None);
     let result=result.and_then(|_| match rejected.lock().unwrap().values().next() {Some(reason)=>Err(anyhow!("{reason}")),None=>Ok(())});
     let error = result.err().map(|e| if Instant::now() >= deadline { "script timed out".into() } else { format!("{e:#}") });
     let value = if error.is_none() { done.lock().unwrap().take().unwrap_or(json!({})) } else { json!({}) };
     let notes = notes.lock().unwrap().clone();
-    Output {value, run: ScriptRun {name: job.script.name.clone(), kind: job.script.kind.clone(), time_ms: crate::live::now_ms(), ms: started.elapsed().as_millis() as u64, outcome: if error.is_some() {"error"} else {"done"}.into(), error, notes} }
+    Output {value, run: ScriptRun {name: job.name.clone(), kind: job.kind.clone(), time_ms: crate::live::now_ms(), ms: started.elapsed().as_millis() as u64, outcome: if error.is_some() {"error"} else {"done"}.into(), error, notes} }
 }
 
 pub use events::notifications;

@@ -266,7 +266,8 @@ impl Hy2Server {
             let mut sock: Arc<dyn quinn::AsyncUdpSocket> = match &self.hop {
                 None => quinn::TokioRuntime.wrap_udp_socket(udp_socket_std(&addr)?)?,
                 Some((ports, interval)) => {
-                    let make = Box::new(move || quinn::TokioRuntime.wrap_udp_socket(udp_socket_std(&addr)?));
+                    let binding = crate::util::binding();
+                    let make = Box::new(move || quinn::TokioRuntime.wrap_udp_socket(crate::util::in_binding(binding.clone(), || udp_socket_std(&addr))?));
                     Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             };

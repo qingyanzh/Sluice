@@ -6,6 +6,7 @@
 
 ## 当前状态
 
+- **对照 Surge 补的功能（2026-11-25，未提交）**：系统代理例外、拒绝空响应、节点 `interface=`/`block-quic=`、模块逐行忽略、`sluice://` 链接、DoH3、局域网设备视图、脚本沙盒子进程；见同日开发记录。脚本子进程的沙盒在本机无法验证，需真机确认。
 - **2.0.1 之后未发布、未提交的网络保护改动（2026-11-25）**：root 内核按配置所属用户解析 MITM 证书等路径；断网保护只由用户操作解除、启动失败时保持开启、只放行 Helper 内核自己的 utun、其他代理软件运行时也开启；被其他程序抢走系统代理或路由时立即夺回并说明是谁；应用崩溃时 Helper 保留内核和系统代理，重新打开后接管；守护记录分开保存真实拒绝与等待验证。Helper 协议升到 7，需安装新版后在真机按 T-80、T-81、T-82 验证。邮件守护“异常/无数据”原因未确认。
 - **正式版本 2.0.1（2026-11-24 已发布）**：`Cargo.toml`、应用、内核与 Tunnel 版本一致；Apple 芯片、Intel、通用 DMG 共用构建号 `20261124155039`，官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板均已上线。运行代码发布提交 `4e38056`，基于 GitHub `27a8767`，包含此前未发布的开发成果。
 - **发布内容**：全局节点库与升级迁移、自定义配置主线、智能配置托管、脚本与模块、协议与审查修复；最新主侧栏与高级配置窗口、独立设置窗口、墨蓝石板深色外观、增强模式换网路由自愈、守护等待验证计数拆分、账号卡片和 Claude 账号恢复都已进入安装包。旧开发记录中的“未提交/未打包/未发布”描述当时状态，不再代表当前官网。
@@ -186,12 +187,28 @@
 
 联网状态与守护提示已完成源码和隔离测试；下次安装更新后，在专用测试网络按 T-79 验证 Wi-Fi 保持连接但上游断开、认证失效、代理出口失效及恢复，核对实际提示和保护连续性。不要为验收切断当前工作的网络。
 
+**F. 对照 Surge 的取舍（2026-11-25 定）**：Surge 只作参考，按对 Sluice 用户的价值决定做不做，不为兼容而做。已做：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备视图、脚本子进程。不做：`generic` 脚本、WebView 引擎、媒体通知、Panel、`USER-AGENT`/`DEVICE-NAME` 规则、`#!include`、iCloud 同步、Ponte/远程管理、DHCP 服务、只为数量的协议变体。暂缓（用户决定）：重新启用 CI 与真机验收、Developer ID 签名与公证。
+
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
+- `AccountUsageRefreshTests.testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed` 在 Claude 文件夹交换（`3509dd6`）后失败：期望 `Claude`、实际 `Default`，需确认测试还是实现该改。
 - ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
 - Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-25 对照 Surge 取舍后补的功能：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备、脚本子进程
+
+- **范围**：用户要求对照 Surge 取其精华、不为兼容而做，CI 重启与签名公证暂缓，其余先完成。NE 三项、同网卡换网 DNS、HTTP/3 上传截断已由前一条记录修好，本条不重复。
+- **系统代理例外**：Helper `HelperSystemProxy.localExceptions`（本机、`*.local`、私有/链路本地/CGNAT、IPv6 ULA 与链路本地）在接管时追加到用户原有例外之后并设 `ExcludeSimpleHostnames`，`ExceptionsList`/`ExcludeSimpleHostnames` 作为一组纳入快照，关闭时恢复；重复接管不重复追加。需要安装新 Helper 才生效，协议号不变。
+- **拒绝空响应**：`rewrite::Rejection`，URL 重写新增 `reject-200|img|dict|array`（`reject` 仍为 404），MITM 按类型回应。规则里的 `REJECT-DROP`/`REJECT-TINYGIF`/`REJECT-NO-DROP` 在 `rule::policy_name` 归为 `REJECT`：此前模块检查放行它们但路由不认识，会让整个配置载入失败。
+- **节点网卡与禁用 QUIC**：`config::NodeEgress`（`ProxyDef::Egress` 包装）；`Router::node_binding` 在 `open_raw`/`open_udp` 外套 `util::with_binding`，端口跳跃的建套接字闭包（`util::in_binding`）和 Snell UDP 任务带上绑定；`block-quic=true` 让 UDP 443 立即失败。
+- **模块逐行忽略**：`module::sift` 对每行单独解析，不支持的行、引用不存在策略的规则、模块不允许改的设置只忽略本行，记入 `ModuleStatus.ignored`，模块卡片“已忽略 N 行”可展开；严格检查不因此拒绝。整体不合规（禁用节、跨行的 DNS 校验、远程模块引用本地文件）仍整块跳过。
+- **链接控制**：`URLCommand.swift`，`AppDelegate.application(_:open:)`，打包脚本的 Info.plist 注册 `sluice` scheme。快捷指令用“打开 URL”调用；App Intents 需要 Xcode 的元数据处理，SwiftPM 构建做不了，所以不做。除打开页面外默认逐次询问，“设置 → 通用 → 允许链接控制 Sluice”可关闭询问。
+- **DoH3**：`dns::Server::Https3`（`h3://`），每次查询一条 QUIC 连接，和 DoQ 一样只能直连；本地 HTTP/3 服务端测试覆盖。
+- **局域网设备**：`LANDevices.swift`，“代理服务”页开启局域网共享时显示，按连接来源（`AppNames.remoteDevice`）汇总最近和活动连接，后台用反向解析和 `arp`/`ndp` 查名称与 MAC。不改内核。
+- **脚本子进程**：`src/script/worker.rs`。`Bridge` 是脚本能访问内核的全部入口，`LocalBridge` 在内核里回答；`sluice run` 调 `enable_process_host` 后每个脚本线程用一个 `sluice script-worker` 子进程（`env_clear`，root 时降为配置所属用户，再 `sandbox_init("pure-computation")`），调用经长度前缀 JSON 帧往返，超过时限 2 秒未结束则结束并重建。NE、测试和子进程起不来时退回进程内执行。**本机无法验证沙盒**：在这台 macOS 27.2.1 上，从当前会话启动的任何程序（包括最简单的 C 程序和 `sandbox-exec -n pure-computation`）一进入命名沙盒就被 SIGKILL，在工具沙盒外也一样，所以真实子进程会在这里起不来并退回进程内执行。协议、取消、超时和子进程退出由管道上的进程内测试覆盖；需在用户机器上确认子进程能进入沙盒（看日志里有没有“script worker unavailable”）。
+- **验证**：内核全量 695 通过、1 忽略，Clippy 通过；`swift build` 无警告；Swift 全量 769 项、12 跳过，意外失败 2 项：本地化测试的键已同步修复；`AccountUsageRefreshTests.testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed` 期望文件夹名 `Claude`、实际是 `Default`，来自提交 `3509dd6` 的 Claude 文件夹交换，与本次无关，未处理。未在真实界面上点按验证，未安装 Helper，未提交、未打包。
 
 ### 2026-11-25 MITM 通配时写入可见的常见 API 排除项；MITM 弹出框开关不再跳动
 

@@ -615,7 +615,15 @@ impl Session {
                 debug!("URL rewrite {url} -> {code} {to}");
                 return Ok(simple(StatusCode::from_u16(code)?, Some(&to)));
             }
-            UrlOutcome::Reject => return Ok(simple(StatusCode::NOT_FOUND, None)),
+            UrlOutcome::Reject(rejection) => {
+                debug!("URL rewrite {url} -> {rejection:?}");
+                let (status, kind, body) = rejection.response();
+                let mut response = Response::new(full(if req.method() == http::Method::HEAD { Vec::new() } else { body.to_vec() }));
+                *response.status_mut() = StatusCode::from_u16(status)?;
+                if let Some(kind) = kind { response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind)); }
+                response.headers_mut().insert(header::CONTENT_LENGTH, body.len().into());
+                return Ok(response);
+            }
             UrlOutcome::Rewritten(to) => url = to,
         }
         if let Some(map) = rw.local.iter().find(|map| map.matches(&url)) {

@@ -245,7 +245,7 @@ struct RewriteEntry: Equatable {
         pattern = first
         switch kind {
         case .url:
-            guard tokens.count == 3, ["302", "307", "reject", "header"].contains(tokens[2].lowercased()) else { return nil }
+            guard tokens.count == 3, ["302", "307", "reject", "reject-200", "reject-img", "reject-dict", "reject-array", "header"].contains(tokens[2].lowercased()) else { return nil }
             replacement = tokens[1]; action = tokens[2].lowercased()
         case .header:
             guard tokens.count >= 3, ["header-add", "header-del", "header-replace"].contains(tokens[1].lowercased()) else { return nil }
@@ -260,7 +260,7 @@ struct RewriteEntry: Equatable {
         let render = RewriteTokens.render
         let direction = response ? "http-response" : "http-request"
         switch kind {
-        case .url: return [pattern, action == "reject" && replacement.isEmpty ? "_" : replacement, action].map(render).joined(separator: " ")
+        case .url: return [pattern, action.hasPrefix("reject") && replacement.isEmpty ? "_" : replacement, action].map(render).joined(separator: " ")
         case .header: return ([direction, pattern, action, headerName] + (action == "header-del" ? [] : [headerValue])).map(render).joined(separator: " ")
         case .body: return ([direction, pattern] + pairs.flatMap { [$0.pattern, $0.replacement] }).map(render).joined(separator: " ")
         case .local:
@@ -269,7 +269,7 @@ struct RewriteEntry: Equatable {
     }
     var detail: String {
         switch kind {
-        case .url: action == "reject" ? L("拒绝请求") : "\(action == "header" ? L("内部改写") : action) → \(replacement)"
+        case .url: action.hasPrefix("reject") ? L(action == "reject" ? "拒绝请求" : action == "reject-200" ? "拒绝：空响应" : action == "reject-dict" ? "拒绝：空 JSON 对象" : action == "reject-array" ? "拒绝：空 JSON 数组" : "拒绝：透明图片") : "\(action == "header" ? L("内部改写") : action) → \(replacement)"
         case .header: "\(L(response ? "响应" : "请求")) · \(L(action == "header-add" ? "追加" : action == "header-del" ? "删除" : "替换")) · \(headerName) \(action == "header-del" ? "" : headerValue)"
         case .body: L(response ? "响应" : "请求") + " · " + pairs.map { "\($0.pattern) → \($0.replacement)" }.joined(separator: "；")
         case .local: "\(status) · \(dataType) · \(data)"

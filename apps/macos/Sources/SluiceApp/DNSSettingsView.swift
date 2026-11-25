@@ -7,7 +7,7 @@ struct DNSSettingsView: View {
 
     static let fields: [(String, String, String)] = [
         ("dns-server", "普通 DNS 服务器", "留空使用系统 DNS，多台服务器用逗号分隔"),
-        ("encrypted-dns-server", "加密 DNS 服务器", "https://、tls:// 或 quic://，多台用逗号分隔"),
+        ("encrypted-dns-server", "加密 DNS 服务器", "https://、h3://、tls:// 或 quic://，多台用逗号分隔"),
         ("dns-bootstrap-server", "引导 DNS 服务器", "解析代理节点和 DNS 服务器的域名"),
         ("fake-ip-range", "Fake IP 地址段", "默认 198.18.0.0/15")
     ]
