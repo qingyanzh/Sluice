@@ -22,7 +22,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 | `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。 |
 | `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
 | `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）。 |
-| `vendor/h3/` | 打过补丁的 h3，补丁说明见 `SLUICE-PATCH.md`。 |
+| `vendor/h3/`、`vendor/h3-quinn/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传），补丁说明见各自的 `SLUICE-PATCH.md`。 |
 | `resources/` | 内置 GeoIP 数据库与 Sparkle 公钥，来源和校验值见 `resources/README.md`。 |
 | `docs/` | 用户指南、Helper、发布、测试矩阵、设计语言。 |
 

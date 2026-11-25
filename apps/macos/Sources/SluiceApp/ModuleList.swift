@@ -144,8 +144,10 @@ struct ModuleStatus: Decodable, Equatable {
     var lines: Int = 0
     var error: String?
     var skipped: String?
+    /// The latest download failed or was not a module: the last usable copy applies.
+    var stale: String?
 
-    enum CodingKeys: String, CodingKey { case name, location, enabled, title, description, arguments, lines, error, skipped }
+    enum CodingKeys: String, CodingKey { case name, location, enabled, title, description, arguments, lines, error, skipped, stale }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
@@ -157,6 +159,7 @@ struct ModuleStatus: Decodable, Equatable {
         lines = try c.decodeIfPresent(Int.self, forKey: .lines) ?? 0
         error = try c.decodeIfPresent(String.self, forKey: .error)
         skipped = try c.decodeIfPresent(String.self, forKey: .skipped)
+        stale = try c.decodeIfPresent(String.self, forKey: .stale)
     }
 }
 
@@ -341,6 +344,12 @@ private struct ModuleCard: View {
             if !arguments.isEmpty {
                 Text(arguments.compactMap { $0.count == 3 ? "\($0[0]) = \($0[2])" : nil }.joined(separator: L("，")))
                     .font(DS.codeSmall).foregroundStyle(DS.ink2).lineLimit(2)
+            }
+            if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn)
+                    Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {

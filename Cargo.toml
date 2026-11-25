@@ -84,6 +84,12 @@ rquickjs = { version = "0.14.0", features = ["loader", "array-buffer"] }
 croner = "4.0.3"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
+[dev-dependencies]
+# Paused clocks for deadline tests (`tokio::test(start_paused = true)`).
+tokio = { version = "1", features = ["full", "test-util"] }
+
 [patch.crates-io]
 # h3 0.0.8 exposes only connect-udp/webtransport; RFC 9484 needs connect-ip.
 h3 = { path = "vendor/h3" }
+# h3-quinn 0.0.10 completes `finish` before the peer acknowledged the upload (see SLUICE-PATCH.md).
+h3-quinn = { path = "vendor/h3-quinn" }

@@ -491,6 +491,66 @@ pub fn network_verdict(pinned: (&str, Option<std::net::IpAddr>), current: (&str,
 
 /// Checks the network enhanced mode pinned against the current one, and re-points the scoped
 /// default route at the new gateway when only the gateway moved. None outside enhanced mode.
+/// The fake-IP range (network, mask) while Sluice's own DNS upstream follows the network's
+/// DHCP-provided servers. Set only when, at startup, the system's servers were exactly those
+/// (no `dns-server`, no manual DNS, no VPN-pushed DNS): a manual choice is never replaced.
+static FOLLOWED_DNS: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+
+/// The DNS servers `ipconfig getpacket` shows for the interface's DHCP lease, in order.
+pub(crate) fn parse_dhcp_dns(packet: &str) -> Vec<IpAddr> {
+    packet.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key.trim_start().starts_with("domain_name_server")).then(|| {
+            value.trim().trim_start_matches('{').trim_end_matches('}').split(',')
+                .filter_map(|ip| ip.trim().parse().ok()).collect()
+        })
+    }).unwrap_or_default()
+}
+
+/// The interface's DHCP DNS servers (port 53). Readable while Sluice has replaced the
+/// system's DNS with its own fake DNS, which hides them from the dynamic store.
+pub fn dhcp_dns(iface: &str) -> Vec<SocketAddr> {
+    sh("ipconfig", &["getpacket", iface]).map(|t| parse_dhcp_dns(&t)).unwrap_or_default()
+        .into_iter().filter(|ip| !ip.is_loopback()).map(|ip| SocketAddr::new(ip, 53)).collect()
+}
+
+/// Whether the upstream chosen at startup is the network's own DHCP DNS (same servers, any order).
+pub(crate) fn same_servers(a: &[SocketAddr], b: &[SocketAddr]) -> bool {
+    !a.is_empty() && a.len() == b.len() && a.iter().all(|s| b.contains(s))
+}
+
+/// Called once enhanced mode picked its upstream from the system (no `dns-server`): from then
+/// on a same-interface network change (another Wi-Fi, a new DHCP lease) re-reads it.
+pub fn follow_dhcp_dns(iface: &str, upstream: &[SocketAddr], net: std::net::Ipv4Addr, prefix: u8) {
+    let follows = same_servers(upstream, &dhcp_dns(iface));
+    let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix as u32) };
+    *FOLLOWED_DNS.lock().unwrap() = follows.then_some((u32::from(net) & mask, mask));
+    if follows { info!("upstream DNS follows the DHCP servers of {iface}"); }
+}
+
+/// The servers to use after a same-interface change: the dynamic store's (when it is not our
+/// fake DNS), else the new DHCP lease's. None keeps the current ones.
+pub(crate) fn followed_dns(store: &[IpAddr], dhcp: &[SocketAddr], fake: (u32, u32)) -> Option<Vec<SocketAddr>> {
+    let ours = |ip: &IpAddr| matches!(ip, IpAddr::V4(v4) if u32::from(*v4) & fake.1 == fake.0);
+    let mut servers: Vec<SocketAddr> = Vec::new();
+    for ip in store.iter().filter(|ip| !ours(ip) && !ip.is_loopback()) {
+        let addr = SocketAddr::new(*ip, 53);
+        if !servers.contains(&addr) { servers.push(addr); }
+    }
+    if servers.is_empty() { servers = dhcp.to_vec(); }
+    (!servers.is_empty()).then_some(servers)
+}
+
+fn refresh_followed_dns(iface: &str, store: &[IpAddr]) {
+    let Some(fake) = *FOLLOWED_DNS.lock().unwrap() else { return };
+    let Some(servers) = followed_dns(store, &dhcp_dns(iface), fake) else { return };
+    if servers != crate::util::egress_dns() {
+        info!("network changed on {iface}: upstream DNS now {servers:?}");
+        crate::util::set_egress_dns(servers);
+        crate::dns::flush_cache();
+    }
+}
+
 pub fn refresh_pinned() -> Option<NetworkVerdict> {
     // The wake path, the app's request and the core's own network watch can all ask at once;
     // one at a time, so a delete and an add of the same route never interleave.
@@ -516,6 +576,9 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
             }
         }
     }
+    // Same interface: the new network's DNS (K04-05). Another interface restarts enhanced mode,
+    // which picks its upstream afresh.
+    if physical.interface == iface && ipv4_verdict != NetworkVerdict::Restart { refresh_followed_dns(&iface, &physical.dns); }
     if ipv4_verdict == NetworkVerdict::Repaired {
         if present { let _ = sh("route", &["-n", "delete", "-ifscope", &iface, "-net", "default"]); }
         match ensure_scoped_default(&iface) {
@@ -812,6 +875,30 @@ impl Drop for SystemGuard {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, SocketAddr};
+
+    #[test]
+    fn same_interface_change_follows_the_new_dhcp_dns_but_never_our_fake_dns() {
+        let packet = "op = BOOTREPLY\nyiaddr = 10.0.0.9\ndomain_name_server (ip_mult): {172.28.103.10, 172.28.103.11}\nend (none):\n";
+        let ips: Vec<IpAddr> = vec!["172.28.103.10".parse().unwrap(), "172.28.103.11".parse().unwrap()];
+        assert_eq!(super::parse_dhcp_dns(packet), ips);
+        assert!(super::parse_dhcp_dns("yiaddr = 10.0.0.9\n").is_empty());
+        let addrs = |list: &[&str]| list.iter().map(|ip| SocketAddr::new(ip.parse().unwrap(), 53)).collect::<Vec<_>>();
+        // Startup: follow only when the system's servers were exactly the lease's.
+        assert!(super::same_servers(&addrs(&["172.28.103.11", "172.28.103.10"]), &addrs(&["172.28.103.10", "172.28.103.11"])));
+        assert!(!super::same_servers(&addrs(&["1.1.1.1"]), &addrs(&["172.28.103.10"])), "a manual server is kept");
+        assert!(!super::same_servers(&[], &[]));
+        let fake = (u32::from(std::net::Ipv4Addr::new(198, 18, 0, 0)), u32::MAX << 17);
+        // The store shows our fake DNS (Sluice owns system DNS): the new lease's servers.
+        let store: Vec<IpAddr> = vec!["198.18.0.2".parse().unwrap()];
+        assert_eq!(super::followed_dns(&store, &addrs(&["192.168.1.1"]), fake), Some(addrs(&["192.168.1.1"])));
+        // The store shows real servers: those, without duplicates or our own.
+        let store: Vec<IpAddr> = vec!["10.1.1.1".parse().unwrap(), "198.19.0.2".parse().unwrap(), "10.1.1.1".parse().unwrap()];
+        assert_eq!(super::followed_dns(&store, &addrs(&["192.168.1.1"]), fake), Some(addrs(&["10.1.1.1"])));
+        // Nothing readable yet (the lease is still coming): keep the current servers.
+        assert_eq!(super::followed_dns(&["198.18.0.2".parse().unwrap()], &[], fake), None);
+    }
+
     #[test]
     fn ipv6_refresh_repairs_stale_gateways_without_claiming_existing_routes() {
         let table = "Destination Gateway Flags Netif\ndefault fe80::a%en0 UGcIg en0\ndefault fe80::b%en1 UGcIg en1\n";

@@ -1961,6 +1961,7 @@ impl Router {
             // The same target a group test uses for it (`option_probe_url`).
             Some(g) if g.kind == GroupKind::Select && name.eq_ignore_ascii_case("DIRECT") && g.url == crate::config::DEFAULT_TEST_URL => DIRECT_PROBE_URL,
             Some(g) => g.url.as_str(),
+            None if name.eq_ignore_ascii_case("DIRECT") => DIRECT_PROBE_URL,
             None => crate::config::DEFAULT_TEST_URL,
         }
     }
@@ -2836,6 +2837,12 @@ mod tests {
         // A single DIRECT test aims where the group test does.
         let r = router("[Proxy Group]\nG = select, Proxy, DIRECT\nProxy = select, DIRECT\n[Rule]\nFINAL,G\n");
         assert_eq!(r.test_url("DIRECT"), super::DIRECT_PROBE_URL);
+        // DIRECT outside every group still goes to a directly reachable site, and a
+        // group's own URL wins over it (the app no longer overrides this).
+        let r = router("[Proxy Group]\nG = select, REJECT\n[Rule]\nFINAL,G\n");
+        assert_eq!(r.test_url("DIRECT"), super::DIRECT_PROBE_URL);
+        let r = router("[Proxy Group]\nG = select, DIRECT, url=http://127.0.0.1:9/check\n[Rule]\nFINAL,G\n");
+        assert_eq!(r.test_url("DIRECT"), "http://127.0.0.1:9/check");
     }
 
     use super::*;
@@ -2901,6 +2908,27 @@ mod tests {
 
     fn router(text: &str) -> Router {
         Router::new(&Config::parse(text).unwrap()).unwrap()
+    }
+
+    /// K01-03: a Trojan server that accepts TCP and never answers TLS must not hold a UDP
+    /// flow's setup forever; the one setup deadline ends it and the peer sees the close.
+    #[tokio::test(start_paused = true)]
+    async fn udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            // Take whatever the client sends (its ClientHello) and never answer.
+            let mut sink = Vec::new();
+            let _ = stream.read_to_end(&mut sink).await;
+        });
+        let r = router(&format!("[Proxy]\nSilent = trojan, 127.0.0.1, {port}, password=fixture, sni=silent.test\n[Rule]\nFINAL,Silent\n"));
+        let started = tokio::time::Instant::now();
+        let error = r.open_udp("Silent", &Target::new("dns.test", 53)).await.err().expect("setup must fail, not hang");
+        assert!(format!("{error:#}").contains("timed out"), "{error:#}");
+        assert!(started.elapsed() >= OPEN_TIMEOUT, "ended by the setup deadline");
+        // The abandoned setup dropped its socket: the peer's read ends.
+        tokio::time::timeout(Duration::from_secs(5), peer).await.expect("peer sees the close").unwrap();
     }
 
     #[tokio::test]

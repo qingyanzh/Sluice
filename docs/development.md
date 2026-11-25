@@ -12,7 +12,7 @@
 - **网关与账户服务**：两个 Linux release 二进制已更新，数据库从 schema 10 升到 13；副本和停机前最新快照均验证原账户、授权、订单、设备、会话及试用记录逐字段保留，完整性和外键正常，授权公钥未变。服务、守护 ETag/304、权限边界和公网下载验证通过，服务日志无新增错误。部署前清理约 481 MiB 旧编译缓存；备份 `/root/sluice-upgrade-backups/release-2.0.1.0fxezcno`（含停机前快照、迁移后快照与回滚二进制）。
 - **本次验证**：内核全量 676 项通过、1 项忽略，内核与服务端 Clippy 通过；服务器 31 项单元测试和 36 项 API 流程测试通过；网站 10 项测试通过。Swift 全量仍只有已记录的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 失败，单独重跑同样失败；排除该项后主应用执行 745 项、12 项按条件跳过、0 失败。三个 DMG 的镜像、代码签名、架构、版本、授权公钥、Ed25519 更新签名与校验和均核对；模板签名与公网缓存策略通过；公网完整下载 Apple 芯片包 13.56 秒且 SHA-256 一致。
 - **仍待真实环境验收**：当前 Mac 未由本任务安装新包，Helper 回环规则、换网/唤醒、真实账号切换、脚本/协议独立服务端互通、NE 和 TUN 的真机边界仍按测试矩阵执行；不为验收切断当前工作网络。线上账号扩展下载源仍独立发布，DMG 附带本次构建的两个账号扩展。GitHub `CI` 仍为手动停用状态，本次未把本地检查当作 CI 或真机验收。
-- **审查与后续规划**：A、B、C 已实现；28 个分片的发现已核实处理，余下需要真机或真实服务端的事项见 `.codex-brief/review/deferred.md`。当前进入规划 D 的剩余验收，不另建进度报告。改造前实现与迁移背景见下方“关键设计”。
+- **审查与后续规划**：A、B、C 已实现；28 个分片的发现已核实处理。2026-11-25 起不需真机的遗留项（NE 三项、K04-05、K14-01 HTTP/3、四个回归测试、A08-02、StoppedProbe）已修复并有测试，`.codex-brief/review/deferred.md` 只剩需要真机或真实服务端验证的条目。当前进入规划 D 的剩余验收，不另建进度报告。改造前实现与迁移背景见下方“关键设计”。
 
 ## 产品定位（2026-11-20 定）
 
@@ -180,7 +180,7 @@
 - 2026-11-22 的分片审查覆盖了 `src/`、`apps/macos/Sources/`、`server/src`、`website/assets` 和 `scripts/` 的全部文件（共 28 片，约 10.8 万行，测试代码由各片按需读取）。S01、W01 已于 2026-11-22 补审并修复。
 - 已知未修的发现以 `.codex-brief/review/deferred.md` 为准，按“需要真机/真实服务端”和“改动较大”分别处理；规划 D 的真机验证要覆盖其中 NE、Helper、DNS、隧道与协议生命周期的条目。
 
-**D. 真实环境与发布**：2.0.1 已完成三架构打包、签名模板与更新源发布、网关/账户服务更新和公网验证。后续仍需重新启用手动停用的 `CI`，跑完整测试与 interop（含 Hysteria v1 官方服务端）、真实订阅与截图；按测试矩阵 S-01–S-05 验证 NE/Helper、通知、睡眠和远程更新，并处理已知 StoppedProbe 时序用例。真机验证与本地检查分开记录，不自动重新打包。
+**D. 真实环境与发布**：2.0.1 已完成三架构打包、签名模板与更新源发布、网关/账户服务更新和公网验证。后续仍需重新启用手动停用的 `CI`，跑完整测试与 interop（含 Hysteria v1 官方服务端）、真实订阅与截图；按测试矩阵 S-01–S-05 验证 NE/Helper、通知、睡眠和远程更新。真机验证与本地检查分开记录，不自动重新打包。StoppedProbe 已于 2026-11-25 修复（根因是 DIRECT 单测忽略组的检测地址）；同日修复的 NE 隧道重启、配置路径同步、外部断开检测和同网卡换网 DNS 也在真机验收范围内。
 
 2026-11-23 的界面回退及构建 `20261123145732` 是历史快照；2.0.1 已发布之后定稿的界面和保留的问题修复。安装新版 Helper 后仍需复核回环规则、Gemini 登录、DeepSeek Harness 启动和换网恢复，当前机器的规则热修复不能替代安装版验证。
 
@@ -192,6 +192,17 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-25 不需真机即可修复的遗留项：NE 三项、同网卡换网 DNS、HTTP/3 上传截断、StoppedProbe 与回归测试
+
+- **范围**：用户要求除需要真机实测或缺少客观条件的以外全部修完。`.codex-brief/review/deferred.md` 中可在本机完成的条目和已知失败用例都已处理；需要真机的验证仍按测试矩阵执行。
+- **StoppedProbe**：根因在应用，不在用例时序。`Core.test(node:)` 对 DIRECT 固定传 `directProbeURL`，忽略了策略组自己设的检测地址，与组测速（`option_probe_url`）不一致。改为不传地址，由内核 `Router::test_url` 决定；内核对不在任何组里的 DIRECT 也用 `DIRECT_PROBE_URL`。用例恢复通过。
+- **A01-01**：`NetworkExtensionController.startedIncludeAllNetworks` 记录隧道启动时的值；`Core.reconfigureNetworkExtensionIfNeeded`（`syncKillSwitch` 和热切换配置后调用）在严格模式或断网保护变化后重启系统隧道。**A01-02**：热切换后经 `updateProfilePath` 用 provider message 把新配置路径交给扩展（`PacketTunnelProvider.handleAppMessage`），之后唤醒或换网恢复都用新配置；没有确认就重启隧道。**A01-06**：监听 `NEVPNStatusDidChange`，`NetworkExtensionLiveness.ended` 判定隧道在 Sluice 之外断开时按退出处理并写明原因。
+- **K04-05**：`sysnet::follow_dhcp_dns` 在启动时比较所选上游和网卡 DHCP 租约（`ipconfig getpacket`）的 DNS，相同才跟随；`refresh_pinned` 在同一网卡换网时经 `followed_dns` 读新网络的服务器（动态存储里是自己的假 DNS 时改读 DHCP），更新 `util::set_egress_dns` 并清空缓存。`FakeDns` 的回退查询改用实时的出口 DNS。手动设置的 DNS 和 `dns-server` 不受影响。
+- **K14-01（HTTP/3 部分）**：上游 h3-quinn 在 FIN 入队后就完成 `finish`，`h3_tunnel` 两个方向结束时关闭连接，会丢掉尚未确认的上传尾部。复制为 `vendor/h3-quinn`（说明见其 `SLUICE-PATCH.md`），`poll_finish` 等待 quinn `stopped()`（对端确认全部数据或停止流）。新增用例：4 MiB 上传在对端先结束响应时完整送达；未打补丁时稳定丢失约 230 KB。
+- **回归测试**：K01-03（`tokio::test(start_paused)`，只握 TCP 不回 TLS 的 Trojan 对端在 `OPEN_TIMEOUT` 结束并关闭；新增 dev-dependency `tokio` 的 `test-util`）；K02-07/08（`TEST_TEMPLATES` 任务内覆盖模板地址和测试密钥、`resource_cache::with_test_directory` 隔离缓存：新签名不会让上一份签名模板失效，首次启动用内置模板、定时更新完成第一次下载）；K03-03（模块先正常、再返回维护页面和不合规内容时，缓存保留并仍然生效）。K03-03 同时补上报告：`ModuleStatus.stale` 记录更新失败，模块卡片提示“更新失败，仍在使用上次下载的版本”。
+- **A08-02**：添加订阅在“添加”写入节点库期间禁用取消、Esc 和关闭表单（`saving`）；检查阶段只读取，仍可取消。
+- **验证**：内核全量 688 通过、1 忽略；Clippy 无新增警告（`vendor/h3` 原有的两处除外）；`swift build` 无警告；Swift 全量 764 项执行、12 项跳过、0 项意外失败（含 StoppedProbe 和新增 `NetworkExtensionLivenessTests`）。**未在真机验证**：NE 隧道重启、provider message、外部断开检测要装上带系统扩展的构建后按 S 系列验证；同网卡换网 DNS 需在 Helper 增强模式下真实切换 Wi-Fi 验证。未提交、未打包。工作区里另一会话的 MITM 改动未混入本次改动。
 
 ### 2026-11-25 提交并打包 Claude 文件夹交换后的 Apple 芯片 DMG
 

@@ -1,6 +1,7 @@
 import Combine
 import AppKit
 import Foundation
+import NetworkExtension
 import ServiceManagement
 import SwiftUI
 
@@ -320,6 +321,13 @@ struct ConfigSummary {
     func requiresRestart(comparedTo running: ConfigSummary) -> Bool {
         apiListen != running.apiListen || httpListen != running.httpListen || allowLan != running.allowLan || gatewayMode != running.gatewayMode
             || socksListen != running.socksListen || enhancedMode != running.enhancedMode || networkExtension != running.networkExtension || tunSettings != running.tunSettings
+    }
+}
+
+/// Whether a status change of the system tunnel means it ended without Sluice stopping it.
+enum NetworkExtensionLiveness {
+    static func ended(status: NEVPNStatus, active: Bool, stopping: Bool, running: Bool) -> Bool {
+        active && running && !stopping && (status == .disconnected || status == .invalid)
     }
 }
 
@@ -906,6 +914,7 @@ final class Core: ObservableObject {
         }
         if (try? await NetworkExtensionController.shared.adoptConnected()) == true {
             networkExtensionActive = true; privileged = true; runningSummary = summary
+            watchNetworkExtension()
             state = .running; pollTask = Task { await self.poll() }; return
         }
         let helperPID = (try? await HelperClient.status()) ?? 0
@@ -1112,19 +1121,49 @@ final class Core: ObservableObject {
         pollTask = Task { await self.poll() }
     }
 
+    /// macOS's own kill switch for the system tunnel (`includeAllNetworks`): strict mode with
+    /// the kill switch on and something to guard. Read only when the tunnel connects.
+    var networkExtensionIncludesAll: Bool {
+        let guards = guardSettings
+        return guards.strict && guards.killSwitch && !guards.entries.isEmpty
+    }
+
     private func startNetworkExtension() {
         state = .starting; stopping = false; networkExtensionActive = true; privileged = true
+        watchNetworkExtension()
         Task {
             do {
                 try await EnhancedModePreflight.check(readConfig())
-                let guards = guardSettings
-                try await NetworkExtensionController.shared.start(path: configPath, includeAllNetworks: guards.strict && guards.killSwitch && !guards.entries.isEmpty)
+                try await NetworkExtensionController.shared.start(path: configPath, includeAllNetworks: networkExtensionIncludesAll)
                 pollTask = Task { await self.poll() }
             } catch {
                 networkExtensionActive = false; privileged = false
                 state = .failed(error.localizedDescription); lastActionError = error.localizedDescription
             }
         }
+    }
+
+    /// The tunnel can end without Sluice: turned off in System Settings, replaced by another
+    /// VPN, or the extension exiting. The app must not keep showing it as running.
+    private func watchNetworkExtension() {
+        NetworkExtensionController.shared.onStatusChange = { [weak self] status in
+            guard let self else { return }
+            guard NetworkExtensionLiveness.ended(status: status, active: self.networkExtensionActive,
+                                                 stopping: self.stopping, running: self.state == .running) else { return }
+            self.startupError = L("系统隧道已在 Sluice 之外断开（可能在系统设置中被关闭，或被其他 VPN 取代）")
+            self.appendLog(level: "WARN", message: "network extension tunnel disconnected outside Sluice")
+            self.exited(code: 1)
+        }
+    }
+
+    /// Strict mode or the kill switch changed while the system tunnel runs: macOS reads
+    /// `includeAllNetworks` only when the tunnel connects, so it is restarted with the new value.
+    func reconfigureNetworkExtensionIfNeeded() {
+        guard networkExtensionActive, state == .running, !stopping, !restarting,
+              let started = NetworkExtensionController.shared.startedIncludeAllNetworks,
+              started != networkExtensionIncludesAll else { return }
+        appendLog(level: "APP", message: "restarting the system tunnel: includeAllNetworks \(started) → \(!started)")
+        restart()
     }
 
     /// Only the once-approved helper may start a privileged core. Do not silently
@@ -1994,8 +2033,10 @@ final class Core: ObservableObject {
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 let result: NodeTestResult
-                // DIRECT goes to a site reachable without a proxy (`directProbeURL`).
-                let url = node == "DIRECT" ? MenuPolicyPresentation.directProbeURL : nil
+                // The core picks the URL (`Router::test_url`): the group's own URL, or for
+                // DIRECT under the default one a site reachable without a proxy. Forcing
+                // `directProbeURL` here would ignore a URL the user set on the group.
+                let url: String? = nil
                 if let liveAPI { result = try await liveAPI.test(node: node, url: url) }
                 else {
                     guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
@@ -2812,6 +2853,16 @@ final class Core: ObservableObject {
             try await api.switchProfile(path: path)
             try activate(name, in: store)
             runningSummary = next
+            if networkExtensionActive {
+                // The extension recovers (wake, network change) from its own copy of the path.
+                do { try await NetworkExtensionController.shared.updateProfilePath(path) }
+                catch {
+                    appendLog(level: "WARN", message: "system tunnel kept the old profile path (\(error.localizedDescription)); restarting it")
+                    restart()
+                }
+                // The new profile may want the tunnel's own kill switch on or off.
+                reconfigureNetworkExtensionIfNeeded()
+            }
             timing.mark("刷新策略")
             async let restore: Void = restoreRoutingPreferences(api)
             async let policies: Bool = refreshPolicies(api)

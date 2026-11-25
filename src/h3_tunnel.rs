@@ -304,4 +304,41 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), conn.closed()).await.expect("the stream owns its HTTP/3 bridge and session");
         peer.await.unwrap();
     }
+
+    /// K14-01: the peer ends its response at once, so both directions are done right after the
+    /// upload's FIN is queued. The session (and its QUIC connection) closes then; it must not
+    /// discard the upload's unacknowledged tail.
+    #[tokio::test]
+    async fn an_upload_is_delivered_in_full_when_the_response_ended_first() {
+        const SIZE: usize = 4 * 1024 * 1024;
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
+        let (network, endpoint) = crate::quic_pipe::test_server(config).unwrap();
+        let peer = tokio::spawn(async move {
+            let conn = endpoint.accept().await.unwrap().await.unwrap();
+            let mut http = h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(conn.clone())).await.unwrap();
+            let request = http.accept().await.unwrap().unwrap();
+            let (_, mut stream) = request.resolve_request().await.unwrap();
+            stream.send_response(http::Response::new(())).await.unwrap();
+            stream.finish().await.unwrap();
+            let mut received = 0;
+            while let Ok(Some(data)) = stream.recv_data().await { received += data.remaining(); }
+            received
+        });
+        let request = http::Request::builder().method("CONNECT").uri("example.test:443").body(()).unwrap();
+        let tls = crate::trojan::quic_tls_config(true, b"h3").unwrap();
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), crate::quic_pipe::through(network,
+            open("127.0.0.1", 4444, Some("localhost"), tls, request, false))).await.unwrap().unwrap();
+        stream.write_all(&vec![7u8; SIZE]).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).await.unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(10), peer).await.expect("peer finished").unwrap();
+        assert_eq!(received, SIZE, "the whole upload reaches the peer before the session closes");
+        drop(stream);
+    }
 }
