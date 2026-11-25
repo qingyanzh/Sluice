@@ -218,6 +218,20 @@ pub fn tcp_carries_traffic(state: i32) -> bool { (2..=4).contains(&state) }
 /// The executable path of a process, when it is visible.
 pub fn path_of(pid: i32) -> Option<String> { sys::path(pid) }
 
+/// The process holding `utun<n>`, from its own utun control socket (root sees every
+/// process): who took enhanced mode's routes, named instead of guessed.
+pub fn utun_owner(interface: &str) -> Option<i32> {
+    let unit = interface.strip_prefix("utun")?.parse::<u32>().ok()?.checked_add(1)?;
+    sys::utun_holders().into_iter().find(|(_, u)| *u == unit).map(|(pid, _)| pid)
+}
+
+/// The kernel-control unit of a utun socket: `com.apple.net.utun_control`, unit = interface + 1.
+fn utun_unit(kind: i32, name: &[u8], unit: u32) -> Option<u32> {
+    const SOCKINFO_KERN_CTL: i32 = 6;
+    let name = name.split(|b| *b == 0).next().unwrap_or_default();
+    (kind == SOCKINFO_KERN_CTL && name == b"com.apple.net.utun_control" && unit >= 1).then_some(unit)
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
     use super::{canonical, SocketOwner, Sockets};
@@ -245,6 +259,9 @@ mod sys {
     const FDINFO_SIZE: usize = 792;
     const SOCKINFO_IN: i32 = 1;
     const SOCKINFO_TCP: i32 = 2;
+    /// `pri_kern_ctl.kcsi_unit` and `kcsi_name[96]` (checked with offsetof against the SDK).
+    const KCSI_UNIT: usize = PSI + 260;
+    const KCSI_NAME: usize = PSI + 264;
 
     fn i32_at(b: &[u8], off: usize) -> i32 {
         i32::from_ne_bytes(b[off..off + 4].try_into().unwrap())
@@ -314,6 +331,24 @@ mod sys {
                 }
             }
         }
+    }
+
+    /// (pid, utun control unit) of every utun socket of every visible process.
+    pub fn utun_holders() -> Vec<(i32, u32)> {
+        let mut out = Vec::new();
+        let mut buf = [0u64; FDINFO_SIZE / 8];
+        for pid in pids() {
+            for fd in socket_fds(pid) {
+                let n = unsafe {
+                    libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
+                };
+                if n != FDINFO_SIZE as i32 { continue; }
+                let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
+                let unit = u32::from_ne_bytes(b[KCSI_UNIT..KCSI_UNIT + 4].try_into().unwrap());
+                if let Some(unit) = super::utun_unit(i32_at(b, SOI_KIND), &b[KCSI_NAME..KCSI_NAME + 96], unit) { out.push((pid, unit)); }
+            }
+        }
+        out
     }
 
     /// Every connected TCP and UDP socket, with both ends.
@@ -435,6 +470,8 @@ mod sys {
 mod sys {
     pub fn flows() -> Vec<super::Flow> { Vec::new() }
 
+    pub fn utun_holders() -> Vec<(i32, u32)> { Vec::new() }
+
     pub fn scan() -> super::Sockets {
         Default::default()
     }
@@ -455,6 +492,20 @@ mod sys {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utun_sockets_are_recognised_by_control_name_and_unit() {
+        let mut name = [0u8; 96];
+        let n = b"com.apple.net.utun_control"; name[..n.len()].copy_from_slice(n);
+        assert_eq!(utun_unit(6, &name, 7), Some(7));
+        assert_eq!(utun_unit(6, &name, 0), None);
+        assert_eq!(utun_unit(1, &name, 7), None, "not a kernel-control socket");
+        let mut other = [0u8; 96];
+        let n = b"com.apple.network.statistics"; other[..n.len()].copy_from_slice(n);
+        assert_eq!(utun_unit(6, &other, 3), None);
+        assert_eq!(utun_owner("en0"), None);
+        assert_eq!(utun_owner("utunx"), None);
+    }
     use std::net::{TcpListener, TcpStream, UdpSocket};
 
     static EARLY_TEST: Mutex<()> = Mutex::new(());

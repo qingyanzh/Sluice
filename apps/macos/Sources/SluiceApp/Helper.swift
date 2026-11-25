@@ -428,6 +428,15 @@ enum HelperClient {
         let error: String? = try await call { p, done in p.stop { done($0) } }
         if let error { throw APIError(message: error) }
     }
+
+    /// Where the helper's core writes its output.
+    static var coreLogPath: String { SluiceHelperInfo.logPath }
+
+    /// Takes over the core (and the system proxy kept for it) that a previous instance of the
+    /// app left running when it ended without stopping it. The core's PID, or 0.
+    static func adopt() async throws -> Int32 {
+        try await call(timeout: 5) { p, done in p.adopt(appPID: getpid()) { done($0) } }
+    }
 }
 
 /// Guards a continuation against the reply and the error handler both firing.

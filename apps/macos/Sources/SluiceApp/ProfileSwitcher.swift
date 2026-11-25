@@ -12,6 +12,15 @@ extension ProfileKind {
         }
     }
 
+    /// The kind in one word, after the running state in the sidebar's profile row.
+    var shortTitle: String {
+        switch self {
+        case .custom: L("自定义")
+        case .smart: L("智能")
+        case .managed: L("完整导入")
+        }
+    }
+
     var caption: String {
         switch self {
         case .custom: L("自定义配置")
@@ -63,6 +72,13 @@ struct ProfileSwitcher: View {
 
     private var active: String { core.activeProfileName ?? core.profileNames.first ?? "" }
     private var kind: ProfileKind { core.profileKinds[active] ?? .custom }
+    /// "运行中 · 智能": the state Sluice is in, then the profile's kind.
+    private var statusLine: String {
+        let state = core.networkHealth.needsAttention
+            ? L(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网")
+            : L(core.displayedCoreState.label)
+        return state + " · " + kind.shortTitle
+    }
 
     var body: some View {
         Button { open.toggle() } label: {
@@ -70,7 +86,14 @@ struct ProfileSwitcher: View {
                 ProfileBadge(kind: kind)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(active).font(DS.navigationSelected).lineLimit(1).foregroundStyle(DS.ink)
-                    Text(kind.caption).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    HStack(spacing: 5) {
+                        if core.networkHealth.needsAttention {
+                            Circle().fill(DS.warn).frame(width: 6, height: 6)
+                        } else {
+                            Circle().fill(core.displayedCoreState.tone).frame(width: 6, height: 6)
+                        }
+                        Text(statusLine).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 if core.switchingProfile != nil {
@@ -91,7 +114,7 @@ struct ProfileSwitcher: View {
         }
         .buttonStyle(PressableStyle())
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside } }
-        .accessibilityLabel("当前配置：\(active)，\(kind.caption)")
+        .accessibilityLabel("当前配置：\(active)，\(kind.caption)，\(statusLine)")
         .appHelp("当前配置决定策略组和规则，节点由所有配置共用。点按可切换、新建或管理配置")
         .popover(isPresented: $open, arrowEdge: .bottom) { list }
         .onChange(of: core.requestedProfileSheet) { _, request in

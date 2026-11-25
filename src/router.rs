@@ -2211,6 +2211,10 @@ impl Router {
                     router.guard.note_own_view(processes, Instant::now());
                     let blind = flows.iter().all(|f| f.pid == own);
                     if blind && router.guard.fed_recently(Instant::now()) { continue; }
+                    let fake = router.guard.fake_range;
+                    if let Ok(elsewhere) = tokio::task::spawn_blocking(move || crate::sysnet::tunnel_addresses_held_elsewhere(fake)).await {
+                        router.guard.note_tunnel_addresses_elsewhere(elsewhere);
+                    }
                     let carried = crate::live::carried_ports();
                     let leaks = router.guard.sweep(&flows, &carried, own, crate::process::sees_all_processes(), &crate::process::path_of, Instant::now());
                     if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
@@ -2232,6 +2236,9 @@ impl Router {
                     // change, and every 30 s in case a drop was too short to show as one.
                     rounds = rounds.wrapping_add(1);
                     if changed || rounds.is_multiple_of(15) { repair_pinned_route().await; }
+                    // Another VPN may lay its routes over enhanced mode's: take them back every
+                    // few seconds, and say who it was.
+                    if changed || rounds.is_multiple_of(2) { reclaim_tunnel_routes().await; }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             });
@@ -3602,6 +3609,22 @@ FINAL,DIRECT
         assert!(bad("[Proxy Group]\nG = select, Ghost\n[Rule]\nFINAL,G\n"));
         assert!(bad("[Proxy Group]\nX = select, Y\nY = select, X\n[Rule]\nFINAL,X\n"));
     }
+}
+
+/// Points enhanced mode's tunnel routes back at its utun when another program moved them,
+/// and tells the app who it was (`takeover` on the live feed).
+async fn reclaim_tunnel_routes() {
+    let Ok(found) = tokio::task::spawn_blocking(|| {
+        crate::sysnet::reclaim_routes().into_iter().map(|t| {
+            let pid = crate::process::utun_owner(&t.interface);
+            (t, pid, pid.and_then(crate::process::path_of))
+        }).collect::<Vec<_>>()
+    }).await else { return };
+    if found.is_empty() { return; }
+    let items: Vec<serde_json::Value> = found.iter().map(|(t, pid, path)| serde_json::json!({
+        "net": t.net, "interface": t.interface, "restored": t.restored, "pid": pid, "process_path": path,
+    })).collect();
+    crate::live::publish("takeover", &serde_json::json!({ "kind": "routes", "items": items }).to_string());
 }
 
 /// Puts enhanced mode's scoped default route back when the network dropped it (see

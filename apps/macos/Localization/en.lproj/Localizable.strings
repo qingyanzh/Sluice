@@ -3038,3 +3038,23 @@
 "为系统代理和增强模式提供权限" = "Gives the system proxy and Enhanced Mode the rights they need";
 "卸载辅助程序…" = "Uninstall Helper…";
 "概览" = "Overview";
+
+"智能" = "Smart";
+"完整导入" = "Full import";
+"查找页面、策略组、节点和操作  ⌘K" = "Find pages, policy groups, nodes and actions  ⌘K";
+"增强模式没有运行，断网保护保持开启" = "Enhanced mode is not running; the kill switch stays on";
+"受守护的应用不会直连。修复后重新开启增强模式；要恢复直连，关闭增强模式或在出口守护页关闭断网保护" = "Guarded apps will not connect directly. Fix the problem and turn enhanced mode on again; to connect directly, turn enhanced mode off or turn the kill switch off on the Egress Guard page";
+"增强模式没有开启，已用断网保护阻止直连" = "Enhanced mode did not turn on; the kill switch is blocking direct connections";
+"%@ 抢占了增强模式的路由，已改回" = "%@ took over enhanced mode's routes; Sluice took them back";
+"流量继续经过 Sluice" = "Traffic keeps going through Sluice";
+"断网保护阻止这部分流量直连；退出 %@ 后恢复" = "The kill switch blocks this traffic from going out directly; quit %@ to restore it";
+"这部分流量会经 %@ 出去；退出 %@ 后恢复，或开启断网保护" = "This traffic goes out through %@; quit %@ to restore it, or turn on the kill switch";
+"%@ 的路由比 Sluice 更具体，无法改回" = "%@ has routes more specific than Sluice's and they cannot be taken back";
+"%@ 反复改写系统代理，Sluice 持续改回" = "%@ keeps changing the system proxy; Sluice keeps taking it back";
+"两个代理软件同时运行会互相争抢，建议退出 %@" = "Two proxy apps running together fight over it; quit %@";
+"系统代理被 %@ 改走，已改回" = "%@ changed the system proxy; Sluice took it back";
+"系统代理被 %@ 改走，未能改回" = "%@ changed the system proxy and Sluice could not take it back";
+"读取系统代理的应用会经 %@ 联网" = "Apps that read the system proxy connect through %@";
+"其他程序" = "another program";
+"%@ 正在运行，断网保护会拦截它自己发出的流量" = "%@ is running; the kill switch blocks the traffic it sends itself";
+"检测到泄漏：%@ 正在运行，Sluice 正在接管" = "Leak found while %@ is running; Sluice is taking over";

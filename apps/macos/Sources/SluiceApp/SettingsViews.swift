@@ -530,7 +530,7 @@ struct SettingsWindow: View {
         .ignoresSafeArea()
         .background(WindowGlass(vivid: false))
         .hidingSystemToolbarTitle()
-        .frame(width: 860, height: 600)
+        .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
         .foregroundStyle(DS.ink)
     }
 }

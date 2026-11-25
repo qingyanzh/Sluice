@@ -529,6 +529,99 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     Some(verdict)
 }
 
+/// The tunnel routes enhanced mode installed, while it runs.
+struct OwnedRoutes { tun: String, v4: Vec<String>, v6: Vec<String> }
+static OWNED_ROUTES: std::sync::Mutex<Option<OwnedRoutes>> = std::sync::Mutex::new(None);
+
+/// One of enhanced mode's tunnel routes found pointing at another interface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteTakeover {
+    pub net: String,
+    /// Where it pointed: another program's tunnel, usually.
+    pub interface: String,
+    /// Whether it points at Sluice's tunnel again. Not when the other program's route is more
+    /// specific than Sluice's (it wins whatever Sluice's own route says).
+    pub restored: bool,
+}
+
+/// The utun of the running enhanced mode, if any.
+pub fn own_tunnel() -> Option<String> {
+    OWNED_ROUTES.lock().unwrap().as_ref().map(|o| o.tun.clone())
+}
+
+/// An address inside `net` away from its edges, to ask the routing table which interface the
+/// range uses now: the middle of the range plus one.
+fn route_probe(net: &str) -> Option<IpAddr> {
+    let net: IpNet = net.parse().ok()?;
+    let bits = if net.addr().is_ipv4() { 32 } else { 128 };
+    let host_bits = bits - u32::from(net.prefix_len());
+    let offset: u128 = if host_bits >= 2 { (1u128 << (host_bits - 1)) + 1 } else { 0 };
+    Some(match net.network() {
+        IpAddr::V4(a) => IpAddr::V4(std::net::Ipv4Addr::from(u32::from(a).wrapping_add(offset as u32))),
+        IpAddr::V6(a) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(a).wrapping_add(offset))),
+    })
+}
+
+fn route_interface(probe: IpAddr) -> Option<String> {
+    let family = if probe.is_ipv4() { "-inet" } else { "-inet6" };
+    let out = sh("route", &["-n", "get", family, &probe.to_string()]).ok()?;
+    parse_route_interface(&out)
+}
+
+fn parse_route_interface(out: &str) -> Option<String> {
+    out.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
+}
+
+/// Puts enhanced mode's tunnel routes back where another program moved them (another VPN
+/// adding the same /1 routes over Sluice's), and lists what it found. Nothing outside
+/// enhanced mode. The kill switch keeps traffic in meanwhile; this keeps Sluice working.
+pub fn reclaim_routes() -> Vec<RouteTakeover> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some((tun, nets)) = OWNED_ROUTES.lock().unwrap().as_ref()
+        .map(|o| (o.tun.clone(), o.v4.iter().map(|n| (n.clone(), false)).chain(o.v6.iter().map(|n| (n.clone(), true))).collect::<Vec<_>>())) else { return Vec::new() };
+    let mut found = Vec::new();
+    for (net, v6) in nets {
+        let Some(probe) = route_probe(&net) else { continue };
+        let Some(interface) = route_interface(probe) else { continue };
+        if interface == tun { continue; }
+        let family = if v6 { "-inet6" } else { "-inet" };
+        if sh("route", &["-n", "change", family, "-net", &net, "-interface", &tun]).is_err() {
+            let _ = sh("route", &["-n", "add", family, "-net", &net, "-interface", &tun]);
+        }
+        let restored = route_interface(probe).as_deref() == Some(tun.as_str());
+        if restored { warn!("{interface} had taken enhanced mode's route {net}; pointed it back at {tun}"); }
+        else { warn!("{interface} holds a route more specific than enhanced mode's {net}; traffic there does not reach {tun}"); }
+        found.push(RouteTakeover { net, interface, restored });
+    }
+    found
+}
+
+/// Fake-range addresses held by interfaces other than enhanced mode's own tunnel: another
+/// app's TUN often uses 198.18.0.1 too, so a socket bound there is not proof it is Sluice's.
+pub fn tunnel_addresses_held_elsewhere(range: Option<IpNet>) -> std::collections::HashSet<IpAddr> {
+    let own = own_tunnel();
+    let default: IpNet = "198.18.0.0/15".parse().unwrap();
+    let mut out = std::collections::HashSet::new();
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 { return out; }
+        let mut cursor = list;
+        while !cursor.is_null() {
+            let entry = &*cursor;
+            cursor = entry.ifa_next;
+            if entry.ifa_addr.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET { continue; }
+            let name = std::ffi::CStr::from_ptr(entry.ifa_name).to_string_lossy();
+            if own.as_deref() == Some(&*name) { continue; }
+            let sin = &*(entry.ifa_addr as *const libc::sockaddr_in);
+            let ip = IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+            if range.is_some_and(|r| r.contains(&ip)) || default.contains(&ip) { out.insert(ip); }
+        }
+        libc::freeifaddrs(list);
+    }
+    out
+}
+
 /// Gateway mode: IP forwarding on (IPv4 and IPv6) while enhanced mode runs, so devices
 /// that use this Mac as their router reach the tunnel. Dropping it puts back what was there.
 pub struct ForwardingGuard {
@@ -673,6 +766,7 @@ impl SystemGuard {
         }
         check_startup()?;
         info!("system routes -> {tun}, DNS -> {dns_ip} on {} network services", services.len());
+        *OWNED_ROUTES.lock().unwrap() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), v6: guard.routes6.clone() });
         Ok(guard)
     }
 }
@@ -680,6 +774,7 @@ impl SystemGuard {
 impl Drop for SystemGuard {
     fn drop(&mut self) {
         *PINNED.lock().unwrap() = None;
+        *OWNED_ROUTES.lock().unwrap() = None;
         self.forwarding = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
@@ -843,6 +938,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn tunnel_routes_are_probed_inside_and_read_back_from_route_get() {
+        assert_eq!(route_probe("0.0.0.0/1"), Some("64.0.0.1".parse().unwrap()));
+        assert_eq!(route_probe("128.0.0.0/1"), Some("192.0.0.1".parse().unwrap()));
+        assert_eq!(route_probe("198.18.0.0/15"), Some("198.19.0.1".parse().unwrap()));
+        assert_eq!(route_probe("::/1"), Some("4000::1".parse().unwrap()));
+        assert_eq!(route_probe("8000::/1"), Some("c000::1".parse().unwrap()));
+        assert_eq!(route_probe("203.0.113.7/32"), Some("203.0.113.7".parse().unwrap()));
+        assert_eq!(route_probe("bad"), None);
+        let out = "   route to: 64.0.0.1\ndestination: 0.0.0.0\n       mask: 128.0.0.0\n  interface: utun6\n      flags: <UP,DONE,STATIC>\n";
+        assert_eq!(parse_route_interface(out).as_deref(), Some("utun6"));
+        assert_eq!(parse_route_interface("route: writing to routing socket: not in table"), None);
+        assert!(reclaim_routes().is_empty(), "nothing to take back outside enhanced mode");
+    }
 
     #[test]
     fn route_plan_validates_and_normalizes_exceptions_without_changing_network() {

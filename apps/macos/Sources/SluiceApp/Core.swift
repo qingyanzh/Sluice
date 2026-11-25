@@ -743,6 +743,18 @@ final class Core: ObservableObject {
     private var lastNetworkChangeAt = Date.distantPast
     private var recoveryGate = NetworkRecoveryGate()
     private var systemSleeping = false
+    var sleepingNow: Bool { systemSleeping }
+    /// Attached to another app's core (screenshot instance): never changes this Mac's network.
+    var attachedToOtherCore: Bool { attachment != nil }
+    /// The running core's configuration, else the selected one.
+    var effectiveSummary: ConfigSummary { runningSummary ?? summary }
+    /// Whether the user wants Sluice holding the system proxy (a switch to the system proxy or
+    /// enhanced mode took effect; off or stopping ends it). nil until known: a launch that finds
+    /// the proxy already Sluice's takes that as wanted. `TakeoverKeeper.swift` acts on it.
+    var proxyClaimed: Bool?
+    var systemProxyWatch: SystemProxyWatch?
+    var proxyReclaimTask: Task<Void, Never>?
+    var proxyReclaimPacer = ProxyReclaimPacer()
     private var resumeAfterWake: TakeoverMode? = nil
     /// Whether macOS pointed at Sluice when the Mac went to sleep: only then is a missing
     /// system proxy after wake something to put back.
@@ -897,6 +909,10 @@ final class Core: ObservableObject {
             state = .running; pollTask = Task { await self.poll() }; return
         }
         let helperPID = (try? await HelperClient.status()) ?? 0
+        // A core the previous app instance left running (it crashed or was force-quit) keeps the
+        // proxy the user turned on: take it over instead of restarting it, when it runs this
+        // profile and answers on its control API.
+        if helperPID > 0, await adoptHelperCore(pid: helperPID) { return }
         if helperPID > 0 {
             rootPID = helperPID
             rootViaHelper = true
@@ -1119,19 +1135,38 @@ final class Core: ObservableObject {
         logTail = CoreLogTail(); logSessionID = UUID()
         Task {
             do {
-                try await EnhancedModePreflight.check(readConfig())
+                // The kill switch goes on before anything can fail, so a start that fails
+                // (preflight, helper, the core itself) leaves guarded traffic held back.
                 try await HelperClient.checkReady()
                 await engageKillSwitchIfWanted()
+                try await EnhancedModePreflight.check(readConfig())
                 let (pid, log) = try await HelperClient.start(config: configPath)
                 rootStarted(pid: pid, log: log, viaHelper: true)
             } catch {
                 let message = "增强模式启动失败：\(error.localizedDescription)"
                 appendLog(level: "ERROR", message: message)
+                announceHeldKillSwitch()
                 if !suppressProblemPopup, HelperPrompt.handle(error, retry: { self.start() }) { state = .stopped; return }
                 state = .failed(message)
                 lastActionError = message
             }
         }
+    }
+
+    /// Adopts the helper's running core: same PID on the control API, same profile, and the
+    /// helper hands over its ownership. Anything else falls back to stopping it.
+    private func adoptHelperCore(pid: Int32) async -> Bool {
+        guard attachment == nil, let port = summary.apiPort else { return false }
+        guard let status = try? await APIClient(port: port).status(), status.pid == pid,
+              URL(fileURLWithPath: status.config).standardizedFileURL == URL(fileURLWithPath: configPath).standardizedFileURL,
+              (try? await HelperClient.adopt()) == pid else { return false }
+        runningSummary = summary
+        runningSummary?.enhancedMode = status.enhancedMode
+        logTail = CoreLogTail(); logSessionID = UUID()
+        state = .starting
+        rootStarted(pid: pid, log: HelperClient.coreLogPath, viaHelper: true)
+        appendLog(level: "APP", message: "took over core \(pid) that kept running after the app ended")
+        return true
     }
 
     private func rootStarted(pid: Int32, log: String, viaHelper: Bool) {
@@ -1358,6 +1393,7 @@ final class Core: ObservableObject {
             state = .failed(reason)
             if attachment == nil {
                 ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError)
+                announceHeldKillSwitch()
             }
             Task {
                 guard let message = await ListenConflict.message(for: reason),
@@ -1369,7 +1405,11 @@ final class Core: ObservableObject {
         if !wasStopping { networkEnvironmentChanged() }
         // A crash or an outside shutdown keeps the kill switch on; only a stop the user
         // asked for (not a restart) lifts it.
-        if wasStopping, !restarting, !holdKillSwitchThroughStop { Task { await releaseKillSwitch() } }
+        if wasStopping, !restarting, !holdKillSwitchThroughStop {
+            Task { await releaseKillSwitch() }
+            // A stop the user asked for: the system proxy is no longer Sluice's to keep.
+            proxyClaimed = false
+        }
     }
 
     private func resetStats() {
@@ -1603,6 +1643,8 @@ final class Core: ObservableObject {
             requestsDirty = true
         case "guard":
             Task { await refreshGuardStatus() }
+        case "takeover":
+            receiveRouteTakeover(data)
         case "log":
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
@@ -2747,12 +2789,15 @@ final class Core: ObservableObject {
             }
             timing.mark("停止内核")
             try await stopAndWait(holdingKillSwitch: true)
-            defer { Task { await self.settleKillSwitchAfterSwitch() } }
+            // Settled by how the switch ended: a failure never lifts the kill switch.
+            var switched = false
+            defer { Task { await self.settleKillSwitchAfterSwitch(to: next.enhancedMode ? .enhanced : .system, succeeded: switched) } }
             do {
                 try activate(name, in: store)
                 timing.mark("启动内核")
                 try await ensureCoreRunning()
                 if proxyWasOn { try await writeSystemProxy(true, using: .live) }
+                switched = true
             } catch {
                 let failure = error
                 try? await stopAndWait()
@@ -3112,12 +3157,17 @@ final class Core: ObservableObject {
         }
         let before = TakeoverSnapshot(config: readConfig(), running: isActive,
                                       enhanced: isActive && (runningSummary ?? summary).enhancedMode, proxy: systemProxyOn, proxyComplete: proxyComplete)
+        // The kill switch follows how the switch ended, not the profile it rolled back to:
+        // nil when a newer request superseded this one and will settle it itself.
+        var switched: Bool?
+        defer { if let switched { Task { await self.settleKillSwitchAfterSwitch(to: target, succeeded: switched) } } }
         if injected == nil, target == .enhanced, !before.enhanced {
             do { try await system.checkEnhanced(before.config) }
             catch {
                 let message = "增强模式启动失败：\(error.localizedDescription)"
                 appendLog(level: "WARN", message: message)
                 reportProblem(message)
+                switched = false
                 return message
             }
         }
@@ -3156,7 +3206,6 @@ final class Core: ObservableObject {
             if let summary = timing.summary(slowerThan: 1.5) {
                 appendLog(level: "APP", message: "代理模式切换用时 \(summary)", recordEvent: false)
             }
-            if target != .off { Task { await self.settleKillSwitchAfterSwitch() } }
         }
         do {
             let applied = try await TakeoverTransition.run(from: before, to: target, forceRestart: forceRestart,
@@ -3166,12 +3215,16 @@ final class Core: ObservableObject {
                                                            using: actions)
             lastActionError = nil
             recoveryGate.noteSuccess()
+            switched = applied ? true : nil
             if applied {
+                proxyClaimed = target != .off
+                if target == .off { proxyReclaimPacer = ProxyReclaimPacer() }
                 if target != .enhanced { preferences.removeObject(forKey: Self.enhancedModeReturnKey) }
                 if target != .off || restoreFromEnhanced { preferences.set(target.rawValue, forKey: "takeover.lastMode") }
             }
             return nil
         } catch {
+            switched = false
             appendLog(level: "ERROR", message: "代理模式没有切换：\(error.localizedDescription)")
             // A helper problem gets its fix, then the same switch again, not an error banner.
             if !silent, injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
@@ -3393,6 +3446,7 @@ final class Core: ObservableObject {
             guard status.isAvailable, systemProxyRefreshID == refreshID, !settingSystemProxy, (state == .running) == coreRunning else { return }
             if systemProxyOn != status.hasSluiceProxy { systemProxyOn = status.hasSluiceProxy }
             if otherSystemProxy != status.otherProxy { otherSystemProxy = status.otherProxy }
+            if proxyClaimed == nil, coreRunning, status.isSluice { proxyClaimed = true }
         }
     }
 
@@ -3434,7 +3488,13 @@ final class Core: ObservableObject {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 waits += 1
             }
-            guard canToggleTakeover, !Task.isCancelled, recoveryGate.allowsAttempt() else { return }
+            // Wait out the backoff or the cooldown after a successful switch rather than giving
+            // up: a core that crashes a few seconds after starting must still come back.
+            while !recoveryGate.allowsAttempt() {
+                let wait = max(recoveryGate.retryAfter, recoveryGate.cooldownUntil).timeIntervalSinceNow
+                do { try await Task.sleep(for: .seconds(min(max(wait, 0.1), 300))) } catch { return }
+            }
+            guard canToggleTakeover, !Task.isCancelled else { return }
             let config = isActive ? (runningSummary ?? summary) : summary
             // Enhanced mode is asked first and on its own: it may run without the system proxy,
             // and its route still has to follow the network (Wi-Fi back after sleep, another router).
@@ -3648,7 +3708,7 @@ final class Core: ObservableObject {
         }
     }
 
-    private func writeSystemProxy(_ on: Bool, using system: TakeoverSystem) async throws {
+    func writeSystemProxy(_ on: Bool, using system: TakeoverSystem) async throws {
         let config = isActive ? (runningSummary ?? summary) : summary
         let http = SystemProxy.split(config.httpListen)
         let socks = SystemProxy.split(config.socksListen)

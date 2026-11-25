@@ -119,7 +119,10 @@ struct SubscriptionTrafficCard: View {
     var body: some View {
         let ledger = core.subscriptionTraffic
         let todays = ledger.days[SubscriptionTrafficLedger.day()] ?? [:]
-        let names = ledger.sources(for: core.subscriptions)
+        // Only the subscriptions the running profile draws nodes from; before its groups load,
+        // every subscription.
+        let used = Set(core.policyGroups.flatMap { $0.options.map(\.name) }.compactMap(PolicyFlowLayout.source(of:)))
+        let names = ledger.sources(for: core.subscriptions).filter { used.isEmpty || used.contains($0) }
         let total = names.reduce(0.0) { $0 + Double(todays[$1] ?? 0) }
         DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
                       action: ("重置", "arrow.counterclockwise", { confirmReset = true }),

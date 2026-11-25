@@ -581,8 +581,8 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     copy_dir_redacted(Path::new("/Library/Logs/Sluice"), &root.join("helper-logs"), |name| name == "core.log" || name == "core.previous.log")?;
     copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;
     // macOS crash reports of the app (SluiceApp) and the core.
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    for dir in [home.join("Library/Logs/DiagnosticReports"), PathBuf::from("/Library/Logs/DiagnosticReports")] {
+    let user_reports = crate::resource_cache::user_home().ok().map(|home| home.join("Library/Logs/DiagnosticReports"));
+    for dir in user_reports.into_iter().chain([PathBuf::from("/Library/Logs/DiagnosticReports")]) {
         copy_dir_redacted(&dir, &root.join("system-crashes"), |n| n.to_ascii_lowercase().contains("sluice"))?;
     }
 

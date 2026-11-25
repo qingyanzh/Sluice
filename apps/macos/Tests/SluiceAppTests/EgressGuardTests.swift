@@ -160,6 +160,34 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertNil(state.killSwitchError)
     }
 
+    /// 2026-11-24: enhanced mode failed to start (the root core could not read the MITM CA),
+    /// the switch rolled the profile back, and the kill switch was lifted with it: guarded
+    /// apps went out directly with the Mac's own address. A failure never lifts it.
+    func testAFailedEnhancedStartHoldsTrafficBackInsteadOfLiftingTheKillSwitch() {
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .enhanced, succeeded: false, armed: true, wanted: false, carrying: false), .engageFailClosed,
+                       "the rolled-back profile no longer asks for enhanced mode; armed is what counts")
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .enhanced, succeeded: false, armed: true, wanted: true, carrying: false), .engageFailClosed)
+        for target in [TakeoverMode.system, .off] {
+            XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: target, succeeded: false, armed: true, wanted: false, carrying: false), .keep,
+                           "a failed switch away from enhanced mode keeps whatever protection is on")
+        }
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .enhanced, succeeded: false, armed: false, wanted: false, carrying: false), .release,
+                       "nothing armed: nothing to hold")
+    }
+
+    func testOnlyTheUsersChoiceLiftsTheKillSwitch() {
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .enhanced, succeeded: true, armed: true, wanted: true, carrying: true), .engage)
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .system, succeeded: true, armed: true, wanted: false, carrying: false), .release,
+                       "switching to the system proxy on purpose leaves strict protection")
+        XCTAssertEqual(KillSwitchPolicy.afterSwitch(to: .off, succeeded: true, armed: true, wanted: false, carrying: false), .release)
+        XCTAssertEqual(KillSwitchPolicy.afterSettingsChange(armed: true, wanted: true, carrying: false), .keep,
+                       "a core that exited or never started is not a reason to let traffic out")
+        XCTAssertEqual(KillSwitchPolicy.afterSettingsChange(armed: true, wanted: false, carrying: false), .keep)
+        XCTAssertEqual(KillSwitchPolicy.afterSettingsChange(armed: true, wanted: true, carrying: true), .engage)
+        XCTAssertEqual(KillSwitchPolicy.afterSettingsChange(armed: false, wanted: false, carrying: true), .release,
+                       "turning strict mode or the kill switch off on the guard page lifts it")
+    }
+
     func testValidatesAddressesAndRanges() {
         for good in ["203.0.113.7", "203.0.113.0/24", "2001:db8::1", "2001:db8::/48"] {
             XCTAssertTrue(EgressGuardSettings.isAddressOrRange(good), good)

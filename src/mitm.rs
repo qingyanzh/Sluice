@@ -103,16 +103,15 @@ impl MitmConfig {
 }
 
 /// Where `sluice mitm gen-ca` keeps its CA.
-pub fn default_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("Library/Application Support/Sluice")
+/// `~/Library/Application Support/Sluice` of the profile's owner (see
+/// [`crate::resource_cache::user_home`]): the same folder for the user's core and the
+/// helper's root core, which has no `HOME`.
+pub fn default_dir() -> Result<PathBuf> {
+    Ok(crate::resource_cache::user_home().context("find the home folder for the MITM CA")?.join("Library/Application Support/Sluice"))
 }
 
-fn expand(p: &str) -> PathBuf {
-    match p.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(rest),
-        None => PathBuf::from(p),
-    }
+fn expand(p: &str) -> Result<PathBuf> {
+    crate::resource_cache::profile_path(p).with_context(|| format!("resolve MITM path {p}"))
 }
 
 pub struct Ca {
@@ -168,16 +167,16 @@ impl Ca {
 
     pub fn load(cfg: &MitmConfig) -> Result<Self> {
         if let Some(p12) = &cfg.ca_p12 {
-            let path = expand(p12);
+            let path = expand(p12)?;
             let data = if path.is_file() { std::fs::read(&path)? } else { p12.as_bytes().to_vec() };
             let text = String::from_utf8_lossy(&data);
             let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
             let der = base64::engine::general_purpose::STANDARD.decode(&compact).unwrap_or(data);
             return Self::from_p12(&der, cfg.ca_passphrase.as_deref().unwrap_or("")).context("ca-p12");
         }
-        let dir = default_dir();
-        let cert = cfg.ca_cert.as_deref().map(expand).unwrap_or_else(|| dir.join("ca.crt"));
-        let key = cfg.ca_key.as_deref().map(expand).unwrap_or_else(|| dir.join("ca.key"));
+        let dir = default_dir()?;
+        let cert = match cfg.ca_cert.as_deref() { Some(p) => expand(p)?, None => dir.join("ca.crt") };
+        let key = match cfg.ca_key.as_deref() { Some(p) => expand(p)?, None => dir.join("ca.key") };
         let read = |p: &Path| {
             std::fs::read_to_string(p)
                 .with_context(|| format!("read MITM CA {} (create one with `sluice mitm gen-ca`, or set ca-p12)", p.display()))
@@ -218,7 +217,7 @@ fn pem_block(pem: &str, label: &str) -> Result<Vec<u8>> {
 
 /// `sluice mitm gen-ca`: writes `ca.crt` / `ca.key` to [`default_dir`] and prints how to trust it.
 pub fn gen_ca(force: bool) -> Result<()> {
-    let dir = default_dir();
+    let dir = default_dir()?;
     let (crt, key) = (dir.join("ca.crt"), dir.join("ca.key"));
     if crt.exists() && !force {
         bail!("{} already exists (pass --force to replace it)", crt.display());

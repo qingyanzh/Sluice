@@ -2,23 +2,43 @@ import XCTest
 @testable import SluiceHelper
 
 final class KillSwitchTests: XCTestCase {
-    func testRulesLetTheTunnelAndLocalNetworksThroughAndRefuseOtherUserTraffic() {
-        let rules = KillSwitch.rules(tunnelSource: "198.18.0.0/15")
+    func testRulesLetOnlySluicesOwnUtunAndLocalNetworksThroughAndRefuseOtherUserTraffic() {
+        let rules = KillSwitch.rules(tunnel: "utun7")
         let lines = rules.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         XCTAssertEqual(lines.count, 5)
         XCTAssertTrue(lines[0].hasPrefix("table <sluice_local> const {"))
         XCTAssertEqual(lines[1], "pass out quick on lo0 proto { tcp, udp } all flags any no state", "local listeners must also send SYN-ACK and established traffic without depending on pf's loopback state lookup")
-        XCTAssertEqual(lines[2], "pass out quick proto { tcp, udp } from 198.18.0.0/15 to any")
+        XCTAssertEqual(lines[2], "pass out quick on utun7 proto { tcp, udp } all flags any no state",
+                       "the tunnel is named by interface: another app's tunnel on the same fake-IP range must not pass")
         XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } to <sluice_local>")
         XCTAssertEqual(lines[4], "block return out quick proto { tcp, udp } user >= 501", "only user processes; the root core and system daemons pass")
+        XCTAssertFalse(rules.contains("198.18"), "no address-based tunnel exemption")
         for net in ["127.0.0.0/8", "192.168.0.0/16", "fe80::/10"] { XCTAssertTrue(lines[0].contains(net), net) }
     }
 
-    func testOnlyAPlainIPv4RangeIsAcceptedAsTheTunnelSource() {
-        for good in ["198.18.0.0/15", "10.0.0.1/32", "100.64.0.0/10"] { XCTAssertTrue(KillSwitch.valid(good), good) }
-        for bad in ["198.18.0.0", "198.18.0.0/7", "0.0.0.0/0", "fe80::/10", "198.18.0.0/15 to any", "198.018.0.0/15", "1.2.3/24", "a.b.c.d/16"] {
-            XCTAssertFalse(KillSwitch.valid(bad), bad)
+    /// 2026-11-25: Surge held utun6 on 198.18.0.1 while Sluice's core was down; the old
+    /// address rule let user traffic out through it. With no Sluice core nothing passes.
+    func testWithoutARunningCoreNoTunnelPasses() {
+        let lines = KillSwitch.rules(tunnel: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertFalse(lines.contains { $0.contains("utun") || $0.contains("198.18") })
+        XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } user >= 501")
+        XCTAssertEqual(KillSwitch.rules(tunnel: "utun7; pass out all"), KillSwitch.rules(tunnel: nil), "an invalid name is no tunnel")
+    }
+
+    func testOnlyAUtunNameIsAcceptedAsTheTunnel() {
+        for good in ["utun0", "utun6", "utun12", "utun99999"] { XCTAssertTrue(KillSwitch.valid(interface: good), good) }
+        for bad in ["", "utun", "en0", "utun01", "utun-1", "utun1 ", "utun1;", "utun123456", "198.18.0.0/15", "utun１"] {
+            XCTAssertFalse(KillSwitch.valid(interface: bad), bad)
         }
+    }
+
+    func testTheUtunComesFromTheProcessesOwnControlSocket() {
+        XCTAssertEqual(TunnelOwner.interface(control: TunnelOwner.control, unit: 7), "utun6", "the control unit is the interface number plus one")
+        XCTAssertEqual(TunnelOwner.interface(control: TunnelOwner.control, unit: 1), "utun0")
+        XCTAssertNil(TunnelOwner.interface(control: TunnelOwner.control, unit: 0))
+        XCTAssertNil(TunnelOwner.interface(control: "com.apple.network.statistics", unit: 3))
+        XCTAssertNil(TunnelOwner.utun(of: getpid()), "this test process holds no utun")
     }
 }
 
@@ -67,15 +87,15 @@ extension KillSwitchTests {
             if args.first == "-X" { XCTAssertNotNil(references.remove(args[1])) }
             return (0, "")
         }
-        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
-        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
+        try KillSwitch.engage(tunnel: "utun7", directory: root.path, boot: "boot-A", run: runner)
+        try KillSwitch.engage(tunnel: "utun7", directory: root.path, boot: "boot-A", run: runner)
         XCTAssertEqual(next, 1, "a daemon restart must not acquire another pf reference")
         let state = root.appendingPathComponent("kill-switch").path, token = state + ".token"
         try KillSwitch.release(stateFile: state, tokenFile: token) { runner($0, nil) }
         XCTAssertTrue(references.isEmpty)
-        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-A", run: runner)
+        try KillSwitch.engage(tunnel: "utun7", directory: root.path, boot: "boot-A", run: runner)
         references.removeAll() // reboot resets pf
-        try KillSwitch.engage(tunnelSource: "198.18.0.0/15", directory: root.path, boot: "boot-B", run: runner)
+        try KillSwitch.engage(tunnel: nil, directory: root.path, boot: "boot-B", run: runner)
         XCTAssertEqual(references, ["3"])
         try KillSwitch.release(stateFile: state, tokenFile: token) { runner($0, nil) }
         XCTAssertTrue(references.isEmpty)
