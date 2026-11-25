@@ -27,3 +27,33 @@ final class CodexServerLifecycleTests: XCTestCase {
         XCTAssertEqual(errno, ESRCH)
     }
 }
+
+final class CodexStragglerTests: XCTestCase {
+    func testMatchesOnlyThisUsersProcessesNamingTheFolder() {
+        let listing = """
+          120   501 /usr/bin/git -c x -C /Users/a/Sluice/codex-desktop/run-AB/.tmp/plugins-clone-1 fetch
+          121   501 /usr/bin/git -C /Users/a/Sluice/codex-desktop/run-ABC/.tmp fetch
+          122     0 /usr/bin/git -C /Users/a/Sluice/codex-desktop/run-AB/.tmp fetch
+          123   501 /bin/zsh
+            1   501 /sbin/launchd /Users/a/Sluice/codex-desktop/run-AB/
+          900   501 /x/SluiceCodexExtension /Users/a/Sluice/codex-desktop/run-AB/
+        """
+        XCTAssertEqual(CodexStragglers.matching("/Users/a/Sluice/codex-desktop/run-AB/", in: listing, uid: 501, own: 900), [120])
+        XCTAssertEqual(CodexStragglers.matching("/Users/a/Sluice/codex-desktop/run-", in: listing, uid: 501, own: 900), [120, 121])
+        XCTAssertEqual(CodexStragglers.matching("", in: listing, uid: 501, own: 900), [])
+    }
+
+    func testKillsAProcessThatIgnoresTermAndWorksInTheFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("run-" + UUID().uuidString).path + "/"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        // `$0` puts the folder on the command line, as `git -C <folder>` does.
+        process.arguments = ["-c", "trap '' TERM; while :; do sleep 1; done", folder]
+        try process.run()
+        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+        usleep(200_000)
+        XCTAssertTrue(CodexStragglers.kill(under: folder).contains(process.processIdentifier))
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationReason, .uncaughtSignal)
+    }
+}

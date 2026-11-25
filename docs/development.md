@@ -6,6 +6,7 @@
 
 ## 当前状态
 
+- **2.0.1 之后未发布、未提交的网络保护改动（2026-11-25）**：root 内核按配置所属用户解析 MITM 证书等路径；断网保护只由用户操作解除、启动失败时保持开启、只放行 Helper 内核自己的 utun、其他代理软件运行时也开启；被其他程序抢走系统代理或路由时立即夺回并说明是谁；应用崩溃时 Helper 保留内核和系统代理，重新打开后接管；守护记录分开保存真实拒绝与等待验证。Helper 协议升到 7，需安装新版后在真机按 T-80、T-81、T-82 验证。邮件守护“异常/无数据”原因未确认。
 - **正式版本 2.0.1（2026-11-24 已发布）**：`Cargo.toml`、应用、内核与 Tunnel 版本一致；Apple 芯片、Intel、通用 DMG 共用构建号 `20261124155039`，官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板均已上线。运行代码发布提交 `4e38056`，基于 GitHub `27a8767`，包含此前未发布的开发成果。
 - **发布内容**：全局节点库与升级迁移、自定义配置主线、智能配置托管、脚本与模块、协议与审查修复；最新主侧栏与高级配置窗口、独立设置窗口、墨蓝石板深色外观、增强模式换网路由自愈、守护等待验证计数拆分、账号卡片和 Claude 账号恢复都已进入安装包。旧开发记录中的“未提交/未打包/未发布”描述当时状态，不再代表当前官网。
 - **网关与账户服务**：两个 Linux release 二进制已更新，数据库从 schema 10 升到 13；副本和停机前最新快照均验证原账户、授权、订单、设备、会话及试用记录逐字段保留，完整性和外键正常，授权公钥未变。服务、守护 ETag/304、权限边界和公网下载验证通过，服务日志无新增错误。部署前清理约 481 MiB 旧编译缓存；备份 `/root/sluice-upgrade-backups/release-2.0.1.0fxezcno`（含停机前快照、迁移后快照与回滚二进制）。
@@ -123,6 +124,10 @@
 - 应用：`swift build`；节点库相关 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote|RegionRecheck'`。
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，然后 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。除了清单里的文件，总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法）。CI 每周一跑一次（`node-compat.yml`）。2026-11-21 结果：自备样本 24 个条目和 mihomo 完全一致；mihomo 官方示例 55 个条目里 mihomo 接受 47 个，Sluice 取 21 个，其余 26 个是不支持的协议或已过时的选项（记入基线）。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
+- **本机测试不要启动代理和增强模式**（用户 2026-11-25 要求）：这台机器是用户日常使用的电脑，正在运行已安装的 Sluice（Helper 运行的内核）和其他代理软件。测试时不要在本机开启系统代理或增强模式，不要启动、停止或接管内核，不要安装或更新 Helper。
+  - 开发版（截图、测 CPU）可以启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称。名称不对时开发版会按普通实例启动，与已安装的应用共用 Helper，会影响用户正在用的内核（2026-11-25 用 `egressGuard` 启动后，用户的内核就不在了）。
+  - 只看性能时，也可以对用户已在运行的进程做只读采样（`sample <pid>`、`top -pid`）。
+  - 真实的系统代理、增强模式、TUN 和 Helper 测试只在没有其他代理软件的机器上做（见 `docs/test-matrix.md`）。
 - **本机环境的坑**：
   - 2026-11-23 已定位本机回环超时的一处根因：旧版 Helper 的 pf 断网保护用默认 SYN-only 有状态规则放行本地地址，回环监听器的 SYN-ACK 仍可能落入用户进程拒绝规则。`lo0` 增加任意标志、无状态放行后，IPv4/IPv6 TCP、UDP 和两个真实桌面应用恢复；不要再把所有回环超时都归因于其他代理。其他 TUN 仍可能影响 DNS（198.18.x.x 也可能是 Sluice 自己的 fake IP）。内核与 server 之前失败的回环测试尚未重跑。
   - 修正运行规则后，`GlobalNodeTestTests`、`GroupTestHTTPStreamTests`、`GuardFlowFeedTests`、`E2ELaunchTests` 均通过，`StoppedProbeTests` 的三个用例中两个通过，`testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 仍有请求次数/耗时断言失败。不设 `SLUICE_CORE` 时的 `SubscriptionRenameTests.testStoppedRename…` 与启动真实内核的 `TakeoverLifecycleTests.testSystemProxyAction…` 本轮未重跑。
@@ -187,6 +192,52 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-25 不被其他程序抢占代理（夺回）、应用崩溃时代理不中断
+
+- **用户的决定**：被其他程序抢走系统代理或路由时由 Sluice 夺回，并说明是哪个程序；夺回过程中受守护的流量不能外泄。
+- **系统代理**：新文件 `TakeoverKeeper.swift`。`SystemProxyWatch` 订阅 `State:/Network/Global/Proxies`，`Core.proxyClaimed`（切换到系统代理或增强模式成功为真，关闭或用户停止为假，启动时读到代理已是 Sluice 的也为真）为真且内核运行时改回。指向别的地址立即改回；只是读到空（唤醒后 DHCP 未完成）才隔 0.5 秒再读一次并要求有主服务。`ProxyReclaimPacer` 只限两次之间至少 1 秒，不再按次数加长等待（用户指出等待期间受守护流量会经对方出去）；反复发生只换成更强的通知。程序名由 `ProxyIntruder` 从监听端口（lsof）或进程路径得出，系统扩展按包标识符前缀对应到正在运行的应用。`SystemProxy.parseStatus` 把开启的 PAC 与自动发现计为“其他代理”：本机 easygpt-locale-helper 一直开着 PAC，旧判断会认为代理仍是 Sluice 的。
+- **路由**：内核 `sysnet::reclaim_routes` 记住增强模式装的隧道路由（`OWNED_ROUTES`），网络监视每 4 秒用每段路由中间的一个地址 `route -n get`，不在自己的 utun 上就 `route change`（失败再 `add`），再查一次判断是否改回；对方的路由更具体时报告无法改回。`process::utun_owner` 读所有进程的内核控制套接字（`kcsi_unit`、`kcsi_name` 偏移用 offsetof 对 SDK 核对：284、288）认出是谁的 utun；本机实测 `utun6` → Surge（pid 89359）。经 live 事件 `takeover` 发给应用，`RouteTakeoverEvent.notice` 生成通知。
+- **泄漏监测**：`Guard::sweep` 原把本地地址在假 IP 段的连接一律视为经 Sluice；Surge 的隧道也是 198.18.0.1。改为每次扫描前用 getifaddrs 找出其他网卡持有的假 IP 段地址（`sysnet::tunnel_addresses_held_elsewhere`），这些地址上的连接只有 Sluice 实际承载的才算经过 Sluice。
+- **其他代理软件运行时也开启断网保护**：原先检测到 Surge 等在运行就不开断网保护、泄漏补救也直接放弃，这正是夺回过程中的外泄通道。现在照样开启并通知“X 正在运行，断网保护会拦截它自己发出的流量”；`lockDown` 继续接管。代价是对方自己的直连被拦，它可能不断重试（T-63 预期已改）。
+- **内核崩溃后重启**：已有机制（`networkEnvironmentChanged`：系统代理仍指向 Sluice 时按原模式重启，10 秒起指数退避至 5 分钟）。修了一处缺口：切换成功后 10 秒冷却期内内核退出时直接返回、永不重试；现在等冷却结束再处理。
+- **应用崩溃时不中断**：Helper 协议升到 7。应用没有请求停止就结束时，`CoreRunner` 不再停内核，`ProxyLease` 在内核仍运行时把系统代理标为 `kept` 而不恢复；内核在没有应用时退出才恢复（`coreEnded`）。新 XPC `adopt(appPID:)`（只接受调用连接自己的 PID）让重新打开的应用接管；`Core.adoptHelperCore` 要求控制 API 的 PID 与 Helper 一致、配置路径相同，否则照旧停止后重启。
+- **验证**：内核新增 `tunnel_routes_are_probed_inside_and_read_back_from_route_get`、`utun_sockets_are_recognised_by_control_name_and_unit`、`a_tunnel_address_another_interface_holds_is_not_proof_of_sluice`；Helper 新增 `ProxyLeaseTests` 两项；应用新增 `TakeoverKeeperTests` 四项。内核全量 682 项通过，clippy 无错误；Helper 50 项通过；应用 752 项，失败只有已知的 StoppedProbe 用例。没有在真机上触发抢占、没有加载 pf、没有打包或提交；新 Helper 需要安装后才生效，测试矩阵加 T-82。
+- **未做**：断网保护仍不拦 root 进程（对方系统扩展代为发出的流量只能由泄漏监测发现）；要从规则上堵住需要让内核以独立系统账户运行。邮件守护的原因仍待新版运行后查看。
+
+### 2026-11-25 断网保护只放行 Sluice 自己的 utun；守护记录被等待验证的请求挤掉；邮件守护排查
+
+- **断网保护按网卡放行**：原规则 `pass out from 198.18.0.0/15` 按源地址放行“走 Sluice 隧道的流量”，但这个地址段是公共保留段，其他代理的隧道也用它。本机实测：Sluice 内核停止时 Surge 持有 `utun6`、地址 198.18.0.1，旧规则会让用户流量经 Surge 出去。改为 `pass out quick on <utun> proto { tcp, udp } all flags any no state`，utun 由 Helper 自己判断：`TunnelOwner.utun(of:)` 用 libproc 读内核进程的文件描述符，找 `com.apple.net.utun_control` 内核控制套接字，单元号减一即 utun 编号（本机扫描结果与 `ifconfig`、Surge 的默认路由一致）。`CoreRunner.watchTunnel` 在内核启动后每 0.2 秒查一次直到找到，之后每 5 秒复核；内核退出时 `KillSwitch.adopt(tunnel: nil)` 立即撤销放行。网卡名只在内存里，状态文件只写 `on`，Helper 启动（含重启电脑后）恢复时不放行任何隧道。应用传的 `tunnelSource` 参数保留但不再使用（XPC 签名不变）。顺带修好：IPv6 经 Sluice 隧道的流量原来不匹配 IPv4 源地址规则，会被拒绝。`pfctl -nvf` 对有、无隧道两种规则文本解析通过。
+- **Claude 守护只有计数没有记录**：内核每个守护只保留最近 40 条记录，真实拒绝和“等待验证出口”的请求共用这 40 条；出口无法验证时后者一次就是成百上千条，把真实拒绝全部挤出。桌面卡片隐藏等待验证的记录，于是只剩计数。改为两类各保留最近 40 条（`Guard::record_block`），测试 `held_requests_never_push_real_refusals_out_of_the_list`。
+- **邮件守护“一直异常/没有数据”**：未能确认原因。内核没有运行，也没有当时的日志；用新内核以用户身份（另开端口、不开系统代理和 TUN）载入配置副本，四个守护的检测方式相同，邮件守护并没有被跳过，但 RESIP 两个节点此时全部 TLS 连接超时（Surge 在路径上），无法比较出口。已确认的设计问题：邮件预设匹配 `com.apple.webkit.networking`，这是 Safari、邮件和所有内嵌网页应用共用的网络进程，Safari 全部 80/443 流量都被这个守护强制经“自动”出口并要求 203.0.115.164。需在新版运行后看邮件卡片的实际状态再定。
+- **验证**：Helper `KillSwitchTests` 6 项通过；内核全量 679 项通过、1 项忽略，clippy 对 Sluice 代码无警告（只有 vendor/h3 自身的旧警告）；应用全量 748 项，失败只有已知的 StoppedProbe 用例。没有在真机上加载 pf 规则、没有提交或打包。
+- **未做**：泄漏监测（`Guard::sweep`）把本地地址在 198.18.0.0/15 的连接视为经 Sluice 发出，Surge 的隧道地址也是 198.18.0.1，无法按地址区分，需要改为检查路由是否指向 Sluice 自己的 utun，和“其他程序抢占代理”的处理一起做（等用户决定）。
+
+### 2026-11-25 增强模式起不来与断网保护被失败路径解除（根因修复）
+
+- **现象**：用户开启增强模式失败，随后受守护的应用带着本机 IP 直连。`/Library/Logs/Sluice/core.log` 两次（22:23:48、22:24:00 美东）都是 `read MITM CA ./Library/Application Support/Sluice/ca.crt … No such file`，内核立即退出。同期没有其他代理在运行（Surge 22:25:39 才连接，不是原因）。
+- **根因一（路径依赖进程环境）**：配置在 11-22 之后打开了 `[MITM] enable = true`，未写 `ca-cert`。`mitm::default_dir` 按 `$HOME` 找证书，没有 `HOME` 时退回 `.`；Helper 由 launchd 以 root 启动内核，环境里没有 `HOME`，工作目录又是配置文件夹，于是去找 `profiles/Library/…`。用户身份的内核和应用的 `sluice check` 都有 `HOME`，所以检查通过、只有 root 内核失败。用户指南原来把这写成“建议显式写绝对路径”的限制，等于记录了缺陷而没修。用已安装内核 `env -i … sluice check --cached` 原样复现。
+- **修复一**：内核已有“配置所属用户”的判定（缓存目录用它，`resource_cache::with_profile` 包住所有配置构建）。`Owner` 增加该用户主目录和配置文件夹，新增 `resource_cache::user_home`（作用域内为配置所属用户；作用域外为绝对的 `HOME`，否则查密码库，永不返回相对路径）和 `profile_path`（`~/` 为所属用户主目录，相对路径为配置文件夹）。`mitm::default_dir`、`ca-cert`/`ca-key`/`ca-p12` 都经它解析；诊断导出的崩溃报告目录也不再拼相对路径。Helper 不需要改：内核不再依赖启动方式。
+- **根因二（断网保护跟着配置开关，而不是用户的选择）**：`killSwitchWanted` 要求配置里 `enhanced-mode` 为真；切换失败时 `TakeoverTransition` 把配置撤回，之后 `settleKillSwitchAfterSwitch` 的规则是“没有在运行就解除”（注释写明是有意的：失败不能让 Mac 断网）。所以启动失败恰好解除了保护。严格模式内的泄漏补救 `lockDown` 也是先开增强模式，同样失败后直接返回；内核没起来，泄漏检测本身也不运行。
+- **修复二**：开关决策抽成纯函数 `KillSwitchPolicy`（`EgressGuard.swift`）。`killSwitchArmed`（严格模式 + 断网保护 + 有守护，Helper 后端）表示用户的选择，`killSwitchWanted` = armed 且配置要增强模式。只有用户的操作解除：切换成功到系统代理或关闭、主动停止、在守护页关闭严格模式或断网保护、退出时选择解除。切换失败从不解除；目标是增强模式且已 armed 时 `engageKillSwitchIfWanted(failClosed: true)` 直接开启。`changeTakeover` 和配置切换按真实结果（成功/失败/被新请求取代）调用 `settleKillSwitchAfterSwitch(to:succeeded:)`；Helper 启动顺序改为先确认 Helper、开启保护，再做预检和启动；失败、启动后立即退出时由 `announceHeldKillSwitch` 在通知条提示“增强模式没有运行，断网保护保持开启”及解除方法；`lockDown` 失败时据实提示“已用断网保护阻止直连”。
+- **测试**：内核新增 `profile_paths_come_from_the_owner_and_the_profile_folder`、`the_default_mitm_ca_is_read_from_the_profile_owner`；应用新增 `testAFailedEnhancedStartHoldsTrafficBackInsteadOfLiftingTheKillSwitch`（本次事故）和 `testOnlyTheUsersChoiceLiftsTheKillSwitch`。测试矩阵加 T-80（真机）。
+- **验证**：`cargo test` 678 项通过、1 项忽略，`cargo clippy --all-targets -- -D warnings` 通过；新内核用 `env -i`（无 `HOME`）对用户真实配置 `check --cached` 通过，已安装内核同命令复现原错误。应用 `EgressGuard|KillSwitch|Takeover` 87 项通过；全量 `swift test` 748 项、12 项按条件跳过，失败只有已知的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests`（4 条断言，与本次改动无关）。没有在真机上触发 pf、没有打包、没有提交；已安装的 2.0.1 仍是旧行为，用户可先在 `[MITM]` 写绝对路径或暂时关闭 MITM。
+- **未做**：断网保护仍不拦截 root 进程，且放行源地址为 198.18.0.0/15 的流量；另一个 TUN 占用同一网段时这条放行也对它生效。这是规则设计本身的边界，需另行设计（例如按 Sluice 的 utun 接口而不是源地址放行）。
+
+### 2026-11-25 卡顿排查：Codex 残留进程与常驻动画
+
+- **现象**：用户反映切换深浅色、切换页面和点按钮都很卡。实测已安装的 2.0.1：Sluice 空闲约 100% CPU、近 1 GB 内存；另有三个 `git fetch` 进程各占约 155% CPU，已运行 5–6 天。
+- **原因一（Codex 残留进程）**：“账号切换”刷新 Codex 用量时，`SluiceCodexExtension` 在 `ExtensionData/codex-desktop/run-…` 里启动私有 `codex app-server`；它会派生 `git fetch` 同步插件列表。旧代码只结束 app-server 就删除目录，git 被 launchd 接管，忽略 SIGTERM，在已删除的目录上空转。修复：`CodexStragglers.kill(under:)` 按命令行里的目录路径找出本用户的进程并 SIGKILL；`CodexAccountServer.stop()` 结束服务后对其目录执行一次，工作进程启动清理旧 `run-` 目录前也先清一次。测试 `CodexStragglerTests`（解析过滤、忽略 TERM 的进程被结束）。三个遗留进程已手动 SIGKILL。
+- **原因二（常驻呼吸动画）**：采样显示主线程约 63% 时间在 Core Animation 提交里重算 `NSHostingView` 的最小尺寸并布局。侧栏状态点（`StatusDot`）和活动页“运行中”圆环（`StateOrb`）用 `phaseAnimator` 无限播放，每帧让整窗（`.windowResizability(.contentMinSize)`）重新测量。修复：两者改为静止标记（状态点加静止光晕，圆环加静止外圈），文档改为“不做无限循环动画”。开发版活动页空闲 CPU 从约 24% 降到约 3.7%。
+- **未做**：计划中的“主窗口最小尺寸不再按内容测量”没有做（去掉动画后已无每帧刷新）。验证时以非法页面名 `egressGuard`（正确是 `guard`）启动开发版，按 E2E 约定会以普通实例启动；随后发现用户以 Helper 运行的 Sluice 内核（`sluice run …Sluice-resip.conf`）已不在，很可能是这次误启动造成的，未自行恢复，已告知用户。用户要求不要再启动开发版。
+- **验证**：`swift build`；全量 `swift test` 只剩已知 `StoppedProbeTests`；Codex 扩展 23 项通过。未提交、未打包。
+
+### 2026-11-24 设置窗口可调大小、侧栏方案 B、首页订阅流量按当前配置
+
+- **设置窗口**：`SettingsWindow` 去掉固定的 860×600，改为最小 860×600、默认 1000×720；`Settings` 场景加 `.defaultSize(width: 1000, height: 720)` 与 `.windowResizability(.contentMinSize)`，可以拖动调整大小。
+- **主侧栏**（先出三套草图，用户选 B「文字入口保留」）：去掉顶部的“搜索与命令”框，搜索改为工具栏通知条左侧的放大镜按钮（`MainView.topPills`，⌘K 不变）；去掉底部的 `StatusFooter`（已删除），运行状态并入配置切换行的第二行（`ProfileSwitcher.statusLine`，“● 运行中 · 智能”，网络异常时为“等待联网/网络已断开”，`ProfileKind.shortTitle`）；行间距从 2 pt 加到 8 pt（列表行上下内边距 4，底部三行间距 8），底部三行图标与上方列表对齐。
+- **首页订阅流量**：`SubscriptionTrafficCard` 只列当前配置策略组成员里出现过的订阅（`PolicyFlowLayout.source(of:)` 解析 `@订阅/节点`），策略组未载入时显示全部；“统计”本来就是当前内核的数据，不变。
+- **验证**：`swift build`；全量 `swift test` 746 项只剩已知 `StoppedProbeTests`，`CodexWorkerPipeTests` 全量时偶发失败、单独运行通过。开发版浅色与深色截图核对侧栏和工具栏，设置窗口截图确认默认 1000×720。订阅流量过滤未在截图中核对（开发环境内核运行的配置与界面配置不同）。未提交、未打包。
 
 ### 2026-11-24 正式发布 2.0.1
 

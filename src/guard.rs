@@ -460,7 +460,7 @@ pub struct Block {
 const RECENT_BLOCKS: usize = 40;
 
 fn config_len_queues(config: &GuardConfig) -> Vec<std::collections::VecDeque<Block>> {
-    config.defs.iter().map(|_| std::collections::VecDeque::with_capacity(RECENT_BLOCKS)).collect()
+    config.defs.iter().map(|_| std::collections::VecDeque::with_capacity(2 * RECENT_BLOCKS)).collect()
 }
 
 /// (guard index, node name).
@@ -497,6 +497,9 @@ pub struct Guard {
     monitor: Mutex<Monitor>,
     /// The fake-IP range: a socket to it is Sluice's by construction.
     pub fake_range: Option<ipnet::IpNet>,
+    /// Fake-range addresses other interfaces hold right now (another app's TUN on
+    /// 198.18.0.1): a socket bound to one is not proof it goes through Sluice.
+    tunnel_addresses_elsewhere: Mutex<std::collections::HashSet<IpAddr>>,
     blocked: Vec<std::sync::atomic::AtomicU64>,
     /// Requests held back only because the node's exit could not be verified (not checked yet,
     /// the check failed, or it expired), counted apart from `blocked`: an outage or a broken
@@ -523,7 +526,7 @@ impl Guard {
         let held = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, blocked, held, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -755,12 +758,16 @@ impl Guard {
         monitor.pending.retain(|f, _| live.contains(f));
         monitor.counted.retain(|f, _| live.contains(f));
         let now_ms = crate::live::now_ms();
+        let elsewhere = self.tunnel_addresses_elsewhere.lock().unwrap().clone();
         let mut found = Vec::new();
         for flow in flows {
             // A socket bound to the tunnel's address can only leave through Sluice: one this
             // core does not carry was opened through a core before a restart and is dead.
+            // Not when another interface holds the same address (another app's TUN on
+            // 198.18.0.1): then only what Sluice carries is Sluice's.
+            let ours = in_tunnel(flow.local.ip(), self.fake_range) && !elsewhere.contains(&crate::process::canonical(flow.local.ip()));
             if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range)
-                || in_tunnel(flow.local.ip(), self.fake_range) || carried.contains(&(flow.udp, flow.local.port())) {
+                || ours || carried.contains(&(flow.udp, flow.local.port())) {
                 monitor.pending.remove(flow);
                 continue;
             }
@@ -818,6 +825,11 @@ impl Guard {
             }).collect();
         *self.fed.lock().unwrap() = Some(now);
         Ok(self.sweep(&flows, &crate::live::carried_ports(), std::process::id() as i32, false, &|pid| paths.get(&pid).cloned(), now))
+    }
+
+    /// What `sysnet::tunnel_addresses_held_elsewhere` found before this sweep.
+    pub fn note_tunnel_addresses_elsewhere(&self, addresses: std::collections::HashSet<IpAddr>) {
+        *self.tunnel_addresses_elsewhere.lock().unwrap() = addresses;
     }
 
     /// Notes the core's own look at the sockets (how many programs it could see).
@@ -954,7 +966,13 @@ impl Guard {
         let ips = node.and_then(|n| self.exit(index, n)).map(|e| e.ips).unwrap_or_default();
         let mut recent = self.recent.lock().unwrap();
         let Some(queue) = recent.get_mut(index) else { return };
-        if queue.len() == RECENT_BLOCKS { queue.pop_front(); }
+        // Refusals and requests held for an exit check each keep their own latest
+        // RECENT_BLOCKS: an outage holds thousands of requests, and they must not push the
+        // real refusals out (the card would show a count with no rows behind it).
+        let held = held_for_check(reason);
+        if queue.iter().filter(|b| held_for_check(&b.reason) == held).count() >= RECENT_BLOCKS {
+            if let Some(oldest) = queue.iter().position(|b| held_for_check(&b.reason) == held) { queue.remove(oldest); }
+        }
         queue.push_back(Block { time_ms: crate::live::now_ms(), target: target.to_string(), node: node.map(String::from), ips, reason: reason.to_string(),
                                 process: owner.map(|o| o.name.clone()), process_path: owner.and_then(|o| o.path.clone()),
                                 pid: owner.map(|o| o.pid).filter(|p| *p > 0), network, request: None });
@@ -1532,6 +1550,25 @@ pub fn bundle_identifier(path: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// 2026-11-25: the Claude card showed a block count with no rows. Thousands of requests
+    /// held while exits could not be checked had pushed every real refusal out of the list.
+    #[test]
+    fn held_requests_never_push_real_refusals_out_of_the_list() {
+        let g = Guard::new({ let mut c = GuardConfig::default(); c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c });
+        let target = Target::new("claude.ai", 443);
+        g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
+        for _ in 0..500 { g.record_block(0, &target, Some("N"), "the exit of N is not checked yet", None, "HTTPS"); }
+        let status: serde_json::Value = serde_json::from_str(&g.status_json(&|_| Vec::new())).unwrap();
+        let recent = status["guards"][0]["recent"].as_array().unwrap();
+        assert_eq!(status["guards"][0]["blocked"], 1);
+        assert_eq!(status["guards"][0]["held"], 500);
+        assert!(recent.iter().any(|b| b["reason"].as_str().unwrap().contains("is outside")), "the refusal is still listed");
+        assert_eq!(recent.len(), RECENT_BLOCKS + 1, "held requests keep their own latest {RECENT_BLOCKS}");
+        for _ in 0..100 { g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS"); }
+        let status: serde_json::Value = serde_json::from_str(&g.status_json(&|_| Vec::new())).unwrap();
+        assert_eq!(status["guards"][0]["recent"].as_array().unwrap().len(), 2 * RECENT_BLOCKS);
+    }
+
     #[test]
     fn refusals_waiting_for_an_exit_check_are_counted_apart() {
         // The texts `Router::guard_reason` writes.
@@ -2006,6 +2043,28 @@ mod tests {
         assert!(!leaves_for_internet("::7f00:1".parse().unwrap(), None), "127.0.0.1 in the IPv4-compatible form is this Mac");
         assert!(!leaves_for_internet("::c0a8:101".parse().unwrap(), None), "and 192.168.1.1 the local network");
         assert!(leaves_for_internet("2001:4860::1".parse().unwrap(), None));
+    }
+
+    /// 2026-11-25: Surge's TUN held 198.18.0.1 like Sluice's. A socket bound there is only
+    /// Sluice's when no other interface holds that address; otherwise only carried ones are.
+    #[test]
+    fn a_tunnel_address_another_interface_holds_is_not_proof_of_sluice() {
+        let mut c = GuardConfig::default();
+        c.set(r#"telegram = apps="exe:telegram-cli", ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let mut g = Guard::new(c);
+        g.fake_range = Some("198.18.0.0/15".parse().unwrap());
+        let flow = |port: u16| crate::process::Flow { udp: false, local: format!("198.18.0.1:{port}").parse().unwrap(), remote: "149.154.167.51:443".parse().unwrap(), pid: 10 };
+        let paths = |_: i32| Some("/opt/tg/telegram-cli".to_string());
+        let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();
+        let t0 = Instant::now();
+        let flows = [flow(50006), flow(50008)];
+        g.sweep(&flows, &carried, 99, true, &paths, t0);
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "only Sluice's tunnel holds the address");
+        g.note_tunnel_addresses_elsewhere(["198.18.0.1".parse().unwrap()].into());
+        let flows = [flow(50006), flow(50010)];
+        g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * 2);
+        let found = g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * 3);
+        assert_eq!(found.iter().map(|b| b.remote.to_string()).collect::<Vec<_>>(), ["149.154.167.51:443"], "the uncarried one went out another tunnel");
     }
 
     #[cfg(target_os = "macos")]

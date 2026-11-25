@@ -16,8 +16,8 @@ periods using the actual service window, such as “五小时额度” and “�
 ## Layout
 
 - The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)
-  and 252 pt; at the narrow end labels stay on one line and the search field drops its
-  ⌘K hint. Navigation rows are 44 pt tall, with 4 pt between rows. A group's title sits
+  and 252 pt; at the narrow end labels stay on one line. Navigation rows are 32 pt tall,
+  with 8 pt between rows (the bottom window rows too). A group's title sits
   on top of its first row, `DS.sidebarGroupGap` (6 pt) below the previous group, instead of
   in a system section header, whose larger gap cannot be narrowed. Use a plain 17 pt symbol
   and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
@@ -132,7 +132,8 @@ headings use semibold rather than bold; native menus keep macOS menu fonts.
 Regular controls are 34 pt high, compact controls 28 pt, and primary controls
 36 pt. Live dashboard values interpolate between samples with a fixed display
 width; unit changes reset interpolation. Reduce Motion disables this animation.
-Keep the sidebar state on one line, using a shield icon for root operation.
+The sidebar has no status footer: whether Sluice is running is a small dot and word under the
+profile name (“运行中 · 智能”), and search is a toolbar button (⌘K), not a sidebar field.
 Subscription usage occupies the full card width; secondary facts wrap into an
 adaptive grid below it.
 
@@ -189,7 +190,8 @@ between blocks; the settings and 高级配置 sidebars, which hold few items, us
 sets up once and rarely touches (规则集, 模块, 脚本, 重写与解密, DNS, 代理服务) lives in the
 高级配置 window, built like the main window (same split view, sidebar rows, page titles, backdrop).
 The profile page is reached from the profile switcher, which shows as selected while it is open;
-the window rows (高级配置, 面板, 设置) sit below a hairline at the bottom. The settings window uses
+the window rows (高级配置, 面板, 设置) sit below a hairline at the bottom, their icons aligned
+with the list rows above. The top holds only the profile row; search is in the toolbar. The settings window uses
 the main window's design language too: the same sidebar rows and selection on the system sidebar
 material, the page title at the top left with its subtitle beside it, the same cards and rows, and
 no status badge beside a switch unless it says something the switch does not. Lists of like items are tables with aligned columns, not stacks of wide
@@ -429,7 +431,9 @@ Icons, by role:
   well at rest, a soft wash of its tone with the symbol in that tone when on. It never takes
   a category hue and is never a solid fill.
 - `StateOrb` (and `StatusOrb` for the core) is the tier-1 state mark of a hero card: a
-  symbol on a wash of the state colour, pulsing only while working.
+  symbol on a wash of the state colour, with a still ring while working. Nothing loops forever:
+  a view that animates every frame makes its window lay itself out every frame (in Sluice it
+  cost a whole CPU core while idle), so live states are still marks, not pulses.
 - App icons (from the bundle) stand for apps; `app.dashed` in `DS.ink3` when unknown.
 
 Colour by role, never by taste:
@@ -450,7 +454,7 @@ Motion:
   appearing and leaving. Nothing slides in from off screen.
 - A control that triggers background work keeps its place and size; show progress in
   place (`ProgressView().controlSize(.mini)` inside the button) instead of moving the layout.
-- Respect Reduce Motion: pulsing orbs and value interpolation stop.
+- Respect Reduce Motion: value interpolation stops.
 
 ## Dialogs
 
@@ -502,7 +506,8 @@ card content is centred vertically under the title;
 (red), then the four apps holding the most connections with their icons, live download speed
 and count; 订阅流量 shows each plan's
 used traffic as a ring coloured by what is left (green, blue from half left, red under a fifth)
-with used / total and the last seven days, and gives a single subscription the whole card;
+with used / total and the last seven days, and gives a single subscription the whole card; it lists only the subscriptions the running
+profile's groups draw nodes from (all of them until the groups load);
 请求排行 is a quiet ranked list: a small grey rank number, the app's icon for a
 domain, and the count with its share after it (`110 · 22%`), no bars.
 

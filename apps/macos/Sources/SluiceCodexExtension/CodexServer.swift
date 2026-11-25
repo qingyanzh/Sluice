@@ -55,9 +55,47 @@ final class CodexServerProcess {
     }
 }
 
+/// Processes Codex starts for a private run outlive its app-server: the plugin sync runs
+/// `git fetch` inside the run's folder, reparents to launchd when the server exits, ignores
+/// SIGTERM, and spins at full CPU for days once the folder is deleted. Before a run's folder
+/// goes, every process of this user whose command line names it is killed.
+enum CodexStragglers {
+    /// Kills this user's processes (never this one) whose command line contains `path`.
+    /// `path` ends with a separator or a name prefix, so a sibling folder never matches.
+    @discardableResult
+    static func kill(under path: String) -> [pid_t] {
+        let killed = matching(path, in: listing())
+        for pid in killed { Darwin.kill(pid, SIGKILL) }
+        return killed
+    }
+
+    /// `ps -axww -o pid=,uid=,command=` lines → the pids to kill.
+    static func matching(_ path: String, in listing: String, uid: uid_t = getuid(), own: pid_t = getpid()) -> [pid_t] {
+        guard !path.isEmpty else { return [] }
+        return listing.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard fields.count == 3, let pid = pid_t(fields[0]), let owner = uid_t(fields[1]),
+                  owner == uid, pid != own, pid > 1, fields[2].contains(path) else { return nil }
+            return pid
+        }
+    }
+
+    private static func listing() -> String {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-axww", "-o", "pid=,uid=,command="]
+        process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 /// Private, short-lived app-server used for auth/account RPCs. Never starts a thread or a turn.
 final class CodexAccountServer {
     private let process = CodexServerProcess()
+    private let home: URL
+    private var stopped = false
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = Data()
@@ -65,6 +103,7 @@ final class CodexAccountServer {
     private var timer: DispatchSourceTimer?
 
     init(binary: URL, home: URL, timeout: TimeInterval = 45) throws {
+        self.home = home
         let arguments = ["app-server", "--listen", "stdio://", "-c", "cli_auth_credentials_store=\"file\""]
         var env = ProcessInfo.processInfo.environment
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"] { env.removeValue(forKey: key) }
@@ -90,6 +129,8 @@ final class CodexAccountServer {
         try? input.fileHandleForWriting.close()
         Self.terminateAndReap(process)
         try? output.fileHandleForReading.close()
+        // What the server started in its folder (the plugin sync's git) goes with it.
+        if !stopped { stopped = true; CodexStragglers.kill(under: home.path + "/") }
     }
 
     private static func terminateAndReap(_ process: CodexServerProcess) {

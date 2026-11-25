@@ -749,6 +749,27 @@ extension APIClient {
     }
 }
 
+/// When the pf kill switch goes on or off. Only the user lifts it: a failed start, a
+/// rolled-back switch or a core that exited is never a reason to let guarded traffic out.
+enum KillSwitchPolicy {
+    enum Step: Equatable { case engage, engageFailClosed, release, keep }
+
+    /// `armed`: strict mode with the kill switch chosen on the guard page. `wanted`: armed and
+    /// the profile asks for enhanced mode. `carrying`: a helper core is running.
+    static func afterSettingsChange(armed: Bool, wanted: Bool, carrying: Bool) -> Step {
+        if wanted && carrying { return .engage }
+        return armed ? .keep : .release
+    }
+
+    /// After a proxy-mode or profile switch. One that took effect is the user's choice; one
+    /// that failed while turning enhanced mode on holds traffic back instead.
+    static func afterSwitch(to target: TakeoverMode, succeeded: Bool, armed: Bool, wanted: Bool, carrying: Bool) -> Step {
+        if succeeded { return wanted && carrying ? .engage : .release }
+        if target == .enhanced && armed { return .engageFailClosed }
+        return afterSettingsChange(armed: armed, wanted: wanted, carrying: carrying)
+    }
+}
+
 extension HelperClient {
     static func setKillSwitch(enabled: Bool, tunnelSource: String) async throws {
         let error: String? = try await awaitReplyFromHelper(timeout: 20) { p, done in
@@ -1039,16 +1060,19 @@ extension Core {
         let who = "\(leak.displayName) → \(leak.remote)"
         // Another proxy app may be carrying it (its own tunnel), and turning on enhanced mode or
         // the kill switch beside it fights that app: say so instead of changing the network.
+        // Another proxy app may be what carried it out: Sluice takes over all the same (the
+        // user chose to take the proxy back), and names it.
         if let other = await otherProxyApp() {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; not changing the network", recordEvent: false)
-            AppEvents.shared.post(.critical, title: L("检测到泄漏：\(other) 正在运行，无法自动阻止"), hint: who, key: "guard.lockdown")
-            return
+            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; taking over anyway", recordEvent: false)
+            AppEvents.shared.post(.critical, title: L("检测到泄漏：\(other) 正在运行，Sluice 正在接管"), hint: who, key: "guard.lockdown")
         }
         if !summary.enhancedMode {
             appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode", recordEvent: false)
             AppEvents.shared.post(.critical, title: L("检测到泄漏，已自动开启增强模式"), hint: who, key: "guard.lockdown")
             if let error = await setEnhancedMode(true) {
-                AppEvents.shared.post(.critical, title: L("增强模式没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
+                // The failed switch has already held traffic back with the kill switch if it could.
+                let title = state.killSwitchOn ? L("增强模式没有开启，已用断网保护阻止直连") : L("增强模式没有开启，泄漏无法阻止")
+                AppEvents.shared.post(.critical, title: title, hint: who, detail: error, key: "guard.lockdown")
                 return
             }
         }
@@ -1182,12 +1206,17 @@ extension Core {
         })
     }
 
-    /// Strict mode on the helper backend needs the pf kill switch; on the Network Extension
-    /// backend the tunnel's own `includeAllNetworks` does the same job.
-    var killSwitchWanted: Bool {
+    /// The user's choice on the guard page: strict mode with the kill switch, on the helper
+    /// backend (the Network Extension's `includeAllNetworks` does the job there). This, not
+    /// whether enhanced mode happens to be running, decides whether the kill switch may be
+    /// lifted: a failed start or a rolled-back switch is not the user turning protection off.
+    var killSwitchArmed: Bool {
         let settings = guardSettings
-        return settings.strict && settings.killSwitch && !settings.entries.isEmpty && summary.enhancedMode && !summary.networkExtension
+        return settings.strict && settings.killSwitch && !settings.entries.isEmpty && !summary.networkExtension
     }
+
+    /// Armed, and the profile asks for enhanced mode: on while the helper core runs.
+    var killSwitchWanted: Bool { killSwitchArmed && summary.enhancedMode }
 
     /// Other proxy or VPN apps running now (their own traffic leaves directly), by their own
     /// names, joined ("Surge、ClashX"); nil when there are none.
@@ -1220,21 +1249,26 @@ extension Core {
     /// The fake-IP range the tunnel's traffic comes from.
     var tunnelSource: String { summary.fakeIPRange ?? "198.18.0.0/15" }
 
-    /// Turns the kill switch on when strict mode wants it, before the core starts.
-    func engageKillSwitchIfWanted() async {
+    /// Turns the kill switch on when strict mode wants it, before the core starts. With
+    /// `failClosed`, enhanced mode did not come up: armed is enough, so guarded traffic is
+    /// held back instead of leaving directly with the Mac's own address.
+    func engageKillSwitchIfWanted(failClosed: Bool = false) async {
         // A screenshot instance attached to another app's core never touches the firewall.
-        guard E2ELaunch.current == nil, killSwitchWanted else { return }
-        // The kill switch refuses every user process's direct traffic. Another proxy app sends
-        // its own traffic that way, so it would retry without end and can overload the network.
+        guard E2ELaunch.current == nil, failClosed ? killSwitchArmed : killSwitchWanted else { return }
+        // The kill switch refuses every user process's direct traffic, another proxy app's own
+        // included. It used to stay off while one ran; but then guarded traffic could leave
+        // through that app while Sluice takes the proxy back. It goes on, and says what it blocks.
         if let other = await otherProxyApp() {
             EgressGuardState.shared.killSwitchConflict = other
-            appendLog(level: "WARN", message: "egress guard kill switch not turned on: \(other) is running", recordEvent: false)
-            AppEvents.shared.post(.warning, title: L("断网保护没有开启：\(other) 正在运行"),
-                                  hint: L("将拦截其他代理软件的流量，退出 \(other) 后重新开启增强模式"),
-                                  key: "guard.killswitch")
-            return
+            if !EgressGuardState.shared.killSwitchOn {
+                appendLog(level: "WARN", message: "egress guard kill switch on while \(other) runs; its own direct traffic is blocked", recordEvent: false)
+                AppEvents.shared.post(.warning, title: L("\(other) 正在运行，断网保护会拦截它自己发出的流量"),
+                                      hint: L("两个代理软件同时运行会互相争抢，建议退出 \(other)"),
+                                      key: "guard.killswitch")
+            }
+        } else {
+            EgressGuardState.shared.killSwitchConflict = nil
         }
-        EgressGuardState.shared.killSwitchConflict = nil
         let wasOn = EgressGuardState.shared.killSwitchOn
         do {
             // Applied again even when on (rules can be flushed from outside); said only when it changes.
@@ -1270,17 +1304,43 @@ extension Core {
         } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
     }
 
-    /// After a settings change: on while the helper core runs and strict mode wants it, off otherwise.
+    /// After a settings change: on while the helper core runs and strict mode wants it; off
+    /// only when the user disarmed it. Armed but not running is left as it is: only an
+    /// explicit stop, a successful switch to another mode or quitting lifts it.
     func syncKillSwitch() async {
-        if killSwitchWanted, isActive, privileged, !networkExtensionUsed { await engageKillSwitchIfWanted() }
-        else if !killSwitchWanted { await releaseKillSwitch() }
+        await apply(KillSwitchPolicy.afterSettingsChange(armed: killSwitchArmed, wanted: killSwitchWanted, carrying: helperCoreCarries))
     }
 
-    /// After a switch that kept the kill switch on through a restart: on if the new mode
-    /// wants it, off if it does not, and off if the switch failed and nothing is running
-    /// (as a failed switch used to leave it), so a failed switch never strands the Mac.
-    func settleKillSwitchAfterSwitch() async {
-        if isActive { await syncKillSwitch() } else { await releaseKillSwitch() }
+    /// A helper (root) core runs and can carry the traffic the kill switch keeps in.
+    private var helperCoreCarries: Bool { isActive && privileged && !networkExtensionUsed }
+
+    private func apply(_ step: KillSwitchPolicy.Step) async {
+        switch step {
+        case .engage: await engageKillSwitchIfWanted()
+        case .engageFailClosed: await engageKillSwitchIfWanted(failClosed: true)
+        case .release: await releaseKillSwitch()
+        case .keep: break
+        }
+    }
+
+    /// After a proxy-mode switch. A switch that took effect is the user's choice: on if the
+    /// new mode wants it, off otherwise (system proxy or off). A switch that failed never
+    /// lifts it: failing to turn on enhanced mode with strict protection armed turns it on,
+    /// because the alternative is guarded apps leaving directly with the Mac's own address.
+    func settleKillSwitchAfterSwitch(to target: TakeoverMode, succeeded: Bool) async {
+        await apply(KillSwitchPolicy.afterSwitch(to: target, succeeded: succeeded, armed: killSwitchArmed,
+                                                 wanted: killSwitchWanted, carrying: helperCoreCarries))
+        if !succeeded { announceHeldKillSwitch() }
+    }
+
+    /// The kill switch is on but no enhanced core carries traffic: say so, with the way out.
+    func announceHeldKillSwitch() {
+        let carrying = state == .running && privileged
+        guard EgressGuardState.shared.killSwitchOn, !carrying else { return }
+        appendLog(level: "WARN", message: "enhanced mode is not running; egress guard kill switch kept on", recordEvent: false)
+        AppEvents.shared.post(.critical, title: L("增强模式没有运行，断网保护保持开启"),
+                              hint: L("受守护的应用不会直连。修复后重新开启增强模式；要恢复直连，关闭增强模式或在出口守护页关闭断网保护"),
+                              key: "guard.killswitch.held")
     }
 
     func refreshKillSwitchStatus() async {

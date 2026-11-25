@@ -3,8 +3,11 @@
 use std::{cell::RefCell, ffi::{CStr, CString}, fs::{File, OpenOptions}, io::{self, Read, Write}, os::{fd::{AsRawFd, FromRawFd}, unix::fs::{MetadataExt, OpenOptionsExt}}, path::{Path, PathBuf}};
 use anyhow::{Context, Result};
 
+/// Who a profile belongs to. A privileged core runs as root without the user's
+/// environment, so everything the profile means by "the user's files" comes from here,
+/// never from `HOME` or the working directory of whichever process loads it.
 #[derive(Clone)]
-struct Owner { uid: u32, directory: PathBuf }
+struct Owner { uid: u32, directory: PathBuf, home: Option<PathBuf>, profile_dir: Option<PathBuf> }
 struct Pending { path: PathBuf, bytes: Vec<u8>, uid: u32, modified: Option<std::time::SystemTime> }
 tokio::task_local! {
     static OWNER: Owner;
@@ -27,12 +30,39 @@ fn home(uid: u32) -> io::Result<PathBuf> {
 
 fn profile_owner(path: &Path) -> io::Result<Owner> {
     let uid = std::fs::metadata(path)?.uid();
+    let owner_home = home(uid);
     let directory = if let Some(directory) = std::env::var_os("SLUICE_CACHE_DIR") {
         let directory = PathBuf::from(directory);
         if !directory.is_absolute() { return Err(io::Error::new(io::ErrorKind::InvalidInput, "SLUICE_CACHE_DIR must be absolute")); }
         directory
-    } else { home(uid)?.join("Library/Caches/Sluice") };
-    Ok(Owner { uid, directory })
+    } else { owner_home.as_ref().map_err(|e| io::Error::new(e.kind(), e.to_string()))?.join("Library/Caches/Sluice") };
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    Ok(Owner { uid, directory, home: owner_home.ok(), profile_dir: std::path::absolute(parent).ok() })
+}
+
+/// The home folder of the user the loaded profile belongs to. Outside a profile scope it
+/// is this process's user: `HOME` when it is absolute, else the password database. Never
+/// a relative path, so a missing `HOME` cannot make paths depend on the working directory.
+pub fn user_home() -> io::Result<PathBuf> {
+    if let Ok(home) = OWNER.try_with(|owner| owner.home.clone()) {
+        return home.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the profile's owner has no home directory"));
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()) { return Ok(home); }
+    home(unsafe { libc::geteuid() })
+}
+
+/// A path written in a profile: `~/…` is the profile owner's home, a relative path is
+/// the profile's folder, an absolute path is itself. The same file whether the core runs
+/// as the user, as root under the helper, or as `sluice check` on a sibling copy.
+pub fn profile_path(written: &str) -> io::Result<PathBuf> {
+    if written == "~" { return user_home(); }
+    if let Some(rest) = written.strip_prefix("~/") { return Ok(user_home()?.join(rest)); }
+    let path = PathBuf::from(written);
+    if path.is_absolute() { return Ok(path); }
+    match OWNER.try_with(|owner| owner.profile_dir.clone()) {
+        Ok(Some(dir)) => Ok(dir.join(path)),
+        _ => std::path::absolute(&path),
+    }
 }
 
 /// Synchronous consumers such as diagnostic export use the same profile-owner cache.
@@ -213,6 +243,46 @@ mod tests {
         assert!(OWNER.try_with(|_| ()).is_err());
     }
 
+    /// The helper's root core has no `HOME` and runs in another folder: paths written in a
+    /// profile must still name the owner's files, the same ones `sluice check` reads.
+    #[tokio::test]
+    async fn profile_paths_come_from_the_owner_and_the_profile_folder() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-paths-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.conf");
+        std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
+        let owner_home = home(std::fs::metadata(&profile).unwrap().uid()).unwrap();
+        let folder = std::path::absolute(&root.0).unwrap();
+        with_profile(profile.to_str().unwrap(), async {
+            assert_eq!(user_home()?, owner_home);
+            assert_eq!(profile_path("~/Library/x")?, owner_home.join("Library/x"));
+            assert_eq!(profile_path("ca.crt")?, folder.join("ca.crt"));
+            assert_eq!(profile_path("/abs/ca.crt")?, PathBuf::from("/abs/ca.crt"));
+            Ok(())
+        }).await.unwrap();
+        assert!(user_home().unwrap().is_absolute(), "outside a profile it is never relative");
+    }
+
+    #[tokio::test]
+    async fn the_default_mitm_ca_is_read_from_the_profile_owner() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-ca-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.conf");
+        std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
+        let owner_home = home(std::fs::metadata(&profile).unwrap().uid()).unwrap();
+        let expected = owner_home.join("Library/Application Support/Sluice");
+        with_profile(profile.to_str().unwrap(), async {
+            assert_eq!(crate::mitm::default_dir()?, expected);
+            // A relative ca-cert is the profile folder's, whatever the working directory.
+            let (cert, key) = crate::mitm::Ca::generate()?;
+            std::fs::write(root.join("own.crt"), cert)?;
+            std::fs::write(root.join("own.key"), key)?;
+            let cfg = crate::mitm::MitmConfig { hostnames: vec!["example.com".into()], ca_cert: Some("own.crt".into()), ca_key: Some("own.key".into()), ..Default::default() };
+            assert!(crate::mitm::Mitm::new(&cfg)?.is_some());
+            Ok(())
+        }).await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "runs as root with SUDO_UID; writes only to an isolated temporary cache"]
     async fn privileged_writer_keeps_cache_readable_by_the_profile_owner() {
@@ -227,7 +297,7 @@ mod tests {
         assert_eq!(unsafe { libc::fchown(base_file.as_raw_fd(), uid, !0) }, 0);
         let directory = base.join("Sluice");
         let path = directory.join("nodes.txt");
-        OWNER.scope(Owner { uid, directory: directory.clone() }, transaction(async {
+        OWNER.scope(Owner { uid, directory: directory.clone(), home: None, profile_dir: None }, transaction(async {
             write(&path, b"shared nodes")?;
             Ok(())
         })).await.unwrap();
@@ -242,7 +312,7 @@ mod tests {
             let file = File::open(target).unwrap();
             assert_eq!(unsafe { libc::fchown(file.as_raw_fd(), 0, !0) }, 0);
         }
-        OWNER.scope(Owner { uid, directory }, transaction(async {
+        OWNER.scope(Owner { uid, directory, home: None, profile_dir: None }, transaction(async {
             assert!(needs_owner_repair(&path));
             write(&path, b"repaired shared nodes")?;
             Ok(())

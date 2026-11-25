@@ -41,6 +41,42 @@ final class ProxyLeaseTests: XCTestCase {
         XCTAssertEqual(f.restores, 1)
     }
 
+    /// An app crash while the helper's core runs must not drop the proxy: apps that read it
+    /// would go straight out. It is kept for the core, adopted by the relaunched app, and
+    /// restored only when the core itself ends with no app.
+    func testAProxyHeldForARunningCoreSurvivesTheAppAndIsAdoptedOrRestoredWithTheCore() {
+        let f = Fixture()
+        var coreRunning = true
+        f.lease.coreRunning = { coreRunning }
+        let first = UUID(), second = UUID()
+        f.lease.acquired(by: first, pid: 123)
+        f.exits[123]?()
+        XCTAssertEqual(f.restores, 0, "the core still runs: the proxy stays")
+        XCTAssertTrue(f.lease.kept)
+        f.lease.connectionEnded(first)
+        XCTAssertEqual(f.restores, 0)
+        f.lease.adopt(owner: second, pid: 456)
+        XCTAssertFalse(f.lease.kept)
+        XCTAssertNotNil(f.exits[456], "the relaunched app is watched now")
+        f.lease.coreEnded()
+        XCTAssertEqual(f.restores, 0, "an adopted lease follows its app, not the core")
+        coreRunning = false
+        f.exits[456]?()
+        XCTAssertEqual(f.restores, 1, "app gone and no core: restored as before")
+    }
+
+    func testAKeptProxyIsRestoredWhenTheCoreEndsWithoutAnApp() {
+        let f = Fixture()
+        f.lease.coreRunning = { true }
+        f.lease.acquired(by: UUID(), pid: 123)
+        f.exits[123]?()
+        XCTAssertEqual(f.restores, 0)
+        f.lease.coreEnded()
+        XCTAssertEqual(f.restores, 1)
+        f.lease.adopt(owner: UUID(), pid: 789)
+        XCTAssertNil(f.exits[789], "nothing left to adopt")
+    }
+
     func testFailedInitialTakeoverKeepsRecoveryResponsibility() {
         let f = Fixture(), owner = UUID()
         f.failures = 1

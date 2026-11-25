@@ -3,14 +3,24 @@ import Darwin
 
 /// The egress guard's kill switch: a pf anchor under `com.apple/`, which the stock
 /// `/etc/pf.conf` evaluates. While it is on, TCP and UDP of user processes (uid >= 501) may
-/// only leave from Sluice's tunnel address or go to local networks; anything else is refused
-/// at once. The core runs as root and system daemons are below 501, so Sluice's own
-/// connections and the system keep working. It stays on when the core exits or crashes and
-/// across reboots (the helper loads it again at launch) until it is turned off explicitly.
+/// only leave through the utun of the core this helper launched, or go to local networks;
+/// anything else is refused at once. The core runs as root and system daemons are below 501,
+/// so Sluice's own connections and the system keep working. It stays on when the core exits
+/// or crashes and across reboots (the helper loads it again at launch) until it is turned off
+/// explicitly.
+///
+/// The tunnel is named by interface, never by address: another app's tunnel may use the same
+/// fake-IP range (198.18.0.0/15 is common), and an address rule would let it through. Which
+/// utun is Sluice's comes from the core process's own control socket (`TunnelOwner`), is kept
+/// only in memory, and is dropped the moment that core exits, so a reboot or another app
+/// taking the same utun number later never inherits the exemption.
 enum KillSwitch {
     static let anchor = "com.apple/250.SluiceGuard"
     static var directory: String { coreStageDirectory }
     static var stateFile: String { directory + "/kill-switch" }
+    /// The utun of the running helper core; nil while none runs (then nothing leaves).
+    /// Touched only on the helper's kill-switch queue.
+    nonisolated(unsafe) static var tunnel: String?
     static var tokenFile: String { directory + "/kill-switch.token" }
 
     /// Never blocked: loopback, private and link-local ranges, multicast and broadcast.
@@ -24,24 +34,24 @@ enum KillSwitch {
         var errorDescription: String? { message }
     }
 
-    /// The tunnel's source: an IPv4 CIDR with a prefix of at least /8 (the fake-IP range).
-    static func valid(_ source: String) -> Bool {
-        let parts = source.split(separator: "/")
-        guard parts.count == 2, let prefix = Int(parts[1]), (8...32).contains(prefix) else { return false }
-        let octets = parts[0].split(separator: ".", omittingEmptySubsequences: false)
-        return octets.count == 4 && octets.allSatisfy { UInt8($0) != nil && !$0.isEmpty && ($0 == "0" || !$0.hasPrefix("0")) }
+    /// A utun interface name, as pf takes it after `on`.
+    static func valid(interface name: String) -> Bool {
+        guard name.hasPrefix("utun") else { return false }
+        let unit = name.dropFirst(4)
+        return (1...5).contains(unit.count) && unit.allSatisfy(\.isASCII) && unit.allSatisfy(\.isNumber) && (unit == "0" || !unit.hasPrefix("0"))
     }
 
-    static func rules(tunnelSource source: String) -> String {
-        """
+    static func rules(tunnel: String?) -> String {
+        let pass = tunnel.flatMap { valid(interface: $0) ? "pass out quick on \($0) proto { tcp, udp } all flags any no state\n" : nil }
+            ?? "# No Sluice core runs: nothing leaves through any tunnel.\n"
+        return """
         # Sluice egress guard kill switch: user processes send TCP and UDP only through
-        # Sluice's tunnel (source \(source)) or to local networks.
+        # Sluice's own utun or to local networks.
         table <sluice_local> const { \(localNetworks.joined(separator: ", ")) }
         # Loopback traverses pf in both directions. Stateful SYN-only passes can
         # miss the listener's SYN-ACK and let the user rule below block it.
         pass out quick on lo0 proto { tcp, udp } all flags any no state
-        pass out quick proto { tcp, udp } from \(source) to any
-        pass out quick proto { tcp, udp } to <sluice_local>
+        \(pass)pass out quick proto { tcp, udp } to <sluice_local>
         block return out quick proto { tcp, udp } user >= 501
 
         """
@@ -49,17 +59,25 @@ enum KillSwitch {
 
     static var engaged: Bool { FileManager.default.fileExists(atPath: stateFile) }
 
-    static func engage(tunnelSource source: String) throws {
-        try engage(tunnelSource: source, directory: directory, boot: bootIdentifier, run: pfctl)
+    static func engage() throws {
+        try engage(tunnel: tunnel, directory: directory, boot: bootIdentifier, run: pfctl)
     }
 
-    static func engage(tunnelSource source: String, directory: String, boot: String,
+    /// The helper core's utun appeared or went away: reload the rules if the switch is on.
+    static func adopt(tunnel name: String?) {
+        guard tunnel != name else { return }
+        tunnel = name
+        log(name.map { "kill switch tunnel is \($0)" } ?? "kill switch tunnel gone; nothing leaves through a tunnel")
+        guard engaged else { return }
+        do { try engage() } catch { log("kill switch reload failed: \(error.localizedDescription)") }
+    }
+
+    static func engage(tunnel: String?, directory: String, boot: String,
                        run: ([String], String?) -> (Int32, String)) throws {
         let stateFile = directory + "/kill-switch", tokenFile = directory + "/kill-switch.token"
         try discardStaleToken(tokenFile, boot: boot)
-        guard valid(source) else { throw Failure(message: "invalid tunnel source \(source)") }
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnelSource: source))
+        let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnel: tunnel))
         guard loaded == 0 else { throw Failure(message: "pfctl refused the kill switch rules: \(loadOutput)") }
         // `-E` counts a reference so other pf users keep pf enabled when we release ours.
         if (try? String(contentsOfFile: tokenFile, encoding: .utf8)) == nil {
@@ -75,8 +93,9 @@ enum KillSwitch {
                 catch { _ = run(["-X", token], nil); throw error }
             } else { throw Failure(message: "pfctl did not return a reference token") }
         }
-        try source.write(toFile: stateFile, atomically: true, encoding: .utf8)
-        log("kill switch on (tunnel \(source))")
+        // Only that it is on survives: the tunnel belongs to one core run.
+        try "on".write(toFile: stateFile, atomically: true, encoding: .utf8)
+        log("kill switch on (tunnel \(tunnel ?? "none"))")
     }
 
     static func release() throws {
@@ -107,9 +126,12 @@ enum KillSwitch {
     }
 
     /// pf forgets anchors at reboot; the helper starts at boot and loads it again.
+    /// No core runs when the helper starts, so no tunnel is let through. Older helpers wrote
+    /// the fake-IP range here; any content means on.
     static func restoreAtLaunch() {
-        guard let source = try? String(contentsOfFile: stateFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-        do { try engage(tunnelSource: source) } catch { log("kill switch restore failed: \(error.localizedDescription)") }
+        guard engaged else { return }
+        tunnel = nil
+        do { try engage() } catch { log("kill switch restore failed: \(error.localizedDescription)") }
     }
 
     struct Reference: Codable { let boot: String; let token: String }
@@ -143,5 +165,38 @@ enum KillSwitch {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return (p.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+
+/// Which utun a process holds, read from its own file descriptors: a utun is a kernel-control
+/// socket on `com.apple.net.utun_control`, and its unit is the interface number plus one.
+/// Proves ownership instead of trusting a name the core or the app reports.
+enum TunnelOwner {
+    static let control = "com.apple.net.utun_control"
+
+    static func utun(of pid: pid_t) -> String? {
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return nil }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 8)
+        let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * stride))
+        guard got > 0 else { return nil }
+        for fd in fds.prefix(Int(got) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size,
+                  info.psi.soi_kind == Int32(SOCKINFO_KERN_CTL) else { continue }
+            var ctl = info.psi.soi_proto.pri_kern_ctl
+            let name = withUnsafeBytes(of: &ctl.kcsi_name) { raw in
+                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if let interface = interface(control: name, unit: ctl.kcsi_unit) { return interface }
+        }
+        return nil
+    }
+
+    static func interface(control: String, unit: UInt32) -> String? {
+        control == Self.control && unit >= 1 ? "utun\(unit - 1)" : nil
     }
 }

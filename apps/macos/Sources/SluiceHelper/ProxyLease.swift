@@ -13,6 +13,11 @@ final class ProxyLease {
     private var generation = UUID()
     private var owner: UUID?
     private var recovering = false
+    /// The owner went away while the helper's core still runs: the proxy stays pointed at that
+    /// core until an app adopts it, or the core ends.
+    private(set) var kept = false
+    /// Whether the helper's core is running, read when the owner goes away.
+    var coreRunning: () -> Bool = { false }
 
     init(watch: @escaping Watch, restore: @escaping () throws -> Void,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void,
@@ -53,7 +58,34 @@ final class ProxyLease {
         released()
         self.owner = owner
         let token = generation
-        cancelWatch = watch(pid) { [weak self] in self?.beginRecovery(token: token) }
+        cancelWatch = watch(pid) { [weak self] in self?.ownerEnded(token: token) }
+    }
+
+    /// The app is gone. With the core still running, dropping the proxy would send apps that
+    /// read it straight out: keep it for the core instead.
+    private func ownerEnded(token: UUID) {
+        guard generation == token else { return }
+        guard coreRunning() else { return beginRecovery(token: token) }
+        cancelWatch?(); cancelWatch = nil
+        owner = nil
+        kept = true
+        report("app ended; system proxy kept for the running core")
+    }
+
+    /// A relaunched app takes over a kept lease.
+    func adopt(owner: UUID, pid: Int32) {
+        guard kept else { return }
+        kept = false
+        self.owner = owner
+        let token = generation
+        cancelWatch = watch(pid) { [weak self] in self?.ownerEnded(token: token) }
+    }
+
+    /// The core ended: a lease kept only for it is restored now.
+    func coreEnded() {
+        guard kept else { return }
+        kept = false
+        beginRecovery(token: generation)
     }
 
     /// Called only after a successful explicit restore. Invalidates pending retries.
@@ -61,12 +93,13 @@ final class ProxyLease {
         cancelWatch?(); cancelWatch = nil
         owner = nil
         recovering = false
+        kept = false
         generation = UUID()
     }
 
     func connectionEnded(_ id: UUID) {
         guard owner == id else { return }
-        beginRecovery(token: generation)
+        ownerEnded(token: generation)
     }
 
     /// On daemon restart the journal may describe a previous, interrupted lease.

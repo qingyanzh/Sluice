@@ -227,15 +227,24 @@ final class RotatingCoreLog {
 final class CoreRunner: NSObject {
     private let queue = DispatchQueue(label: "core")
     private let proxyQueue = DispatchQueue(label: "system-proxy")
-    private lazy var proxyLease = ProxyLease(watch: { [unowned self] pid, onExit in
-        guard let watch = ProcessWatch(pid: pid, queue: self.proxyQueue, onExit: onExit) else { return nil }
-        return { watch.cancel() }
-    }, restore: {
-        try HelperSystemProxy.restore()
-    }, schedule: { [unowned self] delay, action in
-        self.proxyQueue.asyncAfter(deadline: .now() + delay, execute: action)
-    }, report: log)
+    private lazy var proxyLease: ProxyLease = {
+        let lease = ProxyLease(watch: { [unowned self] pid, onExit in
+            guard let watch = ProcessWatch(pid: pid, queue: self.proxyQueue, onExit: onExit) else { return nil }
+            return { watch.cancel() }
+        }, restore: {
+            try HelperSystemProxy.restore()
+        }, schedule: { [unowned self] delay, action in
+            self.proxyQueue.asyncAfter(deadline: .now() + delay, execute: action)
+        }, report: log)
+        lease.coreRunning = { [unowned self] in self.isCoreAlive() }
+        return lease
+    }()
     private var process: Process?
+    /// Whether `process` runs, for the proxy queue (which must not wait on `queue`).
+    private let coreAlive = NSLock()
+    private var coreAliveValue = false
+    private func setCoreAlive(_ alive: Bool) { coreAlive.lock(); coreAliveValue = alive; coreAlive.unlock() }
+    private func isCoreAlive() -> Bool { coreAlive.lock(); defer { coreAlive.unlock() }; return coreAliveValue }
     private var outputDrain: DispatchGroup?
     private let recoverDNS: () -> Bool
     private var dnsRetry: DispatchWorkItem?
@@ -282,7 +291,8 @@ final class CoreRunner: NSObject {
     func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
         killSwitchQueue.async {
             do {
-                if enabled { try KillSwitch.engage(tunnelSource: tunnelSource) } else { try KillSwitch.release() }
+                // `tunnelSource` is ignored: the helper finds its own core's utun (KillSwitch.tunnel).
+                if enabled { try KillSwitch.engage() } else { try KillSwitch.release() }
                 reply(nil)
             } catch { reply(error.localizedDescription) }
         }
@@ -376,6 +386,11 @@ final class CoreRunner: NSObject {
                 p.waitUntilExit()
                 let reason = p.terminationReason == .uncaughtSignal ? "signal" : "exit"
                 try? writer.write(Data("\nSluiceHelper: core \(p.processIdentifier) ended: \(reason) \(p.terminationStatus)\n".utf8))
+                // Its utun is gone (or about to be reused by anyone): stop letting it through.
+                self.killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
+                self.setCoreAlive(false)
+                // A proxy kept for this core after its app went away is restored now.
+                self.proxyQueue.async { self.proxyLease.coreEnded() }
                 try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent())
                 log("core \(p.processIdentifier) exited with \(p.terminationStatus)")
                 self.queue.async {
@@ -388,6 +403,8 @@ final class CoreRunner: NSObject {
             self.outputDrain = drained
             launched = true
             self.process = p
+            self.setCoreAlive(true)
+            self.watchTunnel(of: p)
             self.owner = owner
             self.watch(appPID)
             log("started core \(p.processIdentifier) for app \(appPID) with \(config)")
@@ -395,15 +412,43 @@ final class CoreRunner: NSObject {
         }
     }
 
-    /// Stops the core when the app exits, crashes included, so TUN/DNS changes never outlive it.
+    /// Hands the kill switch the utun this core creates while starting, as the core's own
+    /// control socket shows it, and follows it while the core runs.
+    private func watchTunnel(of p: Process) {
+        let pid = p.processIdentifier
+        killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var last: String?
+            while p.isRunning {
+                let found = TunnelOwner.utun(of: pid)
+                if found != last, let self {
+                    last = found
+                    self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(tunnel: found) } }
+                }
+                Thread.sleep(forTimeInterval: last == nil ? 0.2 : 5)
+            }
+        }
+    }
+
+    /// Notes when the app goes away. A quit stops the core first (`stop`); an app that ends
+    /// without asking (a crash, a force quit) leaves the core running, with its routes, DNS and
+    /// kill switch, until a relaunched app adopts it or asks to stop. Stopping it here would
+    /// drop the proxy the user turned on because the app crashed.
     private func watch(_ pid: Int32) {
         appWatch?.cancel()
         appWatch = nil
         guard let watchedCore = process else { return }
+        // A core the CLI started for some other process to watch (tests) still stops with it.
+        let appOwned = owner != nil
         appWatch = ProcessWatch(pid: pid, queue: queue) { [weak self, weak watchedCore] in
             guard let self, let watchedCore, self.process === watchedCore else { return }
-            log("app \(pid) exited; stopping the core")
-            self.stopLocked { _ in }
+            guard appOwned else {
+                log("watched process \(pid) exited; stopping the core")
+                return self.stopLocked { _ in }
+            }
+            log("app \(pid) ended without stopping the core; keeping it running until the app returns")
+            self.appWatch = nil
+            self.owner = nil
         }
     }
 
@@ -411,8 +456,20 @@ final class CoreRunner: NSObject {
         proxyQueue.async { self.proxyLease.connectionEnded(id) }
         queue.async {
             guard self.owner == id else { return }
-            log("owner connection invalidated; stopping the core")
-            self.stopLocked { _ in }
+            log("owner connection ended; keeping the core running until the app returns")
+            self.owner = nil
+        }
+    }
+
+    /// A relaunched app takes the running core and the proxy kept for it.
+    func adopt(appPID: Int32, owner: UUID, reply: @escaping (Int32) -> Void) {
+        queue.async {
+            guard let p = self.process, p.isRunning else { return reply(0) }
+            self.owner = owner
+            self.watch(appPID)
+            self.proxyQueue.async { self.proxyLease.adopt(owner: owner, pid: appPID) }
+            log("app \(appPID) adopted core \(p.processIdentifier)")
+            reply(p.processIdentifier)
         }
     }
 
@@ -477,6 +534,11 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
         runner.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: reply)
     }
     func killSwitchStatus(reply: @escaping (Bool) -> Void) { runner.killSwitchStatus(reply: reply) }
+    func adopt(appPID: Int32, reply: @escaping (Int32) -> Void) {
+        // Only the app itself, on its own long-lived connection, can become the owner.
+        guard appPID == pid else { return reply(0) }
+        runner.adopt(appPID: appPID, owner: id, reply: reply)
+    }
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
                         reply: @escaping (String?) -> Void) {
         runner.setSystemProxyOwned(enabled: enabled, httpHost: httpHost, httpPort: httpPort,

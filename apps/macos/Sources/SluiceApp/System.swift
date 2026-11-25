@@ -159,6 +159,14 @@ enum SystemProxy {
             let address = "\(host.contains(":") ? "[\(host)]" : host):\(values["\(kind)Port"] ?? "?")"
             if !other.contains(address) { other.append(address) }
         }
+        // A PAC file or auto-discovery wins over the manual proxies for apps that read them:
+        // another program turning one on takes the system proxy as surely as rewriting it.
+        // (Sluice turns both off when it takes over.)
+        if values["ProxyAutoConfigEnable"] == "1" {
+            let pac = "PAC " + (values["ProxyAutoConfigURLString"].flatMap { $0.isEmpty ? nil : $0 } ?? "script")
+            if !other.contains(pac) { other.append(pac) }
+        }
+        if values["ProxyAutoDiscoveryEnable"] == "1", !other.contains("WPAD") { other.append("WPAD") }
         return Status(isSluice: enabled > 0 && other.isEmpty, hasMatchingProxy: matching, otherAddresses: other, otherOwners: owners)
     }
 

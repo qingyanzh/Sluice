@@ -21,7 +21,9 @@ enum CodexExtensionMain {
             let store = try CodexAccountStore(directory: root, codexHome: userHome.appendingPathComponent(".codex"),
                                                vault: CodexKeychainVault(), running: CodexDesktop.isRunning)
             let reply = try store.withLock {
-                // Remove private scratch files left by an interrupted previous worker.
+                // Remove private scratch files left by an interrupted previous worker, and any
+                // process still working in them (see CodexStragglers).
+                CodexStragglers.kill(under: root.path + "/run-")
                 for url in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where url.lastPathComponent.hasPrefix("run-") {
                     try FileManager.default.removeItem(at: url)
                 }

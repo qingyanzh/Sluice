@@ -125,8 +125,6 @@ struct Sidebar: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @Binding var pane: Pane?
-    /// Opens the command palette; nil hides the search row (previews and tests).
-    var openPalette: (() -> Void)?
     /// The profile switcher's guard for unsaved text; nil hides the switcher.
     var draft: ConfigDraft?
     @Namespace private var ns
@@ -134,31 +132,10 @@ struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let draft {
+                // The profile row also carries whether Sluice is running; search is in the
+                // toolbar (⌘K), so the sidebar holds only where to go.
                 ProfileSwitcher(draft: draft, pane: $pane)
-                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 2)
-            }
-            if let openPalette {
-                Button(action: openPalette) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
-                        // A narrow sidebar drops the shortcut hint before the words wrap.
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) {
-                                Text("搜索与命令").font(DS.small).lineLimit(1).fixedSize()
-                                Spacer(minLength: 4)
-                                Text("⌘K").font(DS.caption).padding(.horizontal, 5).frame(height: 18)
-                                    .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            }
-                            Text("搜索与命令").font(DS.small).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .foregroundStyle(DS.ink3).padding(.horizontal, 10).frame(height: 32)
-                    .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableStyle())
-                .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
-                .accessibilityLabel("搜索与命令").accessibilityHint("打开命令面板，快捷键 Command K")
+                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 6)
             }
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
             // own rows: same icons, type, spacing and sliding selection pill as before.
@@ -176,7 +153,7 @@ struct Sidebar: View {
                             }
                             row(p)
                         }
-                        .listRowInsets(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
@@ -191,8 +168,9 @@ struct Sidebar: View {
             .scrollIndicators(.automatic)
             // The pages scroll above; the windows below stay put, set off by a hairline.
             Divider().opacity(0.5).padding(.horizontal, 18)
-            // The panel window is a labelled row like the pages above it, then settings.
-            VStack(spacing: 2) {
+            // The panel window is a labelled row like the pages above it, then settings; the
+            // same 8 pt between rows as the list.
+            VStack(spacing: 8) {
                 Button { openWindow(id: "advanced") } label: {
                     HStack(spacing: 10) {
                         Image(systemName: "slider.horizontal.3")
@@ -261,8 +239,8 @@ struct Sidebar: View {
                 .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { settingsHovered = inside } }
                 .accessibilityLabel("设置")
             }
-            .padding(.horizontal, 14).padding(.top, 2)
-            StatusFooter().padding(.horizontal, 14).padding(.bottom, 6)
+            // Icons line up with the list rows above (the list insets its rows a little more).
+            .padding(.leading, 20).padding(.trailing, 14).padding(.top, 6).padding(.bottom, 10)
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
@@ -374,6 +352,12 @@ struct MainView: View {
         HStack(spacing: 10) {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
             // Below this width the words would push the modes into the overflow menu.
+            Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold)).frame(width: 18)
+            }
+            .buttonStyle(SecondaryCapsuleStyle(compact: true))
+            .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+            .accessibilityLabel("搜索与命令")
             NoticeStrip(events: core.events, compact: pageWidth < 1000)
                 .frame(maxWidth: pageWidth < 1000 ? nil : 280, alignment: .trailing)
             modePills
@@ -421,7 +405,7 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(pane: $pane, openPalette: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }, draft: configDraft)
+            Sidebar(pane: $pane, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.

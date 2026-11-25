@@ -5,7 +5,9 @@ import Foundation
     /// Handshake: the helper's version and the uid it runs as.
     func hello(reply: @escaping (_ version: String, _ uid: Int32) -> Void)
     /// Runs `sluice run <config>` as root. The core binary is fixed by the helper (never chosen
-    /// by the caller); `appPID` is watched and the core is stopped when that process exits.
+    /// by the caller); `appPID` is watched. When that process ends without stopping the core (a
+    /// crash, a force quit), the core and the system proxy stay as they are until an app adopts
+    /// them (`adopt`) or asks to stop: the proxy is not dropped because the app went away.
     /// Replies with the core's PID and the log file it writes to, or an error message.
     func start(config: String, appPID: Int32, reply: @escaping (_ pid: Int32, _ log: String, _ error: String?) -> Void)
     /// Stops the core with SIGINT so it restores routes and DNS; replies once it has exited.
@@ -22,6 +24,10 @@ import Foundation
     /// the core exits and across reboots until it is turned off.
     func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (_ error: String?) -> Void)
     func killSwitchStatus(reply: @escaping (_ enabled: Bool) -> Void)
+    /// The relaunched app takes over the running core and the system proxy it holds: they are
+    /// watched against `appPID` and owned by this connection from now on. Replies with the
+    /// core's PID, or 0 when no core runs.
+    func adopt(appPID: Int32, reply: @escaping (_ pid: Int32) -> Void)
 }
 
 /// The helper could not begin a proxy transaction. It made no preference or journal writes.
@@ -36,7 +42,7 @@ public struct SystemProxyPreferencesBusy: LocalizedError {
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
-    public static let version = "6"
+    public static let version = "7"
     public static let logPath = "/Library/Logs/Sluice/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {

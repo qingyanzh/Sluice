@@ -5,19 +5,14 @@ import ServiceManagement
 import SwiftUI
 
 struct StatusDot: View {
-    @Environment(\.pageActive) private var pageActive
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let state: Core.State
     var color: Color { state.tone }
     var body: some View {
+        // Running wears a still, soft halo. No looping animation: a view that animates forever
+        // makes the window lay itself out every frame (it cost a CPU core while idle).
         Circle().fill(color).frame(width: 8, height: 8)
             .background {
-                // A soft halo breathes while the core is running.
-                if state == .running && pageActive && !reduceMotion {
-                    Circle().fill(color.opacity(0.35)).frame(width: 8, height: 8)
-                        .phaseAnimator([1.0, 2.2]) { v, scale in v.scaleEffect(scale).opacity(2.4 - scale) }
-                            animation: { _ in .easeInOut(duration: 1.4) }
-                }
+                if state == .running { Circle().fill(color.opacity(0.18)).frame(width: 14, height: 14) }
             }
             .animation(.smooth, value: color)
     }
@@ -52,23 +47,21 @@ struct StatusOrb: View {
 }
 
 /// The tier-1 state mark of a page's hero card (activity, egress guard): a symbol on a wash
-/// of the state colour, pulsing gently while the thing it stands for is working.
+/// of the state colour, ringed while the thing it stands for is working.
 struct StateOrb: View {
-    @Environment(\.pageActive) private var pageActive
     let symbol: String
     let tone: Color
     var pulsing = false
     var size: CGFloat = 44
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.onHero) private var onHero
     var body: some View {
         // On an Aurora hero card the orb is white glass, so it reads on any gradient.
         let tone = onHero ? Color.white : self.tone
         ZStack {
             Circle().fill(tone.opacity(onHero ? 0.2 : 0.12))
-            if pulsing && pageActive && !reduceMotion {
-                Circle().strokeBorder(tone.opacity(0.35), lineWidth: 1.5)
-                    .phaseAnimator([1.0, 1.35]) { v, k in v.scaleEffect(k).opacity(1.6 - k) } animation: { _ in .easeInOut(duration: 1.6) }
+            // Working shows as a still ring, never a looping pulse (see StatusDot).
+            if pulsing {
+                Circle().strokeBorder(tone.opacity(0.3), lineWidth: 1.5).padding(-4)
             }
             Image(systemName: symbol).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(tone)
                 .contentTransition(.symbolEffect(.replace))
@@ -159,27 +152,6 @@ struct EnhancedModePill: View {
 
 /// The core's state as one quiet line under the sidebar: a dot and a word. The window's
 /// toolbar already shows the takeover; this only says whether Sluice itself is running.
-struct StatusFooter: View {
-    @EnvironmentObject var core: Core
-    var body: some View {
-        HStack(spacing: 7) {
-            if core.networkHealth.needsAttention {
-                Circle().fill(DS.warn).frame(width: 7, height: 7)
-                Text(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网").font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
-            } else {
-                StatusDot(state: core.displayedCoreState)
-                Text("Sluice " + L(core.displayedCoreState.label)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
-            }
-            if core.displayedEnhancedModeOn {
-                Text("· " + L("增强模式")).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12).frame(height: 24)
-        .appHelp(L(core.networkHealth.title) + " · " + core.displayedCoreState.label)
-    }
-}
-
 struct SystemProxyButton: View {
     @EnvironmentObject var core: Core
     var body: some View {
