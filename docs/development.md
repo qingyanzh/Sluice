@@ -193,6 +193,12 @@
 
 ## 开发记录
 
+### 2026-11-25 MITM 通配时写入可见的常见 API 排除项；MITM 弹出框开关不再跳动
+
+- **起因**：`hostname` 通配命中 `api.anthropic.com` 时，Claude Code（Node，不读钥匙串）报 `SELF_SIGNED_CERT_IN_CHAIN`。先试过在内核加隐藏排除名单，对照 Surge（只按 `hostname` 解密、排除由用户写 `-`，无内置名单）后改为可见排除项，内核 `src/mitm.rs` 未改。
+- **改动**：`MitmSettings.commonAPIExclusions`（AI 服务、代码托管、包仓库共 26 项）；`excludeCommonAPIs(ifBroadenedFrom:)` 只在列表第一次出现宽泛通配（`isBroad`：`*`、`*.com`）时插到最前，跳过已有的项和会挡住列表点名主机的项。`include` 与“重写与解密”编辑表单保存时调用；手改配置不触发。面板把这些项合并为“已排除 N 个常见 API 域名”，可全部移除。`MitmPopover` 改为由调用方传入当前设置初始化，修复打开时开关先显示默认“开”再跳到实际状态。
+- **验证**：新增 `testABroadWildcardWritesVisibleAPIExclusionsOnce`；Swift 全量 764 项执行、12 项跳过、0 项意外失败（3 项为预期失败）。未在真实界面上点按验证。与另一会话的遗留项修复（`97e2850`）分开提交。
+
 ### 2026-11-25 不需真机即可修复的遗留项：NE 三项、同网卡换网 DNS、HTTP/3 上传截断、StoppedProbe 与回归测试
 
 - **范围**：用户要求除需要真机实测或缺少客观条件的以外全部修完。`.codex-brief/review/deferred.md` 中可在本机完成的条目和已知失败用例都已处理；需要真机的验证仍按测试矩阵执行。

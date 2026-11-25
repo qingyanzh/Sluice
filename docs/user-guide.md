@@ -1081,6 +1081,8 @@ http-capture = false
 
 `hostname` 用逗号分隔，匹配不区分主机名大小写。`example.com` 只匹配该主机；`*.example.com` 匹配子域名，不包含根域名。包含项未写端口时只匹配 443，其他 TLS 端口须显式写成 `host:port`。以 `-` 开头的排除项优先于包含项，当前排除主机的所有端口。未填写主机列表时 MITM 关闭。`h2` 默认 `true`，控制是否向解密客户端提供 HTTP/2。
 
+在面板的 MITM 设置或“重写与解密”里第一次加入 `*`、`*.com` 这类宽泛通配时，Sluice 会在它前面写入一组常见 API 域名的排除项（如 `-*.anthropic.com`、`-*.openai.com`、`-github.com`、`-registry.npmjs.org`、`-pypi.org`，覆盖 AI 服务、代码托管和包仓库）。Claude Code、Codex、npm、pip、git 等命令行工具只认自带的根证书，不读钥匙串，即使系统已信任 Sluice CA，被解密也会报证书错误（如 `SELF_SIGNED_CERT_IN_CHAIN`）。这些排除项和手写的一样，写在配置里、可以删除；列表已经点名的主机（如 `api.openai.com`）不会被排除；删掉后不会再自动加回；手工编辑配置文件时不会自动添加，内核也没有隐藏的排除名单。面板里它们合并显示为“已排除 N 个常见 API 域名”，可一次移除。
+
 未指定 CA 时，内核读取**配置文件所属用户**的 `~/Library/Application Support/Sluice/ca.crt` 和 `ca.key`。增强模式的内核以 root 运行、没有用户的 `$HOME`，读到的仍是这同一份文件，与普通模式和 `sluice check` 一致。也可以指定其他 PEM 文件：
 
 ```ini
