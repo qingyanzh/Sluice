@@ -115,7 +115,11 @@ async fn start_tun(
         // Devices that point their router and DNS at this Mac: forward their packets into the
         // tunnel and answer their DNS with fake IPs, like this Mac's own.
         guard.forwarding = Some(sysnet::ForwardingGuard::enable()?);
-        let socket = tokio::net::UdpSocket::bind("0.0.0.0:53").await.context("gateway mode: listen for DNS on port 53")?;
+        let addr: std::net::SocketAddr = "0.0.0.0:53".parse().unwrap();
+        let socket = match privileged::bind_dns(addr).context("gateway mode: listen for DNS on port 53")? {
+            Some(socket) => { socket.set_nonblocking(true)?; tokio::net::UdpSocket::from_std(socket)? }
+            None => tokio::net::UdpSocket::bind(addr).await.context("gateway mode: listen for DNS on port 53")?,
+        };
         log::info!("gateway mode: answering DNS for this network on port 53");
         tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));
     }
@@ -180,7 +184,14 @@ fn main() {
 }
 
 async fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `run --privileged-fd <n> <config>`: an unprivileged core whose system changes go to the
+    // `sluice netops` on the other end of socket <n>.
+    if args.len() == 4 && args[0] == "run" && args[1] == "--privileged-fd" {
+        let fd: i32 = args[2].parse().context("--privileged-fd needs a descriptor number")?;
+        privileged::connect(fd)?;
+        args.drain(1..3);
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["check", "--structure", path] => {
@@ -222,6 +233,13 @@ async fn run() -> Result<()> {
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
+        }
+        // The root half of a core that runs as a user: serves privileged operations on <n>.
+        ["netops", "--fd", fd] => {
+            use std::os::fd::FromRawFd;
+            let fd: i32 = fd.parse().context("--fd needs a descriptor number")?;
+            let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+            tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await??;
         }
         ["module-preview", source, base] => {
             let text = sluice::ruleset::fetch_validated(source, std::path::Path::new(base), std::time::Duration::ZERO, None, |_| Ok(())).await?.text;
