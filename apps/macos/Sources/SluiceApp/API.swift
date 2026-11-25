@@ -540,8 +540,15 @@ struct APIClient {
                 receive: @MainActor (SSEFrame) async throws -> Void) async throws {
         var req = URLRequest(url: url("/v1/events"), timeoutInterval: 45)
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await session.bytes(for: req)
+        // The event stream carries every request and log line: the core gives it only to the
+        // holder of the API token, like every other endpoint.
+        authorize(&req)
+        var (bytes, response) = try await session.bytes(for: req)
+        if (response as? HTTPURLResponse)?.statusCode == 401, refreshAuthorization(&req) {
+            (bytes, response) = try await session.bytes(for: req)
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { throw authorizationError }
         guard status == 200,
               (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?
                 .lowercased().hasPrefix("text/event-stream") == true else {

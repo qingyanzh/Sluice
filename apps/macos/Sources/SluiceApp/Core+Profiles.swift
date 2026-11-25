@@ -555,6 +555,7 @@ extension Core {
             return "配置文件已被其他操作修改，没有覆盖，请先载入磁盘版本，或复制当前草稿保留修改"
         }
         // The version being replaced stays restorable from the profile's history.
+        ProfileHistory.record(previous: readConfig(), of: URL(fileURLWithPath: configPath))
         do {
             try text.write(toFile: configPath, atomically: true, encoding: .utf8)
         } catch {

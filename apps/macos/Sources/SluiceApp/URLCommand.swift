@@ -65,6 +65,19 @@ enum URLCommand: Equatable {
         switch self { case .open, .dashboard: false; default: true }
     }
 
+    /// Whether running it now would take protection away: turning the system proxy or enhanced
+    /// mode off (a toggle counts by what it would do) or sending everything direct, which
+    /// leaves egress guard and the kill switch with nothing to hold. These always ask, even
+    /// when links may control Sluice: one web page must not be able to switch protection off.
+    func lowersProtection(systemProxyOn: Bool, enhancedModeOn: Bool) -> Bool {
+        switch self {
+        case .systemProxy(let on): (on ?? !systemProxyOn) == false && systemProxyOn
+        case .enhancedMode(let on): (on ?? !enhancedModeOn) == false && enhancedModeOn
+        case .mode(let mode): mode == .direct
+        default: false
+        }
+    }
+
     /// What the confirmation asks about.
     var summary: String {
         func onOff(_ on: Bool?, _ what: String) -> String {
@@ -111,14 +124,17 @@ enum URLCommand: Equatable {
             core.lastActionError = L("无法识别的链接：") + url.absoluteString
             return
         }
-        if command.changesSomething, !core.preferences.bool(forKey: allowKey) {
+        let risky = command.lowersProtection(systemProxyOn: core.displayedSystemProxyOn, enhancedModeOn: core.displayedEnhancedModeOn)
+        if risky || (command.changesSomething && !core.preferences.bool(forKey: allowKey)) {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
-            alert.messageText = L("允许链接控制 Sluice？")
+            alert.messageText = L(risky ? "允许链接关闭保护？" : "允许链接控制 Sluice？")
             alert.informativeText = String(format: L("一个链接（可能来自快捷指令、脚本或网页）请求：%@。"), command.summary)
+                + (risky ? "\n\n" + L("这会让流量不再经过 Sluice，出口守护和断网保护可能失效。这类操作每次都会询问。") : "")
+            if risky { alert.alertStyle = .critical }
             alert.addButton(withTitle: L("允许"))
             alert.addButton(withTitle: L("取消"))
-            alert.addButton(withTitle: L("始终允许"))
+            if !risky { alert.addButton(withTitle: L("始终允许")) }
             switch alert.runModal() {
             case .alertFirstButtonReturn: break
             case .alertThirdButtonReturn: core.preferences.set(true, forKey: allowKey)

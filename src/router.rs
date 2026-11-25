@@ -36,6 +36,7 @@ mod guard;
 mod health;
 mod relay;
 mod rules;
+mod trace;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]

@@ -38,6 +38,17 @@ final class LANDeviceTests: XCTestCase {
         XCTAssertEqual(devices[1].lastSeenMs, 2_000)
     }
 
+    /// "为这台设备分流" puts a SRC-IP rule for the device's address first; asking again with
+    /// another policy changes that rule instead of adding a second.
+    func testRoutingADeviceAddsOneSourceRuleAtTheTop() throws {
+        let profile = "[Rule]\nDOMAIN-SUFFIX,example.com,Proxy\nFINAL,DIRECT\n"
+        let once = try RequestRules.adding(type: "SRC-IP", value: "192.168.1.23", policy: "Proxy", to: profile)
+        let rules = once.components(separatedBy: "\n").filter { $0.contains(",") }
+        XCTAssertEqual(rules.first, "SRC-IP,192.168.1.23,Proxy")
+        let again = try RequestRules.adding(type: "SRC-IP", value: "192.168.1.23", policy: "DIRECT", to: once)
+        XCTAssertEqual(again.components(separatedBy: "\n").filter { $0.hasPrefix("SRC-IP,") }, ["SRC-IP,192.168.1.23,DIRECT"])
+    }
+
     func testNeighbourTablesFromArpAndNdp() {
         let arp = """
         ? (192.168.1.1) at 0:11:22:a:bb:cc on en0 ifscope [ethernet]
