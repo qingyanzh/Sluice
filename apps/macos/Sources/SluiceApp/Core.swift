@@ -444,6 +444,8 @@ final class Core: ObservableObject {
     var proxyClaimed: Bool?
     var systemProxyWatch: SystemProxyWatch?
     var proxyReclaimTask: Task<Void, Never>?
+    /// The settings changed again while a reclaim ran: check once more when it ends.
+    var proxyReclaimAgain = false
     var proxyReclaimPacer = ProxyReclaimPacer()
     var resumeAfterWake: TakeoverMode? = nil
     /// Whether macOS pointed at Sluice when the Mac went to sleep: only then is a missing

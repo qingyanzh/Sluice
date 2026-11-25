@@ -548,6 +548,9 @@ struct SettingsWindow: View {
         .background(WindowGlass(vivid: false))
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
+        // SwiftUI's `Settings` scene opens a window without `.resizable` in its style mask, so
+        // `windowResizability` alone leaves it fixed; add the bit (and drop the max size) here.
+        .background(SheetResizeObserver(minimum: NSSize(width: 860, height: 600)))
         .foregroundStyle(DS.ink)
     }
 }

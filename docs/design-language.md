@@ -144,7 +144,7 @@ Search and form placeholders use these inks directly. The configuration
 editor applies the same contrast to comments and line numbers. Disabled
 controls may fade, while enabled supporting text should remain legible.
 
-## Styles: Clear and Aurora
+## Styles: Clear and Dark
 
 Sluice has exactly two looks, chosen by the appearance alone (`Theme.swift`; `InterfaceTheme.current`
 reads the app's effective appearance, and `themeRoot()` applies the 外观 setting app-wide):

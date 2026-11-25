@@ -626,20 +626,6 @@ extension Core {
         } catch { return error.localizedDescription }
     }
 
-    func deleteProxyChain(_ name: String, path: String, expected: String) async -> String? {
-        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
-        updatingProxyChain = true
-        defer { updatingProxyChain = false }
-        guard menuGlobalRoute.selected != name else { return "此链路节点已被选为全局出口，请先选择其他节点" }
-        do {
-            let text = try ProxyChainChanges.removing(name, in: expected)
-            if let error = await validate(text) { return error }
-            if let error = await persistConfig(text, destination: path, expected: expected, rollbackOnFailure: true) { return error }
-            await loadNodeCatalog(force: true)
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
     func setEnhancedMode(_ on: Bool) async -> String? {
         await changeTakeover(to: on ? .enhanced : enhancedModeReturnTarget, restoreFromEnhanced: !on)
     }
