@@ -93,3 +93,11 @@ tokio = { version = "1", features = ["full", "test-util"] }
 h3 = { path = "vendor/h3" }
 # h3-quinn 0.0.10 completes `finish` before the peer acknowledged the upload (see SLUICE-PATCH.md).
 h3-quinn = { path = "vendor/h3-quinn" }
+
+[[bench]]
+name = "perf"
+harness = false
+
+[[bench]]
+name = "soak"
+harness = false

@@ -304,7 +304,48 @@ struct CoreStatus: Decodable {
     let config: String
     /// Older cores did not distinguish an open control port from completed startup.
     let ready: Bool?
-    enum CodingKeys: String, CodingKey { case pid, uid, config, ready; case enhancedMode = "enhanced_mode" }
+    /// What the core actually ended up doing (scripts sandboxed or not, gateway, MITM, DNS).
+    var capabilities: [String: CoreCapability]? = nil
+    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities; case enhancedMode = "enhanced_mode" }
+}
+
+struct CoreCapability: Decodable, Equatable {
+    let state: String
+    var detail: String? = nil
+    var sinceMs: UInt64? = nil
+    enum CodingKeys: String, CodingKey { case state, detail; case sinceMs = "since_ms" }
+
+    /// Names and states the settings page shows in words.
+    static func title(_ name: String) -> String {
+        switch name {
+        case "scripts": "脚本"
+        case "privileges": "内核权限"
+        case "enhanced-mode": "增强模式"
+        case "gateway": "网关转发"
+        case "mitm": "HTTPS 解密"
+        case "dns-upstream": "上游 DNS"
+        default: name
+        }
+    }
+    var stateText: String {
+        switch state {
+        case "sandboxed": "沙盒子进程"
+        case "in-process": "内核进程内"
+        case "root": "root"
+        case "user": "普通用户"
+        case "tun": "TUN（辅助程序）"
+        case "network-extension": "系统扩展"
+        case "forwarding": "已开启"
+        case "ready": "已就绪"
+        case "error": "出错"
+        case "off": "未开启"
+        case "follows-dhcp": "跟随 DHCP"
+        case "fixed": "固定"
+        default: state
+        }
+    }
+    /// States worth a second look: a fallback or an error.
+    var needsAttention: Bool { state == "error" || state == "in-process" }
 }
 
 struct GlobalRoute: Codable, Equatable {

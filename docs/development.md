@@ -30,6 +30,24 @@
 - `MenuBridgeProtocol.swift`、`MenuPeerIdentity.swift`、`SluiceMenuIPC`：请求/回复都按内核 audit trailer 取 PID，经 `proc_pidpath` 与 audit-token 绑定的 SecCode 校验同一外层 Sluice 包；带 Team ID 的构建还要求同团队且签名有效。重连需要通过校验的 ping 回复，不能仅凭端口名字隐藏回退图标。共用常用 run-loop 模式保持菜单展开时刷新；单消息最多 2 MiB，发送/回复有超时。
 - 特权 DNS journal/锁不接受链接、非当前有效用户所有、可由组/他人写入或非普通文件，备份最多 1 MiB；内核完整写入后不覆盖发布。Helper 暂存上限 512 MiB，复制过程中尺寸变化则拒绝。`tunnel_ffi` 到工作线程退出前保持 stopping，并发 stop 等待且不误停下一代。
 
+### 内核降权（设计，未实现）
+
+**现状**：Helper 以 root 运行整个 `sluice run`，协议解析、订阅与模块下载、MITM、规则全在 root 下。真正需要 root 的只有：创建 utun（`tun::create`）与 `ifconfig`；增删路由（`sysnet` 里的 `route`）；改系统 DNS（`scutil`/`networksetup` 与 DNS journal）；网关模式的 `sysctl` IP 转发和在局域网地址上监听 53 端口；看到其他用户进程的套接字（`process::sees_all_processes`，进程规则和守护的 `sweep`）。断网保护（pf）已经在 Helper 里。
+
+**目标**：把内核拆成两个进程，都由 Helper 启动。
+- `sluice netops`（root）：只含上面这些操作，经 socketpair 接收**白名单命令**并逐条校验：路由只能指向它自己建的 utun，或者是物理网卡上带 `-ifscope` 的默认路由；DNS 只能设为 fake-IP 段里的地址或恢复 journal；IP 转发只在配置开了网关模式时开；套接字清单只返回五元组和 pid/路径。它持有系统状态，内核崩溃时由它恢复路由和 DNS（比现在更稳：恢复不依赖崩溃的那个进程）。
+- `sluice run`（配置所属用户）：其余一切。utun 的文件描述符和 53 端口的监听套接字由 netops 创建后经 `SCM_RIGHTS` 传过来。
+- 复用 Rust 现有代码：`sysnet` 的命令改经一个 `Privileged` 接口调用，root 时直接执行（今天的行为），降权时发给 netops。Swift Helper 基本不变，只是启动这一对进程。
+
+**分阶段**（每步都能单独发布，行为不变的先做）：
+1. `Privileged` 接口：`sysnet`、`tun::create`、`ForwardingGuard`、`process` 的特权调用全部经它；只有直接执行的实现。纯重构，现有测试覆盖。
+2. `sluice netops` 子命令和协议（长度前缀 JSON，同 `script::worker`），白名单校验有单元测试；`sluice run --privileged-fd <n>` 使用远程实现。命令行手动可用，Helper 还不用。
+3. 文件描述符传递：utun、53 端口、（以后）其他特权端口。
+4. Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`；断网保护的 `TunnelOwner` 改认持有 utun 的进程（netops 创建、run 持有，两者都要认）。
+5. 真机验证：增强模式、换网、休眠、网关模式、断网保护、内核崩溃恢复，按测试矩阵 S 系列。
+
+**风险**：NE 后端不受影响（扩展本来就不是 root）。断网保护的 utun 归属判断要同时改；Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行（`capability` 报 `root`，诊断里看得到）。
+
 ### JavaScript 脚本（已实现）
 
 - `src/script/`：两个工作线程、256 项有界等待队列；每次新 Context，异常/超时/内存/取消或残余 pending job 后重建 Runtime。普通 32 MiB、NE 16 MiB，栈 512 KiB；每 worker 最多约 4 MiB 的内存字节码缓存，按路径和 BLAKE3 键控，源码用 Arc 共用，不加载外部字节码。`ScriptExecutor` 是之后替换为进程宿主的边界，目前仍在内核进程内执行。
@@ -187,6 +205,19 @@
 
 联网状态与守护提示已完成源码和隔离测试；下次安装更新后，在专用测试网络按 T-79 验证 Wi-Fi 保持连接但上游断开、认证失效、代理出口失效及恢复，核对实际提示和保护连续性。不要为验收切断当前工作的网络。
 
+**G. 工程质量（2026-11-25 定，按顺序）**：功能已不是主要缺口，验证、架构和权限欠账更要紧。进度：1.1–1.3 已完成（长跑只跑过 3 分钟）；2.2、2.3 已完成；2.1 只有设计；3、4 由同日另一会话进行。
+1. **验证与可观测**
+   1. 能力状态上报：内核报告关键能力的实际状态（脚本是否在沙盒子进程、为何退回；增强模式后端；Helper 与断网保护等），进 `/v1` 状态和诊断包，真机验证靠它看结果。
+   2. 性能基线：单连接吞吐、上千并发连接的内存、大规则集的匹配耗时、配置载入耗时；发布前对比基线，退化超阈值报错。
+   3. 长时间运行：连续开关连接、热重载、模拟换网，记录内存、文件描述符和任务数，查泄漏；默认短跑，可配置 24–72 小时。
+2. **架构与代码健康**
+   1. 内核降权：内核以普通用户运行，TUN、路由、pf、DNS 经 Helper 的小特权接口完成（先出设计，分阶段实现）。
+   2. 拆分巨型文件：`Core.swift` 按接管、配置、实时数据、账号拆；`router.rs` 把守护、脚本、健康检查拿出去。
+   3. 主流程 E2E：开关代理、切换配置、添加订阅、编辑规则保存，用隔离的 `E2ELaunch`。
+3. **安全核实**：控制 API 的本机访问控制（有无令牌）；MITM CA 私钥的存放与权限；`sluice://` 以后若放开高风险操作需单独确认。
+4. **专业用户功能**：配置历史与回滚；单个请求的完整路由追踪；节点质量历史；局域网设备一键分流；配置导出导入包。
+5. **商业闭环**：支付回调，取代管理员手动确认付款。
+
 **F. 对照 Surge 的取舍（2026-11-25 定）**：Surge 只作参考，按对 Sluice 用户的价值决定做不做，不为兼容而做。已做：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备视图、脚本子进程。不做：`generic` 脚本、WebView 引擎、媒体通知、Panel、`USER-AGENT`/`DEVICE-NAME` 规则、`#!include`、iCloud 同步、Ponte/远程管理、DHCP 服务、只为数量的协议变体。暂缓（用户决定）：重新启用 CI 与真机验收、Developer ID 签名与公证。
 
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
@@ -196,6 +227,18 @@
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-25 规划 G 第 1、2 部分：能力状态、性能基线与两处提速、长时间运行、拆分 router 与 Core、主流程测试、降权设计
+
+- **能力状态**：`src/capability.rs`，各模块登记实际状态（`scripts` sandboxed/in-process、`privileges` root/user、`enhanced-mode` tun/network-extension/off、`gateway`、`mitm`、`dns-upstream`），变化时写日志和日志目录的 `capabilities.json`（Helper 日志目录里的也随诊断包导出），`/v1/status` 带 `capabilities`；设置“诊断与反馈”的“内核实际状态”显示，退回或出错标黄。
+- **性能基线**：`benches/perf.rs`（`cargo bench --bench perf`，只用 127.0.0.1，不启动内核）测配置载入、规则匹配、Shadowsocks AEAD、直连转发和每条连接内存；`scripts/perf-check.py` 取三次中位数与 `scripts/perf-baseline.json`（本机 M 系列、空闲时记录）比较，超阈值退出 1。基线随机器变化，换机器先 `--save`。
+- **两处提速**（基准发现）：规则匹配原来逐条 `Box::pin` 求值，2.3 万条规则下每秒约 1,600 次；加同步快速路径（`Router::eval_plain`）后约 1.2 万次，再加 `src/rule_index.rs`（`DOMAIN`/`DOMAIN-SUFFIX` 按名称和各级父域哈希、`IP-CIDR` 按前缀长度哈希，查出最早命中，只逐条检查它前面的其他规则）后约 5 万次。首个命中规则不变，`the_rule_index_picks_the_same_rule_as_checking_in_order` 对照逐条检查。AES-GCM 在 Apple 芯片上 GHASH 走软件实现（约 195 MB/s），`.cargo/config.toml` 给 `aarch64-apple-darwin` 加 `polyval_armv8`/`aes_armv8` 后约 1,200 MB/s；用 `RUSTFLAGS` 构建时这两项会被覆盖，要一并带上。
+- **长时间运行**：`benches/soak.rs`（`cargo bench --bench soak -- --minutes N`），40 个并发持续开关 TCP（部分长连接）和 UDP、每 3 秒重建路由并清 DNS 缓存，采样内存、文件描述符、线程和任务数，后四分之一对比第二个四分之一。3 分钟 10 万条连接、0 失败，各项不增长。24–72 小时的长跑尚未做。
+- **测试修正**：`udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline` 原用暂停时钟连接真实套接字，机器忙时会先触发 TCP 连接超时而偶发失败；改为对端收到握手后才暂停时钟。
+- **拆分**：`router.rs` 3,800 行 → 1,530 行，其余在 `src/router/`（relay、rules、guard、health、tests、guard_tests），只移动代码，私有方法改 `pub(super)`。`Core.swift` 4,000 行 → 约 2,250 行，另有 `Core+Profiles.swift`、`Core+SystemProxy.swift`、`CoreModels.swift`；移出的扩展用到的 `private` 成员改为模块内可见（约 60 个），两个 `@Published` 存储属性留在类里。
+- **主流程测试**：`MainFlowTests`（需要本地内核，`SLUICE_CORE`）开系统代理（注入的设置函数）→ 添加 `file://` 订阅 → 改规则保存 → 路由生效 → 错误修改被拒 → 运行中切换配置 → 关闭并释放端口。写这个测试时发现切换配置等四处路径写死用真实 Helper 改系统代理，测试无法替换：改为都经 `Core.takeoverSystem`（`takeoverSystemOverride`），测试设了就不会碰到本机 Helper。
+- **内核降权**：只做了设计（见“关键设计 → 内核降权”），分 5 步，未实现。
+- **验证**：内核全量 699 通过、1 忽略，Clippy 通过（含两个 bench）；Swift 全量 781 项、12 跳过，唯一失败仍是已知的 `AccountUsageRefreshTests`（Claude 文件夹命名，与本次无关）。同一工作区另有分叉会话在做规划 G 第 3、4 部分（API 令牌、配置历史等），双方分开提交、不改对方文件。
 
 ### 2026-11-25 对照 Surge 取舍后补的功能：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备、脚本子进程
 

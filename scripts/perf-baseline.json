@@ -1,0 +1,12 @@
+{
+  "quick": false,
+  "runs": 3,
+  "metrics": {
+    "load_ms": 6.58075,
+    "decide_per_sec": 50365.1758553628,
+    "ss_aes128gcm_mbps": 1205.4554076471122,
+    "ss_chacha20_mbps": 471.07858492368035,
+    "direct_relay_mbps": 5742.203573696631,
+    "memory_per_conn_kb": 2.624
+  }
+}

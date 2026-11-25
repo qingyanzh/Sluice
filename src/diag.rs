@@ -578,7 +578,7 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
     // Helper-owned cores write outside the invoking user's log directory. Keep
     // the file separate and pass it through the same no-symlink/redaction path.
-    copy_dir_redacted(Path::new("/Library/Logs/Sluice"), &root.join("helper-logs"), |name| name == "core.log" || name == "core.previous.log")?;
+    copy_dir_redacted(Path::new("/Library/Logs/Sluice"), &root.join("helper-logs"), |name| name == "core.log" || name == "core.previous.log" || name == "capabilities.json")?;
     copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;
     // macOS crash reports of the app (SluiceApp) and the core.
     let user_reports = crate::resource_cache::user_home().ok().map(|home| home.join("Library/Logs/DiagnosticReports"));

@@ -3098,3 +3098,16 @@
 "%lld 条连接" = "%lld connections";
 "复制地址，可在规则里用 SRC-IP 为这台设备单独分流" = "Copy the address; a SRC-IP rule can route this device on its own";
 "最近 %lld 个请求" = "%lld recent requests";
+"内核实际状态" = "What the Core Is Doing";
+"内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密和上游 DNS 的实际情况" = "While the core runs: how scripts, privileges, enhanced mode, gateway, HTTPS decryption and upstream DNS actually ended up";
+"内核报告的实际情况，诊断信息里也有一份" = "As reported by the core; the diagnostics bundle has a copy";
+"内核权限" = "Core privileges";
+"网关转发" = "Gateway forwarding";
+"上游 DNS" = "Upstream DNS";
+"沙盒子进程" = "Sandboxed worker";
+"内核进程内" = "In the core";
+"普通用户" = "User";
+"TUN（辅助程序）" = "TUN (helper)";
+"系统扩展" = "System extension";
+"跟随 DHCP" = "Follows DHCP";
+"固定" = "Fixed";

@@ -350,6 +350,7 @@ async fn run() -> Result<()> {
             diag::set_crash_config(path);
             diag::init_logging(cfg.general.loglevel.as_deref().unwrap_or("info"));
             sysnet::raise_fd_limit();
+            capability::record_process();
             let (cfg, router, refresh) = reload::build_for_startup(cfg, path).await?;
             let reloader = reload::Reloader::start(router, &cfg, path);
             reloader.spawn_triggers()?;
@@ -365,6 +366,7 @@ async fn run() -> Result<()> {
             if let Some(addr) = g.api_listen.clone() {
                 tasks.spawn(api::serve(addr, reloader.clone()));
             }
+            capability::set("enhanced-mode", if g.enhanced_mode { "tun" } else { "off" }, "");
             // Held until shutdown; dropping it restores routes and DNS.
             let _system = if g.enhanced_mode {
                 Some(start_tun(&g, handle.clone(), &mut tasks).await?)

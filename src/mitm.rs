@@ -295,9 +295,15 @@ impl Mitm {
     /// `None` when no hostnames are listed.
     pub fn new(cfg: &MitmConfig) -> Result<Option<Self>> {
         if cfg.hostnames.is_empty() || cfg.disabled {
+            crate::capability::set("mitm", "off", "");
             return Ok(None);
         }
-        Ok(Some(Self::with_ca(cfg, Ca::load(cfg)?)?))
+        let mitm = Ca::load(cfg).and_then(|ca| Self::with_ca(cfg, ca));
+        match &mitm {
+            Ok(_) => crate::capability::set("mitm", "ready", format!("{} host patterns", cfg.hostnames.len())),
+            Err(e) => crate::capability::set("mitm", "error", format!("{e:#}")),
+        }
+        Ok(Some(mitm?))
     }
 
     pub fn with_ca(cfg: &MitmConfig, ca: Ca) -> Result<Self> {

@@ -526,6 +526,8 @@ pub fn follow_dhcp_dns(iface: &str, upstream: &[SocketAddr], net: std::net::Ipv4
     let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix as u32) };
     *FOLLOWED_DNS.lock().unwrap() = follows.then_some((u32::from(net) & mask, mask));
     if follows { info!("upstream DNS follows the DHCP servers of {iface}"); }
+    crate::capability::set("dns-upstream", if follows { "follows-dhcp" } else { "fixed" },
+        format!("{iface}: {}", upstream.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")));
 }
 
 /// The servers to use after a same-interface change: the dynamic store's (when it is not our
@@ -546,6 +548,7 @@ fn refresh_followed_dns(iface: &str, store: &[IpAddr]) {
     let Some(servers) = followed_dns(store, &dhcp_dns(iface), fake) else { return };
     if servers != crate::util::egress_dns() {
         info!("network changed on {iface}: upstream DNS now {servers:?}");
+        crate::capability::set("dns-upstream", "follows-dhcp", format!("{iface}: {}", servers.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")));
         crate::util::set_egress_dns(servers);
         crate::dns::flush_cache();
     }
@@ -698,6 +701,7 @@ impl ForwardingGuard {
             &set_forwarding,
         )?;
         log::info!("gateway mode: IP forwarding on");
+        crate::capability::set("gateway", "forwarding", "IP forwarding on");
         Ok(ForwardingGuard { previous })
     }
 }
@@ -705,6 +709,7 @@ impl ForwardingGuard {
 impl Drop for ForwardingGuard {
     fn drop(&mut self) {
         restore_forwarding(&self.previous, &set_forwarding);
+        crate::capability::set("gateway", "off", "");
     }
 }
 
