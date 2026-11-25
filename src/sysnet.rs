@@ -88,7 +88,17 @@ fn owns_dns_journal(path: &str, generation: &str) -> bool {
     read_dns_journal(path).is_ok_and(|text| text.as_deref() == Some(generation))
 }
 
+/// Runs a network tool. Ones that change the system go through `privileged` (to netops when
+/// this core is not root); reads run here.
 fn sh(cmd: &str, args: &[&str]) -> Result<String> {
+    if crate::privileged::is_change(cmd, args) {
+        return crate::privileged::exec(cmd, args, || run_local(cmd, args));
+    }
+    run_local(cmd, args)
+}
+
+/// Runs a network tool in this process.
+pub(crate) fn run_local(cmd: &str, args: &[&str]) -> Result<String> {
     // Network tools occasionally hang during service changes. Never let one prevent
     // the remaining routes/DNS services from being restored on shutdown.
     use std::process::Stdio;

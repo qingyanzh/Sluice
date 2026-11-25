@@ -6,14 +6,17 @@
 
 ## 当前状态
 
-- **对照 Surge 补的功能（2026-11-25，未提交）**：系统代理例外、拒绝空响应、节点 `interface=`/`block-quic=`、模块逐行忽略、`sluice://` 链接、DoH3、局域网设备视图、脚本沙盒子进程；见同日开发记录。脚本子进程的沙盒在本机无法验证，需真机确认。
-- **2.0.1 之后未发布、未提交的网络保护改动（2026-11-25）**：root 内核按配置所属用户解析 MITM 证书等路径；断网保护只由用户操作解除、启动失败时保持开启、只放行 Helper 内核自己的 utun、其他代理软件运行时也开启；被其他程序抢走系统代理或路由时立即夺回并说明是谁；应用崩溃时 Helper 保留内核和系统代理，重新打开后接管；守护记录分开保存真实拒绝与等待验证。Helper 协议升到 7，需安装新版后在真机按 T-80、T-81、T-82 验证。邮件守护“异常/无数据”原因未确认。
+- **分支 `fix/offline-review-items` 新的未提交改动（2026-11-25）**：内核降权第 1–3 步（`src/privileged.rs`、`sluice netops`、`run --privileged-fd`）；`AccountUsageRefreshTests` 改用隔离的文件夹布局后通过；4 小时长跑进行中。见同日开发记录。
+- **分支 `fix/offline-review-items`（2026-11-25，未推送、未合并到 `main`、未打包）**：基于 `main` 的 `0cf6988`，五个提交：`97e2850` 不需真机的遗留项（NE 三项、同网卡换网 DNS、HTTP/3 上传、StoppedProbe 与回归测试）；`5cd6f66` MITM 宽泛通配写入可见的常见 API 排除项；`836fdc7` 对照 Surge 取舍后的功能（系统代理例外、拒绝空响应、节点 `interface=`/`block-quic=`、模块逐行忽略、`sluice://` 链接、DoH3、局域网设备、脚本沙盒子进程）；`e4f275c` 规划 G 第 1、2 部分；`36a70ab` 规划 G 第 3、4 部分。全部有测试，未在真机验证（见下一条）。
+- **网络保护改动（`6aa7e2c`，已在 `main` 并推送，未发布）**：root 内核按配置所属用户解析 MITM 证书等路径；断网保护只由用户操作解除、启动失败时保持开启、只放行 Helper 内核自己的 utun、其他代理软件运行时也开启；被其他程序抢走系统代理或路由时立即夺回并说明是谁；应用崩溃时 Helper 保留内核和系统代理，重新打开后接管；守护记录分开保存真实拒绝与等待验证。Helper 协议升到 7。邮件守护“异常/无数据”原因未确认。
+- **需真机确认（本机按约定不开代理、不碰 Helper）**：Helper 协议 7 的网络保护（T-80、T-81、T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（本机任何程序进入命名沙盒都被 SIGKILL，看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；24–72 小时长跑（目前只跑过 3 分钟）。
+- **测试**：内核 703 项通过；Swift 全量此前约 787 项通过，`AccountUsageRefreshTests` 的已知失败已修（原因是测试读了本机真实的 Claude 文件夹布局）。
 - **正式版本 2.0.1（2026-11-24 已发布）**：`Cargo.toml`、应用、内核与 Tunnel 版本一致；Apple 芯片、Intel、通用 DMG 共用构建号 `20261124155039`，官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板均已上线。运行代码发布提交 `4e38056`，基于 GitHub `27a8767`，包含此前未发布的开发成果。
 - **发布内容**：全局节点库与升级迁移、自定义配置主线、智能配置托管、脚本与模块、协议与审查修复；最新主侧栏与高级配置窗口、独立设置窗口、墨蓝石板深色外观、增强模式换网路由自愈、守护等待验证计数拆分、账号卡片和 Claude 账号恢复都已进入安装包。旧开发记录中的“未提交/未打包/未发布”描述当时状态，不再代表当前官网。
 - **网关与账户服务**：两个 Linux release 二进制已更新，数据库从 schema 10 升到 13；副本和停机前最新快照均验证原账户、授权、订单、设备、会话及试用记录逐字段保留，完整性和外键正常，授权公钥未变。服务、守护 ETag/304、权限边界和公网下载验证通过，服务日志无新增错误。部署前清理约 481 MiB 旧编译缓存；备份 `/root/sluice-upgrade-backups/release-2.0.1.0fxezcno`（含停机前快照、迁移后快照与回滚二进制）。
 - **本次验证**：内核全量 676 项通过、1 项忽略，内核与服务端 Clippy 通过；服务器 31 项单元测试和 36 项 API 流程测试通过；网站 10 项测试通过。Swift 全量仍只有已记录的 `StoppedProbeTests.testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests` 失败，单独重跑同样失败；排除该项后主应用执行 745 项、12 项按条件跳过、0 失败。三个 DMG 的镜像、代码签名、架构、版本、授权公钥、Ed25519 更新签名与校验和均核对；模板签名与公网缓存策略通过；公网完整下载 Apple 芯片包 13.56 秒且 SHA-256 一致。
 - **仍待真实环境验收**：当前 Mac 未由本任务安装新包，Helper 回环规则、换网/唤醒、真实账号切换、脚本/协议独立服务端互通、NE 和 TUN 的真机边界仍按测试矩阵执行；不为验收切断当前工作网络。线上账号扩展下载源仍独立发布，DMG 附带本次构建的两个账号扩展。GitHub `CI` 仍为手动停用状态，本次未把本地检查当作 CI 或真机验收。
-- **审查与后续规划**：A、B、C 已实现；28 个分片的发现已核实处理。2026-11-25 起不需真机的遗留项（NE 三项、K04-05、K14-01 HTTP/3、四个回归测试、A08-02、StoppedProbe）已修复并有测试，`.codex-brief/review/deferred.md` 只剩需要真机或真实服务端验证的条目。当前进入规划 D 的剩余验收，不另建进度报告。改造前实现与迁移背景见下方“关键设计”。
+- **审查与后续规划**：A、B、C 已实现；28 个分片的发现已核实处理。2026-11-25 起不需真机的遗留项（NE 三项、K04-05、K14-01 HTTP/3、四个回归测试、A08-02、StoppedProbe）已修复并有测试，`.codex-brief/review/deferred.md` 只剩需要真机或真实服务端验证的条目。规划 F 已完成；规划 G 只剩内核降权第 4、5 步（Helper 启动 netops 与真机验证）和长跑结论，支付回调暂缓；规划 D 的 CI 重启、真机验收与签名公证由用户决定暂缓。不另建进度报告。改造前实现与迁移背景见下方“关键设计”。
 
 ## 产品定位（2026-11-20 定）
 
@@ -30,7 +33,7 @@
 - `MenuBridgeProtocol.swift`、`MenuPeerIdentity.swift`、`SluiceMenuIPC`：请求/回复都按内核 audit trailer 取 PID，经 `proc_pidpath` 与 audit-token 绑定的 SecCode 校验同一外层 Sluice 包；带 Team ID 的构建还要求同团队且签名有效。重连需要通过校验的 ping 回复，不能仅凭端口名字隐藏回退图标。共用常用 run-loop 模式保持菜单展开时刷新；单消息最多 2 MiB，发送/回复有超时。
 - 特权 DNS journal/锁不接受链接、非当前有效用户所有、可由组/他人写入或非普通文件，备份最多 1 MiB；内核完整写入后不覆盖发布。Helper 暂存上限 512 MiB，复制过程中尺寸变化则拒绝。`tunnel_ffi` 到工作线程退出前保持 stopping，并发 stop 等待且不误停下一代。
 
-### 内核降权（设计，未实现）
+### 内核降权（第 1–3 步已实现，Helper 尚未使用）
 
 **现状**：Helper 以 root 运行整个 `sluice run`，协议解析、订阅与模块下载、MITM、规则全在 root 下。真正需要 root 的只有：创建 utun（`tun::create`）与 `ifconfig`；增删路由（`sysnet` 里的 `route`）；改系统 DNS（`scutil`/`networksetup` 与 DNS journal）；网关模式的 `sysctl` IP 转发和在局域网地址上监听 53 端口；看到其他用户进程的套接字（`process::sees_all_processes`，进程规则和守护的 `sweep`）。断网保护（pf）已经在 Helper 里。
 
@@ -40,11 +43,11 @@
 - 复用 Rust 现有代码：`sysnet` 的命令改经一个 `Privileged` 接口调用，root 时直接执行（今天的行为），降权时发给 netops。Swift Helper 基本不变，只是启动这一对进程。
 
 **分阶段**（每步都能单独发布，行为不变的先做）：
-1. `Privileged` 接口：`sysnet`、`tun::create`、`ForwardingGuard`、`process` 的特权调用全部经它；只有直接执行的实现。纯重构，现有测试覆盖。
-2. `sluice netops` 子命令和协议（长度前缀 JSON，同 `script::worker`），白名单校验有单元测试；`sluice run --privileged-fd <n>` 使用远程实现。命令行手动可用，Helper 还不用。
-3. 文件描述符传递：utun、53 端口、（以后）其他特权端口。
-4. Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`；断网保护的 `TunnelOwner` 改认持有 utun 的进程（netops 创建、run 持有，两者都要认）。
-5. 真机验证：增强模式、换网、休眠、网关模式、断网保护、内核崩溃恢复，按测试矩阵 S 系列。
+1. ✅ `src/privileged.rs`：`sysnet::sh` 把改动系统的命令（`privileged::is_change`：`route add|delete|change`、`ifconfig <utun> …`、`networksetup -set…`、`sysctl -w`）交给 `privileged::exec`，读取照旧在本进程（`sysnet::run_local`）。没有连接 netops 时直接执行，行为不变。
+2. ✅ `sluice netops --fd <n>`（`privileged::serve`，长度前缀 JSON）逐条按 `privileged::check` 白名单校验后执行：路由只能指向它自己建的 utun 或带 `-ifscope` 的接口，不改未限定网卡的默认路由，必须 `-n`；`ifconfig` 只能给自己的 utun 加 IPv6 地址；DNS 只能设为地址或 `Empty`；`sysctl` 只能改两个转发键。`sluice run --privileged-fd <n> <配置>` 连接后全部特权操作走 netops。用真实二进制验证过拒绝路径（`/bin/sh`、未限定默认路由被拒，非 root 建 utun 失败），未在 root 下端到端跑过。
+3. ✅ 文件描述符传递（`SCM_RIGHTS`）：`OpenUtun` 由 netops 建好并配置 utun 后把描述符交给内核（`tun::create` 用 `raw_fd`），netops 自己也保留一份；`BindUdp` 只给 53 端口（网关模式 DNS）。`process` 看其他用户进程的套接字还没走 netops：非 root 时只看得到本用户进程，守护的 `sweep` 可由应用的 `GuardFlowFeed` 补充。
+4. 未做：Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`；断网保护的 `TunnelOwner` 改认持有 utun 的进程（netops 创建、run 持有，两者都要认）。
+5. 未做：真机验证：增强模式、换网、休眠、网关模式、断网保护、内核崩溃恢复，按测试矩阵 S 系列。
 
 **风险**：NE 后端不受影响（扩展本来就不是 root）。断网保护的 utun 归属判断要同时改；Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行（`capability` 报 `root`，诊断里看得到）。
 
@@ -205,28 +208,35 @@
 
 联网状态与守护提示已完成源码和隔离测试；下次安装更新后，在专用测试网络按 T-79 验证 Wi-Fi 保持连接但上游断开、认证失效、代理出口失效及恢复，核对实际提示和保护连续性。不要为验收切断当前工作的网络。
 
-**G. 工程质量（2026-11-25 定，按顺序）**：功能已不是主要缺口，验证、架构和权限欠账更要紧。进度：1.1–1.3 已完成（长跑只跑过 3 分钟）；2.2、2.3 已完成；2.1 只有设计；3、4 由同日另一会话进行。
-1. **验证与可观测**
+**G. 工程质量（2026-11-25 定，按顺序）**：功能已不是主要缺口，验证、架构和权限欠账更要紧。进度：1.1、1.2 已完成，1.3 工具已完成但只跑过 3 分钟（`e4f275c`）；2.2、2.3 已完成，2.1 第 1–3 步已实现、第 4–5 步未做（见“关键设计 → 内核降权”）；3、4 已完成（`36a70ab`）；5 暂缓。
+1. **验证与可观测**（1.1 ✅、1.2 ✅、1.3 工具 ✅ 长跑未做）
    1. 能力状态上报：内核报告关键能力的实际状态（脚本是否在沙盒子进程、为何退回；增强模式后端；Helper 与断网保护等），进 `/v1` 状态和诊断包，真机验证靠它看结果。
    2. 性能基线：单连接吞吐、上千并发连接的内存、大规则集的匹配耗时、配置载入耗时；发布前对比基线，退化超阈值报错。
    3. 长时间运行：连续开关连接、热重载、模拟换网，记录内存、文件描述符和任务数，查泄漏；默认短跑，可配置 24–72 小时。
-2. **架构与代码健康**
+2. **架构与代码健康**（2.1 第 1–3 步 ✅、2.2 ✅、2.3 ✅）
    1. 内核降权：内核以普通用户运行，TUN、路由、pf、DNS 经 Helper 的小特权接口完成（先出设计，分阶段实现）。
    2. 拆分巨型文件：`Core.swift` 按接管、配置、实时数据、账号拆；`router.rs` 把守护、脚本、健康检查拿出去。
    3. 主流程 E2E：开关代理、切换配置、添加订阅、编辑规则保存，用隔离的 `E2ELaunch`。
 3. ✅（2026-11-25）**安全核实**：控制 API 的本机访问控制（有无令牌）；MITM CA 私钥的存放与权限；`sluice://` 以后若放开高风险操作需单独确认。
 4. ✅（2026-11-25）**专业用户功能**：配置历史与回滚；单个请求的完整路由追踪；节点质量历史；局域网设备一键分流；配置导出导入包。
-5. **商业闭环**：支付回调，取代管理员手动确认付款。
+5. **商业闭环**（暂缓，用户 2026-11-25 决定先不做）：支付回调，取代管理员手动确认付款。
 
 **F. 对照 Surge 的取舍（2026-11-25 定）**：Surge 只作参考，按对 Sluice 用户的价值决定做不做，不为兼容而做。已做：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备视图、脚本子进程。不做：`generic` 脚本、WebView 引擎、媒体通知、Panel、`USER-AGENT`/`DEVICE-NAME` 规则、`#!include`、iCloud 同步、Ponte/远程管理、DHCP 服务、只为数量的协议变体。暂缓（用户决定）：重新启用 CI 与真机验收、Developer ID 签名与公证。
 
 **E. 已知的小问题**（不阻塞，排在相关步骤里顺手做）：
-- `AccountUsageRefreshTests.testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed` 在 Claude 文件夹交换（`3509dd6`）后失败：期望 `Claude`、实际 `Default`，需确认测试还是实现该改。
+- ✅ `AccountUsageRefreshTests.testRefreshSavedClaudeUsesOnlyLocalChecksUntilDesktopSignsInAndStopsWhenClosed`：实现正确（在用账号读 Claude 自己的文件夹），测试读了本机真实的文件夹布局；`AccountUsageRefresh` 加可注入的 `claudeDirectory`，测试用隔离的 `ClaudeDataLayout`（2026-11-25）。
 - ✅ provider 无法使用时跳过清单写 provider 名称；只调整 provider 的参数（如 `health-check`）不再算作跳过（2026-11-21）。
 - Hysteria v1 只和按上游源码写的内存服务端测过，和官方 v1.3.5 服务端的互通要等 `CI` 工作流重新启用后跑 interop。
 - 模板灰度（`# sluice-template-rollout:`）和出口地区每周复查（默认关闭）已经实现，还没在真实环境里用过。
 
 ## 开发记录
+
+### 2026-11-25 内核降权第 1–3 步、AccountUsageRefresh 测试隔离、4 小时长跑
+
+- **内核降权**：新增 `src/privileged.rs`，实现“关键设计 → 内核降权”的第 1–3 步：改动系统的命令经 `privileged::exec`，`sluice netops --fd <n>` 按白名单执行，`sluice run --privileged-fd <n>` 连接它；utun 和 53 端口经 `SCM_RIGHTS` 交给内核。默认（root 或未连接）行为不变。测试：分类、白名单（含 `sysnet` 实际发出的全部改动命令形状和 8 种应拒绝的形状）、经 socket pair 的完整往返（先建隧道才允许指向它的路由、一核一隧道、描述符是同一个、只给 53 端口、被拒的命令不执行）。真实二进制只验证了拒绝路径；root 下端到端和 Helper 改为启动 netops+run（第 4 步）未做。`capability` 的 `privileges` 在连接 netops 时注明。
+- **AccountUsageRefreshTests**：实现无误，测试按本机真实 `Application Support` 解析文件夹，本机当前是已保存账号在用，所以原有登录解析成 `Default`。加可注入的 `claudeDirectory`，测试用临时目录的 `ClaudeDataLayout`；9 项全过。
+- **长跑**：4 小时（`soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）进行中，结论待补。
+- **验证**：内核 703 通过、1 忽略，Clippy 通过；`AccountUsageRefreshTests` 9 项通过。未提交。
 
 ### 2026-11-25 规划 G 第 3、4 部分：控制 API 全部要令牌、CA 写入加固、链接降低保护必问；配置历史、配置包、路由追踪、节点质量历史、局域网设备分流
 

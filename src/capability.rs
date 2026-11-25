@@ -61,7 +61,8 @@ fn write(text: &str) {
 /// The states known at startup: who the core runs as.
 pub fn record_process() {
     let euid = unsafe { libc::geteuid() };
-    set("privileges", if euid == 0 { "root" } else { "user" }, format!("uid {euid}"));
+    let detail = if crate::privileged::remote() { format!("uid {euid}; routes, DNS and the tunnel through netops") } else { format!("uid {euid}") };
+    set("privileges", if euid == 0 { "root" } else { "user" }, detail);
 }
 
 #[cfg(test)]
