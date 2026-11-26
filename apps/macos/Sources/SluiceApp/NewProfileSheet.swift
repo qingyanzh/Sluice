@@ -13,11 +13,16 @@ enum SmartTemplate: String, CaseIterable, Hashable {
     case cn = "smart-cn", global = "smart-global"
     var title: String { self == .cn ? "中国大陆" : "其他地区" }
     var detail: String {
-        self == .cn ? "国内网站和地址直连，其余按服务分组走代理" : "不区分国内外，全部按服务分组走代理"
+        self == .cn ? "国内网站与 Apple、Microsoft 下载直连，其余按需要走代理" : "全部走代理，国内网站默认直连，可改走中国节点"
     }
     var symbol: String { self == .cn ? "map" : "globe.asia.australia" }
-    /// Mainland China by region, otherwise elsewhere.
-    static var suggested: SmartTemplate { Locale.current.region?.identifier == "CN" ? .cn : .global }
+    /// Mainland China by region or by time zone (many there run an English system), otherwise elsewhere.
+    static var suggested: SmartTemplate { suggested(region: Locale.current.region?.identifier, timeZone: TimeZone.current.identifier) }
+
+    static func suggested(region: String?, timeZone: String) -> SmartTemplate {
+        let mainlandZones: Set<String> = ["Asia/Shanghai", "Asia/Chongqing", "Asia/Chungking", "Asia/Harbin", "Asia/Urumqi", "PRC"]
+        return region == "CN" || mainlandZones.contains(timeZone) ? .cn : .global
+    }
 }
 
 /// "新建配置": two kinds side by side, then the same three questions for both — a name,

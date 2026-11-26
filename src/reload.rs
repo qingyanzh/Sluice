@@ -108,7 +108,7 @@ fn rule_set_interval(cfg: &Config) -> Duration {
 /// Shortest `update-interval` among subscription groups, if there are any.
 fn subscription_interval(cfg: &Config) -> Option<Duration> {
     cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| g.update_interval_secs)
-        .chain(cfg.providers.iter().map(|p| p.update_interval_secs))
+        .chain(cfg.providers.iter().map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs }))
         .chain(cfg.modules.iter().filter(|m| m.enabled && m.location.starts_with("http")).map(|m| m.update_interval))
         .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60))).min().map(Duration::from_secs)
 }

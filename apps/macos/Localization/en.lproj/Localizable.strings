@@ -2606,7 +2606,7 @@
 "Sluice 模板" = "Sluice template";
 "· 高级：直接编辑文本，保存前由内核检查" = "· Advanced: edit the text directly; the core checks it before saving";
 "「%@」使用的节点" = "Nodes used by “%@”";
-"不区分国内外，全部按服务分组走代理" = "No split by country; every service goes through its proxy group";
+"全部走代理，国内网站默认直连，可改走中国节点" = "Everything through the proxy; mainland China sites go direct by default or through a mainland node";
 "以后添加的订阅和节点会自动加入" = "Subscriptions and nodes added later join automatically";
 "使用的节点…" = "Nodes Used…";
 "使用节点" = "Nodes";
@@ -2621,7 +2621,7 @@
 "另选 %lld 个节点" = "plus %lld nodes";
 "只有一个使用全部节点的“默认出口”，规则自己写" = "Only a “Default” group using every node; you write the rules";
 "只让这份配置用其中一部分" = "Let this profile use only some of them";
-"国内网站和地址直连，其余按服务分组走代理" = "Mainland sites go direct; the rest through service groups";
+"国内网站与 Apple、Microsoft 下载直连，其余按需要走代理" = "Mainland sites and Apple and Microsoft downloads go direct; the rest through the proxy as needed";
 "在 Finder 中显示配置文件" = "Show the profile file in Finder";
 "复制 Sluice 规则" = "Copy Sluice's rules";
 "复制一份后归你所有，不再随模板更新" = "A copy of your own, no longer updated with the template";
@@ -3056,3 +3056,11 @@
 "24 小时 %lld%%" = "%lld%% in 24 h";
 "近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）" = "Daily availability and average latency over 14 days, from the latency results Sluice received";
 "没有测速" = "No tests";
+"未标版本" = "Unversioned";
+"应用内置" = "Built into the app";
+"在线更新 · 最近一次检查失败" = "Updated online · last check failed";
+"在线更新" = "Updated online";
+"版本 %@" = "Version %@";
+"检查模板更新" = "Check for Template Updates";
+"正在检查…" = "Checking…";
+"模板每 6 小时自动检查一次；这里立即检查，同时更新订阅" = "Templates are checked every 6 hours; this checks now and also updates subscriptions";
