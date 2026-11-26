@@ -4,50 +4,6 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-struct OverviewView: View {
-    @EnvironmentObject var core: Core
-
-
-    /// The group at the top of the viewport; setting it scrolls there.
-    @State private var section: SettingsSection?
-    @State private var atBottom = false
-
-    var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.sectionGap) {
-                    ForEach(SettingsSection.allCases, id: \.self) { section in
-                        SettingsSectionContent(section: section).id(section)
-                    }
-                }
-                .scrollTargetLayout()
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-                .pageScrollContent()
-            }
-            .scrollPosition(id: $section, anchor: .top)
-            // The last groups are too short to reach the top; at the bottom the jump bar marks
-            // the last one instead of staying on whatever group is still above.
-            .onScrollAtBottomChange { atBottom = $0 }
-            .paneHeader {
-                VStack(alignment: .leading, spacing: 0) {
-                    PaneHeader(title: Pane.overview.title, subtitle: Pane.overview.subtitle)
-                    SettingsJumpBar(current: atBottom ? SettingsSection.allCases.last : section) { target in
-                        withAnimation(.smooth(duration: 0.45)) { section = target }
-                    }
-                    .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
-                }
-            }
-            .task {
-                if E2ELaunch.current?.destination == "settings-maintenance" {
-                    try? await Task.sleep(for: .seconds(2))
-                    section = .general
-                }
-            }
-        }
-    }
-}
-
-/// The groups of the settings page, in order, for the jump bar.
 enum SettingsSection: String, CaseIterable, Hashable {
     case account, network, general, appearance, entry, desktop, menuBar, diagnostics
     var title: String {
@@ -76,58 +32,6 @@ enum SettingsSection: String, CaseIterable, Hashable {
     }
 }
 
-/// Jumps to a settings group and shows which one is on screen. The capsules sit on Liquid
-/// Glass (macOS 26; frosted before); the highlight slides between them.
-struct SettingsJumpBar: View {
-    /// The group currently at the top of the page.
-    var current: SettingsSection?
-    var jump: (SettingsSection) -> Void
-    @Namespace private var highlight
-
-    var body: some View {
-        // Full names when they fit, icons alone (with tooltips) in a narrow window.
-        ViewThatFits(in: .horizontal) {
-            bar(labels: true)
-            bar(labels: false)
-        }
-    }
-
-    private func bar(labels: Bool) -> some View {
-        HStack(spacing: 2) {
-            ForEach(SettingsSection.allCases, id: \.self) { section in
-                let on = (current ?? .account) == section
-                Button { jump(section) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: section.icon).font(.system(size: 11.5, weight: .semibold))
-                        if labels { Text(L(section.title)).lineLimit(1).fixedSize() }
-                    }
-                    .font(on ? DS.smallStrong : DS.small)
-                    .foregroundStyle(on ? DS.accent : DS.ink2)
-                    .padding(.horizontal, labels ? 8 : 9).frame(height: 28)
-                    .background {
-                        if on {
-                            // The same white thumb as the segmented controls: no tinted fill.
-                            // On the page: the secondary fill, like every selection there.
-                            Capsule().fill(DS.selectionOnPage)
-                                .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
-                                .matchedGeometryEffect(id: "selection", in: highlight)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PressableStyle())
-                .appHelp(L(section.title))
-                .accessibilityLabel(L(section.title))
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        // The page's glass control surface, behind the labels so they stay sharp.
-        .controlSurface(Capsule(), interactive: false)
-        .animation(DS.spring, value: current)
-        .fixedSize()
-    }
-}
 
 /// One settings row: icon, title and one-line explanation on the left; status, actions and
 /// the switch on the right. Rows sit in a SettingsGroup, like macOS System Settings.
@@ -367,6 +271,20 @@ struct SettingsSectionContent: View {
     let section: SettingsSection
     /// Group titles only where a pane holds several groups; a lone group sits under the pane's own header.
     var titled = true
+
+    /// What takes over traffic now, in the toolbar's colours: blue when on, amber when the system
+    /// proxy points at a core that is not running, grey when off.
+    private var takeoverStatus: (text: String, tone: Color) {
+        let stale = core.pendingTakeover == nil && core.systemProxyOn && core.state != .running
+        if stale { return (L("系统代理已开启，内核未运行"), DS.warn) }
+        switch (core.displayedSystemProxyOn, core.displayedEnhancedModeOn) {
+        case (true, true): return (L("系统代理 + 增强模式"), DS.accent)
+        case (false, true): return (L("增强模式"), DS.accent)
+        case (true, false): return (L("系统代理"), DS.accent)
+        case (false, false): return (L("未接管"), .secondary)
+        }
+    }
+
     var body: some View {
         switch section {
         case .account:
@@ -375,21 +293,14 @@ struct SettingsSectionContent: View {
                     }
         case .network:
             SettingsGroup(title: titled ? "网络接管" : "") {
-                        FeatureCard(icon: "network", title: "系统代理",
-                                    detail: "接管遵循系统代理设置的应用，适合日常使用",
-                                    isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) }),
-                                    // Said only when it adds to the switch: the core is down, or another app holds the proxy.
-                                    status: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? "已开启，内核未运行"
-                                        : (!core.systemProxyOn ? core.otherSystemProxy ?? "" : ""),
-                                    statusOn: core.displayedSystemProxyOn && core.displayedCoreState == .running,
-                                    statusTone: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running ? DS.warn : nil)
-                            .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                        FeatureCard(icon: "shield.lefthalf.filled", title: "增强模式",
-                                    detail: "同时接管不遵循系统代理的应用，需要管理员授权",
-                                    isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) }),
-                                    status: "",
-                                    statusOn: core.displayedEnhancedModeOn)
-                            .disabled(!core.canRequestTakeover)
+                        // Switched in one place (the window toolbar and the menu bar); here, what is on.
+                        SettingsRow(icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network", title: L("当前接管"),
+                                    detail: L("在主窗口工具栏或菜单栏切换系统代理与增强模式")) {
+                            StatusBadge(text: takeoverStatus.text, tone: takeoverStatus.tone)
+                        }
+                        FeatureCard(icon: "power", title: "打开应用时开启代理",
+                                    detail: "自动开启上次使用的系统代理或增强模式",
+                                    isOn: $core.autoStart, status: "", statusOn: core.autoStart)
                         HelperSettingsCard()
                         SettingsRow(icon: Pane.service.icon, title: L("本机代理与局域网共享"),
                                     detail: L("属于每份配置，在“代理服务”中设置")) {
@@ -398,9 +309,6 @@ struct SettingsSectionContent: View {
                     }
         case .general:
             SettingsGroup(title: titled ? "通用" : "") {
-                        FeatureCard(icon: "power", title: "打开应用时开启代理",
-                                    detail: "自动开启上次使用的系统代理或增强模式",
-                                    isOn: $core.autoStart, status: "", statusOn: core.autoStart)
                         LoginItemCard()
                         LinkControlCard()
                         UpdateSettingsCard()
@@ -575,8 +483,8 @@ enum SettingsWindowPane: String, CaseIterable {
     }
     var detail: String {
         switch self {
-        case .general: "启动方式、语言与软件更新"
-        case .network: "系统代理、增强模式与辅助程序"
+        case .general: "登录启动、链接控制与软件更新"
+        case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
         case .account: "Sluice 账户与授权"
@@ -596,8 +504,8 @@ enum SettingsWindowPane: String, CaseIterable {
     /// Words a search finds this subject by, beyond its title.
     private var keywords: [String] {
         switch self {
-        case .general: ["启动", "登录", "自动", "更新", "语言", "language", "update", "login"]
-        case .network: ["系统代理", "增强模式", "辅助程序", "Helper", "TUN", "端口", "局域网", "proxy"]
+        case .general: ["启动", "登录", "更新", "语言", "language", "update", "login"]
+        case .network: ["系统代理", "增强模式", "辅助程序", "Helper", "TUN", "端口", "局域网", "自动", "开启代理", "proxy"]
         case .appearance: ["深色", "浅色", "主题", "dark", "light", "theme"]
         case .places: ["菜单栏", "Dock", "桌面卡片", "图标", "menu"]
         case .account: ["授权", "许可证", "登录", "license"]
@@ -653,8 +561,8 @@ struct AppearancePicker: View {
                     VStack(spacing: 8) {
                         thumbnail(item)
                             .frame(width: 128, height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                                 .strokeBorder(on ? DS.accent : DS.hairline, lineWidth: on ? 2.5 : 0.75))
                             .shadow(color: .black.opacity(on ? 0.12 : 0.05), radius: on ? 6 : 3, y: 2)
                         Text(L(item.title)).font(on ? DS.smallStrong : DS.small).foregroundStyle(on ? DS.ink : DS.ink2)

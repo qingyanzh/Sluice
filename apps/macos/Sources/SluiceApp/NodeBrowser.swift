@@ -111,9 +111,9 @@ struct NodesView: View {
             Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
                 .adaptiveAction("刷新列表", help: "重新读取节点和订阅")
             Button { core.testNodes(all.map(\.reference)) } label: {
-                Label(core.testingNodes.isEmpty ? "测速" : "测速中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
+                Label(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
             }
-            .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
+            .adaptiveAction(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
                 Menu {
@@ -610,28 +610,33 @@ struct NodeSourceList: View {
     var body: some View {
         let library = NodeLibrary.contents(of: core.nodeLibrary.read())
         let subscriptions = library.subscriptions.map(\.name)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
-                header("订阅")
-                if subscriptions.isEmpty {
-                    Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
-                }
-                ForEach(subscriptions, id: \.self) { name in
-                    let status = core.subscriptions.first { $0.group == name }
-                    row(.subscription(name), icon: "link", title: name, count: records.filter { !$0.canDelete && $0.transport == name }.count,
-                        detail: detail(status), alert: alert(status))
-                }
-                header("本机")
-                row(.manual, icon: "hand.point.up.left", title: L("手动添加"), count: records.filter { $0.canDelete && !$0.isChain }.count)
-                row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
-            }
-            .padding(8)
+        // As tall as its rows: a short list is a short card, a long one scrolls inside it.
+        ViewThatFits(in: .vertical) {
+            list(subscriptions)
+            ScrollView { list(subscriptions) }.scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
         .frame(maxHeight: .infinity, alignment: .top)
-        .glass()
         .onAppear { if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" } }
+    }
+
+    private func list(_ subscriptions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
+            header("订阅")
+            if subscriptions.isEmpty {
+                Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            ForEach(subscriptions, id: \.self) { name in
+                let status = core.subscriptions.first { $0.group == name }
+                row(.subscription(name), icon: "link", title: name, count: records.filter { !$0.canDelete && $0.transport == name }.count,
+                    detail: detail(status), alert: alert(status))
+            }
+            header("本机")
+            row(.manual, icon: "hand.point.up.left", title: L("手动添加"), count: records.filter { $0.canDelete && !$0.isChain }.count)
+            row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
+        }
+        .padding(8)
+        .glass()
     }
 
     private func header(_ text: String) -> some View {

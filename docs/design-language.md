@@ -23,9 +23,19 @@ periods using the actual service window, such as “五小时额度” and “�
   and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
 - Page gutters are 28 pt. Cards use 20 pt padding, an 18 pt corner radius,
   and 16 pt between peers. Sections use 24 pt of separation.
-- The activity page has a state card, a three-part route card, and four equal
-  224 pt cards in a two-column grid. At narrow widths the four cards stack.
-  Rankings show three items so they stay within the shared card height.
+- The activity page opens with one state card: the state, the one action that state calls for
+  (a system proxy left pointing at a stopped core offers 关闭系统代理 and 启动内核; reload is a
+  round icon button while running), and, under a hairline, the three route facts (出站模式, 当前节点,
+  接管方式). Then the four equal 224 pt cards in a two-column grid (each column `minWidth: 0`, so a
+  row's two cards are always the same width), then 出口 IP as an inset list (one two-line row per
+  address family, then this Mac), then traffic statistics. At narrow widths the four cards stack.
+  Rankings show three items so they stay within the shared card height. Chains are made on the
+  nodes page, not here.
+- Grouped lists, as in iOS and System Settings: rows on one card, parted by hairlines that start
+  where the words start (after the icon); a value sits right-aligned in grey when it is a default.
+  Never small cards inside a card (the guard's 保护选项, DNS settings, the profile's 配置内容).
+- Toolbars keep the everyday actions labelled (at most three) and put the occasional ones in one
+  round “…” menu (`roundMenu()`): requests keep 暂停更新, 清除请求, 详情; logs keep 跟随最新, 导出.
 - Settings use full-width groups with one alignment system: icon and description
   on the left, controls on the right. Rows have a minimum height of 80 pt and
   16 pt vertical padding; longer descriptions grow naturally. Maintenance actions
@@ -395,7 +405,9 @@ Surfaces, from back to front:
 | Popover | Lists, pickers and details that open from a control | `solidPopover(isPresented:)`: the sheet surface, never the system's frosted material |
 
 Never put a card inside a card; inside a card, group rows in a hairline panel. Radii come from
-`DS.radius`, `DS.smallRadius` and `DS.controlRadius`, never from literals.
+`DS.radius`, `DS.smallRadius`, `DS.controlRadius` and `DS.tagRadius` (tags, chips, key caps),
+never from literals; only bars and thumbnails under 5 pt keep their own. `DesignTokenLintTests`
+fails on a literal radius, a system button style or a point size on text.
 
 Controls, from strongest to quietest:
 
@@ -491,7 +503,8 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 - **Optional changes**: a row with the label and a switch, the control under it dimmed while
   off (批量编辑), on a `groupedCard()`. No checkboxes.
 - **Footer**: `SheetFooter`: an error line if any, then 取消 and the prominent action, both
-  `glassButton`. Other buttons in a dialog are `glassButton` too.
+  `glassButton`. Return confirms and Esc cancels (multi-line editors keep Return). Other buttons in
+  a dialog are `glassButton` too.
 - **Size**: forms use `fittedSheet(width:)` and are as tall as their content; editors with
   lists use `resizableSheet`. Both provide `DS.sheet` as the shared background so the
   input hierarchy stays consistent across small forms and larger editors.

@@ -218,24 +218,33 @@ struct EgressGuardView: View {
     private func options(_ settings: EgressGuardSettings) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("保护选项").font(DS.heading)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 10, alignment: .top)], spacing: 10) {
+            // One grouped list, as in System Settings: rows parted by hairlines that start where
+            // the words start, never small cards inside the card.
+            VStack(spacing: 0) {
                 tile("严格模式", icon: "shield.lefthalf.filled", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
                      isOn: settings.strict, enabled: true) { s, on in s.strict = on }
+                OptionSeparator()
                 tile("断网保护", icon: "wifi.slash", detail: "开启后阻止流量直连，关闭后撤销系统断网保护",
                      isOn: settings.killSwitch || state.killSwitchOn, enabled: settings.strict || state.killSwitchOn,
                      trailing: AnyView(killSwitchBadge(settings))) { s, on in s.killSwitch = on }
+                OptionSeparator()
                 tile("拦截应用内加密 DNS", icon: "lock.shield", detail: "强制使用系统 DNS，确保按域名识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
+                OptionSeparator()
                 tile("DNS 本地应答", icon: "network.badge.shield.half.filled", detail: "受守护域名本地解析，不发往上游",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+                OptionSeparator()
                 tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "IPv6 流量全部经隧道，下次开启增强模式时生效",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
+                OptionSeparator()
                 tile("防 WebRTC 泄漏", icon: "antenna.radiowaves.left.and.right.slash", detail: "STUN/TURN 请求仅经代理，网页无法获取真实 IP",
                      isOn: settings.blockWebRTCLeak, enabled: true, trailing: enhancedOnlyBadge(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
+                OptionSeparator()
                 shareTile
+                OptionSeparator()
                 monitorTile
             }
-            .padding(6).glass()
+            .glass()
         }
         .disabled((settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile)
     }
@@ -265,9 +274,8 @@ struct EgressGuardView: View {
             }
             Spacer(minLength: 6)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius))
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .appHelp(others.isEmpty ? "" : others.prefix(12).map { "\($0.displayName) → \($0.remote)" }.joined(separator: "\n"))
     }
 
@@ -283,9 +291,8 @@ struct EgressGuardView: View {
             Spacer(minLength: 6)
             Toggle("", isOn: $shareFindings).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius))
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func tile(_ title: String, icon: String, detail: String, isOn saved: Bool, enabled: Bool, trailing: AnyView? = nil,
@@ -311,9 +318,8 @@ struct EgressGuardView: View {
                 .toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
                 .disabled(!enabled || pending[title] != nil)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius))
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     /// IPv6 capture and WebRTC both act on what enters the tunnel: with the system proxy alone a
@@ -400,7 +406,7 @@ struct EgressGuardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            Image(systemName: "plus.circle").font(.system(size: 15, weight: .regular)).foregroundStyle(DS.accent)
+            Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
                 .accessibilityHidden(true)
         }
         .padding(12)
@@ -1563,4 +1569,9 @@ extension EgressGuardSettings {
         if inet_pton(AF_INET6, text, &v6) == 1 { return withUnsafeBytes(of: &v6) { Array($0) } }
         return nil
     }
+}
+
+/// A hairline between grouped-list rows, starting where the row's words start (after the icon).
+private struct OptionSeparator: View {
+    var body: some View { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 56) }
 }

@@ -19,12 +19,19 @@ struct ConfigView: View {
     @State private var showingHistory = false
     @State private var creatingProfile = false
     @State private var managingProfiles = false
+    /// 概况 (what the profile does, and where each part is changed) or the text itself.
+    @AppStorage("config.showText") private var showText = false
+    /// Unsaved edits always show the text, so nothing changed is out of sight.
+    private var textShown: Bool { showText || draft.text != draft.saved || draft.changedOnDisk }
 
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
                 PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
+                    GlassSegmented(options: [(false, "概况", nil), (true, "配置文本", nil)],
+                                   selection: Binding(get: { textShown }, set: { showText = $0 }))
+                        .disabled(draft.text != draft.saved || draft.changedOnDisk)
                     // The profile list, in a popover, when the window is too narrow for its column.
                     if geometry.size.width < 940 {
                         Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }.glassButton()
@@ -63,21 +70,24 @@ struct ConfigView: View {
                                               edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
                         }
                     }
-                    VStack(alignment: .leading, spacing: DS.gap) {
-                        ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
-                                            detach: { pendingDetach = core.activeProfileName })
-                        // Groups, rules and DNS have their own pages; here is the file itself.
-                        HStack(spacing: 6) {
-                            Text("配置文件").font(DS.captionStrong).foregroundStyle(DS.ink2)
-                            Text("· 高级：直接编辑文本，保存前由内核检查").font(DS.caption).foregroundStyle(DS.ink3)
-                        }.padding(.leading, 4)
+                    if textShown {
                         ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
                             .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
                             .glass()
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: DS.sectionGap) {
+                                ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
+                                                    detach: { pendingDetach = core.activeProfileName })
+                                ProfilePartsList()
+                            }
+                            .padding(.bottom, DS.gutter)
+                        }
+                        .scrollIndicators(.automatic)
                     }
                 }
-                .padding(.horizontal, DS.gutter).padding(.bottom, 16)
-                HStack {
+                .padding(.horizontal, DS.gutter).padding(.bottom, textShown ? 16 : 0)
+                if textShown { HStack {
                     if let (msg, ok) = draft.message {
                         if ok {
                             Label(msg, systemImage: "checkmark.circle.fill").font(DS.smallStrong).foregroundStyle(DS.ok)
@@ -97,7 +107,7 @@ struct ConfigView: View {
                         .glassButton(prominent: true)
                 }
                 .glassButton()
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { core.refreshProfiles(); load() }
@@ -514,3 +524,51 @@ private struct ConfigPageProfileList: View {
     }
 }
 
+
+/// Where each part of the profile is changed: one grouped list, every row opens its page.
+struct ProfilePartsList: View {
+    private let parts: [(Pane, String)] = [
+        (.policy, "出站模式、策略组与节点选择"), (.rule, "自上而下匹配，命中即停止"), (.nodes, "订阅、手动节点与链路"),
+        (.dns, "DNS 服务器、静态域名与 DNS 规则"), (.ruleSets, "规则引用的规则集"), (.modules, "叠加在这份配置前面的模块"),
+        (.scripts, "请求、响应与定时脚本"), (.rewrite, "URL 重写、改写请求与 HTTPS 解密"), (.service, "监听端口、局域网共享与网关模式"),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("配置内容").font(DS.heading)
+            VStack(spacing: 0) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 56) }
+                    PartRow(pane: part.0, detail: part.1)
+                }
+            }
+            .glass()
+        }
+    }
+
+    private struct PartRow: View {
+        let pane: Pane
+        let detail: String
+        @State private var hovering = false
+        var body: some View {
+            Button { AppWindows.showPane?(pane) } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: pane.icon, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L(pane.title)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                        Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if Pane.advanced.contains(pane) {
+                        Text("高级配置").font(DS.caption).foregroundStyle(DS.ink3)
+                    }
+                    Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .contentShape(Rectangle())
+                .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+        }
+    }
+}

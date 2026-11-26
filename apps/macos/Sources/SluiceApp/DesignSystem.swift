@@ -22,6 +22,8 @@ enum DS {
     static let smallRadius: CGFloat = 12
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
     static let controlRadius: CGFloat = 10
+    /// Tags, chips, key caps and small selection pills inside rows.
+    static let tagRadius: CGFloat = 6
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
     static let controlHeight: CGFloat = 34

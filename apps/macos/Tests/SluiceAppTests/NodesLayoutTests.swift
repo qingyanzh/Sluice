@@ -46,7 +46,7 @@ final class NodesLayoutTests: XCTestCase {
         let draft = ConfigDraft()
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
-            ("settings", AnyView(OverviewView())),
+            // Settings are a window of their own (with its own sidebar), not a page here.
             ("requests", AnyView(RequestsView())),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),

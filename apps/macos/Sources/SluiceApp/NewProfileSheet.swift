@@ -454,8 +454,8 @@ struct CompactSegmented<T: Hashable>: View {
                         .padding(.horizontal, 10).frame(height: 24)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.selectionOnCard)
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                                RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(DS.selectionOnCard)
+                                    .overlay(RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
                                     .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5)
                             }
                         }
@@ -465,7 +465,7 @@ struct CompactSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 }
 

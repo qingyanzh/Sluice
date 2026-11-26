@@ -56,7 +56,6 @@ final class SignInSnapshot: XCTestCase {
         let driver = SluiceUpdateDriver()
         driver.previewPhase(.upToDate)
         let view = VStack(spacing: 20) {
-            SettingsJumpBar { _ in }.frame(width: 760)
             UpdateView(driver: driver)
         }.padding(20).background(DS.page).foregroundStyle(DS.ink)
         let r = ImageRenderer(content: view)

@@ -113,8 +113,8 @@ struct RuleView: View {
                     Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
-                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil").labelStyle(.iconOnly) }
-                    .glassButton().actionHelp("批量编辑", detail: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
+                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
+                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本机规则，放在最终规则之前").disabled(!core.canChangeProfile)
             }
@@ -151,6 +151,8 @@ struct RuleView: View {
             result = nil; error = nil
         }
         .onChange(of: target) { result = nil; error = nil; offline = false }
+        // The answer points at its rule in the table: marked and scrolled into view.
+        .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
     }
 
     /// Marks `rule` and scrolls to it, clearing the search so it is in the list.
@@ -230,7 +232,7 @@ struct RuleView: View {
             // the type and policy tags switch to their selected look (`backgroundProminence`).
             .background {
                 if hit {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
+                    RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                 }
             }
@@ -242,7 +244,7 @@ struct RuleView: View {
     private var routeTest: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "scope").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink2)
+                Image(systemName: "scope").font(DS.smallStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 TextField("", text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink3))

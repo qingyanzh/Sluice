@@ -222,13 +222,13 @@ struct TestAllLatencyButton: View {
                     Text(core.automaticLatencyTotal > 0 ? "测试中… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "测试中…")
                         .monospacedDigit().frame(minWidth: 100, alignment: .trailing)
                 } else {
-                    Label("测试全部", systemImage: "speedometer")
+                    Label("测试延迟", systemImage: "speedometer")
                 }
             }
         }
         .glassButton()
         .disabled(!core.canTestNodes || core.isMeasuringLatency)
-        .adaptiveAction("测试全部", help: help)
+        .adaptiveAction("测试延迟", help: help)
     }
 }
 

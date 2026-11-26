@@ -15,10 +15,9 @@ struct ActivityView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
+                    // State and route first, then live traffic: what is happening outranks
+                    // where the Mac's address comes from. Chains are made on the nodes page.
                     hero.entrance(0)
-                    routeCard.entrance(1)
-                    IPInfoCard().entrance(1)
-                    ProxyChainCard().entrance(1)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("流量与请求").font(DS.heading)
@@ -34,7 +33,8 @@ struct ActivityView: View {
                                 topCard
                             }
                         }
-                    }.entrance(2)
+                    }.entrance(1)
+                    IPInfoCard().entrance(2)
                     TrafficStatsView().entrance(3).id("stats")
                 }
                 .frame(maxWidth: .infinity)
@@ -54,12 +54,12 @@ struct ActivityView: View {
     private var dashboardGrid: some View {
         VStack(spacing: DS.gap) {
             HStack(alignment: .top, spacing: DS.gap) {
-                trafficCard.frame(maxWidth: .infinity)
-                connectionsCard.frame(maxWidth: .infinity)
+                trafficCard.frame(minWidth: 0, maxWidth: .infinity)
+                connectionsCard.frame(minWidth: 0, maxWidth: .infinity)
             }
             HStack(alignment: .top, spacing: DS.gap) {
-                SubscriptionTrafficCard().frame(maxWidth: .infinity)
-                topCard.frame(maxWidth: .infinity)
+                SubscriptionTrafficCard().frame(minWidth: 0, maxWidth: .infinity)
+                topCard.frame(minWidth: 0, maxWidth: .infinity)
             }
         }
     }
@@ -84,43 +84,30 @@ struct ActivityView: View {
 
     private func port(_ listen: String) -> String { String(listen.split(separator: ":").last ?? "") }
 
-    /// The one card that answers "is it working, and how is traffic going out?"
+    /// The one card that answers "is it working, and how is traffic going out?": the state with
+    /// the one action that state calls for, then (under a hairline) how traffic leaves.
     private var hero: some View {
+        let profile = URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent
         let subline: String = {
             if case .failed(let why) = core.state { return why }
-            if core.state == .stopped { return "打开系统代理或增强模式开始接管流量 · \(URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent)" }
+            if proxyWithoutCore { return L("系统代理仍指向 Sluice，但内核没有运行，读取系统代理的应用现在无法联网") }
+            if core.state == .stopped { return L("开启系统代理或增强模式后开始接管流量") + " · " + profile }
             let ports = [core.summary.httpListen.map { "HTTP \(port($0))" }, core.summary.socksListen.map { "SOCKS5 \(port($0))" }]
                 .compactMap { $0 }.joined(separator: " · ")
-            let profile = URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent
-            return [profile, ports, core.privileged ? "增强模式" : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            return [profile, ports].filter { !$0.isEmpty }.joined(separator: " · ")
         }()
-        // Tier 1: the state and the one action that changes it. Reload and restart stay small.
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 0) {
             AdaptiveToolbar(spacing: 14) {
                 StatusOrb(state: core.state)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(core.state.label).font(DS.display).tracking(-0.2)
+                    Text(proxyWithoutCore ? L("代理未运行") : core.state.label).font(DS.display).tracking(-0.2)
                         .contentTransition(.opacity).animation(DS.spring, value: core.state.label)
                     Text(subline).font(DS.small)
-                        .heroSecondary(core.state.isFailed ? DS.fail : DS.ink2)
+                        .heroSecondary(core.state.isFailed ? DS.fail : proxyWithoutCore ? DS.warn : DS.ink2)
                         .lineLimit(2).textSelection(.enabled)
                 }
                 Spacer(minLength: 12)
-                HStack(spacing: 8) {
-                    Button { core.reload() } label: {
-                        if core.reloading { ProgressView().controlSize(.mini) }
-                        else { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
-                    }
-                        .glassButton()
-                        .adaptiveAction("重载配置", help: core.state == .running ? "重新读取配置并应用到正在运行的内核" : "内核未运行，无法重载")
-                        .disabled(core.state != .running || core.reloading || core.takeoverBusy)
-                    // The colour follows the same state as the label: blue while it offers to
-                    // turn the proxy on, white once it offers to turn it off. (Following the core
-                    // process instead made it flicker whenever the core started or stopped.)
-                    SystemProxyButton()
-                        .buttonStyle(core.displayedSystemProxyOn ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
-                        .padding(.leading, 4)
-                }
+                heroActions
             }
             if !core.hasNodes {
                 Notice(tone: DS.info, icon: "globe.asia.australia", title: "尚未添加代理节点",
@@ -128,35 +115,55 @@ struct ActivityView: View {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
                     Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
                 }
+                .padding(.top, 16)
             }
+            Rectangle().fill(DS.hairline).frame(height: 1).padding(.top, 18).padding(.bottom, 6)
+            DashboardRouteLayout {
+                fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
+                     icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch", hue: .violet) { pane = .policy }
+                Divider().frame(height: 32)
+                fact("当前节点", currentNode, icon: "globe.asia.australia", hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
+                Divider().frame(height: 32)
+                fact("接管方式", takeoverText, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
+                     tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { pane = .overview }
+            }
+            .padding(.horizontal, -16)
         }
         .heroCard(core.state.isFailed ? .red : core.state == .running ? .violet : .graphite)
     }
 
-    /// Tier 2: how traffic leaves — mode, node, system proxy. Each fact opens the pane that changes
-    /// it. One card in both looks: dark mode changes colours, not layout.
-    private var routeCard: some View { plainRouteCard }
-
-    private var plainRouteCard: some View {
-        DashboardRouteLayout {
-            fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
-                 note: nil,
-                 icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch",
-                 tone: nil, hue: .violet) { pane = .policy }
-            Divider().frame(height: 32)
-            fact("当前节点", currentNode, icon: "globe.asia.australia",
-                 tone: nil, hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
-            Divider().frame(height: 32)
+    /// What the state calls for, and only that: start or switch off a proxy that points at a
+    /// stopped core, turn the proxy on or off, reload while running.
+    @ViewBuilder private var heroActions: some View {
+        HStack(spacing: 8) {
             if proxyWithoutCore {
-                fact("系统代理", "已开启 · 内核未运行", icon: "network", tone: DS.warn) { pane = .overview }
+                Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
+                    .disabled(!core.canRequestTakeover)
+                Button("启动内核", systemImage: "play.fill") { core.restart() }.glassButton(prominent: true)
             } else {
-                fact("系统代理", core.systemProxyOn ? "已接管" : "未接管", icon: "network",
-                     tone: core.systemProxyOn ? DS.accent : nil) { pane = .overview }
+                if core.state == .running {
+                    Button { core.reload() } label: {
+                        if core.reloading { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.triangle.2.circlepath") }
+                    }
+                    .buttonStyle(RoundIconStyle())
+                    .actionHelp("重载配置", detail: "重新读取配置并应用到正在运行的内核")
+                    .disabled(core.reloading || core.takeoverBusy)
+                }
+                // Blue while it offers to turn the proxy on, quiet once it offers to turn it off.
+                SystemProxyButton()
+                    .buttonStyle(core.displayedSystemProxyOn ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
             }
         }
-        .padding(.vertical, 6).padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+    }
+
+    private var takeoverText: String {
+        if proxyWithoutCore { return L("系统代理 · 内核未运行") }
+        switch (core.displayedSystemProxyOn, core.displayedEnhancedModeOn) {
+        case (true, true): return L("系统代理 + 增强模式")
+        case (false, true): return L("增强模式")
+        case (true, false): return L("系统代理")
+        case (false, false): return L("未接管")
+        }
     }
 
     /// The system proxy points at Sluice while nothing is listening: the user's network is broken.
@@ -340,7 +347,7 @@ struct ActivityView: View {
             Text(title).font((topBy == value ? DS.smallStrong : DS.small))
                 .foregroundStyle(topBy == value ? DS.accent : DS.ink3)
                 .padding(.horizontal, 8).frame(height: 22)
-                .rowHighlight(selected: false, hovering: topBy == value, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .rowHighlight(selected: false, hovering: topBy == value, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(topBy == value ? .isSelected : [])
@@ -395,7 +402,7 @@ struct DashboardCard<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .padding(DS.cardPadding)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: DS.dashboardCardHeight, alignment: .topLeading)
         .glass()
     }
@@ -438,10 +445,12 @@ struct TrafficCard: View {
             .chartXScale(domain: chartStart...(history.last?.time ?? Date())).chartYScale(domain: 0...max(peak * 1.2, 1024))
             .chartXAxis(.hidden).chartYAxis(.hidden)
             .chartBackground { _ in
-                VStack(spacing: 0) {
-                    ForEach(0..<3) { _ in
-                        Spacer()
-                        Rectangle().fill(DS.hairline).frame(height: 0.5)
+                if running && peak > 0 {
+                    VStack(spacing: 0) {
+                        ForEach(0..<3) { _ in
+                            Spacer()
+                            Rectangle().fill(DS.hairline).frame(height: 0.5)
+                        }
                     }
                 }
             }
@@ -454,8 +463,8 @@ struct TrafficCard: View {
             .accessibilityLabel("最近 60 次流量采样")
             .accessibilityValue("下载每秒 \(down.formatted.text)，上传每秒 \(up.formatted.text)")
             .frame(maxHeight: .infinity)
-            // Who is moving the data and how it leaves, in one quiet line.
-            HStack(spacing: 6) {
+            // Who is moving the data and how it leaves, in one quiet line (once there is any).
+            if running { HStack(spacing: 6) {
                 if let topApp {
                     Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
                     Text(topApp.name).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
@@ -470,7 +479,7 @@ struct TrafficCard: View {
                     Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
                     Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
                 }
-            }
+            } }
         }
         .onChange(of: history.last?.time, initial: true) {
             if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
