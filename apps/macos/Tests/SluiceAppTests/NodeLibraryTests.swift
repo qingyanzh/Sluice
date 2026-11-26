@@ -283,6 +283,49 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("先建推荐.conf").path))
     }
 
+    /// As in Surge, a local subscription file is copied into Sluice's own folder and used from
+    /// there: the root core in enhanced mode cannot read Desktop, Documents or Downloads.
+    @MainActor func testLocalSubscriptionFilesAreCopiedIntoSluicesFolder() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Rule]\nFINAL,DIRECT\n"], library: "")
+        defer { cleanup() }
+        let outside = dir.deletingLastPathComponent().appendingPathComponent("Desktop", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let file = outside.appendingPathComponent("zeng0.yaml")
+        try "HK = trojan, hk.example, 443, password=a\n".write(to: file, atomically: true, encoding: .utf8)
+        let copy = core.subscriptionFilesFolder.appendingPathComponent("zeng0.yaml")
+
+        let added = await core.addLibrarySubscription(name: "zeng0", url: file.absoluteString)
+        XCTAssertNil(added.error, added.error ?? "")
+        let source = try XCTUnwrap(NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.first { $0.name == "zeng0" })
+        XCTAssertEqual(URL(string: source.url)?.path, copy.path, "the library reads the copy")
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "HK = trojan, hk.example, 443, password=a\n")
+        // The same content again is the same subscription; other content gets its own copy.
+        XCTAssertEqual(try core.importingSubscriptionFile(file.absoluteString), copy.absoluteString)
+        try "JP = trojan, jp.example, 443, password=b\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(URL(string: try core.importingSubscriptionFile(file.absoluteString))?.lastPathComponent, "zeng0 2.yaml")
+        // A file already in the folder, and remote addresses, are used as they are.
+        XCTAssertEqual(try core.importingSubscriptionFile(copy.absoluteString), copy.absoluteString)
+        XCTAssertEqual(try core.importingSubscriptionFile("https://a.example/sub"), "https://a.example/sub")
+    }
+
+    /// An existing subscription the core cannot read is fixed in one step: copied into
+    /// Sluice's folder and pointed there, its other settings kept.
+    @MainActor func testAFailingSubscriptionFileIsCopiedAndRepointed() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Rule]\nFINAL,DIRECT\n"],
+                                            library: "[Subscription]\nzeng0 = policy-path=\"NODES\", update-interval=3600, user-agent=\"clash\"\n")
+        defer { cleanup() }
+        let original = dir.deletingLastPathComponent().appendingPathComponent("nodes.txt")
+        let message = "subscription \"zeng0\": download failed: read \(original.path): Operation not permitted (os error 1)"
+        XCTAssertEqual(core.librarySubscription(readingFile: original.path)?.name, "zeng0")
+        let error = await core.copySubscriptionFileIntoSluice(path: original.path)
+        XCTAssertNil(error, error ?? "")
+        let line = try XCTUnwrap(ConfigText.lines(of: "Subscription", in: core.nodeLibrary.read()).first)
+        XCTAssertTrue(line.contains("subscription-files/nodes.txt"), line)
+        XCTAssertTrue(line.contains("update-interval=3600") && line.contains("user-agent=\"clash\""), line)
+        XCTAssertNil(core.librarySubscription(readingFile: original.path), "nothing reads the original any more")
+        _ = message
+    }
+
     @MainActor func testPastedNodesJoinTheLibraryUnderFreeNames() async throws {
         let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\n香港 = select, DIRECT\n[Rule]\nFINAL,香港\n"], library: library)
         defer { cleanup() }

@@ -180,19 +180,33 @@ if [[ $network_extension == 1 ]]; then
   app_entitlements=apps/macos/Entitlements/SluiceNetworkExtension.entitlements
 fi
 
-# Sign inside-out. Hardened runtime only matters (and only works for notarization) with a real identity.
+# Sign inside-out. With a real identity everything gets the hardened runtime (notarization needs it).
+# Ad-hoc builds keep it on the programs the root helper trusts or runs: the app, the helper, the core
+# and the menu bar app. Without it any process of the user could inject code into the app through
+# DYLD_INSERT_LIBRARIES and drive the helper (docs/helper.md). The ad-hoc app also needs
+# disable-library-validation to load the ad-hoc Sparkle framework (library validation compares team
+# IDs, and ad-hoc code has none); DYLD variables stay blocked. Sparkle's own programs keep plain
+# ad-hoc signatures, as before.
 opts=(--force --timestamp --options runtime --sign "$identity")
-[[ $identity == - ]] && opts=(--force --sign -)
+hardened=("${opts[@]}")
+if [[ $identity == - ]]; then
+  opts=(--force --sign -)
+  hardened=(--force --sign - --options runtime)
+  adhoc_entitlements=$(mktemp -t sluice-entitlements)
+  cp "$app_entitlements" "$adhoc_entitlements"
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$adhoc_entitlements"
+  app_entitlements=$adhoc_entitlements
+fi
 sparkle="$app/Contents/Frameworks/Sparkle.framework/Versions/B"
 codesign "${opts[@]}" "$sparkle/XPCServices/Installer.xpc"
 codesign "${opts[@]}" --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
 codesign "${opts[@]}" "$sparkle/Autoupdate"
 codesign "${opts[@]}" "$sparkle/Updater.app"
 codesign "${opts[@]}" "$app/Contents/Frameworks/Sparkle.framework"
-codesign "${opts[@]}" --identifier dev.sluice.core --entitlements apps/macos/Entitlements/core.entitlements "$app/Contents/Resources/sluice"
+codesign "${hardened[@]}" --identifier dev.sluice.core --entitlements apps/macos/Entitlements/core.entitlements "$app/Contents/Resources/sluice"
 scripts/record-core-cdhash.sh "$app/Contents/MacOS/SluiceHelper" "$app/Contents/Resources/sluice"
-codesign "${opts[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
-codesign "${opts[@]}" --identifier dev.sluice.Sluice.MenuBar "$menu_app"
+codesign "${hardened[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
+codesign "${hardened[@]}" --identifier dev.sluice.Sluice.MenuBar "$menu_app"
 for provider in Codex Claude; do
   extension_binary="dist/Extensions/Sluice${provider}Extension"
   mkdir -p dist/Extensions
@@ -203,6 +217,8 @@ done
 if [[ $network_extension == 1 ]]; then
   codesign "${opts[@]}" --entitlements apps/macos/Entitlements/Tunnel.entitlements "$extension"
 fi
-codesign "${opts[@]}" --entitlements "$app_entitlements" "$app"
+codesign "${hardened[@]}" --entitlements "$app_entitlements" "$app"
 codesign --verify --deep --strict "$app"
+# The helper refuses an ad-hoc app without the hardened runtime.
+codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime" || { echo "the app is not signed with the hardened runtime" >&2; exit 1; }
 echo "built $app ($version, build $build, signed by ${identity/#-/ad-hoc})"

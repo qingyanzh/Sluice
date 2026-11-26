@@ -58,6 +58,9 @@ pub struct LiveConn {
     wakers: Mutex<Vec<Waker>>,
     /// The client's process, found after the connection opened (`identify_open`).
     pub late_owner: OnceLock<crate::process::Owner>,
+    /// Tests only: the test thread that listed it (see [`active`]).
+    #[cfg(test)]
+    test_thread: std::thread::ThreadId,
 }
 
 impl LiveConn {
@@ -126,6 +129,8 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         closed: AtomicBool::new(false),
         wakers: Mutex::new(Vec::new()),
         late_owner: OnceLock::new(),
+        #[cfg(test)]
+        test_thread: std::thread::current().id(),
     });
     if c.meta.lookup.is_some() { spawn_identifier(); }
     {
@@ -197,8 +202,18 @@ pub fn unregister(id: u64) {
 }
 
 /// Open connections, oldest first.
+///
+/// The table is one for the whole process, and everything that closes connections in bulk
+/// (`close_all`, a guard rerouting, a network change) scans it. In tests every `#[tokio::test]`
+/// runs on its own thread at the same time as the others, so each test sees only the
+/// connections listed from its own thread; otherwise one test's reroute closed another test's
+/// connection (`inheriting_global_mode_does_not_close_guarded_connections` failed at random).
 pub fn active() -> Vec<Arc<LiveConn>> {
-    ACTIVE.lock().unwrap().values().cloned().collect()
+    let all = ACTIVE.lock().unwrap();
+    #[cfg(test)]
+    { let me = std::thread::current().id(); all.values().filter(|c| c.test_thread == me).cloned().collect() }
+    #[cfg(not(test))]
+    { all.values().cloned().collect() }
 }
 
 /// Closes one connection; false if no such id is open.
@@ -399,6 +414,21 @@ mod tests {
         crate::conns::identify(&traffic, &crate::process::Owner { pid: 1, name: "other".into(), path: None });
         assert_eq!(crate::conns::recent().into_iter().find(|r| r.id == id).unwrap().process.as_deref(), Some("Google Chrome Helper"));
         unregister(conn.id);
+    }
+
+    /// Tests run at once on their own threads and share the table: what closes connections
+    /// in bulk in one test must not reach another test's (a reroute in one test closed another
+    /// test's guarded connection at random).
+    #[test]
+    fn each_test_sees_and_closes_only_its_own_connections() {
+        let elsewhere = std::thread::spawn(|| register(meta("other-test.example:443"))).join().unwrap();
+        let mine = register(meta("this-test.example:443"));
+        let seen: Vec<u64> = active().iter().map(|c| c.id).collect();
+        assert!(seen.contains(&mine.id) && !seen.contains(&elsewhere.id));
+        close_all();
+        assert!(mine.is_closed() && !elsewhere.is_closed());
+        unregister(mine.id);
+        unregister(elsewhere.id);
     }
 
     #[test]

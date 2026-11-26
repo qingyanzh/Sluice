@@ -84,6 +84,8 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
     var change: Change? = nil
     /// Entries the core left out because it cannot use them (an unsupported protocol or option).
     var skippedEntries: [SkippedNode]? = nil
+    /// A Sluice template (smart profiles): the version in use and where it came from.
+    var template: TemplateInfo? = nil
 
     var id: String { group }
     var skipped: [SkippedNode] { skippedEntries ?? [] }
@@ -113,6 +115,32 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
         case group, url, upload, download, total, expire, change
         case lastFetch = "last_fetch", lastError = "last_error", nodeCount = "node_count"
         case skippedEntries = "skipped"
+        case template
+    }
+}
+
+/// The Sluice template a smart profile follows, as the core loaded it.
+struct TemplateInfo: Decodable, Hashable {
+    /// `# sluice-template-version:`, `yyyymmddNN` (0 for a template without one).
+    let version: UInt64
+    /// `builtin`, `signed` (from sluice.top), or `signed-cache` (the last signed copy, kept
+    /// because the latest check failed).
+    let from: String
+
+    /// "2026.11.25-01" for a dated version, the number otherwise.
+    var versionText: String {
+        let text = String(version)
+        guard text.count == 10 else { return version == 0 ? L("未标版本") : text }
+        let c = Array(text)
+        return "\(String(c[0..<4])).\(String(c[4..<6])).\(String(c[6..<8]))-\(String(c[8..<10]))"
+    }
+
+    var sourceText: String {
+        switch from {
+        case "builtin": L("应用内置")
+        case "signed-cache": L("在线更新 · 最近一次检查失败")
+        default: L("在线更新")
+        }
     }
 }
 

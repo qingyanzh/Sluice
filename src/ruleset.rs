@@ -312,7 +312,7 @@ impl RuleSet {
     }
 
     pub(crate) fn is_remote(&self) -> bool {
-        self.source.starts_with("http://") || self.source.starts_with("https://")
+        self.source.starts_with("http://") || self.source.starts_with("https://") || self.source == SLUICE_GEOSITE
     }
 
     fn install(&self, text: &str, from: &str) -> usize {
@@ -416,6 +416,29 @@ tokio::task_local! {
     static TEST_TEMPLATES: (String, String);
 }
 
+/// A template header line (`# sluice-template-<key>: <value>`).
+fn template_header<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let prefix = format!("# sluice-template-{key}:");
+    text.lines().find_map(|line| line.trim().strip_prefix(prefix.as_str())).map(str::trim)
+}
+
+/// `# sluice-template-version: <number>`; a template without one is version 0. A published
+/// template is taken only when it is not older than the built-in copy and the last one this
+/// install accepted, so an old signed template cannot be served again to roll rules back.
+pub fn template_version(text: &str) -> u64 {
+    template_header(text, "version").and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// `# sluice-template-renames: Old=New, Other=New`: groups a template no longer has, and the
+/// group that took over their traffic. Saved choices of the old group carry over.
+pub fn template_renames(text: &str) -> Vec<(String, String)> {
+    template_header(text, "renames").into_iter().flat_map(|v| v.split(',')).filter_map(|pair| {
+        let (old, new) = pair.split_once('=')?;
+        let (old, new) = (old.trim(), new.trim());
+        (!old.is_empty() && !new.is_empty() && old != new).then(|| (old.to_string(), new.to_string()))
+    }).collect()
+}
+
 fn version_parts(version: &str) -> Vec<u64> {
     version.trim().split(['.', '-']).map_while(|part| part.parse().ok()).collect()
 }
@@ -492,6 +515,10 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
     // may already hold the next version's signature (for a body that failed to download or
     // that this installation's rollout excludes); the previous template must stay usable.
     let accepted_path = cache_path(&format!("{url}.sig#accepted"), None);
+    // Never go back: not below the built-in copy, nor below the version last accepted here.
+    let accepted_version_path = cache_path(&format!("{url}#version"), None);
+    let floor = template_version(builtin).max(crate::resource_cache::read(&accepted_version_path).ok()
+        .and_then(|b| String::from_utf8(b).ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     #[cfg(test)]
     let enabled = std::env::var_os("SLUICE_TEMPLATE_BASE").is_some() || TEST_TEMPLATES.try_with(|_| ()).is_ok();
     #[cfg(not(test))]
@@ -501,6 +528,8 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
         let id = install_id();
         let admits = |text: &str, signature: &str| -> Result<()> {
             verify_template(text, signature, &key)?;
+            let version = template_version(text);
+            ensure!(version >= floor, "template version {version} is older than {floor}, which this install already has");
             rollout_admits(text, &id)?;
             validate(text)
         };
@@ -512,6 +541,7 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
             }).await?.text;
             let result = fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| admits(text, &signature)).await?;
             let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes());
+            let _ = crate::resource_cache::write(&accepted_version_path, template_version(&result.text).to_string().as_bytes());
             anyhow::Ok(result)
         };
         match remote.await {
@@ -543,11 +573,24 @@ pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_
         } else {
             base.join(source)
         };
-        let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            let hint = if e.kind() == std::io::ErrorKind::PermissionDenied { protected_folder_hint(&path) } else { "" };
+            anyhow::Error::new(e).context(format!("read {}{hint}", path.display()))
+        })?;
         validate(&text)?;
         return Ok(FetchResult { text, from: "file", metadata: FetchMetadata::default(), last_error: None });
     }
     fetch_cached_validated(source, max_age, user_agent, &cache_path(source, user_agent), validate).await
+}
+
+/// Why a file in a home folder macOS privacy protection (TCC) guards cannot be read: the core
+/// run as root by the Helper is kept out of Desktop, Documents, Downloads and iCloud Drive
+/// whatever its privileges, so the file has to move.
+fn protected_folder_hint(path: &Path) -> &'static str {
+    let parts: Vec<_> = path.components().filter_map(|c| c.as_os_str().to_str()).filter(|c| *c != "/").collect();
+    let protected = parts.len() >= 4 && parts[0] == "Users" && (matches!(parts[2], "Desktop" | "Documents" | "Downloads")
+        || (parts[2] == "Library" && matches!(parts[3], "Mobile Documents" | "CloudStorage")));
+    if protected { " (macOS privacy protection keeps the Sluice core out of Desktop, Documents, Downloads and iCloud Drive; add the file again in Sluice, which keeps a copy in its profiles folder)" } else { "" }
 }
 
 #[cfg(test)]
@@ -613,7 +656,64 @@ fn read_binary(path: &Path) -> Result<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
+/// The GeoSite database smart profiles use: Sluice's signed copy, published with the templates
+/// and checked against them before release, so a template's categories always exist in it.
+pub const SLUICE_GEOSITE: &str = "sluice:geosite";
+
+/// Sluice's signed GeoSite database (`<template site>/geosite.dat` and `.dat.sig`, signed with
+/// the template key). A copy that is missing or does not verify falls back to the public
+/// database, so a smart profile is never worse off than without the mirror.
+async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
+    #[cfg(test)]
+    let enabled = TEST_TEMPLATES.try_with(|_| ()).is_ok();
+    #[cfg(not(test))]
+    let enabled = true;
+    // Every GEOSITE category loads on its own; after one failure the rest go straight to the
+    // fallback instead of asking the website again (a profile has dozens of categories).
+    static UNAVAILABLE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let recently_failed = UNAVAILABLE.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(600));
+    if enabled && !recently_failed {
+        let url = format!("{}/geosite.dat", template_base().trim_end_matches('/'));
+        let signature_url = format!("{url}.sig");
+        let accepted_path = cache_path(&format!("{signature_url}#accepted"), None);
+        let key = template_key();
+        let signed = async {
+            use base64::Engine;
+            let engine = base64::engine::general_purpose::STANDARD;
+            let signature = fetch_cached_validated(&signature_url, max_age, None, &cache_path(&signature_url, None), |text| {
+                ensure!(engine.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid GeoSite signature");
+                Ok(())
+            }).await?.text;
+            let accepted = crate::resource_cache::read(&accepted_path).ok().and_then(|b| String::from_utf8(b).ok());
+            let public = engine.decode(key.trim()).map_err(|_| anyhow!("invalid template key"))?;
+            // The cached body may still be the previous release, verified by the signature it came with.
+            let verifies = |bytes: &[u8], signature: &str| engine.decode(signature.trim()).ok().is_some_and(|sig|
+                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public).verify(bytes, &sig).is_ok());
+            // Set when the copy in use is the one the current signature belongs to.
+            let current = std::sync::atomic::AtomicBool::new(false);
+            let data = fetch_binary_cached(&url, max_age, &cache_path(&url, None).with_extension("dat"), None, |bytes| {
+                let now = verifies(bytes, &signature);
+                ensure!(now || accepted.as_deref().is_some_and(|a| verifies(bytes, a)), "GeoSite database signature does not match");
+                let data = parse(bytes)?;
+                current.store(now, std::sync::atomic::Ordering::Relaxed);
+                Ok(data)
+            }).await?;
+            if current.load(std::sync::atomic::Ordering::Relaxed) { let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes()); }
+            anyhow::Ok(data)
+        };
+        match signed.await {
+            Ok(data) => { *UNAVAILABLE.lock().unwrap() = None; return Ok(data) }
+            Err(e) => {
+                *UNAVAILABLE.lock().unwrap() = Some(std::time::Instant::now());
+                warn!("Sluice GeoSite database unavailable ({e:#}); using {}", crate::geosite::DEFAULT_DATABASE);
+            }
+        }
+    }
+    fetch_binary_cached(crate::geosite::DEFAULT_DATABASE, max_age, &cache_path(crate::geosite::DEFAULT_DATABASE, None).with_extension("dat"), None, parse).await
+}
+
 async fn fetch_binary<T>(source: &str, base: &Path, max_age: Duration, via: DownloadVia<'_>, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
+    if source == SLUICE_GEOSITE { return sluice_geosite(max_age, parse).await; }
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
@@ -1006,7 +1106,8 @@ mod tests {
             let text = format!("{template}\n{extra}");
             assert!(verify_template(&text, &sign(&text), &key).is_err(), "{extra}");
         }
-        let newer = template.replacen("# sluice-template-min-app: 1.0.10", "# sluice-template-min-app: 99.0", 1);
+        let min = template.lines().find(|l| l.starts_with("# sluice-template-min-app:")).unwrap();
+        let newer = template.replacen(min, "# sluice-template-min-app: 99.0", 1);
         assert!(verify_template(&newer, &sign(&newer), &key).unwrap_err().to_string().contains("99.0"));
         assert!(verify_template(template, &sign(template), TEMPLATE_KEY).is_err(), "the release key signs real templates only");
     }
@@ -1110,6 +1211,78 @@ mod tests {
             crate::resource_cache::with_test_directory(self.cache.to_path_buf(),
                 TEST_TEMPLATES.scope((base.to_string(), self.key.clone()), future)).await
         }
+    }
+
+    /// A published template never takes rules back: one older than the built-in copy, or older
+    /// than the version this install already accepted, is refused even with a valid signature.
+    #[tokio::test]
+    async fn an_older_signed_template_never_replaces_a_newer_one() {
+        let site = TemplateSite::new();
+        let builtin = builtin_template("sluice:template/smart-cn").unwrap();
+        let current = template_version(builtin);
+        assert!(current > 0, "the built-in template has a version");
+        let with = |version: u64, mark: &str| format!("{}# {mark}\n", builtin.replacen(&format!("# sluice-template-version: {current}\n"), &format!("# sluice-template-version: {version}\n"), 1));
+        let (older, newer) = (with(current - 1, "older"), with(current + 1, "newer"));
+        let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
+        let (base, server) = mock_http(vec![
+            ok(&site.sign(&older)), ok(older.as_bytes()),
+            ok(&site.sign(&newer)), ok(newer.as_bytes()),
+            ok(&site.sign(&older)), ok(older.as_bytes()),
+        ]).await;
+        let fetch = || template("sluice:template/smart-cn", Duration::ZERO, &|_: &str| Ok(()));
+        site.run(&base, async {
+            let first = fetch().await.unwrap();
+            assert_eq!((first.from, first.text.as_str()), ("builtin", builtin), "older than the built-in copy");
+            let second = fetch().await.unwrap();
+            assert_eq!((second.from, second.text.as_str()), ("signed", newer.as_str()));
+            let third = fetch().await.unwrap();
+            assert_eq!((third.from, third.text.as_str()), ("signed-cache", newer.as_str()), "an old signed copy served again is a rollback");
+        }).await;
+        server.await.unwrap();
+    }
+
+    /// Smart profiles read Sluice's signed GeoSite copy; when the next signature is published
+    /// but its body cannot be downloaded, the previous copy stays, verified by its own signature.
+    #[tokio::test]
+    async fn the_signed_geosite_database_is_verified_and_kept_across_a_failed_update() {
+        let site = TemplateSite::new();
+        let (a, b) = (b"geosite release A".to_vec(), b"geosite release B".to_vec());
+        let sign = |bytes: &[u8]| { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(site.pair.sign(bytes).as_ref()).into_bytes() };
+        let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
+        let (base, server) = mock_http(vec![
+            ok(&sign(&a)), ok(&a),
+            ok(&sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+            ok(&sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+            ok(&sign(&b)), ok(&b),
+        ]).await;
+        let read = || fetch_binary(SLUICE_GEOSITE, Path::new("/"), Duration::ZERO, None, |bytes| Ok(bytes.to_vec()));
+        site.run(&base, async {
+            assert_eq!(read().await.unwrap(), a);
+            assert_eq!(read().await.unwrap(), a, "release B's body failed; A is still verified by its own signature");
+            assert_eq!(read().await.unwrap(), a, "and again: B's signature was never recorded as A's");
+            assert_eq!(read().await.unwrap(), b);
+        }).await;
+        let requests = server.await.unwrap();
+        assert!(requests.iter().all(|r| r.starts_with("GET /geosite.dat")), "{requests:?}");
+    }
+
+    #[test]
+    fn a_file_in_a_privacy_protected_folder_says_why_it_cannot_be_read() {
+        for path in ["/Users/a/Desktop/sub.yaml", "/Users/a/Documents/x/sub.yaml", "/Users/a/Downloads/s.txt", "/Users/a/Library/Mobile Documents/com~apple~CloudDocs/s.yaml"] {
+            assert!(!protected_folder_hint(Path::new(path)).is_empty(), "{path}");
+        }
+        for path in ["/Users/a/Sluice/sub.yaml", "/Users/a/Library/Application Support/Sluice/sub.yaml", "/tmp/Desktop/sub.yaml", "/Users/a/Desktop"] {
+            assert!(protected_folder_hint(Path::new(path)).is_empty(), "{path}");
+        }
+    }
+
+    #[test]
+    fn template_headers_give_the_version_and_renamed_groups() {
+        let text = "# sluice-template-version: 42\n# sluice-template-renames: Telegram=社交, 社交媒体 = 社交, bad, Same=Same\nrules: []\n";
+        assert_eq!(template_version(text), 42);
+        assert_eq!(template_version("rules: []\n"), 0);
+        assert_eq!(template_renames(text), [("Telegram".to_string(), "社交".to_string()), ("社交媒体".to_string(), "社交".to_string())]);
+        assert!(template_renames(builtin_template("sluice:template/smart-global").unwrap()).contains(&("Telegram".into(), "社交".into())));
     }
 
     /// K02-07: the website's signature already belongs to the next template, whose body this

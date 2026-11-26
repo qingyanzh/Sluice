@@ -1064,7 +1064,7 @@ mod tests {
                 skipped: Vec::new(),
                 group: "Airport".into(), url: "http://127.0.0.1/sub".into(),
                 metadata: crate::ruleset::FetchMetadata { upload: Some(10), download: Some(20), total: Some(100), expire: Some(1800000000), update_interval_hours: Some(6), last_fetch: Some(1700000000) },
-                last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None,
+                last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None, template: None,
             }], ..crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()
         };
         let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
@@ -1191,7 +1191,9 @@ mod tests {
             (format!("/v1/connections/{id}/http"), None, "401 Unauthorized"),
             (format!("/v1/connections/{id}/http"), Some("wrong"), "401 Unauthorized"),
             (format!("/v1/connections/{id}/http"), Some("test-token"), "200 OK"),
-            ("/v1/connections/1/http".to_string(), Some("test-token"), "404 Not Found"),
+            // An id the process-wide counter never issues: id 1 may be another test's MITM
+            // connection with an exchange recorded (this failed at random in full runs).
+            (format!("/v1/connections/{}/http", u64::MAX - 7), Some("test-token"), "404 Not Found"),
             ("/v1/connections/abc/http".to_string(), Some("test-token"), "404 Not Found"),
         ] {
             let (mut client, socket) = tokio::io::duplex(64 * 1024);

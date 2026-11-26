@@ -98,6 +98,8 @@ pub struct Router {
     proxy_defs: Vec<(String, ProxyDef)>,
     ipv6: bool,
     selected: RwLock<HashMap<String, String>>,
+    /// Groups a Sluice template renamed (old reference, new): saved choices follow them.
+    group_renames: Vec<(String, String)>,
     balance: std::sync::Mutex<crate::balance::State>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
@@ -395,7 +397,9 @@ impl Router {
             }
         }
         for g in &cfg.groups {
-            if matches!(g.kind, GroupKind::Smart { .. }) {
+            // A smart group whose `use=` has no nodes yet holds only the REJECT placeholder, as
+            // other groups do (a profile started from Sluice's rules before any node is added).
+            if matches!(g.kind, GroupKind::Smart { .. }) && !g.empty {
                 if let Some(bad) = g.options.iter().find(|name| !outbounds.contains_key(*name) || matches!(name.as_str(), "DIRECT" | "REJECT")) {
                     bail!("smart group {:?} requires proxy nodes; {bad:?} is a built-in policy or nested group", g.name);
                 }
@@ -441,7 +445,8 @@ impl Router {
             sniff_tls: cfg.general.sniff_tls.clone(),
             sniff_http: cfg.general.sniff_http.clone(),
             sniff_quic: cfg.general.sniff_quic.clone(),
-            rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()),
+            rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()
+                .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
             rule_index: Default::default(),
             outbounds,
             udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
@@ -452,6 +457,7 @@ impl Router {
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
             proxy_defs: cfg.proxies.clone(),
             selected: RwLock::new(selected),
+            group_renames: cfg.template_renames.clone(),
             balance: std::sync::Mutex::new(Default::default()),
             latency: RwLock::new(HashMap::new()),
             quality: Arc::new(std::sync::Mutex::new(crate::policy::QualityHistory::default())),
@@ -885,7 +891,21 @@ impl Router {
         if last_error.is_some() || stream.is_none() { d.traffic.end(); }
         if let Some(error) = last_error { return Err(error); }
         let meta = self.live_meta(&d, target, ctx);
-        Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
+        Ok(stream.map(|s| self.counted_live(s, meta)))
+    }
+
+    /// Lists the stream as an active connection, then checks it once listed: a companion
+    /// connection routed before its program reached the guarded service, but listed only after
+    /// the visit closed the program's earlier companion connections, is closed here (connecting
+    /// can take seconds). Either the visit's sweep or this check sees it.
+    fn counted_live(&self, stream: BoxStream, meta: crate::live::ConnMeta) -> BoxStream {
+        let live = crate::live::register(meta);
+        if let Some(index) = self.guard.missed_companion(&live.meta, std::time::Instant::now()) {
+            live.close();
+            warn!("egress guard {}: closed {} of {}: companion host made outside the guard as the service was reached",
+                  self.guard.config.defs[index].name, live.meta.target, live.meta.client.path.as_deref().unwrap_or("unknown"));
+        }
+        crate::stats::counted_registered(stream, live)
     }
 
     /// What `/v1/connections/active` and the guard's audit know about a stream opened for `d`.
@@ -1056,7 +1076,7 @@ impl Router {
     /// close it like any other (MITM upstreams included).
     pub async fn connect_decided(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
         let opened = self.open_as(&d.outbound, target, self.exit_family(d)).await?;
-        Ok(opened.map(|s| crate::stats::counted_live(s, self.live_meta(d, target, ctx))))
+        Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
     }
 
     fn smart_node(&self, outbound: &str) -> bool {
@@ -1319,10 +1339,27 @@ impl Router {
         self.restore_selections_by_identity(saved, &Default::default());
     }
 
+    /// Saved choices with a template's renamed groups under their new names: a choice saved
+    /// for a group that was folded into another becomes that group's choice, unless it has
+    /// one of its own (the first old group listed wins), and a choice of a renamed group
+    /// points at its new name.
+    fn follow_renames(&self, saved: &std::collections::BTreeMap<String, String>) -> std::collections::BTreeMap<String, String> {
+        let mut out = saved.clone();
+        if self.group_renames.is_empty() { return out; }
+        let renamed = |name: &String| self.group_renames.iter().find(|(old, _)| old == name).map_or_else(|| name.clone(), |(_, new)| new.clone());
+        for value in out.values_mut() { *value = renamed(value); }
+        for (old, new) in &self.group_renames {
+            if out.contains_key(new) || self.groups.iter().any(|g| &g.name == old) { continue; }
+            if let Some(choice) = saved.get(old) { out.insert(new.clone(), renamed(choice)); }
+        }
+        out
+    }
+
     /// Restores saved choices. A chosen node that is gone under its old name is found
     /// again by identity when exactly one option of the group is that server.
     pub fn restore_selections_by_identity(&self, saved: &std::collections::BTreeMap<String, String>, identities: &std::collections::BTreeMap<String, String>) {
         let previous = self.selected.read().unwrap().clone();
+        let saved = &self.follow_renames(saved);
         {
             let mut selected = self.selected.write().unwrap();
             for group in self.groups.iter().filter(|g| g.kind == GroupKind::Select) {

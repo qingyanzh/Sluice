@@ -360,6 +360,10 @@ struct AddSubscriptionSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "link", title: "添加订阅", detail: "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
+            if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
+                Text("本地文件会复制到 Sluice 的配置文件夹，之后使用这份副本；修改原文件不会生效")
+                    .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)
                 SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)

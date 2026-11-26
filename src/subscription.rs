@@ -41,7 +41,23 @@ pub struct SubscriptionInfo {
     pub rules: Option<usize>,
     /// The latest update that added or removed nodes, groups or rules.
     pub change: Option<SubscriptionChange>,
+    /// A Sluice template: which version is in use and where it came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateStatus>,
 }
+
+/// The Sluice template a smart profile follows, as loaded.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct TemplateStatus {
+    /// `# sluice-template-version:` (0 for a template without one).
+    pub version: u64,
+    /// `builtin`, `signed` (downloaded now), `signed-cache` or `cache` (an earlier download).
+    pub from: String,
+}
+
+/// How often a Sluice template is checked, whatever the profile's subscription interval:
+/// templates are published independently of app releases.
+pub const TEMPLATE_CHECK_SECS: u64 = 6 * 3600;
 
 /// A subscription entry Sluice cannot use. `key` is a report key that names only the
 /// protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`), never a
@@ -1182,6 +1198,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let mut imported = HashMap::new();
     let mut imported_rules: HashMap<String, Vec<(String, crate::rule::Rule)>> = HashMap::new();
     cfg.subscriptions.clear();
+    cfg.template_renames.clear();
     cfg.subscription_nodes.clear();
     for gi in 0..cfg.groups.len() {
         let Some(source) = cfg.groups[gi].policy_path.clone() else { continue };
@@ -1223,7 +1240,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         info!("{}", expansion_summary(&group_name, picked.len(), &source, &note));
         cfg.subscriptions.push(SubscriptionInfo {
             group: group_name.clone(), url: source, metadata: metadata.clone(), last_error: last_error.clone(), node_count: picked.len(), notices: notices.clone(), skipped,
-            nodes: picked.iter().map(|(name, _, _)| name.clone()).collect(), groups: Vec::new(), rules: None, change: None,
+            nodes: picked.iter().map(|(name, _, _)| name.clone()).collect(), groups: Vec::new(), rules: None, change: None, template: None,
         });
         cfg.groups[gi].options.extend(picked.iter().map(|(_, alias, _)| alias.clone()));
         // Legacy subscriptions can contain duplicate labels. Preserve their old
@@ -1248,9 +1265,16 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if provider.import_groups && !provider.path.starts_with("sluice:") && !cfg.allow_followed_sources {
             bail!("subscription {:?} follows a full config's policy groups and rules, which Sluice no longer imports: open Sluice once to turn the profile into a custom one", provider.name);
         }
-        let result = fetch_validated(&provider.path, base, max_age(provider.update_interval_secs), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
+        let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
+        let result = fetch_validated(&provider.path, base, max_age(interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
+        let mut template = None;
         let (text, metadata, last_error) = match result {
-            Ok(r) => (r.text, r.metadata, r.last_error),
+            Ok(r) => {
+                if provider.template {
+                    template = Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string() });
+                }
+                (r.text, r.metadata, r.last_error)
+            }
             Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
             Err(e) => {
                 let error = format!("{e:#}");
@@ -1270,8 +1294,13 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             metadata, last_error, node_count: nodes.len(), notices,
             skipped: skipped.iter().filter(|n| filter.as_ref().is_none_or(|re| re.is_match(&n.name)) && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))).cloned().collect(),
             nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
-            groups: Vec::new(), rules: None, change: None });
+            groups: Vec::new(), rules: None, change: None, template });
         register_nodes(cfg, &provider.name, &nodes)?;
+        if provider.template {
+            for (old, new) in crate::ruleset::template_renames(&text) {
+                cfg.template_renames.push((group_reference(&provider.name, &old), group_reference(&provider.name, &new)));
+            }
+        }
         if !provider.import_groups && !provider.template && crate::yaml_nodes::looks_like(&text) {
             // A full config is still only nodes here: its providers' nodes count under this
             // subscription, and `dialer-proxy` becomes a chain inside it.
@@ -1408,6 +1437,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if g.options.is_empty() {
             warn!("group {:?} has no usable nodes; it will REJECT", g.name);
             g.options.push("REJECT".into());
+            g.empty = true;
         }
     }
     prune_empty_template_groups(cfg);
@@ -1676,7 +1706,7 @@ fn prune_empty_template_groups(cfg: &mut Config) {
         cfg.groups.retain(|g| !empty.contains(&g.name));
         for g in &mut cfg.groups {
             g.options.retain(|o| !empty.contains(o));
-            if g.options.is_empty() { g.options.push("REJECT".into()); }
+            if g.options.is_empty() { g.options.push("REJECT".into()); g.empty = true; }
         }
     }
     for g in cfg.groups.iter_mut().filter(|g| picks_regions.contains(&g.name) && !g.options.iter().any(|o| regions.contains(o))) {
@@ -2113,7 +2143,7 @@ mod tests {
         let info = |nodes: &[&str], error: Option<&str>| SubscriptionInfo {
             skipped: Vec::new(),
             group: "A".into(), url: "u".into(), metadata: Default::default(), last_error: error.map(Into::into),
-            node_count: nodes.len(), notices: vec![], nodes: nodes.iter().map(|n| n.to_string()).collect(), groups: vec![], rules: None, change: None,
+            node_count: nodes.len(), notices: vec![], nodes: nodes.iter().map(|n| n.to_string()).collect(), groups: vec![], rules: None, change: None, template: None,
         };
         let first = vec![info(&["HK", "JP"], None)];
         let mut same = vec![info(&["JP", "HK"], None)];

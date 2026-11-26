@@ -101,6 +101,14 @@ struct NodeLibrary {
 
     // MARK: adding
 
+    /// The library text with subscription `name` reading `url`; every other parameter stays.
+    static func replacingPath(of name: String, with url: String, in text: String) -> String? {
+        guard !url.contains(where: { $0.isNewline || $0 == "\"" }),
+              let line = ConfigText.lines(of: "Subscription", in: text).first(where: { StructuredConfig.trim(String($0.split(separator: "=", maxSplits: 1).first ?? "")) == name }),
+              let range = line.range(of: #"policy-path\s*=\s*"[^"]*""#, options: .regularExpression) else { return nil }
+        return ConfigText.replace(name, in: "Subscription", with: line.replacingCharacters(in: range, with: "policy-path=\"\(url)\""), of: text)
+    }
+
     /// Adds a subscription, or finds the one already there for this address and
     /// User-Agent. Returns the library text and the subscription's name.
     static func addingSubscription(name: String, url: String, filter: String = "", userAgent: String = "", intervalSeconds: Int = 86400,
@@ -452,7 +460,7 @@ extension Core {
     /// Edits a library subscription's source: address, global node exclusion, User-Agent
     /// and update interval, for every profile.
     func editLibrarySubscription(_ name: String, url: String, exclude: String, userAgent: String, intervalHours: Int) async -> String? {
-        let url = url.trimmingCharacters(in: .whitespaces)
+        var url = url.trimmingCharacters(in: .whitespaces)
         let exclude = exclude.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { return L("订阅地址需要以 http://、https:// 或 file:// 开头") }
@@ -460,7 +468,11 @@ extension Core {
         if !exclude.isEmpty, (try? NSRegularExpression(pattern: exclude)) == nil { return L("节点过滤不是有效的正则表达式") }
         let text = nodeLibrary.read()
         let subscriptions = NodeLibrary.contents(of: text).subscriptions
-        guard subscriptions.contains(where: { $0.name == name }) else { return String(format: L("节点库里没有「%@」"), name) }
+        guard let current = subscriptions.first(where: { $0.name == name }) else { return String(format: L("节点库里没有「%@」"), name) }
+        // A newly named local file is copied into Sluice's folder, as when adding one.
+        if url != current.url {
+            do { url = try importingSubscriptionFile(url) } catch { return String(format: L("无法读取这个文件：%@"), error.localizedDescription) }
+        }
         if let other = subscriptions.first(where: { $0.url == url && $0.userAgent == userAgent && $0.name != name }) {
             return String(format: L("节点库里的「%@」已经是这个地址"), other.name)
         }
@@ -488,15 +500,67 @@ extension Core {
         Task { await loadNodeCatalog(force: true) }
     }
 
+    /// Where local subscription files live: beside the profiles, which the core can always read.
+    var subscriptionFilesFolder: URL {
+        URL(fileURLWithPath: configPath).deletingLastPathComponent().appendingPathComponent("subscription-files", isDirectory: true)
+    }
+
+    /// A local subscription file is copied into Sluice's own folder and used from there, as
+    /// Surge does: the core in enhanced mode runs as root under the Helper, and macOS privacy
+    /// protection keeps it out of Desktop, Documents, Downloads and iCloud Drive whatever its
+    /// privileges. The app, which chose or names the file, reads it once. Other addresses are
+    /// returned unchanged, and so is a file already in the folder. The same content reuses its copy.
+    func importingSubscriptionFile(_ url: String) throws -> String {
+        guard url.hasPrefix("file://"), let source = URL(string: url), source.isFileURL else { return url }
+        let folder = subscriptionFilesFolder
+        if source.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/") { return url }
+        let data = try Data(contentsOf: source)
+        guard data.count <= 32 << 20 else { throw APIError(message: L("订阅文件超过 32 MB")) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ext = source.pathExtension
+        let base = source.deletingPathExtension().lastPathComponent
+        var target = folder.appendingPathComponent(source.lastPathComponent)
+        var number = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            if (try? Data(contentsOf: target)) == data { return target.absoluteString }
+            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)")
+            number += 1
+        }
+        try data.write(to: target, options: .atomic)
+        return target.absoluteString
+    }
+
+    /// The library subscription that reads `path` (an error message's file), if any.
+    func librarySubscription(readingFile path: String) -> SubscriptionSource? {
+        NodeLibrary.contents(of: nodeLibrary.read()).subscriptions.first { URL(string: $0.url)?.isFileURL == true && URL(string: $0.url)?.path == path }
+    }
+
+    /// For a subscription whose file the core cannot read: copies it into Sluice's folder and
+    /// points the subscription there. Reading the file may make macOS ask the user once.
+    func copySubscriptionFileIntoSluice(path: String) async -> String? {
+        guard let source = librarySubscription(readingFile: path) else { return L("节点库里已经没有读取这个文件的订阅") }
+        let copied: String
+        do { copied = try importingSubscriptionFile(source.url) } catch { return String(format: L("无法读取这个文件：%@"), error.localizedDescription) }
+        let text = nodeLibrary.read()
+        guard let updated = NodeLibrary.replacingPath(of: source.name, with: copied, in: text) else { return String(format: L("节点库里没有「%@」"), source.name) }
+        if let error = await writeLibrary(updated, expected: text) { return error }
+        libraryChanged()
+        events.post(.info, title: String(format: L("已把「%@」复制到配置文件夹"), (path as NSString).lastPathComponent),
+                    hint: String(format: L("订阅「%@」改用这份副本；以后修改请改配置文件夹里的文件"), source.name))
+        return nil
+    }
+
     /// Adds a subscription to the library (or finds it, for an address already there).
-    /// Returns the name it has there, or why it was not added.
+    /// Returns the name it has there, or why it was not added. A local file is added as a copy in
+    /// Sluice's folder (`importingSubscriptionFile`).
     func addLibrarySubscription(name: String, url: String, filter: String = "", userAgent: String = "", intervalHours: Int = 24) async -> (name: String?, error: String?) {
-        let url = url.trimmingCharacters(in: .whitespaces)
+        var url = url.trimmingCharacters(in: .whitespaces)
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
         guard Self.isSubscriptionURL(url) else { return (nil, L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
         guard ![url, filter, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { return (nil, L("地址、过滤规则和 User-Agent 不能包含换行或双引号")) }
         if !filter.isEmpty, (try? NSRegularExpression(pattern: filter)) == nil { return (nil, L("节点过滤不是有效的正则表达式")) }
+        do { url = try importingSubscriptionFile(url) } catch { return (nil, String(format: L("无法读取这个文件：%@"), error.localizedDescription)) }
         let library = nodeLibrary
         let text = library.read()
         let profiles = profileTexts()

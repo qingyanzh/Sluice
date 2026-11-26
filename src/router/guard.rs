@@ -94,13 +94,18 @@ impl Router {
         out
     }
 
-    /// UDP from a browser on this Mac to a STUN/TURN port that the rules send DIRECT
-    /// (`block-webrtc-leak`). Sluice's own traffic, other devices and native apps are left alone.
+    /// Whether UDP flows should be looked at for STUN before they are routed.
+    pub fn blocks_webrtc_leak(&self) -> bool { self.guard.config.block_webrtc_leak }
+
+    /// UDP from a browser on this Mac that asks a STUN/TURN server for its address (a STUN
+    /// request on any port, or any datagram to a well-known STUN port) and that the rules send
+    /// DIRECT (`block-webrtc-leak`). UDP to 443 counts too (TURN listens there; the flow is
+    /// labelled QUIC). Sluice's own traffic, other devices and native apps are left alone.
     pub(super) async fn webrtc_would_leak(&self, target: &Target, ctx: &ConnInfo, d: &Decision) -> bool {
         if !(self.guard.config.block_webrtc_leak
-            && matches!(ctx.proto, crate::rule::Proto::Udp)
+            && matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic)
             && ctx.src.is_some() && ctx.is_local_client()
-            && crate::guard::is_webrtc_discovery(target.port)
+            && (ctx.stun || crate::guard::is_webrtc_discovery(target.port))
             && matches!(self.outbounds.get(&d.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)))) { return false; }
         ctx.process().await;
         ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(crate::guard::is_browser)

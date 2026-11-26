@@ -476,6 +476,8 @@ pub struct GroupDef {
     /// of them because no subscription has nodes there (an AI group when every node is
     /// in Hong Kong), so only its fallback members remain.
     pub note: Option<&'static str>,
+    /// No usable node: the group holds only the REJECT placeholder (set on load, not parsed).
+    pub empty: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -611,6 +613,8 @@ pub struct Config {
     /// Loads a profile that still follows a full config's groups and rules, which is
     /// otherwise refused. Only for checks that compare such a profile with what it becomes.
     pub(crate) allow_followed_sources: bool,
+    /// Group references a Sluice template renamed (`# sluice-template-renames:`): old, new.
+    pub template_renames: Vec<(String, String)>,
 }
 
 /// Which nodes a profile's "all nodes" means (`[Node Scope]`): whole subscriptions,
@@ -1091,6 +1095,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
             _ => bail!("template must be true or false"),
         },
         note: None,
+        empty: false,
     })
 }
 
