@@ -307,6 +307,22 @@ final class CodexWorkerPipeTests: XCTestCase {
 }
 
 extension CodexWorkerPipeTests {
+    /// A group is gone only when the kernel says there is no such group (ESRCH). EPERM, which a
+    /// member mid-exit answers, means it still exists; reading it as "gone" let the session
+    /// return while a killed account server was still exiting (this test failed about one run in
+    /// five on a busy machine).
+    func testAProcessGroupIsGoneOnlyWhenNoMemberRemains() throws {
+        XCTAssertTrue(CodexWorkerSession.groupExists(getpgrp()), "this test's own group exists")
+        XCTAssertFalse(CodexWorkerSession.groupExists(0), "no group to look for")
+        // A process that has exited and been reaped leaves no group behind.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try process.run()
+        process.waitUntilExit()
+        let pid = process.processIdentifier
+        if getpgid(pid) == -1 { XCTAssertFalse(CodexWorkerSession.groupExists(pid)) }
+    }
+
     func testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant() async throws {
         for cancel in [false, true] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -340,8 +356,10 @@ extension CodexWorkerPipeTests {
             } catch { if !FileManager.default.fileExists(atPath: childFile.path) { XCTFail("worker did not initialize: \(error)") } }
             XCTAssertLessThan(start.duration(to: .now), .seconds(5))
             let pid = try XCTUnwrap(Int32(String(contentsOf: childFile)))
-            XCTAssertEqual(kill(pid, 0), -1, "the account-server descendant must be reaped before returning")
-            XCTAssertEqual(errno, ESRCH)
+            // errno is read at once: an assertion's own calls may change it.
+            let probe = kill(pid, 0), code = errno
+            XCTAssertEqual(probe, -1, "the account-server descendant must have exited before returning")
+            XCTAssertEqual(code, ESRCH)
         }
     }
 }
