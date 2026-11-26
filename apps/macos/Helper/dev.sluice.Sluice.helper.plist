@@ -6,5 +6,6 @@
   <key>BundleProgram</key><string>Contents/MacOS/SluiceHelper</string>
   <key>AssociatedBundleIdentifiers</key><array><string>dev.sluice.Sluice</string></array>
   <key>MachServices</key><dict><key>dev.sluice.Sluice.helper</key><true/></dict>
+  <key>RunAtLoad</key><true/>
 </dict>
 </plist>

@@ -4,14 +4,14 @@
 
 用户可见的行为写在 `user-guide.md` 和 `README.md`，测试用例写在 `test-matrix.md`，代码分布写在 `AGENTS.md`；这里只写进度、规划和开发时需要知道的背景。
 
-## 当前状态（2026-11-25）
+## 当前状态（2026-11-26）
 
 - **已发布**：正式版 2.0.2（2026-11-25），发布源码提交 `781176a`。Apple 芯片、Intel、通用 DMG 共用构建号 `20261125144044`；官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板已上线。服务端源码相对 2.0.1 不变，保留原二进制与两个服务进程，数据库仍为 schema 13；回滚备份在 `/root/sluice-upgrade-backups/release-2.0.2.ngszi5oi`。
 - **主线**：PR #31 已合并到 `main`（`8b74eac`）。包含 2.0.1 之后的网络保护、Claude 账号文件夹交换、离线审查修复、规划 G 第 1–4 部分、内核降权第 1–3 步，以及设置窗口、IPv6 直连和系统代理夺回修复。此前记录中的“未提交/未合并”描述为当时状态。
-- **未提交**：智能配置模板重新设计与独立发布（见开发记录 2026-11-26）。模板版本 `2026112501`、geosite.dat 尚未发布到服务器；发布按 `docs/release.md`“只更新智能配置模板”，建议先灰度。
+- **主线**（2026-11-26）：PR #32 已合并到 `main`：智能配置模板重新设计与独立发布（模板版本 `2026112501`、防回滚、改名迁移、签名 GeoSite、发布前路由核对）、本地订阅文件复制到配置文件夹、重复规则不再报错，以及安全审查的三项修复（Helper 开机启动、协议 8 的调用方 cdhash 校验与 ad-hoc 构建的 hardened runtime、WebRTC 按 STUN 报文识别）。均未打包、未发布；模板与 geosite.dat 还没上服务器，见规划 H。
 - **安装包**：`dist/Sluice-2.0.2-{apple-silicon,intel,universal}.dmg`，均已发布、未在本机安装。仍为 ad-hoc 签名，未完成 Apple 公证。
 - **本次发布验证**：内核 `cargo test --locked --lib` 705 项通过、1 项忽略；Clippy 全目标通过；Swift 选定测试 755 项、11 项跳过、零失败（排除 `MainFlowTests`、`TakeoverLifecycleTests`、`GlobalNodeTestTests`、`AppBatchRegressionTests`、`NodeLibraryCoreTests`、`NodeLibraryMigrationCoreTests`、`ProxyChainTests`，避免启动真实内核）；网站 10 项、更新源 2 项通过。GitHub `CI` 仍手动停用，真机验收仍待执行。
-- **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；24–72 小时长跑。详见“规划 → D”。
+- **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，未提交，2026-11-26）；24–72 小时长跑。详见“规划 → D”。
 
 ## 产品定位（2026-11-20 定）
 
@@ -174,6 +174,16 @@
 
 ### 进行中与待做（按优先级）
 
+**H. 2026-11-26 改动的收尾**（按顺序；1、2 需要用户决定何时打包和发布）：
+1. **发布模板与 GeoSite**：按 `docs/release.md`“只更新智能配置模板”运行 `TEMPLATE_ROLLOUT=10 scripts/publish-templates.sh`（会下载最新 geosite.dat 并跑 `scripts/check-templates.py`），部署 `downloads/templates/`，确认 `smart-cn.yaml` 版本为 `2026112501`、`geosite.dat.sig` 可取到；观察几天后不带灰度再发一次。发布前 `sluice:geosite` 会回退到 MetaCubeX（日志有提示，检查时间已压到约 3.6 秒）。
+2. **打包下一版并真机验收**：新版带 Helper 协议 8（开机启动 `RunAtLoad`、调用方必须是带 hardened runtime 的 App）和 ad-hoc hardened 签名。验收测试矩阵 T-83（模板版本、改名迁移、路由、GeoSite 回退）与 T-84（重启后登录前断网保护已生效、注入被拦、旧本体被拒并提示更新辅助程序、Sparkle 自动更新照常）；两种辅助程序安装方式（系统后台项、兼容安装）都要走一遍更新流程。
+3. **配置包与本地订阅副本**：配置包只收配置、节点库和节点选择，不含 `profiles/subscription-files/` 里的副本；在另一台 Mac 恢复后，本地文件订阅会读不到。把副本一起打包（恢复时还原到同一位置），并加测试。
+4. **诊断包补应用日志**：2026-11-26 的诊断包里没有应用自己的事件和日志，Helper 日志也会被截断，无法确认某条事件由哪个操作触发。诊断包加入应用最近的事件（含详情）和日志尾部，按现有规则脱敏。
+5. **模板特例**：TikTok 拒绝香港地址却留在“流媒体”（默认出口常是香港）；同类“拒绝某些地区”的服务要统一想办法（例如按服务声明要避开的地区，由模板生成对应的组或默认选项），用户 2026-11-26 决定以后再定。
+6. **模板改名的边角**：`# sluice-template-renames:` 只迁移已选节点；本地覆盖旧组（`@Sluice 模板/group/旧名`）不会跟到新组，变成没有引用的组。迁移时提示或一并改名。
+7. **断网保护的覆盖范围**：pf 的 `user` 条件只对 TCP/UDP 生效，root 与系统账户进程、ICMP 不在范围。根本办法是内核以独立账户运行（G 的内核降权第 4、5 步），之后断网保护可以按账户放行 Sluice、拦住其他一切。
+8. **Developer ID**：ad-hoc 下仍可被“改写 Sluice.app 本体”的程序冒充；只有 Developer ID 签名能根除（D 中已列）。
+
 **G. 工程质量**（2026-11-25 定）：1.1 能力状态、1.2 性能基线、2.2 拆分巨型文件、2.3 主流程 E2E、3 安全核实、4 专业用户功能已完成。剩下：
 1. **内核降权第 4、5 步**（设计见“关键设计 → 内核降权”）：Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`，断网保护的 `TunnelOwner` 同时认 netops 和 run；然后按测试矩阵 S 系列真机验证增强模式、换网、休眠、网关模式、断网保护和内核崩溃恢复。Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行。
 2. **长时间运行**：工具已完成，只跑过 3 分钟；2026-11-25 的 4 小时长跑没有留下结论。还要跑 24–72 小时，记录内存、文件描述符和任务数。
@@ -209,6 +219,42 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-26 安全审查：开机空档、Helper 调用方可被注入、WebRTC 只认端口
+
+- **起因**：用户要求检查应用和出口守护是否仍有漏洞、能否泄漏真实 IP，并要求“全部修复，从全局、从根本修复，不能产生新问题”。
+- **审查结论（无需修改）**：守护的路由判断没有发现绕过：规则或直连模式选直连一律拒绝；出口未验证、过期、轮换或是本机地址都拒绝；节点不支持 UDP 时报错不回落直连；智能组重试只在守护允许的节点里换；受守护的 UDP、ICMP 与无 IPv6 出口时的 IPv6 预先拒绝；严格模式、断网保护、阻止 IPv6 绕行、防 WebRTC 泄漏默认开启；崩溃、休眠、内核重启期间断网保护保持。
+- **修复一（开机空档）**：Helper 的 launchd 配置只有 `MachServices`，开机后要等 App 第一次连接才启动，`KillSwitch.restoreAtLaunch` 也要到那时才运行；从登录到 Sluice 连上 Helper 之间，随登录启动的受守护应用可以带真实 IP 直连（`docs/helper.md` 原写“含开机”与实际不符）。两种安装方式的 plist 都加 `RunAtLoad`，Helper 协议升到 8，旧 Helper 回报过期，走已有的重新登记 / 兼容重装流程。
+- **修复二（Helper 调用方可被注入）**：发布包是不带 hardened runtime 的 ad-hoc 签名，Helper 只核对调用方路径（兼容安装核对 cdhash）。在本机用只读的 `Sluice --helper status` 验证：`DYLD_INSERT_LIBRARIES` 注入的库在已安装的 2.0.2 里会运行，而路径和 cdhash 都不变。修复：`build-app.sh` 给 App、Helper、核心、菜单栏程序加 runtime，App 加 `disable-library-validation` 加载 ad-hoc Sparkle（实验确认：不加时 dyld 因 Team ID 不同拒绝 Sparkle，加了以后库能加载、注入仍被拦）；Helper 两条 ad-hoc 路径都要求磁盘上的 App 带 runtime，并把它的 cdhash 设为每条消息的签名要求（`hardenedCDHash`，按 dev/inode/大小/时间缓存）；签名脚本最后检查 App 带 runtime。Sparkle 自己的程序保持原样，不影响更新。CI `scripts/ci/helper.sh` 的测试客户端改用 runtime 签名。核心在 runtime 下跑 `check`、`route`、`run` 与脚本规则正常（脚本 worker 在本机被 SIGKILL，未加 runtime 的同样如此，是本机沙盒问题）。
+- **修复三（WebRTC）**：原来只认 STUN 常用端口，而且 UDP 443 被标成 QUIC，`webrtc_would_leak` 只看 `Proto::Udp`，TURN 常用的 UDP 443 和网站自定义端口的 STUN 都不在保护内；浏览器只认 10 个名字。改为按每个 UDP 流的第一个数据包识别 STUN 请求（`guard::is_stun_request`，RFC 8489：魔数、长度、请求类，TUN 与 SOCKS5 UDP 两个入口，`ConnInfo::stun`），端口列表保留；QUIC 标签的流也检查；`is_browser` 另按家族识别 Chromium 系（`<Name> Framework.framework/…/Helpers/`，排除 Electron、CEF）和 Firefox 系（`firefox`、`plugin-container`）。开启时 TUN 先读一个数据包再路由（数据包本来已到达，不等待）。
+- **说明而不改**：断网保护按 pf 的 `user` 区分进程，只对 TCP/UDP 生效，root 与系统账户、ICMP 不在范围（文档补写；根本办法是内核以独立账户运行，见规划“内核降权第 4、5 步”）；关闭严格模式或断网保护时的空档、只开系统代理时不经过 Sluice 的流量属于设计（应用有提示）；Sluice 自己查询真实 IP 时直连 ipify/ipwho.is、系统代理模式下 DNS 走运营商，不会把真实 IP 暴露给受守护的服务。
+- **验证**：内核新增 `stun_requests_are_recognised_by_their_format_on_any_port`、`browsers_are_recognised_by_family_and_embedded_chromium_apps_are_not`，扩充 `webrtc_address_discovery_never_goes_direct_unless_turned_off`；Helper 新增 `HardenedClientTests`；在暂存目录复制已安装的 App 按新方式重签，只读命令能运行、注入被拦，已安装的原版注入生效。没有打包，没有安装新 Helper，开机启动与新 Helper 的真机验证见测试矩阵 T-84。未提交。
+
+### 2026-11-26 偶发失败的内核测试：找到根本原因并修复
+
+- **`router::tests::inheriting_global_mode_does_not_close_guarded_connections`**：连接表 `live::ACTIVE` 整个进程共用，`reroute_guarded`（选节点、切模式、自动组切换）、`reroute_after_reload`、`live::close_all`、`Guard::invalidate_all` 都扫描整张表；`router::guard_tests` 等并行时把本测试登记的带守护连接一起断开。修复：测试构建下 `LiveConn` 记下登记线程，`live::active()` 只返回当前线程登记的连接（每个 `#[tokio::test]` 在自己的线程上运行），产品构建不变。回归测试 `live::tests::each_test_sees_and_closes_only_its_own_connections`。
+- **`router::tests::udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline`**：断言超时后仍在暂停时钟下用 `timeout(5 s)` 等对端看到关闭；运行时空闲时暂停的时钟直接跳到这个定时器，系统稍晚送达的关闭就判为超时（11-24 的修正只改了何时暂停）。修复：等对端前 `tokio::time::resume()`。
+- **`api::tests::http_details_need_the_token_and_report_headers_in_order`**（11-24 记为偶发）：假设连接 1 没有 HTTP 记录，但连接编号全进程共用，1 号常是别的测试的 MITM 连接。改用计数器发不到的编号。
+- **验证**：不带修复时，`guard` 筛选 200 次 `inheriting_…` 失败 2 次，加压下 `router::`/`guard` 30 次 UDP 用例失败 2 次；带修复各 0 次。全量 `--lib` 连续 5 次 712 通过，加回归测试后 713 通过、1 忽略；clippy 通过。未提交。
+
+### 2026-11-26 Gemini 网页登录：访问守护域名时旧伴随连接全部重连
+
+- **现象**：Chrome 里 Gemini 登录不上；通知条“已断开不符合 Gemini 守护的连接 · ssl.gstatic.com:443 · 应受守护的连接未经守护”×8（06:00:30 美东）。
+- **日志**（`/Library/Logs/Sluice/core.log`，11:00 UTC）：`egress guard gemini audit: closed … from Google Chrome Helper (Aperitif): unguarded (companion)` 共 9 条，目标是 `accounts.google.com`、`apis.google.com`、`ogs.google.com`、`ssl/www/fonts.gstatic.com`。这些连接在 Chrome 访问 `gemini.google.com` 之前建立，按规则走“境外”（恰好是同一个 RESIP 节点）。访问 Gemini 后它们成了伴随地址，4 秒一次的复核（`Guard::audit`）才发现并断开，登录途中被切断。
+- **规则（用户确认，方案 B）**：程序访问服务后，它的伴随流量一律走守护。访问的那一刻断开该程序此前未经守护的伴随连接（不论出口），复核不设例外。讨论过的“出口被允许就保留”“出口须一致”两个中间方案都已撤回，未保留。
+- **修复**：`Guard::visited` 返回是否开始新的伴随窗口；`matches_full` 在开始新窗口时调 `close_unguarded_companions`，在这条连接建立前断开（日志 `closed N earlier companion connection(s)`）。建连可能要几秒，路由判断在访问前、登记在断开后的伴随连接会漏过，所以 `Router::counted_live`（`connect` 与 `connect_decided` 共用，`stats::counted_registered`）在登记后调 `Guard::missed_companion` 再查一次并断开；两步一前一后，无论谁先都能抓到。复核本身不变。
+- **未修（用户决定）**：在登录页停留超过 10 分钟、期间不请求 Gemini 域名时窗口过期，之后的伴随连接按普通规则出口发出，回到 Gemini 时会被断开一次。修它（伴随地址的使用也续期）会让 Chrome 的 Google 共享地址长期受 Gemini 守护，守护出口不可用时 Gmail、YouTube 登录也被拦，代价更大。
+- **其余**：同时段的 `egress guard gemini: closed 1 connection(s)` 是网络变化时 `Guard::invalidate_all` 关闭旧连接；断网期间“could not check … Network is unreachable”导致的拒绝，均为预期。
+- **测试**：`visiting_the_service_reconnects_earlier_unguarded_companion_connections`（直连、其他节点、已验证节点的旧伴随连接都断开，已守护、无关地址、其他程序保留，窗口内重复访问不再断开，`missed_companion` 在窗口内、未经守护时命中）；`the_audit_closes_connections_that_do_not_follow_the_guard` 改为访问时即断开。
+- **验证**：内核全量 712 通过、1 忽略，clippy 通过。并行全量中 `router::tests::udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline`、`inheriting_global_mode_does_not_close_guarded_connections` 各偶发失败一次，根本原因已在同日“偶发失败的内核测试”修复。未在真机 Chrome 上登录验证；已安装的 2.0.2 不含此修复。未提交。
+
+### 2026-11-26 诊断包：桌面上的订阅文件被误报为“需要修复辅助程序”，重复规则被报为失败
+
+- **起因**：用户转来另一台 Mac（2.0.2，增强模式由 Helper 以 root 运行内核）的事件截图与诊断包：两条“错误”——“没有足够的权限”（提示修复辅助程序）和“新建规则失败：已有相同的规则”。
+- **原因**：诊断包里唯一的权限错误是节点库订阅 `zeng0` 指向 `~/Desktop/zeng0.yaml`，root 内核读取时得到 `Operation not permitted (os error 1)`：macOS 隐私保护（TCC）不让未授权进程读桌面、文稿、下载和 iCloud 云盘，与管理员权限无关。`FriendlyError` 把所有 permission denied / operation not permitted 都解释成“增强模式需要管理员授权、修复辅助程序”，修复也不会好。诊断包不含应用日志，Helper 日志止于 15:30Z，23:39 那条事件由哪个操作触发无法从包里确认。重复规则：`RequestRules.adding` 遇到条件和策略都相同的规则时抛错，被当成失败并附上“查看日志、导出诊断”的通用提示。
+- **修复**（与用户讨论后按 Surge 的做法）：本地订阅文件在添加或改地址时复制到配置文件夹的 `subscription-files/`（`Core.importingSubscriptionFile`，相同内容复用副本，已在其中的文件和远程地址不变），订阅指向副本；增强模式的 root 内核由 Helper 启动，应用得到的隐私授权管不到它，所以不请求授权、也不同步原文件。已指向受保护文件夹的旧订阅：`FriendlyError` 写“macOS 不允许读取「桌面」里的文件”，事件带“复制到配置文件夹”（`Core.protectedFileAction` → `copySubscriptionFileIntoSluice`，只改 `policy-path`），`reportProblem` 与订阅更新失败共用；其余权限错误的提示同时写明两种原因；内核读本地文件被拒时在错误里加同样的说明（`ruleset::protected_folder_hint`）。相同规则改为 `RuleAlreadyExists`：发一条“信息”级事件“这条规则已经存在”，带“查看规则”跳到规则页，不再算失败。
+- **顺带发现并修正的模板问题**（属于 PR 32 的改动）：带真实内核的 `NodeLibraryCoreTests` 暴露两处回归：没有节点时“以 Sluice 规则为起点”的配置里 `AI 自动`（smart）只剩 REJECT 占位而校验失败，改为 `GroupDef::empty` 标记占位，router 只放过占位（手写 `smart, REJECT` 仍报错）；`sluice:geosite` 未发布时每个 GEOSITE 类别各自请求一次网站（约 40 次 404），`sluice check` 从 1 秒变成 37 秒、超过应用 30 秒的检查时限，改为失败后 10 分钟内直接用回退源（3.6 秒）。
+- **验证**：`swift build`；`FriendlyErrorTests`、`RequestActionsTests` 通过；`SLUICE_CORE=target/debug/sluice` 下 `NodeLibraryCoreTests` 9 项（含新增的复制与旧订阅改指向）与 `MainFlowTests` 通过；内核新增 `a_file_in_a_privacy_protected_folder_says_why_it_cannot_be_read`、`rules_copied_from_a_template_load_before_any_node_exists` 通过。未在真机复现（需要 Helper root 内核和桌面上的订阅文件）。未提交。
 
 ### 2026-11-26 智能配置模板重新设计，模板与 GeoSite 独立于应用发布
 

@@ -573,11 +573,24 @@ pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_
         } else {
             base.join(source)
         };
-        let text = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            let hint = if e.kind() == std::io::ErrorKind::PermissionDenied { protected_folder_hint(&path) } else { "" };
+            anyhow::Error::new(e).context(format!("read {}{hint}", path.display()))
+        })?;
         validate(&text)?;
         return Ok(FetchResult { text, from: "file", metadata: FetchMetadata::default(), last_error: None });
     }
     fetch_cached_validated(source, max_age, user_agent, &cache_path(source, user_agent), validate).await
+}
+
+/// Why a file in a home folder macOS privacy protection (TCC) guards cannot be read: the core
+/// run as root by the Helper is kept out of Desktop, Documents, Downloads and iCloud Drive
+/// whatever its privileges, so the file has to move.
+fn protected_folder_hint(path: &Path) -> &'static str {
+    let parts: Vec<_> = path.components().filter_map(|c| c.as_os_str().to_str()).filter(|c| *c != "/").collect();
+    let protected = parts.len() >= 4 && parts[0] == "Users" && (matches!(parts[2], "Desktop" | "Documents" | "Downloads")
+        || (parts[2] == "Library" && matches!(parts[3], "Mobile Documents" | "CloudStorage")));
+    if protected { " (macOS privacy protection keeps the Sluice core out of Desktop, Documents, Downloads and iCloud Drive; add the file again in Sluice, which keeps a copy in its profiles folder)" } else { "" }
 }
 
 #[cfg(test)]
@@ -655,7 +668,11 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
     let enabled = TEST_TEMPLATES.try_with(|_| ()).is_ok();
     #[cfg(not(test))]
     let enabled = true;
-    if enabled {
+    // Every GEOSITE category loads on its own; after one failure the rest go straight to the
+    // fallback instead of asking the website again (a profile has dozens of categories).
+    static UNAVAILABLE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let recently_failed = UNAVAILABLE.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(600));
+    if enabled && !recently_failed {
         let url = format!("{}/geosite.dat", template_base().trim_end_matches('/'));
         let signature_url = format!("{url}.sig");
         let accepted_path = cache_path(&format!("{signature_url}#accepted"), None);
@@ -685,8 +702,11 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
             anyhow::Ok(data)
         };
         match signed.await {
-            Ok(data) => return Ok(data),
-            Err(e) => warn!("Sluice GeoSite database unavailable ({e:#}); using {}", crate::geosite::DEFAULT_DATABASE),
+            Ok(data) => { *UNAVAILABLE.lock().unwrap() = None; return Ok(data) }
+            Err(e) => {
+                *UNAVAILABLE.lock().unwrap() = Some(std::time::Instant::now());
+                warn!("Sluice GeoSite database unavailable ({e:#}); using {}", crate::geosite::DEFAULT_DATABASE);
+            }
         }
     }
     fetch_binary_cached(crate::geosite::DEFAULT_DATABASE, max_age, &cache_path(crate::geosite::DEFAULT_DATABASE, None).with_extension("dat"), None, parse).await
@@ -1244,6 +1264,16 @@ mod tests {
         }).await;
         let requests = server.await.unwrap();
         assert!(requests.iter().all(|r| r.starts_with("GET /geosite.dat")), "{requests:?}");
+    }
+
+    #[test]
+    fn a_file_in_a_privacy_protected_folder_says_why_it_cannot_be_read() {
+        for path in ["/Users/a/Desktop/sub.yaml", "/Users/a/Documents/x/sub.yaml", "/Users/a/Downloads/s.txt", "/Users/a/Library/Mobile Documents/com~apple~CloudDocs/s.yaml"] {
+            assert!(!protected_folder_hint(Path::new(path)).is_empty(), "{path}");
+        }
+        for path in ["/Users/a/Sluice/sub.yaml", "/Users/a/Library/Application Support/Sluice/sub.yaml", "/tmp/Desktop/sub.yaml", "/Users/a/Desktop"] {
+            assert!(protected_folder_hint(Path::new(path)).is_empty(), "{path}");
+        }
     }
 
     #[test]

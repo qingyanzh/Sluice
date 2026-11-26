@@ -254,8 +254,13 @@ pub fn counted(inner: BoxStream) -> BoxStream {
 
 /// Like [`counted`], and also lists the stream in `/v1/connections/active` until dropped.
 pub fn counted_live(inner: BoxStream, meta: crate::live::ConnMeta) -> BoxStream {
+    counted_registered(inner, crate::live::register(meta))
+}
+
+/// [`counted_live`] for a connection already listed (the caller checks it once listed).
+pub fn counted_registered(inner: BoxStream, live: std::sync::Arc<crate::live::LiveConn>) -> BoxStream {
     ACTIVE.fetch_add(1, Ordering::Relaxed);
-    Box::new(Counted { inner, live: Some(crate::live::register(meta)) })
+    Box::new(Counted { inner, live: Some(live) })
 }
 
 #[cfg(test)]

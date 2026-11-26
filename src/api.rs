@@ -1191,7 +1191,9 @@ mod tests {
             (format!("/v1/connections/{id}/http"), None, "401 Unauthorized"),
             (format!("/v1/connections/{id}/http"), Some("wrong"), "401 Unauthorized"),
             (format!("/v1/connections/{id}/http"), Some("test-token"), "200 OK"),
-            ("/v1/connections/1/http".to_string(), Some("test-token"), "404 Not Found"),
+            // An id the process-wide counter never issues: id 1 may be another test's MITM
+            // connection with an exchange recorded (this failed at random in full runs).
+            (format!("/v1/connections/{}/http", u64::MAX - 7), Some("test-token"), "404 Not Found"),
             ("/v1/connections/abc/http".to_string(), Some("test-token"), "404 Not Found"),
         ] {
             let (mut client, socket) = tokio::io::duplex(64 * 1024);

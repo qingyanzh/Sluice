@@ -1437,6 +1437,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if g.options.is_empty() {
             warn!("group {:?} has no usable nodes; it will REJECT", g.name);
             g.options.push("REJECT".into());
+            g.empty = true;
         }
     }
     prune_empty_template_groups(cfg);
@@ -1705,7 +1706,7 @@ fn prune_empty_template_groups(cfg: &mut Config) {
         cfg.groups.retain(|g| !empty.contains(&g.name));
         for g in &mut cfg.groups {
             g.options.retain(|o| !empty.contains(o));
-            if g.options.is_empty() { g.options.push("REJECT".into()); }
+            if g.options.is_empty() { g.options.push("REJECT".into()); g.empty = true; }
         }
     }
     for g in cfg.groups.iter_mut().filter(|g| picks_regions.contains(&g.name) && !g.options.iter().any(|o| regions.contains(o))) {
