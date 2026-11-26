@@ -310,14 +310,23 @@ struct DashboardDetailPanel: View {
         let chain = (row.policy.components(separatedBy: "→") + [row.outbound])
             .map { subscriptionNodeLabel($0.trimmingCharacters(in: .whitespaces)) }.filter { !$0.isEmpty }
             .reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        // Every hop opens where it is changed: the rule on the rules page, a group on the
+        // strategy page (from the panel window too).
         return HStack(spacing: 8) {
-            RuleCell(type: row.ruleType, value: row.ruleValue).fixedSize()
+            Button {
+                core.perform(.showRule(row.rule))
+                AppWindows.showPane?(.rule)
+            } label: { RuleCell(type: row.ruleType, value: row.ruleValue).fixedSize() }
+                .buttonStyle(PressableStyle()).actionHelp("在规则页查看", detail: row.rule)
             ForEach(chain.indices, id: \.self) { i in
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
                 if i == chain.count - 1 {
                     OutboundTag(name: row.outbound)
                 } else {
-                    Text(chain[i]).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    Button { AppWindows.showPane?(.policy) } label: {
+                        Text(chain[i]).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(PressableStyle()).actionHelp("在策略页查看", detail: chain[i])
                 }
             }
             Spacer(minLength: 0)

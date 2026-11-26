@@ -36,6 +36,10 @@ periods using the actual service window, such as “五小时额度” and “�
   Never small cards inside a card (the guard's 保护选项, DNS settings, the profile's 配置内容).
 - Toolbars keep the everyday actions labelled (at most three) and put the occasional ones in one
   round “…” menu (`roundMenu()`): requests keep 暂停更新, 清除请求, 详情; logs keep 跟随最新, 导出.
+- Deleting acts at once and offers 撤销 at the bottom of the window for eight seconds (`UndoToast`,
+  ⌘Z) instead of a confirmation dialog; the undo only writes back if nothing changed the profile
+  since. Facts that name another place open it: a request's rule opens the rules page at that rule,
+  its policy groups the strategy page.
 - Settings use full-width groups with one alignment system: icon and description
   on the left, controls on the right. Rows have a minimum height of 80 pt and
   16 pt vertical padding; longer descriptions grow naturally. Maintenance actions
