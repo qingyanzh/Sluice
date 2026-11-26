@@ -204,7 +204,7 @@ struct PopoverRow<Content: View>: View {
                 .padding(.horizontal, 10).frame(minHeight: 34).padding(.vertical, 3)
                 .background {
                     if hovered && enabled {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06))
+                        RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).fill(Color.primary.opacity(0.06))
                     }
                 }
                 .contentShape(Rectangle())

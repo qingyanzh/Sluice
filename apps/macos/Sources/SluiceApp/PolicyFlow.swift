@@ -328,7 +328,7 @@ struct PolicyFlowCanvas: View {
     }
 
     private func boxView(_ box: PolicyFlowLayout.Box, lit: Set<String>?) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
         let selected = focus == box.id
         let dimmed = lit.map { !$0.contains(box.id) } ?? false
         let (icon, tint) = style(box.kind)

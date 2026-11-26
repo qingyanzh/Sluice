@@ -36,7 +36,7 @@ struct DashboardView: View {
         VStack(spacing: 0) {
             AdaptiveToolbar(spacing: 16) {
                 GlassSegmented(options: Tab.allCases.map { ($0, $0.title, $0.icon) }, selection: $tab)
-                    .frame(width: 640)
+                    .frame(maxWidth: 640)
                 Spacer(minLength: 8)
                 AppEventsButton(events: core.events, showLogs: { tab = .logs })
                 Button("显示主窗口", systemImage: "macwindow") { openWindow(id: "main") }
@@ -139,12 +139,15 @@ struct DashboardRequestsView: View {
                     SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 156)
                 } trailing: { actions(source: source) }
             } else {
-                PaneHeader(title: active ? "活动连接" : "最近请求", subtitle: subtitle, compact: true) {
-                    EmptyView()
-                } trailing: {
+                // The window's own navigation names the list; this row only counts and acts.
+                AdaptiveToolbar(spacing: 8) {
+                    Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+                    Spacer(minLength: 12)
                     SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 210)
                     actions(source: source)
                 }
+                .glassButton()
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 Divider()
             }
             GeometryReader { geometry in
@@ -197,20 +200,26 @@ struct DashboardRequestsView: View {
                     Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
                         .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
                 }
-                Button { mitmShown.toggle() } label: { Label(core.mitmSettings.active ? "MITM 已开启" : "MITM", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") }
-                    .adaptiveAction("MITM", help: "HTTPS 解密与 HTTP 抓包的设置")
+                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
+                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
+                // The everyday actions keep their words; the occasional ones share one menu.
+                let listShown = showApplications ?? roomForApplications
+                Menu {
+                    Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
+                    if mode != nil {
+                        Button(listShown ? "隐藏应用列表" : "显示应用列表", systemImage: "sidebar.left") {
+                            withAnimation(DS.spring) { showApplications = !listShown }
+                        }
+                    }
+                    Divider()
+                    Button("重载配置", systemImage: "arrow.triangle.2.circlepath") { core.reload() }
+                        .disabled(core.state != .running || core.reloading)
+                } label: { Image(systemName: "ellipsis") }
+                    .roundMenu()
+                    .actionHelp("更多", detail: "HTTPS 解密、应用列表与重载配置")
                     .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
                     }
-                Button { core.reload() } label: { Label("重载配置", systemImage: "arrow.triangle.2.circlepath") }
-                    .adaptiveAction("重载配置", help: "重新读取配置并应用到正在运行的内核").disabled(core.state != .running || core.reloading)
-                let listShown = showApplications ?? roomForApplications
-                if mode != nil { Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
-                    Label(listShown ? "隐藏应用列表" : "显示应用列表", systemImage: "sidebar.left")
-                }
-                .adaptiveAction(listShown ? "隐藏应用列表" : "显示应用列表", help: "按应用或主机筛选请求的列表") }
-                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
-                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
     }
 
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
@@ -298,13 +307,15 @@ struct DashboardRequestsView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             // Who, where, why, how, how much: the destination comes right after the client
             // so it stays in view at the narrowest window; figures sit together at the end.
-            TableColumn("ID", value: \.number) { row in
+            // The state dot leads the time; arrival order (the request number) sorts it, so the
+            // default newest-first order is this column's. The number itself is in the details.
+            TableColumn("时间", value: \.number) { row in
                 HStack(spacing: 6) {
                     RequestStatusDot(row: row)
-                    Text("\(row.number)").monospacedDigit().cellForeground(DS.ink2, soft: true)
+                    Text(row.time).monospacedDigit().cellForeground(DS.ink2, soft: true)
                 }
-            }.width(min: 50, ideal: 56)
-            TableColumn("时间", value: \.startMs) { Text($0.time).monospacedDigit().cellForeground(DS.ink2, soft: true) }.width(min: 64, ideal: 68)
+                .appHelp(L("请求 #\(row.number)"))
+            }.width(min: 76, ideal: 82)
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: 92, ideal: 108)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 190)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).appHelp($0.rule) }.width(min: 110, ideal: 140)

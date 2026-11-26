@@ -307,7 +307,7 @@ struct MitmPopover: View {
         }
         .controlSize(.small)
         .padding(10)
-        .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
     private func reload() { settings = core.mitmSettings; certificate = MitmCertificate.state() }

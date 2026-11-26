@@ -600,7 +600,7 @@ struct ExampleChips: View {
                 Button { pick(example) } label: {
                     Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
                         .padding(.horizontal, 7).frame(height: 20)
-                        .quietPanel(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }.buttonStyle(.plain)
             }
         }

@@ -385,7 +385,8 @@ struct MainView: View {
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {
                 case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
-                case .overview: OverviewView()
+                // Only E2E screenshots stay on this pane; everyone else gets the settings window.
+                case .overview: SettingsWindow()
                 case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
                 case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)

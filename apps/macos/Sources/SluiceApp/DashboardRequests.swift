@@ -108,8 +108,8 @@ struct ProtocolBadge: View {
         let selected = prominence == .increased
         Text(text.uppercased()).font(DS.tag)
             .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 6).frame(height: 18)
-            .background(selected ? Color.white.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay { if !selected { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75) } }
+            .background(selected ? Color.white.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
+            .overlay { if !selected { RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75) } }
             .fixedSize()
     }
 }
@@ -234,7 +234,7 @@ struct DashboardDetailPanel: View {
                             .padding(.horizontal, 12).frame(height: 24)
                             .background {
                                 if tab == item {
-                                    SelectionFill(shape: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    SelectionFill(shape: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                                 }
                             }
                             .contentShape(Rectangle())
@@ -244,7 +244,7 @@ struct DashboardDetailPanel: View {
                 }
                 Spacer()
             }
-            .padding(2).controlSurface(RoundedRectangle(cornerRadius: 8, style: .continuous), interactive: false)
+            .padding(2).controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14).padding(.bottom, 10)
@@ -324,7 +324,7 @@ struct DashboardDetailPanel: View {
         }
         .font(DS.small)
         .padding(.horizontal, 10).frame(height: 30)
-        .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .appHelp(row.rule)
     }
 
@@ -454,7 +454,7 @@ struct DashboardDetailPanel: View {
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
     }
 
@@ -516,7 +516,7 @@ struct DashboardDetailPanel: View {
                     }
                 }
             }
-            .padding(12).quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(12).quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("备注")).font(DS.smallStrong).foregroundStyle(DS.ink3)
                 if row.notes.isEmpty {
@@ -539,7 +539,7 @@ struct DashboardDetailPanel: View {
                 }
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .quietPanel(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         }
     }
 
@@ -572,7 +572,7 @@ struct DashboardDetailPanel: View {
                     if let text = body.displayText {
                         Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                            .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                         HStack {
                             Button(L("复制正文")) { copyText(text) }.inlineLink()
                             if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }

@@ -115,7 +115,7 @@ extension View {
     /// has none), no outline. Rule types, outbounds, protocols and states all use it.
     func tagWash(_ tone: Color?, capsule: Bool = false) -> some View {
         let fill = tone.map { $0.opacity(0.09) } ?? DS.ink.opacity(0.045)
-        return background { if capsule { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(fill) } }
+        return background { if capsule { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(fill) } }
     }
 }
 

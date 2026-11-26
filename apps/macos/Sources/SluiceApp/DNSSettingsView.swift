@@ -36,6 +36,15 @@ struct DNSSettingsView: View {
     }
     private var general: some View {
         let settings = DNSGeneralSettings(text)
+        let flag = { (key: String) in L(["true", "1"].contains(settings[key]) ? "开启" : "关闭") }
+        let rows: [(String, String, Bool)] = Self.fields.map { key, label, _ in
+            (L(label), settings[key].isEmpty ? L("使用默认值") : settings[key], settings[key].isEmpty)
+        } + [
+            (L("引导失败时回退系统 DNS"), flag("dns-bootstrap-system-fallback"), false),
+            (L("加密 DNS 跟随出站规则"), flag("encrypted-dns-follow-outbound-mode"), false),
+            (L("DNS IPv6 查询"), settings["dns-ipv6"].isEmpty ? L("继承 IPv6 设置") : flag("dns-ipv6"), settings["dns-ipv6"].isEmpty),
+        ]
+        // A grouped list: the setting on the left, its value on the right (defaults in grey).
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(L("DNS 设置")).font(DS.heading)
@@ -43,13 +52,21 @@ struct DNSSettingsView: View {
                 Button(L("编辑")) { editing = .init(section: "General", line: nil, snapshot: text, path: core.configPath) }
                     .glassButton().disabled(!core.canChangeProfile)
             }
-            ForEach(Self.fields, id: \.0) { key, label, _ in
-                LabeledContent(L(label)) { Text(settings[key].isEmpty ? L("使用默认值") : settings[key]).textSelection(.enabled) }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1) }
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(row.0).font(DS.label).foregroundStyle(DS.ink)
+                        Spacer(minLength: 16)
+                        // Addresses read as code; words (开启, 关闭, defaults) as text.
+                        let address = row.1.contains(where: \.isNumber) || row.1.contains(".") || row.1.contains("://")
+                        Text(row.1).font(address && !row.2 ? DS.code : DS.label).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
+                            .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                    }
+                    .padding(.vertical, 11)
+                }
             }
-            LabeledContent(L("引导失败时回退系统 DNS"), value: L(["true", "1"].contains(settings["dns-bootstrap-system-fallback"]) ? "开启" : "关闭"))
-            LabeledContent(L("加密 DNS 跟随出站规则"), value: L(["true", "1"].contains(settings["encrypted-dns-follow-outbound-mode"]) ? "开启" : "关闭"))
-            LabeledContent(L("DNS IPv6 查询"), value: settings["dns-ipv6"].isEmpty ? L("继承 IPv6 设置") : L(["true", "1"].contains(settings["dns-ipv6"]) ? "开启" : "关闭"))
-        }.font(DS.small).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
+        }.padding(DS.cardPadding).glass()
     }
     private func reload() { text = core.readConfig() }
 }
