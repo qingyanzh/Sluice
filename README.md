@@ -279,6 +279,11 @@ the core and restore routes/DNS; shutdown is bounded to eight seconds.
 Set `enhanced-mode = true` and run with `sudo`. Sluice creates a utun device and routes
 `0.0.0.0/1` and `128.0.0.0/1` into it. It also points every network service's DNS at a fake-IP
 server (`198.18.0.2`), so domain rules still work for apps that ignore proxy settings.
+One table (`fakeip.rs`) maps those addresses back to names for every entry point alike, the
+HTTP/SOCKS5 listeners included, so an app that resolves through the system DNS and then
+CONNECTs to the fake address through the system proxy is routed by name too; the table is
+kept across core restarts, and an address it no longer has is routed by the name in the
+client's hello or refused, never sent to a node.
 
 Sluice's own connections are bound to the physical interface (`IP_BOUND_IF`) and use the
 real upstream DNS, so they never loop back into the TUN. When another VPN holds the default
