@@ -10,7 +10,8 @@
 - **主线**（2026-11-26）：PR #32 已合并到 `main`：智能配置模板重新设计与独立发布、本地订阅文件复制到配置文件夹、重复规则不再报错，以及安全审查的三项修复（Helper 开机启动、协议 8 的调用方 cdhash 校验与 ad-hoc 构建的 hardened runtime、WebRTC 按 STUN 报文识别）。随后版本号升到 2.0.3。
 - **安装包**：`dist/Sluice-2.0.3-{apple-silicon,intel,universal}.dmg` 已发布、未在本机安装。ad-hoc 签名，App、Helper、核心和菜单栏程序带 hardened runtime，未完成 Apple 公证。
 - **本轮验证**：内核 715 项通过、1 项忽略；Clippy 全目标通过；选定 Swift 测试 759 项、11 项跳过、零失败（排除启动真实内核相关的七组测试，见本次发布开发记录）；网站 10 项与更新源 2 项通过，模板生成一致性检查与 67 主机路由检查通过。CI 仍手动停用，T-83/T-84 真机验收未执行。
-- **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，已含于 2.0.3）；24–72 小时长跑。详见“规划 → D”。
+- **未提交**（2026-11-26）：fake IP 统一还原的重新设计（`src/fakeip.rs`、`src/router/destination.rs` 与各入口），见同日开发记录与“关键设计 → 虚拟地址”。
+- **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，已含于 2.0.3）；Gemini 桌面应用经系统代理连 fake IP 时能登录、虚拟地址表跨内核重启保留（测试矩阵 T-85，未提交）；24–72 小时长跑。详见“规划 → D”。
 
 ## 产品定位（2026-11-20 定）
 
@@ -27,6 +28,17 @@
 - `server/src/entitlement.rs`：只追加 baseline、purchase、admin、extension、refund；`licenses` 是事务内重放的投影。退款跳过相应购买，保留其余购买的原 plan/mode/付款时间；管理员绝对授权编辑在其流水位置生效，批量延长是相对操作。旧快照只有前后链与当前权益一致时才转成可退款流水；无法证明的保持当前授权并标 `manual_review`，后台隐藏自动退款操作。原有 `prev_*` 仅供历史详情，不再用于退款恢复。
 - `MenuBridgeProtocol.swift`、`MenuPeerIdentity.swift`、`SluiceMenuIPC`：请求/回复都按内核 audit trailer 取 PID，经 `proc_pidpath` 与 audit-token 绑定的 SecCode 校验同一外层 Sluice 包；带 Team ID 的构建还要求同团队且签名有效。重连需要通过校验的 ping 回复，不能仅凭端口名字隐藏回退图标。共用常用 run-loop 模式保持菜单展开时刷新；单消息最多 2 MiB，发送/回复有超时。
 - 特权 DNS journal/锁不接受链接、非当前有效用户所有、可由组/他人写入或非普通文件，备份最多 1 MiB；内核完整写入后不覆盖发布。Helper 暂存上限 512 MiB，复制过程中尺寸变化则拒绝。`tunnel_ffi` 到工作线程退出前保持 stopping，并发 stop 等待且不误停下一代。
+
+### 虚拟地址（fake IP）：一张表、一个入口（2026-11-26）
+
+- **问题的根源**：fake IP 的对应表原来由 `main.rs`（增强模式）和 `tunnel_ffi.rs`（系统扩展）各建一份，只以参数交给隧道；隧道 TCP/UDP（`tun::to_target`）和 ICMP 各写一套转换，HTTP/SOCKS5 监听（含 SOCKS5 UDP）完全没有。增强模式同时打开系统代理，读系统代理、但自己先用系统 DNS 解析的应用（Gemini 桌面应用）对代理发 `CONNECT <fake IP>`，假地址被原样交给节点，永远没有回应。表只在内存里，内核重启后旧地址在所有入口都失效；路由也不检查目标是不是假地址。
+- **设计**：
+  - `src/fakeip.rs` 的 `Pool` 是唯一的表，增强模式运行期间 `fakeip::install`（`Installed` 释放时写回并卸下），`FakeDns` 只负责回答 DNS、从它分配。地址按最近使用回收（DNS 回答和连接都算使用，顺序用递增序号，不按毫秒），每 30 秒把有变化的表写到配置所属用户缓存的 `fake-ip.tsv`（`resource_cache::atomic_write`，root 内核以该用户身份写；读回只认同一网段、普通文件、不跟随符号链接，坏行跳过）。使用记录只在距上次写入超过 10 分钟时才算变化，避免稳定使用时反复整表写入。没有安装时网段不算 Sluice 的（可能是其他程序的隧道）。
+  - `Router::destination`（`src/router/destination.rs`）是唯一的转换：fake IP 换成域名；表里没有的用握手里的名字，没有名字就拒绝；真实 IP 而握手名字属于守护（含伴随地址）或 MITM 的，换成名字；其余原样。所有入口（隧道 TCP/UDP、ICMP、HTTP CONNECT、HTTP 绝对 URI、SOCKS5 CONNECT、SOCKS5 UDP、系统扩展里的监听）先调它；`decide_with`、`decide_logged`、`dispatch_with`、`route_udp_decision_with` 再调一次（幂等），入口遗漏也不会按假地址路由。`Router::needs_name` 告诉入口要先读名字。
+  - 最后一道：`Router::refuse_fake_dial` 在 `open_as`、`open_udp`、`echo` 拒绝任何发往已安装网段的连接（`dial_refused` 计数，正常应为 0）。
+  - SOCKS5 UDP 目标被改写时（fake IP、守护名字），该目的地单独一条关联，回包地址改回客户端用的地址。HTTP 绝对 URI 指向 fake IP 时，`Host` 写成域名。
+  - 状态：`capability` 的 `fake-ip`（`persistent`/`memory`/`off`，应用显示为“虚拟地址表”，`memory` 标黄），`/v1/status` 的 `fake_ip`（条目、读回、按名字恢复、拒绝、最后检查拒绝、回收次数）。
+- **行为变化**：代理入口读名字的条件与隧道一致（守护的 443/80、配置的 `sniff-tls`/`sniff-http` 端口、MITM 可能匹配的端口、表里没有的 fake IP）；经代理连接真实 IP、握手名字属于守护或 MITM 的，改为连接那个名字（原来只有隧道这样做）。
 
 ### 内核降权（第 1–3 步已实现，Helper 尚未使用）
 
@@ -218,6 +230,13 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-26 Gemini 桌面应用登录不了：fake IP 统一由一张表、一个入口还原
+
+- **现象与定位**：装 2.0.3 后 Gemini 仍登录不上。内核日志里 Sluice 没有拦截任何 Gemini 请求；控制 API 的最近连接显示 Gemini 应用（`/Applications/Gemini.app`）连 `198.18.0.46:443` 的每条连接都上传 1554 字节、下载 0 字节，来源是 `127.0.0.1`（经系统代理）。Chrome 访问 `gemini.google.com`、`accounts.google.com` 正常。根源见“关键设计 → 虚拟地址（fake IP）”：只有隧道把 fake IP 还原成域名，代理入口把假地址交给了节点。
+- **修复**：按用户要求从设计上消除（不只给代理入口打补丁），见“关键设计 → 虚拟地址”：唯一的表 `fakeip::Pool`（按最近使用回收、跨重启保存）、唯一的转换 `Router::destination`（全部入口和路由入口都经过）、最后一道 `refuse_fake_dial`、SOCKS5 UDP 回包地址、状态显示。应用：`CoreCapability` 加“虚拟地址表”“跨重启保留”“仅内存”（英文已补），`memory` 标黄。
+- **测试**：`fakeip::tests`（分配与还原、按最近使用回收、保存与读回只认同网段、坏行与符号链接、安装与卸下）、`router::destination::tests`（三条规则、没有增强模式时不碰网段、任何出站都不发往 fake IP、守护按 fake IP 背后的名字判断，TCP 与 UDP）、`inbound::tests` 新增 4 项（HTTP CONNECT、SOCKS5 CONNECT、HTTP 绝对 URI 的 `Host`；表里没有时按握手名字或拒绝；守护在代理入口按名字判断；SOCKS5 UDP 回包地址）、`tun::tests` 新增 1 项（隧道 UDP 连 fake IP 与丢失的 fake IP），`the_audit_and_the_routing_decision_agree` 补转换后的四种目标形状。修 LRU 时 `dns::tests::pool_wraps_and_evicts` 暴露出同一毫秒内次序不定，已改为递增序号。`a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends` 的记录目标改为 `chatgpt.com:443`（与隧道一致的有意变化）。
+- **验证**：内核全量连续 3 次 728 通过、1 忽略；clippy 通过；应用 `swift build`，全量 `swift test` 794 项执行、12 跳过、0 失败。未在真机开增强模式验证（本机约束），真机用例见测试矩阵 T-85。未提交、未打包；已安装的 2.0.3 不含此修复。
 
 ### 2026-11-26 发布 2.0.3
 

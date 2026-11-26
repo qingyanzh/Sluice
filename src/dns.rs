@@ -31,60 +31,34 @@ const MAX_TTL: u32 = 86400;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CACHE: usize = 4096;
 
-/// Hands out addresses from a reserved range and remembers which domain each one stands for.
+/// Answers DNS for enhanced mode: names get addresses from the fake-IP pool
+/// ([`crate::fakeip::Pool`], which also remembers what each one stands for).
 pub struct FakeDns {
-    net: u32,
-    size: u32,
-    pool: Mutex<Pool>,
+    pool: Arc<crate::fakeip::Pool>,
     upstream: Vec<SocketAddr>,
 }
 
-struct Pool {
-    next: u32,
-    by_name: HashMap<String, u32>,
-    by_ip: HashMap<u32, String>,
-}
-
-/// Offsets 0..3 are the network address, the TUN address and the DNS address.
-const FIRST_OFFSET: u32 = 3;
-
 impl FakeDns {
+    /// With a pool of its own, kept in memory (tests, probes).
     pub fn new(net: Ipv4Addr, prefix: u8, upstream: Vec<SocketAddr>) -> Self {
-        let size = 1u32 << (32 - prefix as u32);
-        FakeDns {
-            net: u32::from(net) & !(size - 1),
-            size,
-            pool: Mutex::new(Pool { next: FIRST_OFFSET, by_name: HashMap::new(), by_ip: HashMap::new() }),
-            upstream,
-        }
+        FakeDns::with_pool(Arc::new(crate::fakeip::Pool::new(net, prefix)), upstream)
     }
 
-    pub fn addr(&self, offset: u32) -> Ipv4Addr {
-        Ipv4Addr::from(self.net + offset)
+    /// Answering from `pool`, the one installed for the running enhanced mode.
+    pub fn with_pool(pool: Arc<crate::fakeip::Pool>, upstream: Vec<SocketAddr>) -> Self {
+        FakeDns { pool, upstream }
     }
 
-    pub fn contains(&self, ip: Ipv4Addr) -> bool {
-        u32::from(ip) & !(self.size - 1) == self.net
-    }
+    pub fn pool(&self) -> &Arc<crate::fakeip::Pool> { &self.pool }
 
-    pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> {
-        self.pool.lock().unwrap().by_ip.get(&u32::from(ip)).cloned()
-    }
+    pub fn addr(&self, offset: u32) -> Ipv4Addr { self.pool.addr(offset) }
 
-    /// Returns the fake address for `name`, recycling the oldest one when the range is full.
-    pub fn alloc(&self, name: &str) -> Ipv4Addr {
-        let mut p = self.pool.lock().unwrap();
-        if let Some(&ip) = p.by_name.get(name) {
-            return Ipv4Addr::from(ip);
-        }
-        let ip = self.net + p.next;
-        p.next = if p.next + 1 >= self.size - 1 { FIRST_OFFSET } else { p.next + 1 };
-        if let Some(old) = p.by_ip.insert(ip, name.to_string()) {
-            p.by_name.remove(&old);
-        }
-        p.by_name.insert(name.to_string(), ip);
-        Ipv4Addr::from(ip)
-    }
+    pub fn contains(&self, ip: Ipv4Addr) -> bool { self.pool.contains(ip) }
+
+    pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> { self.pool.lookup(ip) }
+
+    /// The fake address for `name` (see [`crate::fakeip::Pool::alloc`]).
+    pub fn alloc(&self, name: &str) -> Ipv4Addr { self.pool.alloc(name) }
 
     /// Whether a UDP packet to `dst` is a DNS query Sluice should answer (`hijack-dns`).
     pub fn hijacks(&self, dst: SocketAddr) -> bool {

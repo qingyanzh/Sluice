@@ -32,6 +32,7 @@ tokio::task_local! {
 pub(crate) async fn preview_route<T>(future: impl Future<Output = T>) -> T {
     PREVIEW_ROUTE.scope(true, future).await
 }
+mod destination;
 mod guard;
 mod health;
 mod relay;
@@ -676,6 +677,10 @@ impl Router {
     /// Like [`decide`](Self::decide), with what is known about the client for
     /// PROCESS-NAME, SRC-IP, IN-PORT, PROTOCOL and URL-REGEX rules.
     pub async fn decide_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
+        // What the client meant (`destination`): every caller gets the same answer for a fake
+        // address or a named one, whether or not its entry point resolved it already.
+        let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
+        let target = &resolved;
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
         if let Some(decision) = self.encrypted_dns_decision(target, ctx) { return Ok(decision); }
         // The guarded path is boxed: every caller embeds this future, and the checks (probes
@@ -728,6 +733,8 @@ impl Router {
     }
 
     pub async fn decide_logged(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
+        let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
+        let target = &resolved;
         let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
         if self.webrtc_would_leak(target, ctx, &d).await {
@@ -834,6 +841,8 @@ impl Router {
 
     /// Connects to `target` through whatever the rules pick; `None` means rejected.
     pub async fn dispatch_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
+        let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
+        let target = &resolved;
         let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
         d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
@@ -931,6 +940,8 @@ impl Router {
 
     /// The decision for UDP to `target`; `None` means rejected.
     pub async fn route_udp_decision_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<Decision>> {
+        let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
+        let target = &resolved;
         if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         let d = self.decide_logged(target, ctx).await?;
         Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d))
@@ -957,6 +968,7 @@ impl Router {
 
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
+        self.refuse_fake_dial(outbound, first)?;
         if self.udp_disabled.contains(outbound) { bail!("UDP disabled for outbound {outbound:?}"); }
         if first.port == 443 && self.node_egress.get(outbound).is_some_and(|(_, block_quic)| *block_quic) {
             bail!("QUIC blocked for outbound {outbound:?} (block-quic=true): the client falls back to TCP");
@@ -1011,6 +1023,7 @@ impl Router {
     }
 
     pub async fn echo(&self, outbound: &str, destination: IpAddr, payload: &[u8]) -> Result<Vec<u8>> {
+        self.refuse_fake_dial(outbound, &Target { host: Host::Ip(destination), port: 0 })?;
         match self.outbounds.get(outbound) {
             Some(Outbound::WireGuard(node)) => node.echo(destination, payload).await,
             Some(Outbound::Masque(node)) => node.echo(destination, payload).await,
@@ -1095,6 +1108,7 @@ impl Router {
             use crate::guard::ExitFamily;
             let pinned=crate::script::pinned(&target.host_str(),target.port).map(|ip|Target {host:Host::Ip(ip),port:target.port});
             let target=pinned.as_ref().unwrap_or(target);
+            self.refuse_fake_dial(outbound, target)?;
             let proxied = !matches!(self.outbounds.get(outbound), Some(Outbound::Reject | Outbound::Direct) | None);
             // A node that tunnels addresses (WireGuard, MASQUE) needs the name resolved first.
             // A guarded name is resolved through that same node, never by this machine's DNS.

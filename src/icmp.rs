@@ -1,6 +1,5 @@
 //! Forward ICMP queries and their genuine replies/errors; never invent success.
 use crate::{
-    dns::FakeDns,
     router::Router,
     rule::{ConnInfo, Proto},
     util::Target,
@@ -121,7 +120,6 @@ pub(crate) fn translate_error(reply: &mut [u8], source: IpAddr, destination: IpA
 pub async fn forward(
     packet: IpStackUnknownTransport,
     router: Arc<Router>,
-    fake: Arc<FakeDns>,
 ) -> Result<()> {
     let protocol = packet.ip_protocol().0;
     let payload = packet.payload();
@@ -131,15 +129,9 @@ pub async fn forward(
     let Ok(_permit) = SLOTS.try_acquire() else {
         return Ok(());
     };
-    let target = match packet.dst_addr() {
-        IpAddr::V4(ip) if fake.contains(ip) => Target::new(
-            &fake
-                .lookup(ip)
-                .ok_or_else(|| anyhow::anyhow!("unknown fake IP"))?,
-            0,
-        ),
-        ip => Target::new(&ip.to_string(), 0),
-    };
+    // A fake address goes by its name (`Router::destination`); one the table lost is
+    // dropped: a ping carries no name to recover it from.
+    let target = router.destination(&Target::new(&packet.dst_addr().to_string(), 0), None)?;
     let decision = router
         .decide_with(
             &target,

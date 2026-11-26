@@ -144,28 +144,54 @@ fn tcp_info(sock: &TcpStream, proto: Proto) -> ConnInfo {
     ConnInfo::new(proto, sock.peer_addr().ok(), in_port, in_port.unwrap_or(0))
 }
 
-/// A proxy client asking for a web port while a guard is on: the name it sends next (TLS
-/// server name, HTTP `Host`) is what it is really after, which a bare address does not say and
-/// a domain may not match. Read first, as the tunnel does.
-fn names_first(router: &Router, target: &Target) -> bool {
-    !router.guard().is_empty() && matches!(target.port, 443 | 80)
+/// Whether to read the name a proxy client sends next (TLS server name, HTTP `Host`) before
+/// connecting, by the same rules as the tunnel: a guard on a web port (the name inside may be
+/// a guarded one, whatever was asked for), an address on a port configured for sniffing or
+/// one MITM may decrypt, and a fake address the table lost (only its name can route it).
+fn names_first(router: &Router, raw: &Target, target: &Target) -> bool {
+    let guard = !router.guard().is_empty() && matches!(target.port, 443 | 80);
+    let (tls, http, _) = router.sniff_ports(target.port);
+    let intercept = router.mitm().is_some_and(|m| m.may_match_port(target.port));
+    guard || router.needs_name(raw) || (matches!(target.host, crate::util::Host::Ip(_)) && (tls || http || intercept))
 }
 
 /// Tells the client it may go on (`accepted`), reads the name it then sends, and only then
-/// connects, so the guard judges the connection by that name. A refusal closes the socket.
-async fn open_after_name(mut sock: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, router: &Router, target: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
+/// resolves where it goes (`Router::destination`) and connects, so the rules, the guard and
+/// MITM judge the connection by that name. A refusal closes the socket.
+async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(mut sock: S, router: &Arc<Router>, raw: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
     // Who it is, before telling it to go on: a client that only checks it can connect (WPS's
     // pings) closes the moment it hears back, and its socket goes with it.
     ctx.process().await;
     sock.write_all(accepted).await?;
     let mut sock = Prefixed::new(early, sock);
-    let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, target.port == 443, target.port == 80).await;
+    let (tls, http, _) = router.sniff_ports(raw.port);
+    let stale = router.needs_name(raw);
+    let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, stale || tls || raw.port == 443 || router.mitm().is_some(), stale || http || raw.port == 80).await;
+    let target = match router.destination(raw, name.as_deref()) {
+        Ok(target) => target,
+        Err(error) => { debug!("{raw}: {error:#}"); return Ok(()); }
+    };
     ctx.sniffed_domain = name;
-    if let Ok(Some(mut up)) = open(router, target, &ctx).await {
+    if ctx.url.is_some() { ctx.url = Some(format!("https://{}/", target.host_str())); }
+    if let Some(kind) = intercept_for(router, &target) {
+        let mut base = ctx;
+        base.proto = if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http };
+        return match kind {
+            Intercept::Tls => crate::mitm::serve_tls(Prefixed::new(read, sock), router.clone(), target, base).await,
+            Intercept::PlainHttp => crate::mitm::serve_plain(sock, read, router.clone(), target, base).await,
+        };
+    }
+    if let Ok(Some(mut up)) = open(router, &target, &ctx).await {
         if !read.is_empty() { up.write_all(&read).await?; }
         relay(sock, up).await;
     }
     Ok(())
+}
+
+/// Where a proxy request goes before any name is read: a fake address by its name, anything
+/// else as asked. None: a fake address the table lost, which only the name sent next can route.
+fn known_destination(router: &Router, raw: &Target) -> Option<Target> {
+    if router.needs_name(raw) { None } else { router.destination(raw, None).ok() }
 }
 
 /// Connects via the router, logging failures; `Ok(None)` is a REJECT.
@@ -229,7 +255,11 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     };
 
     if method.eq_ignore_ascii_case("CONNECT") {
-        let target = Target::parse_authority(uri, 443)?;
+        let raw = Target::parse_authority(uri, 443)?;
+        let Some(target) = known_destination(&router, &raw) else {
+            let ctx = tcp_info(&sock, Proto::Https).with_url(format!("https://{}/", raw.host_str()));
+            return open_after_name(sock, &router, &raw, ctx, b"HTTP/1.1 200 Connection Established\r\n\r\n", body).await;
+        };
         if let Some(Intercept::Tls) = intercept_for(&router, &target) {
             let base = tcp_info(&sock, Proto::Https);
             base.process().await;   // before the reply, as in `open_after_name`
@@ -237,7 +267,7 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
             return crate::mitm::serve_tls(Prefixed::new(body, sock), router, target, base).await;
         }
         let ctx = tcp_info(&sock, Proto::Https).with_url(format!("https://{}/", target.host_str()));
-        if names_first(&router, &target) {
+        if names_first(&router, &raw, &target) {
             return open_after_name(sock, &router, &target, ctx, b"HTTP/1.1 200 Connection Established\r\n\r\n", body).await;
         }
         match open(&router, &target, &ctx).await {
@@ -262,7 +292,25 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
-    let target = Target::parse_authority(authority, 80)?;
+    let raw = Target::parse_authority(authority, 80)?;
+    // The request names its host twice; for an address in the URI, the `Host` header is the
+    // name it meant (a fake address the table lost has no other).
+    let host_header = lines.clone().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.trim().eq_ignore_ascii_case("host").then(|| Target::parse_authority(value.trim(), 80).ok()).flatten()
+    }).and_then(|t| match t.host { crate::util::Host::Domain(name) => Some(name), crate::util::Host::Ip(_) => None });
+    let target = match router.destination(&raw, host_header.as_deref()) {
+        Ok(target) => target,
+        Err(error) => {
+            sock.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            bail!("{raw}: {error:#}");
+        }
+    };
+    // Sent upstream: the authority the request went to, which is the name when the URI held an
+    // address that stands for one.
+    let rewritten = target.to_string() != raw.to_string();
+    let authority = if !rewritten { authority.rsplit('@').next().unwrap_or(authority).to_string() }
+        else if target.port == 80 { target.host_str() } else { format!("{}:{}", target.host_str(), target.port) };
     if !router.rewrites().is_empty() || router.scripts.has_http() || router.http_capture() {
         let base = tcp_info(&sock, Proto::Http);
         return crate::mitm::serve_plain(sock, buf, router, target, base).await;
@@ -271,7 +319,7 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     // The request goes where the absolute URI says, so that is also the Host sent upstream
     // (RFC 9112 3.2.2): a different Host header would reach a virtual host that the rules
     // and the egress guard never saw.
-    let mut out = format!("{method} {path} {version}\r\nHost: {}\r\n", authority.rsplit('@').next().unwrap_or(authority));
+    let mut out = format!("{method} {path} {version}\r\nHost: {authority}\r\n");
     for line in lines.filter(|l| !l.is_empty()) {
         let name = line.split(':').next().unwrap_or_default().trim().to_ascii_lowercase();
         if !matches!(name.as_str(), "host" | "proxy-connection" | "proxy-authorization" | "connection" | "keep-alive") {
@@ -280,7 +328,8 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
         }
     }
     out.push_str("Connection: close\r\n\r\n");
-    let ctx = tcp_info(&sock, Proto::Http).with_url(uri.to_string());
+    let mut ctx = tcp_info(&sock, Proto::Http).with_url(if !rewritten { uri.to_string() } else { format!("http://{authority}{path}") });
+    ctx.sniffed_domain = host_header;
     match open(&router, &target, &ctx).await {
         Ok(Some(mut up)) => {
             up.write_all(out.as_bytes()).await?;
@@ -307,8 +356,9 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
     sock.write_all(&reply).await?;
 
     let relay_loop = async {
-        // Destination -> outbound (None: rejected), and outbound -> its association.
-        let mut routes: HashMap<String, Option<(String, crate::live::ConnMeta)>> = HashMap::new();
+        // Destination as the client gave it -> where it goes (`Router::destination`) and through
+        // which outbound, and association key -> its association.
+        let mut routes: HashMap<String, Option<(String, crate::live::ConnMeta, Target)>> = HashMap::new();
         let mut assocs: HashMap<String, mpsc::Sender<Packet>> = HashMap::new();
         let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
         let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
@@ -319,8 +369,8 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         // ClientHello spans several Initials), so rules and the egress guard see that name
         // for a destination given only as an IP, as on the TUN.
         let mut held: HashMap<String, (Vec<Vec<u8>>, tokio::time::Instant)> = HashMap::new();
-        let sniff_quic = |target: &Target| matches!(target.host, crate::util::Host::Ip(_))
-            && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2);
+        let sniff_quic = |target: &Target| router.needs_name(target) || (matches!(target.host, crate::util::Host::Ip(_))
+            && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2));
         let mut udp_peer = None;
         let live_flows: Arc<Mutex<HashMap<String, Arc<crate::live::LiveConn>>>> = Arc::new(Mutex::new(HashMap::new()));
         let mut buf = vec![0u8; MAX_PACKET];
@@ -393,12 +443,21 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             let outbound = match routes.get(&key) {
                 Some(o) => o.clone(),
                 None => {
+                    let resolved = match router.destination(&target, sniffed.as_deref()) {
+                        Ok(resolved) => resolved,
+                        Err(e) => {
+                            debug!("UDP {target}: {e:#}");
+                            if rejected.len() >= MAX_UDP_FLOWS { rejected.clear(); }
+                            rejected.insert(key.clone(), tokio::time::Instant::now());
+                            continue;
+                        }
+                    };
                     let proto = if target.port == 443 { Proto::Quic } else { Proto::Udp };
                     let mut ctx = ConnInfo::new(proto, Some(client), in_port, bound.port());
                     ctx.sniffed_domain = sniffed;
                     ctx.stun = payloads.first().is_some_and(|data| crate::guard::is_stun_request(data));
-                    let o = match router.route_udp_decision_with(&target, &ctx).await {
-                        Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&target, &ctx, &d))),
+                    let o = match router.route_udp_decision_with(&resolved, &ctx).await {
+                        Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&resolved, &ctx, &d), resolved.clone())),
                         Err(e) => {
                             warn!("UDP {target}: {e:#}");
                             continue;
@@ -416,12 +475,17 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     o
                 }
             };
-            let Some((outbound, meta)) = outbound else { continue };
+            let Some((outbound, meta, resolved)) = outbound else { continue };
             if payloads.is_empty() { continue; }
             let payload_len: usize = payloads.iter().map(Vec::len).sum();
-            let (tx, receiver) = match assocs.get(&outbound).filter(|tx| !tx.is_closed()) {
+            // Sent somewhere other than the address the client gave (a fake address's name, a
+            // guarded name): its replies may come from any address, so this destination has an
+            // association of its own and every reply is reported as from the address it used.
+            let alias = (resolved.to_string() != target.to_string()).then(|| target.clone());
+            let assoc_key = if alias.is_some() { format!("{outbound}\n{key}") } else { outbound.clone() };
+            let (tx, receiver) = match assocs.get(&assoc_key).filter(|tx| !tx.is_closed()) {
                 Some(tx) => (tx.clone(), None),
-                None => match router.open_udp(&outbound, &target).await {
+                None => match router.open_udp(&outbound, &resolved).await {
                     Ok(UdpPipe { tx, rx }) => (tx, Some(rx)),
                     Err(e) => {
                         warn!("UDP {target} via {outbound}: {e:#}");
@@ -431,7 +495,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             };
             let mut sent = true;
             for data in payloads {
-                if tx.send(Packet { addr: target.clone(), data }).await.is_err() { sent = false; break; }
+                if tx.send(Packet { addr: resolved.clone(), data }).await.is_err() { sent = false; break; }
             }
             if !sent { continue; }
             let flow = flows.entry(key.clone()).or_insert_with(|| {
@@ -442,20 +506,21 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             flow.add(payload_len, 0);
             last_sent.insert(key, tokio::time::Instant::now());
             let Some(mut rx) = receiver else { continue };
-            assocs.insert(outbound, tx);
+            assocs.insert(assoc_key, tx);
             let relay = relay.clone();
             let live_flows = live_flows.clone();
             tokio::spawn(async move {
                 while let Some(p) = rx.recv().await {
-                    if live_flows.lock().unwrap().get(&p.addr.to_string()).is_some_and(|flow| flow.is_closed()) {
+                    let from = alias.clone().unwrap_or(p.addr);
+                    if live_flows.lock().unwrap().get(&from.to_string()).is_some_and(|flow| flow.is_closed()) {
                         continue;
                     }
                     crate::stats::add_down(p.data.len());
-                    if let Some(flow) = live_flows.lock().unwrap().get(&p.addr.to_string()) {
+                    if let Some(flow) = live_flows.lock().unwrap().get(&from.to_string()) {
                         flow.add(0, p.data.len());
                     }
                     let mut out = vec![0u8, 0, 0];
-                    if p.addr.write_socks_addr(&mut out).is_err() {
+                    if from.write_socks_addr(&mut out).is_err() {
                         continue;
                     }
                     out.extend_from_slice(&p.data);
@@ -549,7 +614,7 @@ pub async fn socks5_conn(sock: TcpStream, router: Arc<Router>) -> Result<()> {
 }
 
 async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake: Handshake, credentials: Option<(String, String)>) -> Result<()> {
-    let (command, target) = handshake.run(socks5_request(&mut sock, credentials.as_ref())).await?;
+    let (command, raw) = handshake.run(socks5_request(&mut sock, credentials.as_ref())).await?;
     if command == 3 {
         return socks5_udp_associate(sock, router).await;
     }
@@ -557,6 +622,10 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
         sock.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         bail!("unsupported SOCKS command {command} (only CONNECT and UDP ASSOCIATE)");
     }
+    let Some(target) = known_destination(&router, &raw) else {
+        let ctx = tcp_info(&sock, Proto::Tcp);
+        return open_after_name(sock, &router, &raw, ctx, &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0], Vec::new()).await;
+    };
     if let Some(kind) = intercept_for(&router, &target) {
         let base = tcp_info(&sock, if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http });
         base.process().await;   // before the reply, as in `open_after_name`
@@ -566,7 +635,7 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
             Intercept::PlainHttp => crate::mitm::serve_plain(sock, Vec::new(), router, target, base).await,
         };
     }
-    if names_first(&router, &target) {
+    if names_first(&router, &raw, &target) {
         let ctx = tcp_info(&sock, Proto::Tcp);
         return open_after_name(sock, &router, &target, ctx, &[5, 0, 0, 1, 0, 0, 0, 0, 0, 0], Vec::new()).await;
     }
@@ -583,6 +652,7 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
     #[tokio::test]
     async fn socks5_rejects_invalid_request_version_and_reserved_byte() {
         for (version, reserved) in [(4, 0), (5, 1)] {
@@ -595,7 +665,7 @@ mod tests {
     #[tokio::test]
     async fn a_pipelined_connect_hello_is_inspected_before_opening_any_outbound() {
         let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();
-        let router = Router::new(&cfg).unwrap();
+        let router = Arc::new(Router::new(&cfg).unwrap());
         router.set_network_environment(Default::default());
         let (_peer, outbound) = tokio::io::duplex(1024);
         *router.test_streams.lock().unwrap() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
@@ -814,8 +884,177 @@ mod tests {
             assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "refused at once, not sent directly to the address");
             server.await.unwrap().unwrap();
         }
-        assert!(crate::conns::recent().iter().any(|c| c.target == "203.0.113.9:443" && c.rule == "GUARD,chatgpt"),
+        // Like the tunnel: an address whose hello names a guarded service goes to that name.
+        assert!(crate::conns::recent().iter().any(|c| c.target == "chatgpt.com:443" && c.rule == "GUARD,chatgpt"),
                 "the guard judged it by the name");
+    }
+
+    /// A router whose rules send `name` DIRECT and everything else to REJECT: a connection
+    /// that is not routed by `name` fails. Its DIRECT connections go to `peer`.
+    fn fake_ip_router(name: &str, guard: &str) -> (Arc<Router>, tokio::io::DuplexStream) {
+        let cfg = crate::config::Config::parse(&format!("[Rule]\nDOMAIN,{name},DIRECT\nFINAL,REJECT\n{guard}")).unwrap();
+        let router = Arc::new(Router::new(&cfg).unwrap());
+        router.set_network_environment(Default::default());
+        let (peer, outbound) = tokio::io::duplex(65536);
+        *router.test_streams.lock().unwrap() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
+        (router, peer)
+    }
+
+    async fn serve_one(router: Arc<Router>, socks: bool) -> (TcpStream, tokio::task::JoinHandle<Result<()>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            if socks { socks5_conn(sock, router).await } else { http_conn(sock, router).await }
+        });
+        (TcpStream::connect(addr).await.unwrap(), server)
+    }
+
+    /// Asks the proxy to CONNECT to `addr` (HTTP or SOCKS5) and returns whether it said yes.
+    async fn connect_to(client: &mut TcpStream, socks: bool, addr: SocketAddr) -> bool {
+        let mut reply = vec![0u8; 64];
+        if socks {
+            client.write_all(&[5, 1, 0]).await.unwrap();
+            client.read_exact(&mut reply[..2]).await.unwrap();
+            let mut request = vec![5, 1, 0];
+            Target::from(addr).write_socks_addr(&mut request).unwrap();
+            client.write_all(&request).await.unwrap();
+            client.read_exact(&mut reply[..10]).await.is_ok() && reply[1] == 0
+        } else {
+            client.write_all(format!("CONNECT {addr} HTTP/1.1\r\nHost: {addr}\r\n\r\n").as_bytes()).await.unwrap();
+            let n = client.read(&mut reply).await.unwrap_or(0);
+            String::from_utf8_lossy(&reply[..n]).starts_with("HTTP/1.1 200")
+        }
+    }
+
+    /// 2026-11-26: the Gemini app resolved its names through the system DNS (Sluice's, in
+    /// enhanced mode), then asked the system proxy to CONNECT to the fake address it got. The
+    /// proxy sent that address to the node, which never answered. Now the proxy listeners go
+    /// by the name the address stands for, exactly as the tunnel does.
+    #[tokio::test]
+    async fn a_proxy_client_that_resolved_a_fake_address_reaches_the_name_it_meant() {
+        let pool = Arc::new(crate::fakeip::Pool::new("198.18.0.0".parse().unwrap(), 15));
+        let _installed = crate::fakeip::install(pool.clone());
+        for (socks, name) in [(false, "fake-connect.example"), (true, "fake-socks.example")] {
+            let fake = SocketAddr::new(pool.alloc(name).into(), 443);
+            let (router, mut peer) = fake_ip_router(name, "");
+            let (mut client, server) = serve_one(router, socks).await;
+            assert!(connect_to(&mut client, socks, fake).await, "{name}: told to go on");
+            client.write_all(b"hello").await.unwrap();
+            let mut got = [0u8; 5];
+            tokio::time::timeout(Duration::from_secs(2), peer.read_exact(&mut got)).await.unwrap().unwrap();
+            assert_eq!(&got, b"hello", "{name}: carried to the destination");
+            drop(client);
+            drop(peer);
+            let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+            let record = crate::conns::recent().into_iter().rev().find(|c| c.target.starts_with(name)).expect("recorded");
+            assert_eq!((record.target.as_str(), record.rule.as_str()), (format!("{name}:443").as_str(), format!("DOMAIN,{name}").as_str()));
+        }
+        // A plain request whose URI holds the fake address: sent to the name, with that name as
+        // its Host (not the address, which a virtual host would not know).
+        let name = "fake-plain.example";
+        let fake = pool.alloc(name);
+        let (router, mut peer) = fake_ip_router(name, "");
+        let (mut client, server) = serve_one(router, false).await;
+        client.write_all(format!("GET http://{fake}/page HTTP/1.1\r\nHost: {fake}\r\n\r\n").as_bytes()).await.unwrap();
+        let mut head = vec![0u8; 256];
+        let n = tokio::time::timeout(Duration::from_secs(2), peer.read(&mut head)).await.unwrap().unwrap();
+        let head = String::from_utf8_lossy(&head[..n]).to_string();
+        assert!(head.starts_with("GET /page HTTP/1.1\r\nHost: fake-plain.example\r\n"), "{head}");
+        drop((client, peer));
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+    }
+
+    /// A fake address the table no longer has (an answer cached before a restart): the name
+    /// the client then sends routes it; with no name it is refused, never sent anywhere.
+    #[tokio::test]
+    async fn a_lost_fake_address_goes_by_the_name_it_sends_or_nowhere() {
+        let pool = Arc::new(crate::fakeip::Pool::new("198.18.0.0".parse().unwrap(), 15));
+        let _installed = crate::fakeip::install(pool.clone());
+        let name = "lost-fake.example";
+        for socks in [false, true] {
+            let (router, mut peer) = fake_ip_router(name, "");
+            let (mut client, server) = serve_one(router, socks).await;
+            assert!(connect_to(&mut client, socks, "198.18.0.250:443".parse().unwrap()).await);
+            let hello = tls_hello(name);
+            client.write_all(&hello).await.unwrap();
+            let mut got = vec![0u8; hello.len()];
+            tokio::time::timeout(Duration::from_secs(2), peer.read_exact(&mut got)).await.unwrap().unwrap();
+            assert_eq!(got, hello, "the hello itself reaches {name}");
+            drop((client, peer));
+            let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+        }
+        let (router, _peer) = fake_ip_router(name, "");
+        let (mut client, server) = serve_one(router.clone(), false).await;
+        assert!(connect_to(&mut client, false, "198.18.0.251:443".parse().unwrap()).await);
+        client.write_all(b"\x16\x03\x01\x00\x02\x01\x00").await.unwrap();   // a hello with no name in it
+        let mut buf = [0u8; 8];
+        let closed = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
+        assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "closed: the app asks DNS again");
+        server.await.unwrap().unwrap();
+        assert!(router.test_streams.lock().unwrap().as_ref().is_some_and(|q| q.len() == 1), "nothing was opened");
+        assert!(pool.stats().stale_refused.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+        assert_eq!(pool.stats().dial_refused.load(std::sync::atomic::Ordering::Relaxed), 0, "refused at the gate, not at the last check");
+    }
+
+    /// The egress guard sees the name behind a fake address on the proxy listeners as on the
+    /// tunnel: the rules send everything DIRECT, the guard refuses that for its domain.
+    #[tokio::test]
+    async fn a_fake_address_of_a_guarded_name_is_guarded_on_the_proxy_listeners() {
+        let pool = Arc::new(crate::fakeip::Pool::new("198.18.0.0".parse().unwrap(), 15));
+        let _installed = crate::fakeip::install(pool.clone());
+        let name = "fake-guarded.chatgpt.com";
+        let fake = SocketAddr::new(pool.alloc(name).into(), 443);
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();
+        let router = Arc::new(Router::new(&cfg).unwrap());
+        for socks in [false, true] {
+            let (mut client, server) = serve_one(router.clone(), socks).await;
+            assert!(connect_to(&mut client, socks, fake).await);
+            client.write_all(&tls_hello(name)).await.unwrap();
+            let mut buf = [0u8; 8];
+            let closed = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
+            assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "refused, not sent directly");
+            server.await.unwrap().unwrap();
+        }
+        assert!(crate::conns::recent().iter().any(|c| c.target == format!("{name}:443") && c.rule == "GUARD,chatgpt"),
+                "judged by the guard under its name");
+    }
+
+    /// SOCKS5 UDP to a fake address: sent to the name it stands for, and every reply comes
+    /// back as from the fake address the client used (a QUIC client drops anything else).
+    #[tokio::test]
+    async fn socks_udp_to_a_fake_address_is_sent_to_its_name_and_answered_from_that_address() {
+        let pool = Arc::new(crate::fakeip::Pool::new("198.18.0.0".parse().unwrap(), 15));
+        let _installed = crate::fakeip::install(pool.clone());
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let fake = SocketAddr::new(pool.alloc("localhost").into(), echo.local_addr().unwrap().port());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nDOMAIN,localhost,DIRECT\nFINAL,REJECT").unwrap()).unwrap());
+        let mut control = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            socks5_udp_associate(socket, router).await.unwrap();
+        });
+        let mut head = [0u8; 3];
+        control.read_exact(&mut head).await.unwrap();
+        let bound = crate::udp::read_socks_addr(&mut control).await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let mut packet = vec![0, 0, 0];
+        Target::from(fake).write_socks_addr(&mut packet).unwrap();
+        packet.extend_from_slice(b"ping");
+        client.send_to(&packet, bound.to_string()).await.unwrap();
+        let mut buf = [0u8; 128];
+        let (n, from) = tokio::time::timeout(Duration::from_secs(2), echo.recv_from(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(&buf[..n], b"ping", "reached the name's real address");
+        echo.send_to(b"pong", from).await.unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buf)).await.unwrap().unwrap();
+        let (source, offset) = parse_socks_addr(&buf[3..n]).unwrap();
+        assert_eq!(source.to_string(), fake.to_string(), "answered as from the fake address it asked for");
+        assert_eq!(&buf[3 + offset..n], b"pong");
+        let live = crate::live::active().into_iter().find(|c| c.meta.target == format!("localhost:{}", fake.port())).expect("listed by its name");
+        assert_eq!(live.down.load(std::sync::atomic::Ordering::Relaxed), 4);
+        drop(control);
+        tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
     }
 
     #[tokio::test]

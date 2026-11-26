@@ -42,20 +42,6 @@ pub fn create(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(tun::Async
     Ok((dev, name))
 }
 
-/// Maps a destination seen on the TUN back to what the app asked for.
-fn to_target(dst: SocketAddr, fake: &FakeDns) -> Option<Target> {
-    match dst.ip() {
-        IpAddr::V4(v4) if fake.contains(v4) => match fake.lookup(v4) {
-            Some(domain) => Some(Target::new(&domain, dst.port())),
-            None => {
-                debug!("{dst}: unknown fake IP (stale DNS cache?), dropping");
-                None
-            }
-        },
-        ip => Some(Target { host: Host::Ip(ip), port: dst.port() }),
-    }
-}
-
 /// DNS over TCP to the tunnel's own resolver address: the retry after a truncated UDP
 /// answer. Each message is length-prefixed (RFC 1035 4.2.2).
 async fn serve_tcp_dns(mut tcp: IpStackTcpStream, fake: Arc<FakeDns>) -> Result<()> {
@@ -76,10 +62,12 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         let _ = tokio::time::timeout(Duration::from_secs(30), serve_tcp_dns(tcp, fake)).await;
         return;
     }
-    let Some(mut target) = to_target(tcp.peer_addr(), &fake) else {
-        return;
-    };
+    // The address the app connected to; `Router::destination` says what it meant.
+    let raw = Target::from(tcp.peer_addr());
     let (src, port) = (tcp.local_addr(), tcp.peer_addr().port());
+    // A fake address the table lost can only be routed by the name the app sends first.
+    let stale = router.needs_name(&raw);
+    let known = if stale { None } else { router.destination(&raw, None).ok() };
     // Who opened it, now: reading its first bytes (the TLS name) can take seconds, and a
     // short-lived client is gone by then.
     crate::process::prefetch_tunnel_owner(false, src, port);
@@ -90,17 +78,17 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     let (tls, http, _) = router.sniff_ports(port);
     let intercept = router.mitm().is_some_and(|m| m.may_match_port(port));
     let mut sniffed_domain = None;
+    let address = known.as_ref().is_none_or(|t| matches!(t.host, Host::Ip(_)));
     // With a guard, a domain is read too: the name inside may be another service's.
-    if (matches!(target.host, Host::Ip(_)) && (tls || http || intercept)) || guard_sniff {
-        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, tls || (guard_sniff && port == 443) || intercept, http || (guard_sniff && port == 80)).await;
-        sniffed_domain = name.clone();
+    if stale || (address && (tls || http || intercept)) || guard_sniff {
+        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, stale || tls || (guard_sniff && port == 443) || intercept, stale || http || (guard_sniff && port == 80)).await;
+        sniffed_domain = name;
         prefix = read;
-        // An address takes the name it carries; a domain keeps going where it was going.
-        let address = matches!(target.host, Host::Ip(_));
-        if let Some(name) = name.filter(|name| address && (router.mitm().is_some_and(|m| m.matches(name, port)) || router.guard().names_guarded(name))) {
-            target = Target::new(&name, port);
-        }
     }
+    let target = match router.destination(&raw, sniffed_domain.as_deref()) {
+        Ok(target) => target,
+        Err(error) => { debug!("TUN {src} -> {raw}: {error:#}"); return; }
+    };
     let mut tcp = crate::mitm::Prefixed::new(prefix, tcp);
     if let Some(kind) = crate::mitm::intercept_for(&router, &target) {
         let r = match kind {
@@ -168,18 +156,18 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     // Who sent it (not for the DNS answered above: that is the system resolver, every time).
     crate::process::prefetch_tunnel_owner(true, udp.local_addr(), dst.port());
 
-    let Some(mut target) = to_target(dst, &fake) else {
-        return Ok(());
-    };
+    let raw = Target::from(dst);
+    let stale = router.needs_name(&raw);
+    let known = if stale { None } else { router.destination(&raw, None).ok() };
     let mut initial = Vec::new();
-    let mut decrypt_quic = false;
     let mitm = router.mitm().filter(|m| m.may_match_port(dst.port()));
     let guard_sniff = dst.port() == 443 && !router.guard().is_empty();
-    let sniff = matches!(target.host, Host::Ip(_)) && router.sniff_ports(dst.port()).2;
+    let sniff = known.as_ref().is_none_or(|t| matches!(t.host, Host::Ip(_))) && router.sniff_ports(dst.port()).2;
     // The first datagram tells a STUN request (WebRTC address discovery) on any port.
     let webrtc = router.blocks_webrtc_leak();
     let mut sniffed_domain = None;
-    if mitm.is_some() || guard_sniff || sniff || webrtc {
+    let mut http3 = false;
+    if stale || mitm.is_some() || guard_sniff || sniff || webrtc {
         let count = udp.read(&mut buf).await?;
         if count == 0 { return Ok(()); }
         initial.push(buf[..count].to_vec());
@@ -188,16 +176,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
             loop {
                 if let Some(hello) = crate::mitm::quic_sni::inspect(&initial) {
                     sniffed_domain = hello.server_name.clone();
-                    let name = hello.server_name.as_deref().unwrap_or_else(|| match &target.host {
-                        Host::Domain(name) => name,
-                        Host::Ip(_) => "",
-                    });
-                    if hello.http3 && mitm.is_some_and(|m| m.matches(name, dst.port())) {
-                        target = Target::new(name, dst.port());
-                        decrypt_quic = true;
-                    } else if !name.is_empty() && matches!(target.host, Host::Ip(_)) && router.guard().names_guarded(name) {
-                        target = Target::new(name, dst.port());
-                    }
+                    http3 = hello.http3;
                     break;
                 }
                 if initial.len() >= 8 || initial.iter().map(Vec::len).sum::<usize>() >= 65536 { break; }
@@ -208,6 +187,11 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
             }
         }
     }
+    let target = match router.destination(&raw, sniffed_domain.as_deref()) {
+        Ok(target) => target,
+        Err(error) => { debug!("TUN UDP {} -> {raw}: {error:#}", udp.local_addr()); return Ok(()); }
+    };
+    let decrypt_quic = http3 && mitm.is_some_and(|m| m.matches(&target.host_str(), dst.port()));
     if decrypt_quic {
         let peer = udp.local_addr();
         let ctx = ConnInfo::new(Proto::Quic, Some(peer), None, dst.port());
@@ -331,9 +315,9 @@ pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
                 });
             }
             IpStackStream::UnknownTransport(packet) => {
-                let router = handle.current(); let fake = fake.clone();
+                let router = handle.current();
                 tokio::spawn(async move {
-                    if let Err(error) = crate::icmp::forward(packet, router, fake).await { debug!("ICMP: {error:#}"); }
+                    if let Err(error) = crate::icmp::forward(packet, router).await { debug!("ICMP: {error:#}"); }
                 });
             }
             _ => {}
@@ -367,11 +351,13 @@ mod tests {
     #[tokio::test]
     async fn proxy_reply_uses_original_fake_ip_and_port() {
         let fake = FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]);
+        let _installed = crate::fakeip::install(fake.pool().clone());
+        let router = Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap();
         let src: SocketAddr = "10.0.0.5:43210".parse().unwrap();
         let dst = SocketAddr::new(fake.alloc("stun.l.google.com").into(), 19302);
-        assert_eq!(to_target(dst, &fake).unwrap().to_string(), "stun.l.google.com:19302");
-        assert!(to_target("198.18.99.99:19302".parse().unwrap(), &fake).is_none());
-        assert_eq!(to_target("8.8.8.8:123".parse().unwrap(), &fake).unwrap().to_string(), "8.8.8.8:123");
+        assert_eq!(router.destination(&Target::from(dst), None).unwrap().to_string(), "stun.l.google.com:19302");
+        assert!(router.destination(&Target::new("198.18.99.99", 19302), None).is_err());
+        assert_eq!(router.destination(&Target::new("8.8.8.8", 123), None).unwrap().to_string(), "8.8.8.8:123");
         let (device, mut wire) = tokio::io::duplex(4096);
         let mut stack = IpStack::new(IpStackConfig::default(), device);
         wire.write_all(&query(src, dst)).await.unwrap();
@@ -394,6 +380,33 @@ mod tests {
         assert_eq!(&response[20..22], &19302u16.to_be_bytes());
         assert_eq!(&response[22..24], &43210u16.to_be_bytes());
         assert_eq!(&response[28..], b"reply");
+    }
+
+    /// The tunnel goes through the same gate as the proxy listeners: a fake address by the
+    /// name it stands for (rules that only know the name route it), a lost one nowhere.
+    #[tokio::test]
+    async fn tunnel_udp_to_a_fake_address_goes_by_its_name_and_a_lost_one_nowhere() {
+        let echo = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let fake = Arc::new(FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]));
+        let _installed = crate::fakeip::install(fake.pool().clone());
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nDOMAIN,localhost,DIRECT\nFINAL,REJECT").unwrap()).unwrap());
+        for (dst, reaches) in [(SocketAddr::new(fake.alloc("localhost").into(), echo.local_addr().unwrap().port()), true),
+                               (SocketAddr::new(Ipv4Addr::new(198, 18, 0, 250).into(), echo.local_addr().unwrap().port()), false)] {
+            let (device, mut wire) = tokio::io::duplex(4096);
+            let mut stack = IpStack::new(IpStackConfig::default(), device);
+            wire.write_all(&query("10.0.0.5:43212".parse().unwrap(), dst)).await.unwrap();
+            let IpStackStream::Udp(flow) = stack.accept().await.unwrap() else { panic!("UDP flow") };
+            let task = tokio::spawn(handle_udp(flow, router.clone(), fake.clone(), 1500));
+            let mut payload = [0u8; 4];
+            let got = tokio::time::timeout(Duration::from_millis(if reaches { 2000 } else { 300 }), echo.recv_from(&mut payload)).await;
+            assert_eq!(got.is_ok(), reaches, "{dst}");
+            if reaches {
+                assert!(crate::live::active().iter().any(|c| c.meta.target == format!("localhost:{}", dst.port())), "listed by its name");
+                task.abort();
+            } else {
+                tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap().unwrap();
+            }
+        }
     }
 
     #[tokio::test]
