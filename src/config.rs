@@ -611,6 +611,8 @@ pub struct Config {
     /// Loads a profile that still follows a full config's groups and rules, which is
     /// otherwise refused. Only for checks that compare such a profile with what it becomes.
     pub(crate) allow_followed_sources: bool,
+    /// Group references a Sluice template renamed (`# sluice-template-renames:`): old, new.
+    pub template_renames: Vec<(String, String)>,
 }
 
 /// Which nodes a profile's "all nodes" means (`[Node Scope]`): whole subscriptions,

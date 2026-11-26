@@ -98,6 +98,8 @@ pub struct Router {
     proxy_defs: Vec<(String, ProxyDef)>,
     ipv6: bool,
     selected: RwLock<HashMap<String, String>>,
+    /// Groups a Sluice template renamed (old reference, new): saved choices follow them.
+    group_renames: Vec<(String, String)>,
     balance: std::sync::Mutex<crate::balance::State>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
@@ -441,7 +443,8 @@ impl Router {
             sniff_tls: cfg.general.sniff_tls.clone(),
             sniff_http: cfg.general.sniff_http.clone(),
             sniff_quic: cfg.general.sniff_quic.clone(),
-            rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()),
+            rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()
+                .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
             rule_index: Default::default(),
             outbounds,
             udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
@@ -452,6 +455,7 @@ impl Router {
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
             proxy_defs: cfg.proxies.clone(),
             selected: RwLock::new(selected),
+            group_renames: cfg.template_renames.clone(),
             balance: std::sync::Mutex::new(Default::default()),
             latency: RwLock::new(HashMap::new()),
             quality: Arc::new(std::sync::Mutex::new(crate::policy::QualityHistory::default())),
@@ -1319,10 +1323,27 @@ impl Router {
         self.restore_selections_by_identity(saved, &Default::default());
     }
 
+    /// Saved choices with a template's renamed groups under their new names: a choice saved
+    /// for a group that was folded into another becomes that group's choice, unless it has
+    /// one of its own (the first old group listed wins), and a choice of a renamed group
+    /// points at its new name.
+    fn follow_renames(&self, saved: &std::collections::BTreeMap<String, String>) -> std::collections::BTreeMap<String, String> {
+        let mut out = saved.clone();
+        if self.group_renames.is_empty() { return out; }
+        let renamed = |name: &String| self.group_renames.iter().find(|(old, _)| old == name).map_or_else(|| name.clone(), |(_, new)| new.clone());
+        for value in out.values_mut() { *value = renamed(value); }
+        for (old, new) in &self.group_renames {
+            if out.contains_key(new) || self.groups.iter().any(|g| &g.name == old) { continue; }
+            if let Some(choice) = saved.get(old) { out.insert(new.clone(), renamed(choice)); }
+        }
+        out
+    }
+
     /// Restores saved choices. A chosen node that is gone under its old name is found
     /// again by identity when exactly one option of the group is that server.
     pub fn restore_selections_by_identity(&self, saved: &std::collections::BTreeMap<String, String>, identities: &std::collections::BTreeMap<String, String>) {
         let previous = self.selected.read().unwrap().clone();
+        let saved = &self.follow_renames(saved);
         {
             let mut selected = self.selected.write().unwrap();
             for group in self.groups.iter().filter(|g| g.kind == GroupKind::Select) {

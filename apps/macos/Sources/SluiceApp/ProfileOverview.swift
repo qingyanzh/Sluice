@@ -46,7 +46,13 @@ struct ProfileOverviewCard: View {
             HStack(spacing: 8) {
                 Button("调整节点…", action: scope).glassButton().disabled(!core.canChangeProfile)
                 switch kind {
-                case .smart: Button("取消托管…", action: detach).glassButton().disabled(!core.canChangeProfile)
+                case .smart:
+                    Button(core.updatingSubscriptions ? "正在检查…" : "检查模板更新") {
+                        Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+                    }
+                    .glassButton().disabled(core.updatingSubscriptions)
+                    .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
+                    Button("取消托管…", action: detach).glassButton().disabled(!core.canChangeProfile)
                         .appHelp("把 Sluice 维护的策略组和规则复制成这份配置自己的内容，之后自由修改，不再自动更新")
                 case .managed: Button("停止跟随来源…", action: detach).glassButton().disabled(!core.canChangeProfile)
                 case .custom: Button("编辑规则") { core.requestedPane = .rule }.glassButton()
@@ -69,9 +75,11 @@ struct ProfileOverviewCard: View {
         case .smart:
             let template = SmartTemplate.of(text)
             let groups = core.catalogGroups.count
+            let loaded = core.subscriptions.lazy.compactMap(\.template).first
             return [template.map { String(format: L("Sluice 模板 · %@"), L($0.title)) } ?? L("Sluice 模板"),
-                    groups > 0 ? String(format: L("%lld 个策略组"), groups) : nil,
-                    L("自动更新")].compactMap { $0 }.joined(separator: " · ")
+                    loaded.map { String(format: L("版本 %@"), $0.versionText) },
+                    loaded.map(\.sourceText) ?? L("自动更新"),
+                    groups > 0 ? String(format: L("%lld 个策略组"), groups) : nil].compactMap { $0 }.joined(separator: " · ")
         case .managed(let sources): return String(format: L("跟随 %@"), sources.joined(separator: "、"))
         case .custom:
             let config = StructuredConfig(text)
