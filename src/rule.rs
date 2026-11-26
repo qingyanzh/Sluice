@@ -155,6 +155,8 @@ pub struct ConnInfo {
     /// A request decrypted by MITM (its `url` is the full https URL).
     pub mitm: bool,
     pub internal: bool,
+    /// UDP whose first datagram is a STUN request (`guard::is_stun_request`).
+    pub stun: bool,
     process: tokio::sync::OnceCell<Option<crate::process::Owner>>,
 }
 
@@ -179,6 +181,7 @@ impl ConnInfo {
             app_remote_port: self.app_remote_port,
             mitm: false,
             internal: self.internal,
+            stun: false,
             process: self.process.clone(),
         }
     }

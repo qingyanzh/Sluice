@@ -476,6 +476,8 @@ pub struct GroupDef {
     /// of them because no subscription has nodes there (an AI group when every node is
     /// in Hong Kong), so only its fallback members remain.
     pub note: Option<&'static str>,
+    /// No usable node: the group holds only the REJECT placeholder (set on load, not parsed).
+    pub empty: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1093,6 +1095,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
             _ => bail!("template must be true or false"),
         },
         note: None,
+        empty: false,
     })
 }
 

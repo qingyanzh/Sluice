@@ -176,8 +176,10 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let mitm = router.mitm().filter(|m| m.may_match_port(dst.port()));
     let guard_sniff = dst.port() == 443 && !router.guard().is_empty();
     let sniff = matches!(target.host, Host::Ip(_)) && router.sniff_ports(dst.port()).2;
+    // The first datagram tells a STUN request (WebRTC address discovery) on any port.
+    let webrtc = router.blocks_webrtc_leak();
     let mut sniffed_domain = None;
-    if mitm.is_some() || guard_sniff || sniff {
+    if mitm.is_some() || guard_sniff || sniff || webrtc {
         let count = udp.read(&mut buf).await?;
         if count == 0 { return Ok(()); }
         initial.push(buf[..count].to_vec());
@@ -232,6 +234,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let proto = if dst.port() == 443 { Proto::Quic } else { Proto::Udp };
     let mut ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
     ctx.sniffed_domain = sniffed_domain;
+    ctx.stun = initial.first().is_some_and(|data| crate::guard::is_stun_request(data));
     let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
         return Ok(());
     };

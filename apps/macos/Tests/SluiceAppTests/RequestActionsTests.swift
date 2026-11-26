@@ -78,7 +78,10 @@ final class RequestActionsTests: XCTestCase {
         XCTAssertEqual(rules.count, 3)
         let retargeted = try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "OLD.example", policy: "REJECT", to: config)
         XCTAssertEqual(StructuredConfig(retargeted).rules.map(\.value.serialised), ["DOMAIN-SUFFIX,old.example,REJECT", "FINAL,DIRECT"])
-        XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "old.example", policy: "Proxy", to: config))
+        // The same condition and policy again is not a failure: the rule is already there.
+        XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN-SUFFIX", value: "old.example", policy: "Proxy", to: config)) { error in
+            XCTAssertEqual(error as? RuleAlreadyExists, RuleAlreadyExists(rule: "DOMAIN-SUFFIX,old.example", policy: "Proxy"))
+        }
         XCTAssertThrowsError(try RequestRules.adding(type: "GEOIP", value: "CN", policy: "Proxy", to: config), "not a condition a request offers")
         XCTAssertThrowsError(try RequestRules.adding(type: "DOMAIN", value: "a,b", policy: "Proxy", to: config))
     }

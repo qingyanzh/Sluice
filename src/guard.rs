@@ -236,13 +236,31 @@ pub fn is_webrtc_discovery(port: u16) -> bool {
     matches!(port, 3478 | 3479 | 5349 | 5350 | 19302..=19309)
 }
 
-/// A web browser's process (its helpers and Safari's WebKit processes included): where a web
-/// page can run WebRTC and read the address it learns. Native apps (meeting, game, chat) use
-/// STUN for their own calls, often over DIRECT on purpose, and are left to their rules.
+/// A STUN request (RFC 8489; TURN's Allocate is one too) on any port: how WebRTC asks a server
+/// which address it comes from. Sites run STUN and TURN on ports of their own (TURN often on
+/// 443), so the port alone does not tell. Indications and responses are not asked for.
+pub fn is_stun_request(data: &[u8]) -> bool {
+    if data.len() < 20 || data[0] & 0xC0 != 0 || data[4..8] != [0x21, 0x12, 0xA4, 0x42] { return false; }
+    let length = usize::from(u16::from_be_bytes([data[2], data[3]]));
+    let kind = u16::from_be_bytes([data[0], data[1]]);
+    length % 4 == 0 && length == data.len() - 20 && kind & 0x0110 == 0
+}
+
+/// A web browser's process (its helpers and every WebKit view's processes included): where a
+/// web page can run WebRTC and read the address it learns. Native apps (meeting, game, chat)
+/// use STUN for their own calls, often over DIRECT on purpose, and are left to their rules.
+/// Besides the browsers named here, any Chromium-family browser (its helpers live in
+/// `<Name> Framework.framework/…/Helpers/`) and any Firefox-family one (`firefox`,
+/// `plugin-container`) counts; Electron and CEF apps, which ship Chromium for their own
+/// windows, do not.
 pub fn is_browser(path: &str) -> bool {
     const BROWSERS: [&str; 11] = ["/Google Chrome.app/", "/Google Chrome Canary.app/", "/Chromium.app/", "/Microsoft Edge.app/",
         "/Brave Browser.app/", "/Arc.app/", "/Opera.app/", "/Vivaldi.app/", "/Firefox.app/", "/Safari.app/", "/com.apple.WebKit."];
-    BROWSERS.iter().any(|b| path.contains(b))
+    if BROWSERS.iter().any(|b| path.contains(b)) { return true; }
+    let chromium = path.contains(" Framework.framework/") && path.contains("/Helpers/")
+        && !path.contains("/Electron Framework.framework/") && !path.contains("/Chromium Embedded Framework.framework/");
+    let firefox = path.contains(".app/Contents/MacOS/") && matches!(path.rsplit('/').next(), Some("firefox" | "plugin-container"));
+    chromium || firefox
 }
 
 fn flag(name: &str, value: &str) -> Result<bool> {
@@ -570,7 +588,15 @@ impl Guard {
         if let Host::Domain(name) = &target.host {
             if let Some(index) = self.domain_guard(name) {
                 if let (Some(path), Some(identity)) = (path, &identity) {
-                    self.visited(path, index, now);
+                    if self.visited(path, index, now) {
+                        // Its companion connections from before the visit that did not go through
+                        // the guard, whatever their exit: closed now, before this connection
+                        // carries anything, so they reconnect through the guard and nothing of the
+                        // service rides on them. Waiting for the audit (4 s) left Chrome's Gemini
+                        // sign-in to be cut midway (2026-11-26).
+                        let closed = self.close_unguarded_companions(path, index);
+                        if closed > 0 { log::warn!("egress guard {}: closed {closed} earlier companion connection(s) of {path}", self.config.defs[index].name); }
+                    }
                     if self.suspect(path, identity, index, now) {
                         // What it opened before it showed itself and still runs at the real
                         // address: closed, so it reconnects through the guard.
@@ -897,11 +923,45 @@ impl Guard {
         out
     }
 
-    fn visited(&self, path: &str, index: usize, now: Instant) {
-        if self.config.defs[index].companions.is_empty() { return; }
+    /// Records a visit; true when it starts a new companion window (none was running).
+    fn visited(&self, path: &str, index: usize, now: Instant) -> bool {
+        if self.config.defs[index].companions.is_empty() { return false; }
         let mut visits = self.visits.lock().unwrap();
         if visits.len() > 1024 { visits.retain(|_, at| now.saturating_duration_since(*at) < COMPANION_WINDOW); }
-        visits.insert((path.to_string(), index), now);
+        visits.insert((path.to_string(), index), now).is_none_or(|at| now.saturating_duration_since(at) >= COMPANION_WINDOW)
+    }
+
+    /// Closes `path`'s open connections to guard `index`'s companion hosts that did not go
+    /// through the guard, so they reconnect through it.
+    fn close_unguarded_companions(&self, path: &str, index: usize) -> usize {
+        let mut closed = 0;
+        for conn in crate::live::active() {
+            let m = &conn.meta;
+            if m.client.path.as_deref() != Some(path) || conn.is_closed() || !self.unguarded_companion_of(m, index) { continue; }
+            conn.close();
+            closed += 1;
+        }
+        closed
+    }
+
+    /// A connection to guard `index`'s companion hosts that did not go through the guard.
+    fn unguarded_companion_of(&self, m: &crate::live::ConnMeta, index: usize) -> bool {
+        if m.client.internal || m.guard.is_some() || m.outbound == "REJECT" { return false; }
+        let under = |name: &str, suffix: &str| { let name = name.trim_end_matches('.').to_ascii_lowercase(); name == *suffix || name.ends_with(&format!(".{suffix}")) };
+        let names = [Some(split_target(&m.target).0), m.name.clone()];
+        names.iter().flatten().any(|n| self.config.defs[index].companions.iter().any(|s| under(n, s)))
+    }
+
+    /// A just-listed connection to companion hosts made outside the guard although its program
+    /// has reached the service within the window: routed before the visit, listed after the
+    /// visit's sweep. The guard to close it for.
+    pub fn missed_companion(&self, m: &crate::live::ConnMeta, now: Instant) -> Option<usize> {
+        let path = m.client.path.as_deref()?;
+        let visits = self.visits.lock().unwrap();
+        (0..self.config.defs.len()).find(|&index| {
+            visits.get(&(path.to_string(), index)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW)
+                && self.unguarded_companion_of(m, index)
+        })
     }
 
     fn bundle_of(&self, path: &str) -> Option<String> {
@@ -921,6 +981,13 @@ impl Guard {
     pub(crate) fn record_exit_for_test(&self, index: usize, node: &str, state: State) {
         self.exits.lock().unwrap().insert((index, node.to_string()),
             Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: crate::live::now_ms() });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_exit_ips_for_test(&self, index: usize, node: &str, ips: &[&str]) {
+        self.exits.lock().unwrap().insert((index, node.to_string()), Exit {
+            state: State::Verified, ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(), error: None,
+            checked: Instant::now(), checked_ms: crate::live::now_ms() });
     }
 
     /// Verified and still within the recheck interval.
@@ -1699,6 +1766,49 @@ mod tests {
     }
 
     #[test]
+    fn stun_requests_are_recognised_by_their_format_on_any_port() {
+        let request = |kind: u16, attributes: &[u8]| {
+            let mut m = kind.to_be_bytes().to_vec();
+            m.extend((attributes.len() as u16).to_be_bytes());
+            m.extend([0x21, 0x12, 0xA4, 0x42]);
+            m.extend([7u8; 12]);
+            m.extend(attributes);
+            m
+        };
+        assert!(is_stun_request(&request(0x0001, &[])), "Binding request");
+        assert!(is_stun_request(&request(0x0003, &[0, 0x19, 0, 4, 17, 0, 0, 0])), "TURN Allocate request");
+        assert!(!is_stun_request(&request(0x0101, &[])), "a response is not asked for");
+        assert!(!is_stun_request(&request(0x0011, &[])), "an indication (keepalive) is not discovery");
+        let mut wrong_length = request(0x0001, &[0, 0x19, 0, 4, 17, 0, 0, 0]);
+        wrong_length.pop();
+        assert!(!is_stun_request(&wrong_length));
+        let mut no_cookie = request(0x0001, &[]);
+        no_cookie[4] = 0;
+        assert!(!is_stun_request(&no_cookie));
+        assert!(!is_stun_request(&[0xC3, 0, 0, 0, 1, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0x44, 0xD0, 0, 0]), "a QUIC Initial");
+        assert!(!is_stun_request(&[]));
+    }
+
+    #[test]
+    fn browsers_are_recognised_by_family_and_embedded_chromium_apps_are_not() {
+        for path in [
+            "/Applications/Google Chrome Beta.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/131/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
+            "/Applications/Comet.app/Contents/Frameworks/Comet Framework.framework/Versions/1/Helpers/Comet Helper.app/Contents/MacOS/Comet Helper",
+            "/Applications/Firefox Developer Edition.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container",
+            "/Applications/Tor Browser.app/Contents/MacOS/firefox",
+            "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking",
+            "/Applications/Safari.app/Contents/MacOS/Safari",
+        ] { assert!(is_browser(path), "{path}"); }
+        for path in [
+            "/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/chrome_crashpad_handler",
+            "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper",
+            "/Applications/Spotify.app/Contents/Frameworks/Chromium Embedded Framework.framework/Helpers/Spotify Helper",
+            "/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting",
+            "/usr/bin/curl",
+        ] { assert!(!is_browser(path), "{path}"); }
+    }
+
+    #[test]
     fn parses_guards_and_section_settings() {
         let d = def();
         assert_eq!(d.domains, ["chatgpt.com", "openai.com"]);
@@ -1736,6 +1846,44 @@ mod tests {
         for name in ["notchatgpt.com", "chatgpt.com.evil.test", "example.com"] {
             assert_eq!(g.matches(&Target::new(name, 443), None), None, "{name}");
         }
+    }
+
+    #[test]
+    fn visiting_the_service_reconnects_earlier_unguarded_companion_connections() {
+        let mut c = GuardConfig::default();
+        c.set(r#"gemini = domains="gemini.google.com", companions="accounts.google.com,gstatic.com", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let chrome = "/Applications/VisitChrome.app/Contents/MacOS/VisitChrome";
+        let other = "/Applications/VisitOther.app/Contents/MacOS/VisitOther";
+        g.dismiss_suspect(chrome);
+        g.record_exit_ips_for_test(0, "node-allowed", &["203.0.113.5"]);
+        let open = |target: &str, outbound: &str, guard: Option<&str>, path: &str| crate::live::register(crate::live::ConnMeta {
+            network: "tcp", target: target.into(), outbound: outbound.into(), guard: guard.map(Into::into),
+            client: crate::conns::Client { path: Some(path.into()), ..Default::default() }, ..Default::default()
+        });
+        let direct = open("accounts.google.com:443", "DIRECT", None, chrome);
+        let elsewhere = open("ssl.gstatic.com:443", "node-hk", None, chrome);
+        let allowed = open("www.gstatic.com:443", "node-allowed", None, chrome);
+        let guarded = open("accounts.google.com:443", "node-hk", Some("gemini"), chrome);
+        let unrelated = open("example.org:443", "DIRECT", None, chrome);
+        let other_program = open("accounts.google.com:443", "DIRECT", None, other);
+        let t0 = Instant::now();
+        assert_eq!(g.matches_at(&Target::new("gemini.google.com", 443), Some(chrome), t0), Some(0));
+        assert!(direct.is_closed() && elsewhere.is_closed() && allowed.is_closed(),
+                "every earlier companion connection outside the guard reconnects through it, whatever its exit");
+        assert!(!guarded.is_closed() && !unrelated.is_closed() && !other_program.is_closed());
+        // Within the window new companion connections are guarded when made: a repeat visit closes nothing.
+        let later = open("fonts.gstatic.com:443", "DIRECT", None, chrome);
+        g.matches_at(&Target::new("gemini.google.com", 443), Some(chrome), t0 + Duration::from_secs(5));
+        assert!(!later.is_closed());
+        // Routed before the visit but listed only after its sweep (connecting took a while):
+        // the check once listed catches it; outside the window, or guarded, nothing is missed.
+        assert_eq!(g.missed_companion(&later.meta, t0 + Duration::from_secs(6)), Some(0));
+        assert_eq!(g.missed_companion(&guarded.meta, t0 + Duration::from_secs(6)), None);
+        assert_eq!(g.missed_companion(&other_program.meta, t0 + Duration::from_secs(6)), None);
+        assert_eq!(g.missed_companion(&unrelated.meta, t0 + Duration::from_secs(6)), None);
+        assert_eq!(g.missed_companion(&later.meta, t0 + Duration::from_secs(5) + COMPANION_WINDOW), None);
+        for conn in [direct, elsewhere, allowed, guarded, unrelated, other_program, later] { crate::live::unregister(conn.id); }
     }
 
     #[test]
@@ -1963,12 +2111,12 @@ mod tests {
         assert!(!good.is_closed() && !unrelated.is_closed(), "what follows the guard, and what no guard is about, keeps going");
         assert!(unguarded_domain.is_closed() && bad_exit.is_closed());
         assert!(!companion_before_visit.is_closed(), "a shared host is not the service's by itself");
-        // Once the browser has used the service, its earlier telemetry connection is the service's too.
+        // Once the browser uses the service, its earlier telemetry connection (DIRECT) is the
+        // service's too: closed at the visit itself, before the audit comes round.
         g.matches_at(&Target::new("claude.anthropic.com", 443), Some(browser), t0);
-        let found = g.audit(&live, &direct, t0 + Duration::from_secs(1));
-        assert_eq!(found.iter().map(|v| v.why).collect::<Vec<_>>(), vec!["companion"]);
         assert!(companion_before_visit.is_closed());
-        assert!(g.status_json(&|_| Vec::new()).contains(r#""violation_total":6"#));
+        assert!(g.audit(&live, &direct, t0 + Duration::from_secs(1)).is_empty());
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""violation_total":5"#));
         for c in all { crate::live::unregister(c.id); }
         assert_eq!(split_target("[2001:db8::1]:443"), ("2001:db8::1".into(), 443));
         assert_eq!(split_target("a.example:80"), ("a.example".into(), 80));

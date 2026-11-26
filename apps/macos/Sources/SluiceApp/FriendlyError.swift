@@ -22,6 +22,14 @@ struct FriendlyError: Equatable {
             return FriendlyError(headline: "配置第 \(line) 行有误", hint: "在「配置 · 文本」中检查该行及其引用的节点、策略组，保存并校验通过后重试", detail: raw)
         }
         let text = raw.lowercased()
+        // A file in Desktop, Documents, Downloads or iCloud Drive: macOS privacy protection, not
+        // missing administrator rights, so repairing the Helper would not help.
+        if ["permission denied", "operation not permitted"].contains(where: text.contains), let file = ProtectedFolder.file(in: raw) {
+            let name = (file.path as NSString).lastPathComponent
+            return FriendlyError(headline: String(format: L("macOS 不允许读取「%@」里的文件"), L(file.folder)),
+                                 hint: String(format: L("Sluice 内核（增强模式下由辅助程序运行）不能读取「桌面」「文稿」「下载」和 iCloud 云盘里的文件。点「复制到配置文件夹」，Sluice 会把「%@」复制到自己的配置文件夹并改用这份副本"), name),
+                                 detail: raw)
+        }
         for (patterns, headline, hint) in rules where patterns.contains(where: { text.contains($0) }) {
             return FriendlyError(headline: headline, hint: hint, detail: raw)
         }
@@ -62,7 +70,7 @@ struct FriendlyError: Equatable {
         (["certificate", "tls", "ssl", "handshake"], "安全连接失败", "服务器证书无效，或当前网络拦截了连接：确认地址以 https:// 开头且拼写正确，在公共网络中可更换网络后重试"),
         (["dns", "lookup", "resolve", "nodename nor servname"], "无法解析服务器地址", "确认已联网，并检查地址中的域名拼写，切换网络后等待连接恢复再试"),
         (["connection refused", "connect error", "network is unreachable", "no route"], "无法连接到服务器", "确认已联网，如该服务需要代理才能访问，先开启系统代理再重试"),
-        (["permission denied", "operation not permitted"], "没有足够的权限", "增强模式需要管理员授权：在「设置 › 网络接管 › 代理辅助程序」中点「修复辅助程序」，按系统提示完成授权"),
+        (["permission denied", "operation not permitted"], "没有足够的权限", "查看下方详情中被拒绝的文件或操作。开启增强模式时出现，在「设置 › 网络接管 › 代理辅助程序」中点「修复辅助程序」，按系统提示完成授权；读取订阅文件时出现，在「节点」页重新添加这个文件，Sluice 会把它复制到自己的配置文件夹"),
         (["unknown subscription"], "策略组引用了不存在的订阅", "在「策略」页编辑该组，移除已删除的订阅后保存"),
         (["unknown policy", "unknown proxy", "refers to", "no such group"], "引用了不存在的节点或策略组", "在「策略」或「规则」页把它替换为现有的节点或策略组，保存后重试"),
         (["regex", "regular expression"], "过滤规则不是有效的正则表达式", "把节点过滤改成有效的正则，例如：香港|HK|日本，留空表示不过滤"),

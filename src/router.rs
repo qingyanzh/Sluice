@@ -397,7 +397,9 @@ impl Router {
             }
         }
         for g in &cfg.groups {
-            if matches!(g.kind, GroupKind::Smart { .. }) {
+            // A smart group whose `use=` has no nodes yet holds only the REJECT placeholder, as
+            // other groups do (a profile started from Sluice's rules before any node is added).
+            if matches!(g.kind, GroupKind::Smart { .. }) && !g.empty {
                 if let Some(bad) = g.options.iter().find(|name| !outbounds.contains_key(*name) || matches!(name.as_str(), "DIRECT" | "REJECT")) {
                     bail!("smart group {:?} requires proxy nodes; {bad:?} is a built-in policy or nested group", g.name);
                 }
@@ -889,7 +891,21 @@ impl Router {
         if last_error.is_some() || stream.is_none() { d.traffic.end(); }
         if let Some(error) = last_error { return Err(error); }
         let meta = self.live_meta(&d, target, ctx);
-        Ok(stream.map(|s| crate::stats::counted_live(s, meta)))
+        Ok(stream.map(|s| self.counted_live(s, meta)))
+    }
+
+    /// Lists the stream as an active connection, then checks it once listed: a companion
+    /// connection routed before its program reached the guarded service, but listed only after
+    /// the visit closed the program's earlier companion connections, is closed here (connecting
+    /// can take seconds). Either the visit's sweep or this check sees it.
+    fn counted_live(&self, stream: BoxStream, meta: crate::live::ConnMeta) -> BoxStream {
+        let live = crate::live::register(meta);
+        if let Some(index) = self.guard.missed_companion(&live.meta, std::time::Instant::now()) {
+            live.close();
+            warn!("egress guard {}: closed {} of {}: companion host made outside the guard as the service was reached",
+                  self.guard.config.defs[index].name, live.meta.target, live.meta.client.path.as_deref().unwrap_or("unknown"));
+        }
+        crate::stats::counted_registered(stream, live)
     }
 
     /// What `/v1/connections/active` and the guard's audit know about a stream opened for `d`.
@@ -1060,7 +1076,7 @@ impl Router {
     /// close it like any other (MITM upstreams included).
     pub async fn connect_decided(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
         let opened = self.open_as(&d.outbound, target, self.exit_family(d)).await?;
-        Ok(opened.map(|s| crate::stats::counted_live(s, self.live_meta(d, target, ctx))))
+        Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
     }
 
     fn smart_node(&self, outbound: &str) -> bool {

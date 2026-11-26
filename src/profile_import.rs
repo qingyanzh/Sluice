@@ -1815,6 +1815,24 @@ rule-providers:
         assert!(smart_profile(BASE, "smart-cn", &[]).is_ok(), "nodes can all come from the node library");
     }
 
+    /// A custom profile started from Sluice's rules before any node exists: its `AI 自动`
+    /// smart group has no nodes yet and holds the REJECT placeholder like the other groups,
+    /// which must still load (a written `smart, REJECT` stays an error, see router tests).
+    #[tokio::test]
+    async fn rules_copied_from_a_template_load_before_any_node_exists() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-empty-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap().to_string())].into_iter().collect();
+            let detached = detach(&smart_profile(BASE, variant, &[]).unwrap(), &sources).unwrap();
+            let mut cfg = Config::parse(&detached.text).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            let smart = cfg.groups.iter().find(|g| g.name == "AI 自动").unwrap();
+            assert!(smart.empty && smart.options == ["REJECT"], "{variant}: {:?}", smart.options);
+            crate::router::Router::new(&cfg).unwrap();
+        }
+    }
+
     #[test]
     fn references_are_renamed_only_where_they_stand_alone() {
         assert_eq!(replace_reference("A = select, @S/group/X, @S/group/XY\nOR,((DOMAIN,a)),@S/group/X", "@S/group/X", "X"),

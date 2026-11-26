@@ -25,8 +25,9 @@ fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 export SLUICE_CHECK_NTP=0
 check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
-# Patching the helper invalidates its signature; sign it again before launchd loads it.
-if ! scripts/record-core-cdhash.sh "$helper" "$core" || ! codesign -f -s - "$helper"; then
+# Patching the helper invalidates its signature; sign it again before launchd loads it. It is
+# also the test client, and the helper only answers hardened ad-hoc clients (DYLD injection).
+if ! scripts/record-core-cdhash.sh "$helper" "$core" || ! codesign -f -s - -o runtime "$helper"; then
   echo "failed to embed core cdhashes and sign helper"
   exec 1>&3 2>&1
   cat "$out"
