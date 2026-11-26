@@ -9,10 +9,8 @@
 - **已发布**：正式版 2.0.2（2026-11-25），发布源码提交 `781176a`。Apple 芯片、Intel、通用 DMG 共用构建号 `20261125144044`；官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板已上线。服务端源码相对 2.0.1 不变，保留原二进制与两个服务进程，数据库仍为 schema 13；回滚备份在 `/root/sluice-upgrade-backups/release-2.0.2.ngszi5oi`。
 - **主线**：PR #31 已合并到 `main`（`8b74eac`）。包含 2.0.1 之后的网络保护、Claude 账号文件夹交换、离线审查修复、规划 G 第 1–4 部分、内核降权第 1–3 步，以及设置窗口、IPv6 直连和系统代理夺回修复。此前记录中的“未提交/未合并”描述为当时状态。
 - **主线**（2026-11-26）：PR #32 已合并到 `main`：智能配置模板重新设计与独立发布、本地订阅文件复制到配置文件夹、重复规则不再报错，以及安全审查的三项修复（Helper 开机启动、协议 8 的调用方 cdhash 校验与 ad-hoc 构建的 hardened runtime、WebRTC 按 STUN 报文识别）。随后版本号升到 2.0.3。
-- **2.0.3 已打包、未发布**：`dist/Sluice-2.0.3-{apple-silicon,intel,universal}.dmg`，构建号 `20261126131752`，ad-hoc 签名，App、Helper、核心、菜单栏程序都带 hardened runtime，未运行 `site-release`、未改官网与更新源、未在本机安装。何时发布由所有者决定。
-- **模板与签名 GeoSite 待上传**：已生成并验证，交给部署 agent，步骤见 `deploy/UPGRADE-GUIDE.zh.md` 第一节。
-- **安装包**：`dist/Sluice-2.0.2-{apple-silicon,intel,universal}.dmg`，均已发布、未在本机安装。仍为 ad-hoc 签名，未完成 Apple 公证。
-- **本次发布验证**：内核 `cargo test --locked --lib` 705 项通过、1 项忽略；Clippy 全目标通过；Swift 选定测试 755 项、11 项跳过、零失败（排除 `MainFlowTests`、`TakeoverLifecycleTests`、`GlobalNodeTestTests`、`AppBatchRegressionTests`、`NodeLibraryCoreTests`、`NodeLibraryMigrationCoreTests`、`ProxyChainTests`，避免启动真实内核）；网站 10 项、更新源 2 项通过。GitHub `CI` 仍手动停用，真机验收仍待执行。
+- **2.0.3 发布进行中**：所有者于 2026-11-26 要求将最新 GitHub 主线部署到网关。复用并重新核验 `1527f99` 已准备的三份 DMG，构建号 `20261126131752`；新官网、签名更新源、模板与 GeoSite 已生成，等待上传与公网验收。本机仍不安装应用、不更新 Helper、不接管网络。
+- **本轮验证**：内核 715 项通过、1 项忽略；Clippy 全目标通过；选定 Swift 测试 759 项、11 项跳过、零失败（排除启动真实内核相关的七组测试，见本次发布开发记录）；网站 10 项与更新源 2 项通过，模板生成一致性检查与 67 主机路由检查通过。CI 仍手动停用，T-83/T-84 真机验收未执行。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，未提交，2026-11-26）；24–72 小时长跑。详见“规划 → D”。
 
 ## 产品定位（2026-11-20 定）
@@ -221,6 +219,12 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-26 发布 2.0.3（进行中）
+
+- **范围**：用户要求发布 GitHub 最新主线 `1527f99`。复用同构建号 `20261126131752` 的三架构 DMG，SHA-256 与已有打包记录一致；更新官网、三个签名更新源，以及模板 `2026112501`（最低应用 2.0.3）和签名 GeoSite，旧版继续用内置模板。
+- **清理与备份**：部署前确认服务器无构建任务，清理约 2.9 GB 过期服务端 debug 测试缓存；清理后根盘可用约 22 GB、数据盘约 18 GB，服务正常。当前/回滚版本、下载包、数据库、备份、服务 release 缓存与独立扩展均保留。回滚备份 `/root/sluice-upgrade-backups/release-2.0.3.enpcazaj` 包含 SQLite 在线一致性快照（schema 13、完整性通过）、原官网、更新源、模板及服务二进制。
+- **验证**：内核 `cargo test --locked --lib` 715 通过/1 忽略；全目标 Clippy 通过；Swift 759 项/11 跳过/零失败，排除 `MainFlowTests`、`TakeoverLifecycleTests`、`GlobalNodeTestTests`、`AppBatchRegressionTests`、`NodeLibraryCoreTests`、`NodeLibraryMigrationCoreTests`、`ProxyChainTests`。网站 10 项与更新源 2 项通过，模板生成一致性与两套模板 67 个主机路由检查通过。三份包的版本、构建号、架构、公钥、代码签名、hardened runtime 和 Helper RunAtLoad 已核验；三个 DMG、两份模板及 GeoSite 的 Ed25519 签名用发布公钥独立验证通过。本机没有启动代理内核、安装应用、操作 Helper 或网络接管；T-83/T-84 仍待专用机验收。
 
 ### 2026-11-26 2.0.3 打包；模板与签名 GeoSite 生成并交给部署
 
