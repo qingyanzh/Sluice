@@ -2,6 +2,89 @@
 
 > 本文档写给执行部署的人或 AI 助手（例如 ChatGPT）。请**逐步执行、每步核对输出**，遇到与预期不符的情况就停下来报告，不要猜测或跳过。
 
+## 当前要做的（2026-11-26）：发布智能配置模板与签名 GeoSite
+
+只上传静态文件，**不重编服务、不动数据库、不改网站、不发布 2.0.3 安装包或更新源**（2.0.3 的 DMG 何时发布由所有者决定）。设计与发布流程见 `docs/release.md`“只更新智能配置模板”和 `docs/development.md` 规划 H。
+
+### 背景
+
+- 新模板版本 `2026112501`，头部 `# sluice-template-min-app: 2.0.3`：线上 2.0.2 会继续用自带模板，不受影响；2.0.3 起使用。所以这次直接全量发布，不带 `# sluice-template-rollout:`。
+- 新增 `geosite.dat` 与 `geosite.dat.sig`：2.0.3 的智能配置从这里读签名的 GeoSite 数据库（`sluice:geosite`），取不到或校验失败时回退到 GitHub 上的 MetaCubeX。发布前已用这份数据库经 `scripts/check-templates.py` 核对两套模板共 67 个主机的路由，全部通过。
+- 所有文件都用发布（Sparkle）Ed25519 密钥签名，内核用 `resources/sparkle-public-key.txt` 校验。
+
+### 1. 待上传的文件
+
+在所有者的 Mac 上已生成并验证（2026-11-26，`deploy/downloads/templates/`，该目录不进 Git）：
+
+| 文件 | 字节 | SHA-256 |
+| --- | --- | --- |
+| `geosite.dat` | 4357159 | `ae35a23f40a8e0486f0ed1723780ba6805a9f917a51ff30441eb2c41f688244c` |
+| `geosite.dat.sig` | 89 | `d5308369f6e5afaa5af5f5ab3cfa58037b780c464a88116f0fe677dd59357847` |
+| `smart-cn.yaml` | 6187 | `8c4da4e46e9e14ebea2f9f106dc1cd0f28bb0ac6eb1a5f5bda9b9338a7f57134` |
+| `smart-cn.yaml.sig` | 89 | `919d92f15701723965a6af1ab2a19adcae7ab0c1397115dccbc2e12ae437ddb0` |
+| `smart-global.yaml` | 6184 | `fca25e3bb958703d4934a155676ffca0fa0be19fc4fc9fdbca471ec874f1bb8d` |
+| `smart-global.yaml.sig` | 89 | `53b0a2e3ff561c9350e5e22a60266d806985cfcf464ba43ef71d031bf59ed21b` |
+
+先在本机核对：
+
+```bash
+shasum -a 256 deploy/downloads/templates/*
+```
+
+不在那台 Mac 上、或校验值对不上时，**不要手改文件**，在有签名密钥（`~/.config/sluice/sparkle_private.key`）和已构建 `apps/macos`（提供 Sparkle 的 `sign_update`）的机器上，于 `main` 最新提交重新生成：
+
+```bash
+SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/publish-templates.sh deploy/downloads
+```
+
+脚本会下载最新 geosite.dat、核对路由，失败就什么都不写。重新生成后 geosite.dat 及其签名的校验值会与上表不同（上游每天更新），两份模板与其签名应与上表一致；以重新生成的为准，并把新的校验值记进 `docs/development.md` 的开发记录。
+
+### 2. 部署前检查（服务器上）
+
+按 `AGENTS.md` 与 `deploy/README.md`“Pre-deployment cleanup”：
+
+```bash
+df -h / /data
+pgrep -fl 'cargo|rustc' || echo "no build running"
+mountpoint -q /srv/sluice/downloads && echo mounted
+ls -la /srv/sluice/downloads/templates/
+```
+
+确认没有正在运行的构建、下载目录已挂载、数据盘剩余空间远大于 5 MB；只清理已确认无用的失败构建残留和传输临时文件，不动当前与回滚版本、数据库、备份和下载包。然后备份现有模板目录，供回滚：
+
+```bash
+cp -a /srv/sluice/downloads/templates /root/sluice-upgrade-backups/templates-$(date -u +%Y%m%dT%H%M%SZ)
+```
+
+### 3. 上传
+
+先传 GeoSite 再传模板（客户端拿到模板时，它核对过的数据库已经在线）：
+
+```bash
+rsync -az deploy/downloads/templates/geosite.dat deploy/downloads/templates/geosite.dat.sig root@SERVER:/srv/sluice/downloads/templates/
+rsync -az deploy/downloads/templates/smart-cn.yaml deploy/downloads/templates/smart-cn.yaml.sig deploy/downloads/templates/smart-global.yaml deploy/downloads/templates/smart-global.yaml.sig root@SERVER:/srv/sluice/downloads/templates/
+```
+
+### 4. 验证
+
+```bash
+for f in geosite.dat geosite.dat.sig smart-cn.yaml smart-cn.yaml.sig smart-global.yaml smart-global.yaml.sig; do
+  curl -fsS https://sluice.top/downloads/templates/$f | shasum -a 256 | sed "s|-|$f|"
+done
+curl -fsSI https://sluice.top/downloads/templates/geosite.dat | grep -iE '^(HTTP|content-length|cache-control)'
+curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | sed -n 2,4p
+```
+
+预期：六个校验值与第 1 步一致；`geosite.dat` 返回 200、`Content-Length: 4357159`（重新生成时以新文件为准）、`Cache-Control: no-cache`；`smart-cn.yaml` 第 2–4 行是 `# sluice-template-version: 2026112501`、`# sluice-template-min-app: 2.0.3`、`# sluice-template-renames: Telegram=社交, 社交媒体=社交`。服务进程不需要重启，两个服务的状态应保持不变。
+
+### 5. 回滚
+
+模板只会被 2.0.3 及以上使用，回滚一般不需要。如必须撤回：把第 2 步的备份复制回 `/srv/sluice/downloads/templates/`，并删除新增的 `geosite.dat`、`geosite.dat.sig`（2.0.3 会回退到 MetaCubeX）。注意客户端不接受版本号比已用版本低的模板：已经拿到 `2026112501` 的 2.0.3 会继续用它，要真正撤回内容须发布一个版本号更高、内容为旧模板的新版本（见 `docs/release.md`）。
+
+### 6. 交付
+
+把第 4 步的输出和备份路径记进 `docs/development.md` 开发记录，并把规划 H 第 1 项标为已完成。
+
 ## 守护审核与升级报价的接口变化
 
 部署包含本轮修复的账户服务时，仍按下文先备份数据库、同步网站、再重启服务；启动会按 `user_version` 顺序应用授权流水、订单报价修订号和账号 ID 高水位迁移（第 11–13 号）。高水位包含已删除账号留下的试用记录，不改现有账号 ID。
@@ -12,7 +95,7 @@
 
 回滚到不认识这些迁移的旧账户服务，会恢复旧的自动发布、升级结算和账号 ID 分配行为；如需恢复迁移前的数据库，先停止写入，并使用升级前的备份和相应版本，保留升级后的数据库供核对。接口详情见 `website/AUTH.md`。
 
-## 当前要做的：增量升级到出口守护共享清单版本
+## 此前的增量升级：出口守护共享清单版本（已完成，2.0.1/2.0.2 部署时已验证线上守护清单 ETag/304 正常，供参考）
 
 适用于线上已经运行授权与付费版本（`/api/v1/license/public-key` 能正常返回）的服务器。**不需要重新生成任何密钥，也不需要新增环境变量**；按本节操作即可，第 0–9 节是首次上线授权版本时的完整流程，供参考和回滚使用。
 

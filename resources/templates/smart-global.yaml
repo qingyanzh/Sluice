@@ -1,6 +1,6 @@
 # Sluice 智能配置模板（其他地区）。由 scripts/templates.py 生成，不要直接修改。
 # sluice-template-version: 2026112501
-# sluice-template-min-app: 2.0.2
+# sluice-template-min-app: 2.0.3
 # sluice-template-renames: Telegram=社交, 社交媒体=社交
 # 分组按出口要求划分：默认出口；AI（不接受中国大陆与香港地址，按网站固定出口）；流媒体（按地区）；社交（含 Telegram 地址段）；回国（中国网站默认直连，可改走中国节点）；广告拦截（默认不拦截）。
 # 没有节点的地区组不显示；确认过出口的节点按出口地区（sluice-region）归类，否则按名称。

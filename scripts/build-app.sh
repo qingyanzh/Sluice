@@ -220,5 +220,7 @@ fi
 codesign "${hardened[@]}" --entitlements "$app_entitlements" "$app"
 codesign --verify --deep --strict "$app"
 # The helper refuses an ad-hoc app without the hardened runtime.
-codesign -dv "$app" 2>&1 | grep -q "flags=.*runtime" || { echo "the app is not signed with the hardened runtime" >&2; exit 1; }
+# (Read the output first: `grep -q` exiting early would fail the pipe under pipefail.)
+signature=$(codesign -dv "$app" 2>&1)
+[[ $signature == *"flags="*"runtime"* ]] || { echo "the app is not signed with the hardened runtime" >&2; exit 1; }
 echo "built $app ($version, build $build, signed by ${identity/#-/ad-hoc})"

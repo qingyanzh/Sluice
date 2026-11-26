@@ -33,7 +33,9 @@ import pathlib
 import sys
 
 VERSION = "2026112501"
-MIN_APP = "2.0.2"
+# 2.0.3: the first core that loads a smart group with no nodes yet and carries renamed
+# groups' choices; 2.0.2 keeps its built-in template.
+MIN_APP = "2.0.3"
 RENAMES = [("Telegram", "社交"), ("社交媒体", "社交")]
 
 REGIONS = [  # name, code, pattern

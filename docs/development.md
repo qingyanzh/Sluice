@@ -8,7 +8,9 @@
 
 - **已发布**：正式版 2.0.2（2026-11-25），发布源码提交 `781176a`。Apple 芯片、Intel、通用 DMG 共用构建号 `20261125144044`；官网、三个 Sparkle 更新源和两份带 Ed25519 签名的智能配置模板已上线。服务端源码相对 2.0.1 不变，保留原二进制与两个服务进程，数据库仍为 schema 13；回滚备份在 `/root/sluice-upgrade-backups/release-2.0.2.ngszi5oi`。
 - **主线**：PR #31 已合并到 `main`（`8b74eac`）。包含 2.0.1 之后的网络保护、Claude 账号文件夹交换、离线审查修复、规划 G 第 1–4 部分、内核降权第 1–3 步，以及设置窗口、IPv6 直连和系统代理夺回修复。此前记录中的“未提交/未合并”描述为当时状态。
-- **主线**（2026-11-26）：PR #32 已合并到 `main`：智能配置模板重新设计与独立发布（模板版本 `2026112501`、防回滚、改名迁移、签名 GeoSite、发布前路由核对）、本地订阅文件复制到配置文件夹、重复规则不再报错，以及安全审查的三项修复（Helper 开机启动、协议 8 的调用方 cdhash 校验与 ad-hoc 构建的 hardened runtime、WebRTC 按 STUN 报文识别）。均未打包、未发布；模板与 geosite.dat 还没上服务器，见规划 H。
+- **主线**（2026-11-26）：PR #32 已合并到 `main`：智能配置模板重新设计与独立发布、本地订阅文件复制到配置文件夹、重复规则不再报错，以及安全审查的三项修复（Helper 开机启动、协议 8 的调用方 cdhash 校验与 ad-hoc 构建的 hardened runtime、WebRTC 按 STUN 报文识别）。随后版本号升到 2.0.3。
+- **2.0.3 已打包、未发布**：`dist/Sluice-2.0.3-{apple-silicon,intel,universal}.dmg`，构建号 `20261126131752`，ad-hoc 签名，App、Helper、核心、菜单栏程序都带 hardened runtime，未运行 `site-release`、未改官网与更新源、未在本机安装。何时发布由所有者决定。
+- **模板与签名 GeoSite 待上传**：已生成并验证，交给部署 agent，步骤见 `deploy/UPGRADE-GUIDE.zh.md` 第一节。
 - **安装包**：`dist/Sluice-2.0.2-{apple-silicon,intel,universal}.dmg`，均已发布、未在本机安装。仍为 ad-hoc 签名，未完成 Apple 公证。
 - **本次发布验证**：内核 `cargo test --locked --lib` 705 项通过、1 项忽略；Clippy 全目标通过；Swift 选定测试 755 项、11 项跳过、零失败（排除 `MainFlowTests`、`TakeoverLifecycleTests`、`GlobalNodeTestTests`、`AppBatchRegressionTests`、`NodeLibraryCoreTests`、`NodeLibraryMigrationCoreTests`、`ProxyChainTests`，避免启动真实内核）；网站 10 项、更新源 2 项通过。GitHub `CI` 仍手动停用，真机验收仍待执行。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，未提交，2026-11-26）；24–72 小时长跑。详见“规划 → D”。
@@ -175,8 +177,8 @@
 ### 进行中与待做（按优先级）
 
 **H. 2026-11-26 改动的收尾**（按顺序；1、2 需要用户决定何时打包和发布）：
-1. **发布模板与 GeoSite**：按 `docs/release.md`“只更新智能配置模板”运行 `TEMPLATE_ROLLOUT=10 scripts/publish-templates.sh`（会下载最新 geosite.dat 并跑 `scripts/check-templates.py`），部署 `downloads/templates/`，确认 `smart-cn.yaml` 版本为 `2026112501`、`geosite.dat.sig` 可取到；观察几天后不带灰度再发一次。发布前 `sluice:geosite` 会回退到 MetaCubeX（日志有提示，检查时间已压到约 3.6 秒）。
-2. **打包下一版并真机验收**：新版带 Helper 协议 8（开机启动 `RunAtLoad`、调用方必须是带 hardened runtime 的 App）和 ad-hoc hardened 签名。验收测试矩阵 T-83（模板版本、改名迁移、路由、GeoSite 回退）与 T-84（重启后登录前断网保护已生效、注入被拦、旧本体被拒并提示更新辅助程序、Sparkle 自动更新照常）；两种辅助程序安装方式（系统后台项、兼容安装）都要走一遍更新流程。
+1. **发布模板与 GeoSite**：文件已在本机生成、签名并验证（`deploy/downloads/templates/`，不进 Git），模板头部 `min-app 2.0.3`，线上 2.0.2 不受影响，所以全量发布、不灰度。上传交给部署 agent，按 `deploy/UPGRADE-GUIDE.zh.md`“当前要做的（2026-11-26）”执行（含校验值、部署前检查、上传顺序、验证与回滚）；完成后在开发记录写下验证输出并把这一项标为完成。
+2. **2.0.3 真机验收与发布**：三条 DMG 已打好（见“当前状态”）。还要在一台没有其他代理软件的 Mac 上验收测试矩阵 T-83（模板版本与来源、改名迁移、路由、GeoSite）与 T-84（重启后登录前断网保护已生效、注入被拦、旧本体被拒并提示更新辅助程序、Sparkle 自动更新照常），两种辅助程序安装方式都走一遍更新流程；本机按约定不安装、不开增强模式。验收通过后再按 `docs/release.md` 第 0 节运行 `site-release` 并部署安装包与更新源。
 3. **配置包与本地订阅副本**：配置包只收配置、节点库和节点选择，不含 `profiles/subscription-files/` 里的副本；在另一台 Mac 恢复后，本地文件订阅会读不到。把副本一起打包（恢复时还原到同一位置），并加测试。
 4. **诊断包补应用日志**：2026-11-26 的诊断包里没有应用自己的事件和日志，Helper 日志也会被截断，无法确认某条事件由哪个操作触发。诊断包加入应用最近的事件（含详情）和日志尾部，按现有规则脱敏。
 5. **模板特例**：TikTok 拒绝香港地址却留在“流媒体”（默认出口常是香港）；同类“拒绝某些地区”的服务要统一想办法（例如按服务声明要避开的地区，由模板生成对应的组或默认选项），用户 2026-11-26 决定以后再定。
@@ -219,6 +221,15 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-26 2.0.3 打包；模板与签名 GeoSite 生成并交给部署
+
+- **起因**：用户要求完成规划 H 第 1、2 项（发布模板与 GeoSite、打包下一版并验收）；随后决定服务器上传写进部署文档，由其他 agent 完成。
+- **版本**：升到 2.0.3（`Cargo.toml`、`Cargo.lock`、`apps/macos/Tunnel/Info.plist`）。新模板的 `MIN_APP` 改为 2.0.3：2.0.2 的内核没有空 smart 组与改名迁移的修复，推给它会让“以 Sluice 规则为起点”在没有节点时失败、旧组的选择丢失；2.0.2 继续用内置模板。发布的模板与 2.0.3 内置的完全相同，所以不灰度。
+- **模板与 GeoSite**：`SLUICE=target/debug/sluice scripts/publish-templates.sh deploy/downloads` 下载最新 geosite.dat，`check-templates.py` 两套模板 67 个主机全部通过，签名写入 `deploy/downloads/templates/`（六个文件的校验值记在 `deploy/UPGRADE-GUIDE.zh.md`）。本机起回环 HTTP 服务、`SLUICE_TEMPLATE_BASE` 指向它、独立缓存目录，2.0.3 内核 `catalog --refresh` 取到模板来源 `signed`、版本 `2026112501`，geosite.dat 签名校验通过，`sluice check` 1.4 秒。SSH 被权限拦下、也不确定网关地址，上传写进部署文档第一节，原“出口守护共享清单”一节标为已完成。
+- **打包**：`VERSION=2.0.3 BUILD_NUMBER=20261126131752 scripts/build-dmgs.sh`（内嵌线上授权公钥）。第一次在签名脚本末尾的新检查处失败：App 实际已带 runtime，是 `codesign -dv | grep -q` 在 `pipefail` 下因 grep 提前退出而误报，改为先读入变量再判断（对新包通过、对已安装的 2.0.2 拒绝），同一构建号重打。产物：`Sluice-2.0.3-apple-silicon.dmg`（`3153a793…7b5ca`）、`-intel.dmg`（`4fdb6ac0…ab1551`）、`-universal.dmg`（`5778207c…efe870`）。
+- **核对**：`hdiutil verify` 三条都通过；逐条挂载：版本 2.0.3 与构建号一致，App、Helper、核心、菜单栏程序 `flags=0x10002(adhoc,runtime)`，架构分别为 arm64、x86_64、通用，`codesign --verify --deep --strict` 通过，App 带 `disable-library-validation`，Helper 的 launchd plist 有 `RunAtLoad`，核心内置模板版本 `2026112501`，授权公钥已内嵌。Apple 芯片包里的 App 跑只读的 `--helper status`：正常启动（Sparkle 加载），`DYLD_INSERT_LIBRARIES` 注入的库不运行。
+- **未做**：没有上传服务器、没有运行 `site-release`、没有发布安装包；按本机约定没有安装或真机验收（T-83、T-84 待在没有其他代理的 Mac 上做）。
 
 ### 2026-11-26 安全审查：开机空档、Helper 调用方可被注入、WebRTC 只认端口
 
