@@ -219,6 +219,13 @@
 
 ## 开发记录
 
+### 2026-11-26 账号扩展 worker 退出等待：EPERM 不再当作“进程组已空”
+
+- **现象**：`CodexWorkerPipeTests.testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant` 约每 3–5 次失败一次，单独运行也会。
+- **定位**：在测试里读出失败时子进程的状态，在 `CodexWorkerSession.stop` 与等待循环里记下信号结果。失败时：组 KILL 已成功发出，等待循环随后结束，结束时 `kill(-pgid, 0)` 返回 **EPERM**，而子进程仍在该进程组（`p_stat` 为 SRUN，父进程已是 launchd）。它收到 SIGKILL 后正在退出；对正在退出的成员，XNU 的组信号回答 EPERM（有成员但现在不能发信号），只有组里没有成员才回答 ESRCH。等待循环用 `kill(-pgid, 0) == 0` 判断，把 EPERM 当成“组已空”，在账号服务子进程退完之前就返回，下一个 worker 可能在它还用着时删掉临时文件。这是产品缺陷，不是测试计时假设。用独立脚本按同样顺序收组（先回收组长再 KILL、新会话）都不复现，说明 XNU 组语义本身无误，问题在判断条件。
+- **修复**：`CodexWorkerSession.groupExists`，只有 ESRCH 才算组已空，EPERM 继续等（仍受 2 秒上限）。测试读 `kill` 的结果后立即保存 `errno`（原来在断言之后读，可能已被改写）；新增 `testAProcessGroupIsGoneOnlyWhenNoMemberRemains`。
+- **验证**：修复后该组测试单独连续 40 次全部通过；临时撤掉修复同样跑 20 次失败 4 次。应用全量 798 项、12 跳过、0 失败。未提交前未在真实账号扩展上运行。
+
 ### 2026-11-26 界面整理第一轮（分支 `ui/ios-polish`）
 
 - **依据**：上一轮对全部 14 个页面、25 个表单浅色与深色截图、5 个窗口约 70 个表单的审查，标准对照 iOS 26 / macOS 26 与 10 个设计标杆应用（系统设置、健身、天气、Things 3、Fantastical、Linear、Raycast、Craft、Bear 2、Little Snitch 6）。
@@ -228,7 +235,7 @@
 - **规范**：表单页脚 Return 确认；新增 `DS.tagRadius`，26 处字面圆角改为令牌；新增 `DesignTokenLintTests`（字面圆角、系统按钮样式、文字自定字号）。审查发现字号与按钮样式的“偏离”绝大多数是图标尺寸和整行点按的 `.plain`，符合规范。
 - **验证**：`swift build`；全量 `swift test` 797 项、12 跳过、0 失败（`DashboardTests` 列名与 `NodesLayoutTests` 去掉设置页为有意变化）；全部页面与表单浅色、深色截图核对。新增中文文案已补英文。未在真机打开应用核对交互，未打包。
 - **第二个提交**：请求详情的路线条可点（规则打开规则页并标出该条，策略组打开策略页，面板窗口里也会带出主窗口）。删除规则不再先确认，立即删除并在窗口底部显示“已删除规则 · 撤销”（8 秒，⌘Z），撤销只在配置没有再被改动时写回删除前的文本（`Core.undoOffer`、`UndoToast.swift`，`configRevision` 让规则页重读）。策略组卡片本来就能直接切换节点；策略组删除在批量编辑里，有自己的保存与历史版本。引用关系窗口、添加订阅等表单截图核对后不需要改；状态栏菜单是系统菜单，桌面卡片由 `DesktopCardsTests` 检查尺寸。
-- **另记**：`CodexWorkerPipeTests.testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant` 单独运行 3 次也失败 1 次（子进程回收），与界面改动无关，未处理。
+- **另记**：`CodexWorkerPipeTests.testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant` 的偶发失败已在同日“账号扩展 worker 退出等待”修复（根因在产品：EPERM 被当作进程组已空）。
 
 ### 2026-11-26 发布 2.0.3
 
