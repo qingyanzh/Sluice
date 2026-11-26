@@ -97,6 +97,14 @@ struct RequestFacts: Equatable {
     }
 }
 
+/// The rule a request would become is already in the profile, with the same policy:
+/// nothing to change, so not a failure.
+struct RuleAlreadyExists: Error, Equatable {
+    /// `TYPE,VALUE`, as the rules page matches rows.
+    let rule: String
+    let policy: String
+}
+
 /// Text edits behind "new rule from this request".
 enum RequestRules {
     /// The rule types a request can become; an AND joins two of them in parentheses.
@@ -114,7 +122,7 @@ enum RequestRules {
         // The same condition again would only shadow the older line; replace its policy instead.
         if let existing = document.rules.first(where: { $0.value.type.uppercased() == type && $0.value.value.lowercased() == value.lowercased() }) {
             var rule = existing.value
-            guard rule.policy != policy else { throw APIError(message: "已有相同的规则") }
+            guard rule.policy != policy else { throw RuleAlreadyExists(rule: "\(type),\(rule.value)", policy: policy) }
             rule.policy = policy
             document.setRule(rule, at: existing.id)
         } else {
@@ -329,7 +337,7 @@ extension Core {
             }
         case .addRule(let type, let value, let policy):
             Task {
-                if let error = await addRequestRule(type: type, value: value, policy: policy) { lastActionError = "新建规则失败：\(error)" }
+                if let error = await addRequestRule(type: type, value: value, policy: policy) { lastActionError = L("新建规则失败：") + error }
             }
         case .trace(let query): RouteTraceWindow.show(query, core: self)
         }

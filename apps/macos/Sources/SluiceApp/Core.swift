@@ -302,13 +302,25 @@ final class Core: ObservableObject {
     @Published var requestedEvents = false
     var recentProblems: [String: Date] = [:]
 
+    /// For an error about a subscription file macOS keeps the core from reading (Desktop,
+    /// Documents, …): copies it into Sluice's folder and points the subscription there.
+    func protectedFileAction(_ message: String) -> AppEventAction? {
+        guard let file = ProtectedFolder.file(in: message), librarySubscription(readingFile: file.path) != nil else { return nil }
+        return AppEventAction(title: L("复制到配置文件夹")) { [weak self] in
+            Task { @MainActor in
+                guard let self, let error = await self.copySubscriptionFileIntoSluice(path: file.path) else { return }
+                self.lastActionError = error
+            }
+        }
+    }
+
     func reportProblem(_ message: String, now: Date = Date()) {
         let error = FriendlyError.explain(message)
         let urgent = AppEvents.needsImmediateAttention(message)
         let conflict = message.contains("already used by") && message.contains("TUN")
         let action = conflict ? AppEventAction(title: "使用系统代理", perform: { [weak self] in
             self?.requestOrdinaryProxy()
-        }) : nil
+        }) : protectedFileAction(message)
         events.post(urgent ? .critical : .error, title: error.headline, hint: error.hint,
                     detail: error.detail, action: action, key: "problem." + error.headline, now: now)
         guard urgent, !systemSleeping else { return }

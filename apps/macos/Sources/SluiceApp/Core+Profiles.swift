@@ -137,6 +137,15 @@ extension Core {
             if let error = await saveConfig(text, expected: original) { return error }
             appendLog(level: "APP", message: "已新建规则：\(type),\(value),\(policy)")
             return nil
+        } catch let existing as RuleAlreadyExists {
+            // Already routed this way: say so and show the rule, rather than report a failure.
+            events.post(.info, title: L("这条规则已经存在"), hint: "\(existing.rule) → \(subscriptionNodeLabel(existing.policy))",
+                        action: AppEventAction(title: L("查看规则")) { [weak self] in
+                            UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key)
+                            self?.focusedRule = existing.rule
+                            self?.requestedPane = .rule
+                        })
+            return nil
         } catch { return error.localizedDescription }
     }
 
@@ -989,7 +998,7 @@ extension Core {
         if headline == lastSubscriptionFailureText, now.timeIntervalSince(lastSubscriptionFailureAt) < 300 { return }
         lastSubscriptionFailureText = headline
         lastSubscriptionFailureAt = now
-        events.post(.warning, title: "订阅更新失败", hint: headline, detail: error)
+        events.post(.warning, title: "订阅更新失败", hint: headline, detail: error, action: protectedFileAction(error))
     }
 
     /// Records an event when a subscription becomes unusable (expired or traffic used up),

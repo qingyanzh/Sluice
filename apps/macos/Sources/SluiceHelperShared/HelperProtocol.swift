@@ -42,7 +42,8 @@ public struct SystemProxyPreferencesBusy: LocalizedError {
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
-    public static let version = "7"
+    /// 8: starts at boot (`RunAtLoad`) and pins ad-hoc callers to a hardened build's cdhash.
+    public static let version = "8"
     public static let logPath = "/Library/Logs/Sluice/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {

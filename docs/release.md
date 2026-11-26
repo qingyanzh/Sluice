@@ -16,7 +16,7 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 
 官网发布会生成三个独立签名的更新源：`appcast-arm64.xml` 使用 Apple Silicon 包，`appcast-x86_64.xml` 使用 Intel 包，`appcast.xml` 保留通用包供旧版兼容。包含架构选择逻辑的新版应用在检查更新时根据硬件选择更新源，Intel 包在 Rosetta 下运行也选择 Apple Silicon 更新源；自定义和旧 GitHub 更新源保持原样。0.1.12 及更早的已安装版本仍使用通用包，需先升级到包含此逻辑的版本，之后才能获得分包收益。官网手动下载继续提供三种安装包。
 
-运行 `scripts/site-release.sh` 后，应将三个 `appcast*.xml`、`SHA256SUMS` 和三份 DMG 一起部署，先上传安装包，再发布更新源。三个源的版本和构建号必须一致，网关对三个更新源均返回 `Cache-Control: no-cache`。所有包签名成功后脚本才替换更新源，任一签名失败均保留原更新源。`site-release.sh` 同时调用 `scripts/publish-templates.sh`，把 `resources/templates/` 的智能配置模板连同用同一把 Ed25519 发布密钥做的签名（`<名称>.yaml.sig`）写入 `downloads/templates/`，随下载目录一起同步；只更新模板时也可单独运行这个脚本。模板需要新内核时，提高文件里的 `# sluice-template-min-app:`，旧版应用会继续用内置模板。网关对 `/downloads/templates/` 返回 `Cache-Control: no-cache`。可运行 `python3 scripts/ci/test-appcasts.py` 验证分包和签名失败处理；真实发布还需核对三个包各自的 Ed25519 签名、长度和下载校验和。
+运行 `scripts/site-release.sh` 后，应将三个 `appcast*.xml`、`SHA256SUMS` 和三份 DMG 一起部署，先上传安装包，再发布更新源。三个源的版本和构建号必须一致，网关对三个更新源均返回 `Cache-Control: no-cache`。所有包签名成功后脚本才替换更新源，任一签名失败均保留原更新源。`site-release.sh` 同时调用 `scripts/publish-templates.sh`，把 `resources/templates/` 的智能配置模板和 GeoSite 数据库连同用同一把 Ed25519 发布密钥做的签名（`<名称>.yaml.sig`、`geosite.dat.sig`）写入 `downloads/templates/`，随下载目录一起同步。模板不随应用版本走，平时按下面“只更新智能配置模板”单独发布。模板需要新内核时，提高 `scripts/templates.py` 的 `MIN_APP`，旧版应用会继续用内置模板。网关对 `/downloads/templates/` 返回 `Cache-Control: no-cache`。可运行 `python3 scripts/ci/test-appcasts.py` 验证分包和签名失败处理；真实发布还需核对三个包各自的 Ed25519 签名、长度和下载校验和。
 
 所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
 
@@ -99,6 +99,13 @@ rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/template
 rsync -az --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
 scp deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS root@SERVER:/srv/sluice/downloads/
 ```
+
+**只更新智能配置模板**（不发应用）：
+
+1. 改 `scripts/templates.py`，提高 `VERSION`（`yyyymmddNN`，只能增大：客户端不接受比已用版本低的模板）；合并或改名组时在 `RENAMES` 写上旧名。运行 `python3 -I scripts/templates.py` 重新生成，跑 `cargo test --lib -- profile_import smart templ`。
+2. `TEMPLATE_ROLLOUT=10 scripts/publish-templates.sh`：下载最新 geosite.dat（或 `GEOSITE_FILE=` 指定），用它跑 `scripts/check-templates.py` 核对两套模板的路由，通过后签名写入 `deploy/downloads/templates/`。
+3. 部署：`rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/templates/`，然后 `curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | head -3` 核对版本。
+4. 观察没有问题后，不带 `TEMPLATE_ROLLOUT` 再发布一次（版本号不变），推给全部安装。要撤回时，发布一个版本号更高、内容为旧模板的版本。
 
 **当 `server/src`、`server/Cargo.toml` 变化**（账户/网关服务或数据库迁移）时，才需要按
 [`deploy/README.md`](../deploy/README.md) 的 systemd 流程重建两个二进制、备份并切换数据库后重启。

@@ -166,7 +166,10 @@ async fn udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline() {
     let error = setup.await.unwrap().expect_err("setup must fail, not hang");
     assert!(format!("{error:#}").contains("timed out"), "{error:#}");
     assert!(started.elapsed() >= OPEN_TIMEOUT, "ended by the setup deadline");
-    // The abandoned setup dropped its socket: the peer's read ends.
+    // The abandoned setup dropped its socket: the peer's read ends. In real time: a paused clock
+    // jumps straight to this 5 s timer whenever the runtime is idle, before a close the OS
+    // delivers a moment later reaches the peer (it failed at random on a busy machine).
+    tokio::time::resume();
     tokio::time::timeout(Duration::from_secs(5), peer).await.expect("peer sees the close").unwrap();
 }
 
@@ -836,6 +839,25 @@ async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
     let meeting = crate::process::Owner { pid: 11, name: "TencentMeeting".into(), path: Some("/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting".into()) };
     let native = ConnInfo::new(Proto::Udp, Some("198.18.0.1:50015".parse().unwrap()), None, 3478).with_owner(meeting);
     assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound, "DIRECT", "a native app's own calls keep their rule");
+    // A STUN request is recognised on any port, UDP to 443 (TURN, labelled QUIC) included, from
+    // any Chromium- or Firefox-family browser; QUIC itself and native apps keep their rules.
+    let stun = |proto: Proto, port: u16, client: u16, owner: &crate::process::Owner| {
+        let mut ctx = ConnInfo::new(proto, Some(format!("198.18.0.1:{client}").parse().unwrap()), None, port).with_owner(owner.clone());
+        ctx.stun = true;
+        ctx
+    };
+    let beta = crate::process::Owner { pid: 12, name: "Dia Helper".into(),
+        path: Some("/Applications/Dia.app/Contents/Frameworks/Dia Framework.framework/Versions/1/Helpers/Dia Helper.app/Contents/MacOS/Dia Helper".into()) };
+    let d = router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50016, &beta)).await.unwrap();
+    assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("WEBRTC", "REJECT"), "STUN on a port of the site's own");
+    let d = router.decide_logged(&Target::new("stun.example", 443), &stun(Proto::Quic, 443, 50017, &owner)).await.unwrap();
+    assert_eq!(d.outbound, "REJECT", "TURN on UDP 443");
+    let quic = ConnInfo::new(Proto::Quic, Some("198.18.0.1:50018".parse().unwrap()), None, 443).with_owner(owner.clone());
+    assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &quic).await.unwrap().outbound, "DIRECT", "QUIC is not address discovery");
+    let electron = crate::process::Owner { pid: 13, name: "Slack Helper".into(),
+        path: Some("/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/Slack Helper.app/Contents/MacOS/Slack Helper".into()) };
+    assert_eq!(router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50019, &electron)).await.unwrap().outbound, "DIRECT", "an app's own calls");
+
     let tcp = ConnInfo::new(Proto::Tcp, Some("198.18.0.1:50013".parse().unwrap()), None, 3478).with_owner(owner.clone());
     assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &tcp).await.unwrap().outbound, "DIRECT", "TCP keeps its rule");
 

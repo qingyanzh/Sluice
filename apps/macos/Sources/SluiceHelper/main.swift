@@ -557,22 +557,30 @@ final class Listener: NSObject, NSXPCListenerDelegate {
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
         if let hash = env["SLUICE_HELPER_CLIENT_CDHASH"] {
-            guard let requirement = SluiceHelperInfo.pinnedRequirement(hash) else { return false }
             // Compatibility installs pin the exact app build using a kernel-backed
-            // per-message requirement, rather than trusting a writable app path.
+            // per-message requirement, rather than trusting a writable app path. The build on
+            // disk must be that one and hardened: an unhardened app accepts injected code.
+            guard let requirement = SluiceHelperInfo.pinnedRequirement(hash), hardenedCDHash(of: allowedClient) == hash else {
+                log("rejected pid \(c.processIdentifier): \(allowedClient) is not the hardened build \(hash) this helper was installed for")
+                return false
+            }
             c.setCodeSigningRequirement(requirement)
         } else if let teamID {
             // Signed build: the kernel-backed check on every message, immune to PID reuse.
             c.setCodeSigningRequirement(
                 "anchor apple generic and identifier \"dev.sluice.Sluice\" and certificate leaf[subject.OU] = \"\(teamID)\"")
         } else {
-            // Ad-hoc build: no identity to check, so fall back to the caller's executable path.
-            // Weaker (PID reuse races, anyone able to write that path wins); see docs/helper.md.
+            // Ad-hoc build: no identity to check. The caller must be the app's own program
+            // (path, at connect) and, on every message, exactly the hardened build now on disk
+            // (cdhash, checked by the kernel: no PID reuse, no injected code). Whoever can
+            // rewrite the app bundle still wins; see docs/helper.md.
             let path = executablePath(of: c.processIdentifier)
-            guard path == URL(fileURLWithPath: allowedClient).resolvingSymlinksInPath().path else {
-                log("rejected pid \(c.processIdentifier) (\(path ?? "?")), expected \(allowedClient)")
+            guard path == URL(fileURLWithPath: allowedClient).resolvingSymlinksInPath().path,
+                  let hash = hardenedCDHash(of: allowedClient), let requirement = SluiceHelperInfo.pinnedRequirement(hash) else {
+                log("rejected pid \(c.processIdentifier) (\(path ?? "?")): expected the hardened build of \(allowedClient)")
                 return false
             }
+            c.setCodeSigningRequirement(requirement)
         }
         c.exportedInterface = SluiceHelperInfo.interface()
         let session = ClientSession(runner: runner, pid: c.processIdentifier)

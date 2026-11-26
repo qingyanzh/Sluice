@@ -396,6 +396,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     let proto = if target.port == 443 { Proto::Quic } else { Proto::Udp };
                     let mut ctx = ConnInfo::new(proto, Some(client), in_port, bound.port());
                     ctx.sniffed_domain = sniffed;
+                    ctx.stun = payloads.first().is_some_and(|data| crate::guard::is_stun_request(data));
                     let o = match router.route_udp_decision_with(&target, &ctx).await {
                         Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&target, &ctx, &d))),
                         Err(e) => {

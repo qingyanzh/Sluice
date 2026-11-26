@@ -50,6 +50,45 @@ func validateCore(at url: URL, teamID: String?, expectedHashes: Set<String> = em
     }
 }
 
+/// The cdhash of the program at `path` when it is validly signed with the hardened runtime,
+/// or nil. Pinned on every message of a client connection: the runtime flag is part of the
+/// signature the cdhash covers, so a process with this cdhash cannot have had code injected
+/// through DYLD environment variables, which a plain ad-hoc build allows.
+/// Hashing reads the whole program, so the answer is kept while the file is unchanged.
+func hardenedCDHash(of path: String) -> String? {
+    var st = stat()
+    guard stat(path, &st) == 0 else { return nil }
+    let identity = HardenedHashCache.Key(device: st.st_dev, inode: st.st_ino, size: st.st_size,
+                                         modified: st.st_mtimespec.tv_sec, modifiedNanos: st.st_mtimespec.tv_nsec,
+                                         changed: st.st_ctimespec.tv_sec, changedNanos: st.st_ctimespec.tv_nsec)
+    return HardenedHashCache.shared.value(for: path, key: identity) {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil) == errSecSuccess else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let flags = (dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value,
+              flags & SecCodeSignatureFlags.runtime.rawValue != 0,
+              let unique = dict[kSecCodeInfoUnique as String] as? Data else { return nil }
+        return unique.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+final class HardenedHashCache: @unchecked Sendable {
+    struct Key: Equatable { let device: Int32; let inode: UInt64; let size: Int64; let modified: Int; let modifiedNanos: Int; let changed: Int; let changedNanos: Int }
+    static let shared = HardenedHashCache()
+    private let lock = NSLock()
+    private var entries: [String: (Key, String?)] = [:]
+    func value(for path: String, key: Key, compute: () -> String?) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let (cached, value) = entries[path], cached == key { return value }
+        let value = compute()
+        entries[path] = (key, value)
+        return value
+    }
+}
+
 /// Reject symlinks and writable ancestors too: otherwise an attacker could rename the
 /// staging directory after validation and change the path passed to Process.run().
 func prepareStageDirectory(_ path: String) throws -> URL {

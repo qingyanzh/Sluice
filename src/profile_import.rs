@@ -1694,14 +1694,41 @@ rule-providers:
         assert_eq!(members(&cfg, "全部节点").len(), 8);
         assert!(!members(&cfg, "自动选择").iter().any(|n| n.contains("x2") || n.contains("10x")));
         assert_eq!(members(&cfg, "默认出口"), ["自动选择", "香港", "日本", "新加坡", "美国", "其他地区", "全部节点", "DIRECT"]);
-        // AI never defaults to Hong Kong.
-        assert_eq!(members(&cfg, "AI")[0], "美国");
+        // AI never defaults to Hong Kong: its first choice keeps one non-HK, normal-rate exit per site.
+        assert_eq!(members(&cfg, "AI")[0], "AI 自动");
+        assert_eq!(members(&cfg, "AI 自动"), ["🇯🇵 日本 东京 01", "US-SJC 01", "Frankfurt 01", "🇸🇬 新加坡 01"]);
         // GeoSite data is not loaded in tests; the rules themselves are checked.
         let rules: Vec<String> = cfg.rules.iter().map(|r| format!("{},{}", r.matcher, r.policy)).collect();
         assert!(rules.contains(&"GEOSITE,cn,DIRECT".to_string()) && rules.contains(&"GEOIP,CN,DIRECT".to_string()));
         assert!(rules.contains(&format!("GEOSITE,openai,{}", group_reference(SMART_TEMPLATE_NAME, "AI"))));
         router.resolve(&group_reference(SMART_TEMPLATE_NAME, "AI")).unwrap();
         assert_eq!(cfg.rules.last().unwrap().policy, group_reference(SMART_TEMPLATE_NAME, "默认出口"));
+    }
+
+    /// Every rule of both templates converts (none dropped as unsupported), the loaded template
+    /// reports its version and source, and a choice saved for a group the template folded into
+    /// another (Telegram → 社交) carries over.
+    #[tokio::test]
+    async fn both_templates_load_every_rule_report_their_version_and_carry_renamed_choices() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-all-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let (cfg, router) = smart(&dir, variant, &[("机场", &["🇭🇰 香港 01", "🇺🇸 美国 01", "🇯🇵 日本 01"])]).await;
+            let text = crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap();
+            let written = text.lines().skip_while(|l| *l != "rules:").filter(|l| l.starts_with("  - ")).count();
+            let info = cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap();
+            assert_eq!(info.rules, Some(written), "{variant}: every template rule converts");
+            assert_eq!(info.template, Some(crate::subscription::TemplateStatus { version: crate::ruleset::template_version(text), from: "builtin".into() }));
+            let social = group_reference(SMART_TEMPLATE_NAME, "社交");
+            let hong_kong = group_reference(SMART_TEMPLATE_NAME, "香港");
+            router.restore_selections(&[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone())].into());
+            let selected = |name: &str| router.groups().into_iter().find(|g| g.name == name).unwrap().selected;
+            assert_eq!(selected(&social), hong_kong, "{variant}");
+            // A choice of 社交 itself wins over the folded group's.
+            router.restore_selections(&[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone()),
+                (social.clone(), group_reference(SMART_TEMPLATE_NAME, "默认出口"))].into());
+            assert_eq!(selected(&social), group_reference(SMART_TEMPLATE_NAME, "默认出口"));
+        }
     }
 
     #[tokio::test]
@@ -1763,11 +1790,11 @@ rule-providers:
         let (cfg, _) = smart(&dir, "smart-cn", &[("单个", &["节点 1"])]).await;
         assert_eq!(group_names(&cfg).iter().filter(|g| ["香港", "日本", "美国"].contains(&g.as_str())).count(), 0);
         assert_eq!(members(&cfg, "其他地区"), ["节点 1"]);
-        assert_eq!(members(&cfg, "AI"), ["其他地区", "默认出口"]);
+        assert_eq!(members(&cfg, "AI"), ["AI 自动", "其他地区", "默认出口"]);
         let note = |cfg: &Config, name: &str| cfg.groups.iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, name)).unwrap().note;
         assert_eq!(note(&cfg, "AI"), None, "an unknown region still leaves AI a region to pick");
         // Every node in Hong Kong: AI keeps only the default egress and says so; the
-        // groups that still reach a region (Telegram via 香港) carry no note.
+        // groups that still reach a region (社交 via 香港) carry no note.
         let (cfg, router) = smart(&dir, "smart-cn", &[("香港机场", &["🇭🇰 香港 01", "HK 02", "香港 03 x2"])]).await;
         assert_eq!(members(&cfg, "AI"), ["默认出口"]);
         assert_eq!(note(&cfg, "AI"), Some("regions-unavailable"));
@@ -1779,10 +1806,31 @@ rule-providers:
         let (cfg, router) = smart(&dir, "smart-global", &[("大机场", &many)]).await;
         assert_eq!(members(&cfg, "全部节点").len(), 1000);
         assert_eq!(members(&cfg, "香港").len(), 250);
-        assert!(!cfg.rules.iter().any(|r| r.matcher.to_string() == "GEOIP,CN"), "the global template routes China like elsewhere");
+        // Abroad, mainland sites go to 回国 (direct by default, or a mainland node), never DIRECT outright.
+        let mainland: Vec<_> = cfg.rules.iter().filter(|r| ["GEOIP,CN", "GEOSITE,cn"].contains(&r.matcher.to_string().as_str())).map(|r| r.policy.clone()).collect();
+        assert_eq!(mainland, [group_reference(SMART_TEMPLATE_NAME, "回国"), group_reference(SMART_TEMPLATE_NAME, "回国")]);
+        assert_eq!(members(&cfg, "回国"), ["DIRECT"], "no mainland nodes: the 中国 group is left out");
         router.resolve(&group_reference(SMART_TEMPLATE_NAME, "默认出口")).unwrap();
         assert!(smart_profile(BASE, "smart-moon", &[("A".into(), "https://a.example".into())]).is_err());
         assert!(smart_profile(BASE, "smart-cn", &[]).is_ok(), "nodes can all come from the node library");
+    }
+
+    /// A custom profile started from Sluice's rules before any node exists: its `AI 自动`
+    /// smart group has no nodes yet and holds the REJECT placeholder like the other groups,
+    /// which must still load (a written `smart, REJECT` stays an error, see router tests).
+    #[tokio::test]
+    async fn rules_copied_from_a_template_load_before_any_node_exists() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-empty-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap().to_string())].into_iter().collect();
+            let detached = detach(&smart_profile(BASE, variant, &[]).unwrap(), &sources).unwrap();
+            let mut cfg = Config::parse(&detached.text).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            let smart = cfg.groups.iter().find(|g| g.name == "AI 自动").unwrap();
+            assert!(smart.empty && smart.options == ["REJECT"], "{variant}: {:?}", smart.options);
+            crate::router::Router::new(&cfg).unwrap();
+        }
     }
 
     #[test]

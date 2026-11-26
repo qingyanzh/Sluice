@@ -90,6 +90,9 @@ enum CompatibilityHelper {
                 "Label": SluiceHelperInfo.machService,
                 "ProgramArguments": [directory + "/SluiceHelper"],
                 "MachServices": [SluiceHelperInfo.machService: true],
+                // Started at boot, before anyone logs in, so a kill switch that was on is back
+                // before login items (guarded apps among them) can connect.
+                "RunAtLoad": true,
                 "EnvironmentVariables": ["SLUICE_HELPER_CORE": directory + "/sluice", "SLUICE_HELPER_CLIENT": client,
                                          "SLUICE_HELPER_CLIENT_CDHASH": clientHash],
             ]
