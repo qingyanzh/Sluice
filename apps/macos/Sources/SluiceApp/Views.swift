@@ -486,6 +486,7 @@ struct MainView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
         }
+        .overlay { UndoToast() }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
         .sharpScrollEdges()
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })

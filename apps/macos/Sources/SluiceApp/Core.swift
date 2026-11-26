@@ -404,6 +404,10 @@ final class Core: ObservableObject {
     @Published var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
     @Published var requestedPane: Pane?
+    /// The last deletion, which the window offers to undo for a few seconds (`UndoToast`).
+    @Published var undoOffer: UndoOffer?
+    /// Bumped when an undo writes the profile back, so pages that show it read it again.
+    @Published var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
     @Published var focusedRule: String?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.

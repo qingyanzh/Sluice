@@ -31,7 +31,6 @@ struct RuleView: View {
     @State private var testing = false
     @State private var editingRules = false
     @State private var ruleEdit: InlineRuleEdit?
-    @State private var deleting: InlineRuleEdit?
     /// Local rules of the list (by row id) with the profile line each was read from.
     @State private var localLines: [Int: InlineRuleEdit] = [:]
     @State private var skipped: [String: [String]] = [:]
@@ -87,7 +86,7 @@ struct RuleView: View {
                                             Button("上移") { moveLocal(local, by: -1) }.disabled(local.isFinal)
                                             Button("下移") { moveLocal(local, by: 1) }.disabled(local.isFinal)
                                             Divider()
-                                            Button("删除…", role: .destructive) { deleting = local }.disabled(local.isFinal)
+                                            Button("删除", role: .destructive) { delete(local) }.disabled(local.isFinal)
                                         } else {
                                             Button("编辑规则…") { editingRules = true }
                                         }
@@ -133,15 +132,7 @@ struct RuleView: View {
                 return nil
             }
         }
-        .alert(L("删除这条规则？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { edit in
-            Button(L("删除"), role: .destructive) {
-                var updated = StructuredConfig(edit.snapshot)
-                if let line = edit.line { updated.delete(line, in: "Rule") }
-                saveRules(updated.serialise(), expected: edit.snapshot)
-            }
-            Button(L("取消"), role: .cancel) {}
-        } message: { edit in Text(verbatim: edit.rule.serialised) }
-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") {
             guard !core.reloading else { return }
             if loadedPath != core.configPath {
                 rules = []; rulesLoaded = false; rulesLoadError = nil
@@ -343,6 +334,22 @@ struct RuleView: View {
     private func saveRules(_ text: String, expected: String) {
         Task {
             if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error } else { rulesLoadError = nil; await load() }
+        }
+    }
+
+    /// Deletes at once and offers 撤销 at the bottom of the window, instead of asking first.
+    private func delete(_ edit: InlineRuleEdit) {
+        var updated = StructuredConfig(edit.snapshot)
+        guard let line = edit.line else { return }
+        updated.delete(line, in: "Rule")
+        let after = updated.serialise()
+        Task {
+            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error }
+            else {
+                rulesLoadError = nil
+                await load()
+                core.offerUndo("已删除规则 \(edit.rule.type)", before: edit.snapshot, after: after)
+            }
         }
     }
 
