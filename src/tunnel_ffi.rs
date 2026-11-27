@@ -3,9 +3,10 @@ use anyhow::{bail, Context, Result};
 use std::{
     ffi::{c_char, CStr},
     os::fd::FromRawFd,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
+use parking_lot::Mutex;
 use tokio::sync::oneshot;
 
 struct Running {
@@ -14,7 +15,7 @@ struct Running {
 }
 enum TunnelState { Stopped, Running(Running), Stopping }
 static RUNNING: Mutex<TunnelState> = Mutex::new(TunnelState::Stopped);
-static STOPPED: std::sync::Condvar = std::sync::Condvar::new();
+static STOPPED: parking_lot::Condvar = parking_lot::Condvar::new();
 static ERROR: Mutex<String> = Mutex::new(String::new());
 
 /// Takes ownership of fd even on failure. Only one embedded runtime may run at a time.
@@ -28,7 +29,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
 ) -> i32 {
     let wire = std::os::unix::net::UnixStream::from_raw_fd(fd);
     let result = (|| -> Result<()> {
-        let mut running = RUNNING.lock().unwrap();
+        let mut running = RUNNING.lock();
         if !matches!(*running, TunnelState::Stopped) {
             bail!("packet tunnel is already running");
         }
@@ -107,8 +108,8 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                             let _ = ready_tx.send(Ok(()));
                             tokio::select! { _ = stop_rx => {}, result = tasks.join_next() => {
                                 match result {
-                                    Some(Ok(Err(error))) => *ERROR.lock().unwrap() = format!("{error:#}"),
-                                    Some(Err(error)) => *ERROR.lock().unwrap() = error.to_string(),
+                                    Some(Ok(Err(error))) => *ERROR.lock() = format!("{error:#}"),
+                                    Some(Err(error)) => *ERROR.lock() = error.to_string(),
                                     _ => {},
                                 }
                             } }
@@ -121,7 +122,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                 Ok(())
             })();
             if let Err(error) = result {
-                *ERROR.lock().unwrap() = format!("{error:#}");
+                *ERROR.lock() = format!("{error:#}");
             }
         });
         match ready_rx.recv_timeout(Duration::from_secs(45)) {
@@ -142,14 +143,14 @@ pub unsafe extern "C" fn sluice_tunnel_start(
     match result {
         Ok(()) => 0,
         Err(error) => {
-            *ERROR.lock().unwrap() = format!("{error:#}");
+            *ERROR.lock() = format!("{error:#}");
             -1
         }
     }
 }
 
 pub fn request_stop() -> bool {
-    let mut running = RUNNING.lock().unwrap();
+    let mut running = RUNNING.lock();
     match &mut *running {
         TunnelState::Running(running) => {
             if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
@@ -164,9 +165,9 @@ pub fn request_stop() -> bool {
 #[no_mangle]
 pub extern "C" fn sluice_tunnel_stop() {
     let mut running = {
-        let mut state = RUNNING.lock().unwrap();
+        let mut state = RUNNING.lock();
         if matches!(*state, TunnelState::Stopping) {
-            while matches!(*state, TunnelState::Stopping) { state = STOPPED.wait(state).unwrap(); }
+            while matches!(*state, TunnelState::Stopping) { STOPPED.wait(&mut state); }
             // This caller joined the existing stop; it must not stop a replacement
             // that acquired the lock before this waiter resumed.
             return;
@@ -179,7 +180,7 @@ pub extern "C" fn sluice_tunnel_stop() {
     };
     if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
     let _ = running.worker.join();
-    *RUNNING.lock().unwrap() = TunnelState::Stopped;
+    *RUNNING.lock() = TunnelState::Stopped;
     STOPPED.notify_all();
 }
 
@@ -187,7 +188,7 @@ pub extern "C" fn sluice_tunnel_stop() {
 /// buffer must have capacity writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn sluice_tunnel_error(buffer: *mut c_char, capacity: usize) -> usize {
-    let error = ERROR.lock().unwrap();
+    let error = ERROR.lock();
     let bytes = error.as_bytes();
     if capacity == 0 || buffer.is_null() {
         return bytes.len();
@@ -213,13 +214,13 @@ mod tests {
             entered_tx.send(()).unwrap();
             release_rx.recv().unwrap();
         });
-        *RUNNING.lock().unwrap() = TunnelState::Running(Running { stop: Some(stop_tx), worker });
+        *RUNNING.lock() = TunnelState::Running(Running { stop: Some(stop_tx), worker });
         let first = std::thread::spawn(|| sluice_tunnel_stop());
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(request_stop(), "an embedded shutdown during stop must not signal the host process");
         let (wire, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
         assert_eq!(unsafe { sluice_tunnel_start(wire.into_raw_fd(), std::ptr::null(), std::ptr::null()) }, -1);
-        assert!(ERROR.lock().unwrap().contains("already running"), "restart is refused before configuration/runtime setup");
+        assert!(ERROR.lock().contains("already running"), "restart is refused before configuration/runtime setup");
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let second = std::thread::spawn(move || { sluice_tunnel_stop(); done_tx.send(()).unwrap(); });
         assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err(), "a concurrent stop also waits for cleanup");
@@ -227,6 +228,6 @@ mod tests {
         first.join().unwrap();
         second.join().unwrap();
         assert!(!request_stop());
-        assert!(matches!(*RUNNING.lock().unwrap(), TunnelState::Stopped));
+        assert!(matches!(*RUNNING.lock(), TunnelState::Stopped));
     }
 }

@@ -3,7 +3,8 @@
 //! new config while existing ones finish on the old router.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
+use parking_lot::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
@@ -17,7 +18,7 @@ pub struct RouterHandle(RwLock<Arc<Router>>);
 
 impl RouterHandle {
     pub fn current(&self) -> Arc<Router> {
-        self.0.read().unwrap().clone()
+        self.0.read().clone()
     }
 }
 
@@ -474,7 +475,7 @@ impl Reloader {
 
     fn refresh_stamp(&self) -> RefreshStamp {
         let path = self.path();
-        RefreshStamp { text: std::fs::read_to_string(&path).ok(), path, generation: *self.last.lock().unwrap() }
+        RefreshStamp { text: std::fs::read_to_string(&path).ok(), path, generation: *self.last.lock() }
     }
 
     async fn refresh_startup_cache(&self, expected: Option<&RefreshStamp>) -> Result<Option<RefreshStamp>> {
@@ -490,7 +491,7 @@ impl Reloader {
             if Fixed::of(&cfg.general) != self.fixed {
                 bail!("listen or enhanced-mode settings changed; restart required");
             }
-            (path, cfg, text, *self.last.lock().unwrap())
+            (path, cfg, text, *self.last.lock())
         };
         // Network I/O must not hold the control lock: users can still change
         // selections or profiles while a slow subscription server responds.
@@ -498,7 +499,7 @@ impl Reloader {
         let (cfg, router) = result?;
         let failed = failed || cfg.subscriptions.iter().any(|s| s.last_error.is_some());
         let _one_at_a_time = self.lock.lock().await;
-        if self.path() != path || *self.last.lock().unwrap() != generation || std::fs::read_to_string(&path)? != text {
+        if self.path() != path || *self.last.lock() != generation || std::fs::read_to_string(&path)? != text {
             info!("startup cache refresh superseded by a newer configuration; ignoring its router");
             crate::resource_cache::discard_pending();
             return Ok(None);
@@ -513,7 +514,7 @@ impl Reloader {
 
     /// The config file this reloader reads (it changes with `switch_profile`).
     pub fn path(&self) -> String {
-        self.path.lock().unwrap().clone()
+        self.path.lock().clone()
     }
 
     /// Makes `path` the active config file and loads it. The file is parsed and its
@@ -528,7 +529,7 @@ impl Reloader {
             let (cfg, router) = result?;
             let _one_at_a_time = self.lock.lock().await;
             let summary = self.install(cfg, router, &path, "profile switch", true)?;
-            *self.path.lock().unwrap() = path.clone();
+            *self.path.lock() = path.clone();
             Ok((summary, refresh))
         }).await.with_context(|| format!("profile {path}"))?;
         drop(one_build);
@@ -571,18 +572,18 @@ impl Reloader {
         // A probe can read the handle through DNS; do not hold its write lock while
         // waiting for an old maintenance poll to finish.
         old.retire();
-        *self.handle.0.write().unwrap() = router.clone();
+        *self.handle.0.write() = router.clone();
         activate(&router, &cfg, path);
         // Only when a guarded connection's path could differ now (guards, rules, groups or
         // nodes changed): toggling a guard's switches or other settings interrupts nothing, and
         // removing a guard leaves the connections it covered running.
         if !router.routes_like(&old) { router.reroute_after_reload(&old); }
         let mut subscriptions = cfg.subscriptions.clone();
-        subscription::mark_changes(&self.subscriptions.read().unwrap(), &mut subscriptions);
-        *self.subscriptions.write().unwrap() = subscriptions;
-        *self.modules.write().unwrap() = cfg.module_status.clone();
-        *self.last.lock().unwrap() = Instant::now();
-        *self.subscription_every.lock().unwrap() = subscription_interval(&cfg);
+        subscription::mark_changes(&self.subscriptions.read(), &mut subscriptions);
+        *self.subscriptions.write() = subscriptions;
+        *self.modules.write() = cfg.module_status.clone();
+        *self.last.lock() = Instant::now();
+        *self.subscription_every.lock() = subscription_interval(&cfg);
         let summary = format!("{} proxies, {} groups, {} rules", cfg.proxies.len(), cfg.groups.len(), cfg.rules.len());
         for script in &router.scripts.scripts {
             if old.scripts.scripts.iter().any(|s| s.name==script.name && s.path==script.path && s.hash.is_some() && script.hash.is_some() && s.hash!=script.hash) {
@@ -699,8 +700,8 @@ impl Reloader {
                             seen = mtime(&watched);
                             me.try_reload("config file changed").await;
                         } else {
-                            let every = *me.subscription_every.lock().unwrap();
-                            let due = every.is_some_and(|e| me.last.lock().unwrap().elapsed() >= e);
+                            let every = *me.subscription_every.lock();
+                            let due = every.is_some_and(|e| me.last.lock().elapsed() >= e);
                             if due {
                                 crate::ruleset::as_scheduled_refresh(me.try_reload("subscription update")).await;
                             }
@@ -785,7 +786,7 @@ mod tests {
         let core = Reloader::start(router, &cfg, &initial);
         tokio::time::timeout(Duration::from_millis(300), core.switch_profile(&path)).await.unwrap().unwrap();
         assert_eq!(core.path(), path);
-        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
+        assert_eq!(core.subscriptions.read()[0].node_count, 1);
         assert!(tokio::time::timeout(Duration::from_millis(60), listener.accept()).await.is_err());
         std::fs::remove_file(cache).unwrap();
     }
@@ -804,14 +805,14 @@ mod tests {
         std::fs::remove_file(&source).unwrap();
         assert!(core.reload("test failure").await.unwrap_err().to_string().contains("keeping the current config"));
         assert!(Arc::ptr_eq(&before, &core.handle.current()));
-        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
+        assert_eq!(core.subscriptions.read()[0].node_count, 1);
         assert!(core.refresh_startup_cache(None).await.is_err());
         assert!(Arc::ptr_eq(&before, &core.handle.current()));
         std::fs::write(&source, "proxies: []\n").unwrap();
         core.reload("explicit empty").await.unwrap();
         assert!(!Arc::ptr_eq(&before, &core.handle.current()));
-        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 0);
-        assert!(core.subscriptions.read().unwrap()[0].last_error.is_none());
+        assert_eq!(core.subscriptions.read()[0].node_count, 0);
+        assert!(core.subscriptions.read()[0].last_error.is_none());
     }
 
     #[tokio::test]
@@ -861,7 +862,7 @@ mod tests {
         core.mark_ready();
         tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
         assert!(core.ready());
-        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1, "An in-flight refresh must leave cached nodes available");
+        assert_eq!(core.subscriptions.read()[0].node_count, 1, "An in-flight refresh must leave cached nodes available");
         tokio::time::timeout(Duration::from_millis(200), core.select("Main", "DIRECT")).await.unwrap().unwrap();
         tokio::time::timeout(Duration::from_millis(200), core.select("Main", "REJECT")).await.unwrap().unwrap();
         let target = crate::util::Target::new("cached.example", 443);
@@ -878,7 +879,7 @@ mod tests {
         release_tx.send(()).unwrap();
         server.await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while core.subscriptions.read().unwrap()[0].node_count != 2 {
+            while core.subscriptions.read()[0].node_count != 2 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }).await.unwrap();
@@ -956,7 +957,7 @@ mod tests {
         core.mark_ready();
         core.refresh_startup_cache(None).await.unwrap();
         server.await.unwrap();
-        let sources = core.subscriptions.read().unwrap();
+        let sources = core.subscriptions.read();
         assert_eq!(sources[0].node_count, 1);
         assert!(sources[0].last_error.as_ref().unwrap().contains("503"));
         assert!(core.ready());
@@ -988,7 +989,7 @@ mod tests {
         core.spawn_startup_refresh_with_delays(&[Duration::from_millis(30)]);
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                let sources = core.subscriptions.read().unwrap().clone();
+                let sources = core.subscriptions.read().clone();
                 if sources[0].last_error.is_none() && sources[0].nodes == ["New"] { break; }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -1014,7 +1015,7 @@ mod tests {
         while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
         socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while core.subscriptions.read().unwrap()[0].last_error.is_none() {
+            while core.subscriptions.read()[0].last_error.is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }).await.unwrap();
@@ -1113,8 +1114,8 @@ mod tests {
         core.mark_ready();
         core.refresh_startup_cache(None).await.unwrap();
         server.await.unwrap();
-        assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
-        assert!(core.subscriptions.read().unwrap()[0].last_error.as_ref().unwrap().contains("invalid"));
+        assert_eq!(core.subscriptions.read()[0].node_count, 1);
+        assert!(core.subscriptions.read()[0].last_error.as_ref().unwrap().contains("invalid"));
         assert_eq!(std::fs::read(&cache).unwrap(), original);
         assert!(core.ready());
         std::fs::remove_file(cache).unwrap();
@@ -1168,7 +1169,7 @@ mod tests {
         server.await.unwrap();
         assert_eq!(core.path(), next);
         assert!(Arc::ptr_eq(&core.handle.current(), &selected));
-        assert!(core.subscriptions.read().unwrap().is_empty());
+        assert!(core.subscriptions.read().is_empty());
         assert!(std::fs::read_to_string(&cache).unwrap().starts_with("Old ="));
         assert!(!cache.with_extension("meta.json").exists(), "Superseded downloads must not publish metadata either");
         std::fs::remove_file(cache).unwrap();

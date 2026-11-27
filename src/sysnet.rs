@@ -437,13 +437,13 @@ fn ensure_scoped_default(iface: &str) -> Result<bool> {
 
 /// Interfaces given a scoped default for DIRECT policies with `interface=` while enhanced
 /// mode runs; removed with the other routes.
-static BOUND_SCOPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static BOUND_SCOPED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
 
 /// Enhanced mode's /1 routes would otherwise win the lookup for a socket bound to another
 /// interface (a VPN's `utun`) and the kernel would refuse it. Adds a default route scoped to
 /// `iface` once, if it has none.
 pub fn ensure_bound_scoped_default(iface: &str) -> Result<()> {
-    let mut added = BOUND_SCOPED.lock().unwrap();
+    let mut added = BOUND_SCOPED.lock();
     if added.iter().any(|i| i == iface) { return Ok(()); }
     let table = sh("netstat", &["-rn", "-f", "inet"])?;
     if !has_scoped_default(&table, iface) {
@@ -471,12 +471,12 @@ fn delete_routes(commands: &[Vec<String>]) {
 }
 
 /// The physical interface and gateway enhanced mode pinned its own connections to.
-static PINNED: std::sync::Mutex<Option<(String, Option<std::net::IpAddr>)>> = std::sync::Mutex::new(None);
+static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = parking_lot::Mutex::new(None);
 /// IPv6 is routed into the tunnel.
 static CAPTURES_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// An IPv6 default route scoped to the egress interface added after startup (IPv6 arrived on a
 /// network that had none), removed with the other routes.
-static LATE_SCOPED6: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static LATE_SCOPED6: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 
 /// What a network change means for a running enhanced mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,7 +504,7 @@ pub fn network_verdict(pinned: (&str, Option<std::net::IpAddr>), current: (&str,
 /// The fake-IP range (network, mask) while Sluice's own DNS upstream follows the network's
 /// DHCP-provided servers. Set only when, at startup, the system's servers were exactly those
 /// (no `dns-server`, no manual DNS, no VPN-pushed DNS): a manual choice is never replaced.
-static FOLLOWED_DNS: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+static FOLLOWED_DNS: parking_lot::Mutex<Option<(u32, u32)>> = parking_lot::Mutex::new(None);
 
 /// The DNS servers `ipconfig getpacket` shows for the interface's DHCP lease, in order.
 pub(crate) fn parse_dhcp_dns(packet: &str) -> Vec<IpAddr> {
@@ -534,7 +534,7 @@ pub(crate) fn same_servers(a: &[SocketAddr], b: &[SocketAddr]) -> bool {
 pub fn follow_dhcp_dns(iface: &str, upstream: &[SocketAddr], net: std::net::Ipv4Addr, prefix: u8) {
     let follows = same_servers(upstream, &dhcp_dns(iface));
     let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix as u32) };
-    *FOLLOWED_DNS.lock().unwrap() = follows.then_some((u32::from(net) & mask, mask));
+    *FOLLOWED_DNS.lock() = follows.then_some((u32::from(net) & mask, mask));
     if follows { info!("upstream DNS follows the DHCP servers of {iface}"); }
     crate::capability::set("dns-upstream", if follows { "follows-dhcp" } else { "fixed" },
         format!("{iface}: {}", upstream.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")));
@@ -554,7 +554,7 @@ pub(crate) fn followed_dns(store: &[IpAddr], dhcp: &[SocketAddr], fake: (u32, u3
 }
 
 fn refresh_followed_dns(iface: &str, store: &[IpAddr]) {
-    let Some(fake) = *FOLLOWED_DNS.lock().unwrap() else { return };
+    let Some(fake) = *FOLLOWED_DNS.lock() else { return };
     let Some(servers) = followed_dns(store, &dhcp_dns(iface), fake) else { return };
     if servers != crate::util::egress_dns() {
         info!("network changed on {iface}: upstream DNS now {servers:?}");
@@ -567,9 +567,9 @@ fn refresh_followed_dns(iface: &str, store: &[IpAddr]) {
 pub fn refresh_pinned() -> Option<NetworkVerdict> {
     // The wake path, the app's request and the core's own network watch can all ask at once;
     // one at a time, so a delete and an add of the same route never interleave.
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (iface, router) = PINNED.lock().unwrap().clone()?;
+    static ONE_AT_A_TIME: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock();
+    let (iface, router) = PINNED.lock().clone()?;
     let physical = crate::policy::physical_network();
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
     let ipv4_verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
@@ -580,7 +580,7 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
         if let Some(gw6) = physical.router6.as_ref() {
             match ensure_scoped_default6(&iface, gw6) {
                 Ok(ScopedRouteChange::Added) => {
-                    *LATE_SCOPED6.lock().unwrap() = Some(iface.clone());
+                    *LATE_SCOPED6.lock() = Some(iface.clone());
                     verdict = NetworkVerdict::Repaired;
                 }
                 Ok(ScopedRouteChange::Repaired) => verdict = NetworkVerdict::Repaired,
@@ -597,7 +597,7 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
         match ensure_scoped_default(&iface) {
             Ok(_) => {
                 info!("network changed on {iface}: scoped default route now via {}", physical.router.map_or("the interface".to_string(), |r| r.to_string()));
-                *PINNED.lock().unwrap() = Some((iface, physical.router));
+                *PINNED.lock() = Some((iface, physical.router));
             }
             Err(e) => { warn!("could not re-point the scoped default route: {e:#}"); return Some(NetworkVerdict::Restart); }
         }
@@ -607,7 +607,7 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
 
 /// The tunnel routes enhanced mode installed, while it runs.
 struct OwnedRoutes { tun: String, v4: Vec<String>, v6: Vec<String> }
-static OWNED_ROUTES: std::sync::Mutex<Option<OwnedRoutes>> = std::sync::Mutex::new(None);
+static OWNED_ROUTES: parking_lot::Mutex<Option<OwnedRoutes>> = parking_lot::Mutex::new(None);
 
 /// One of enhanced mode's tunnel routes found pointing at another interface.
 #[derive(Debug, Clone, PartialEq)]
@@ -622,7 +622,7 @@ pub struct RouteTakeover {
 
 /// The utun of the running enhanced mode, if any.
 pub fn own_tunnel() -> Option<String> {
-    OWNED_ROUTES.lock().unwrap().as_ref().map(|o| o.tun.clone())
+    OWNED_ROUTES.lock().as_ref().map(|o| o.tun.clone())
 }
 
 /// An address inside `net` away from its edges, to ask the routing table which interface the
@@ -652,9 +652,9 @@ fn parse_route_interface(out: &str) -> Option<String> {
 /// adding the same /1 routes over Sluice's), and lists what it found. Nothing outside
 /// enhanced mode. The kill switch keeps traffic in meanwhile; this keeps Sluice working.
 pub fn reclaim_routes() -> Vec<RouteTakeover> {
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some((tun, nets)) = OWNED_ROUTES.lock().unwrap().as_ref()
+    static ONE_AT_A_TIME: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock();
+    let Some((tun, nets)) = OWNED_ROUTES.lock().as_ref()
         .map(|o| (o.tun.clone(), o.v4.iter().map(|n| (n.clone(), false)).chain(o.v6.iter().map(|n| (n.clone(), true))).collect::<Vec<_>>())) else { return Vec::new() };
     let mut found = Vec::new();
     for (net, v6) in nets {
@@ -773,7 +773,7 @@ impl SystemGuard {
         if std::path::Path::new(DNS_BACKUP).exists() { bail!("DNS recovery is incomplete; backup kept"); }
         check_startup()?;
         let physical = crate::policy::physical_network();
-        *PINNED.lock().unwrap() = Some((egress.to_string(), (physical.interface == egress).then_some(physical.router).flatten()));
+        *PINNED.lock() = Some((egress.to_string(), (physical.interface == egress).then_some(physical.router).flatten()));
         if ensure_scoped_default(egress)? {
             guard.scoped_default = Some(egress.to_string());
         }
@@ -844,15 +844,15 @@ impl SystemGuard {
         }
         check_startup()?;
         info!("system routes -> {tun}, DNS -> {dns_ip} on {} network services", services.len());
-        *OWNED_ROUTES.lock().unwrap() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), v6: guard.routes6.clone() });
+        *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), v6: guard.routes6.clone() });
         Ok(guard)
     }
 }
 
 impl Drop for SystemGuard {
     fn drop(&mut self) {
-        *PINNED.lock().unwrap() = None;
-        *OWNED_ROUTES.lock().unwrap() = None;
+        *PINNED.lock() = None;
+        *OWNED_ROUTES.lock() = None;
         self.forwarding = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
@@ -867,7 +867,7 @@ impl Drop for SystemGuard {
         if let Some(iface) = &self.scoped_default {
             commands.push(vec!["-n".into(), "delete".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
         }
-        for iface in BOUND_SCOPED.lock().unwrap().drain(..) {
+        for iface in BOUND_SCOPED.lock().drain(..) {
             commands.push(vec!["-n".into(), "delete".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
         }
         for net in &self.routes6 {
@@ -879,7 +879,7 @@ impl Drop for SystemGuard {
         if let Some(iface) = &self.scoped_default6 {
             commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
         }
-        if let Some(iface) = LATE_SCOPED6.lock().unwrap().take() {
+        if let Some(iface) = LATE_SCOPED6.lock().take() {
             commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
         }
         CAPTURES_IPV6.store(false, std::sync::atomic::Ordering::Release);
@@ -1087,14 +1087,14 @@ mod tests {
     #[test]
     fn dns_restore_attempts_every_service_and_keeps_failure_visible() {
         let backup = vec![("Wi-Fi".into(), vec!["192.0.2.53".into()]), ("Ethernet".into(), vec![])];
-        let calls = std::sync::Mutex::new(Vec::new());
+        let calls = parking_lot::Mutex::new(Vec::new());
         let ok = restore_dns_services(&backup, &|service, servers| {
-            calls.lock().unwrap().push((service.to_string(), servers.to_vec()));
+            calls.lock().push((service.to_string(), servers.to_vec()));
             if service == "Wi-Fi" { bail!("fixture failure"); }
             Ok(())
         }, std::time::Duration::ZERO);
         assert!(!ok);
-        let calls = calls.into_inner().unwrap();
+        let calls = calls.into_inner();
         assert_eq!(calls.iter().filter(|(service, _)| service == "Wi-Fi").count(), 2);
         assert!(calls.contains(&("Ethernet".into(), vec![])));
     }

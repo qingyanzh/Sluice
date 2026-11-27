@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use parking_lot::RwLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -78,7 +79,7 @@ pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, St
 
 pub struct Router {
     #[cfg(test)]
-    pub(crate) test_streams: std::sync::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
+    pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
     pub(crate) script_ports: Vec<u16>,
     maintenance: Arc<Maintenance>,
@@ -101,7 +102,7 @@ pub struct Router {
     selected: RwLock<HashMap<String, String>>,
     /// Groups a Sluice template renamed (old reference, new): saved choices follow them.
     group_renames: Vec<(String, String)>,
-    balance: std::sync::Mutex<crate::balance::State>,
+    balance: parking_lot::Mutex<crate::balance::State>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
     quality: crate::policy::SharedHistory,
@@ -129,7 +130,7 @@ impl Maintenance {
     fn retire(&self) {
         // Wait only for a synchronous poll, never for network I/O. Once this returns,
         // an old audit/sweep cannot close or publish anything after the router swap.
-        let _exclusive = self.polling.write().unwrap();
+        let _exclusive = self.polling.write();
         self.stopped.cancel();
     }
 
@@ -137,7 +138,7 @@ impl Maintenance {
         let stopped = self.stopped.cancelled();
         tokio::pin!(work, stopped);
         std::future::poll_fn(|cx| {
-            let _active = self.polling.read().unwrap();
+            let _active = self.polling.read();
             if stopped.as_mut().poll(cx).is_ready() { return std::task::Poll::Ready(None); }
             // Check cancellation on every resumption, including after awaited probes,
             // network captures and sleeps. The lock covers synchronous guard effects
@@ -437,7 +438,7 @@ impl Router {
         }
         let mut router = Router {
             #[cfg(test)]
-            test_streams: std::sync::Mutex::new(None),
+            test_streams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
             script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
             maintenance: Arc::new(Maintenance::default()),
@@ -459,9 +460,9 @@ impl Router {
             proxy_defs: cfg.proxies.clone(),
             selected: RwLock::new(selected),
             group_renames: cfg.template_renames.clone(),
-            balance: std::sync::Mutex::new(Default::default()),
+            balance: parking_lot::Mutex::new(Default::default()),
             latency: RwLock::new(HashMap::new()),
-            quality: Arc::new(std::sync::Mutex::new(crate::policy::QualityHistory::default())),
+            quality: Arc::new(parking_lot::Mutex::new(crate::policy::QualityHistory::default())),
             network: RwLock::new(Default::default()),
             network_initialized: std::sync::atomic::AtomicBool::new(false),
             network_refresh: tokio::sync::Mutex::new(()),
@@ -508,7 +509,7 @@ impl Router {
         asn.autonomous_system_organization.map(String::from)
     }
     pub(crate) fn script_network(&self) -> serde_json::Value {
-        let n=self.network.read().unwrap();
+        let n=self.network.read();
         serde_json::json!({"wifi":{"ssid":n.ssid,"bssid":n.bssid},"v4":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv4()).map(|ip| ip.to_string())},"v6":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv6()).map(|ip| ip.to_string())},"dns":self.dns.script_servers()})
     }
 
@@ -531,8 +532,8 @@ impl Router {
     }
 
     fn resolve_path_from(&self, policy: &str, target: Option<&Target>, source: Option<IpAddr>) -> Result<Vec<String>> {
-        let selected = self.selected.read().unwrap();
-        let latency = self.latency.read().unwrap();
+        let selected = self.selected.read();
+        let latency = self.latency.read();
         let mut cur = policy.to_string();
         let mut path = Vec::new();
         for _ in 0..16 {
@@ -543,15 +544,15 @@ impl Router {
             let g = self.group(&cur).ok_or_else(|| anyhow!("unknown policy {cur:?}"))?;
             if g.options.is_empty() { bail!("group {:?} has no options", g.name); }
             cur = if let GroupKind::Subnet { default, entries } = &g.kind {
-                let network = self.network.read().unwrap();
+                let network = self.network.read();
                 entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
             } else if let GroupKind::Smart { priorities } = &g.kind {
                 let host = target.map(Target::host_str);
-                self.quality.lock().unwrap().candidates(&g.options, &selected[&cur], host.as_deref(), priorities)[0].clone()
+                self.quality.lock().candidates(&g.options, &selected[&cur], host.as_deref(), priorities)[0].clone()
             } else if g.kind == GroupKind::LoadBalance {
                 if let Some(strategy) = g.strategy {
                     let healthy: Vec<_> = g.options.iter().map(|option| latency.get(option).is_none_or(|value| value.latency_ms.is_some())).collect();
-                    let mut balance = self.balance.lock().unwrap();
+                    let mut balance = self.balance.lock();
                     cur = if PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) {
                         balance.clone().choose(strategy, &g.name, &g.options, &healthy, target, source)
                     } else {
@@ -581,11 +582,11 @@ impl Router {
     }
 
     pub fn mode(&self) -> Mode {
-        *self.mode.read().unwrap()
+        *self.mode.read()
     }
 
     pub fn set_mode(&self, mode: Mode) {
-        let changed = std::mem::replace(&mut *self.mode.write().unwrap(), mode) != mode;
+        let changed = std::mem::replace(&mut *self.mode.write(), mode) != mode;
         if changed { self.reroute_guarded("the outbound mode changed"); }
     }
 
@@ -598,7 +599,7 @@ impl Router {
             && self.same_rules(old)
             && format!("{:?}", self.groups) == format!("{:?}", old.groups)
             && identity(self) == identity(old)
-            && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone()
+            && self.selected.read().clone() == old.selected.read().clone()
     }
 
     /// Closes every open connection an egress guard covers, so it reconnects along the current
@@ -624,7 +625,7 @@ impl Router {
         let others_same = self.same_rules(old)
             && format!("{:?}", self.groups) == format!("{:?}", old.groups)
             && self.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).eq(old.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))))
-            && self.selected.read().unwrap().clone() == old.selected.read().unwrap().clone();
+            && self.selected.read().clone() == old.selected.read().clone();
         let def = |r: &Router, name: &str| r.guard.config.defs.iter().find(|d| d.name == name).cloned();
         let mut closed = 0;
         for c in crate::live::active() {
@@ -649,7 +650,7 @@ impl Router {
     pub fn guard_config(&self) -> &crate::guard::GuardConfig { &self.guard.config }
 
     pub fn global_policy(&self) -> String {
-        self.global_policy.read().unwrap().clone().unwrap_or_else(||
+        self.global_policy.read().clone().unwrap_or_else(||
             self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
                 .map_or_else(|| "DIRECT".to_string(), |r| r.policy.clone()))
     }
@@ -665,7 +666,7 @@ impl Router {
 
     pub fn select_global(&self, name: &str) -> Result<()> {
         if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
-        let previous = self.global_policy.write().unwrap().replace(name.to_string());
+        let previous = self.global_policy.write().replace(name.to_string());
         if previous.as_deref() != Some(name) && self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
         Ok(())
     }
@@ -718,7 +719,7 @@ impl Router {
         }
         let rule = self.match_rule(target, ctx).await;
         let policy = if matches!(rule.matcher, Matcher::OutboundMode(Mode::Global)) {
-            self.global_policy.read().unwrap().clone().unwrap_or_else(|| rule.policy.clone())
+            self.global_policy.read().clone().unwrap_or_else(|| rule.policy.clone())
         } else { rule.policy.clone() };
         let path = self.resolve_path_from(&policy, Some(target), ctx.src.map(|address| address.ip()))?;
         Ok(Decision {
@@ -804,13 +805,13 @@ impl Router {
     /// The groups followed from `policy` down to `outbound`, `outbound` last. Load-balance
     /// groups pick per connection, so the walk takes the option that leads to `outbound`.
     pub fn chain(&self, policy: &str, outbound: &str) -> Vec<String> {
-        let selected = self.selected.read().unwrap();
+        let selected = self.selected.read();
         let mut out = vec![policy.to_string()];
         let mut cur = policy.to_string();
         while cur != outbound && out.len() < 16 {
             let Some(g) = self.group(&cur) else { break };
             if let GroupKind::Subnet { default, entries } = &g.kind {
-                let network = self.network.read().unwrap();
+                let network = self.network.read();
                 cur = entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone();
                 out.push(cur.clone());
                 continue;
@@ -853,7 +854,7 @@ impl Router {
         for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Smart { .. })) {
             if d.path.contains(&group.name) {
                 if let GroupKind::Smart { priorities } = &group.kind {
-                    let ranked = self.quality.lock().unwrap().candidates(&group.options, &d.outbound, Some(&target.host_str()), priorities);
+                    let ranked = self.quality.lock().candidates(&group.options, &d.outbound, Some(&target.host_str()), priorities);
                     candidates.extend(ranked.into_iter().filter(|name| name != &d.outbound));
                 }
                 break;
@@ -889,7 +890,7 @@ impl Router {
                     last_error = Some(error);
                 },
                 Err(_) => {
-                    if smart { self.quality.lock().unwrap().record(&candidate, Some(&target.host_str()), None); }
+                    if smart { self.quality.lock().record(&candidate, Some(&target.host_str()), None); }
                     warn!("connection via {candidate} timed out");
                     d.notes.push(crate::conns::Note::new("timeout").node(&candidate).ms(took));
                     last_error = Some(anyhow!("connection via {candidate} timed out"));
@@ -1010,7 +1011,7 @@ impl Router {
         if self.smart_node(outbound) {
             return match result {
                 Ok(pipe) => Ok(crate::policy::observed_udp(pipe, self.quality.clone(), outbound)),
-                Err(error) => { self.quality.lock().unwrap().record(outbound, Some(&first.host_str()), None); Err(error) },
+                Err(error) => { self.quality.lock().record(outbound, Some(&first.host_str()), None); Err(error) },
             };
         }
         result
@@ -1143,7 +1144,7 @@ impl Router {
             if !self.smart_node(outbound) { return result; }
             match result {
                 Ok(Some(stream)) => Ok(Some(crate::policy::observed_stream(stream, self.quality.clone(), outbound, target, start))),
-                Err(error) => { self.quality.lock().unwrap().record(outbound, Some(&target.host_str()), None); Err(error) },
+                Err(error) => { self.quality.lock().record(outbound, Some(&target.host_str()), None); Err(error) },
                 other => other,
             }
         })
@@ -1172,7 +1173,7 @@ impl Router {
         if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         #[cfg(test)]
         {
-            let mut streams=self.test_streams.lock().unwrap();
+            let mut streams=self.test_streams.lock();
             if let Some(streams)=streams.as_mut() {
                 let (expected,stream)=streams.pop_front().ok_or_else(|| anyhow!("test stream queue empty"))?;
                 anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");return Ok(Some(stream));
@@ -1239,8 +1240,8 @@ impl Router {
     }
 
     pub fn groups(&self) -> Vec<GroupStatus> {
-        let selected = self.selected.read().unwrap();
-        let latency = self.latency.read().unwrap();
+        let selected = self.selected.read();
+        let latency = self.latency.read();
         self.groups
             .iter()
             .map(|g| GroupStatus {
@@ -1248,10 +1249,10 @@ impl Router {
                 kind: kind_name(&g.kind),
                 // Load-balance picks per connection, so there is no single selection.
                 selected: if g.kind == GroupKind::LoadBalance { "*".to_string() } else if let GroupKind::Subnet { default, entries } = &g.kind {
-                    let network = self.network.read().unwrap();
+                    let network = self.network.read();
                     entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
                 } else if let GroupKind::Smart { priorities } = &g.kind {
-                    self.quality.lock().unwrap().candidates(&g.options, &selected[&g.name], None, priorities)[0].clone()
+                    self.quality.lock().candidates(&g.options, &selected[&g.name], None, priorities)[0].clone()
                 } else { selected[&g.name].clone() },
                 options: g.options.iter().map(|o| OptionStatus { name: o.clone(), latency: latency.get(o).map(|r| r.latency_ms), error: latency.get(o).and_then(|r| r.error.clone()) }).collect(),
                 url: g.url.clone(), interval: g.interval_secs, note: g.note,
@@ -1272,7 +1273,7 @@ impl Router {
     /// choice, which `select` checks again when it changes. Resolving one sample path (no
     /// target) misses a cycle that only some destinations hash to.
     fn validate_group_cycles(&self) -> Result<()> {
-        let selected = self.selected.read().unwrap();
+        let selected = self.selected.read();
         let edges = |name: &str| -> Vec<&str> {
             let Some(g) = self.group(name) else { return Vec::new() };
             match &g.kind {
@@ -1327,7 +1328,7 @@ impl Router {
             memo.insert(name, below + 1);
             Ok(below + 1)
         }
-        let selected = self.selected.read().unwrap();
+        let selected = self.selected.read();
         let mut memo = HashMap::new();
         for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Subnet { .. })) { height(self, &selected, &group.name, &mut Vec::new(), &mut memo)?; }
         Ok(())
@@ -1372,10 +1373,10 @@ impl Router {
     /// Restores saved choices. A chosen node that is gone under its old name is found
     /// again by identity when exactly one option of the group is that server.
     pub fn restore_selections_by_identity(&self, saved: &std::collections::BTreeMap<String, String>, identities: &std::collections::BTreeMap<String, String>) {
-        let previous = self.selected.read().unwrap().clone();
+        let previous = self.selected.read().clone();
         let saved = &self.follow_renames(saved);
         {
-            let mut selected = self.selected.write().unwrap();
+            let mut selected = self.selected.write();
             for group in self.groups.iter().filter(|g| g.kind == GroupKind::Select) {
                 let Some(option) = saved.get(&group.name) else { continue };
                 if group.options.contains(option) {
@@ -1390,7 +1391,7 @@ impl Router {
             }
         }
         if !self.selections_valid() {
-            *self.selected.write().unwrap() = previous;
+            *self.selected.write() = previous;
             log::warn!("saved selections contain an invalid policy path; keeping prior choices");
         }
     }
@@ -1403,7 +1404,7 @@ impl Router {
         if !g.options.iter().any(|o| o == option) {
             bail!("{option:?} is not an option of group {group:?}");
         }
-        let previous = self.selected.write().unwrap().insert(group.to_string(), option.to_string());
+        let previous = self.selected.write().insert(group.to_string(), option.to_string());
         let validated = self.resolve(group).and_then(|_| {
             self.validate_subnet_paths()?;
             self.validate_group_cycles()?;
@@ -1411,7 +1412,7 @@ impl Router {
             Ok(())
         });
         if let Err(e) = validated {
-            self.selected.write().unwrap().insert(group.to_string(), previous.unwrap());
+            self.selected.write().insert(group.to_string(), previous.unwrap());
             return Err(e);
         }
         info!("group {group} -> {option}");
@@ -1432,9 +1433,9 @@ impl Router {
 
     /// Reads the network again; true when it is not the one seen before.
     async fn refresh_network_environment_changed(&self) -> bool {
-        let before = self.network.read().unwrap().clone();
+        let before = self.network.read().clone();
         self.update_network_environment(true).await;
-        *self.network.read().unwrap() != before
+        *self.network.read() != before
     }
 
     async fn update_network_environment(&self, force: bool) {
@@ -1447,11 +1448,11 @@ impl Router {
         // which would drop every checked exit and close guarded connections. Another network
         // is believed only when a second reading a moment later still shows it.
         let initialized = self.network_initialized.load(std::sync::atomic::Ordering::Acquire);
-        if initialized && network.moved_from(&self.network.read().unwrap()) {
+        if initialized && network.moved_from(&self.network.read()) {
             tokio::time::sleep(NETWORK_CONFIRM).await;
             let Ok(again) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
-            if !again.moved_from(&self.network.read().unwrap()) {
-                info!("ignored a momentary network reading on {} ({})", network.interface, network.changes(&self.network.read().unwrap()).join(", "));
+            if !again.moved_from(&self.network.read()) {
+                info!("ignored a momentary network reading on {} ({})", network.interface, network.changes(&self.network.read()).join(", "));
             }
             network = again;
         }
@@ -1460,7 +1461,7 @@ impl Router {
 
     /// Injection point for platform network notifications and deterministic routing tests.
     pub fn set_network_environment(&self, environment: crate::policy::NetworkEnvironment) {
-        let mut network = self.network.write().unwrap();
+        let mut network = self.network.write();
         if *network != environment {
             let changes = environment.changes(&network);
             info!("outgoing network environment changed on {} ({})", environment.interface, changes.join(", "));
@@ -1485,23 +1486,23 @@ impl Router {
         // Copied without `set_mode`/`select_global`: those close guarded connections when the
         // value changes, but this router is not installed yet and starts in rule mode. Whether
         // the reload changed routing is decided afterwards (`reroute_after_reload`).
-        *self.mode.write().unwrap() = old.mode();
+        *self.mode.write() = old.mode();
         // Compare the full canonical proxy definition in memory. It includes server,
         // credentials and transport options; never log these identity strings.
         let unchanged: std::collections::HashSet<String> = self.proxy_defs.iter().filter(|(name, definition)| {
             self.smart_node(name) && old.proxy_defs.iter().any(|(old_name, old_definition)| old_name == name && old_definition.to_line("identity") == definition.to_line("identity"))
         }).map(|(name, _)| name.clone()).collect();
-        let quality = old.quality.lock().unwrap().retained(&unchanged);
-        *self.quality.lock().unwrap() = quality;
+        let quality = old.quality.lock().retained(&unchanged);
+        *self.quality.lock() = quality;
         let same_node = |name: &str| self.proxy_defs.iter().any(|(n, d)| n == name
             && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")));
         self.guard.inherit(&old.guard, &same_node);
-        if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().unwrap().clone()); }
-        if let Some(global) = old.global_policy.read().unwrap().clone().filter(|g| self.global_options().contains(g)) {
-            *self.global_policy.write().unwrap() = Some(global);
+        if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().clone()); }
+        if let Some(global) = old.global_policy.read().clone().filter(|g| self.global_options().contains(g)) {
+            *self.global_policy.write() = Some(global);
         }
-        let old_selected = old.selected.read().unwrap().clone();
-        let mut selected = self.selected.write().unwrap();
+        let old_selected = old.selected.read().clone();
+        let mut selected = self.selected.write();
         for g in self.groups.iter().filter(|g| g.kind != GroupKind::LoadBalance) {
             if let Some(prev) = old_selected.get(&g.name).filter(|p| g.options.contains(p)) {
                 selected.insert(g.name.clone(), prev.clone());
@@ -1510,13 +1511,13 @@ impl Router {
         drop(selected);
         if !self.selections_valid() {
             // A carried-over choice formed a loop with the new groups; fall back to defaults.
-            let mut selected = self.selected.write().unwrap();
+            let mut selected = self.selected.write();
             for g in &self.groups {
                 selected.insert(g.name.clone(), g.options[0].clone());
             }
         }
-        let old_latency = old.latency.read().unwrap();
-        let mut latency = self.latency.write().unwrap();
+        let old_latency = old.latency.read();
+        let mut latency = self.latency.write();
         for g in &self.groups {
             for o in &g.options {
                 if let Some(l) = old_latency.get(o) {

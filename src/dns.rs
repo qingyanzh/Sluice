@@ -7,7 +7,8 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
+use parking_lot::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -398,7 +399,7 @@ type TestExchange = Arc<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync>;
 struct Upstream {
     server: Server,
     h2: tokio::sync::Mutex<Option<h2::client::SendRequest<Bytes>>>,
-    dot: std::sync::Mutex<Vec<(BoxStream, Instant)>>,
+    dot: parking_lot::Mutex<Vec<(BoxStream, Instant)>>,
     #[cfg(test)]
     test_exchange: Option<TestExchange>,
 }
@@ -413,17 +414,17 @@ const DOT_POOL: usize = 4;
 
 impl Upstream {
     fn new(server: Server) -> Arc<Self> {
-        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: std::sync::Mutex::new(Vec::new()), #[cfg(test)] test_exchange: None })
+        Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: parking_lot::Mutex::new(Vec::new()), #[cfg(test)] test_exchange: None })
     }
 
     fn idle_dot(&self) -> Option<BoxStream> {
-        let mut pool = self.dot.lock().unwrap();
+        let mut pool = self.dot.lock();
         pool.retain(|(_, since)| since.elapsed() < DOT_IDLE);
         pool.pop().map(|(stream, _)| stream)
     }
 
     fn keep_dot(&self, stream: BoxStream) {
-        let mut pool = self.dot.lock().unwrap();
+        let mut pool = self.dot.lock();
         if pool.len() >= DOT_POOL { pool.remove(0); }
         pool.push((stream, Instant::now()));
     }
@@ -553,19 +554,19 @@ async fn getaddrinfo_exchange(query: &[u8]) -> Result<Vec<u8>> {
 
 /// Encrypted DNS servers the rules refused, and when: asked again only after `RULE_REFUSAL`,
 /// so a refused server neither floods the request list nor delays every lookup.
-static REFUSED: std::sync::Mutex<Vec<(String, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
+static REFUSED: parking_lot::Mutex<Vec<(String, std::time::Instant, bool)>> = parking_lot::Mutex::new(Vec::new());
 const RULE_REFUSAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Whether the rules refused `server` within the last `RULE_REFUSAL`.
 fn refused_recently(server: &str, now: std::time::Instant) -> bool {
-    let mut refused = REFUSED.lock().unwrap();
+    let mut refused = REFUSED.lock();
     refused.retain(|(_, at, _)| now.saturating_duration_since(*at) < std::time::Duration::from_secs(600));
     refused.iter().any(|(s, at, _)| s == server && now.saturating_duration_since(*at) < RULE_REFUSAL)
 }
 
 /// Notes a refusal; warns once per ten minutes per server, with what to change.
 fn note_refused(server: &str, now: std::time::Instant) {
-    let mut refused = REFUSED.lock().unwrap();
+    let mut refused = REFUSED.lock();
     let warned = refused.iter().any(|(s, _, warned)| s == server && *warned);
     refused.retain(|(s, _, _)| s != server);
     refused.push((server.to_string(), now, true));
@@ -597,7 +598,7 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
                     .ok_or_else(|| anyhow!("DNS outbound {outbound:?} rejected the server"));
             }
             if follow {
-                let handle = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
+                let handle = ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade);
                 if let Some(handle) = handle {
                     let server = format!("{host}:{port}");
                     let now = std::time::Instant::now();
@@ -707,7 +708,7 @@ async fn framed_exchange(s: &mut BoxStream, msg: &[u8]) -> Result<Vec<u8>> {
 /// so it may only go where the rules send the server DIRECT; a server the rules reject or send
 /// through a proxy is refused rather than silently reached directly.
 async fn doq_route_allows(host: &str, port: u16) -> Result<()> {
-    let Some(handle) = ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else { return Ok(()) };
+    let Some(handle) = ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade) else { return Ok(()) };
     let server = format!("{host}:{port}");
     let now = std::time::Instant::now();
     if refused_recently(&server, now) { bail!("encrypted DNS {server} is rejected by the rules"); }
@@ -968,7 +969,7 @@ impl Cache {
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
 fn with_cache<T>(f: impl FnOnce(&mut Cache) -> T) -> T {
-    f(CACHE.lock().unwrap().get_or_insert_with(Cache::default))
+    f(CACHE.lock().get_or_insert_with(Cache::default))
 }
 
 pub fn flush_cache() -> usize {
@@ -1149,11 +1150,11 @@ fn domain_rule_matches(rule: &crate::rule::Matcher, name: &str) -> Option<bool> 
     match rule {
         Matcher::Final => Some(true),
         Matcher::GeoSite { tag, set } => {
-            let data = set.data.read().unwrap();
+            let data = set.data.read();
             data.geosite_loaded.then(|| data.match_domain(name) != tag.starts_with('!'))
         }
         Matcher::RuleSet { set, .. } => {
-            let data = set.data.read().unwrap();
+            let data = set.data.read();
             data.loaded.then(|| data.match_domain(name))
         }
         Matcher::And(rules) => rules.iter().try_fold(true, |matched, rule| Some(matched && domain_rule_matches(rule, name)?)),
@@ -1283,16 +1284,16 @@ impl Resolver {
     /// Picks the `[Network DNS]` entry for `env`. Returns true when that changed.
     pub fn apply_network(&self, env: &crate::policy::NetworkEnvironment) -> bool {
         let next = self.networks.iter().position(|n| env.matches(&n.condition));
-        let mut current = self.network.write().unwrap();
+        let mut current = self.network.write();
         if *current == next { return false; }
         *current = next;
-        self.proxy_endpoint_cache.lock().unwrap().flush();
+        self.proxy_endpoint_cache.lock().flush();
         true
     }
 
     /// The `[Network DNS]` condition in effect, if any.
     pub fn network_condition(&self) -> Option<String> {
-        (*self.network.read().unwrap()).map(|i| self.networks[i].condition.clone())
+        (*self.network.read()).map(|i| self.networks[i].condition.clone())
     }
 
     fn always_real(&self, name: &str) -> bool {
@@ -1340,7 +1341,7 @@ impl Resolver {
         if let Some(HostValue::Server(list)) = (!boot).then(|| self.hosts.lookup(name)).flatten() {
             return list.iter().filter_map(|s| self.per_domain.get(&s.to_string()).cloned()).collect();
         }
-        if let Some(network) = (*self.network.read().unwrap()).map(|i| &self.networks[i]) {
+        if let Some(network) = (*self.network.read()).map(|i| &self.networks[i]) {
             if !network.encrypted.is_empty() && !boot {
                 return network.encrypted.clone();
             }
@@ -1361,7 +1362,7 @@ impl Resolver {
     /// upstreams at once (the first good answer wins).
     pub(crate) fn script_servers(&self) -> Vec<String> { self.plain.iter().chain(&self.encrypted).map(|s| s.server.to_string()).collect() }
 
-    pub(crate) fn set_scripts(&self, host: &Arc<crate::script::ScriptHost>) { *self.scripts.write().unwrap() = Arc::downgrade(host); }
+    pub(crate) fn set_scripts(&self, host: &Arc<crate::script::ScriptHost>) { *self.scripts.write() = Arc::downgrade(host); }
 
     pub async fn query(&self, query: &[u8]) -> Result<Vec<u8>> {
         let q = parse_question(query).ok_or_else(|| anyhow!("malformed DNS query"))?;
@@ -1373,7 +1374,7 @@ impl Resolver {
         let generation = with_cache(|c| c.generation);
         let store = |response: &[u8]| with_cache(|cache| if cache.generation == generation { cache.put(&q.name, q.qtype, response, Instant::now()); });
         let cached = if proxy_endpoint {
-            self.proxy_endpoint_cache.lock().unwrap().get(&q.name, q.qtype, q.id, Instant::now())
+            self.proxy_endpoint_cache.lock().get(&q.name, q.qtype, q.id, Instant::now())
         } else if !bootstrapping() {
             with_cache(|c| c.get(&q.name, q.qtype, q.id, Instant::now()))
         } else { None };
@@ -1383,7 +1384,7 @@ impl Resolver {
         let mut script_servers = None;
         if script_allowed(proxy_endpoint) {
             if let Some(HostValue::Script(name)) = self.hosts.lookup(&q.name) {
-                let host = self.scripts.read().unwrap().upgrade();
+                let host = self.scripts.read().upgrade();
                 if let Some(host) = host {
                     let output = host.run_named(name,"dns",serde_json::json!({"$domain":q.name})).await;
                     match crate::script::dns::answer(&output.value) {
@@ -1422,7 +1423,7 @@ impl Resolver {
         response[..2].copy_from_slice(&q.id.to_be_bytes());
         if proxy_endpoint {
             if !answer_ips(&response).is_empty() {
-                self.proxy_endpoint_cache.lock().unwrap().put(&q.name, q.qtype, &response, Instant::now());
+                self.proxy_endpoint_cache.lock().put(&q.name, q.qtype, &response, Instant::now());
             }
         } else if !bootstrapping() {
             store(&response);
@@ -1560,15 +1561,15 @@ static NETWORK: RwLock<Option<crate::policy::NetworkEnvironment>> = RwLock::new(
 /// Makes `r` the active resolver; the cache is flushed since upstreams may have changed.
 pub fn install(r: impl Into<Arc<Resolver>>) {
     let r = r.into();
-    if let Some(env) = NETWORK.read().unwrap().as_ref() { r.apply_network(env); }
-    *RESOLVER.write().unwrap() = Some(r);
+    if let Some(env) = NETWORK.read().as_ref() { r.apply_network(env); }
+    *RESOLVER.write() = Some(r);
     flush_cache();
 }
 
 /// Tells the resolver the current network. Answers from the previous network's servers
 /// are flushed when that changes which servers are used.
 pub fn set_network(env: &crate::policy::NetworkEnvironment) {
-    *NETWORK.write().unwrap() = Some(env.clone());
+    *NETWORK.write() = Some(env.clone());
     let r = resolver();
     if r.apply_network(env) {
         let flushed = flush_cache();
@@ -1581,17 +1582,17 @@ pub fn set_network(env: &crate::policy::NetworkEnvironment) {
 
 /// Gives the resolver the router, for `encrypted-dns-follow-outbound-mode`.
 pub fn set_router(handle: Arc<RouterHandle>) {
-    *ROUTER.write().unwrap() = Some(Arc::downgrade(&handle));
+    *ROUTER.write() = Some(Arc::downgrade(&handle));
 }
 
 /// The router currently in use, if one was installed.
 pub fn current_router() -> Option<Arc<crate::router::Router>> {
-    ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade).map(|handle| handle.current())
+    ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade).map(|handle| handle.current())
 }
 
 pub fn resolver() -> Arc<Resolver> {
     if let Ok(resolver) = BUILD_RESOLVER.try_with(Clone::clone) { return resolver; }
-    RESOLVER.read().unwrap().clone().unwrap_or_else(|| Arc::new(Resolver::empty()))
+    RESOLVER.read().clone().unwrap_or_else(|| Arc::new(Resolver::empty()))
 }
 
 /// Whether name lookups should go through Sluice's resolver rather than the system's.
@@ -1682,14 +1683,14 @@ mod tests {
         for query in [b"first".as_slice(), b"second"] {
             assert_eq!(super::dot_exchange(&up, "dot.invalid", 853, query, false).await.unwrap(), query);
         }
-        assert_eq!(up.dot.lock().unwrap().len(), 1, "the same connection went back to the pool");
+        assert_eq!(up.dot.lock().len(), 1, "the same connection went back to the pool");
 
         let (dead, _quiet) = tokio::io::duplex(64);
-        *up.dot.lock().unwrap() = vec![(Box::new(dead) as super::BoxStream, std::time::Instant::now())];
+        *up.dot.lock() = vec![(Box::new(dead) as super::BoxStream, std::time::Instant::now())];
         // After the dead one it dials anew, which cannot succeed here: only the pool matters.
         let attempt = tokio::time::timeout(std::time::Duration::from_secs(3), super::dot_exchange(&up, "dot.invalid", 853, b"q", false)).await;
         assert!(!matches!(attempt, Ok(Ok(_))));
-        assert!(up.dot.lock().unwrap().is_empty(), "a connection that did not answer is not kept");
+        assert!(up.dot.lock().is_empty(), "a connection that did not answer is not kept");
     }
 
     #[test]
@@ -1994,7 +1995,7 @@ mod tests {
         let condition = &resolver.rules[0].matcher;
         assert_eq!(domain_rule_matches(condition, "example.test"), None);
         let sets = resolver.rule_sets();
-        let mut data = sets[0].data.write().unwrap();
+        let mut data = sets[0].data.write();
         data.loaded = true;
         data.exact.insert("example.test".into());
         drop(data);
@@ -2102,7 +2103,7 @@ mod tests {
         let mut sets = Vec::new();
         for rule in &filter.domains { rule.collect_rule_sets(&mut sets); }
         assert_eq!(sets.len(), 1);
-        let mut data = sets[0].data.write().unwrap();
+        let mut data = sets[0].data.write();
         data.geosite_loaded = true;
         data.exact.insert("listed.test".into());
         drop(data);
@@ -2144,7 +2145,7 @@ mod script_tests {
         let mut cfg=Config::parse("[Host]\nscript-cache.example=script:test\nscript-no-cache.example=script:test\n[Script]\ntest=type=dns,script-path=dns.js,timeout=0.1\n[Rule]\nFINAL,DIRECT\n").unwrap();
         cfg.scripts[0].source=Some("$persistentStore.write(String(Number($persistentStore.read('n')||0)+1),'n');$done($domain==='script-cache.example'?{address:'203.0.113.89',ttl:30}:{address:'203.0.113.89'});".into());
         let router=Arc::new(crate::router::Router::new(&cfg).unwrap());router.scripts.bind(&router);let dns=router.dns();
-        assert!(dns.scripts.read().unwrap().upgrade().is_some());
+        assert!(dns.scripts.read().upgrade().is_some());
         let output=router.scripts.run_named("test","dns",serde_json::json!({"$domain":"script-cache.example"})).await;
         assert_eq!(output.value,serde_json::json!({"address":"203.0.113.89","ttl":30}),"{:?}",output.run);
         assert!(matches!(dns.hosts.lookup("script-cache.example"),Some(HostValue::Script(_))));

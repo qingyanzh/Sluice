@@ -522,7 +522,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let items: Vec<serde_json::Value> = router.rule_set_usage().into_iter().map(|(sets, rules)| {
                 let set = &sets[0];
                 // Every copy loads the same source; the latest result speaks for all.
-                let status = sets.iter().map(|s| s.status.lock().unwrap().clone()).max_by_key(|s| s.updated_at).unwrap_or_default();
+                let status = sets.iter().map(|s| s.status.lock().clone()).max_by_key(|s| s.updated_at).unwrap_or_default();
                 let hits: u64 = sets.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum();
                 serde_json::json!({
                     "source": set.source, "kind": set.kind.name(), "geosite": set.geosite_tag,
@@ -559,10 +559,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         }
         ("GET", "/v1/scripts") => ("200 OK", router.scripts.status().to_string()),
         ("GET", "/v1/modules") => {
-            ("200 OK", serde_json::to_string(&*reloader.modules.read().unwrap())?)
+            ("200 OK", serde_json::to_string(&*reloader.modules.read())?)
         }
         ("GET", "/v1/subscriptions") => {
-            let list = reloader.subscriptions.read().unwrap().clone();
+            let list = reloader.subscriptions.read().clone();
             ("200 OK", serde_json::to_string(&list)?)
         }
         ("GET", "/v1/policies") => {
