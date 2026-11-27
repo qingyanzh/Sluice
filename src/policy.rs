@@ -98,29 +98,55 @@ impl NetworkEnvironment {
     /// first physical service in the user's service order is used instead, so SSID, router
     /// and interface-type conditions still describe the real network.
     /// SSID/BSSID may be withheld by macOS location privacy; missing data never matches.
-    pub fn capture() -> Self {
-        let physical = physical_network();
+    ///
+    /// None when the network could not be read: that is not "no network" and must not be
+    /// taken for another network (a phantom change closes every guarded connection).
+    pub fn capture() -> Option<Self> {
+        #[cfg(target_os = "macos")]
+        { Self::read(&crate::sysconfig::Store::open()?, crate::sysconfig::interface_addresses, wifi_network_name) }
+        #[cfg(not(target_os = "macos"))]
+        { Some(Self::default()) }
+    }
+
+    /// The environment from `source`. `addresses` reads an interface's addresses and
+    /// `wifi_name` asks for a Wi-Fi network's name the store withholds; either answering
+    /// None (could not read) makes the whole reading unknown.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn read(
+        source: &impl crate::sysconfig::Source,
+        addresses: impl Fn(&str) -> Option<Vec<IpAddr>>,
+        wifi_name: impl Fn(&str) -> Option<Option<String>>,
+    ) -> Option<Self> {
+        use crate::sysconfig::{text, Value};
+        let physical = physical_from(source);
         let mut env = Self { interface: physical.interface, router: physical.router, ..Self::default() };
-        if env.interface.is_empty() { return env; }
-        let airport = command("/usr/sbin/scutil", &[], Some(&format!("show State:/Network/Interface/{}/AirPort\nquit\n", env.interface)));
-        env.ssid = field(&airport, "SSID_STR").or_else(|| field(&airport, "SSID"));
-        env.bssid = field(&airport, "BSSID").filter(|value| visible_wifi(value));
-        env.ssid = env.ssid.filter(|value| visible_wifi(value));
-        let ports = command("/usr/sbin/networksetup", &["-listallhardwareports"], None);
-        let wifi = ports.split("\n\n").any(|block| (block.contains("Hardware Port: Wi-Fi") || block.contains("Hardware Port: AirPort")) && block.lines().any(|l| l.trim() == format!("Device: {}", env.interface)));
+        if env.interface.is_empty() { return Some(env); }
+        // Only Wi-Fi interfaces have AirPort state.
+        let airport = source.get(&format!("State:/Network/Interface/{}/AirPort", env.interface));
+        let wifi = airport.is_some();
+        env.ssid = text(airport.as_ref(), "SSID_STR")
+            .or_else(|| match airport.as_ref()?.get("SSID")? { Value::Data(bytes) => String::from_utf8(bytes.clone()).ok(), other => other.text().map(str::to_string) })
+            .filter(|value| visible_wifi(value));
+        env.bssid = match airport.as_ref().and_then(|a| a.get("BSSID")) {
+            Some(Value::Data(bytes)) if bytes.len() == 6 => Some(bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")),
+            Some(other) => other.text().map(str::to_string),
+            None => None,
+        }.filter(|value| visible_wifi(value) && value != "00:00:00:00:00:00");
         env.kind = if wifi { "WIFI" } else if env.interface.starts_with("pdp_ip") { "CELLULAR" } else if env.interface.starts_with("en") { "WIRED" } else { "" }.into();
-        if wifi && env.ssid.is_none() {
-            let name = command("/usr/sbin/networksetup", &["-getairportnetwork", &env.interface], None);
-            env.ssid = name.trim().strip_prefix("Current Wi-Fi Network: ").filter(|value| visible_wifi(value)).map(String::from);
-        }
-        let addresses = command("/sbin/ifconfig", &[&env.interface], None);
-        env.addresses = addresses.lines().filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            match parts.next()? { "inet" | "inet6" => parts.next()?.split('%').next()?.parse().ok(), _ => None }
-        }).collect();
-        env
+        if wifi && env.ssid.is_none() { env.ssid = wifi_name(&env.interface)?; }
+        env.addresses = addresses(&env.interface)?;
+        Some(env)
     }
 }
+
+/// The Wi-Fi network's name from `networksetup`, for when the store withholds it.
+/// `Some(None)`: not associated (or the name is hidden); None: the command did not answer.
+#[cfg(target_os = "macos")]
+fn wifi_network_name(interface: &str) -> Option<Option<String>> {
+    let output = command("/usr/sbin/networksetup", &["-getairportnetwork", interface], None)?;
+    Some(output.trim().strip_prefix("Current Wi-Fi Network: ").filter(|value| visible_wifi(value)).map(String::from))
+}
+
 /// The physical network under any VPN: the interface, gateways and DNS servers of
 /// SystemConfiguration's primary service, or, when that is a tunnel (another VPN or
 /// proxy's Network Extension, including Sluice's own), of the first physical service in
@@ -135,28 +161,47 @@ pub struct PhysicalNetwork {
     pub dns: Vec<IpAddr>,
 }
 
+/// The physical network now, or, when the store cannot be read, the last one read: callers
+/// pin routes and pick DNS servers from it, and an unreadable moment is not a lost network.
 pub fn physical_network() -> PhysicalNetwork {
-    let scutil = |key: &str| command("/usr/sbin/scutil", &[], Some(&format!("show {key}\nquit\n")));
-    let mut global = scutil("State:/Network/Global/IPv4");
-    if field(&global, "PrimaryInterface").is_none() { global = scutil("State:/Network/Global/IPv6"); }
-    let primary = (field(&global, "PrimaryService"), field(&global, "PrimaryInterface"));
+    static LAST: Mutex<Option<PhysicalNetwork>> = Mutex::new(None);
+    match read_physical_network() {
+        Some(network) => { *LAST.lock() = Some(network.clone()); network }
+        None => LAST.lock().clone().unwrap_or_default(),
+    }
+}
+
+/// None when the store cannot be read.
+pub fn read_physical_network() -> Option<PhysicalNetwork> {
+    #[cfg(target_os = "macos")]
+    { Some(physical_from(&crate::sysconfig::Store::open()?)) }
+    #[cfg(not(target_os = "macos"))]
+    { Some(PhysicalNetwork::default()) }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn physical_from(source: &impl crate::sysconfig::Source) -> PhysicalNetwork {
+    use crate::sysconfig::{list, text};
+    let mut global = source.get("State:/Network/Global/IPv4");
+    if text(global.as_ref(), "PrimaryInterface").is_none() { global = source.get("State:/Network/Global/IPv6"); }
+    let primary = (text(global.as_ref(), "PrimaryService"), text(global.as_ref(), "PrimaryInterface"));
     let service = match primary {
         (_, Some(interface)) if is_tunnel(&interface) => {
-            let order = array(&scutil("Setup:/Network/Global/IPv4"), "ServiceOrder");
-            physical_service(&order, |id| scutil(&format!("State:/Network/Service/{id}/IPv4")))
+            let order = list(source.get("Setup:/Network/Global/IPv4").as_ref(), "ServiceOrder");
+            physical_service(&order, |id| source.get(&format!("State:/Network/Service/{id}/IPv4")))
         }
         (service, Some(interface)) => Some((service.unwrap_or_default(), interface)),
         _ => None,
     };
     let Some((id, interface)) = service else { return PhysicalNetwork::default() };
-    let ipv4 = scutil(&format!("State:/Network/Service/{id}/IPv4"));
-    let ipv6 = scutil(&format!("State:/Network/Service/{id}/IPv6"));
-    let dns = scutil(&format!("State:/Network/Service/{id}/DNS"));
-    let router = field(&ipv4, "Router").or_else(|| (!id.is_empty() && field(&global, "PrimaryService").as_deref() == Some(&id)).then(|| field(&global, "Router")).flatten());
+    let ipv4 = source.get(&format!("State:/Network/Service/{id}/IPv4"));
+    let ipv6 = source.get(&format!("State:/Network/Service/{id}/IPv6"));
+    let dns = source.get(&format!("State:/Network/Service/{id}/DNS"));
+    let router = text(ipv4.as_ref(), "Router").or_else(|| (!id.is_empty() && text(global.as_ref(), "PrimaryService").as_deref() == Some(&id)).then(|| text(global.as_ref(), "Router")).flatten());
     PhysicalNetwork {
-        router6: field(&ipv6, "Router").map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
+        router6: text(ipv6.as_ref(), "Router").map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
         router: router.and_then(|r| r.parse().ok()),
-        dns: array(&dns, "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect(),
+        dns: list(dns.as_ref(), "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect(),
         interface,
     }
 }
@@ -164,12 +209,19 @@ pub fn physical_network() -> PhysicalNetwork {
 /// DNS servers of the network service on `interface` (a VPN's pushed servers for its
 /// `utun`), for DIRECT policies with `dns-follow-interface`.
 pub fn interface_dns(interface: &str) -> Vec<IpAddr> {
-    let scutil = |cmd: &str| command("/usr/sbin/scutil", &[], Some(&format!("{cmd}\nquit\n")));
-    let keys = scutil("list State:/Network/Service/[^/]+/IPv4");
-    keys.lines().filter_map(|l| l.split(" = ").nth(1)).map(str::trim).find_map(|key| {
-        (field(&scutil(&format!("show {key}")), "InterfaceName").as_deref() == Some(interface)).then(|| {
-            let dns = scutil(&format!("show {}", key.trim_end_matches("IPv4").to_string() + "DNS"));
-            array(&dns, "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect::<Vec<IpAddr>>()
+    #[cfg(target_os = "macos")]
+    { crate::sysconfig::Store::open().map(|store| interface_dns_from(&store, interface)).unwrap_or_default() }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = interface; Vec::new() }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn interface_dns_from(source: &impl crate::sysconfig::Source, interface: &str) -> Vec<IpAddr> {
+    use crate::sysconfig::{list, text};
+    source.keys("State:/Network/Service/[^/]+/IPv4").into_iter().find_map(|key| {
+        (text(source.get(&key).as_ref(), "InterfaceName").as_deref() == Some(interface)).then(|| {
+            let dns = source.get(&(key.trim_end_matches("IPv4").to_string() + "DNS"));
+            list(dns.as_ref(), "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect::<Vec<IpAddr>>()
         })
     }).unwrap_or_default()
 }
@@ -181,39 +233,37 @@ pub fn is_tunnel(interface: &str) -> bool {
 
 /// The first service, in `order`, whose IPv4 state names a non-tunnel interface with an
 /// address: `(service id, interface)`.
-fn physical_service(order: &[String], ipv4: impl Fn(&str) -> String) -> Option<(String, String)> {
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn physical_service(order: &[String], ipv4: impl Fn(&str) -> Option<crate::sysconfig::Dict>) -> Option<(String, String)> {
+    use crate::sysconfig::{list, text};
     order.iter().find_map(|id| {
         let state = ipv4(id);
-        let interface = field(&state, "InterfaceName")?;
-        (!is_tunnel(&interface) && !array(&state, "Addresses").is_empty()).then(|| (id.clone(), interface))
+        let interface = text(state.as_ref(), "InterfaceName")?;
+        (!is_tunnel(&interface) && !list(state.as_ref(), "Addresses").is_empty()).then(|| (id.clone(), interface))
     })
 }
 
-/// The items of a `key : <array> { 0 : a  1 : b }` value in scutil output.
-fn array(text: &str, key: &str) -> Vec<String> {
-    let mut lines = text.lines().map(str::trim).skip_while(|l| *l != format!("{key} : <array> {{"));
-    if lines.next().is_none() { return Vec::new(); }
-    lines.take_while(|l| *l != "}").filter_map(|l| {
-        let (index, value) = l.split_once(" : ")?;
-        (index.parse::<usize>().is_ok() && !value.starts_with('<')).then(|| value.to_string())
-    }).collect()
-}
-
 fn visible_wifi(value: &str) -> bool { !value.trim().is_empty() && !value.contains(['<', '>']) && !matches!(value.to_ascii_lowercase().as_str(), "unknown" | "(null)" | "n/a" | "redacted") }
-fn field(text: &str, key: &str) -> Option<String> {
-    text.lines().find_map(|line| { let (k, v) = line.trim().split_once(" : ")?; (k == key && !v.is_empty()).then(|| v.to_string()) })
-}
-fn command(path: &str, args: &[&str], input: Option<&str>) -> String {
+
+/// The output of a short system command; None when it could not start, failed, or did not
+/// finish in time, so a slow moment is never mistaken for an empty answer.
+#[cfg(target_os = "macos")]
+fn command(path: &str, args: &[&str], input: Option<&str>) -> Option<String> {
     use std::{io::{Read, Write}, process::{Command, Stdio}};
-    let Ok(mut child) = Command::new(path).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return String::new() };
+    let mut child = Command::new(path).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() { if let Some(input) = input { let _ = stdin.write_all(input.as_bytes()); } }
-    let mut stdout = child.stdout.take().unwrap();
+    let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || { let mut out = String::new(); let _ = stdout.read_to_string(&mut out); out });
     let start = Instant::now();
-    loop {
-        match child.try_wait() { Ok(Some(_)) => break, Ok(None) if start.elapsed() < Duration::from_millis(500) => std::thread::sleep(Duration::from_millis(5)), _ => { let _ = child.kill(); let _ = child.wait(); break; } }
-    }
-    reader.join().unwrap_or_default()
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if start.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(5)),
+            _ => { let _ = child.kill(); let _ = child.wait(); break None; }
+        }
+    };
+    let output = reader.join().unwrap_or_default();
+    status.filter(|s| s.success()).map(|_| output)
 }
 
 #[derive(Clone)]
@@ -401,27 +451,68 @@ mod tests {
         assert!(!home.moved_from(&home));
     }
 
+    fn dict(fields: &[(&str, crate::sysconfig::Value)]) -> crate::sysconfig::Dict {
+        fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+    fn txt(value: &str) -> crate::sysconfig::Value { crate::sysconfig::Value::Text(value.into()) }
+    fn lst(items: &[&str]) -> crate::sysconfig::Value { crate::sysconfig::Value::List(items.iter().map(|s| s.to_string()).collect()) }
+
+    /// A store with Wi-Fi on en0 behind another proxy's tunnel (utun6) as primary service.
+    fn store_behind_a_tunnel() -> std::collections::HashMap<String, crate::sysconfig::Dict> {
+        use crate::sysconfig::Value;
+        [
+            ("State:/Network/Global/IPv4", dict(&[("PrimaryInterface", txt("utun6")), ("PrimaryService", txt("VPN")), ("Router", txt("198.18.0.1"))])),
+            ("Setup:/Network/Global/IPv4", dict(&[("ServiceOrder", lst(&["AAAA", "WIFI", "VPN"]))])),
+            ("State:/Network/Service/VPN/IPv4", dict(&[("Addresses", lst(&["198.18.0.1"])), ("InterfaceName", txt("utun6")), ("Router", txt("198.18.0.1"))])),
+            ("State:/Network/Service/WIFI/IPv4", dict(&[("Addresses", lst(&["10.152.68.39"])), ("InterfaceName", txt("en0")), ("Router", txt("10.152.0.1")), ("AdditionalRoutes", Value::Other)])),
+            ("State:/Network/Service/WIFI/IPv6", dict(&[("Router", txt("fe80::1"))])),
+            ("State:/Network/Service/WIFI/DNS", dict(&[("ServerAddresses", lst(&["10.152.0.1", "fe80::1%en0"]))])),
+            ("State:/Network/Interface/en0/AirPort", dict(&[("SSID", Value::Data(b"Office".to_vec())), ("BSSID", Value::Data(vec![0xaa, 0xbb, 0xcc, 0, 0x11, 0x22])), ("CHANNEL", Value::Other)])),
+        ].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    }
+
     /// A VPN (here another proxy's Network Extension) is the primary service: the physical
     /// Wi-Fi service later in the service order describes the real network.
     #[test]
     fn tunnels_in_front_of_the_real_network_are_skipped() {
-        let order_text = "<dictionary> {\n  ServiceOrder : <array> {\n    0 : AAAA\n    1 : WIFI\n    2 : VPN\n  }\n}\n";
-        let order = array(order_text, "ServiceOrder");
-        assert_eq!(order, ["AAAA", "WIFI", "VPN"]);
-        let state = |id: &str| match id {
-            // A configured but inactive service has no state.
-            "AAAA" => String::new(),
-            "VPN" => "<dictionary> {\n  Addresses : <array> {\n    0 : 198.18.0.1\n  }\n  InterfaceName : utun6\n  Router : 198.18.0.1\n}\n".into(),
-            "WIFI" => "<dictionary> {\n  AdditionalRoutes : <array> {\n    0 : <dictionary> {\n      DestinationAddress : 10.0.0.9\n    }\n  }\n  Addresses : <array> {\n    0 : 10.152.68.39\n  }\n  InterfaceName : en0\n  Router : 10.152.0.1\n}\n".into(),
-            _ => unreachable!(),
-        };
-        assert_eq!(physical_service(&order, state), Some(("WIFI".into(), "en0".into())));
-        // Only tunnels up: nothing physical to fall back to.
-        assert_eq!(physical_service(&["VPN".to_string()], state), None);
+        let store = store_behind_a_tunnel();
+        let physical = physical_from(&store);
+        assert_eq!(physical, PhysicalNetwork { interface: "en0".into(), router: Some("10.152.0.1".parse().unwrap()), router6: Some("fe80::1%en0".into()), dns: vec!["10.152.0.1".parse().unwrap(), "fe80::1".parse().unwrap()] });
+        let ipv4 = |id: &str| crate::sysconfig::Source::get(&store, &format!("State:/Network/Service/{id}/IPv4"));
+        // A configured but inactive service (AAAA) has no state; only tunnels up: nothing physical.
+        assert_eq!(physical_service(&["AAAA".to_string(), "WIFI".to_string()], ipv4), Some(("WIFI".into(), "en0".into())));
+        assert_eq!(physical_service(&["VPN".to_string()], ipv4), None);
+        assert_eq!(interface_dns_from(&store, "en0"), physical.dns);
+        assert!(interface_dns_from(&store, "utun6").is_empty());
         for name in ["utun6", "ipsec0", "ppp0"] { assert!(is_tunnel(name), "{name}"); }
         for name in ["en0", "en7", "pdp_ip0", "bridge100"] { assert!(!is_tunnel(name), "{name}"); }
-        assert!(array("ServiceOrder : <array> {\n}\n", "ServiceOrder").is_empty());
-        assert!(array("", "ServiceOrder").is_empty());
+    }
+
+    /// The reading that closed every guarded connection under load (2026-11-27): a command
+    /// killed at its deadline gave empty output, taken for "no network". Now a part that
+    /// cannot be read makes the whole reading unknown (None), while a store that really has
+    /// no primary service is a real "no network".
+    #[test]
+    fn an_unreadable_network_is_unknown_not_absent() {
+        let store = store_behind_a_tunnel();
+        let addresses = |_: &str| Some(vec!["10.152.68.39".parse().unwrap()]);
+        let named = |_: &str| -> Option<Option<String>> { panic!("the store has the name") };
+        let env = NetworkEnvironment::read(&store, addresses, named).unwrap();
+        assert_eq!(env, NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Office".into()), bssid: Some("aa:bb:cc:00:11:22".into()), router: Some("10.152.0.1".parse().unwrap()), addresses: vec!["10.152.68.39".parse().unwrap()] });
+        // Addresses that cannot be read: unknown, never "no addresses".
+        assert_eq!(NetworkEnvironment::read(&store, |_| None, named), None);
+        // A Wi-Fi name the store withholds and networksetup does not answer: unknown.
+        let mut hidden = store.clone();
+        hidden.insert("State:/Network/Interface/en0/AirPort".into(), dict(&[("CHANNEL", crate::sysconfig::Value::Other)]));
+        assert_eq!(NetworkEnvironment::read(&hidden, addresses, |_| None), None);
+        assert_eq!(NetworkEnvironment::read(&hidden, addresses, |_| Some(None)).unwrap().ssid, None, "not associated is an answer");
+        // No AirPort state: wired.
+        let mut wired = store.clone();
+        wired.remove("State:/Network/Interface/en0/AirPort");
+        assert_eq!(NetworkEnvironment::read(&wired, addresses, named).unwrap().kind, "WIRED");
+        // Really no network: an empty store reads as no interface, without asking for more.
+        let empty = std::collections::HashMap::new();
+        assert_eq!(NetworkEnvironment::read(&empty, |_| panic!(), named), Some(NetworkEnvironment::default()));
     }
 
     #[test]

@@ -275,6 +275,14 @@
 
 ## 开发记录
 
+### 2026-11-27 负载高时误判换网、断开全部受守护连接（根治）
+
+- **现象**：13:15 Claude Code 会话 “Connection lost mid-response”。已安装内核的日志：`outgoing network environment changed on  (interface, …)`（网卡名为空），同一秒出口守护断开 Claude 8 条、ChatGPT 83 条、Gemini 3 条连接；13:15:39 读到 `en0` 又断一轮。macOS 系统日志里 Wi-Fi 全程正常（−49 dBm，无断开）。
+- **根因**：`NetworkEnvironment::capture` 与 `physical_network` 启动 `scutil`、`networksetup`、`ifconfig` 读网络，每条 500 ms 未结束就杀掉并返回空串，空串被当成“没有网卡/没有地址/不是 Wi-Fi”。负载高时（当时平均负载 6–8：另一会话的大量 `xcodebuild`、33 个 codex、测试与长跑）命令启动变慢，1.5 秒后的确认读取同样超时，于是“换了网络”被确认，`Guard::invalidate_all` 关闭全部受守护连接。今天日志里这类误读十几次（Wi-Fi 读成有线、地址读丢、网卡读空），12:40 与 13:15 两次确认也读错、真的断开了连接。
+- **修复**：新增 `src/sysconfig.rs`，进程内经 SystemConfiguration（`SCDynamicStoreCopyValue`、`SCDynamicStoreCopyKeyList`）读动态存储、经 `getifaddrs` 读地址，不再启动 `scutil`、`ifconfig`，Wi-Fi 判断改为看有无 AirPort 状态（不再调 `networksetup -listallhardwareports`）。“读不到”和“没有网络”分开：`capture` 返回 `Option`，任一部分读不到（存储打不开、地址读不出、存储不给 SSID 时 `networksetup -getairportnetwork` 没回答）即为未知，`Router::update_network_environment` 保留上次的读数，不触发换网；只在从没读到过时按原来的方式从“没有网络”开始。`physical_network` 读不到时沿用上次读到的（路由固定、DNS 跟随都用它）。剩下的 `networksetup` 调用超时改为 2 秒并检查退出码。BSSID 在存储里是二进制，原来的文本解析总是丢掉，现在能读出。
+- **测试**：`policy::tests::an_unreadable_network_is_unknown_not_absent`（地址、SSID 读不到为未知；未关联是确定答案；没有 AirPort 为有线；空存储为没有网络）、`tunnels_in_front_of_the_real_network_are_skipped` 改为字典来源并覆盖 `interface_dns`、`sysconfig` 读真实存储。本机进程内读数与 `scutil`、`ifconfig` 一致。内核 750 通过、1 忽略，clippy 通过。
+- **未验证**：需要新内核运行后才生效；已安装的 Sluice 由 Helper 运行旧内核，按本机约定没有替换。系统扩展沙盒里能否打开动态存储未确认（打不开时行为与原来相同）。
+
 ### 2026-11-27 推送、偶发测试、截图核对、codex 审查（暂停）
 
 - **推送**：`main` 推到 GitHub（`ad52497..67c8445`，之后 `2a2d9d3`）。CI 仍因账单问题不会运行。

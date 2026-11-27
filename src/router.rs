@@ -1445,7 +1445,14 @@ impl Router {
         let _singleflight = self.network_refresh.lock().await;
         if !force && self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { return; }
         if !self.watches_network() { self.network_initialized.store(true, std::sync::atomic::Ordering::Release); return; }
-        let Ok(mut network) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
+        // An unreadable moment is not another network: keep the one seen before. With no
+        // reading yet (a sandbox that cannot reach configd), start from "no network" as
+        // before, so DNS and subnet groups still get a network to follow.
+        let Ok(Some(mut network)) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else {
+            debug!("the outgoing network could not be read; keeping the previous reading");
+            if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(Default::default()); }
+            return;
+        };
         // While Wi-Fi renegotiates its link (quality flipping between good and poor) one
         // reading can miss the network name, router or address and look like another network,
         // which would drop every checked exit and close guarded connections. Another network
@@ -1453,7 +1460,7 @@ impl Router {
         let initialized = self.network_initialized.load(std::sync::atomic::Ordering::Acquire);
         if initialized && network.moved_from(&self.network.read()) {
             tokio::time::sleep(NETWORK_CONFIRM).await;
-            let Ok(again) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
+            let Ok(Some(again)) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else { return };
             if !again.moved_from(&self.network.read()) {
                 info!("ignored a momentary network reading on {} ({})", network.interface, network.changes(&self.network.read()).join(", "));
             }
