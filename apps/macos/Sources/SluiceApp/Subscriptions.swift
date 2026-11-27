@@ -7,7 +7,12 @@ import SwiftUI
 struct SubscriptionNotice: Identifiable, Hashable {
     let source: String
     let change: SubscriptionStatus.Change
+    /// The current profile uses only some of this subscription's nodes, so the added ones do
+    /// not join it (`NodeScope.leavesOutNewNodes`).
+    var newNodesLeftOut = false
     var id: String { "\(source)|\(change.at)" }
+
+    static let leftOutHint = "当前配置只选了这个订阅的部分节点，新节点不会自动加入；需要时在“配置 → 使用节点”里勾选"
 
     /// "新增 3 个节点，移除 1 个节点"
     var summary: String {
@@ -246,6 +251,9 @@ private struct SubscriptionNoticeBanner: View {
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
                 Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+            }
+            if notice.newNodesLeftOut {
+                Text(L(SubscriptionNotice.leftOutHint)).font(DS.small).foregroundStyle(DS.ink2)
             }
             if expanded {
                 HStack(alignment: .top, spacing: 24) {

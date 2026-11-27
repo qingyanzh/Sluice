@@ -383,6 +383,15 @@ struct NodeScope: Equatable {
         return NodeScope(subscriptions: subscriptions, nodes: nodes)
     }
 
+    /// Nodes `source` adds later stay out of this profile: it takes only some of that
+    /// subscription's nodes, not the whole subscription. A subscription none of whose nodes
+    /// are picked is not used at all, so its new nodes are no news for this profile.
+    func leavesOutNewNodes(of source: String, catalog: [SubscriptionNode]) -> Bool {
+        guard !subscriptions.contains(source) else { return false }
+        let picked = Set(nodes.map { $0.lowercased() })
+        return catalog.contains { $0.source == source && $0.identity.map(picked.contains) == true }
+    }
+
     /// What the picker shows ticked for this scope: catalog ids and names.
     func picked(in catalog: [SubscriptionNode]) -> Set<String> {
         var out = Set<String>()

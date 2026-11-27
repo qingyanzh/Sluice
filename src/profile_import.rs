@@ -1249,6 +1249,7 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
     }
     if let GroupKind::UrlTest { tolerance_ms } = group.kind { parts.push(format!("tolerance={tolerance_ms}")); }
     if !group.sources.is_empty() { parts.push(format!("use={}", group.sources.join("|"))); }
+    if !group.sources_by_name.is_empty() { parts.push(format!("use-by-name={}", group.sources_by_name.join("|"))); }
     if let Some(filter) = &group.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
     if let Some(filter) = &group.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
     if !group.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", group.node_exclude_type.join("|"))); }
@@ -1478,6 +1479,8 @@ rules:
         let group = |name: &str| cfg.groups.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group("G1").options, ["@Fixture/A", "DIRECT"]);
         assert_eq!(group("G3").sources, ["Fixture", "air"]);
+        assert_eq!(group("G3").sources_by_name, ["Fixture"], "include-all lists the config's own proxies by name, as mihomo");
+        assert!(group("G4").sources_by_name.is_empty());
         assert_eq!(group("G3").node_filter.as_deref(), Some("(?:B)|(?:P)"));
         assert_eq!(group("G3").node_exclude_filter.as_deref(), Some("expired"));
         assert_eq!(group("G4").sources, ["air"]);
@@ -1486,6 +1489,36 @@ rules:
         assert!(cfg.rules[0].matcher.match_domain("a.b.foo.example"));
         assert_eq!(cfg.rules[1].matcher.to_string(), "SRC-IP,10.0.0.0/8");
         assert_eq!(cfg.rules[2].matcher.to_string(), "PROCESS-PATH,/usr/bin/curl");
+    }
+
+    /// mihomo's `include-all`: explicit proxies, then the config's proxies sorted by name, then
+    /// every provider sorted by provider name (whatever `use:` says); a provider keeps its order.
+    #[tokio::test]
+    async fn include_all_orders_nodes_as_mihomo_does() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-include-all-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        std::fs::write(dir.join("zeta.yaml"), "proxies:\n  - {name: Z2, type: trojan, server: z2.example, port: 443, password: x}\n  - {name: Z1, type: trojan, server: z1.example, port: 443, password: x}\n").unwrap();
+        std::fs::write(dir.join("alpha.yaml"), "proxies:\n  - {name: A2, type: trojan, server: a2.example, port: 443, password: x}\n  - {name: A1, type: trojan, server: a1.example, port: 443, password: x}\n").unwrap();
+        let source = format!(r#"proxies:
+  - {{name: b, type: trojan, server: b.example, port: 443, password: x}}
+  - {{name: C, type: trojan, server: c.example, port: 443, password: x}}
+  - {{name: a, type: trojan, server: a.example, port: 443, password: x}}
+proxy-providers:
+  zeta: {{type: file, path: {}}}
+  alpha: {{type: file, path: {}}}
+proxy-groups:
+  - {{name: All, type: select, proxies: [DIRECT], include-all: true, use: [zeta]}}
+rules:
+  - MATCH,All
+"#, dir.join("zeta.yaml").display(), dir.join("alpha.yaml").display());
+        std::fs::write(dir.join("config.yaml"), &source).unwrap();
+        let url = url::Url::from_file_path(dir.join("config.yaml")).unwrap().to_string();
+        let imported = convert_named(&source, &url, BASE, "Mine").unwrap();
+        let mut cfg = Config::parse(&imported).unwrap();
+        crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+        let all = cfg.groups.iter().find(|g| g.name == "All").unwrap();
+        let names: Vec<&str> = all.options.iter().map(|o| o.rsplit('/').next().unwrap()).collect();
+        assert_eq!(names, ["DIRECT", "C", "a", "b", "A2", "A1", "Z2", "Z1"], "{imported}");
     }
 
     #[test]
@@ -1718,7 +1751,7 @@ rule-providers:
             let written = text.lines().skip_while(|l| *l != "rules:").filter(|l| l.starts_with("  - ")).count();
             let info = cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap();
             assert_eq!(info.rules, Some(written), "{variant}: every template rule converts");
-            assert_eq!(info.template, Some(crate::subscription::TemplateStatus { version: crate::ruleset::template_version(text), from: "builtin".into() }));
+            assert_eq!(info.template, Some(crate::subscription::TemplateStatus { version: crate::ruleset::template_version(text), from: "builtin".into(), renamed_overrides: Vec::new() }));
             let social = group_reference(SMART_TEMPLATE_NAME, "社交");
             let hong_kong = group_reference(SMART_TEMPLATE_NAME, "香港");
             router.restore_selections(&[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone())].into());
@@ -1729,6 +1762,33 @@ rule-providers:
                 (social.clone(), group_reference(SMART_TEMPLATE_NAME, "默认出口"))].into());
             assert_eq!(selected(&social), group_reference(SMART_TEMPLATE_NAME, "默认出口"));
         }
+    }
+
+    /// A local version of a group the template renamed (Telegram → 社交) overrides nothing any
+    /// more; the template reports it so the app can rename it. A local 社交 of its own, or a
+    /// local Telegram while the template still has Telegram, is not reported.
+    #[tokio::test]
+    async fn a_local_override_of_a_renamed_template_group_is_reported() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-override-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        let file = dir.join("机场.yaml");
+        std::fs::write(&file, "proxies:\n  - {name: \"🇭🇰 香港 01\", type: trojan, server: a.example, port: 443, password: x}\n").unwrap();
+        let subs = vec![("机场".to_string(), url::Url::from_file_path(&file).unwrap().to_string())];
+        let base = smart_profile(BASE, "smart-global", &subs).unwrap();
+        let telegram = group_reference(SMART_TEMPLATE_NAME, "Telegram");
+        let social = group_reference(SMART_TEMPLATE_NAME, "社交");
+        let with_groups = |groups: &[&str]| {
+            let lines: String = groups.iter().map(|g| format!("{g} = select, DIRECT\n")).collect();
+            if base.contains("[Proxy Group]\n") { base.replacen("[Proxy Group]\n", &format!("[Proxy Group]\n{lines}"), 1) } else { format!("{base}\n[Proxy Group]\n{lines}") }
+        };
+        let load = |text: String| { let dir = dir.to_path_buf(); async move {
+            let mut cfg = Config::parse(&text).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap().template.clone().unwrap().renamed_overrides
+        }};
+        assert_eq!(load(with_groups(&[&telegram])).await, [crate::subscription::RenamedOverride { from: telegram.clone(), to: social.clone() }]);
+        assert!(load(with_groups(&[&telegram, &social])).await.is_empty(), "社交 already has a local version");
+        assert!(load(base.clone()).await.is_empty());
     }
 
     #[tokio::test]

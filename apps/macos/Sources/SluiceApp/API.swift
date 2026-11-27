@@ -126,6 +126,11 @@ struct TemplateInfo: Decodable, Hashable {
     /// `builtin`, `signed` (from sluice.top), or `signed-cache` (the last signed copy, kept
     /// because the latest check failed).
     let from: String
+    /// Local versions of groups the template renamed, still under the old reference.
+    var renamedOverrides: [RenamedOverride]? = nil
+
+    struct RenamedOverride: Decodable, Hashable { let from: String; let to: String }
+    enum CodingKeys: String, CodingKey { case version, from, renamedOverrides = "renamed_overrides" }
 
     /// "2026.11.25-01" for a dated version, the number otherwise.
     var versionText: String {

@@ -16,7 +16,16 @@ impl Router {
         }
     }
 
+    /// The rule that decides `target`. Outside a preview (`/v1/route`, `/v1/trace`), the rule
+    /// sets of that rule are credited with a hit: a hit means "a rule using this set decided a
+    /// connection", so a set inside a rule that did not decide, or under `NOT`, never counts.
     pub(super) async fn match_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
+        let rule = self.first_matching_rule(target, ctx).await;
+        if !PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) { rule.matcher.credit_rule_sets(); }
+        rule
+    }
+
+    async fn first_matching_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
         let mut resolved = None;
         let mut script_cache = HashMap::new();
         let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
@@ -121,12 +130,8 @@ impl Router {
                     None => false,
                 },
                 Matcher::GeoSite { tag, set } => {
-                    let hit = {
-                        let data = set.data.read().unwrap();
-                        data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
-                    };
-                    if hit { set.hit(); }
-                    hit
+                    let data = set.data.read().unwrap();
+                    data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
                 }
                 Matcher::IpAsn { asn, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
                     Some(ip) => self.asn_of(ip) == Some(*asn),
@@ -181,12 +186,10 @@ impl Router {
                                 .await
                                 .is_some_and(|ip| set.data.read().unwrap().match_ip(ip)))
                     {
-                        set.hit();
                         return true;
                     }
                     for sub in others.iter() {
                         if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
-                            set.hit();
                             return true;
                         }
                     }

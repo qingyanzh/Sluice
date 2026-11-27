@@ -4,7 +4,9 @@
 
 用户可见的行为写在 `user-guide.md` 和 `README.md`，测试用例写在 `test-matrix.md`，代码分布写在 `AGENTS.md`；这里只写进度、规划和开发时需要知道的背景。
 
-## 当前状态（2026-11-26）
+## 当前状态（2026-11-27）
+
+- **未提交**（2026-11-27）：配置包带本地订阅文件、诊断包补应用事件与日志、Helper 日志按大小轮换、模板改名时本地版本跟随、规则集命中、部分节点订阅的新节点提示、`include-all` 顺序、规则拖动排序、脚本 worker 不再继承 utun 描述符；详见开发记录。
 
 - **已发布**：正式版 2.0.4（2026-11-26），发布源码快照 `d9cd868`（基于 GitHub 主线 `01d9a5c`）。Apple 芯片、Intel、通用 DMG 共用构建号 `20261127043109`（UTC）；官网、三个 Sparkle 更新源及签名配套数据已上线。模板继续为 `2026112501`、最低应用 2.0.3，GeoSite 与其签名保持已验证的数据版本。服务端源码不变，沿用现有二进制与两个服务进程，数据库仍为 schema 13；回滚备份 `/root/sluice-upgrade-backups/release-2.0.4.4toonn_h`。
 - **主线**（2026-11-26，已含于 2.0.4）：PR #34 已合并，fake IP 统一由 `fakeip::Pool` 和 `Router::destination` 还原（修 Gemini 桌面应用登录，真机用例 T-85 未执行）；PR #33 已合并：界面重新组织、实窗走查（高级配置六页、可撤销的删除、删除策略组、规则列表键盘操作、“代理”菜单与快捷键、无障碍命名与对比度），以及通知铃铛、每页一个主操作和占位文字修正，`swift test` 803 项通过。未在真机开启代理时验证；菜单栏菜单、桌面卡片和各弹出框只做了代码层面的统一检查，没有逐一截图。
@@ -129,7 +131,7 @@
 - **转换核心只有一份**：`profile_import::convert_rules_with_ids`、`subscription::parse_group_defs_report`，导入时和运行时都用它，保证两边结果一致。
 - **智能配置**：`[Subscription]` 带 `template=true` 的来源只提供组和规则，`include-all-providers` 取本配置其他订阅（`source_groups_context`）。
   - 模板在 `resources/templates/smart-{cn,global}.yaml`，由 `scripts/templates.py` 从同一份定义生成（不要手改，CI 跑 `--check`），内置在内核里；独立于应用版本发布在 `https://sluice.top/downloads/templates/`，每 6 小时检查（`subscription::TEMPLATE_CHECK_SECS`，与订阅间隔无关）。下载的模板必须用发布（Sparkle）密钥签名，只含组、规则和 `x-` 锚点（`ruleset::verify_template`），版本（`# sluice-template-version:`，`yyyymmddNN`）不低于内置模板和本机已接受的版本（`<url>#version` 缓存，防止重放旧模板回滚规则）。载入结果经 `SubscriptionInfo.template`（版本、来源）报给应用。
-  - 组改名或合并写 `# sluice-template-renames: 旧=新`（`ruleset::template_renames` → `Config::template_renames` → `Router::follow_renames`）：旧组的选择带到新组，新组已有选择时不覆盖；旧组仍存在时不迁移。本地覆盖旧组的 `@Sluice 模板/group/旧` 不跟随改名。
+  - 组改名或合并写 `# sluice-template-renames: 旧=新`（`ruleset::template_renames` → `Config::template_renames` → `Router::follow_renames`）：旧组的选择带到新组，新组已有选择时不覆盖；旧组仍存在时不迁移。本地覆盖旧组的 `@Sluice 模板/group/旧`：内核在 `TemplateStatus.renamed_overrides` 报告（模板没有旧组、有新组，本地有旧组的版本、没有新组的版本），应用 `Core.followTemplateRenames` 用 `PolicyChanges.followingTemplateRename` 把它和全部引用改成新组名后保存，每次启动每个改名只试一次。
   - **分组原则**（2026-11-26 定）：按流量对出口的要求分组，不按网站类别；一个组只有在用户确实会为某个原因切换、且切换真的改变那部分流量时才保留。现在是默认出口、AI（首选 `smart` 组“AI 自动”，排除香港、中国与高倍率，按网站固定出口）、流媒体（拒绝 YouTube 的 UDP 443）、社交（含 Telegram IP 段）、回国（仅 global）、广告拦截（默认直连）。TikTok 拒绝香港却放在流媒体，这类特例以后再定。
   - GeoSite：带 Sluice 模板的配置在没写 `geosite-db` 时用 `sluice:geosite`（`ruleset::sluice_geosite`）：模板目录里签名的 `geosite.dat`，取不到或校验失败回退到 MetaCubeX；正文更新失败时旧正文按它当时的签名（`#accepted`）继续有效。
   - 发布：`scripts/publish-templates.sh` 先 `templates.py --check`，再用要发布的 geosite.dat 跑 `scripts/check-templates.py`（`sluice route` 逐个核对两套模板的已知主机，失败则什么都不发布），最后签名 geosite 与模板；部署是复制 `downloads/templates/`，见 `docs/release.md`“只更新智能配置模板”。
@@ -176,6 +178,7 @@
 
 ### 代码审查（codex，本机脚本）
 
+- **2026-11-27：本机已没有 codex CLI**（`~/.codex/plugins/` 下只剩插件缓存，脚本里的路径失效），`diff.sh` 会对每片立即失败。要继续用这套脚本，先装回 codex CLI 并改 `diff.sh` 里的路径；`last-reviewed` 仍是 `3ab1c6b`（2026-11-21），之后的改动只做过下面开发记录里写明范围的人工审查。
 - `.codex-brief/` 被 `.gitignore` 忽略，只存在于本机。`review/shards.txt` 把源码分成 28 片，`BRIEF.md` 是给 codex 的统一说明（只找问题，每条写明文件、行、失败场景和修法）；`run.sh <分片> [强度]` 跑一片，`resume.sh` 跑所有缺报告的片（`JOBS` 控制并发，额度用完时每 20 分钟重试）。codex CLI 在 `~/.codex/plugins/.plugin-appserver/codex-cli/bin/codex`，不在 PATH 里。
 - 以后只审改动：`review/diff.sh [基准提交]` 列出基准以来改过的源文件并按约 4 千行分片为 `D<n>`，基准默认取 `review/last-reviewed`；一轮发现处理完后 `git rev-parse HEAD > .codex-brief/review/last-reviewed`。界面、展示、CI 脚本、网站、打包类用 `medium`，内核、服务端、Helper、Tunnel、菜单 IPC 用 `high`。第一轮全量约 500 万 token。
 - 每条发现都要读代码核实后再改；改完跑相关测试，并和会话开始前的提交对比失败清单。未修的发现以 `review/deferred.md` 为准，目前只剩需要真机或真实服务端验证的条目。
@@ -188,10 +191,10 @@
 1. **发布模板与 GeoSite（已完成）**：模板 `2026112501`（最低应用 2.0.3）、签名 GeoSite 与全部签名已全量上线，公网六文件校验值及缓存策略核对通过，详见本次发布记录与 `deploy/UPGRADE-GUIDE.zh.md`。旧版继续用内置模板。
 2. **macOS 真机验收（待做，应用已发布至 2.0.4）**：三架构安装包、官网与更新源已上线。仍需在没有其他代理软件的 Mac 上验收 T-83（模板版本与来源、改名迁移、路由、GeoSite）、T-84（登录前断网保护、注入拦截、调用方校验与辅助程序更新、Sparkle 更新）和 T-85（Gemini 桌面应用经系统代理连接 fake IP、虚拟地址表跨内核重启保留）；两种辅助程序安装方式都走一遍更新流程。本机继续遵守不安装、不接管网络的约定。
 
-3. **配置包与本地订阅副本**：配置包只收配置、节点库和节点选择，不含 `profiles/subscription-files/` 里的副本；在另一台 Mac 恢复后，本地文件订阅会读不到。把副本一起打包（恢复时还原到同一位置），并加测试。
-4. **诊断包补应用日志**：2026-11-26 的诊断包里没有应用自己的事件和日志，Helper 日志也会被截断，无法确认某条事件由哪个操作触发。诊断包加入应用最近的事件（含详情）和日志尾部，按现有规则脱敏。
+3. **配置包与本地订阅副本（已完成 2026-11-27）**：配置包带上节点库订阅读取的本地文件，恢复时放进配置文件夹的 `subscription-files` 并改写节点库地址，见开发记录。
+4. **诊断包补应用日志（已完成 2026-11-27）**：`logs/app-report.txt`（事件与日志尾部，经内核脱敏），Helper 内核日志改为按大小轮换，见开发记录。
 5. **模板特例**：TikTok 拒绝香港地址却留在“流媒体”（默认出口常是香港）；同类“拒绝某些地区”的服务要统一想办法（例如按服务声明要避开的地区，由模板生成对应的组或默认选项），用户 2026-11-26 决定以后再定。
-6. **模板改名的边角**：`# sluice-template-renames:` 只迁移已选节点；本地覆盖旧组（`@Sluice 模板/group/旧名`）不会跟到新组，变成没有引用的组。迁移时提示或一并改名。
+6. **模板改名的边角（已完成 2026-11-27）**：内核报告 `renamed_overrides`，应用把本地版本连同引用改成新组名，见开发记录。
 7. **断网保护的覆盖范围**：pf 的 `user` 条件只对 TCP/UDP 生效，root 与系统账户进程、ICMP 不在范围。根本办法是内核以独立账户运行（G 的内核降权第 4、5 步），之后断网保护可以按账户放行 Sluice、拦住其他一切。
 8. **Developer ID**：ad-hoc 下仍可被“改写 Sluice.app 本体”的程序冒充；只有 Developer ID 签名能根除（D 中已列）。
 
@@ -209,10 +212,7 @@
 - Developer ID 签名与公证（方法见 `docs/release.md`）。
 
 **E. 已知的小问题**（不阻塞，排在相关工作里顺手做）：
-- 规则集命中次数每次重载后从零开始；路由测试（`/v1/route`）也会计入命中。
-- 只勾了部分节点的订阅出现新节点时，没有单独提示（分不清是新节点还是刻意没勾的）。
-- `include-all` 中配置内节点的顺序与 mihomo 不同。
-- 结构化编辑器以外，“规则”页的只读列表不能拖动排序。
+- 2026-11-27 已处理：规则集命中次数跨重载保留、预览不计；只勾部分节点的订阅出现新节点时提示；`include-all` 顺序与 mihomo 一致（`use-by-name=`）；“规则”页列表可拖动排序。
 - 很多界面改动没有截图确认（开发记录里逐条写了），截图条件见“本机环境的坑”。
 
 ### 已定不做
@@ -230,6 +230,17 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-27 不需真机的待做项一次做完：配置包、诊断包、模板改名、四个小问题、补审
+
+- **范围**：用户要求除客观上做不了的以外全部完成。做不了的：真机验收（本机约定不开代理、不碰 Helper）、24–72 小时长跑、与真实服务端互通和重启 CI、Developer ID 与公证、支付回调（暂缓且需支付商）、内核降权第 4、5 步（必须真机验证才能发布）、邮件守护“异常/无数据”（需要真机数据）、模板特例（用户决定以后再定）、codex 全量补审（本机已无 codex CLI）。
+- **配置包**（`ProfileBundle`）：节点库订阅读取的本地文件放进包里的 `subscription-files/`，清单 `localFiles` 记原路径 → 包内名，带文件时 `format = 2`（旧版提示先更新）；读取时文件与清单必须一致，不许链接、隐藏文件或超过 32 MB；恢复时放进新配置文件夹的 `subscription-files`（同名不同内容加编号，不覆盖），节点库按原路径改写（`relocating`），失败时撤掉新加的文件。
+- **诊断包**：应用导出时把 `AppDiagnosticsReport`（事件含提示与详情、日志页最后 3000 行）临时写成日志目录的 `app-report.txt`，内核照常脱敏收进 `logs/`，导出后删除。Helper 的 `RotatingCoreLog` 改为只按大小轮换，新一轮内核接着写并加分隔行，频繁重启不再把之前的记录挤掉。
+- **模板改名**：内核 `TemplateStatus.renamed_overrides`（`subscription::renamed_overrides`）；应用 `Core.followTemplateRenames` → `PolicyChanges.followingTemplateRename`（组名、规则、组成员、出口守护、DNS 规则一起改，`renamingDependents` 与 `upsert` 共用），结果写进事件。
+- **小问题**：规则集命中只在 `match_rule` 决定连接时计（`Matcher::credit_rule_sets`，`NOT` 内不计，`preview_route` 下的路由测试与追踪不计），重载经 `RuleSet::carry_hits` 按来源顺序带到新副本；只勾部分节点的订阅有新节点时提示（`NodeScope.leavesOutNewNodes`、`SubscriptionNotice.newNodesLeftOut`）；`include-all` 按 mihomo 源码（`slices.Sort(AllProxies)`、`slices.Sort(AllProviders)`，`include-all-providers` 取代 `use:`）排序，新增组参数 `use-by-name=`（应用改 `use=` 时同步清理）；“规则”页本机规则可拖动排序（`InlineRuleEdit.reordering`，FINAL 不动，搜索时不能拖）。
+- **补审**：codex 不可用，人工看了 `privileged.rs` 白名单、`fakeip.rs` 持久化、`KillSwitch`/`TunnelOwner`、脚本 worker 降权、`server/src/store.rs`。发现并修复一处：tun 库创建 utun 不设 `FD_CLOEXEC`，root 内核之后启动的脚本 worker 会继承整个隧道的描述符，沙盒管不住已打开的描述符。修法：worker 启动先 `close_inherited`，`tun::close_on_exec` 给 utun 设 `FD_CLOEXEC`。其余 9 千行内核改动没有逐行审，`last-reviewed` 未更新。
+- **测试**：内核 `cargo test --lib` 731 通过、1 忽略，`clippy --all-targets -D warnings` 通过；`swift test` 812 项、12 跳过、0 失败。新增 `testLocalSubscriptionFilesTravelAndTheLibraryFollows`、`testABundleWhoseFilesDoNotMatchItsListIsRefused`、`testANewRunAppendsAfterAMarkerAndOnlySizeRotates`、`testDiagnosticsWritesTheAppReportOnlyForTheExport`、`testTheAppReportListsEventsWithDetailsAndTheLogTail`、`a_local_override_of_a_renamed_template_group_is_reported`、`testALocalTemplateGroupVersionFollowsTheTemplatesRename`、`testNewNodesAreLeftOutOnlyOfASubscriptionTakenInPart`、`include_all_orders_nodes_as_mihomo_does`、`testARuleDraggedOntoAnotherGoesInFrontOfIt`、`a_worker_closes_the_descriptors_it_inherited`，扩充 `sets_record_their_last_load_hits_and_the_rules_that_use_them`。`LiveAPITests.testRowMenuMouseEventsTrackSnapshotAcrossRefresh` 单独跑时失败过一次、全量时通过，是偶发。
+- **未验证**：拖动排序与提示文字没有截图；Helper 日志轮换和 utun `FD_CLOEXEC` 需要新 Helper / root 内核才在真机生效。同一目录里另一个会话的界面改动（首页出口 IP、历史版本）没有动。未提交、未打包。
 
 ### 2026-11-26 发布 2.0.4
 

@@ -561,6 +561,7 @@ impl Reloader {
         }
         let previous_sets = self.handle.current().rule_sets();
         for set in router.rule_sets() { set.keep_previous_on_failure(&previous_sets); }
+        ruleset::RuleSet::carry_hits(&router.rule_sets(), &previous_sets);
         let resolver = install_dns.then(|| router.dns());
         let router = Arc::new(router);
         self.carry_choices(&router, path);

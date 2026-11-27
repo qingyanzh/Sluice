@@ -33,11 +33,22 @@ final class DiagnosticsExporter: ObservableObject {
         state = .idle
     }
 
-    func export(api: APIClient?, binary: URL?, configPath: String) async {
+    /// `report` is the app's own part (`AppDiagnosticsReport`). It is written to the log folder
+    /// as `app-report.txt` for the length of the export: the core copies that folder into the
+    /// bundle's `logs/` through its redaction, so the app's events and log get the same
+    /// treatment as the core's. The file is removed again afterwards.
+    func export(api: APIClient?, binary: URL?, configPath: String, report: String? = nil, reportFolder: URL = Core.logDir) async {
         guard !state.isExporting else { return }
         state = .exporting
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let output = Core.logDir.appendingPathComponent("Sluice-diag-\(stamp)-\(UUID().uuidString.prefix(6)).zip")
+        let reportFile = reportFolder.appendingPathComponent(AppDiagnosticsReport.fileName)
+        if let report {
+            try? FileManager.default.createDirectory(at: reportFolder, withIntermediateDirectories: true)
+            try? Data(report.utf8).write(to: reportFile, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: reportFile.path)
+        }
+        defer { if report != nil { try? FileManager.default.removeItem(at: reportFile) } }
         do {
             let file = try await write(api, binary, configPath, output)
             state = .exported(try await present(file))
@@ -130,5 +141,40 @@ final class DiagnosticsExporter: ObservableObject {
             }
             return output
         }.value
+    }
+}
+
+/// The app's part of a diagnostics bundle: recent events with their details, so an event can be
+/// matched to what the user did, and the tail of the log list the Logs page shows. Both live
+/// only in memory and were missing from bundles before.
+enum AppDiagnosticsReport {
+    static let fileName = "app-report.txt"
+    static let logLimit = 3000
+
+    @MainActor static func text(core: Core, events: AppEvents = .shared, now: Date = Date()) -> String {
+        let state = "state: \(core.state)  profile: \(core.activeProfileName ?? "-")  config: \(core.configPath)"
+        return text(events: events.items, logs: core.logs, header: state, now: now)
+    }
+
+    static func text(events: [AppEvent], logs: [LogLine], header: String, now: Date = Date()) -> String {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var out = "Sluice app report \(clock.string(from: now))\n"
+        out += "app: \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "-"))\n"
+        out += header + "\n\n"
+        out += "--- events (\(events.count), newest first) ---\n"
+        for event in events.sorted(by: { $0.date > $1.date }) {
+            out += "\(clock.string(from: event.date)) [\(event.level.rawValue)] \(event.title)"
+            if event.count > 1 { out += " ×\(event.count)" }
+            out += "  key=\(event.key)\n"
+            if let hint = event.hint, !hint.isEmpty { out += "    hint: \(hint)\n" }
+            if let detail = event.detail, !detail.isEmpty {
+                out += detail.split(separator: "\n", omittingEmptySubsequences: false).map { "    | \($0)" }.joined(separator: "\n") + "\n"
+            }
+        }
+        let tail = logs.suffix(logLimit)
+        out += "\n--- log (last \(tail.count) of \(logs.count)) ---\n"
+        for line in tail { out += "\(line.time) \(line.level) \(line.message)\n" }
+        return out
     }
 }

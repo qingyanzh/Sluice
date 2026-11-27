@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use ipstack::{IpStack, IpStackConfig, IpStackStream, IpStackTcpStream, IpStackUdpStream};
-use log::debug;
+use log::{debug, warn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tun::AbstractDevice;
 
@@ -27,6 +27,7 @@ pub fn create(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(tun::Async
         #[cfg(target_os = "macos")]
         c.platform_config(|p| { p.packet_information(true); });
         let dev = tun::create_as_async(&c).map_err(|e| anyhow!("use the TUN device from netops: {e}"))?;
+        close_on_exec(&dev);
         return Ok((dev, name));
     }
     let mut c = tun::Configuration::default();
@@ -38,8 +39,24 @@ pub fn create(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(tun::Async
         p.packet_information(true);
     });
     let dev = tun::create_as_async(&c).map_err(|e| anyhow!("create TUN device: {e} (needs root: run with sudo)"))?;
+    close_on_exec(&dev);
     let name = dev.tun_name()?;
     Ok((dev, name))
+}
+
+/// The tun crate opens the utun control socket without `FD_CLOEXEC` (macOS has no
+/// `SOCK_CLOEXEC`), so every program the core starts afterwards would hold the whole Mac's
+/// tunnel: the commands in `sysnet` and, worse, the sandboxed script workers, for which the
+/// sandbox does not cover a descriptor already open. Mark it before anything is spawned.
+fn close_on_exec(dev: &tun::AsyncDevice) {
+    use std::os::fd::AsRawFd;
+    let fd = dev.as_raw_fd();
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) < 0 {
+            warn!("utun descriptor stays open across exec: {}", std::io::Error::last_os_error());
+        }
+    }
 }
 
 /// DNS over TCP to the tunnel's own resolver address: the retry after a truncated UDP

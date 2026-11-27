@@ -244,7 +244,7 @@ struct GroupConfigSheet: View {
         if type == "subnet" {
             if group.defaultPolicy.isEmpty { group.defaultPolicy = group.members.first ?? "DIRECT" }
             group.members = []
-            for key in ["url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"] {
+            for key in ["url", "interval", "tolerance", "policy-priority", "policy-path", "use", "use-by-name", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"] {
                 group.setParameter(key, to: "")
             }
         } else if wasSubnet {

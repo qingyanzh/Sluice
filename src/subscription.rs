@@ -53,6 +53,31 @@ pub struct TemplateStatus {
     pub version: u64,
     /// `builtin`, `signed` (downloaded now), `signed-cache` or `cache` (an earlier download).
     pub from: String,
+    /// Local versions of groups this template renamed (`# sluice-template-renames:`) that
+    /// still carry the old reference, so they override nothing: the app renames them to the
+    /// new reference, with every reference to them. Old reference → new.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub renamed_overrides: Vec<RenamedOverride>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RenamedOverride {
+    pub from: String,
+    pub to: String,
+}
+
+/// The renames whose old group is overridden locally while the new one is not, for a template
+/// that no longer has the old group and does have the new one. `local` are the profile's own
+/// groups before the template's were imported; `template_groups` the template's group names.
+fn renamed_overrides(source: &str, renames: &[(String, String)], local: &HashSet<String>, template_groups: &[String]) -> Vec<RenamedOverride> {
+    let has = |name: &String| template_groups.contains(name);
+    let mut out: Vec<RenamedOverride> = Vec::new();
+    for (old, new) in renames {
+        let (from, to) = (group_reference(source, old), group_reference(source, new));
+        if has(old) || !has(new) || !local.contains(&from) || local.contains(&to) || out.iter().any(|o| o.to == to) { continue; }
+        out.push(RenamedOverride { from, to });
+    }
+    out
 }
 
 /// How often a Sluice template is checked, whatever the profile's subscription interval:
@@ -265,14 +290,24 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
             member => group.options.push(member.into()),
         }
     }
+    // As mihomo orders them: the explicit `proxies:`, then the config's own proxies sorted by
+    // name (`include-all-proxies`), then the providers — all of them sorted by provider name in
+    // place of `use:` (`include-all-providers`), or `use:` as written.
     let enabled = |key: &str| item.get(key).and_then(serde_yaml::Value::as_bool) == Some(true);
     let mut wanted = Vec::new();
-    if enabled("include-all") || enabled("include-all-proxies") { wanted.extend(sources.inline.clone()); }
-    if enabled("include-all") || enabled("include-all-providers") { wanted.extend(sources.providers.iter().map(|(_, sub)| sub.clone())); }
-    for provider in item.get("use").and_then(serde_yaml::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
-        let provider = provider.as_str().ok_or_else(invalid)?;
-        let (_, sub) = sources.providers.iter().find(|(clash, _)| clash == provider).ok_or("group-option:use")?;
-        wanted.push(sub.clone());
+    if enabled("include-all") || enabled("include-all-proxies") {
+        if let Some(inline) = &sources.inline { wanted.push(inline.clone()); group.sources_by_name.push(inline.clone()); }
+    }
+    if enabled("include-all") || enabled("include-all-providers") {
+        let mut all: Vec<_> = sources.providers.iter().collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        wanted.extend(all.into_iter().map(|(_, sub)| sub.clone()));
+    } else {
+        for provider in item.get("use").and_then(serde_yaml::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
+            let provider = provider.as_str().ok_or_else(invalid)?;
+            let (_, sub) = sources.providers.iter().find(|(clash, _)| clash == provider).ok_or("group-option:use")?;
+            wanted.push(sub.clone());
+        }
     }
     for source in wanted { if !group.sources.contains(&source) { group.sources.push(source); } }
     if group.options.is_empty() && group.sources.is_empty() { return Err("group:empty".into()); }
@@ -1271,7 +1306,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let (text, metadata, last_error) = match result {
             Ok(r) => {
                 if provider.template {
-                    template = Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string() });
+                    template = Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string(), renamed_overrides: Vec::new() });
                 }
                 (r.text, r.metadata, r.last_error)
             }
@@ -1319,9 +1354,18 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         }
         if provider.import_groups {
             let before = cfg.groups.len();
+            let local: HashSet<String> = cfg.groups.iter().map(|g| g.name.clone()).collect();
             import_source_groups(cfg, &provider, &text)?;
             let prefix = group_reference(&provider.name, "");
-            let names = cfg.groups[before..].iter().map(|g| g.name.strip_prefix(&prefix).map_or_else(|| g.name.clone(), crate::profile_import::unescape)).collect();
+            let names: Vec<String> = cfg.groups[before..].iter().map(|g| g.name.strip_prefix(&prefix).map_or_else(|| g.name.clone(), crate::profile_import::unescape)).collect();
+            if provider.template {
+                // Overridden groups are not imported, so the template's own names come from its text.
+                let sources = source_groups_context(cfg, &provider, source_yaml(&text).as_ref());
+                let all: Vec<String> = parse_group_defs_report(&provider.name, &text, &sources).map(|(groups, _)| groups.into_iter().map(|g| g.name).collect()).unwrap_or_default();
+                let stale = renamed_overrides(&provider.name, &crate::ruleset::template_renames(&text), &local, &all);
+                for o in &stale { warn!("template {:?}: local group {:?} overrides a group the template renamed to {:?}", provider.name, o.from, o.to); }
+                if let Some(t) = cfg.subscriptions.last_mut().and_then(|i| i.template.as_mut()) { t.renamed_overrides = stale; }
+            }
             if let Some(info) = cfg.subscriptions.last_mut() { info.groups = names; }
         }
         if provider.import_rules {
@@ -1415,7 +1459,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         }
         for source in &g.sources {
             if !source_names.contains(source) { bail!("group {:?} refers to unknown subscription {source:?}", g.name); }
-            let picked: Vec<_> = cfg.subscription_nodes.iter().filter(|n| &n.source == source && wanted(n))
+            let mut nodes: Vec<&SubscriptionNode> = cfg.subscription_nodes.iter().filter(|n| &n.source == source).collect();
+            // Byte order, as Go's `slices.Sort` that mihomo uses.
+            if g.sources_by_name.contains(source) { nodes.sort_by(|a, b| a.name.cmp(&b.name)); }
+            let picked: Vec<_> = nodes.into_iter().filter(|n| wanted(n))
                 .filter(|n| !dialer_paths.get(&n.id).is_some_and(|path| path.contains(&g.name)))
                 .map(|n| chained.get(&n.id).filter(|relay| **relay != g.name).cloned().unwrap_or_else(|| n.id.clone())).collect();
             g.options.extend(picked);

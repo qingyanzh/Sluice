@@ -36,7 +36,7 @@ final class CoreLogWriterTests: XCTestCase {
         let dir = try directory(), path = dir.appendingPathComponent("core.log").path
         try Data("old final error".utf8).write(to: URL(fileURLWithPath: path))
         let writer = try RotatingCoreLog(path: path)
-        XCTAssertEqual(try String(contentsOfFile: writer.previousPath), "old final error")
+        XCTAssertEqual(try String(contentsOfFile: path), "old final error", "a new run keeps the last run's errors")
         try writer.write(Data("first".utf8))
         try Data("replacement".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
         try writer.write(Data(" appended".utf8))
@@ -80,5 +80,19 @@ final class CoreLogWriterTests: XCTestCase {
         try Data(repeating: 97, count: 100).write(to: URL(fileURLWithPath: path))
         let writer = try RotatingCoreLog(path: path, limit: 10)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: writer.previousPath)).count, 10)
+    }
+
+    /// Restarts append after a marker instead of rotating, so many short runs stay in the log.
+    func testANewRunAppendsAfterAMarkerAndOnlySizeRotates() throws {
+        let path = try directory().appendingPathComponent("core.log").path
+        for run in 1...3 {
+            let writer = try RotatingCoreLog(path: path, limit: 1000, runMarker: "=== run \(run) ===")
+            try writer.write(Data("output \(run)\n".utf8))
+        }
+        XCTAssertEqual(try String(contentsOfFile: path), "=== run 1 ===\noutput 1\n\n=== run 2 ===\noutput 2\n\n=== run 3 ===\noutput 3\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("previous.log").path))
+        try Data(repeating: 97, count: 1000).write(to: URL(fileURLWithPath: path))
+        _ = try RotatingCoreLog(path: path, limit: 1000, runMarker: "=== full ===")
+        XCTAssertEqual(try String(contentsOfFile: path), "=== full ===\n", "a full file is rotated before the new run")
     }
 }

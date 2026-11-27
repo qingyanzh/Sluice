@@ -167,6 +167,8 @@ final class Core: ObservableObject {
     @Published var subscriptions: [SubscriptionStatus] = []
     /// Node changes not yet dismissed on the subscription page, newest first.
     @Published var subscriptionNotices: [SubscriptionNotice] = []
+    /// `path|from|to` of template renames already applied to local group versions this launch.
+    var templateRenamesTried: Set<String> = []
     @Published var updatingSubscriptions = false
     var lastSubscriptionFailureAt = Date.distantPast
     var lastSubscriptionFailureText: String?

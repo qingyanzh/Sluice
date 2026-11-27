@@ -438,6 +438,18 @@ impl Matcher {
         }
     }
 
+    /// Counts a hit on each rule set this matcher uses, except under `NOT` (the rule matched
+    /// because the set did not). Called once for the rule that decided a connection.
+    pub(crate) fn credit_rule_sets(&self) {
+        match self {
+            Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => set.hit(),
+            Matcher::And(rules) | Matcher::Or(rules) => {
+                for rule in rules { rule.credit_rule_sets(); }
+            }
+            _ => {}
+        }
+    }
+
     pub fn needs_external_data(&self) -> bool {
         match self {
             Matcher::RuleSet { .. } | Matcher::GeoSite { .. } => true,
