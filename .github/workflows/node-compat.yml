@@ -1,5 +1,7 @@
 # Reads the nodes of the public Clash/mihomo files in scripts/ci/node-compat-corpus.json
-# (fetched from their branch heads) and of scripts/ci/node-compat-fixture.yaml with
+# (fetched from their branch heads), of scripts/ci/node-compat-fixture.yaml and of the
+# share-link list scripts/ci/node-compat-links.txt (plain and base64; mihomo reads it as a file
+# provider) with
 # `sluice import-nodes`, and compares them node by node with the latest Homebrew mihomo.
 # Fails only when something is new against scripts/ci/node-compat-baseline.json: a node
 # mihomo loads that Sluice now skips, a different protocol, a lost relay chain, or a node

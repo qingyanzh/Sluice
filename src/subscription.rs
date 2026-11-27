@@ -146,6 +146,8 @@ pub(crate) fn key_from_error(message: &str) -> String {
             if message.starts_with("unsupported") { return issue_key("node-option", &first_word(rest)); }
         }
     }
+    // A transport the node cannot use, as YAML reports it (`network: h2`).
+    if message.starts_with("transport \"") { return issue_key("node-option", "network"); }
     "node:invalid".into()
 }
 
@@ -627,9 +629,11 @@ fn layer_from_query(q: &Query) -> Result<Option<Layer>> {
             host: q.get("host").cloned().filter(|h| !h.is_empty()),
             headers: Vec::new(),
         }))),
-        Some("grpc") => Ok(Some(Layer::Grpc {
-            service: q.get("serviceName").or(q.get("servicename")).cloned().unwrap_or_default(),
-        })),
+        Some("grpc") => {
+            // `mode=gun` is gRPC's ordinary mode, what Sluice speaks; only `multi` is left out.
+            if q.map.get("mode").is_some_and(|m| m.eq_ignore_ascii_case("gun")) { q.get("mode"); }
+            Ok(Some(Layer::Grpc { service: q.get("servicename").cloned().unwrap_or_default() }))
+        }
         Some("xhttp" | "splithttp") => {
             let mut x = XhttpOpts { host: q.get("host").cloned().filter(|h| !h.is_empty()), ..Default::default() };
             x.path = q.get("path").cloned().unwrap_or(x.path);
@@ -779,6 +783,10 @@ fn parse_vless(body: &str) -> Result<LinkNode> {
 fn parse_trojan(body: &str) -> Result<LinkNode> {
     let l = split_link(body)?;
     let q = &l.query;
+    // Trojan always runs over TLS: `security=tls` says so; anything else (REALITY) it cannot do.
+    if let Some(security) = q.get("security").filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("tls") && !s.eq_ignore_ascii_case("none")) {
+        bail!("unsupported trojan URL option security={security}");
+    }
     let def = ProxyDef::Trojan {
         password: l.user.ok_or_else(|| anyhow!("trojan link without password"))?,
         sni: q.get("sni").or(q.get("peer")).cloned().filter(|s| !s.is_empty()),
@@ -938,10 +946,11 @@ fn parse_link_exact(line: &str) -> Result<LinkNode> {
             params.insert("uuid".into(), uuid.into());
             params.insert("password".into(), password.into());
             for (key, value) in link.query.pairs() {
-                let target = match key.as_str() {
-                    "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" | "disable-sni" | "heartbeat-interval" | "request-timeout" => key.clone(),
-                    "congestion_control" | "congestion_controller" => "congestion-controller".into(),
-                    "allow_insecure" | "allow-insecure" | "insecure" => "skip-cert-verify".into(),
+                // Panels and mihomo write these with `_` (`udp_relay_mode`) as often as with `-`.
+                let target = match key.replace('_', "-").as_str() {
+                    name @ ("sni" | "udp-relay-mode" | "disable-sni" | "heartbeat-interval" | "request-timeout") => name.to_string(),
+                    "congestion-control" | "congestion-controller" => "congestion-controller".into(),
+                    "allow-insecure" | "insecure" => "skip-cert-verify".into(),
                     "alpn" => { link.query.get(&key); params.insert("alpn".into(), value.split(',').collect::<Vec<_>>().join("|")); continue; }
                     _ => continue,
                 };
@@ -1971,6 +1980,30 @@ fn drop_shadowed_fallback(cfg: &mut Config, source: &str, local: &str) {
 
 #[cfg(test)]
 mod tests {
+    /// Found by comparing share links with mihomo (`scripts/ci/node-compat-links.txt`): TUIC
+    /// parameters written with `_` were dropped, Trojan's `security` and gRPC's `mode=gun`
+    /// were reported though honoured, and an unusable transport had no report key.
+    #[test]
+    fn share_link_parameters_match_what_mihomo_reads() {
+        let uuid = "b831381d-6324-4d53-ad4f-8cda48b30811";
+        for key in ["udp_relay_mode", "udp-relay-mode"] {
+            let (_, def, ignored) = parse_link_reporting(&format!("tuic://{uuid}:p@t.example:443?{key}=quic&congestion_control=bbr&allow_insecure=1#T")).unwrap();
+            assert!(ignored.is_empty(), "{key}: {ignored:?}");
+            let line = def.to_line("T");
+            assert!(line.contains("udp-relay-mode=quic") && line.contains("skip-cert-verify=true"), "{key}: {line}");
+        }
+        let (_, _, ignored) = parse_link_reporting("trojan://p@t.example:443?security=tls&type=grpc&serviceName=s&mode=gun#T").unwrap();
+        assert!(ignored.is_empty(), "{ignored:?}");
+        let (_, _, ignored) = parse_link_reporting("trojan://p@t.example:443?type=grpc&serviceName=s&mode=multi#T").unwrap();
+        assert_eq!(ignored, ["mode"], "multi mode is not used");
+        let error = parse_link_reporting("trojan://p@t.example:443?security=reality&pbk=k#T").unwrap_err();
+        assert_eq!(key_from_error(&format!("{error:#}")), "node-option:security");
+        let vmess = format!("vmess://{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD,
+            format!(r#"{{"v":"2","ps":"H2","add":"v.example","port":"443","id":"{uuid}","net":"h2","tls":"tls"}}"#)));
+        let error = parse_link_reporting(&vmess).unwrap_err();
+        assert_eq!(key_from_error(&format!("{error:#}")), "node-option:network");
+    }
+
     #[test]
     fn imported_server_addresses_cannot_inject_config_lines_or_parameters() {
         for server in ["host\n[General]\nallow-lan = true", "host,password=changed", "host\r\n[Rule]", "", "bad host"] {

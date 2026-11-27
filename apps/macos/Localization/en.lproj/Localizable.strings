@@ -3306,3 +3306,9 @@
 "合并 Code 会话时有 %lld 项移到一旁" = "%lld items set aside while merging Code sessions";
 "同名项保留了较新的一份，另一份未删除" = "The newer of two same-named items was kept; the other was not deleted";
 "存放文件夹" = "Folder";
+"常用规则集" = "Common Rule Sets";
+"填入一份常用服务的公开规则集地址（来自 blackmatrix7/ios_rule_script）" = "Fill in the address of a public rule set for a common service (from blackmatrix7/ios_rule_script)";
+"平台与开发" = "Platforms and Development";
+"广告与本地网络" = "Ads and Local Network";
+"流媒体" = "Streaming";
+"社交" = "Social";
