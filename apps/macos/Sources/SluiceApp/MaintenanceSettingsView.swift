@@ -68,7 +68,7 @@ struct HelperSettingsCard: View {
                     Button("卸载辅助程序…", role: .destructive) { helper.uninstall() }
                         .disabled(blocked || !helper.canUninstall)
                 } label: { Image(systemName: "ellipsis") }
-                    .roundMenu().appHelp("更多操作")
+                    .roundMenu().actionHelp("更多操作", detail: "")
             }.fixedSize(horizontal: true, vertical: false)
         }
         .onAppear { helper.refresh() }
@@ -188,7 +188,7 @@ struct CoreCapabilitiesCard: View {
                         detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密和上游 DNS 的实际情况")
                                                      : L("内核报告的实际情况，诊断信息里也有一份")) {
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .glassButton().appHelp(L("刷新")).disabled(core.state != .running)
+                    .glassButton().actionHelp("刷新", detail: "").disabled(core.state != .running)
             }
             ForEach(capabilities.keys.sorted(), id: \.self) { name in
                 let item = capabilities[name]!

@@ -31,12 +31,13 @@ struct RuleView: View {
     @State private var testing = false
     @State private var editingRules = false
     @State private var ruleEdit: InlineRuleEdit?
-    @State private var deleting: InlineRuleEdit?
     /// Local rules of the list (by row id) with the profile line each was read from.
     @State private var localLines: [Int: InlineRuleEdit] = [:]
     @State private var skipped: [String: [String]] = [:]
-    /// The rule a request was opened at (`Core.focusedRule`), marked until another is.
-    @State private var focused: String?
+    /// The selected row (a rule's id): clicked, moved with ↑/↓, or the rule a request was
+    /// opened at or a test hit. Return edits it and ⌫ deletes it, as in Finder.
+    @State private var selected: Int?
+    @FocusState private var listFocused: Bool
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     static func same(_ reported: String, _ key: String) -> Bool {
@@ -58,7 +59,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击本地规则可编辑，右键可插入、移动或删除" : "双击本地规则可编辑，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌫ 删除，右键可插入或移动" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -77,6 +78,10 @@ struct RuleView: View {
                                 ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { if let local, core.canChangeProfile { ruleEdit = local } }
+                                    .simultaneousGesture(TapGesture().onEnded { selected = rule.id; listFocused = true })
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(selected == rule.id ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAction(named: L("修改")) { if let local, core.canChangeProfile { ruleEdit = local } }
                                     .contextMenu {
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
@@ -87,7 +92,7 @@ struct RuleView: View {
                                             Button("上移") { moveLocal(local, by: -1) }.disabled(local.isFinal)
                                             Button("下移") { moveLocal(local, by: 1) }.disabled(local.isFinal)
                                             Divider()
-                                            Button("删除…", role: .destructive) { deleting = local }.disabled(local.isFinal)
+                                            Button("删除", role: .destructive) { delete(local) }.disabled(local.isFinal)
                                         } else {
                                             Button("编辑规则…") { editingRules = true }
                                         }
@@ -96,6 +101,19 @@ struct RuleView: View {
                         } header: { rulesHeader }
                     }
                     .glass()
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.upArrow) { step(-1, in: rows, scroller) }
+                    .onKeyPress(.downArrow) { step(1, in: rows, scroller) }
+                    .onKeyPress(.return) {
+                        guard let id = selected, let local = localLines[id], core.canChangeProfile else { return .ignored }
+                        ruleEdit = local; return .handled
+                    }
+                    .onDeleteCommand {
+                        guard let id = selected, let local = localLines[id], !local.isFinal, core.canChangeProfile else { return }
+                        delete(local)
+                    }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
@@ -113,8 +131,8 @@ struct RuleView: View {
                     Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
-                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil").labelStyle(.iconOnly) }
-                    .glassButton().actionHelp("批量编辑", detail: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
+                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
+                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本机规则，放在最终规则之前").disabled(!core.canChangeProfile)
             }
@@ -133,15 +151,7 @@ struct RuleView: View {
                 return nil
             }
         }
-        .alert(L("删除这条规则？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { edit in
-            Button(L("删除"), role: .destructive) {
-                var updated = StructuredConfig(edit.snapshot)
-                if let line = edit.line { updated.delete(line, in: "Rule") }
-                saveRules(updated.serialise(), expected: edit.snapshot)
-            }
-            Button(L("取消"), role: .cancel) {}
-        } message: { edit in Text(verbatim: edit.rule.serialised) }
-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") {
             guard !core.reloading else { return }
             if loadedPath != core.configPath {
                 rules = []; rulesLoaded = false; rulesLoadError = nil
@@ -151,13 +161,25 @@ struct RuleView: View {
             result = nil; error = nil
         }
         .onChange(of: target) { result = nil; error = nil; offline = false }
+        // The answer points at its rule in the table: marked and scrolled into view.
+        .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
+    }
+
+    /// Moves the selection one row and keeps it in view.
+    private func step(_ offset: Int, in rows: [RuleRow], _ scroller: ScrollViewProxy) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        let index = selected.flatMap { id in rows.firstIndex { $0.id == id } }.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
+        let row = rows[min(max(index, 0), rows.count - 1)]
+        selected = row.id
+        scroller.scrollTo(row.id)
+        return .handled
     }
 
     /// Marks `rule` and scrolls to it, clearing the search so it is in the list.
     private func reveal(_ rule: String?, _ scroller: ScrollViewProxy) {
         guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.same(rule, $0.matchKey) }) else { return }
         filter = ""
-        focused = rule
+        selected = row.id
         core.focusedRule = nil
         withAnimation(DS.spring) { scroller.scrollTo(row.id, anchor: .center) }
     }
@@ -190,8 +212,9 @@ struct RuleView: View {
     }
 
     private func ruleRow(_ rule: RuleRow) -> some View {
-        let hit = (result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false)
-            || focused.map { RuleView.same($0, rule.matchKey) } == true
+        // The test's answer says 命中; selection alone is the same blue without the word.
+        let matched = result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false
+        let hit = matched || selected == rule.id
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
@@ -221,7 +244,7 @@ struct RuleView: View {
                     }
                 }.frame(width: (width * ruleColumns[2]).rounded(), alignment: .leading)
                 HStack(spacing: 4) {
-                    if hit { Text("命中").font(DS.captionStrong).foregroundStyle(.white) }
+                    if matched { Text("命中").font(DS.captionStrong).foregroundStyle(.white) }
                     OutboundTag(name: rule.policy)
                 }.frame(width: (width * ruleColumns[3]).rounded(), alignment: .leading).clipped()
             }
@@ -230,7 +253,7 @@ struct RuleView: View {
             // the type and policy tags switch to their selected look (`backgroundProminence`).
             .background {
                 if hit {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
+                    RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                 }
             }
@@ -242,16 +265,16 @@ struct RuleView: View {
     private var routeTest: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "scope").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink2)
+                Image(systemName: "scope").font(DS.smallStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
-                TextField("", text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink3))
+                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
                     .textFieldStyle(.plain).font(DS.label).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
-                Button(testing ? "测试中…" : "测试", action: check).glassButton(prominent: true).disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
+                Button(testing ? "测试中…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
                 Text(core.state == .running ? "内核判定" : "离线匹配")
@@ -341,6 +364,22 @@ struct RuleView: View {
     private func saveRules(_ text: String, expected: String) {
         Task {
             if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error } else { rulesLoadError = nil; await load() }
+        }
+    }
+
+    /// Deletes at once and offers 撤销 at the bottom of the window, instead of asking first.
+    private func delete(_ edit: InlineRuleEdit) {
+        var updated = StructuredConfig(edit.snapshot)
+        guard let line = edit.line else { return }
+        updated.delete(line, in: "Rule")
+        let after = updated.serialise()
+        Task {
+            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error }
+            else {
+                rulesLoadError = nil
+                await load()
+                core.offerUndo("已删除规则 \(edit.rule.type)", before: edit.snapshot, after: after)
+            }
         }
     }
 

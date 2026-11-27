@@ -312,6 +312,10 @@ struct PolicyGroupCard: View {
     var onDefault: (() -> Void)? = nil
     var onRule: (() -> Void)? = nil
     var onReferences: (() -> Void)? = nil
+    /// Deletes the group; `nil` when the profile does not own it. Disabled while something
+    /// still uses it (the card's usage line says what).
+    var onDelete: (() -> Void)? = nil
+    var deleteBlocked = false
     @State private var showingMembers = false
     @State private var hovering = false
 
@@ -349,9 +353,13 @@ struct PolicyGroupCard: View {
                         if let onDefault { Button("设为默认出口", action: onDefault) }
                         if let onRule { Button("关联专用规则…", action: onRule) }
                         if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+                        if let onDelete {
+                            Divider()
+                            Button(deleteBlocked ? "删除策略组（仍被使用）" : "删除策略组", role: .destructive, action: onDelete).disabled(deleteBlocked)
+                        }
                     } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
-                    .actionHelp("策略组操作", detail: "查看节点、编辑或复制策略组，或查看引用与执行链")
+                    .actionHelp("策略组操作", detail: "查看节点、编辑、复制或删除策略组，或查看引用与执行链")
                     .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
                 }
             }

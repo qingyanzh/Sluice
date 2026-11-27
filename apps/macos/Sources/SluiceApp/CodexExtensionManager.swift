@@ -712,6 +712,16 @@ final class CodexWorkerSession: @unchecked Sendable {
             if process.isRunning { _ = Darwin.kill(pid, SIGKILL) }
         }
     }
+    /// Whether any process of group `pgid` still exists. Only ESRCH says the group is empty:
+    /// EPERM means members remain that cannot be signalled right now, which is what a process
+    /// mid-exit after SIGKILL answers. Taking EPERM for "gone" returned while the account server
+    /// was still exiting (and its scratch files still in use).
+    static func groupExists(_ pgid: pid_t) -> Bool {
+        guard pgid > 0 else { return false }
+        if Darwin.kill(-pgid, 0) == 0 { return true }
+        return errno != ESRCH
+    }
+
     private func checkCancellation() throws {
         try Task.checkCancellation()
         lock.lock(); let stopped = cancelled; lock.unlock()
@@ -776,7 +786,7 @@ final class CodexWorkerSession: @unchecked Sendable {
             let deadline = ContinuousClock.now + .seconds(2)
             // A worker can exit on TERM before its account server does. Wait for
             // the owned group as well, before another worker removes its scratch files.
-            while (process.isRunning || Darwin.kill(-process.processIdentifier, 0) == 0) && ContinuousClock.now < deadline { usleep(10_000) }
+            while (process.isRunning || Self.groupExists(process.processIdentifier)) && ContinuousClock.now < deadline { usleep(10_000) }
         }
         try Self.nonblocking(input.fileHandleForWriting)
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {

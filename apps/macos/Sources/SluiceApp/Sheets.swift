@@ -231,12 +231,12 @@ struct SheetField: View {
                 if multiline {
                     // The field's own prompt: an input method's composition hides it (a label drawn
                     // over the field stayed under the pinyin being typed).
-                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3), axis: .vertical).lineLimit(4...8)
-                        .focused($focused).accessibilityLabel(L(label))
+                    QuietTextField(text: $text, prompt: Text(L(prompt)), axis: .vertical, focus: $focused).lineLimit(4...8)
+                        .accessibilityLabel(L(label))
                         .font(DS.codeField)
                 } else {
-                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3))
-                        .focused($focused).accessibilityLabel(L(label))
+                    QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused)
+                        .accessibilityLabel(L(label))
                         .frame(minHeight: sheetControlHeight - 18)
                 }
             }
@@ -263,7 +263,8 @@ struct SheetFooter: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction).disabled(!cancelEnabled).glassButton()
-                Button(primary, action: action).disabled(!enabled).glassButton(prominent: true)
+                // Return confirms, Esc cancels, as in every Mac dialog (multi-line editors keep Return).
+                Button(primary, action: action).keyboardShortcut(.defaultAction).disabled(!enabled).glassButton(prominent: true)
             }
         }
     }
@@ -441,7 +442,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(on ? Color.white : DS.accent)
                             .frame(width: 30, height: 30)
-                            .background(on ? DS.accent : DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(on ? DS.accent : DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(L(choice.title)).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
                             if let detail = choice.detail {
@@ -454,7 +455,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                             .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(hovered == index ? DS.selection : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(hovered == index ? DS.selection : Color.clear, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
