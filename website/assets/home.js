@@ -132,12 +132,24 @@ addEventListener("DOMContentLoaded", () => {
       set(b.dataset.go);
       target?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
     }));
-    if ("IntersectionObserver" in window) {
-      const observer = new IntersectionObserver((entries) => entries.forEach((e) => {
-        if (e.isIntersecting) set(e.target.dataset.step);
-      }), { rootMargin: "-45% 0px -45% 0px" });
-      $$(".journey-steps [data-step]", journey).forEach((li) => observer.observe(li));
-    }
+    // The step whose heading is nearest the middle of the screen is the current one: tall
+    // steps overlap the middle band, so asking which one crosses it lagged a step behind.
+    const steps = $$(".journey-steps [data-step]", journey);
+    let pending = false;
+    const pick = () => {
+      pending = false;
+      const middle = innerHeight / 2;
+      let best = null, distance = Infinity;
+      steps.forEach((li) => {
+        const box = (li.querySelector("h3") || li).getBoundingClientRect();
+        const d = Math.abs(box.top + box.height / 2 - middle);
+        if (d < distance) { distance = d; best = li; }
+      });
+      if (best && journey.dataset.step !== best.dataset.step) set(best.dataset.step);
+    };
+    addEventListener("scroll", () => { if (!pending) { pending = true; requestAnimationFrame(pick); } }, { passive: true });
+    addEventListener("resize", pick);
+    pick();
   }
 
   /* ---------- Rule engine ---------- */

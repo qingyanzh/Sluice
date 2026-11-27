@@ -286,7 +286,7 @@ struct PolicyView: View {
     /// click opens its members.
     private func groupList(_ groups: [PolicyGroup], organization: PolicyOrganization) -> some View {
         let inUse = PolicyChanges.namesInUse(in: text)
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: DS.gap)], spacing: DS.gap) {
+        return EqualRowGrid(minimum: 260, spacing: DS.gap) {
             ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
                 PolicyGroupCard(group: group, filter: filter, usage: organization.usage(of: group.group),

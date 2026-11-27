@@ -282,7 +282,7 @@ struct EgressGuardPreset: Identifiable, Equatable {
 
     /// Bundle identifier prefixes each vendor owns; see `appPrefixes`.
     private static let builtInAppPrefixes: [String: [String]] = [
-        "chatgpt": ["com.openai."], "claude": ["com.anthropic."], "gemini": ["com.google.gemini"],
+        "chatgpt": ["com.openai."], "claude": ["com.anthropic."], "gemini": ["com.google.gemini", "com.google.antigravity"],
         "grok": ["ai.x.", "com.xai."], "cursor": ["com.todesktop.230313mzl4w4u92"], "windsurf": ["com.exafunction."],
         "perplexity": ["ai.perplexity."], "poe": ["com.quora.poe"], "mistral": ["ai.mistral."],
         "tiktok": ["com.zhiliaoapp."], "netflix": ["com.netflix."], "disney": ["com.disney."], "spotify": ["com.spotify."],
@@ -311,9 +311,11 @@ struct EgressGuardPreset: Identifiable, Equatable {
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
         // The Gemini Mac app, and the Code Assist API the Gemini CLI uses with a Google sign-in
-        // (the CLI runs as node, so only its domains can guard it).
-        .init(id: "gemini", title: "Gemini", apps: ["com.google.geminimacos", "npm:@google/gemini-cli"],
-              domains: ["cloudcode-pa.googleapis.com", "gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
+        // (the CLI runs as node, so only its domains can guard it). Antigravity belongs here
+        // too: it signs in with the same Google account and talks to the same Code Assist API,
+        // so a separate guard would put one account behind two exits.
+        .init(id: "gemini", title: "Gemini", apps: ["com.google.geminimacos", "npm:@google/gemini-cli", "com.google.antigravity"],
+              domains: ["cloudcode-pa.googleapis.com", "antigravity.google", "gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com", "notebooklm.google.com",
                         "notebooklm.google", "bard.google.com", "makersuite.google.com", "alkalimakersuite-pa.clients6.google.com",
                         "ai.google.dev", "deepmind.google", "labs.google", "gemini.google"],
               probe: nil),
@@ -667,6 +669,7 @@ struct GuardApps {
         "exe:sluicecodexextension": "Sluice 的 Codex 扩展（账号与额度）",
         "com.openai.atlas": "ChatGPT Atlas",
         "npm:@google/gemini-cli": "Gemini CLI（npm 安装）",
+        "com.google.antigravity": "Antigravity",
     ]
 
     /// What the programs inside an app's `Contents/Helpers` do, where the file name says little.

@@ -37,7 +37,7 @@ struct StatusOrb: View {
     private var color: Color { state.tone }
     private var symbol: String {
         switch state {
-        case .running: "checkmark"
+        case .running: "bolt.fill"
         case .starting: "ellipsis"
         case .stopped: "power"
         case .failed: "exclamationmark"
@@ -46,28 +46,42 @@ struct StatusOrb: View {
     var body: some View { StateOrb(symbol: symbol, tone: color, pulsing: state == .running) }
 }
 
-/// The tier-1 state mark of a page's hero card (activity, egress guard): a symbol on a wash
-/// of the state colour, ringed while the thing it stands for is working.
+/// The tier-1 state mark of a page's hero card (activity, egress guard): a solid seal in the
+/// state colour — a soft top-lit gradient, a white glyph and a shadow of its own hue — with a
+/// still halo while the thing it stands for is working. Solid rather than a pale wash, so the
+/// state reads as the card's emblem and not as a form's check mark.
 struct StateOrb: View {
     let symbol: String
     let tone: Color
     var pulsing = false
     var size: CGFloat = 44
     @Environment(\.onHero) private var onHero
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        // On an Aurora hero card the orb is white glass, so it reads on any gradient.
-        let tone = onHero ? Color.white : self.tone
         ZStack {
-            Circle().fill(tone.opacity(onHero ? 0.2 : 0.12))
-            // Working shows as a still ring, never a looping pulse (see StatusDot).
             if pulsing {
-                Circle().strokeBorder(tone.opacity(0.3), lineWidth: 1.5).padding(-4)
+                // Working shows as a still halo, never a looping pulse (see StatusDot).
+                Circle().fill((onHero ? Color.white : tone).opacity(onHero ? 0.14 : 0.12)).padding(-6)
+                Circle().strokeBorder((onHero ? Color.white : tone).opacity(onHero ? 0.28 : 0.22), lineWidth: 1).padding(-6)
             }
-            Image(systemName: symbol).font(.system(size: size * 0.34, weight: .bold)).foregroundStyle(tone)
+            if onHero {
+                // On an Aurora hero card the seal is white glass, so it reads on any gradient.
+                Circle().fill(Color.white.opacity(0.22))
+                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.75)
+            } else {
+                Circle().fill(LinearGradient(colors: [tone.opacity(0.82), tone], startPoint: .top, endPoint: .bottom))
+                    .shadow(color: tone.opacity(colorScheme == .dark ? 0.45 : 0.32), radius: 7, y: 3)
+                // A thin highlight along the top edge gives the seal its depth.
+                Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0)],
+                                                     startPoint: .top, endPoint: .center), lineWidth: 1)
+            }
+            Image(systemName: symbol).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
+                .symbolRenderingMode(.hierarchical)
                 .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: size, height: size)
         .animation(DS.spring, value: symbol)
+        .animation(DS.spring, value: pulsing)
         .accessibilityHidden(true)
     }
 }
