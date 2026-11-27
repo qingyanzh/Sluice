@@ -161,7 +161,7 @@ import SwiftUI
 /// Built from the sheet parts (docs/design-language.md, "Dialogs"): content on grouped cards,
 /// rows selected with `rowHighlight`, never the system list's blue selection.
 struct ProfileHistorySheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [ProfileHistory.Entry] = []
     @State private var changes: [URL: (added: Int, removed: Int)] = [:]

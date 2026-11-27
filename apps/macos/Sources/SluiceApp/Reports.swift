@@ -347,7 +347,7 @@ import UniformTypeIdentifiers
 
 /// Settings › 诊断: automatic crash reports, and sending diagnostics to the Sluice team.
 struct ReportsSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var reports = ReportCenter.shared
     @State private var composing = false
 
@@ -379,13 +379,13 @@ struct ReportsSettingsCard: View {
                 EmptyView()
             }
         }
-        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environmentObject(core) }
+        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
     }
 }
 
 struct SendDiagnosticsSheet: View {
     @FocusState private var descriptionFocused: Bool
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var reports = ReportCenter.shared
     @State private var text = ""

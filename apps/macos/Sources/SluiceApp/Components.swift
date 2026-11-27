@@ -140,7 +140,7 @@ struct TogglePill: View {
 }
 
 struct EnhancedModePill: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     var body: some View {
         TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
             core.requestEnhancedMode(!core.displayedEnhancedModeOn)
@@ -153,7 +153,7 @@ struct EnhancedModePill: View {
 /// The core's state as one quiet line under the sidebar: a dot and a word. The window's
 /// toolbar already shows the takeover; this only says whether Sluice itself is running.
 struct SystemProxyButton: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     var body: some View {
         Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {
             Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
@@ -211,7 +211,7 @@ struct LatencyBadge: View {
 
 /// Both panes share the same test state, including progress across pane changes.
 struct TestAllLatencyButton: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var help = "测试当前配置的节点延迟，每次最多同时测试 4 个节点"
 
     var body: some View {

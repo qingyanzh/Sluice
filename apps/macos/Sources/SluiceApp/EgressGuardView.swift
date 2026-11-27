@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The egress guard page: protection switches, then one card per guarded service.
 struct EgressGuardPage: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
 
     var body: some View {
@@ -22,7 +22,7 @@ struct EgressGuardPage: View {
 /// Protection switches and the guard cards.
 struct EgressGuardView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     @State private var editing: EgressGuardSettings.Entry?
     @State private var editingIsNew = false
@@ -151,7 +151,7 @@ struct EgressGuardView: View {
                     await core.refreshGuardStatus()
                 }
             } cancel: { editing = nil }
-            .environmentObject(core)
+            .environment(core)
         }
         .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
@@ -774,7 +774,7 @@ struct BlockFeed: View {
 struct BlockDetail: View {
     let block: GuardStatus.Block
     let count: Int
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -836,7 +836,7 @@ struct BlockDetail: View {
 
 /// Adds or edits one guard: what it covers, the exits it allows, and where its traffic goes.
 struct EgressGuardEditor: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State var entry: EgressGuardSettings.Entry
     let isNew: Bool
     let existing: [String]
@@ -999,7 +999,7 @@ struct EgressGuardEditor: View {
                                 findingExits = false
                                 withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }
-                            .environmentObject(core)
+                            .environment(core)
                         }
                 }
                 .padding(.vertical, 8)

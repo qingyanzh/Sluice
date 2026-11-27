@@ -93,9 +93,10 @@ extension View {
 
 /// Runs the Sluice core as a child process and mirrors its state for the UI.
 @MainActor
-final class Core: ObservableObject {
-    @Published var updatingProxyChain = false
-    @Published var exportingDiagnostics = false
+@Observable
+final class Core {
+    var updatingProxyChain = false
+    var exportingDiagnostics = false
     enum State: Equatable {
         case stopped, starting, running
         case failed(String)
@@ -112,10 +113,10 @@ final class Core: ObservableObject {
         }
     }
 
-    @Published private(set) var state: State = .stopped
-    @Published var groups: [PolicyGroup] = []
-    @Published var networkHealth = NetworkHealth()
-    @Published var networkHealthChecking = false
+    private(set) var state: State = .stopped
+    var groups: [PolicyGroup] = []
+    var networkHealth = NetworkHealth()
+    var networkHealthChecking = false
     var networkHealthTask: Task<Void, Never>?
     var networkHealthRevision = UUID()
     var networkHealthSleeping = false
@@ -138,37 +139,37 @@ final class Core: ObservableObject {
     private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
     #if DEBUG
     #endif
-    @Published private(set) var activeConnectionsError: String?
-    @Published private(set) var activeConnectionsLoaded = false
-    @Published var connectionsLoaded = false
-    @Published private(set) var policiesLoaded = false
+    private(set) var activeConnectionsError: String?
+    private(set) var activeConnectionsLoaded = false
+    var connectionsLoaded = false
+    private(set) var policiesLoaded = false
     private(set) var displayedConnectionRates: [UInt64: DisplayedRates] { get { live.displayedConnectionRates } set { live.displayedConnectionRates = newValue } }
-    @Published private(set) var eventsConnected = false
-    @Published var testingNodes: Set<String> = []
+    private(set) var eventsConnected = false
+    var testingNodes: Set<String> = []
     /// Progress of "确认出口地区": nodes checked and the total, while it runs.
-    @Published private(set) var confirmingRegions: (done: Int, total: Int)?
-    @Published var nodeTests: [String: NodeTestResult] = [:]
-    @Published var nodeLatencies: [String: Int] = [:]
-    @Published var catalogNodes: [SubscriptionNode] = []
+    private(set) var confirmingRegions: (done: Int, total: Int)?
+    var nodeTests: [String: NodeTestResult] = [:]
+    var nodeLatencies: [String: Int] = [:]
+    var catalogNodes: [SubscriptionNode] = []
     /// Nodes a smart profile's scope names that its sources no longer have.
-    @Published var scopeMissing = 0
+    var scopeMissing = 0
     /// What loading each `[Module]` line did, from the running core or the catalog.
-    @Published var scriptStatus: [ScriptStatus] = []
-    @Published var scriptingEnabled = true
-    @Published var moduleStatus: [ModuleStatus] = []
-    @Published var catalogGroups: [PolicyGroup] = []
-    @Published var catalogError: String?
-    @Published var loadingCatalog = false
+    var scriptStatus: [ScriptStatus] = []
+    var scriptingEnabled = true
+    var moduleStatus: [ModuleStatus] = []
+    var catalogGroups: [PolicyGroup] = []
+    var catalogError: String?
+    var loadingCatalog = false
     /// Subscription usage and the latest node change, from the core or the catalog tool.
-    @Published var subscriptions: [SubscriptionStatus] = []
+    var subscriptions: [SubscriptionStatus] = []
     /// Node changes not yet dismissed on the subscription page, newest first.
-    @Published var subscriptionNotices: [SubscriptionNotice] = []
+    var subscriptionNotices: [SubscriptionNotice] = []
     /// `path|from|to` of template renames already applied to local group versions this launch.
     var templateRenamesTried: Set<String> = []
-    @Published var updatingSubscriptions = false
+    var updatingSubscriptions = false
     /// Bytes per subscription per day, from the core's per-node totals.
-    @Published var subscriptionTraffic = SubscriptionTrafficLedger()
-    @Published var resettingSubscriptionTraffic = false
+    var subscriptionTraffic = SubscriptionTrafficLedger()
+    var resettingSubscriptionTraffic = false
     var subscriptionTrafficRevision = UUID()
     var subscriptionTrafficRun: String {
         (process?.processIdentifier ?? rootPID).map { "pid:\($0)" } ?? "\(monitoringID)"
@@ -181,17 +182,17 @@ final class Core: ObservableObject {
     var nodeTestTokens: [String: UUID] = [:]
     var groupTestTasks: [String: Task<Void, Never>] = [:]
     var groupTestTokens: [String: UUID] = [:]
-    @Published var groupPendingOptions: [String: Set<String>] = [:]
+    var groupPendingOptions: [String: Set<String>] = [:]
     /// Nodes of a batch test not started yet, last one first; started as earlier tests finish.
     private var batchQueue: [String] = []
     private var batchPath = ""
-    @Published private(set) var batchPendingNodes: Set<String> = []
+    private(set) var batchPendingNodes: Set<String> = []
     /// Node test results waiting to be applied together (see `flushNodeResults`).
     private var pendingNodeResults: [NodeResultEntry] = []
     private var nodeResultFlush: Task<Void, Never>?
-    @Published private(set) var publicIPAddresses: [IPFamily: PublicIPInfo] = [:]
-    @Published private(set) var loadingIPFamilies: Set<IPFamily> = []
-    @Published private(set) var ipInfoErrors: [IPFamily: String] = [:]
+    private(set) var publicIPAddresses: [IPFamily: PublicIPInfo] = [:]
+    private(set) var loadingIPFamilies: Set<IPFamily> = []
+    private(set) var ipInfoErrors: [IPFamily: String] = [:]
     var loadingIPInfo: Bool { !loadingIPFamilies.isEmpty }
     private var ipInfoGenerations: [IPFamily: UUID] = [:]
     private var ipInfoLoadedKey = ""
@@ -294,15 +295,15 @@ final class Core: ObservableObject {
         return try JSONDecoder().decode(PublicIPInfo.self, from: Data(output.utf8))
     }
 
-    @Published private(set) var summary = ConfigSummary(text: "")
+    private(set) var summary = ConfigSummary(text: "")
     /// The latest failed action's message (state for the menu and tests). Setting it no longer
     /// reports anything: `fail` reports the failure as a notice and records it here.
-    @Published var lastActionError: String?
-    @Published var problemNotice: ProblemNotice?
+    var lastActionError: String?
+    var problemNotice: ProblemNotice?
     /// The core's current problems (`/v1/problems`, or the catalog when it is not running).
-    @Published var coreProblems: [CoreProblem] = []
+    var coreProblems: [CoreProblem] = []
     let events: AppEvents
-    @Published var requestedEvents = false
+    var requestedEvents = false
     var recentProblems: [String: Date] = [:]
 
     /// An action the person started did not complete: the core's classification, when the
@@ -366,11 +367,11 @@ final class Core: ObservableObject {
         report(notice, action: action)
     }
 
-    @Published var systemProxyOn = false
-    @Published var settingSystemProxy = false
-    @Published var settingEnhancedMode = false
+    var systemProxyOn = false
+    var settingSystemProxy = false
+    var settingEnhancedMode = false
     var takeoverProgress: String?
-    @Published var pendingTakeover: PendingTakeover?
+    var pendingTakeover: PendingTakeover?
     var takeoverWorker: Task<Void, Never>?
     var requestedTakeoverActions: TakeoverActions?
     var requestedTakeoverSystem: TakeoverSystem?
@@ -390,30 +391,30 @@ final class Core: ObservableObject {
         guard let pendingTakeover else { return state }
         return pendingTakeover.target == .off && !pendingTakeover.keepCoreOnDisable ? .stopped : .running
     }
-    @Published var validatingStart = false
-    @Published var otherSystemProxy: String?
-    @Published private(set) var privileged = false
+    var validatingStart = false
+    var otherSystemProxy: String?
+    private(set) var privileged = false
     /// Smoothed display values. Charts below retain the accepted raw samples.
     private(set) var displayedRates: DisplayedRates { get { live.displayedRates } set { live.displayedRates = newValue } }
     private(set) var traffic: Traffic? { get { live.traffic } set { live.traffic = newValue } }
     /// Last 60 raw per-second samples, oldest first, with stable timestamp IDs.
     private(set) var rateHistory: [TrafficRatePoint] { get { live.rateHistory } set { live.rateHistory = newValue } }
     private(set) var stats: TrafficStats? { get { live.stats } set { live.stats = newValue } }
-    @Published private(set) var statsFallback = false
+    private(set) var statsFallback = false
     private(set) var statsHistory: [TrafficRatePoint] { get { live.statsHistory } set { live.statsHistory = newValue } }
-    @Published private(set) var statsError: String?
+    private(set) var statsError: String?
     /// Outbound mode reported by the core: "rule", "direct" or "global".
-    @Published var mode = "rule"
-    @Published var globalRoute: GlobalRoute?
-    @Published var switchingProfile: String?
-    @Published private(set) var changingMode = false
-    @Published private(set) var changingGlobalRoute = false
+    var mode = "rule"
+    var globalRoute: GlobalRoute?
+    var switchingProfile: String?
+    private(set) var changingMode = false
+    private(set) var changingGlobalRoute = false
     var canChangeRouting: Bool {
         !changingMode && !changingGlobalRoute && switchingProfile == nil && state != .starting
             && !validatingStart && !reloading && !restarting && !takeoverBusy && !updatingProxyChain
     }
-    @Published private(set) var automaticLatencyRemaining = 0
-    @Published private(set) var automaticLatencyTotal = 0
+    private(set) var automaticLatencyRemaining = 0
+    private(set) var automaticLatencyTotal = 0
     var isMeasuringLatency: Bool { automaticLatencyTotal > 0 || !testingGroups.isEmpty || !testingNodes.isEmpty }
     var automaticLatencyEnabled = false
     private var automaticLatencyTask: Task<Void, Never>?
@@ -428,33 +429,33 @@ final class Core: ObservableObject {
         let subscriptions: [SubscriptionStatus]; let global: GlobalRoute?; let mode: String
     }
     var presentations: [String: Presentation] = [:]
-    @Published var testingGroups: Set<String> = []
-    @Published var testingTotal = 0
-    @Published var reloading = false
-    @Published private(set) var restarting = false
-    @Published var profileNames: [String] = []
+    var testingGroups: Set<String> = []
+    var testingTotal = 0
+    var reloading = false
+    private(set) var restarting = false
+    var profileNames: [String] = []
     /// Where each profile's groups and rules come from, read with the list.
-    @Published var profileKinds: [String: ProfileKind] = [:]
+    var profileKinds: [String: ProfileKind] = [:]
     /// A menu bar shortcut to a pane, consumed when the main window appears.
-    @Published var requestedPane: Pane?
+    var requestedPane: Pane?
     /// The last deletion, which the window offers to undo for a few seconds (`UndoToast`).
-    @Published var undoOffer: UndoOffer?
+    var undoOffer: UndoOffer?
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
-    @Published var configRevision = 0
+    var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
-    @Published var focusedRule: String?
+    var focusedRule: String?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
-    @Published var requestedProfileSheet: ProfileSheetRequest?
+    var requestedProfileSheet: ProfileSheetRequest?
     /// Set by the command palette: the nodes page opens its add-subscription or add-node sheet.
-    @Published var requestedNodesIntent: NodesIntent?
+    var requestedNodesIntent: NodesIntent?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
-    @Published var dashboardFocus: DashboardFocus?
+    var dashboardFocus: DashboardFocus?
     /// A panel tab another window asks the panel to show (`DashboardView.Tab` raw value).
-    @Published var dashboardTab: String?
-    @Published var autoStart: Bool {
+    var dashboardTab: String?
+    var autoStart: Bool {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }
-    @Published var configPath: String {
+    var configPath: String {
         didSet { defaults.set(configPath, forKey: "configPath") }
     }
 
@@ -744,15 +745,25 @@ final class Core: ObservableObject {
         return (isActive ? (runningSummary ?? summary) : summary).apiPort.map { APIClient(port: $0) }
     }
 
-    /// The core binary: bundled in the app, or $SLUICE_CORE, or the repo's release build.
+    /// The core binary: bundled in the app, or else `developmentCore`.
     var coreBinary: URL? {
         if let bundled = Bundle.main.url(forResource: "sluice", withExtension: nil) { return bundled }
-        if let env = ProcessInfo.processInfo.environment["SLUICE_CORE"] { return URL(fileURLWithPath: env) }
-        let repo = URL(fileURLWithPath: #filePath)
+        return Self.developmentCore
+    }
+
+    /// The core outside an app bundle (`swift run`, tests): $SLUICE_CORE, or else the newer
+    /// of the repository's release and debug builds, so a stale build is never used over a
+    /// fresh one.
+    nonisolated static var developmentCore: URL? {
+        if let env = ProcessInfo.processInfo.environment["SLUICE_CORE"], !env.isEmpty { return URL(fileURLWithPath: env) }
+        let target = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("target/release/sluice")
-        return FileManager.default.isExecutableFile(atPath: repo.path) ? repo : nil
+            .appendingPathComponent("target")
+        let modified = { (url: URL) in (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        return ["release", "debug"].map { target.appendingPathComponent("\($0)/sluice") }
+            .filter { FileManager.default.isExecutableFile(atPath: $0.path) }
+            .max { modified($0) < modified($1) }
     }
 
     private func ensureConfigExists() {
@@ -772,12 +783,12 @@ final class Core: ObservableObject {
 
     /// Whether any node is available to this profile: its own (older profiles) or the shared
     /// node library's, which is where custom profiles get theirs now.
-    @Published private(set) var hasNodes = false
+    private(set) var hasNodes = false
 
     // MARK: lifecycle
 
     var autoStarted = false
-    @Published private(set) var discovering = true
+    private(set) var discovering = true
 
     /// Auto-start uses the same complete takeover action as the two UI switches.
     func startIfAutoStart() { requestAutoStart() }
@@ -2177,8 +2188,8 @@ final class Core: ObservableObject {
     /// "每周自动复查出口地区": off unless turned on. While a smart profile runs, its exit
     /// regions are confirmed again once they are a week old, without asking.
     var autoRecheckRegions: Bool {
-        get { preferences.bool(forKey: "regions.autoRecheck") }
-        set { objectWillChange.send(); preferences.set(newValue, forKey: "regions.autoRecheck") }
+        get { access(keyPath: \.autoRecheckRegions); return preferences.bool(forKey: "regions.autoRecheck") }
+        set { withMutation(keyPath: \.autoRecheckRegions) { preferences.set(newValue, forKey: "regions.autoRecheck") } }
     }
     nonisolated static let regionRecheckInterval: TimeInterval = 7 * 86400
 

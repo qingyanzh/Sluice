@@ -6,7 +6,7 @@ import SwiftUI
 /// allowlist and gateway mode). All of it lives in the current profile's `[General]`, so it is a
 /// page beside the profile's other pages, not an app setting: switching profiles switches it.
 struct ProxyServicePage: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var lan = LanSettings()
     @State private var saved = LanSettings()
     @State private var httpPort = ""

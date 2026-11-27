@@ -166,9 +166,7 @@ final class NodeScopeTests: XCTestCase {
 /// Library edits across real profile files, with the core stopped and its checks run.
 final class NodeLibraryCoreTests: XCTestCase {
     override func setUpWithError() throws {
-        try XCTSkipIf(ProcessInfo.processInfo.environment["SLUICE_CORE"] == nil
-            && !FileManager.default.isExecutableFile(atPath: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("target/release/sluice").path),
-            "needs a built core (SLUICE_CORE or target/release/sluice)")
+        try XCTSkipIf(Core.developmentCore == nil, "needs a built core (cargo build, or SLUICE_CORE)")
     }
 
     @MainActor private func core(_ profiles: [String: String], library: String) throws -> (Core, URL, () -> Void) {

@@ -211,7 +211,7 @@ extension Core {
 }
 
 struct NetworkHealthNotice: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var body: some View {
         if core.networkHealth.needsAttention {
             Notice(tone: DS.warn, icon: "wifi.exclamationmark", title: L(core.networkHealth.title),

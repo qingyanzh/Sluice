@@ -220,7 +220,7 @@ struct DashboardDetailPanel: View {
         var needsHTTP: Bool { self != .general && self != .timing }
     }
 
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let row: DashboardRequest
     let active: Bool
     var filter: ((RequestIntent) -> Void)?

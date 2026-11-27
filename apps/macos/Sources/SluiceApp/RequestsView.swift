@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct RequestsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var activity = E2ELaunch.current?.destination == "requests-active"
 
     /// Which outbounds to show.

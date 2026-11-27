@@ -195,7 +195,7 @@ private struct GlobalOutboundOption: View {
 
 struct PolicyView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
     @Environment(\.openWindow) private var openWindow
@@ -402,7 +402,7 @@ struct PolicyView: View {
 }
 
 private struct PolicyGroupSaveSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let request: PolicyEditRequest
     @State private var usage = PolicyGroupUse()
     var body: some View {
@@ -424,7 +424,7 @@ private struct PolicyGroupSaveSheet: View {
 }
 
 private struct PolicyReferencesSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let request: PolicyReferenceRequest
     @State private var usage = PolicyGroupUse(mode: .rule)

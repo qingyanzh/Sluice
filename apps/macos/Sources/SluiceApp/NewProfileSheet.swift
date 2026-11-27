@@ -29,7 +29,7 @@ enum SmartTemplate: String, CaseIterable, Hashable {
 /// where the rules come from, and which nodes the profile draws on. Both kinds lay out the
 /// same rows, so switching kind changes words, never the sheet's height.
 struct NewProfileSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     var initialMode = NewProfileMode.smart
     @State private var mode = NewProfileMode.smart
@@ -190,7 +190,7 @@ struct ProfileNodeChoice: Equatable {
 /// node count — and single nodes picked in a list. The rows are always there (dimmed while
 /// every node is used), so choosing never makes the form jump.
 struct ProfileNodeScopeSection: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var choice: ProfileNodeChoice
     @State private var picking = false
     @State private var adding = false
@@ -254,7 +254,7 @@ struct ProfileNodeScopeSection: View {
 
 /// Single nodes for a profile, grouped by subscription, with manual nodes and chains.
 private struct SingleNodePicker: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @Binding var choice: ProfileNodeChoice
     let library: NodeLibrary.Contents

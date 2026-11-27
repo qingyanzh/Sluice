@@ -4,7 +4,7 @@ import SwiftUI
 /// rules choose it), the groups they reach, and the exits traffic finally leaves by. Links stay
 /// quiet until a box is hovered or chosen; then its whole path lights up and the rest fades.
 struct PolicyFlowWindow: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var rules: [RuleRow] = []
     /// The profile's groups as loaded with its rules; the live list until that load finishes.
     @State private var loadedGroups: [PolicyGroup]?

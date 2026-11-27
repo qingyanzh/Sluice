@@ -157,7 +157,7 @@ enum CommandPaletteModel {
 /// ⌘K: one field to jump to a page, switch the outbound mode, a node or a profile, or run
 /// a common action, without leaving the keyboard.
 struct CommandPalette: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var shown: Bool
     @Binding var pane: Pane?
     @State private var query = ""

@@ -105,7 +105,7 @@ enum SubscriptionFormat {
 // MARK: - Page
 
 struct SubscriptionsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     /// Only this subscription's card, inside the nodes page (no header or scroll of its own).
     var only: String? = nil
     @State private var text = ""
@@ -279,7 +279,7 @@ private struct SubscriptionNoticeBanner: View {
 }
 
 private struct SubscriptionCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let source: SubscriptionSource
     let edit: () -> Void
     let rename: () -> Void
@@ -445,7 +445,7 @@ struct SubscriptionIntervalPicker: View {
 }
 
 private struct SubscriptionEditSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource
     @State private var name = ""
@@ -486,7 +486,7 @@ private struct SubscriptionEditSheet: View {
 }
 
 private struct SubscriptionRenameSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource
     @State private var name = ""
@@ -676,7 +676,7 @@ struct IdentifiedItem: Identifiable {
 
 /// Editing a library subscription's source for every profile that uses it.
 private struct LibrarySubscriptionEditSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource
     @State private var url = ""

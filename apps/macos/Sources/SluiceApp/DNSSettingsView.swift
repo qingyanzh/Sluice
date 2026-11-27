@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct DNSSettingsView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var text = ""
     @State private var editing: ProfilePageEdit?
 
@@ -72,7 +72,7 @@ struct DNSSettingsView: View {
 }
 
 struct DNSGeneralSheet: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     let request: ProfilePageEdit
     let reloaded: () -> Void

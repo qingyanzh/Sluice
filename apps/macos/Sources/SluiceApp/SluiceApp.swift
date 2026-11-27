@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var menuBar: MenuBarStatusItem?
     private var openMainWindow: (() -> Void)?
     private var visibilityObserver: AnyCancellable?
-    private var problemObserver: AnyCancellable?
+    private var problemObserver: ObservationWatch?
     private var wakeObserver: NSObjectProtocol?
     private var sleepObserver: NSObjectProtocol?
     private var displayObservers: [NSObjectProtocol] = []
@@ -39,10 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         if E2ELaunch.current == nil { AccountUsageRefresh.shared.start(); TokenUsageStore.shared.startRecording(); ClaudeDesktopRestore.shared.start() }
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         if problemObserver == nil {
-            problemObserver = core.$problemNotice.compactMap { $0?.id }.removeDuplicates()
-                .receive(on: DispatchQueue.main).sink { [weak self] _ in
-                    self?.openMainWindow?()
-                }
+            problemObserver = .value(initial: core.problemNotice != nil, { [weak core] in core?.problemNotice?.id }) { [weak self] id in
+                if id != nil { self?.openMainWindow?() }
+            }
         }
         if visibilityObserver == nil {
             visibilityObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -279,7 +278,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
 @main
 struct SluiceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var core = Core(attachment: E2ELaunch.current, discoverExisting: true)
+    @State private var core = Core(attachment: E2ELaunch.current, discoverExisting: true)
 
     init() {
         MenuKitText.translate = Localization.translate
@@ -294,7 +293,7 @@ struct SluiceApp: App {
             MainView()
                 // Text that sets no colour of its own uses the deep ink.
                 .foregroundStyle(DS.ink)
-                .environmentObject(core)
+                .environment(core)
                 .defaultAppStorage(core.preferences)
                 .background(MenuBarInstaller { openWindow in
                     delegate.installMenuBar(core: core, openWindow: openWindow)
@@ -316,7 +315,7 @@ struct SluiceApp: App {
         }
         Settings {
             SettingsWindow()
-                .environmentObject(core)
+                .environment(core)
                 .defaultAppStorage(core.preferences)
                 .themeRoot()
                 .tint(DS.accent)
@@ -324,15 +323,15 @@ struct SluiceApp: App {
         .defaultSize(width: 1000, height: 720)
         .windowResizability(.contentMinSize)
         Window("高级配置", id: "advanced") {
-            AdvancedConfigWindow().environmentObject(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
+            AdvancedConfigWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 760)
         Window("引用关系", id: "policy-flow") {
-            PolicyFlowWindow().environmentObject(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
+            PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 720)
         Window("Sluice 面板", id: "dashboard") {
-            DashboardView().environmentObject(core).defaultAppStorage(core.preferences)
+            DashboardView().environment(core).defaultAppStorage(core.preferences)
         }
         .defaultSize(width: 1320, height: 820)
         .windowResizability(.contentMinSize)
@@ -343,7 +342,7 @@ struct SluiceApp: App {
 /// The menu bar's 代理 menu: what the toolbar and the status menu do, with shortcuts, so the
 /// everyday actions are reachable from the keyboard and discoverable in the menu bar.
 struct ProxyCommands: View {
-    @ObservedObject var core: Core
+    var core: Core
     var body: some View {
         Toggle("系统代理", isOn: Binding(get: { core.systemProxyOn }, set: { core.setSystemProxy($0) }))
             .keyboardShortcut("s", modifiers: [.command, .option])
