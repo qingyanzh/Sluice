@@ -6,7 +6,7 @@
   <title>帮助 · Sluice</title>
   <link rel="icon" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/site.css?v=20261127055128">
-  <script src="assets/i18n.js?v=20261127055128" defer></script>
+  <script src="assets/i18n.js?v=20261127200000" defer></script>
   <script src="assets/site.js?v=20261127055128" defer></script>
 </head>
 <body data-page="help" data-title="title.help">
@@ -44,6 +44,7 @@
           <a href="#start" data-toc="start" data-i18n="help.tocStart">快速上手</a>
           <a href="#features" data-toc="features" data-i18n="help.tocFeatures">功能说明</a>
           <a href="#chains" data-toc="chains" data-i18n="help.tocChains">链式节点</a>
+          <a href="#guard" data-toc="guard" data-i18n="help.tocGuard">出口守护</a>
           <a href="#extensions" data-toc="extensions" data-i18n="help.tocExt">账号扩展</a>
           <a href="#license" data-toc="license" data-i18n="help.tocLicense">账户与授权</a>
           <a href="#faq" data-toc="faq" data-i18n="help.tocFaq">常见问题</a>
@@ -55,27 +56,29 @@
           <ol class="steps">
             <li><div><b>下载并安装</b><span>在<a href="download.html">下载页</a>选择与你的 Mac 相符的版本，打开 DMG 后把 Sluice 拖进「应用程序」。首次打开时，如果 macOS 提示无法验证开发者，请右键点击 Sluice 选择「打开」。</span></div></li>
             <li><div><b>注册并登录</b><span>在<a href="signup.html">注册页</a>输入邮箱和验证码，保存好生成的账户密钥（<code>SLC-</code> 开头）。打开 Sluice 时会弹出登录窗口，输入邮箱和密钥即可开始 14 天免费试用。</span></div></li>
-            <li><div><b>添加订阅</b><span>打开「订阅」页，点击添加，粘贴服务商提供的订阅地址。Sluice 只导入其中的节点以及流量、到期日等信息，不会覆盖你的策略和规则。订阅会定期自动更新，节点有变动时会提示你。</span></div></li>
+            <li><div><b>添加订阅</b><span>打开「节点」页，点击「添加」→「添加订阅…」，粘贴服务商提供的订阅地址。Sluice 只导入其中的节点以及流量、到期日等信息，不会覆盖你的策略和规则。订阅会定期自动更新，节点有变动时会提示你。</span></div></li>
             <li><div><b>编写策略组</b><span>在「策略」页新建策略组，从一个或多个订阅中挑选节点，选择手动选择、自动测速、故障转移等类型。规则把流量分配到这些策略组。</span></div></li>
-            <li><div><b>开启系统代理</b><span>在「设置 › 网络接管」中打开「系统代理」，或在菜单栏中一键开启。需要接管不遵循系统代理的应用时，再开启「增强模式」。</span></div></li>
+            <li><div><b>开启系统代理</b><span>点击窗口工具栏的「系统代理」，或在菜单栏中一键开启。需要接管不遵循系统代理的应用时，再开启「增强模式」。</span></div></li>
           </ol>
         </section>
 
         <section id="features">
           <h2>功能说明</h2>
           <div class="help-grid">
-            <div><h3>活动</h3><p>运行状态、实时上下行速度，以及每个订阅每天消耗的流量。</p></div>
-            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用右侧详情栏顶部的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 32 KB，可以复制为 cURL 或重放。右侧详情可以拖动调整宽度。</p></div>
-            <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。在这里切换节点、测速，或编辑策略组。</p></div>
-            <div><h3>订阅</h3><p>管理订阅地址、更新周期，查看已用流量和到期日。订阅只提供节点，不带入策略组。</p></div>
-            <div><h3>节点</h3><p>浏览所有订阅与手动添加的节点，按地区、协议筛选并测试延迟。</p></div>
-            <div><h3>规则</h3><p>按域名、IP、应用等条件决定流量走向，支持远程规则集。规则从上到下匹配，第一条命中的生效。</p></div>
-            <div><h3>配置</h3><p>多套独立配置（Profile），可以导入完整配置或自行新建，并在配置之间切换。高级用户可以直接编辑文本。</p></div>
-            <div><h3>DNS 缓存与日志</h3><p>查看域名解析结果、清除缓存，以及运行日志。排查问题时可以在设置中导出诊断信息。</p></div>
-            <div><h3>系统代理与增强模式</h3><p>系统代理接管遵循系统代理设置的应用；增强模式通过系统扩展接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
-            <div><h3>菜单栏</h3><p>不打开主窗口即可切换出站模式、节点和接管方式，并显示实时速度。显示内容可在设置中调整。</p></div>
-            <div><h3>命令面板</h3><p>在主窗口按 <code>⌘K</code>，或点击侧栏顶部的「搜索与命令」，输入几个字就能跳转页面、切换出站模式、节点和配置，或执行重载配置、测试全部节点、更新订阅。用 ↑↓ 选择，回车执行，Esc 关闭。</p></div>
-            <div><h3>链式节点</h3><p>在「活动」页的「链路节点」卡片点击「新建链路」，按顺序选择要串联的节点并保存。保存后的链路会出现在策略组的选项里，像普通节点一样选择。分步教程见<a href="#chains">链式节点：一步步配置</a>。</p></div>
+            <div><h3>活动</h3><p>运行状态、出站模式、默认出口与接管方式，出口 IP 与归属地，实时流量、活动连接、订阅流量和请求排行。</p></div>
+            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用详情面板顶部的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 32 KB，可以复制为 cURL 或重放。左侧的应用列表可以用工具栏的开关显示或隐藏。</p></div>
+            <div><h3>日志</h3><p>内核与应用的运行日志，每行标明级别；可以只看警告和错误，或导出。</p></div>
+            <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。每个组是一张卡片，可以直接切换节点、测速；点开卡片查看全部成员。「引用关系」窗口显示规则、策略组和节点之间的引用。</p></div>
+            <div><h3>节点</h3><p>所有配置共用的节点库：左侧是来源（每个订阅、手动添加、链路），右侧按来源列出节点的地区、服务器、协议和延迟。在这里添加订阅、粘贴节点或新建链路。</p></div>
+            <div><h3>规则</h3><p>按域名、IP、应用等条件决定流量走向，支持远程规则集，可以拖动排序。规则从上到下匹配，第一条命中的生效。</p></div>
+            <div><h3>出口守护</h3><p>为 ChatGPT、Claude、Gemini 等对出口地区敏感的服务指定出口，应用、命令行工具和网页都按守护转发，出口不对或绕过代理时拦下并提醒。详见<a href="#guard">出口守护</a>。</p></div>
+            <div><h3>账号切换</h3><p>管理 ChatGPT 与 Claude 桌面应用的多个账号，查看额度和 Token 用量。详见<a href="#extensions">账号扩展</a>。</p></div>
+            <div><h3>配置</h3><p>从侧栏顶部的配置切换行进入。多套独立配置：自定义配置（可以从空白或 Sluice 规则开始）和面向新手的智能配置，可以查看历史版本、导出配置包。高级用户可以直接编辑文本。</p></div>
+            <div><h3>高级配置</h3><p>侧栏底部的「高级配置」窗口：规则集、模块、脚本、重写与解密、DNS 和代理服务（监听端口、局域网共享、网关模式）。</p></div>
+            <div><h3>系统代理与增强模式</h3><p>窗口工具栏的两个按钮。系统代理接管遵循系统代理设置的应用；增强模式接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
+            <div><h3>菜单栏与桌面卡片</h3><p>不打开主窗口即可切换出站模式、节点和接管方式，并显示实时速度；出口守护和账号状态可以放成桌面卡片。在「设置 › 菜单栏与桌面」中调整。</p></div>
+            <div><h3>命令面板</h3><p>在主窗口按 <code>⌘K</code>，或点击工具栏的放大镜，输入几个字就能跳转页面、切换出站模式、节点和配置，或执行重载配置、测试全部节点、更新订阅。用 ↑↓ 选择，回车执行，Esc 关闭。</p></div>
+            <div><h3>链式节点</h3><p>在「节点」页点击「添加」→「新建链路…」，按顺序选择要串联的节点并保存。保存后的链路会出现在策略组的选项里，像普通节点一样选择。分步教程见<a href="#chains">链式节点：一步步配置</a>。</p></div>
           </div>
         </section>
 
@@ -83,8 +86,8 @@
           <h2>链式节点：一步步配置</h2>
           <p class="help-lead">把两个或更多节点串成一条链路，流量先到入口节点，再从出口节点出去。原理和动画见<a href="index.html#chain">首页的演示</a>。</p>
           <ol class="steps">
-            <li><div><b>准备好节点</b><span>先在「订阅」或「节点」页把要用的节点加进来，并在「节点」页测速，确认每个节点单独可用。</span></div></li>
-            <li><div><b>新建链路</b><span>打开「活动」页，在「链路节点」卡片点击「新建链路」，给链路起个名字。</span></div></li>
+            <li><div><b>准备好节点</b><span>先在「节点」页把要用的订阅或节点加进来，并在「节点」页测速，确认每个节点单独可用。</span></div></li>
+            <li><div><b>新建链路</b><span>打开「节点」页，点击「添加」→「新建链路…」，给链路起个名字。</span></div></li>
             <li><div><b>按顺序选择节点</b><span>第一个是入口节点（你的 Mac 直接连接它），最后一个是出口节点（目标网站看到的是它的地址）。最多 16 跳，协议可以混用。</span></div></li>
             <li><div><b>保存并选用</b><span>保存后链路会出现在策略组的选项里。打开「策略」页，在要用它的策略组里选中这条链路；也可以用规则把指定域名或应用交给它。</span></div></li>
             <li><div><b>验证</b><span>在「活动」页的「IP 与归属地」点击刷新，显示的应是出口节点的地址。在「请求」页点开任一连接，可以看到完整的策略链。</span></div></li>
@@ -97,12 +100,28 @@
           </ul>
         </section>
 
+        <section id="guard">
+          <h2>出口守护：对地区敏感的服务固定出口</h2>
+          <p class="help-lead">ChatGPT、Claude、Gemini 等服务会检查访问地区，同一账号在不同地区之间来回切换容易触发风控。出口守护让这些服务始终从你指定的出口出去。</p>
+          <ol class="steps">
+            <li><div><b>添加守护</b><span>打开侧栏「出口守护」，选择要守护的服务。常用服务直接列出，其余在「更多服务」里；Sluice 内置它们的应用、域名和开发者签名，清单随服务器更新。</span></div></li>
+            <li><div><b>选择出口</b><span>选择已有的策略组，或「自定义节点组」挑选几个节点，保存时写成一个策略组。</span></div></li>
+            <li><div><b>确认状态</b><span>页面顶部显示「守护中」和各服务的实际出口地址；点「立即检测」重新检查。</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>应用与网页都覆盖</b>：桌面应用、命令行工具和浏览器里的登录都走同一个出口。同一厂商新装的应用会自动加入；没有列出却访问守护域名的程序会被提示，你可以加入或忽略。</li>
+            <li><b>复核</b>：每条连接会按守护重新检查，不合规的立即断开；本机所有连接也会被检查，发现绕过代理的流量会记录并提醒。</li>
+            <li><b>严格模式与断网保护</b>：出口异常时自动开启增强模式和断网保护，直到你手动解除。</li>
+            <li><b>Antigravity</b>：与 Gemini 使用同一个 Google 账号和接口，归在 Gemini 守护里，共用一个出口。</li>
+          </ul>
+        </section>
+
         <section id="extensions">
           <h2>账号扩展：管理 ChatGPT 与 Claude 桌面应用的登录</h2>
           <p class="help-lead">扩展是单独安装的小程序，不需要管理员权限，也不改动系统代理。不用的话不必安装。</p>
           <h3>ChatGPT</h3>
           <ol class="steps">
-            <li><div><b>安装扩展</b><span>打开侧栏「扩展」，在左侧选择「ChatGPT」，点击「下载扩展」。也可以用「从文件安装…」选择 DMG 里「扩展」文件夹中的 <code>SluiceCodexExtension</code>。</span></div></li>
+            <li><div><b>安装扩展</b><span>打开侧栏「账号切换」，在左侧选择「ChatGPT」，点击「下载扩展」。也可以用「从文件安装…」选择 DMG 里「扩展」文件夹中的 <code>SluiceCodexExtension</code>。</span></div></li>
             <li><div><b>保存当前账号</b><span>先在 ChatGPT 桌面应用里登录，再回到 Sluice 点击「保存当前账户」。</span></div></li>
             <li><div><b>添加更多账号</b><span>点击「添加账号…」。Sluice 会请求 ChatGPT 正常退出、保存好当前登录，再打开官方登录页；登录完成后自动保存，不用填备注。</span></div></li>
             <li><div><b>切换账号</b><span>先保存手头的工作，点击目标账号的「切换」并确认。Sluice 等 ChatGPT 完全退出后替换登录并重新打开它。</span></div></li>
@@ -110,7 +129,7 @@
           </ol>
           <h3>Claude</h3>
           <ol class="steps">
-            <li><div><b>安装扩展</b><span>在「扩展」页左侧选择「Claude」，点击「下载扩展」，或用「从文件安装…」选择 <code>SluiceClaudeExtension</code>。</span></div></li>
+            <li><div><b>安装扩展</b><span>在「账号切换」页左侧选择「Claude」，点击「下载扩展」，或用「从文件安装…」选择 <code>SluiceClaudeExtension</code>。</span></div></li>
             <li><div><b>已有的登录会直接出现</b><span>Claude 桌面应用里已登录的账号会显示成一张卡片，标题是登录邮箱，右侧是套餐。</span></div></li>
             <li><div><b>添加另一个账号</b><span>点击「添加账号…」，Sluice 会重开 Claude 并进入一个新档案的官方登录界面。登录后自动读取邮箱、套餐和额度。</span></div></li>
             <li><div><b>切换账号</b><span>保存工作后点击目标卡片的切换按钮，Sluice 请求 Claude 正常退出，再用该账号独立的数据文件夹重新打开。</span></div></li>
@@ -119,6 +138,7 @@
             <li><b>凭据保存在哪里</b>：账号凭据在 macOS 钥匙串里，不会上传。首次刷新时 macOS 可能询问是否允许访问钥匙串。</li>
             <li><b>API Key 登录</b>：显示为「API 按量计费」，没有五小时或周额度；密钥留在应用自己的配置里，Sluice 不显示也不保存它。</li>
             <li><b>切换不会动你的对话</b>：切换只替换登录凭据，不读写会话、历史记录和项目目录。云端历史是否可见由桌面应用和账号决定。</li>
+            <li><b>Token 用量</b>：账号页下方按日、周、月汇总 Codex 与 Claude Code 的本机用量，分到模型、来源和账号。Sluice 读取新记录时记下当时登录的账号，日志删除后数字仍然保留。</li>
             <li><b>更新 Sluice 不会替换扩展</b>：扩展单独更新，在卡片右上角的「扩展设置」里操作；卸载时默认保留账号。</li>
             <li><b>切换被中止</b>：桌面应用拒绝退出、退出超时或还有独立的命令行任务在运行时，Sluice 会停下来而不是强行替换。保存工作、结束任务后重试。</li>
           </ul>
@@ -139,9 +159,9 @@
         <section id="faq">
           <div class="faq-head"><h2>常见问题与解决方案</h2><button type="button" class="btn btn-secondary btn-small" data-faq-toggle>全部展开</button></div>
           <details><summary>打开时提示「无法验证开发者」或「已损坏」</summary><p>在「应用程序」中右键点击 Sluice，选择「打开」，再在对话框中确认。如果仍提示已损坏，在「终端」中运行 <code>xattr -dr com.apple.quarantine /Applications/Sluice.app</code> 后重新打开。</p></details>
-          <details><summary>遇到问题怎么反馈</summary><p>在「设置 › 诊断」中点击「描述问题并发送」，写下什么时候开始、做了什么操作、哪些网站或应用受影响，Sluice 会附上已脱敏的日志和配置摘要一起发送，并给出一个报告编号。来信时附上这个编号，我们能更快定位问题。崩溃报告只有在你同意后才会发送，详见<a href="privacy.html">隐私政策</a>。</p></details>
+          <details><summary>遇到问题怎么反馈</summary><p>在「设置 › 诊断与反馈」中点击「描述问题并发送」，写下什么时候开始、做了什么操作、哪些网站或应用受影响，Sluice 会附上已脱敏的日志和配置摘要一起发送，并给出一个报告编号。来信时附上这个编号，我们能更快定位问题。崩溃报告只有在你同意后才会发送，详见<a href="privacy.html">隐私政策</a>。</p></details>
           <details><summary>连着公司 VPN 时无法访问内网</summary><p>开启增强模式时，Sluice 自己的连接走真实网络，不经过公司 VPN。在配置中添加一个绑定公司 VPN 网卡的直连策略，例如 <code>Corp = direct, interface=utun4, dns-follow-interface=true</code>，再用规则把公司域名和内网网段分给它。网卡名可以在「终端」中用 <code>scutil --nwi</code> 查看。</p></details>
-          <details><summary>开启系统代理后无法上网</summary><p>先在「策略」页对当前节点测速，换一个可用的节点；在「订阅」页手动更新订阅，确认订阅没有过期或流量用尽。仍不行时查看「日志」中的第一条错误，或在设置中导出诊断信息。</p></details>
+          <details><summary>开启系统代理后无法上网</summary><p>先在「策略」页对当前节点测速，换一个可用的节点；在「节点」页选中订阅手动更新，确认订阅没有过期或流量用尽。仍不行时查看「日志」中的第一条错误，或在设置中导出诊断信息。</p></details>
           <details><summary>退出 Sluice 后电脑无法上网</summary><p>正常退出会自动恢复网络设置。如果 Sluice 被强制退出，重新打开 Sluice 再正常退出即可；也可以在「系统设置 › 网络 › 详细信息 › 代理」中关闭 HTTP、HTTPS 和 SOCKS 代理。</p></details>
           <details><summary>某些应用（终端、游戏等）不走代理</summary><p>这些应用不读取系统代理设置。请开启「增强模式」，首次开启时按提示在「系统设置 › 通用 › 登录项与扩展」中允许 Sluice 的网络扩展。</p></details>
           <details><summary>增强模式无法开启</summary><p>确认 Sluice 位于「应用程序」文件夹中；在设置的「代理辅助程序」一栏点击安装或修复；如果系统要求批准扩展，请在「系统设置」中允许。其他代理或 VPN 软件的增强模式可能冲突，请先关闭它们。</p></details>
@@ -163,34 +183,36 @@
           <ol class="steps">
             <li><div><b>Download and install</b><span>Pick the build for your Mac on the <a href="download.html">download page</a>, open the DMG and drag Sluice into Applications. If macOS can't verify the developer the first time, right-click Sluice and choose Open.</span></div></li>
             <li><div><b>Sign up and sign in</b><span>Create an account on the <a href="signup.html">sign-up page</a> and keep the account key it gives you (it starts with <code>SLC-</code>). Sluice asks you to sign in when it opens; your 14-day free trial starts right away.</span></div></li>
-            <li><div><b>Add a subscription</b><span>In Subscriptions, add the URL your provider gave you. Sluice imports only its nodes plus traffic and expiry details, never your policies or rules. Subscriptions refresh on their own and tell you when nodes change.</span></div></li>
+            <li><div><b>Add a subscription</b><span>On Nodes, choose Add → Add Subscription… and paste the URL your provider gave you. Sluice imports only its nodes plus traffic and expiry details, never your policies or rules. Subscriptions refresh on their own and tell you when nodes change.</span></div></li>
             <li><div><b>Build policy groups</b><span>In Policies, create groups from nodes of one or more subscriptions, as manual select, auto speed test, fallback and more. Rules send traffic to these groups.</span></div></li>
-            <li><div><b>Turn on the system proxy</b><span>Switch on System Proxy in Settings › Network, or from the menu bar. Turn on Enhanced Mode for apps that ignore the system proxy.</span></div></li>
+            <li><div><b>Turn on the system proxy</b><span>Click System Proxy in the window toolbar, or switch it on from the menu bar. Turn on Enhanced Mode for apps that ignore the system proxy.</span></div></li>
           </ol>
         </section>
         <section id="features-en">
           <h2>Features</h2>
           <div class="help-grid">
-            <div><h3>Activity</h3><p>Status, live speeds, and the traffic each subscription used per day.</p></div>
-            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic.</p></div>
-            <div><h3>Policies</h3><p>Outbound mode (rule, global, direct) and policy groups: switch nodes, test speed, edit groups.</p></div>
-            <div><h3>Subscriptions</h3><p>Subscription URLs, refresh intervals, traffic used and expiry. Subscriptions bring nodes only.</p></div>
-            <div><h3>Nodes</h3><p>Every node from subscriptions and manual entries, filtered by region or protocol, with latency tests.</p></div>
-            <div><h3>Rules</h3><p>Route by domain, IP, app and more, including remote rule sets. The first matching rule wins.</p></div>
-            <div><h3>Configurations</h3><p>Separate profiles you can import or build yourself and switch between; edit the text directly if you like.</p></div>
-            <div><h3>DNS cache and logs</h3><p>Resolved names, cache clearing and the run log. Export diagnostics from Settings when troubleshooting.</p></div>
-            <div><h3>System proxy and Enhanced Mode</h3><p>The system proxy covers apps that honor it; Enhanced Mode uses a system extension to cover every app and needs approval once.</p></div>
-            <div><h3>Menu bar</h3><p>Switch mode, nodes and takeover without the main window, with live speeds.</p></div>
-            <div><h3>Command palette</h3><p>Press <code>⌘K</code> in the main window, or click Search and commands at the top of the sidebar, and type a few letters to jump to a page, switch mode, node or profile, or reload, test all nodes and update subscriptions. ↑↓ to choose, Return to run, Esc to close.</p></div>
-            <div><h3>Proxy chains</h3><p>On Activity, choose New chain on the Chain nodes card, pick the nodes in order and save. The chain then appears among a group's options like any node. See <a href="#chains-en">the step-by-step guide</a>.</p></div>
+            <div><h3>Activity</h3><p>Status, outbound mode, default exit and takeover; exit IP and location; live traffic, active connections, subscription traffic and top requests.</p></div>
+            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic. Right-click a request, or use the detail panel, to copy, filter by host or app, make a rule or close it. Decrypted HTTPS shows headers and the first 32 KB of the body, with cURL export and replay. A toolbar toggle shows or hides the app list.</p></div>
+            <div><h3>Logs</h3><p>The core's and the app's log, every line with its level; show only warnings and errors, or export.</p></div>
+            <div><h3>Policies</h3><p>Outbound mode (rule, global, direct) and policy groups as cards: switch nodes and test right there, or open a card for every member. The References window shows how rules, groups and nodes connect.</p></div>
+            <div><h3>Nodes</h3><p>The node library every profile shares: sources on the left (each subscription, manual nodes, chains), their nodes on the right with region, server, protocol and latency. Add subscriptions, paste nodes or build chains here.</p></div>
+            <div><h3>Rules</h3><p>Route by domain, IP, app and more, including remote rule sets, in an order you can drag. The first matching rule wins.</p></div>
+            <div><h3>Egress guard</h3><p>A fixed exit for region-sensitive services such as ChatGPT, Claude and Gemini, covering their apps, command-line tools and web sign-ins. See <a href="#guard-en">Egress guard</a>.</p></div>
+            <div><h3>Accounts</h3><p>Several ChatGPT and Claude desktop accounts, their quotas and token usage. See <a href="#extensions-en">Account extensions</a>.</p></div>
+            <div><h3>Profiles</h3><p>Opened from the profile switcher at the top of the sidebar. Custom profiles (from blank or from Sluice's rules) and the beginner-friendly smart profile, with version history and profile bundles; edit the text directly if you like.</p></div>
+            <div><h3>Advanced</h3><p>The Advanced window at the bottom of the sidebar: rule sets, modules, scripts, rewrite and decryption, DNS, and proxy services (ports, LAN sharing, gateway mode).</p></div>
+            <div><h3>System proxy and Enhanced Mode</h3><p>The two toolbar buttons. The system proxy covers apps that honor it; Enhanced Mode covers every app, terminals and games included, and needs approval once.</p></div>
+            <div><h3>Menu bar and desktop cards</h3><p>Switch mode, nodes and takeover without the main window, with live speeds; egress guard and account status can sit on the desktop as cards. Adjust in Settings › Menu Bar & Desktop.</p></div>
+            <div><h3>Command palette</h3><p>Press <code>⌘K</code> in the main window, or click the magnifier in the toolbar, and type a few letters to jump to a page, switch mode, node or profile, or reload, test all nodes and update subscriptions. ↑↓ to choose, Return to run, Esc to close.</p></div>
+            <div><h3>Proxy chains</h3><p>On Nodes, choose Add → New Chain…, pick the nodes in order and save. The chain then appears among a group's options like any node. See <a href="#chains-en">the step-by-step guide</a>.</p></div>
           </div>
         </section>
         <section id="chains-en">
           <h2>Proxy chains, step by step</h2>
           <p class="help-lead">String two or more nodes into one chain: traffic enters through the entry node and leaves through the exit node. See the <a href="index.html#chain">animated demo on the home page</a>.</p>
           <ol class="steps">
-            <li><div><b>Have the nodes ready</b><span>Add them on Subscriptions or Nodes first, and test them on the Nodes page so you know each one works on its own.</span></div></li>
-            <li><div><b>Create the chain</b><span>Open Activity and choose New chain on the Chain nodes card. Give it a name.</span></div></li>
+            <li><div><b>Have the nodes ready</b><span>Add the subscription or nodes on Nodes first, and test them on the Nodes page so you know each one works on its own.</span></div></li>
+            <li><div><b>Create the chain</b><span>On Nodes, choose Add → New Chain… and give it a name.</span></div></li>
             <li><div><b>Pick the nodes in order</b><span>The first is the entry node (your Mac connects to it); the last is the exit node (the destination sees its address). Up to 16 hops, and protocols can be mixed.</span></div></li>
             <li><div><b>Save and use it</b><span>The saved chain appears among a group's options. On Policy, select it in the group that should use it, or send chosen domains and apps to it with rules.</span></div></li>
             <li><div><b>Verify</b><span>Refresh IP and location on Activity: it should show the exit node's address. Open any connection on Requests to see the full policy chain.</span></div></li>
@@ -203,12 +225,28 @@
           </ul>
         </section>
 
+        <section id="guard-en">
+          <h2>Egress guard: a fixed exit for region-sensitive services</h2>
+          <p class="help-lead">ChatGPT, Claude, Gemini and similar services check where you connect from, and one account hopping between regions invites trouble. The egress guard keeps them on the exit you choose.</p>
+          <ol class="steps">
+            <li><div><b>Add a guard</b><span>Open Egress Guard in the sidebar and pick a service. Common ones are listed; the rest are under More services. Sluice knows their apps, domains and developer signatures, and the list updates from the server.</span></div></li>
+            <li><div><b>Choose the exit</b><span>Pick an existing policy group, or a custom node group, which is saved as a policy group.</span></div></li>
+            <li><div><b>Check it</b><span>The top of the page says Guarding and shows each service's actual exit; Check Now runs the checks again.</span></div></li>
+          </ol>
+          <ul class="help-list">
+            <li><b>Apps and the web</b>: desktop apps, command-line tools and browser sign-ins share the exit. New apps from the same vendor join automatically; an unlisted program reaching a guarded domain is flagged for you to add or dismiss.</li>
+            <li><b>Audit</b>: every connection is checked against the guard and closed if it does not comply; all connections on the Mac are inspected, and traffic around the proxy is recorded and reported.</li>
+            <li><b>Strict mode and kill switch</b>: a faulty exit turns on Enhanced Mode and the kill switch until you release them.</li>
+            <li><b>Antigravity</b>: it uses the same Google account and API as Gemini, so it is part of the Gemini guard and shares its exit.</li>
+          </ul>
+        </section>
+
         <section id="extensions-en">
           <h2>Account extensions: ChatGPT and Claude desktop sign-ins</h2>
           <p class="help-lead">Extensions are small separate programs. They need no administrator rights and do not touch the system proxy. Skip them if you don't need them.</p>
           <h3>ChatGPT</h3>
           <ol class="steps">
-            <li><div><b>Install the extension</b><span>Open Extensions in the sidebar, choose ChatGPT on the left and click Download extension. Or use Install from file and pick <code>SluiceCodexExtension</code> from the DMG's Extensions folder.</span></div></li>
+            <li><div><b>Install the extension</b><span>Open Accounts in the sidebar, choose ChatGPT on the left and click Download extension. Or use Install from file and pick <code>SluiceCodexExtension</code> from the DMG's Extensions folder.</span></div></li>
             <li><div><b>Save the current account</b><span>Sign in inside the ChatGPT desktop app, then click Save current account in Sluice.</span></div></li>
             <li><div><b>Add more accounts</b><span>Click Add account. Sluice asks ChatGPT to quit normally, saves the current sign-in and opens the official sign-in page; the new account is saved on its own.</span></div></li>
             <li><div><b>Switch accounts</b><span>Save your work, click Switch on the account you want and confirm. Sluice waits for ChatGPT to quit fully, replaces the sign-in and reopens it.</span></div></li>
@@ -216,7 +254,7 @@
           </ol>
           <h3>Claude</h3>
           <ol class="steps">
-            <li><div><b>Install the extension</b><span>Choose Claude on the left of Extensions and click Download extension, or install <code>SluiceClaudeExtension</code> from a file.</span></div></li>
+            <li><div><b>Install the extension</b><span>Choose Claude on the left of Accounts and click Download extension, or install <code>SluiceClaudeExtension</code> from a file.</span></div></li>
             <li><div><b>Existing sign-ins appear on their own</b><span>An account already signed in to the Claude desktop app shows as a card titled with its email, plan on the right.</span></div></li>
             <li><div><b>Add another account</b><span>Click Add account. Sluice reopens Claude on a new profile at the official sign-in screen, then reads the email, plan and quota.</span></div></li>
             <li><div><b>Switch accounts</b><span>Save your work and switch on the target card. Sluice asks Claude to quit normally and reopens it with that account's own data folder.</span></div></li>
@@ -225,6 +263,7 @@
             <li><b>Where credentials live</b>: in the macOS Keychain, never uploaded. macOS may ask for Keychain access on the first refresh.</li>
             <li><b>API key sign-ins</b>: shown as usage-based billing with no five-hour or weekly quota. The key stays in the app's own configuration; Sluice neither shows nor stores it.</li>
             <li><b>Switching leaves conversations alone</b>: only the sign-in is replaced; sessions, history and project folders are not read or written. Whether cloud history is visible is up to the desktop app and the account.</li>
+            <li><b>Token usage</b>: below the accounts, Codex and Claude Code usage on this Mac by day, week and month, per model, source and account. Sluice notes the signed-in account as it reads new records, and the figures stay after the logs are deleted.</li>
             <li><b>Updating Sluice does not replace extensions</b>: they update separately from Extension settings on the card; uninstalling keeps accounts by default.</li>
             <li><b>A switch was stopped</b>: if the desktop app refuses to quit, takes too long, or a separate command-line task is still running, Sluice stops instead of forcing it. Save, end the task and try again.</li>
           </ul>
@@ -244,7 +283,7 @@
         <section id="faq-en">
           <div class="faq-head"><h2>Troubleshooting</h2><button type="button" class="btn btn-secondary btn-small" data-faq-toggle>Expand all</button></div>
           <details><summary>“Can't verify the developer” or “damaged” when opening</summary><p>Right-click Sluice in Applications and choose Open. If it still says damaged, run <code>xattr -dr com.apple.quarantine /Applications/Sluice.app</code> in Terminal and open it again.</p></details>
-          <details><summary>How do I report a problem?</summary><p>In Settings › Diagnostics, choose “Describe the problem and send”, and write when it started, what you did and which sites or apps are affected. Sluice attaches redacted logs and a configuration summary and shows a report ID; include it when you write to us so we can find it quickly. Crash reports are sent only with your consent; see the <a href="privacy.html">Privacy Policy</a>.</p></details>
+          <details><summary>How do I report a problem?</summary><p>In Settings › Diagnostics & Feedback, choose “Describe the problem and send”, and write when it started, what you did and which sites or apps are affected. Sluice attaches redacted logs and a configuration summary and shows a report ID; include it when you write to us so we can find it quickly. Crash reports are sent only with your consent; see the <a href="privacy.html">Privacy Policy</a>.</p></details>
           <details><summary>Can't reach the intranet while on a company VPN</summary><p>With enhanced mode on, Sluice's own connections use the real network, not the company VPN. Add a direct policy bound to the VPN's interface, for example <code>Corp = direct, interface=utun4, dns-follow-interface=true</code>, and send company domains and intranet ranges to it with rules. <code>scutil --nwi</code> in Terminal shows the interface name.</p></details>
           <details><summary>No internet with the system proxy on</summary><p>Test the current node in Policies and switch to one that works; refresh the subscription and check it hasn't expired or run out of traffic. Then check the first error in Logs, or export diagnostics.</p></details>
           <details><summary>No internet after quitting Sluice</summary><p>A normal quit restores network settings. After a force quit, open Sluice and quit it normally, or turn off the proxies in System Settings › Network › Details › Proxies.</p></details>

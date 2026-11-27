@@ -285,6 +285,28 @@
 - **长跑**：分支文档说 09:07 开始的 24 小时长跑并不在运行（目录和进程都不存在）；13:00 用合并后的代码重新开始，见规划 I 第 3 项。
 - **验证**：内核 `cargo test --lib` 748 通过、1 忽略；`clippy --all-targets -D warnings` 通过；`swift build` 无警告；全量 `swift test`（`SLUICE_CORE` 指向本次编译的 release 内核）835 项、12 跳过、0 失败；图标按钮检查通过；节点对照对基线无新差异。未提交前未在应用里实际打开菜单。
 
+### 2026-11-27 合并 `main` 上的界面改动（`7755804`）
+
+- 另一个会话在主工作区完成的节点页、策略页、账号刷新、Token 归属与官网改动提交到 `main` 后合并进来。冲突三处：本文件（各自的记录都保留）、`NodeBrowser.swift` 的空列表提示（保留统一后的措辞，加上新的地区筛选清除）、英文文案（两边新增的都保留；两边原本就各有的重复键不去重，`.strings` 以后出现的为准，去重会改变现有英文）。合并后  的新界面代码还在用 `@EnvironmentObject` 取 `Core`（分支已改为 `@Observable`），`PolicyGroupSection`、`NodeBrowser` 与 `RichPageSnapshotTests` 改为 `@Environment(Core.self)`；`ClaudeDesktopRestore.bundleID` 改为 `nonisolated`。地区代码徽标的字号原是设计令牌检查按行号豁免的唯一例外，合并后行号变了，改为令牌 `DS.regionCode`，检查不再有例外。验证：内核 748 通过；全量 `swift test` 841 项、12 跳过，`GlobalNodeTestTests.testGlobalBatchCapsAtSixteenAndPublishesBeforeCompletionInMenuMode` 全量时失败一次（批量测速结果为空），单独连续 5 次通过，原因未查。
+
+### 2026-11-27 界面与官网一批调整（账号刷新、日志级别、Antigravity、请求页、Token 归属、策略窗口、状态徽记）
+
+- **账号刷新**：后台额度刷新不再禁用、变暗账号页和桌面卡片（`CodexExtensionManager.blocksInput` 只在用户操作时为真）；用户在刷新中点切换、保存等操作时 `preemptRefresh` 先取消刷新再执行，保留上次读数。
+- **日志**：信息、调试级别也显示文字（浅色、无底色），警告和错误不变。
+- **Antigravity**：并入 Gemini 守护（同一 Google 账号、同一 Code Assist 接口，分开守护会让一个账号走两个出口）：应用 `com.google.antigravity`、前缀与域名 `antigravity.google`，`website/guard/presets.json` 同步。
+- **请求页**：GEOSITE 分类名按惯例小写、GEOIP 国家代码大写，规则单元格把地区代码统一显示为大写（`RuleCell.displayValue`，只改显示）；“应用列表”从更多菜单移到详情按钮旁的图标开关。
+- **Token 归属**：根因是日志不写登录账号。`TokenLogins` 在读到新记录时记下当时的登录（Codex `auth.json` 的邮箱、`claude` 命令 `.claude.json` 的邮箱、桌面端按账号时间线），存入账本 `Slot.login`；按邮箱归到已保存账号。旧记录仍按原方法，无法确定的显示“未记录账号”。新测试 `TokenLoginTests`。
+- **策略卡片**：点开后的浮层改为成员窗口 `GroupMembersSheet`（表头、搜索、逐行列表、测试与完成）。
+- **状态徽记**：`StateOrb`（活动页、出口守护）改为实心渐变徽记加静止光环，运行中图标改为闪电。
+- **官网**：首页新增“出口守护”一节，扩展一节改为“账号切换”并加 Token 用量与额度提醒；“工作方式”滚动改为按离屏幕中线最近的标题切换，面板先淡出再淡入、舞台垂直居中；脚本与样式版本号更新。在本地预览检查过。
+- **节点页重排**：订阅排在前，每个来源一张卡片、卡片内自带标题（数量、用量条、到期）；节点一行一条（地区代码、名称、协议、延迟），服务器只在详情里；宽窗口分两栏；左侧来源栏贴满整列高度；地区统一用代码标记（不再旗帜与文字混用）。
+- **节点页找节点**：列表上方加地区筛选（按节点名识别地区，带数量，名称随应用语言）和排序（默认、按延迟、按名称，`nodes.sort` 记住）；每个来源的卡片头显示“可用 / 失败”统计和只测这个来源的测速按钮；服务器只在详情里。
+- **策略页重排**：卡片按内容定高，同一行等高（`EqualRowGrid`），测试按钮移到卡片头部，不再预留空白行。
+- **真实数据快照**：`RichPageSnapshotTests`（两个订阅、37 个节点、5 个组），`SLUICE_ACTION_SNAPSHOTS=<目录> [SLUICE_SNAPSHOT_WIDTH=1280] swift test --filter RichPageSnapshotTests` 生成节点页与策略页截图。
+- **官网信息核对**：帮助页（功能说明按现在的侧栏和窗口重写，新增“出口守护”一节、Token 用量）、使用方式页（“一键导入整份配置”改为“导入节点”，订阅、链路、增强模式、解密、反馈的入口改到现在的位置）、首页（示意侧栏、上手第 3–4 步）、下载页与隐私政策的旧入口，中英文同步。
+- **测试**：`LiveAPITests.testRowMenuMouseEventsTrackSnapshotAcrossRefresh` 连续失败，涉及的 `RowContextMenu` 本次没有改动，原因未查。
+- **未做**：界面改动没有截图确认（见“本机环境的坑”）。相关 Swift 测试 169 项通过、网站测试通过；未提交。
+
 ### 2026-11-27 合并 `dialog-margins-terminology` 进 `main`
 
 - **范围**：用户要求把该分支（18 个提交：对话框与术语、问题与提示重构、订阅节点以 mihomo 为准、Claude 共用 Code 会话、全面优化）合并进 `main` 后按文档继续开发。主工作区里另一个会话正在改同一批文件，合并在单独的 worktree（`../Sluice-merge`，分支 `merge-optimization`）里做。

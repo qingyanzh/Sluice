@@ -207,8 +207,19 @@ struct DashboardRequestsView: View {
                     paused.toggle()
                 } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
                     .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
-                // The details panel is a view toggle, drawn as one: an icon that is tinted while
-                // the panel shows (as Mail and Finder do), its name in the tooltip.
+                // View toggles are drawn as icons that are tinted while their pane shows (as Mail
+                // and Finder do), their names in the tooltip: the app list on the left, the
+                // details panel at the bottom.
+                let listShown = showApplications ?? roomForApplications
+                if mode != nil {
+                    Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
+                        Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(listShown ? DS.accent : DS.ink2)
+                    }
+                    .buttonStyle(RoundIconStyle())
+                    .actionHelp(listShown ? "隐藏应用列表" : "显示应用列表", detail: "按应用或主机筛选请求的侧栏")
+                    .accessibilityAddTraits(listShown ? .isSelected : [])
+                }
                 Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
                     Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 13, weight: .medium))
                         .foregroundStyle(showDetails ? DS.accent : DS.ink2)
@@ -217,14 +228,8 @@ struct DashboardRequestsView: View {
                 .actionHelp(showDetails ? "隐藏详情" : "显示详情", detail: "显示或隐藏选中请求的详情面板")
                 .accessibilityAddTraits(showDetails ? .isSelected : [])
                 // The everyday action keeps its words; the occasional ones share one menu.
-                let listShown = showApplications ?? roomForApplications
                 Menu {
                     Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
-                    if mode != nil {
-                        Button(listShown ? "隐藏应用列表" : "显示应用列表", systemImage: "sidebar.left") {
-                            withAnimation(DS.spring) { showApplications = !listShown }
-                        }
-                    }
                     if !active {
                         Divider()
                         Button("清除请求", systemImage: "trash", role: .destructive) { core.clearConnections(); frozen = []; selection = nil }
@@ -235,7 +240,7 @@ struct DashboardRequestsView: View {
                         .disabled(core.state != .running || core.reloading)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
-                    .actionHelp("更多", detail: "HTTPS 解密、应用列表、清除请求与重载配置")
+                    .actionHelp("更多", detail: "HTTPS 解密、清除请求与重载配置")
                     .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
                     }

@@ -183,10 +183,37 @@ struct RuleCell: View {
     }
 
     private var valueText: some View {
-        Text(value.isEmpty ? "\u{200B}" : value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
+        let shown = RuleCell.displayValue(type: type, value: value)
+        return Text(shown.isEmpty ? "\u{200B}" : shown).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
     }
 }
 
+
+extension RuleCell {
+    /// Region codes read the same in every rule type. GeoIP takes country codes and the kernel
+    /// reports them upper-case (`CN`); GeoSite category names are lower-case by convention, so
+    /// the same region inside one (`cn`, `geolocation-!cn`, `steam@cn`) is shown upper-case too.
+    /// Display only: the rule text itself, used to find and edit the rule, is unchanged.
+    static func displayValue(type: String, value: String) -> String {
+        switch type.uppercased() {
+        case "GEOIP", "SRC-GEOIP": return value.uppercased()
+        case "GEOSITE":
+            var out = "", segment = ""
+            func flush() {
+                let letters = segment.drop(while: { $0 == "!" })
+                let isRegion = letters.count == 2 && letters.allSatisfy { $0.isASCII && $0.isLetter }
+                out += isRegion ? segment.uppercased() : segment
+                segment = ""
+            }
+            for ch in value {
+                if ch == "-" || ch == "@" || ch == "," { flush(); out.append(ch) } else { segment.append(ch) }
+            }
+            flush()
+            return out
+        default: return value
+        }
+    }
+}
 
 /// The client column: the app's icon and name.
 struct ClientCell: View {

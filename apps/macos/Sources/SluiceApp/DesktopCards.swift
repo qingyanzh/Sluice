@@ -1020,10 +1020,10 @@ struct AccountsDesktopCard: View {
         return AccountSummary(
             tool: .chatGPT, name: "ChatGPT",
             account: current?.label ?? L(snapshot == nil ? "读取中…" : "当前账号未保存"),
-            detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.busy,
+            detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.blocksInput,
             choices: (snapshot?.accounts ?? []).map { account in
                 .init(id: account.id, label: account.label,
-                      enabled: account.id != snapshot?.currentID && !codex.busy
+                      enabled: account.id != snapshot?.currentID && !codex.blocksInput
                         && (snapshot.map { CodexAccountSwitching.canSwitch(to: account.id, in: $0) } ?? false),
                       plan: account.plan, quotas: codexQuotas(account), current: account.id == snapshot?.currentID)
             },
@@ -1073,7 +1073,7 @@ struct AccountsDesktopCard: View {
             ]
         }
         let shown = claudeCurrent ?? (lastOpened.isEmpty ? nil : lastOpened)
-        let busy = claudeOpening || claude.busy || refresher.isRefreshingSavedClaude
+        let busy = claudeOpening || claude.blocksInput
         let status: (text: String, tone: Color)? = claudeOpening ? (L("正在切换…"), DS.ink2)
             : claudeError.map { (L($0), DS.fail) }
             ?? (claudeCurrent == nil && shown != nil ? (L("Claude 未运行，显示上次打开的账号"), DS.ink3) : nil)

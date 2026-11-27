@@ -269,8 +269,8 @@ API 登录也通过官方桌面端完成。Sluice 从该档案已选中的 API �
 
 数据只来自本机的编程工具日志，只解析记录用量的行，不读取对话内容，也不联网：
 
-- ChatGPT 页签读 Codex 的会话记录 `~/.codex/sessions` 和 `~/.codex/archived_sessions`。来源按会话的 `originator` 区分：ChatGPT 应用、Codex 命令行、Codex 命令行（非交互，即 `codex exec`）、VS Code 扩展；没有标明来源的计入“其他来源”。每个会话记录了它所用 ChatGPT 账号的 `account_id`，与已保存账号的工作区一致时归到该账号；没有保存的账号显示为“未保存的账号”；两个已保存账号同属一个工作区时无法区分，计入“未区分账号”。
-- Claude 页签读 Claude Code 的会话记录 `~/.claude/projects`。来源按 `entrypoint` 区分：Claude 应用、Claude Code 命令行、VS Code 扩展、Agent SDK；没有标明来源的计入“其他来源”。同一条消息在一个文件里按内容块重复记录、续接会话时又复制到新文件，只计一次。日志不写账号：Sluice 每 15 秒检查一次 Claude 桌面端打开的是哪个账号并记下切换时间，桌面端里的 Code 按当时打开的账号归属；只保存了一个 Claude 账号时，桌面端的全部用量（包括开始记录之前的）都算给它；保存了多个账号时，开始记录之前的用量计入“未区分账号”。`claude` 命令有自己的登录，始终计入“未区分账号”。
+- ChatGPT 页签读 Codex 的会话记录 `~/.codex/sessions` 和 `~/.codex/archived_sessions`。来源按会话的 `originator` 区分：ChatGPT 应用、Codex 命令行、Codex 命令行（非交互，即 `codex exec`）、VS Code 扩展；没有标明来源的计入“其他来源”。日志里只有工作区，没有登录账号，所以 Sluice 每 5 分钟读取新增记录时，同时记下 Codex 当时登录的邮箱（`~/.codex/auth.json`），按邮箱归到已保存账号，没保存的显示邮箱；开始记录之前的用量按工作区归属，两个已保存账号同属一个工作区时计入“未记录账号”。
+- Claude 页签读 Claude Code 的会话记录 `~/.claude/projects`。来源按 `entrypoint` 区分：Claude 应用、Claude Code 命令行、VS Code 扩展、Agent SDK；没有标明来源的计入“其他来源”。同一条消息在一个文件里按内容块重复记录、续接会话时又复制到新文件，只计一次。日志不写账号：Sluice 读取新增记录时记下当时的账号并保存在用量记录里。桌面端里的 Code 按当时打开的账号归属（Sluice 每 15 秒检查并记下切换时间）；`claude` 命令按它自己的登录邮箱（`~/.claude.json`）归属。只保存了一个 Claude 账号时，桌面端的全部用量都算给它。开始记录之前的用量，以及写入后超过 20 分钟才读到（Sluice 没有运行）的命令行用量，计入“未记录账号”。
 
 ChatGPT 和 Claude 的普通对话不在本机留下 Token 记录，不计入；它们的用量只能看上面的五小时和周额度。
 
