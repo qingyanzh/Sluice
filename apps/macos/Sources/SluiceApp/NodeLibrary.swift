@@ -705,11 +705,28 @@ extension Core {
             }
             saved.append((profile, text, updated))
         }
-        if let error = await writeLibrary(NodeLibrary.editingLibrary(item, to: nil, in: original), expected: original) {
+        let edited = NodeLibrary.editingLibrary(item, to: nil, in: original)
+        if let error = await writeLibrary(edited, expected: original) {
             for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
             return error
         }
         libraryChanged()
+        offerUndo(String(format: L("已删除%@「%@」"), item.kind, item.name)) { [weak self] in
+            await self?.restoreLibraryRemoval(library: (original, edited), profiles: saved)
+        }
         return nil
+    }
+
+    /// Undoes `removeLibraryItem`: the library first, so the profiles' references resolve
+    /// again, then each profile, each only if nothing changed it after the removal.
+    private func restoreLibraryRemoval(library: (before: String, after: String), profiles: [(String, String, String)]) async -> String? {
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        if let error = await writeLibrary(library.before, expected: library.after) { return error }
+        var failed: [String] = []
+        for (profile, before, after) in profiles {
+            if await saveProfileText(profile, before, expected: after, choices: nil) != nil { failed.append(profile) }
+        }
+        libraryChanged()
+        return failed.isEmpty ? nil : String(format: L("节点已恢复，配置「%@」在删除后又被修改，未恢复其中的引用"), failed.joined(separator: L("、")))
     }
 }

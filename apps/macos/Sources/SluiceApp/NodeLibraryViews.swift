@@ -17,6 +17,34 @@ struct LibraryRemoval: Identifiable {
     var blocked: Bool { !chains.isEmpty || impacts.contains(where: \.blocks) }
 }
 
+extension View {
+    /// Deleting a library item: at once, with undo, when nothing else uses it; through the
+    /// impact sheet first when profiles, groups or chains would change with it.
+    func libraryRemoval(_ removal: Binding<LibraryRemoval?>, removed: @escaping () -> Void = {}) -> some View {
+        modifier(LibraryRemovalPresenter(removal: removal, removed: removed))
+    }
+}
+
+private struct LibraryRemovalPresenter: ViewModifier {
+    @EnvironmentObject private var core: Core
+    @Binding var removal: LibraryRemoval?
+    let removed: () -> Void
+    @State private var reviewing: LibraryRemoval?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: removal?.id) {
+                guard let request = removal else { return }
+                removal = nil
+                guard request.impacts.isEmpty && request.chains.isEmpty else { reviewing = request; return }
+                Task {
+                    if let error = await core.removeLibraryItem(request.item) { core.lastActionError = error } else { removed() }
+                }
+            }
+            .sheet(item: $reviewing) { LibraryRemovalSheet(removal: $0, removed: removed) }
+    }
+}
+
 /// "删除「X」？": every profile and group it reaches, the groups left empty, and what
 /// stops the removal until it is changed by hand.
 struct LibraryRemovalSheet: View {

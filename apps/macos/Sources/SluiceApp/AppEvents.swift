@@ -315,25 +315,40 @@ struct NoticeStrip: View {
         .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
     }
 
-    private func row(_ top: Item, position: String?, tone: Color) -> some View {
-        let quiet = top.id == "none"
-        return HStack(spacing: 7) {
-            // The macOS notification bell; with nothing new its badge stays empty and grey.
-            Group {
-                if quiet {
-                    Image(systemName: "bell").symbolRenderingMode(.hierarchical).foregroundStyle(tone)
-                } else if top.level == .status {
-                    Image(systemName: "bell.badge").symbolRenderingMode(.palette).foregroundStyle(DS.fail, tone)
-                } else {
-                    Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
-                }
+    /// Worth words in the toolbar: a warning, a failure, or a standing condition. Anything else
+    /// (status, information) is a badge on the bell, read in the list.
+    static func speaks(_ item: Item) -> Bool {
+        item.standing || [.warning, .error, .critical].contains(item.level)
+    }
+
+    @ViewBuilder private func row(_ top: Item, position: String?, tone: Color) -> some View {
+        if compact || top.id == "none" || !Self.speaks(top) {
+            bell(unread: top.id != "none")
+        } else {
+            message(top, position: position, tone: tone)
+        }
+    }
+
+    /// The bell alone, the size of the search button beside it; a dot when something is unread.
+    private func bell(unread: Bool) -> some View {
+        Image(systemName: "bell").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.ink)
+            .frame(width: 18, height: DS.compactControlHeight)
+            .padding(.horizontal, 10)
+            .controlSurface(Capsule())
+            .overlay(alignment: .topTrailing) {
+                if unread { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(.top, 5).padding(.trailing, 9) }
             }
-            .font(.system(size: 12.5, weight: .semibold))
-            if !compact {
-                Text(top.title).font(quiet ? DS.small : DS.smallStrong).foregroundStyle(quiet ? DS.ink3 : DS.ink)
-                    .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
-            }
-            if let action = top.action, !compact {
+            .accessibilityLabel(L("通知"))
+            .accessibilityValue(unread ? L("有未读") : L("没有新通知"))
+    }
+
+    private func message(_ top: Item, position: String?, tone: Color) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
+                .font(.system(size: 12.5, weight: .semibold))
+            Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink)
+                .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
+            if let action = top.action {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
             }
@@ -341,18 +356,14 @@ struct NoticeStrip: View {
                 Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
                     .contentTransition(.numericText())
             }
-            Button { events.toggleList() } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("查看全部事件"))
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("知道了"))
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("知道了", detail: "")
             }
         }
-        .padding(.horizontal, 12).frame(height: 30)
-        .background {
-            if quiet { Capsule().fill(.clear) } else { ZStack { Capsule().fill(DS.surface); Capsule().fill(tone.opacity(0.07)) } }
-        }
-        .overlay { if !quiet { Capsule().strokeBorder(tone.opacity(0.22), lineWidth: 0.75) } }
+        .padding(.horizontal, 12).frame(height: DS.compactControlHeight)
+        // The state's wash on the toolbar's neutral control fill; no outline.
+        .background { ZStack { Capsule().fill(DS.controlFill(onCard: false)); Capsule().fill(tone.opacity(0.10)) } }
         .fixedSize(horizontal: false, vertical: true)
     }
 

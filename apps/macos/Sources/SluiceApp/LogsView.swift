@@ -39,16 +39,15 @@ struct LogsView: View {
             } trailing: {
                 Toggle(isOn: $follow) { Label("跟随最新", systemImage: "arrow.down.to.line") }.toggleStyle(.button)
                     .adaptiveAction("跟随最新", help: follow ? "正在跟随最新日志" : "自动滚动到最新日志")
-                Button { exportLogs(lines) } label: { Label("导出", systemImage: "square.and.arrow.up") }
-                    .adaptiveAction("导出", help: "导出当前筛选的日志").disabled(lines.isEmpty)
-                // A view option and the destructive action, out of the way.
+                // Export, a view option and the destructive action, out of the way.
                 Menu {
+                    Button("导出…", systemImage: "square.and.arrow.up") { exportLogs(lines) }.disabled(lines.isEmpty)
                     Toggle("自动换行", systemImage: "text.word.spacing", isOn: $wrap)
                     Divider()
                     Button("清除日志", systemImage: "trash", role: .destructive) { core.clearLogs() }
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
-                    .actionHelp("更多", detail: "自动换行与清除日志（不删除磁盘日志文件）")
+                    .actionHelp("更多", detail: "导出、自动换行与清除日志（不删除磁盘日志文件）")
             }
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,10 +59,10 @@ struct LogsView: View {
                     }
                 }
                 .glassPanel()
+            // The follow state is the toggle above; the footer only counts.
             HStack {
                 Text("显示 \(lines.count) / \(core.logs.count) 条 · 最多保留 2000 条")
                 Spacer()
-                Text(follow ? "跟随最新" : "自由浏览")
             }.font(DS.caption).monospacedDigit().foregroundStyle(DS.ink2).padding(.horizontal, DS.gutter).padding(.bottom, 12)
         }
     }

@@ -155,7 +155,7 @@ struct LANDevicesSection: View {
                             Button(L("复制地址")) { copy(device.address) }
                         } label: { Image(systemName: "arrow.triangle.branch") }
                             .glassMenu().disabled(busy || !core.canChangeProfile)
-                            .appHelp(L("为这台设备单独分流：在规则最前面加一条 SRC-IP 规则"))
+                            .actionHelp("设备分流", detail: "为这台设备单独分流：在规则最前面加一条 SRC-IP 规则")
                     }
                 }
             }

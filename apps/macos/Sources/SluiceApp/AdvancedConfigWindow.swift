@@ -38,6 +38,8 @@ struct AdvancedConfigWindow: View {
                 .background(Backdrop().ignoresSafeArea())
                 .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
                 .environment(\.pageWidth, pageWidth)
+                // Deletions here (hosts, DNS rules, rewrites) offer the same undo as the main window.
+                .overlay { UndoToast() }
         }
         .sharpScrollEdges()
         .hidingSystemToolbarTitle()

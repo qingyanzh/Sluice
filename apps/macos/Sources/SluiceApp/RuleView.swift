@@ -34,8 +34,10 @@ struct RuleView: View {
     /// Local rules of the list (by row id) with the profile line each was read from.
     @State private var localLines: [Int: InlineRuleEdit] = [:]
     @State private var skipped: [String: [String]] = [:]
-    /// The rule a request was opened at (`Core.focusedRule`), marked until another is.
-    @State private var focused: String?
+    /// The selected row (a rule's id): clicked, moved with ↑/↓, or the rule a request was
+    /// opened at or a test hit. Return edits it and ⌫ deletes it, as in Finder.
+    @State private var selected: Int?
+    @FocusState private var listFocused: Bool
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     static func same(_ reported: String, _ key: String) -> Bool {
@@ -57,7 +59,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击本地规则可编辑，右键可插入、移动或删除" : "双击本地规则可编辑，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌫ 删除，右键可插入或移动" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -76,6 +78,10 @@ struct RuleView: View {
                                 ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { if let local, core.canChangeProfile { ruleEdit = local } }
+                                    .simultaneousGesture(TapGesture().onEnded { selected = rule.id; listFocused = true })
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(selected == rule.id ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAction(named: L("修改")) { if let local, core.canChangeProfile { ruleEdit = local } }
                                     .contextMenu {
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
@@ -95,6 +101,19 @@ struct RuleView: View {
                         } header: { rulesHeader }
                     }
                     .glass()
+                    .focusable()
+                    .focused($listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.upArrow) { step(-1, in: rows, scroller) }
+                    .onKeyPress(.downArrow) { step(1, in: rows, scroller) }
+                    .onKeyPress(.return) {
+                        guard let id = selected, let local = localLines[id], core.canChangeProfile else { return .ignored }
+                        ruleEdit = local; return .handled
+                    }
+                    .onDeleteCommand {
+                        guard let id = selected, let local = localLines[id], !local.isFinal, core.canChangeProfile else { return }
+                        delete(local)
+                    }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
@@ -146,11 +165,21 @@ struct RuleView: View {
         .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
     }
 
+    /// Moves the selection one row and keeps it in view.
+    private func step(_ offset: Int, in rows: [RuleRow], _ scroller: ScrollViewProxy) -> KeyPress.Result {
+        guard !rows.isEmpty else { return .ignored }
+        let index = selected.flatMap { id in rows.firstIndex { $0.id == id } }.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
+        let row = rows[min(max(index, 0), rows.count - 1)]
+        selected = row.id
+        scroller.scrollTo(row.id)
+        return .handled
+    }
+
     /// Marks `rule` and scrolls to it, clearing the search so it is in the list.
     private func reveal(_ rule: String?, _ scroller: ScrollViewProxy) {
         guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.same(rule, $0.matchKey) }) else { return }
         filter = ""
-        focused = rule
+        selected = row.id
         core.focusedRule = nil
         withAnimation(DS.spring) { scroller.scrollTo(row.id, anchor: .center) }
     }
@@ -183,8 +212,9 @@ struct RuleView: View {
     }
 
     private func ruleRow(_ rule: RuleRow) -> some View {
-        let hit = (result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false)
-            || focused.map { RuleView.same($0, rule.matchKey) } == true
+        // The test's answer says 命中; selection alone is the same blue without the word.
+        let matched = result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false
+        let hit = matched || selected == rule.id
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
@@ -214,7 +244,7 @@ struct RuleView: View {
                     }
                 }.frame(width: (width * ruleColumns[2]).rounded(), alignment: .leading)
                 HStack(spacing: 4) {
-                    if hit { Text("命中").font(DS.captionStrong).foregroundStyle(.white) }
+                    if matched { Text("命中").font(DS.captionStrong).foregroundStyle(.white) }
                     OutboundTag(name: rule.policy)
                 }.frame(width: (width * ruleColumns[3]).rounded(), alignment: .leading).clipped()
             }
@@ -238,13 +268,13 @@ struct RuleView: View {
                 Image(systemName: "scope").font(DS.smallStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
-                TextField("", text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink3))
+                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
                     .textFieldStyle(.plain).font(DS.label).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
-                Button(testing ? "测试中…" : "测试", action: check).glassButton(prominent: true).disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
+                Button(testing ? "测试中…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
                 Text(core.state == .running ? "内核判定" : "离线匹配")

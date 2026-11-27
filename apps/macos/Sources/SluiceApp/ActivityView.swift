@@ -42,6 +42,9 @@ struct ActivityView: View {
                 .pageScrollContent()
             }
             .paneHeader { PaneHeader(title: "活动", subtitle: Pane.activity.subtitle) }
+            // The cards read live per-connection speeds (who is downloading, the proxy share):
+            // without this the core was never asked for them here, and they stayed at zero.
+            .onPageVisibility { visible in core.observeActiveConnections(visible, source: "activity") }
             .task {
                 if E2ELaunch.current?.destination == "stats" {
                     try? await Task.sleep(for: .seconds(2))
@@ -121,9 +124,10 @@ struct ActivityView: View {
             DashboardRouteLayout {
                 fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                      icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch", hue: .violet) { pane = .policy }
-                Divider().frame(height: 32)
-                fact("当前节点", currentNode, icon: "globe.asia.australia", hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
-                Divider().frame(height: 32)
+                Rectangle().fill(DS.hairline).frame(width: 1, height: 32)
+                // Where traffic no rule claims goes (the final rule's policy, as it resolves now).
+                fact("默认出口", currentNode, icon: "globe.asia.australia", hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
+                Rectangle().fill(DS.hairline).frame(width: 1, height: 32)
                 fact("接管方式", takeoverText, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
                      tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { pane = .overview }
             }

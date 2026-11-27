@@ -1,28 +1,36 @@
 import SwiftUI
 
-/// A deletion that can be taken back: the profile text before and after it. Deleting acts at
-/// once (no confirmation dialog) and the window offers 撤销 for a few seconds, as iOS does.
+/// A deletion that can be taken back. Deleting acts at once (no confirmation dialog) and the
+/// window offers 撤销 for a few seconds, as iOS does. `restore` puts back exactly what the
+/// deletion changed (a profile, or the node library and the profiles that referred to the
+/// item) and refuses if something changed it since; it returns why it could not.
 struct UndoOffer: Identifiable, Equatable {
     let id = UUID()
     let title: String
-    let path: String
-    let before: String
-    let after: String
+    let restore: @MainActor () async -> String?
+    static func == (a: UndoOffer, b: UndoOffer) -> Bool { a.id == b.id }
 }
 
 extension Core {
     /// Offers to undo a deletion that just turned `before` into `after` in the current profile.
     func offerUndo(_ title: String, before: String, after: String) {
-        undoOffer = UndoOffer(title: L(title), path: configPath, before: before, after: after)
+        let path = configPath
+        offerUndo(title) { [weak self] in
+            guard let self else { return nil }
+            guard self.configPath == path else { return L("已切换到其他配置，无法撤销") }
+            guard self.readConfig() == after else { return L("配置在删除后又被修改，无法撤销") }
+            return await self.saveConfig(before, expected: after)
+        }
     }
 
-    /// Puts the profile back as it was before the deletion, if nothing changed it since.
+    func offerUndo(_ title: String, restore: @escaping @MainActor () async -> String?) {
+        undoOffer = UndoOffer(title: L(title), restore: restore)
+    }
+
     func undo(_ offer: UndoOffer) async {
         undoOffer = nil
-        guard configPath == offer.path else { lastActionError = L("已切换到其他配置，无法撤销"); return }
-        guard readConfig() == offer.after else { lastActionError = L("配置在删除后又被修改，无法撤销"); return }
-        if let error = await saveConfig(offer.before, expected: offer.after) {
-            lastActionError = L("没有撤销：\(error)")
+        if let error = await offer.restore() {
+            lastActionError = String(format: L("没有撤销：%@"), error)
         } else {
             configRevision += 1
         }

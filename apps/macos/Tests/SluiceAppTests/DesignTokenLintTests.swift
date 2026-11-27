@@ -55,4 +55,36 @@ final class DesignTokenLintTests: XCTestCase {
         }
         XCTAssertEqual(found, ["NodeBrowser.swift:383"], "text uses a DS type token (the region-code badge is the one exception)")
     }
+
+    /// An icon-only button has a spoken name: `actionHelp` (name and tooltip) or an
+    /// `accessibilityLabel`. `appHelp` only adds a hint, so VoiceOver would read the symbol's
+    /// name ("minus circle fill").
+    func testIconOnlyButtonsHaveAName() throws {
+        let iconLabel = try NSRegularExpression(pattern: #"label:\s*\{\s*Image\(systemName:[^\n]*?\)[^}\n]*\}"#)
+        var found: [String] = []
+        for (name, text) in try sources() {
+            let ns = text as NSString
+            for match in iconLabel.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let end = match.range.location + match.range.length
+                let after = ns.substring(with: NSRange(location: end, length: min(320, ns.length - end)))
+                if after.contains("actionHelp") || after.contains("accessibilityLabel") { continue }
+                let before = ns.substring(to: match.range.location)
+                if before.suffix(400).contains("accessibilityLabel") { continue }
+                found.append("\(name):\(before.components(separatedBy: "\n").count)")
+            }
+        }
+        XCTAssertEqual(found, [], "name icon-only buttons with actionHelp or accessibilityLabel")
+    }
+
+    /// Text fields with a placeholder use `QuietTextField`: macOS ignores a prompt's colour on an
+    /// unfocused field and draws it nearly as bright as text.
+    func testPromptedFieldsUseQuietTextField() throws {
+        var found: [String] = []
+        for (name, text) in try sources() where name != "Components.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where line.contains("TextField(") && line.contains("prompt:") && !line.contains("QuietTextField(") {
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use QuietTextField for a field with a placeholder")
+    }
 }

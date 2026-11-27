@@ -231,12 +231,12 @@ struct SheetField: View {
                 if multiline {
                     // The field's own prompt: an input method's composition hides it (a label drawn
                     // over the field stayed under the pinyin being typed).
-                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3), axis: .vertical).lineLimit(4...8)
-                        .focused($focused).accessibilityLabel(L(label))
+                    QuietTextField(text: $text, prompt: Text(L(prompt)), axis: .vertical, focus: $focused).lineLimit(4...8)
+                        .accessibilityLabel(L(label))
                         .font(DS.codeField)
                 } else {
-                    TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3))
-                        .focused($focused).accessibilityLabel(L(label))
+                    QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused)
+                        .accessibilityLabel(L(label))
                         .frame(minHeight: sheetControlHeight - 18)
                 }
             }

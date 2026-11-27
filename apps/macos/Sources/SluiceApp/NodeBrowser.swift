@@ -418,7 +418,6 @@ struct NodeDetailSheet: View {
     let node: NodeRecord
     let latency: Int?
     var changed: () -> Void = {}
-    @State private var confirmDelete = false
     @State private var working = false
     @State private var error: String?
     @State private var impact: LibraryRemoval?
@@ -474,7 +473,7 @@ struct NodeDetailSheet: View {
                         .glassButton().disabled(working)
                     Button("修改名称…") { renaming = true }.glassButton().disabled(working || !core.canChangeProfile)
                 } else if node.canDelete {
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
+                    Button(role: .destructive) { deleteOwn() } label: { Label("删除", systemImage: "trash") }
                         .glassButton().disabled(working)
                 }
                 if node.isSubscription {
@@ -496,23 +495,19 @@ struct NodeDetailSheet: View {
             }
         }
         .padding(24).fittedSheet(width: 480)
-        .sheet(item: $impact) { removal in LibraryRemovalSheet(removal: removal) { changed(); dismiss() } }
+        .libraryRemoval($impact) { changed(); dismiss() }
         .sheet(isPresented: $renaming) {
             if let item = node.libraryItem { LibraryRenameItemSheet(item: item) { changed(); dismiss() } }
         }
-        .confirmationDialog(node.isSubscription ? "删除订阅「\(node.name)」？" : "删除节点「\(node.name)」？",
-                            isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button(node.isSubscription ? "删除订阅" : "删除节点", role: .destructive) {
-                working = true
-                Task {
-                    error = await core.removeEntry(node.name, isSubscription: node.isSubscription)
-                    working = false
-                    if error == nil { changed(); dismiss() }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会同时从所有策略组中移除它，并立即保存配置")
+    }
+
+    /// A node or subscription the profile carries itself: removed at once, with undo.
+    private func deleteOwn() {
+        working = true
+        Task {
+            error = await core.removeEntry(node.name, isSubscription: node.isSubscription)
+            working = false
+            if error == nil { changed(); dismiss() }
         }
     }
 

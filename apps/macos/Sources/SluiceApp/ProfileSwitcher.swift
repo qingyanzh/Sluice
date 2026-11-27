@@ -73,11 +73,11 @@ struct ProfileSwitcher: View {
     private var active: String { core.activeProfileName ?? core.profileNames.first ?? "" }
     private var kind: ProfileKind { core.profileKinds[active] ?? .custom }
     /// "运行中 · 智能": the state Sluice is in, then the profile's kind.
-    private var statusLine: String {
-        let state = core.networkHealth.needsAttention
+    private var statusLine: String { stateText + " · " + kind.shortTitle }
+    private var stateText: String {
+        core.networkHealth.needsAttention
             ? L(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网")
             : L(core.displayedCoreState.label)
-        return state + " · " + kind.shortTitle
     }
 
     var body: some View {
@@ -92,9 +92,16 @@ struct ProfileSwitcher: View {
                         } else {
                             Circle().fill(core.displayedCoreState.tone).frame(width: 6, height: 6)
                         }
-                        Text(statusLine).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        // The state with the profile's kind when both fit; the state alone in a
+                        // narrow sidebar (the badge already shows the kind), never a cut word.
+                        ViewThatFits(in: .horizontal) {
+                            Text(statusLine).lineLimit(1).fixedSize()
+                            Text(stateText).lineLimit(1)
+                        }
+                        .font(DS.caption).foregroundStyle(DS.ink3)
                     }
                 }
+                .layoutPriority(1)
                 Spacer(minLength: 4)
                 if core.switchingProfile != nil {
                     ProgressView().controlSize(.small)
