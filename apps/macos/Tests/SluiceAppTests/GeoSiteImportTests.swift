@@ -3,9 +3,7 @@ import XCTest
 
 final class GeoSiteImportTests: XCTestCase {
     @MainActor func testValidateAndSaveNativeGeoSiteWhileStopped() async throws {
-        let binary = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("target/release/sluice")
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the release core first") }
+        guard let binary = Core.developmentCore else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -31,16 +31,22 @@ struct AppEvent: Identifiable {
     let id: UUID
     let key: String
     var date: Date
-    var level: AppEventLevel
-    var title: String
-    var hint: String?
-    var detail: String?
-    var action: AppEventAction?
+    var notice: AppNotice
+    /// A button with its own behaviour; otherwise the notice's standard action.
+    var custom: AppEventAction?
     var count = 1
     var unread = true
+    /// A core problem that no longer holds: kept in the list, marked recovered.
+    var resolvedAt: Date?
+
+    var level: AppEventLevel { resolvedAt == nil ? notice.level : .status }
+    var title: String { notice.title }
+    var hint: String? { notice.reason }
+    var detail: String? { notice.detail }
 }
 
-/// Low-frequency application events, independent of request and traffic updates.
+/// Low-frequency application events, independent of request and traffic updates. Every event
+/// is a `Notice` from `NoticeCatalog`; the core's problems arrive whole through `sync`.
 @MainActor final class AppEvents: ObservableObject {
     static let shared = AppEvents()
     static let limit = 100
@@ -52,6 +58,8 @@ struct AppEvent: Identifiable {
     /// When the list last closed. A click on the strip outside an open popover first closes it
     /// (the system does that), then reaches the strip: toggling then reopened it at once.
     private var listClosedAt = Date.distantPast
+    /// Carries out a notice's standard action (set by `Core`).
+    var perform: (@MainActor (NoticeAction) -> Void)?
 
     /// Opens the list, or closes it; a click that just closed it does not reopen it.
     func toggleList(now: Date = Date()) {
@@ -60,33 +68,68 @@ struct AppEvent: Identifiable {
     }
     var unreadCount: Int { items.filter(\.unread).count }
 
+    /// The button an event shows.
+    func action(of event: AppEvent) -> AppEventAction? {
+        if event.resolvedAt != nil { return nil }
+        if let custom = event.custom { return custom }
+        guard let action = event.notice.action, let perform else { return nil }
+        return AppEventAction(title: action.title) { perform(action) }
+    }
+
+    /// Posts a notice. The same code and subject within a minute is one event, counted.
     @discardableResult
-    func post(_ level: AppEventLevel, title: String, hint: String? = nil, detail: String? = nil,
-              action: AppEventAction? = nil, key: String? = nil, unread: Bool = true, now: Date = Date()) -> UUID {
-        let key = key ?? title
+    func post(_ notice: AppNotice, action: AppEventAction? = nil, unread: Bool = true, now: Date = Date()) -> UUID {
+        var notice = notice
         // Core messages quote node references as the config spells them (percent-encoded).
-        let title = readableNodeReferences(in: title)
-        let hint = hint.map { readableNodeReferences(in: $0) }
-        let detail = detail.map { readableNodeReferences(in: $0) }
-        if let index = items.firstIndex(where: { $0.key == key && (0..<60).contains(now.timeIntervalSince($0.date)) }) {
+        notice.title = readableNodeReferences(in: notice.title)
+        notice.reason = notice.reason.map { readableNodeReferences(in: $0) }
+        let key = notice.key
+        if let index = items.firstIndex(where: { $0.key == key && $0.resolvedAt == nil && (0..<60).contains(now.timeIntervalSince($0.date)) }) {
             var event = items.remove(at: index)
             event.date = now
-            event.level = level
-            event.title = title
-            event.hint = hint
-            event.detail = detail
-            event.action = action ?? event.action
+            event.notice = notice
+            event.custom = action ?? event.custom
             event.count += 1
             event.unread = unread
             items.insert(event, at: 0)
             return event.id
         }
-        var event = AppEvent(id: UUID(), key: key, date: now, level: level, title: title,
-                             hint: hint, detail: detail, action: action)
+        var event = AppEvent(id: UUID(), key: key, date: now, notice: notice, custom: action)
         event.unread = unread
-        items.insert(event, at: 0)
-        if items.count > Self.limit { items.removeLast(items.count - Self.limit) }
+        insert(event)
         return event.id
+    }
+
+    /// The core's current problems. A new one is posted; one still present is updated in
+    /// place (not counted again, not unread again); one that is gone is marked recovered.
+    func sync(problems: [CoreProblem], now: Date = Date()) {
+        var present = Set<String>()
+        for problem in problems {
+            let notice = NoticeCatalog.notice(for: problem)
+            let key = "core." + problem.key
+            present.insert(key)
+            if let index = items.firstIndex(where: { $0.key == key && $0.resolvedAt == nil }) {
+                items[index].notice = notice
+                continue
+            }
+            let since = problem.sinceMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
+            insert(AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice))
+        }
+        for index in items.indices where items[index].key.hasPrefix("core.") && items[index].resolvedAt == nil && !present.contains(items[index].key) {
+            items[index].resolvedAt = now
+            items[index].unread = false
+        }
+    }
+
+    /// A problem that ended the core (its last stderr line): posted like any other notice.
+    func postFatal(_ problem: CoreProblem, action: AppEventAction? = nil, now: Date = Date()) {
+        post(NoticeCatalog.notice(for: problem), action: action, now: now)
+    }
+
+    private func insert(_ event: AppEvent) {
+        let at = items.firstIndex { $0.date <= event.date } ?? items.endIndex
+        items.insert(event, at: at)
+        if items.count > Self.limit { items.removeLast(items.count - Self.limit) }
     }
 
     func markRead() {
@@ -96,10 +139,10 @@ struct AppEvent: Identifiable {
 
     func clear() { items = [] }
 
-    /// Removes the events whose key starts with `prefix` (situations checked again just now:
-    /// whatever still holds is posted afresh).
-    func remove(keysWithPrefix prefix: String) {
-        items.removeAll { $0.key.hasPrefix(prefix) }
+    /// Removes the events of these codes, or only those about `subject` (situations checked
+    /// again just now: whatever still holds is posted afresh).
+    func remove(_ codes: Set<NoticeCode>, subject: String? = nil) {
+        items.removeAll { codes.contains($0.notice.code) && (subject == nil || $0.notice.subject == subject) }
     }
 
     func markRead(_ id: UUID) {
@@ -107,15 +150,11 @@ struct AppEvent: Identifiable {
         items[i].unread = false
     }
 
-    /// A failed network rollback can leave the Mac with unusable proxy/DNS settings.
-    static func needsImmediateAttention(_ message: String) -> Bool {
-        ["恢复原网络设置失败", "恢复未完成", "did not exit after SIGKILL"].contains { message.contains($0) }
-    }
 }
 
 struct AppEventsButton: View {
     @ObservedObject var events: AppEvents
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var handlesRequests = false
     var showLogs: (() -> Void)? = nil
     @State private var shown = false
@@ -193,11 +232,15 @@ struct AppEventsView: View {
                                     Text(event.date, format: .dateTime.month().day().hour().minute().second())
                                         .foregroundStyle(DS.ink3)
                                     if event.count > 1 { Text("×\(event.count)").foregroundStyle(DS.ink3) }
+                                    if let resolved = event.resolvedAt {
+                                        Text("·").foregroundStyle(DS.ink3)
+                                        Text(String(format: L("已恢复 %@"), resolved.formatted(.dateTime.hour().minute()))).foregroundStyle(DS.ok)
+                                    }
                                 }.font(DS.caption)
-                                Text(L(event.title)).font(DS.label).foregroundStyle(DS.ink)
+                                Text(event.title).font(DS.label).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let hint = event.hint {
-                                    Text(L(hint)).font(DS.small).foregroundStyle(DS.ink2)
+                                    Text(hint).font(DS.small).foregroundStyle(DS.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let detail = event.detail {
@@ -208,8 +251,8 @@ struct AppEventsView: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                     }.font(DS.small).tint(DS.ink3)
                                 }
-                                if let action = event.action {
-                                    Button(L(action.title), action: action.perform).font(DS.smallStrong)
+                                if let action = events.action(of: event) {
+                                    Button(action.title, action: action.perform).font(DS.smallStrong)
                                 }
                             }
                             .textSelection(.enabled)
@@ -231,7 +274,7 @@ struct AppEventsView: View {
 /// (another app holds the system proxy), then unread events newest first, each with its fix
 /// when there is one. Clicking opens every event. Hidden when there is nothing to say.
 struct NoticeStrip: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
     /// Just the icon (and how many): the words are in the tooltip and the list.
     var compact = false
@@ -255,7 +298,7 @@ struct NoticeStrip: View {
         // Newest first: the strip shows the latest message, and a condition that has been true
         // for a while never holds the slot against something that just happened.
         var out: [Item] = events.items.filter(\.unread).sorted { $0.date > $1.date }.map {
-            Item(id: $0.id.uuidString, level: $0.level, title: L($0.title), hint: $0.hint.map(L), action: $0.action, eventID: $0.id)
+            Item(id: $0.id.uuidString, level: $0.level, title: $0.title, hint: $0.hint, action: events.action(of: $0), eventID: $0.id)
         }
         if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
             // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
@@ -358,7 +401,7 @@ struct NoticeStrip: View {
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("知道了", detail: "")
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
             }
         }
         .padding(.horizontal, 12).frame(height: DS.compactControlHeight)
@@ -377,35 +420,3 @@ struct NoticeStrip: View {
     }
 }
 
-
-extension AppEvents {
-    /// The title shown for an app status message: the app logs in English (for diagnostics);
-    /// the notice strip says it in the interface language. Unknown messages pass through.
-    nonisolated static func statusTitle(_ message: String) -> String {
-        if message.contains("proxy listening on") {
-            return message.replacingOccurrences(of: "HTTP proxy listening on ", with: L("HTTP 代理服务已启动，监听于 "))
-                .replacingOccurrences(of: "SOCKS5 proxy listening on ", with: L("SOCKS5 代理服务已启动，监听于 "))
-        }
-        let table: [(String, String)] = [
-            ("system routes and DNS restored", "系统路由和 DNS 已恢复"),
-            ("started core as root", "增强模式内核已启动"),
-            ("started core ", "代理内核已启动"),
-            ("core exited with status 0", "代理内核已停止"),
-            ("core exited with status", "代理内核意外退出"),
-            ("core process ended", "代理内核已结束"),
-            ("attached to existing core", "已连接到正在运行的内核"),
-            ("network changed on the same interface", "网络已变化，增强模式已切换到新网关"),
-            ("network changed to another interface", "网络已切换，正在重启增强模式"),
-            ("network changed; restarting stopped core", "网络已变化，正在重新启动内核"),
-            ("network changed; checking egress guard", "网络已变化，正在重新检查出口守护"),
-            ("egress guard kill switch on", "出口守护的断网保护已开启"),
-            ("egress guard kill switch off", "出口守护的断网保护已关闭"),
-            ("egress guard presets applied", "出口守护清单已更新"),
-            ("egress guard found unguarded apps", "出口守护发现并加入了新应用"),
-            ("egress guard: added ", "出口守护已加入疑似应用"),
-        ]
-        if message.hasPrefix("egress guard: "), message.contains("without being guarded") { return L("发现未守护的应用访问了守护服务，已临时守护") }
-        for (prefix, title) in table where message.hasPrefix(prefix) { return L(title) }
-        return message
-    }
-}

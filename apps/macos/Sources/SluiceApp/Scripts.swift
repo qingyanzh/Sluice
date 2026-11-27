@@ -99,7 +99,7 @@ extension Core {
                 scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled
             } catch {
                 guard acceptsControlReply(path: path, generation: generation) else { return }
-                lastActionError = error.localizedDescription
+                fail(L("读取脚本"), error)
             }
         } else {
             scriptStatus = ScriptProfile.entries(in: readConfig()); scriptingEnabled = ScriptProfile.enabled(in: readConfig())
@@ -135,8 +135,8 @@ extension Core {
         guard inbox.accept(notification) else { return }
         preferences.set(inbox.seen, forKey: ScriptNotificationInbox.key)
         let action = notification.safeURL.map { url in AppEventAction(title: notification.options?.text ?? L("打开链接")) { NSWorkspace.shared.open(url) } }
-        events.post(.info, title: notification.title, hint: notification.subtitle, detail: notification.body,
-                    action: action, key: "script.notification.\(notification.id)", now: Date(timeIntervalSince1970: Double(notification.time_ms) / 1000))
+        events.post(NoticeCatalog.scriptNotification(id: notification.id, title: notification.title, subtitle: notification.subtitle, body: notification.body),
+                    action: action, now: Date(timeIntervalSince1970: Double(notification.time_ms) / 1000))
         ScriptNotificationPresenter.shared.deliver(notification)
     }
 }

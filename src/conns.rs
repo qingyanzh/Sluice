@@ -2,7 +2,8 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const KEEP: usize = 500;
@@ -142,12 +143,12 @@ pub struct BodyCapture(Arc<Mutex<BodyPreview>>);
 
 impl BodyCapture {
     pub fn push(&self, data: &[u8]) {
-        let mut preview = self.0.lock().unwrap();
+        let mut preview = self.0.lock();
         preview.total += data.len() as u64;
         let room = BODY_PREVIEW.saturating_sub(preview.bytes.len());
         preview.bytes.extend_from_slice(&data[..data.len().min(room)]);
     }
-    pub fn snapshot(&self) -> BodyPreview { self.0.lock().unwrap().clone() }
+    pub fn snapshot(&self) -> BodyPreview { self.0.lock().clone() }
 }
 
 impl PartialEq for BodyCapture {
@@ -176,7 +177,7 @@ pub fn header_pairs(headers: &http::HeaderMap) -> Vec<(String, String)> {
 /// Stores or replaces the HTTP details of connection `id` (0 means "not recorded").
 pub fn attach_http(id: u64, exchange: HttpExchange) {
     if id == 0 { return; }
-    let mut q = HTTP.lock().unwrap();
+    let mut q = HTTP.lock();
     if let Some(slot) = q.iter_mut().find(|(known, _)| *known == id) {
         slot.1 = exchange;
         return;
@@ -186,11 +187,11 @@ pub fn attach_http(id: u64, exchange: HttpExchange) {
 }
 
 pub fn http(id: u64) -> Option<HttpExchange> {
-    HTTP.lock().unwrap().iter().find(|(known, _)| *known == id).map(|(_, exchange)| exchange.clone())
+    HTTP.lock().iter().find(|(known, _)| *known == id).map(|(_, exchange)| exchange.clone())
 }
 
 pub fn has_http(id: u64) -> bool {
-    HTTP.lock().unwrap().iter().any(|(known, _)| *known == id)
+    HTTP.lock().iter().any(|(known, _)| *known == id)
 }
 
 /// Records the decision and returns its id.
@@ -198,7 +199,7 @@ pub fn record(mut r: ConnRecord) -> u64 {
     r.id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let id = r.id;
     r.time_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut q = RECENT.lock().unwrap();
+    let mut q = RECENT.lock();
     if q.len() >= KEEP {
         q.pop_front();
     }
@@ -209,7 +210,7 @@ pub fn record(mut r: ConnRecord) -> u64 {
 /// A client found after its connection was recorded (`live::identify_open`): the record with
 /// this traffic gets the owner, unless it already has one.
 pub fn identify(traffic: &Arc<Traffic>, owner: &crate::process::Owner) {
-    let mut q = RECENT.lock().unwrap();
+    let mut q = RECENT.lock();
     if let Some(r) = q.iter_mut().rev().find(|r| Arc::ptr_eq(&r.traffic, traffic)) {
         if r.process.is_some() { return; }
         r.process = Some(owner.name.clone());
@@ -220,11 +221,23 @@ pub fn identify(traffic: &Arc<Traffic>, owner: &crate::process::Owner) {
 }
 
 pub fn recent() -> Vec<ConnRecord> {
-    RECENT.lock().unwrap().iter().cloned().collect()
+    RECENT.lock().iter().cloned().collect()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_panic_while_holding_a_table_leaves_it_usable() {
+        // With std locks this poisoned the table and every later request failed.
+        let id = u64::MAX - 7;
+        let _ = std::thread::spawn(|| {
+            let _held = HTTP.lock();
+            panic!("panicked while holding the HTTP table");
+        }).join();
+        attach_http(id, HttpExchange { method: "GET".into(), ..Default::default() });
+        assert_eq!(http(id).map(|e| e.method), Some("GET".to_string()));
+    }
+
     use super::*;
 
     #[test]
@@ -237,7 +250,7 @@ mod tests {
         assert_eq!(http(base).unwrap().status, Some(204), "the response replaces the pending entry");
         for i in 1..=KEEP_HTTP as u64 { attach_http(base + i, HttpExchange::default()); }
         assert!(!has_http(base), "the oldest entry is dropped once the log is full");
-        assert!(HTTP.lock().unwrap().len() <= KEEP_HTTP);
+        assert!(HTTP.lock().len() <= KEEP_HTTP);
 
         let capture = BodyCapture::default();
         capture.push(&vec![1u8; BODY_PREVIEW - 10]);

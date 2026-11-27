@@ -74,7 +74,10 @@ extension Core {
             // and its route still has to follow the network (Wi-Fi back after sleep, another router).
             let enhanced = isActive && config.enhancedMode
             if enhanced, state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
-                if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
+                if verdict == "repaired" {
+                    appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running")
+                    events.post(NoticeCatalog.networkChanged(.sameInterface))
+                }
                 return
             }
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
@@ -98,11 +101,13 @@ extension Core {
                 return
             }
             appendLog(level: "APP", message: reason)
+            events.post(NoticeCatalog.networkChanged(enhanced ? .otherInterface : .restartingCore))
             let error = await recoverTakeover(to: target, forceRestart: forceRestart)
             guard !Task.isCancelled, !systemSleeping else { return }
             if let error {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
             } else if resumeAfterWake == nil {
                 wakeRecoveryPending = false
             }
@@ -239,6 +244,7 @@ extension Core {
                 if let error {
                     let seconds = recoveryGate.noteFailure()
                     appendLog(level: "APP", message: "唤醒后恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                    events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
                     do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 } else {
                     resumeAfterWake = nil
@@ -306,7 +312,7 @@ extension Core {
     func exportDiagnostics() {
         guard !exportingDiagnostics else { return }
         guard let binary = coreBinary else {
-            lastActionError = "导出诊断信息失败：找不到 Sluice 内核"
+            fail(L("导出诊断信息"), message: L("找不到 Sluice 内核"))
             return
         }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -335,7 +341,7 @@ extension Core {
                     self.lastActionError = nil
                     NSWorkspace.shared.activateFileViewerSelecting([out])
                 case .failure(let error):
-                    self.lastActionError = "导出诊断信息失败：\(error.localizedDescription)"
+                    self.fail(L("导出诊断信息"), error)
                 }
             }
         }
@@ -345,38 +351,69 @@ extension Core {
     /// restarted core starts over from nothing: what it no longer has stays here (up to
     /// `limit`), so the list never empties itself. Requests from an earlier run of the core
     /// get negative ids (they can no longer be asked about).
+    ///
+    /// The list is kept in id order (earlier runs first), so a refresh updates rows in place
+    /// by binary search and appends what is new: it costs the size of the refresh, not of the
+    /// list.
     nonisolated static func mergedConnections(old: [Connection], fresh: [Connection], limit: Int) -> [Connection] {
         guard !fresh.isEmpty else { return old }
-        let current = old.filter { $0.id > 0 }
-        var byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         var kept = old.filter { $0.id < 0 }
+        let shown = old.filter { $0.id > 0 }
+        var current = shown
+        if !zip(current, current.dropFirst()).allSatisfy({ $0.id < $1.id }) {
+            // Not from an earlier merge: put it in order once (the later of equal ids wins).
+            current = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest }).values.sorted { $0.id < $1.id }
+        }
+        func index(of id: Int) -> Int? {
+            var low = 0, high = current.count
+            while low < high {
+                let mid = (low + high) / 2
+                if current[mid].id < id { low = mid + 1 } else { high = mid }
+            }
+            return low < current.count && current[low].id == id ? low : nil
+        }
         // A lower maximum can be a delayed/partial snapshot. Only a later request
         // reusing an ID, or later timestamps with reset IDs, establish a new run.
         let reusedID = fresh.contains { request in
-            guard let previous = byID[request.id], previous.startMs > 0 else { return false }
-            return request.startMs > previous.startMs
+            guard let i = index(of: request.id), current[i].startMs > 0 else { return false }
+            return request.startMs > current[i].startMs
         }
-        let resetIDs = (fresh.map(\.id).max() ?? 0) < (current.map(\.id).max() ?? 0)
-            && (fresh.map(\.startMs).min() ?? 0) > (current.map(\.startMs).max() ?? 0)
+        let resetIDs = (fresh.map(\.id).max() ?? 0) < (current.last?.id ?? 0)
+            && (fresh.map(\.startMs).min() ?? 0) > (shown.map(\.startMs).max() ?? 0)
         if reusedID || resetIDs {
             // A new core: everything shown so far belongs to the earlier one.
             var next = (kept.map(\.id).min() ?? 0) - 1
             // Their core is gone, so a request still open in its last snapshot ended with it:
             // closed by the earliest start of the new run (or its own last known time).
             let ended = fresh.map(\.startMs).filter { $0 > 0 }.min()
-            for var connection in current {
+            for var connection in shown {
                 connection.id = next; connection.hasHTTP = false
                 if connection.endMs == nil { connection.endMs = max(connection.startMs, ended ?? connection.startMs) }
                 kept.append(connection); next -= 1
             }
-            byID = [:]
+            current = []
         }
         // Update in place by identity; a snapshot's omissions never delete rows.
+        var added: [Int: Connection] = [:]
         for request in fresh {
-            if let previous = byID[request.id], previous.startMs > request.startMs { continue }
-            byID[request.id] = request
+            if let i = index(of: request.id) {
+                if current[i].startMs > request.startMs { continue }
+                current[i] = request
+            } else {
+                if let previous = added[request.id], previous.startMs > request.startMs { continue }
+                added[request.id] = request
+            }
         }
-        return Array((kept + byID.values.sorted { $0.id < $1.id }).suffix(limit))
+        if !added.isEmpty {
+            let new = added.values.sorted { $0.id < $1.id }
+            if let last = current.last, new[0].id < last.id {
+                // Rare: an id below the newest one shown (a partial snapshot filling a gap).
+                current = (current + new).sorted { $0.id < $1.id }
+            } else {
+                current += new
+            }
+        }
+        return Array((kept + current).suffix(limit))
     }
 
     func clearLogs() { logFlushTask?.cancel(); logFlushTask = nil; pendingLogs = []; logs = [] }

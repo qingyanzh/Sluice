@@ -12,7 +12,8 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
+use std::sync::{mpsc, Arc, OnceLock, Weak};
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
@@ -90,7 +91,7 @@ impl LocalBridge {
 impl LocalBridge {
     /// Ends the run: its HTTP requests stop and its store writes are saved.
     pub fn finish(&self) {
-        for task in self.tasks.lock().unwrap().drain(..) { task.abort(); }
+        for task in self.tasks.lock().drain(..) { task.abort(); }
         if let Err(e) = self.store.flush() { log::warn!("script store: {e:#}"); }
     }
 }
@@ -140,11 +141,11 @@ impl Bridge for LocalBridge {
                     // One check per group at a time, whoever asks: a script calling this in a
                     // loop must not start a probe batch per call.
                     static RETESTING: Mutex<Vec<String>> = Mutex::new(Vec::new());
-                    if RETESTING.lock().unwrap().contains(&group) { return Ok(json!(true)); }
-                    RETESTING.lock().unwrap().push(group.clone());
+                    if RETESTING.lock().contains(&group) { return Ok(json!(true)); }
+                    RETESTING.lock().push(group.clone());
                     self.handle.spawn(async move {
                         router.check_group(&group).await;
-                        RETESTING.lock().unwrap().retain(|g| g != &group);
+                        RETESTING.lock().retain(|g| g != &group);
                     });
                     json!(true)
                 }
@@ -169,12 +170,12 @@ impl Bridge for LocalBridge {
             in_flight.fetch_sub(1, Ordering::AcqRel);
             let _ = tx.send((id, result));
         });
-        let mut tasks = self.tasks.lock().unwrap();
+        let mut tasks = self.tasks.lock();
         tasks.retain(|t| !t.is_finished());
         tasks.push(task);
     }
 
-    fn poll(&self) -> Option<(u32, Value)> { self.replies.lock().unwrap().try_recv().ok() }
+    fn poll(&self) -> Option<(u32, Value)> { self.replies.lock().try_recv().ok() }
 
     /// Set when the caller stops waiting (`ScriptHost::execute` is dropped) or the run is cancelled.
     fn stopped(&self) -> bool { self.canceled.load(Ordering::Acquire) }
@@ -238,12 +239,12 @@ struct RemoteBridge {
 
 impl RemoteBridge {
     fn send(&self, message: &FromWorker) {
-        if write_frame(&mut **self.out.lock().unwrap(), message).is_err() { self.broken.store(true, Ordering::Release); }
+        if write_frame(&mut **self.out.lock(), message).is_err() { self.broken.store(true, Ordering::Release); }
     }
 
     /// Takes what has arrived for this run: HTTP results are queued, the matching reply returned.
     fn receive(&self, wait: Option<u64>) -> Option<String> {
-        let inbox = self.inbox.lock().unwrap();
+        let inbox = self.inbox.lock();
         loop {
             let message = match wait {
                 Some(_) => match inbox.recv_timeout(Duration::from_millis(50)) {
@@ -259,7 +260,7 @@ impl RemoteBridge {
             };
             match message {
                 ToWorker::Reply { run, id, value } if run == self.run && Some(id) == wait => return Some(value),
-                ToWorker::Http { run, id, value } if run == self.run => self.pending.lock().unwrap().push_back((id, value)),
+                ToWorker::Http { run, id, value } if run == self.run => self.pending.lock().push_back((id, value)),
                 _ => {}
             }
         }
@@ -279,9 +280,9 @@ impl Bridge for RemoteBridge {
     fn cap(&self, operation: &str, args: &str) -> String { self.call("cap", operation, args, "") }
     fn http(&self, id: u32, method: String, options: String) { self.send(&FromWorker::Http { id, method, options }); }
     fn poll(&self) -> Option<(u32, Value)> {
-        if let Some(reply) = self.pending.lock().unwrap().pop_front() { return Some(reply); }
+        if let Some(reply) = self.pending.lock().pop_front() { return Some(reply); }
         self.receive(None);
-        self.pending.lock().unwrap().pop_front()
+        self.pending.lock().pop_front()
     }
     fn stopped(&self) -> bool { self.canceled.load(Ordering::Acquire) == self.run || self.broken.load(Ordering::Acquire) }
 }
@@ -298,12 +299,12 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
             if tx.send(message).is_err() { break; }
         }
     });
-    if write_frame(&mut **out.lock().unwrap(), &FromWorker::Ready).is_err() { return; }
+    if write_frame(&mut **out.lock(), &FromWorker::Ready).is_err() { return; }
     let inbox = Arc::new(Mutex::new(inbox));
     let mut runtime: Option<rquickjs::Runtime> = None;
     let mut cache = std::collections::HashMap::new();
     loop {
-        let message = match inbox.lock().unwrap().recv() { Ok(message) => message, Err(_) => return };
+        let message = match inbox.lock().recv() { Ok(message) => message, Err(_) => return };
         let ToWorker::Start { run, job } = message else { continue };
         let rt = runtime.get_or_insert_with(|| {
             let rt = rquickjs::Runtime::new().expect("QuickJS runtime");
@@ -316,7 +317,7 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
         let output = super::run(rt, &mut cache, &job, bridge.clone());
         let failed = output.run.error.is_some() || rt.is_job_pending();
         if bridge.broken.load(Ordering::Acquire) { return; }
-        if write_frame(&mut **out.lock().unwrap(), &FromWorker::Done { value: output.value, run: output.run }).is_err() { return; }
+        if write_frame(&mut **out.lock(), &FromWorker::Done { value: output.value, run: output.run }).is_err() { return; }
         if failed { runtime = None; }
     }
 }

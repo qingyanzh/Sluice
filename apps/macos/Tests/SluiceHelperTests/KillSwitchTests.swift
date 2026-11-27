@@ -83,6 +83,7 @@ extension KillSwitchTests {
         defer { try? FileManager.default.removeItem(at: root) }
         var references = Set<String>(), next = 0
         let runner: ([String], String?) -> (Int32, String) = { args, _ in
+            if args == ["-s", "info"] { return (0, references.isEmpty ? "Status: Disabled" : "Status: Enabled for 0 days") }
             if args == ["-E"] { next += 1; references.insert("\(next)"); return (0, "Token : \(next)") }
             if args.first == "-X" { XCTAssertNotNil(references.remove(args[1])) }
             return (0, "")
@@ -99,5 +100,32 @@ extension KillSwitchTests {
         XCTAssertEqual(references, ["3"])
         try KillSwitch.release(stateFile: state, tokenFile: token) { runner($0, nil) }
         XCTAssertTrue(references.isEmpty)
+    }
+
+    /// A token from an older helper (plain text, no boot recorded) or one whose pf was turned
+    /// off by someone else must not stop the switch from enabling pf.
+    func testAPlainTokenOrADisabledPfIsNeverTrusted() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var enabled = false, takes = 0
+        let runner: ([String], String?) -> (Int32, String) = { args, _ in
+            if args == ["-s", "info"] { return (0, enabled ? "Status: Enabled for 0 days" : "Status: Disabled") }
+            if args == ["-E"] { enabled = true; takes += 1; return (0, "Token : \(takes)") }
+            return (0, "")
+        }
+        let token = root.appendingPathComponent("kill-switch.token").path
+        try "4321\n".write(toFile: token, atomically: true, encoding: .utf8)
+        try KillSwitch.discardStaleToken(token, boot: "boot-B")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: token), "a plain token cannot be placed in time")
+        try "4321\n".write(toFile: token, atomically: true, encoding: .utf8)
+        try KillSwitch.engage(tunnel: nil, directory: root.path, boot: "boot-B", run: runner)
+        XCTAssertEqual(takes, 1, "pf was off: a reference is taken whatever the file says")
+        try KillSwitch.engage(tunnel: "utun7", directory: root.path, boot: "boot-B", run: runner)
+        XCTAssertEqual(takes, 1, "pf on and our token stored: nothing more")
+        enabled = false // `pfctl -d` by another tool
+        try KillSwitch.engage(tunnel: "utun7", directory: root.path, boot: "boot-B", run: runner)
+        XCTAssertEqual(takes, 2)
+        XCTAssertTrue(enabled)
     }
 }

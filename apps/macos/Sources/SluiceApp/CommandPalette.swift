@@ -157,7 +157,7 @@ enum CommandPaletteModel {
 /// ⌘K: one field to jump to a page, switch the outbound mode, a node or a profile, or run
 /// a common action, without leaving the keyboard.
 struct CommandPalette: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var shown: Bool
     @Binding var pane: Pane?
     @State private var query = ""
@@ -318,17 +318,17 @@ struct CommandPalette: View {
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)
         case .reload: core.reload()
-        case .runScript(let name): Task { if let error = await core.runScript(name) { core.lastActionError = error } }
+        case .runScript(let name): Task { if let error = await core.runScript(name) { core.fail(L("运行脚本"), message: error) } }
         case .events: core.requestedEvents = true
         case .checkGuard: Task { await core.checkGuardNow() }
         case .desktopCard(let kind, let on): DesktopCards.setEnabled(kind, on)
         case .testAll: core.testAll()
         case .updateSubscriptions:
-            Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+            Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
         case .profile(let name):
             Task {
                 do { try await core.switchProfile(to: name) }
-                catch { core.lastActionError = "切换配置失败：\(error.localizedDescription)" }
+                catch { core.fail(L("切换配置"), error) }
             }
         }
     }

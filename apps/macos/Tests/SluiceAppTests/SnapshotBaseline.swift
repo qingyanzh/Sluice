@@ -1,0 +1,129 @@
+import AppKit
+import SwiftUI
+import XCTest
+
+/// Snapshot images compared with recorded baselines.
+///
+/// Baselines live in `Snapshots/macos-<major>/` beside this file: text and controls draw
+/// differently on each macOS release, so a baseline is only compared on the release that
+/// recorded it. With baselines for this release the snapshot tests render and compare on
+/// every run; an image differs when more than `tolerance` of its pixels change by more than
+/// a small amount (antialiasing), and the actual and difference images are written to a
+/// temporary folder named in the failure.
+///
+/// - `SLUICE_RECORD_SNAPSHOTS=1`: (re)records this release's baselines.
+/// - `SLUICE_ACTION_SNAPSHOTS=<folder>`: also writes every image there, as before.
+enum SnapshotBaseline {
+    /// Share of pixels allowed to differ. The sample data is fixed, so two runs differ only
+    /// where AppKit draws a text field's focus differently (up to about 0.04%); one changed
+    /// character in a sheet title is about 0.13%.
+    static let tolerance = 0.0006
+    /// A channel difference at or below this is antialiasing, not a change.
+    static let channelSlack = 24
+
+    static var release: String { "macos-\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)" }
+    static var directory: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Snapshots/\(release)")
+    }
+    static var recording: Bool { ProcessInfo.processInfo.environment["SLUICE_RECORD_SNAPSHOTS"] == "1" }
+    static var exportFolder: URL? {
+        ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"].map { URL(fileURLWithPath: $0) }
+    }
+    /// Whether the snapshot tests should render at all.
+    static var active: Bool {
+        recording || exportFolder != nil || FileManager.default.fileExists(atPath: directory.path)
+    }
+
+    /// No animations: an image taken halfway through a fade or a move differs on every run.
+    static func still(_ transaction: inout Transaction) {
+        transaction.disablesAnimations = true
+        transaction.animation = nil
+    }
+
+    /// Lays `view` out until its fitting size stays the same for two rounds (text views settle
+    /// their height over a few run-loop turns), at most about three seconds.
+    @MainActor static func settle(_ view: NSView) {
+        var last = NSSize.zero, steady = 0
+        for _ in 0..<60 {
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let size = view.fittingSize
+            steady = size == last ? steady + 1 : 0
+            last = size
+            if steady >= 2 { break }
+        }
+        view.layoutSubtreeIfNeeded()
+    }
+
+    /// Exports, records or compares one rendered image.
+    static func check(_ rendered: NSBitmapImageRep, name: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        // Kept and compared at one pixel per point: a Retina image would make each recording
+        // add tens of megabytes to the repository, and layout or colour changes show at 1x too.
+        let bitmap = try XCTUnwrap(pointSized(rendered), file: file, line: line)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]), file: file, line: line)
+        if let folder = exportFolder { try png.write(to: folder.appendingPathComponent("\(name).png")) }
+        let baseline = directory.appendingPathComponent("\(name).png")
+        if recording {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try png.write(to: baseline)
+            return
+        }
+        guard let data = try? Data(contentsOf: baseline), let expected = NSBitmapImageRep(data: data) else { return }
+        let result = difference(expected, bitmap)
+        guard result.share > tolerance else { return }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-snapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try png.write(to: out.appendingPathComponent("\(name)-actual.png"))
+        if let diff = result.image?.representation(using: .png, properties: [:]) { try diff.write(to: out.appendingPathComponent("\(name)-diff.png")) }
+        XCTFail(String(format: "snapshot %@ differs from its baseline: %.3f%% of pixels (allowed %.3f%%); see %@", name,
+                       result.share * 100, tolerance * 100, out.path), file: file, line: line)
+    }
+
+    /// The share of pixels that differ, and an image marking them (nil when the sizes differ:
+    /// every pixel counts as changed).
+    static func difference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> (share: Double, image: NSBitmapImageRep?) {
+        guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
+              let a = rgba(a), let b = rgba(b) else { return (1, nil) }
+        let width = a.pixelsWide, height = a.pixelsHigh
+        guard let marks = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                           samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                           bytesPerRow: width * 4, bitsPerPixel: 32),
+              let pa = a.bitmapData, let pb = b.bitmapData, let pm = marks.bitmapData else { return (1, nil) }
+        var changed = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = y * a.bytesPerRow + x * 4, j = y * b.bytesPerRow + x * 4, k = y * width * 4 + x * 4
+                let differs = (0..<4).contains { abs(Int(pa[i + $0]) - Int(pb[j + $0])) > channelSlack }
+                if differs { changed += 1 }
+                pm[k] = differs ? 255 : pa[i] / 4; pm[k + 1] = differs ? 0 : pa[i + 1] / 4
+                pm[k + 2] = differs ? 0 : pa[i + 2] / 4; pm[k + 3] = 255
+            }
+        }
+        return (Double(changed) / Double(max(1, width * height)), marks)
+    }
+
+    /// The image as 8-bit RGBA, whatever layout it was drawn in.
+    private static func rgba(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? {
+        redrawn(rep, width: rep.pixelsWide, height: rep.pixelsHigh)
+    }
+
+    /// The image at one pixel per point.
+    private static func pointSized(_ rep: NSBitmapImageRep) -> NSBitmapImageRep? {
+        redrawn(rep, width: max(1, Int(rep.size.width.rounded())), height: max(1, Int(rep.size.height.rounded())))
+    }
+
+    private static func redrawn(_ rep: NSBitmapImageRep, width: Int, height: Int) -> NSBitmapImageRep? {
+        guard let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: width * 4, bitsPerPixel: 32),
+              let context = NSGraphicsContext(bitmapImageRep: out) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        rep.draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy, fraction: 1,
+                 respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        out.size = NSSize(width: width, height: height)
+        return out
+    }
+}

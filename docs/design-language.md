@@ -13,6 +13,49 @@ or line break. Keep permissions, consequences and recovery actions clear. Hide
 internal identifiers unless people need them to complete an action. Name quota
 periods using the actual service window, such as “五小时额度” and “周额度”.
 
+The voice is a professional tool's: neutral, exact, no second person and no chatty phrasing.
+One term per concept, everywhere (UI, help, notifications, docs):
+
+| Concept | Use | Never |
+| --- | --- | --- |
+| Routing through something | 经代理, 使用默认出口 | 走代理, 走默认出口 |
+| The `FINAL` rule | 最终规则 | 兜底, 其余所有请求 |
+| Rule position | 规则开头 / 最终规则之前 | 最前面, 最后面 |
+| `DOMAIN` / `DOMAIN-SUFFIX` / `URL-REGEX` | 完整域名 / 域名后缀 / URL 正则 | 精确域名, 域名及子域名, 网址正则 |
+| Sluice's own login | 账户 (Sluice 账户, 账户密钥) | — |
+| ChatGPT / Claude logins | 账号 | 账户 |
+| Removing this Mac's licence | 取消授权 | 反激活 |
+| Empty list | 暂无… | 还没有…, 没有… |
+| Work in progress | 正在… (正在保存…) | …中… (保存中…) |
+| Acknowledging a notice | 好 | 知道了 |
+| A smart profile | 托管 (badge), 规则由 Sluice 托管 | 推荐新手, 开箱即用 |
+| Suggesting another search | 尝试其他关键词 | 试试… |
+
+No 你/你的/帮你/我们 in interface text: say what happens (“仅在 Sluice 中显示，用于区分账号”, not
+“帮你分辨各个账号”). Titles, including dialog and alert titles, are statements of the action or
+state, never questions: “删除订阅「香港」”, “取消这台 Mac 的授权”, “放弃未保存的修改”; the button
+repeats the verb and the line under the title says the consequence. A single-sentence message
+ends without “。”; full stops only separate sentences inside longer guidance.
+
+### Notices
+
+Every event, notice-strip message and problem dialog is written in one place,
+`NoticeCatalog.swift`, and only from a code: the core's problem codes
+(`resources/problem-codes.txt`) and the app's own (`NoticeCode`). No text is derived from log
+lines or error wording.
+
+- **Title**: the subject and its outcome — “订阅「测试」未返回可用节点”, “端口 6252 已被占用”,
+  “切换配置未完成”. At most 20 characters besides names, no full stop, no 请.
+- **Reason**: one sentence, at most 40 characters: what was done about it first, then why —
+  “已沿用 11月26日 的缓存，订阅链接可能已失效”. No instruction to wait, no list of steps.
+- **Action**: one button, a 2–4 character verb that goes where it is fixed (编辑订阅, 重试,
+  改用系统代理). None when nothing can be done.
+- **Detail**: fields (对象, HTTP 状态, 缓存, …) then 原始错误. English from the core or the
+  system appears only there.
+- A failed action is “<action>未完成”; when the core classified the failure, its words are
+  the reason. A condition that ends is marked 已恢复 in the list, not posted again.
+- Only a notice that leaves the Mac's network changed opens a dialog.
+
 ## Layout
 
 - The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)
@@ -515,12 +558,29 @@ and a large editor (策略组, 规则, 代理链) read as one family:
   hover, focus or error emphasis.
 - **Optional changes**: a row with the label and a switch, the control under it dimmed while
   off (批量编辑), on a `groupedCard()`. No checkboxes.
+- **On/off settings**: `SheetSwitchRow` (name, one grey line on what it does, the switch at the
+  trailing edge) inside `SheetRowGroup`, one grouped card with inset hairlines (DNS 设置,
+  HTTPS 解密). Fields that only matter while a switch is on dim and disable with it.
+- **History and other list-with-detail dialogs**: the list on grouped cards (grouped by day for
+  versions) with `rowHighlight` selection, never the system list's blue fill; the detail on its
+  own card. A difference reads in one direction only — what the action will do — so the
+  summary and every line's +/− agree (历史版本: `ProfileHistory.restoring`).
+- **Failure notices** (`ProblemNoticeView`): the header tile in the warning tone, what to do on one
+  card, the raw error on a second card with a copy link, `fittedSheet` so no empty band.
 - **Footer**: `SheetFooter`: an error line if any, then 取消 and the prominent action, both
   `glassButton`. Return confirms and Esc cancels (multi-line editors keep Return). Other buttons in
   a dialog are `glassButton` too.
 - **Size**: forms use `fittedSheet(width:)` and are as tall as their content; editors with
   lists use `resizableSheet`. Both provide `DS.sheet` as the shared background so the
   input hierarchy stays consistent across small forms and larger editors.
+- **Margin**: every dialog has the same `DS.sheetInset` (24 pt) edge, and the sheet modifier
+  supplies it: `fittedSheet` and `resizableSheet` pad their content, so a dialog's root view
+  never pads itself. Only a dialog that pins its header and footer around a scrolling area
+  passes `resizableSheet(…, inset: false)` and applies `DS.sheetInset` to those edges itself
+  (挑选节点, 规则编辑器). Inside a dialog, lists and tables sit on one `groupedCard()`; never a
+  page container (`glassPanel()`, which adds the 28 pt page gutter and a glass frame) and never
+  full-width dividers that cut the dialog into bands. The dialog's title owns the subject and
+  its count (`SheetHeader(trailing:)`), so an embedded editor does not repeat a title row.
 
 ## Desktop cards
 

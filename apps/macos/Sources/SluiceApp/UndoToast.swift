@@ -30,7 +30,7 @@ extension Core {
     func undo(_ offer: UndoOffer) async {
         undoOffer = nil
         if let error = await offer.restore() {
-            lastActionError = String(format: L("没有撤销：%@"), error)
+            fail(L("撤销"), message: error)
         } else {
             configRevision += 1
         }
@@ -40,7 +40,7 @@ extension Core {
 /// The undo offer at the bottom of the window: what happened, 撤销, and a close mark. It leaves
 /// by itself after eight seconds, or when the next deletion replaces it.
 struct UndoToast: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {

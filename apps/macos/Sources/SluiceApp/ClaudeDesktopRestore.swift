@@ -106,9 +106,7 @@ final class ClaudeDesktopRestore {
             do {
                 try await ClaudeDesktopSwitch.shared.open(target.uuidString, replacingCurrent: true)
             } catch {
-                AppEvents.shared.post(.error, title: "未能打开上次使用的 Claude 账号",
-                                      hint: (error as? ClaudeDesktopSession.Failure)?.message ?? "请在「账号切换」里重新打开",
-                                      key: "claudeDesktop.restoreFailed")
+                AppEvents.shared.post(NoticeCatalog.claudeRestoreFailed((error as? ClaudeDesktopSession.Failure)?.message))
             }
         }
     }

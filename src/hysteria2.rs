@@ -155,7 +155,7 @@ fn build_datagrams(session: u32, packet: u16, target: &str, payload: &[u8], max:
 /// Routes incoming datagrams of one connection to their UDP sessions.
 #[derive(Default)]
 struct UdpDemux {
-    sessions: std::sync::Mutex<HashMap<u32, tokio::sync::mpsc::Sender<Packet>>>,
+    sessions: parking_lot::Mutex<HashMap<u32, tokio::sync::mpsc::Sender<Packet>>>,
     next: AtomicU32,
 }
 
@@ -163,7 +163,7 @@ async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
     let mut partial = crate::udp::DatagramFragments::default();
     while let Ok(raw) = conn.read_datagram().await {
         let Some(d) = parse_datagram(&raw) else { continue };
-        let tx = demux.sessions.lock().unwrap().get(&d.session).cloned();
+        let tx = demux.sessions.lock().get(&d.session).cloned();
         let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
         let Some(addr) = std::str::from_utf8(d.addr).ok().and_then(|a| Target::parse_authority(a, 0).ok()) else { continue };
         if let Some(packet) = partial.feed((d.session, d.packet), d.frag_id, d.frag_count,
@@ -360,7 +360,7 @@ impl Hy2Server {
         }
         let session = demux.next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let (in_tx, mut in_rx) = tokio::sync::mpsc::channel(256);
-        demux.sessions.lock().unwrap().insert(session, in_tx);
+        demux.sessions.lock().insert(session, in_tx);
         let (app, mut side) = pipe_pair();
         tokio::spawn(async move {
             let mut packet: u16 = 0;
@@ -384,7 +384,7 @@ impl Hy2Server {
                     },
                 }
             }
-            demux.sessions.lock().unwrap().remove(&session);
+            demux.sessions.lock().remove(&session);
         });
         Ok(app)
     }
@@ -436,13 +436,13 @@ mod tests {
         let super::UdpPipe { tx, rx } = pipe;
         drop(rx);
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !demux.sessions.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+            while !demux.sessions.lock().is_empty() { tokio::task::yield_now().await; }
         }).await.expect("closing the receiver removes its UDP session even while the sender exists");
         drop(tx);
         let mut pipe = server.open_udp().await.unwrap();
         peer.close(0u32.into(), b"test complete");
         assert!(tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().is_none());
-        assert!(demux.sessions.lock().unwrap().is_empty());
+        assert!(demux.sessions.lock().is_empty());
         peer_task.await.unwrap();
     }
 

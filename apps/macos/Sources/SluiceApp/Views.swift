@@ -66,7 +66,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .scripts: "脚本的来源、触发条件与执行结果"
         case .rewrite: "HTTPS 解密、请求与响应重写、本地响应"
         case .logs: "内核输出"
-        case .dns: "DNS 服务器、静态域名与解析规则"
+        case .dns: "DNS 服务器、静态域名与 DNS 规则"
         case .profile: ""
         case .extensions: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
@@ -334,7 +334,7 @@ enum Appearance: String, CaseIterable {
 enum NodesIntent: Equatable { case node, subscription }
 
 struct MainView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
@@ -538,7 +538,7 @@ struct MainView: View {
                 core.requestedPane = nil
             }
         }
-        .sheet(item: $core.problemNotice) { notice in
+        .sheet(item: Binding(get: { core.problemNotice }, set: { core.problemNotice = $0 })) { notice in
             ProblemNoticeView(notice: notice, dismiss: { core.problemNotice = nil }, showLogs: {
                 core.problemNotice = nil
                 pane = .logs

@@ -228,6 +228,20 @@ final class RotatingCoreLog {
     }
 }
 
+/// Hands over whatever a pipe holds as soon as it arrives, until EOF. `FileHandle.read(upToCount:)`
+/// waits for the full count on a pipe, which held up to that much of the core's log back from
+/// the file (and from diagnostics bundles) for as long as the core kept running.
+func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, into consume: (Data) throws -> Void) throws {
+    var buffer = [UInt8](repeating: 0, count: chunk)
+    while true {
+        let count = buffer.withUnsafeMutableBytes { read(handle.fileDescriptor, $0.baseAddress, chunk) }
+        if count > 0 { try consume(Data(buffer[0..<count])); continue }
+        if count == 0 { return }
+        if errno == EINTR { continue }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}
+
 // MARK: daemon
 
 final class CoreRunner: NSObject {
@@ -385,7 +399,7 @@ final class CoreRunner: NSObject {
                 defer { drained.leave() }
                 defer { try? output.fileHandleForReading.close() }
                 do {
-                    while let data = try output.fileHandleForReading.read(upToCount: 64 * 1024), !data.isEmpty {
+                    try drainPipe(output.fileHandleForReading) { data in
                         do { try writer.write(data) } catch { log("core log write failed: \(error.localizedDescription)") }
                     }
                 } catch { log("core output read failed: \(error.localizedDescription)") }
@@ -425,13 +439,18 @@ final class CoreRunner: NSObject {
         killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var last: String?
+            let started = Date()
             while p.isRunning {
                 let found = TunnelOwner.utun(of: pid)
                 if found != last, let self {
                     last = found
                     self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(tunnel: found) } }
                 }
-                Thread.sleep(forTimeInterval: last == nil ? 0.2 : 5)
+                // Often while the core starts (its utun appears within seconds), then every 2 s
+                // whether or not it has one: a core in system-proxy mode never has a utun, and
+                // reading all of a busy core's descriptors five times a second for hours costs
+                // real CPU. 2 s also bounds how long a replaced utun stays let through.
+                Thread.sleep(forTimeInterval: Date().timeIntervalSince(started) < 10 && last == nil ? 0.2 : 2)
             }
         }
     }
@@ -506,7 +525,7 @@ final class CoreRunner: NSObject {
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             let killDeadline = ContinuousClock.now + .seconds(2)
             while p.isRunning && ContinuousClock.now < killDeadline { usleep(50_000) }
-            let error = p.isRunning ? "core \(p.processIdentifier) did not exit after SIGKILL" : nil
+            let error = p.isRunning ? HelperReply.coreNotExited(p.processIdentifier) : nil
             if error == nil { p.waitUntilExit(); drained?.wait() }
             self.queue.async {
                 var error = error

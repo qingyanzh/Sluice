@@ -1,4 +1,5 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex, OnceLock, Weak}};
+use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, OnceLock, Weak}};
+use parking_lot::Mutex;
 use anyhow::{ensure, Result};
 type Values = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Default)]
@@ -6,7 +7,7 @@ pub struct Store { values: Mutex<Values>, path: Option<PathBuf>, uid: u32, dirty
 impl Store {
     pub fn open(path: Option<PathBuf>, uid: u32) -> Arc<Self> {
         static STORES: OnceLock<Mutex<BTreeMap<PathBuf, Weak<Store>>>> = OnceLock::new();
-        let mut stores = STORES.get_or_init(Default::default).lock().unwrap();
+        let mut stores = STORES.get_or_init(Default::default).lock();
         if let Some(store) = path.as_ref().and_then(|p| stores.get(p)).and_then(Weak::upgrade) { return store; }
         // A store that exists but cannot be read is kept as it is: this run works in memory
         // and never writes over it. Only a missing file is an empty store.
@@ -22,11 +23,11 @@ impl Store {
         if let Some(path) = path { stores.insert(path, Arc::downgrade(&store)); }
         store
     }
-    pub fn read(&self, scope: &str, key: &str) -> Option<String> { self.values.lock().unwrap().get(scope)?.get(key).cloned() }
+    pub fn read(&self, scope: &str, key: &str) -> Option<String> { self.values.lock().get(scope)?.get(key).cloned() }
     pub fn write(&self, scope: &str, key: &str, value: Option<String>) -> Result<()> {
         ensure!(key.len() <= 1024, "store key too long");
         ensure!(value.as_ref().is_none_or(|v| v.len() <= 1024*1024), "store value exceeds 1 MB");
-        let mut values = self.values.lock().unwrap();
+        let mut values = self.values.lock();
         let Some(value) = value else {
             if let Some(entries) = values.get_mut(scope) {
                 if entries.remove(key).is_some() { self.dirty.store(true, std::sync::atomic::Ordering::Release); }
@@ -46,7 +47,7 @@ impl Store {
         Ok(())
     }
     pub fn flush(&self) -> Result<()> {
-        let values = self.values.lock().unwrap();
+        let values = self.values.lock();
         if self.dirty.load(std::sync::atomic::Ordering::Acquire) {
             if let Some(path) = &self.path { crate::resource_cache::atomic_write(path, &serde_json::to_vec(&*values)?, self.uid, None)?; }
             self.dirty.store(false, std::sync::atomic::Ordering::Release);
@@ -71,7 +72,7 @@ mod tests {
         // 1 MiB of NUL is 6 MiB once saved: the third such value no longer fits in 16 MB.
         for key in ["a", "b"] { store.write("s", key, Some("\u{0}".repeat(1024 * 1024))).unwrap(); }
         assert!(store.write("s", "c", Some("\u{0}".repeat(1024 * 1024))).is_err());
-        assert!(serde_json::to_vec(&*store.values.lock().unwrap()).unwrap().len() <= 32 << 20);
+        assert!(serde_json::to_vec(&*store.values.lock()).unwrap().len() <= 32 << 20);
     }
 
     #[test]
@@ -85,9 +86,9 @@ mod tests {
         store.write("s", "00", None).unwrap();
         assert!(store.read("s", "00").is_none());
         store.write("other", "key", None).unwrap();
-        assert!(!store.values.lock().unwrap().contains_key("other"));
+        assert!(!store.values.lock().contains_key("other"));
         store.write("other", "key", Some("value".into())).unwrap();
         store.write("other", "key", None).unwrap();
-        assert!(!store.values.lock().unwrap().contains_key("other"));
+        assert!(!store.values.lock().contains_key("other"));
     }
 }

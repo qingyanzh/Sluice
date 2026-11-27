@@ -14,14 +14,14 @@ final class GuardRecoveryNoticeTests: XCTestCase {
     }
 
     private var recoveries: Int {
-        AppEvents.shared.items.filter { $0.key == "guard.recovery-test" && $0.title.contains("恢复") }.count
+        AppEvents.shared.items.filter { $0.notice.code == .guardExitRestored }.count
     }
 
     /// A restart, a reload or a new network resets every exit to unchecked; verifying it again
     /// is routine, not a recovery. Only a node that had a problem recovers.
     func testOnlyAProblemThatClearsIsARecovery() throws {
-        defer { EgressGuardState.shared.status = nil; AppEvents.shared.remove(keysWithPrefix: "guard.recovery-test") }
-        AppEvents.shared.remove(keysWithPrefix: "guard.recovery-test")
+        defer { EgressGuardState.shared.status = nil; AppEvents.shared.remove([.guardExitBlocked, .guardExitRestored]) }
+        AppEvents.shared.remove([.guardExitBlocked, .guardExitRestored])
         try receive(nil); try receive("verified")
         try receive(nil); try receive("verified")
         XCTAssertEqual(recoveries, 0, "re-checking a healthy exit says nothing")

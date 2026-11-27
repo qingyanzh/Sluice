@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 
 struct SubscriptionNode: Decodable, Identifiable, Hashable {
     let id: String
@@ -16,6 +17,8 @@ struct SubscriptionCatalog: Decodable {
     let groups: [PolicyGroup]
     var warnings: [String]? = nil
     var subscriptions: [SubscriptionStatus]? = nil
+    /// The profile's problems as the core classifies them (`problem::of_config`).
+    var problems: [CoreProblem]? = nil
     /// Every rule as loaded, a managed source's included, in matching order.
     var rules: [CatalogRule]? = nil
     /// Single nodes in the profile's `[Node Scope]` no source has any more.
@@ -149,12 +152,29 @@ struct TemplateInfo: Decodable, Hashable {
     }
 }
 
-/// One subscription entry Sluice cannot use. `key` names only the protocol or option
-/// (`node-type:hysteria`, `node-option:smux`, `node:invalid`); it is what gets reported.
+/// One subscription entry Sluice did not take exactly as written. `key` names only the
+/// protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`,
+/// `node-ignored:alterId`); it is what gets reported. A `kept` entry is one option left
+/// out of a node that is still used; otherwise the node itself was left out.
 struct SkippedNode: Decodable, Hashable {
     let name: String
     let key: String
     let reason: String
+    var kept = false
+
+    enum CodingKeys: String, CodingKey { case name, key, reason, kept }
+
+    init(name: String, key: String, reason: String, kept: Bool = false) {
+        self.name = name; self.key = key; self.reason = reason; self.kept = kept
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        key = try c.decode(String.self, forKey: .key)
+        reason = try c.decode(String.self, forKey: .reason)
+        kept = try c.decodeIfPresent(Bool.self, forKey: .kept) ?? false
+    }
 
     /// Why, in words, for the subscription card.
     var explanation: String { Self.explain(key) }
@@ -164,6 +184,7 @@ struct SkippedNode: Decodable, Hashable {
         switch family {
         case "node-type": return String(format: L("暂不支持 %@ 协议"), protocolName(value))
         case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
+        case "node-ignored": return String(format: L("已忽略参数 %@"), value)
         default: return L("节点参数无效")
         }
     }
@@ -324,9 +345,19 @@ struct DNSFlushResult: Decodable {
     let flushed: Int
 }
 
+extension APIError {
+    /// A helper's failure reply; one that leaves the network changed carries that problem.
+    init(helperReply reply: String) {
+        self.init(message: reply, problem: HelperReply.leavesNetworkChanged(reply)
+                  ? CoreProblem(code: NoticeCode.networkRestoreFailed.rawValue, raw: reply) : nil)
+    }
+}
+
 struct APIError: LocalizedError {
     let message: String
     var status: Int? = nil
+    /// The core's classification of the failure, when it sent one (`problem` beside `error`).
+    var problem: CoreProblem? = nil
     var errorDescription: String? { message }
 }
 
@@ -472,13 +503,20 @@ struct APIClient {
         if status == 401 { throw authorizationError }
         guard (200..<300).contains(status) else {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw APIError(message: body?["error"] as? String ?? "HTTP \(status)", status: status)
+            struct Body: Decodable { let problem: CoreProblem? }
+            let problem = (try? JSONDecoder().decode(Body.self, from: data))?.problem
+            throw APIError(message: body?["error"] as? String ?? "HTTP \(status)", status: status, problem: problem)
         }
         return data
     }
 
     private static func escape(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+/?#%"))) ?? s
+    }
+
+    /// The core's current problems (`GET /v1/problems`).
+    func problems() async throws -> [CoreProblem] {
+        try JSONDecoder().decode([CoreProblem].self, from: await request("GET", "/v1/problems", timeout: 5))
     }
 
     func status() async throws -> CoreStatus {

@@ -69,14 +69,12 @@ final class ReportCenter: ObservableObject {
         guard !found.isEmpty else { return }
         if !autoSendCrashes {
             pendingCrashes = Array((found + pendingCrashes).prefix(5))
-            events.post(.warning, title: L("Sluice 上次意外退出"),
-                        hint: L("发送崩溃报告可以帮助我们找到并修复问题，报告只包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不包含你的节点、密码、配置或访问记录"),
-                        action: .init(title: L("发送")) { [weak self] in
+            events.post(NoticeCatalog.crashReported, action: .init(title: L("发送")) { [weak self] in
                 guard let self, !pendingCrashes.isEmpty else { return }
                 let reports = pendingCrashes
                 pendingCrashes = []
                 Task { await self.sendCrashes(reports) }
-            }, key: "reports.crashes")
+            })
             return
         }
         await sendCrashes(found)
@@ -349,7 +347,7 @@ import UniformTypeIdentifiers
 
 /// Settings › 诊断: automatic crash reports, and sending diagnostics to the Sluice team.
 struct ReportsSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var reports = ReportCenter.shared
     @State private var composing = false
 
@@ -361,7 +359,7 @@ struct ReportsSettingsCard: View {
                         status: "", statusOn: reports.autoSendCrashes)
             Divider().padding(.horizontal, DS.cardPadding)
             SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
-                        detail: "遇到问题时，把已脱敏的日志和配置摘要连同你的描述一起发送，方便我们排查") {
+                        detail: "将已脱敏的日志和配置摘要连同问题描述一并发送，便于排查") {
                 Button(reports.diagnostics == .sending ? "正在发送…" : "描述问题并发送…", systemImage: "paperplane") {
                     reports.resetDiagnostics()
                     composing = true
@@ -381,13 +379,13 @@ struct ReportsSettingsCard: View {
                 EmptyView()
             }
         }
-        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environmentObject(core) }
+        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
     }
 }
 
 struct SendDiagnosticsSheet: View {
     @FocusState private var descriptionFocused: Bool
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var reports = ReportCenter.shared
     @State private var text = ""
@@ -411,9 +409,9 @@ struct SendDiagnosticsSheet: View {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
                         detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖")
             VStack(alignment: .leading, spacing: 6) {
-                SheetLabel("遇到了什么问题？")
+                SheetLabel("问题描述")
                 TextEditor(text: $text)
-                    .focused($descriptionFocused).accessibilityLabel(L("遇到了什么问题？"))
+                    .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
                     .font(DS.label).frame(minHeight: 110)
                     .scrollContentBackground(.hidden).padding(8)
                     .sheetWell(focused: descriptionFocused)
@@ -423,7 +421,7 @@ struct SendDiagnosticsSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
                     .sheetInvalid(!contactValid).disabled(sending)
-                Text(contactValid ? "我们会通过这个邮箱回复你，留空则不回复" : "邮箱格式不正确").font(DS.small)
+                Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.small)
                     .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
             }
             VStack(alignment: .leading, spacing: 6) {
@@ -460,7 +458,7 @@ struct SendDiagnosticsSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 520)
+        .fittedSheet(width: 520)
         .interactiveDismissDisabled(sending)
         .fileImporter(isPresented: $choosingAttachments, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do {

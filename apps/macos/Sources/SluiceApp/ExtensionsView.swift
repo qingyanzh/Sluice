@@ -65,7 +65,7 @@ struct ExtensionsView: View {
         }
         // The token logs are read whichever tool is shown, and kept current while the page is open.
         .task { await tokens.keepFresh() }
-        .alert(String(format: L("切换到 %@？"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
+        .alert(String(format: L("切换到 %@"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 if let account = switching { Task { await manager.perform(CodexExtensionRequest(.activate, accountID: account.id)) } }
@@ -74,7 +74,7 @@ struct ExtensionsView: View {
         } message: {
             Text("请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件")
         }
-        .alert("移除已保存账号？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
             Button("移除账号", role: .destructive) {
                 if let account = removing { Task { await manager.perform(CodexExtensionRequest(.remove, accountID: account.id)) } }
@@ -149,7 +149,7 @@ struct ExtensionsView: View {
             if let snapshot = manager.snapshot {
                 if snapshot.accounts.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("还没有保存账号").font(DS.label)
+                        Text("暂无已保存账号").font(DS.label)
                         Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
                     }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
@@ -188,13 +188,13 @@ struct ExtensionsView: View {
 
     private func renameSheet(_ account: CodexAccount) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
             SheetField(label: "账号备注", prompt: "例如 工作", text: $newLabel)
             SheetFooter(error: nil, primary: "保存", enabled: !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         cancel: { renaming = nil }) {
                 renaming = nil
                 Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
             }
-        }.padding(28).fittedSheet(width: 440)
+        }.fittedSheet(width: 440)
     }
 }

@@ -261,13 +261,13 @@ final class ReportCenterTests: XCTestCase {
         var acknowledged = false
         driver.showUpdaterError(APIError(message: "offline")) { acknowledged = true }
         XCTAssertTrue(acknowledged)
-        XCTAssertEqual(events.items.first?.title, "更新检查失败")
+        XCTAssertEqual(events.items.first?.title, "更新检查未完成")
         XCTAssertFalse(driver.isPresenting)
         var installed = false
         driver.showReady { _ in installed = true }
         XCTAssertEqual(driver.phase, .ready)
         XCTAssertEqual(events.items.first?.title, "更新已准备好")
-        XCTAssertNotNil(events.items.first?.action)
+        XCTAssertNotNil(events.items.first?.custom)
         XCTAssertFalse(driver.isPresenting)
         XCTAssertFalse(installed, "Recording an event must not install an update")
         driver.showDownloadInitiated(cancellation: {})
@@ -284,7 +284,7 @@ final class ReportCenterTests: XCTestCase {
         await center.checkForCrashes(directories: [dir])
         XCTAssertTrue(sent.isEmpty)
         XCTAssertFalse(center.autoSendCrashes)
-        let action = try XCTUnwrap(events.items.first?.action)
+        let action = try XCTUnwrap(events.items.first?.custom)
         XCTAssertEqual(action.title, "发送")
         action.perform()
         action.perform()

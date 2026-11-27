@@ -12,7 +12,8 @@
 //! for both our REALITY client and rustls.
 
 use std::io::{self, Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _, Result};
@@ -365,11 +366,11 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
             Err(_) => None,
         };
         let mut plain = header;
-        plain.extend(padder.wrap(first.map(|n| &buf[..n]), &mut sniff_up.lock().unwrap()));
+        plain.extend(padder.wrap(first.map(|n| &buf[..n]), &mut sniff_up.lock()));
         let mut direct = false;
         loop {
             if !plain.is_empty() {
-                let out = if direct { Ok(plain) } else { tls_up.lock().unwrap().seal(&plain) };
+                let out = if direct { Ok(plain) } else { tls_up.lock().seal(&plain) };
                 let Ok(out) = out else { return };
                 if wr.write_all(&out).await.is_err() {
                     return;
@@ -385,17 +386,17 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
                     Ok(n) => n,
                 },
                 _ = pending.notified(), if !direct => {
-                    let out = tls_up.lock().unwrap().seal(&[]);
+                    let out = tls_up.lock().seal(&[]);
                     let Ok(out) = out else { return };
                     if wr.write_all(&out).await.is_err() { return; }
                     plain = Vec::new();
                     continue;
                 },
             };
-            plain = padder.wrap(Some(&buf[..n]), &mut sniff_up.lock().unwrap());
+            plain = padder.wrap(Some(&buf[..n]), &mut sniff_up.lock());
         }
         if !direct {
-            let close = tls_up.lock().unwrap().close();
+            let close = tls_up.lock().close();
             let _ = wr.write_all(&close).await;
         }
         let _ = wr.shutdown().await;
@@ -408,7 +409,7 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
         let mut head_done = false;
         loop {
             let Ok(rec) = read_record(&mut rd).await else { break };
-            let plain = match tls.lock().unwrap().open(&rec) {
+            let plain = match tls.lock().open(&rec) {
                 Ok(Some(p)) => p,
                 _ => break,
             };
@@ -433,11 +434,11 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
                 debug!("vision: bad VLESS response version");
                 break;
             }
-            let packets = if unpad.padding_over() && sniff.lock().unwrap().packets_to_filter <= 0 {
+            let packets = if unpad.padding_over() && sniff.lock().packets_to_filter <= 0 {
                 vec![data.to_vec()]
             } else {
                 let packets = unpad.feed(data);
-                let mut s = sniff.lock().unwrap();
+                let mut s = sniff.lock();
                 for p in &packets {
                     s.filter(p);
                 }

@@ -98,18 +98,18 @@ import XCTest
                                quotas: [SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: reset, windowMinutes: 300),
                                         SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: reset, windowMinutes: 10_080)],
                                status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false,
-                               choices: [.init(id: "default", label: "默认账户", enabled: true)], choose: { _ in }),
+                               choices: [.init(id: "default", label: "默认账号", enabled: true)], choose: { _ in }),
             ]
             for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
                                  ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
                 let inner = size.content
-                let view = card.environmentObject(core)
+                let view = card.environment(core)
                     .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
                 let measure = NSHostingView(rootView: view)
                 XCTAssertLessThanOrEqual(measure.fittingSize.height, inner.height + 0.5, "\(name) fits a \(size.rawValue) card")
                 guard let folder else { continue }
-                let framed = card.environmentObject(core)
-                    .modifier(DesktopCardSurface(kind: kind, size: size)).environmentObject(core).padding(18).background(Backdrop())
+                let framed = card.environment(core)
+                    .modifier(DesktopCardSurface(kind: kind, size: size)).environment(core).padding(18).background(Backdrop())
                 let dark = ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"] == "dark"
                 NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let hosting = NSHostingView(rootView: framed.environment(\.colorScheme, dark ? .dark : .light))

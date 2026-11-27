@@ -267,7 +267,7 @@ struct LoginItemCard: View {
 
 /// One settings section's groups, shared by the settings window's panes and the settings page.
 struct SettingsSectionContent: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let section: SettingsSection
     /// Group titles only where a pane holds several groups; a lone group sits under the pane's own header.
     var titled = true
@@ -300,7 +300,7 @@ struct SettingsSectionContent: View {
                         }
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
                                     detail: "自动开启上次使用的系统代理或增强模式",
-                                    isOn: $core.autoStart, status: "", statusOn: core.autoStart)
+                                    isOn: Binding(get: { core.autoStart }, set: { core.autoStart = $0 }), status: "", statusOn: core.autoStart)
                         HelperSettingsCard()
                         SettingsRow(icon: Pane.service.icon, title: L("本机代理与局域网共享"),
                                     detail: L("属于每份配置，在“代理服务”中设置")) {
@@ -343,7 +343,7 @@ struct SettingsSectionContent: View {
 /// Whether `sluice://` links (Shortcuts, scripts, other apps) may change settings without
 /// asking each time. Off by default: any web page can open a link.
 private struct LinkControlCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var allowed: Bool?
 
     var body: some View {
@@ -359,7 +359,7 @@ private struct LinkControlCard: View {
 /// the subject's name in the toolbar, and the subject's settings as light grouped rows. Only the
 /// rows are Sluice's own; everything around them is the platform's, so it looks like a Mac window.
 struct SettingsWindow: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @AppStorage("settings.pane") private var stored = SettingsWindowPane.general.rawValue
     @State private var query = ""
 

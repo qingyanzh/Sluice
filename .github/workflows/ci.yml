@@ -24,8 +24,13 @@ jobs:
           sudo xcode-select -s "$xcode"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Advisories, licenses and sources of the core's dependencies (deny.toml).
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
       - run: bash scripts/ci/test_tun_lifecycle.sh
       - run: python3 scripts/ci/test-appcasts.py
+      - name: Icon-only controls have accessible names
+        run: python3 -I scripts/ci/icon_buttons.py
       - name: Smart-profile templates match scripts/templates.py
         run: python3 -I scripts/templates.py --check
       - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
@@ -34,8 +39,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - run: cargo build --release
       - run: python3 scripts/ci/api_security.py target/release/sluice
+      # Every app test, including the groups that start the real core (127.0.0.1 only):
+      # name the core just built so none of them skips.
       - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
-        run: cd apps/macos && swift test
+        run: cd apps/macos && SLUICE_CORE="$GITHUB_WORKSPACE/target/release/sluice" swift test
       - if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network')
         run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests|CoreProfileTests|MenuBarTests|CompatibilityHelperTests|HelperRecoveryTests'
       - uses: actions/upload-artifact@v4
@@ -106,6 +113,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 

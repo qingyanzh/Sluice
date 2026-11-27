@@ -72,7 +72,7 @@ struct NodeChecklist: View {
     var body: some View {
         VStack(spacing: 0) {
             SearchField(prompt: L(prompt), text: $query, width: nil)
-                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
+                .padding(.horizontal, DS.sheetInset).padding(.top, 16).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
@@ -102,7 +102,7 @@ struct NodeChecklist: View {
                         Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 30)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
             }
         }
     }
@@ -134,7 +134,7 @@ struct NodeChecklist: View {
 /// "检测出口 IP": pick nodes, check what each one's exit is, then choose which to allow.
 /// Nothing is added before you have seen the results.
 struct ExitFinder: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let catalog: NodeCatalog
     /// The guard's own exit nodes (route mode), expanded, for the first shortcut.
     let ownNodes: [String]
@@ -159,12 +159,12 @@ struct ExitFinder: View {
     var body: some View {
         VStack(spacing: 0) {
             if run.phase == .choosing {
-                shortcuts.padding(.horizontal, 20).padding(.top, 16)
+                shortcuts.padding(.horizontal, DS.sheetInset).padding(.top, 16)
                 NodeChecklist(catalog: catalog, selected: $selection.selected, prompt: "搜索要检测出口的节点")
             } else {
                 resultList.padding(.top, 6)
             }
-            footer.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
+            footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
         .background(DS.sheet).sharpScrollEdges()
@@ -473,7 +473,7 @@ struct RouteNodePicker: View {
                 }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
             }
-            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
+            .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 14)
         }
         .frame(width: 460, height: 580)
         .background(DS.sheet).sharpScrollEdges()

@@ -25,7 +25,7 @@ struct ClaudeAccountsView: View {
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
     private var enabled: Bool { extensionManager.enabled }
-    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账户"
+    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账号"
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
     @AppStorage(ClaudeQuotaAdvisor.thresholdKey) private var quotaThreshold = ClaudeQuotaAdvisor.defaultThreshold
     @State private var current: Destination?
@@ -116,7 +116,7 @@ struct ClaudeAccountsView: View {
                                         extra: AnyView(quotaMenu))
                     if defaultLabel.isEmpty && profiles.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("还没有保存账号").font(DS.label)
+                            Text("暂无已保存账号").font(DS.label)
                             Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass()
                     }
@@ -170,14 +170,14 @@ struct ClaudeAccountsView: View {
         .sheet(isPresented: $renamingDefault) {
             let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .leading, spacing: 18) {
-                SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+                SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
                 SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
-                    defaultLabel = name.isEmpty ? "默认账户" : name; renamingDefault = false
+                    defaultLabel = name.isEmpty ? "默认账号" : name; renamingDefault = false
                 }
-            }.padding(28).fittedSheet(width: 440)
+            }.fittedSheet(width: 440)
         }
-        .alert(String(format: L("切换到 %@？"), switching.map(displayLabel) ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
+        .alert(String(format: L("切换到 %@"), switching.map(displayLabel) ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 guard let destination = switching else { return }
@@ -185,7 +185,7 @@ struct ClaudeAccountsView: View {
                 Task { await openDesktop(destination, replacingCurrent: true) }
             }
         } message: { Text("请先保存工作，Sluice 会退出并重开 Claude") }
-        .alert("移除已保存账号？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { destination in
             Button("取消", role: .cancel) {}
             Button("移除账号", role: .destructive) {
@@ -258,7 +258,7 @@ struct ClaudeAccountsView: View {
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
         let remark = profile?.label ?? defaultLabel
-        let detail = remark == "默认账户" || remark == "Default Account" || remark == email ? "" : remark
+        let detail = remark == "默认账号" || remark == "默认账户" || remark == "Default Account" || remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("套餐未获取"),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "本地登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
@@ -300,12 +300,12 @@ struct ClaudeAccountsView: View {
         feedback = nil
         current = await detectCurrent()
         guard let current else {
-            launchError = "请先打开 Claude，再保存当前账户"
+            launchError = "请先打开 Claude，再保存当前账号"
             return
         }
-        if current == .standard && defaultLabel.isEmpty { defaultLabel = "默认账户" }
+        if current == .standard && defaultLabel.isEmpty { defaultLabel = "默认账号" }
         lastOpened = current.storageKey
-        feedback = "已保存当前账户"
+        feedback = "已保存当前账号"
         opening = false
         try? await refreshUsage(current)
     }
@@ -369,7 +369,7 @@ struct ClaudeAccountsView: View {
     private func nameSheet(_ profile: Profile) -> some View {
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "只在 Sluice 里显示，帮你分辨各个账号")
+            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
             SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
             SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { editing = nil }) {
                 var updated = profiles
@@ -378,7 +378,7 @@ struct ClaudeAccountsView: View {
                 save(updated)
                 editing = nil
             }
-        }.padding(28).fittedSheet(width: 440)
+        }.fittedSheet(width: 440)
     }
 
     private func save(_ profiles: [Profile]) {
@@ -402,7 +402,7 @@ struct ClaudeAccountsView: View {
             current = destination.id == nil ? await detectCurrent() : destination
         } catch {
             current = await detectCurrent()
-            launchError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账户目录，请检查权限"
+            launchError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限"
         }
     }
 }

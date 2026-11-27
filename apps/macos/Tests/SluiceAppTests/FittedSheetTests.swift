@@ -11,7 +11,7 @@ final class FittedSheetTests: XCTestCase {
         var body: some View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(0..<model.lines, id: \.self) { Text("Line \($0)").frame(height: 30) }
-            }.padding(20).fittedSheet(width: 420)
+            }.fittedSheet(width: 420)
         }
     }
 
@@ -25,13 +25,13 @@ final class FittedSheetTests: XCTestCase {
         func settle() { for _ in 0..<10 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) } }
         settle()
         let small = window.contentLayoutRect.height
-        XCTAssertEqual(small, 2 * 30 + 8 + 40, accuracy: 2, "fits two rows")
+        XCTAssertEqual(small, 2 * 30 + 8 + 2 * DS.sheetInset, accuracy: 2, "fits two rows")
         model.lines = 6
         settle()
-        XCTAssertEqual(window.contentLayoutRect.height, 6 * 30 + 5 * 8 + 40, accuracy: 2, "grew with the content")
+        XCTAssertEqual(window.contentLayoutRect.height, 6 * 30 + 5 * 8 + 2 * DS.sheetInset, accuracy: 2, "grew with the content")
         model.lines = 3
         settle()
-        XCTAssertEqual(window.contentLayoutRect.height, 3 * 30 + 2 * 8 + 40, accuracy: 2, "and shrinks back")
+        XCTAssertEqual(window.contentLayoutRect.height, 3 * 30 + 2 * 8 + 2 * DS.sheetInset, accuracy: 2, "and shrinks back")
         window.contentView = nil
     }
 }

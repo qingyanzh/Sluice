@@ -32,12 +32,12 @@ enum CodexUsageRefresh {
                         account.usageError = "API 按量计费，无五小时或周额度"
                     } else {
                         let usage = try query(value)
-                        guard !usage.quotas.isEmpty else { throw CodexFailure("服务未提供该账号的用量数据。") }
+                        guard !usage.quotas.isEmpty else { throw CodexFailure("服务未提供该账号的用量数据") }
                         account.usage = usage.quotas; account.resetCredits = usage.resetCredits
                         account.checkedAt = .now; account.usageError = nil
                     }
                 } catch {
-                    account.usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，请检查授权和网络后重试。"
+                    account.usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，请检查授权和网络后重试"
                 }
                 results.withLock { [account] in $0[index] = account }
             }

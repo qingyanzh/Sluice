@@ -80,5 +80,17 @@ mod mrs;
 
 pub mod script;
 pub mod capability;
+pub mod problem;
 pub mod privileged;
 pub mod fakeip;
+
+/// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`) into parsers
+/// that are not public.
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing {
+    pub fn rule_sets(bytes: &[u8]) {
+        let _ = crate::mrs::parse(bytes);
+        let _ = crate::srs::parse(bytes);
+    }
+}

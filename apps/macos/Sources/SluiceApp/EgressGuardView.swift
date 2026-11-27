@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The egress guard page: protection switches, then one card per guarded service.
 struct EgressGuardPage: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
 
     var body: some View {
@@ -22,7 +22,7 @@ struct EgressGuardPage: View {
 /// Protection switches and the guard cards.
 struct EgressGuardView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     @State private var editing: EgressGuardSettings.Entry?
     @State private var editingIsNew = false
@@ -98,7 +98,7 @@ struct EgressGuardView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(settings.entries.isEmpty ? L("选择要守护的服务") : L("受守护的服务")).font(DS.heading)
                     if settings.entries.isEmpty {
-                        Text("还没有守护任何服务，点按一个开始设置它允许的出口 IP").font(DS.small).foregroundStyle(DS.ink3)
+                        Text("暂无守护的服务，点按服务以设置允许的出口 IP").font(DS.small).foregroundStyle(DS.ink3)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -151,9 +151,9 @@ struct EgressGuardView: View {
                     await core.refreshGuardStatus()
                 }
             } cancel: { editing = nil }
-            .environmentObject(core)
+            .environment(core)
         }
-        .alert(String(format: L("移除 %@ 的出口守护？"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
             Button("移除", role: .destructive) {
                 if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }
@@ -774,7 +774,7 @@ struct BlockFeed: View {
 struct BlockDetail: View {
     let block: GuardStatus.Block
     let count: Int
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -836,7 +836,7 @@ struct BlockDetail: View {
 
 /// Adds or edits one guard: what it covers, the exits it allows, and where its traffic goes.
 struct EgressGuardEditor: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State var entry: EgressGuardSettings.Entry
     let isNew: Bool
     let existing: [String]
@@ -999,7 +999,7 @@ struct EgressGuardEditor: View {
                                 findingExits = false
                                 withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }
-                            .environmentObject(core)
+                            .environment(core)
                         }
                 }
                 .padding(.vertical, 8)
@@ -1185,7 +1185,7 @@ struct EgressGuardEditor: View {
             }
             if customNodes.isEmpty {
                 Divider().opacity(0.6)
-                Text("还没有节点").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
+                Text("暂无节点").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
             }
             Divider().opacity(0.6)
             HStack(spacing: 12) {

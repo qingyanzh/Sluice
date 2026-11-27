@@ -342,13 +342,14 @@ struct NodeLibraryMigrationReport: Codable, Equatable {
 
 extension Core {
     var migrationReport: NodeLibraryMigrationReport? {
+        access(keyPath: \.migrationReport)
         guard let data = preferences.data(forKey: NodeLibraryMigrationReport.key) else { return nil }
         return try? JSONDecoder().decode(NodeLibraryMigrationReport.self, from: data)
     }
 
-    private func saveMigrationReport(_ report: NodeLibraryMigrationReport) {
-        objectWillChange.send()
-        if let data = try? JSONEncoder().encode(report) { preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+    fileprivate func saveMigrationReport(_ report: NodeLibraryMigrationReport) {
+        guard let data = try? JSONEncoder().encode(report) else { return }
+        withMutation(keyPath: \.migrationReport) { preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
     }
 
     /// Moves every profile's own nodes into the node library, once (see
@@ -370,7 +371,7 @@ extension Core {
             for (name, _) in originals {
                 for file in store.stateURLs(for: name) { originalStates[file] = .some(try ProfileFileEdits.read(file)) }
             }
-        } catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+        } catch { migrationFailed("\(error.localizedDescription)"); return }
         let managed = texts.filter { if case .managed = ProfileKind.of($0.text) { return true }; return false }.map(\.profile)
         guard texts.contains(where: { NodeLibraryMigration.needsMigration($0.text) }) || !managed.isEmpty || !legacy.isEmpty else {
             saveMigrationReport(NodeLibraryMigrationReport(at: Date(), backup: "", moved: [0, 0, 0], restored: true))
@@ -390,7 +391,7 @@ extension Core {
                 try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent))
             }
         } catch {
-            appendLog(level: "ERROR", message: "节点库迁移没有进行：无法备份（\(error.localizedDescription)）")
+            migrationFailed("无法备份（\(error.localizedDescription)）")
             return
         }
         var report = NodeLibraryMigrationReport(at: Date(), backup: backup.path, moved: [0, 0, 0])
@@ -416,17 +417,17 @@ extension Core {
         // that does not is left alone too, and the move is worked out again without it.
         let check = dir.appendingPathComponent(".sluice-migration-check-\(UUID().uuidString)")
         do { try FileManager.default.createDirectory(at: check, withIntermediateDirectories: true) }
-        catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+        catch { migrationFailed("\(error.localizedDescription)"); return }
         defer { try? FileManager.default.removeItem(at: check) }
         while true {
             do { try result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
-            catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+            catch { migrationFailed("\(error.localizedDescription)"); return }
             var failed = false
             let candidates = updated.map { ($0.key, $0.value.text) } + originals.filter { report.needsAttention[$0.profile] != nil }.map { ($0.profile, $0.text) }
             for (name, text) in candidates {
                 let file = check.appendingPathComponent("check.conf")
                 do { try text.write(to: file, atomically: true, encoding: .utf8) }
-                catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+                catch { migrationFailed("\(error.localizedDescription)"); return }
                 let (status, output) = await runDownloadTool(binary.path, ["check", "--structure", file.path])
                 guard status != 0 else { continue }
                 if updated[name] != nil {
@@ -437,12 +438,12 @@ extension Core {
                     // A managed import may already be unreadable before the move. Only a
                     // newly introduced failure prevents otherwise independent migrations.
                     do { try originalLibrary.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
-                    catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+                    catch { migrationFailed("\(error.localizedDescription)"); return }
                     let (before, _) = await runDownloadTool(binary.path, ["check", "--structure", file.path])
                     do { try result.library.write(to: check.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8) }
-                    catch { appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)"); return }
+                    catch { migrationFailed("\(error.localizedDescription)"); return }
                     if before == 0 {
-                        appendLog(level: "ERROR", message: "节点库迁移没有进行：保留的配置「\(name)」无法与新节点库一起载入")
+                        migrationFailed("保留的配置「\(name)」无法与新节点库一起载入")
                         return
                     }
                 }
@@ -466,7 +467,7 @@ extension Core {
             let nodes = status == 0 ? ((try? JSONDecoder().decode([SubscriptionNode].self, from: Data(output.utf8))) ?? []) : []
             var scope = NodeScope.read(profile.text) ?? NodeScope()
             guard !nodes.isEmpty else {
-                appendLog(level: "ERROR", message: "节点库迁移没有进行：无法列出「\(request.profile)」过滤后保留的节点，原配置保持不变")
+                migrationFailed("无法列出「\(request.profile)」过滤后保留的节点，原配置保持不变")
                 return
             }
             for identity in nodes.compactMap(\.identity) where !scope.nodes.contains(identity) { scope.nodes.append(identity) }
@@ -507,21 +508,26 @@ extension Core {
             if !legacy.isEmpty { changes.append(.init(url: legacyFile, original: Data(legacy.utf8), updated: nil)) }
             try ProfileFileEdits.apply(changes)
         } catch {
-            appendLog(level: "ERROR", message: "节点库迁移没有进行：\(error.localizedDescription)")
+            migrationFailed("\(error.localizedDescription)")
             return
         }
         report.moved = [result.moved.subscriptions, result.moved.nodes, result.moved.chains]
         saveMigrationReport(report)
         refreshProfiles()
-        events.post(.info, title: L("节点已移入节点库"),
-                    detail: String(format: L("订阅 %lld 个、节点 %lld 个、链路 %lld 条，现由所有配置共用，需处理的配置 %lld 份。30 天内可在节点页恢复到升级前"),
-                                   result.moved.subscriptions, result.moved.nodes, result.moved.chains, report.needsAttention.count))
+        events.post(NoticeCatalog.nodesMigrated(subscriptions: result.moved.subscriptions, nodes: result.moved.nodes,
+                                                chains: result.moved.chains, attention: report.needsAttention.count))
         if state == .running { reload() }
         Task { await loadNodeCatalog(force: true) }
     }
 
     /// Puts every file back from the backup the move made, and removes the node library
     /// when there was none before. Profiles keep working with their own nodes again.
+    /// The move did not happen: logged, and told once as a notice.
+    private func migrationFailed(_ reason: String) {
+        appendLog(level: "ERROR", message: "节点库迁移没有进行：\(reason)")
+        report(NoticeCatalog.nodesMigrationFailed(reason))
+    }
+
     func restoreNodeLibraryBackup() async -> String? {
         guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
         guard var report = migrationReport, report.canRestore else { return L("没有可以恢复的备份") }
@@ -581,7 +587,7 @@ extension Core {
             if var report = migrationReport {
                 report.needsAttention.removeValue(forKey: name)
                 if !profile.notes.isEmpty { report.notes[name] = profile.notes }
-                if let data = try? JSONEncoder().encode(report) { objectWillChange.send(); preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+                saveMigrationReport(report)
             }
             refreshProfiles()
             Task { await loadNodeCatalog(force: true) }

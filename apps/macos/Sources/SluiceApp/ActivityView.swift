@@ -5,7 +5,7 @@ import SwiftUI
 /// The dashboard uses one column grid and one card shell for all four metrics.
 struct ActivityView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
     @State private var topBy = 0

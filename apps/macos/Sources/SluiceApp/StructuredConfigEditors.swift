@@ -3,7 +3,7 @@ import AppKit
 
 /// All modes edit ConfigDraft.text. The Config pane owns validation/save/reload.
 struct StructuredConfigEditors: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var text: String
     var section: String
     var parsedDocument: StructuredConfig? = nil
@@ -21,19 +21,19 @@ struct StructuredConfigEditors: View {
     private var allSelected: Bool { !ids.isEmpty && selection.count == ids.count }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        // Lives in a dialog: the dialog supplies the margin and the title with the count, so the
+        // editor is a toolbar over a grouped card, never a page panel (`glassPanel`) of its own.
+        VStack(alignment: .leading, spacing: 12) {
             editorToolbar
-            Text("修改会同步到文本草稿，完成后点击下方的保存按钮")
-                .font(DS.small).foregroundStyle(DS.ink2)
             if document.unparsedCount(in: section) > 0 {
                 Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
                     .font(DS.small).foregroundStyle(DS.warn)
             }
             if let batchError { ErrorText(raw: batchError) }
-            if section == "Rule" { ruleTable } else { groupTable }
+            Group { if section == "Rule" { ruleTable } else { groupTable } }
+                .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .groupedCard()
         }
-        .padding(20)
-        .glassPanel()
         .sheet(item: $ruleEdit) { request in
             RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
                             groups: document.groups.map(\.value.name)) { rule, atTop in
@@ -74,19 +74,12 @@ struct StructuredConfigEditors: View {
 
     private var editorToolbar: some View {
         ViewThatFits(in: .horizontal) {
-            AdaptiveToolbar { editorTitle; Spacer(); selectionSummary; editorActions }
+            AdaptiveToolbar { editorActions; Spacer(); selectionSummary }
             VStack(alignment: .leading, spacing: 12) {
-                HStack { editorTitle; Spacer(); selectionSummary }
                 AdaptiveToolbar { editorActions; Spacer(minLength: 0) }
+                HStack { Spacer(); selectionSummary }
             }
         }
-    }
-
-    private var editorTitle: some View {
-        HStack(spacing: 12) {
-            Text(section == "Rule" ? "规则" : "策略组").font(DS.heading)
-            Text("\(ids.count)").font(DS.small).monospacedDigit().foregroundStyle(DS.ink3)
-        }.fixedSize()
     }
 
     @ViewBuilder private var selectionSummary: some View {
@@ -119,7 +112,7 @@ struct StructuredConfigEditors: View {
     private var ruleTable: some View {
         editorTable(headers: ["类型", "值", "策略", "选项"], weights: [0.30, 0.32, 0.20, 0.18],
                     rows: document.rules.map { ($0.id, [$0.value.type, $0.value.value, $0.value.policy, $0.value.options]) })
-            .overlay { if document.rules.isEmpty { empty("还没有规则", detail: "添加规则后，流量将按从上到下的顺序匹配") } }
+            .overlay { if document.rules.isEmpty { empty("暂无规则", detail: "添加规则后，流量将按从上到下的顺序匹配") } }
     }
 
     private var groupTable: some View {
@@ -139,7 +132,7 @@ struct StructuredConfigEditors: View {
                         if !group.interval.isEmpty { detail += "\n每 " + group.interval + " 秒测试" }
                         return (item.id, [group.name, group.type, detail])
                     })
-            .overlay { if document.strategyGroups.isEmpty { empty("还没有策略组", detail: "添加策略组，将节点组合为手动或自动策略") } }
+            .overlay { if document.strategyGroups.isEmpty { empty("暂无策略组", detail: "添加策略组，将节点组合为手动或自动策略") } }
     }
 
     /// Bounded previews keep long groups from growing into page-sized rows.
@@ -340,19 +333,24 @@ struct RuleConfigSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "从上到下匹配，命中第一条即停止")
+            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中即停止")
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, DS.sheetInset).padding(.top, 20).padding(.bottom, 14)
+                .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 16)
             HStack(alignment: .top, spacing: 0) {
-                typeList.frame(width: 232)
+                typeList.frame(width: 240).padding(.leading, DS.sheetInset).padding(.bottom, 8)
+                // The scroll bar's room is part of the margin, so the form ends where the footer does.
                 ScrollView {
-                    form.padding(.horizontal, DS.sheetInset).padding(.vertical, 14)
-                }
+                    form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 14)
+                }.scrollBarRoom()
             }
-            footer.padding(.horizontal, DS.sheetInset).padding(.top, 6).padding(.bottom, 16)
+            SheetFooter(error: error, primary: isNew ? "添加规则" : "保存", enabled: problem == nil && !rule.policy.isEmpty,
+                        cancel: { dismiss() }, action: save)
+                .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, DS.sheetInset)
         }
-        .frame(width: 860, height: 640).sharpScrollEdges()
-        .background(DS.sheet)
+        .sharpScrollEdges()
+        // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
+        // list and footer lay out their own `DS.sheetInset` edges.
+        .resizableSheet(width: 860, minWidth: 720, minHeight: 560, idealHeight: 640, inset: false)
         .onAppear {
             if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
             if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }
@@ -366,7 +364,6 @@ struct RuleConfigSheet: View {
     private var typeList: some View {
         VStack(alignment: .leading, spacing: 8) {
             SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
-                .padding(.leading, DS.sheetInset).padding(.trailing, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(RuleKind.Category.allCases) { category in
@@ -380,8 +377,10 @@ struct RuleConfigSheet: View {
                         }
                     }
                 }
-                .padding(.leading, DS.sheetInset - 10).padding(.trailing, 8).padding(.vertical, 6)
+                .padding(8)
             }.scrollBarRoom()
+            .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .groupedCard()
         }
     }
 
@@ -437,15 +436,12 @@ struct RuleConfigSheet: View {
                 section("匹配内容") { valueEditor(kind) }
                 if kind.resolves {
                     section("域名请求") {
-                        Toggle(isOn: noResolve) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("不解析域名（no-resolve）").font(DS.label)
-                                Text(noResolve.wrappedValue ? "访问域名时直接跳过这条规则，只判断直接访问 IP 的请求，更快且不会提前发出 DNS 查询"
-                                                            : "访问域名时先解析出 IP 再判断，放在域名规则之后可以减少解析")
-                                    .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.toggleStyle(.switch).controlSize(.small)
-                        .padding(14).groupedCard()
+                        SheetRowGroup {
+                            SheetSwitchRow(title: "不解析域名（no-resolve）",
+                                           detail: noResolve.wrappedValue ? "访问域名时直接跳过这条规则，只判断直接访问 IP 的请求，更快且不会提前发出 DNS 查询"
+                                                                          : "访问域名时先解析出 IP 再判断，放在域名规则之后可以减少解析",
+                                           isOn: noResolve)
+                        }
                     }
                 }
             } else {
@@ -462,9 +458,9 @@ struct RuleConfigSheet: View {
             }
             if isNew && kind?.id != "FINAL" {
                 section("位置") {
-                    GlassSegmented(options: [(false, L("其余所有请求之前"), nil), (true, L("最前面"), nil)], selection: $atTop)
+                    GlassSegmented(options: [(false, L("最终规则之前"), nil), (true, L("规则开头"), nil)], selection: $atTop)
                         .frame(width: 300)
-                    Text(atTop ? "放在第一条，优先于所有已有规则" : "放在兜底规则之前，排在已有规则之后")
+                    Text(atTop ? "排在第一条，先于所有已有规则" : "排在已有规则之后、最终规则之前")
                         .font(DS.caption).foregroundStyle(DS.ink3)
                 }
             }
@@ -546,7 +542,7 @@ struct RuleConfigSheet: View {
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 10)
             }
         }
-        .padding(.horizontal, 14).groupedCard()
+        .padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading).groupedCard()
     }
 
     private var policyPicker: some View {
@@ -565,17 +561,6 @@ struct RuleConfigSheet: View {
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
                    : groups.contains(rule.policy) ? "交给策略组，由它选择节点" : "固定使用这个节点"))
                 .font(DS.caption).foregroundStyle(DS.ink3)
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 10) {
-            if let error { ErrorText(raw: error) }
-            Spacer()
-            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
-            Button(isNew ? "添加规则" : "保存") { save() }
-                .keyboardShortcut(.defaultAction).glassButton(prominent: true)
-                .disabled(problem != nil || rule.policy.isEmpty)
         }
     }
 

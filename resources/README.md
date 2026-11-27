@@ -103,3 +103,9 @@ The generator checks all source hashes before writing. When updating the source 
 review the translations and overrides, refresh the counts/hashes here and in the user docs,
 then run `swift test --filter 'NetworkFeatureTests|IPRegionTranslatorTests'`
 and `cargo test ip_info::tests --offline` when the core API changes.
+
+## Problem codes
+
+`problem-codes.txt` lists every problem code in the order of `Code` in `src/problem.rs`. The
+app catalog (`NoticeCatalog.swift`) has one entry per code; kernel and app tests both read
+this file, so a code added on one side only fails the build.

@@ -404,7 +404,7 @@ impl Store {
             let tx = db.transaction()?;
             tx.execute_batch(migration)?;
             if i == 10 { crate::entitlement::migrate(&tx)?; }
-            tx.pragma_update(None, "user_version", i + 1)?;
+            tx.pragma_update(None, "user_version", i64::try_from(i + 1)?)?;
             tx.commit()?;
         }
         Ok(Store { db: Mutex::new(db) })

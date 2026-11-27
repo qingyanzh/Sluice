@@ -27,6 +27,55 @@ async fn the_rule_index_picks_the_same_rule_as_checking_in_order() {
     }
 }
 
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1000))]
+    /// Random rule lists over overlapping names, suffixes, address ranges and other rule
+    /// kinds: the index picks the same rule as checking every rule in order, for any target.
+    #[test]
+    fn the_rule_index_agrees_with_checking_in_order_on_random_rules(
+        rules in proptest::collection::vec((0usize..9, 0usize..10, 0usize..3), 0..24),
+        targets in proptest::collection::vec((0usize..14, 0usize..3, proptest::option::of(0usize..14)), 1..12),
+    ) {
+        const NAMES: [&str; 10] = ["a.test", "b.a.test", "A.TEST", "c.b.a.test", "test", "other.example", "x.other.example", ".", "a.test.", "shadow.example"];
+        const RANGES: [&str; 10] = ["10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24", "192.168.0.0/16", "0.0.0.0/0", "8.8.8.8/32", "172.16.0.0/12", "10.1.2.3/32", "100.64.0.0/10", "203.0.113.0/24"];
+        const RANGES6: [&str; 3] = ["2001:db8::/32", "2001:db8:1::/48", "::/0"];
+        const HOSTS: [&str; 14] = ["a.test", "b.a.test", "c.b.a.test", "A.Test", "test", "zz.test", "other.example", "x.other.example",
+            "shadow.example", "10.1.2.3", "10.9.9.9", "192.168.1.1", "2001:db8:1::5", "::ffff:10.1.2.3"];
+        const POLICIES: [&str; 3] = ["A", "B", "C"];
+        let mut text = String::from("[Proxy]\nA = direct\nB = direct\nC = direct\n[Rule]\n");
+        for (kind, value, policy) in rules {
+            let p = POLICIES[policy];
+            let line = match kind {
+                0 => format!("DOMAIN,{},{p}", NAMES[value]),
+                1 | 2 => format!("DOMAIN-SUFFIX,{},{p}", NAMES[value]),
+                3 | 4 => format!("IP-CIDR,{},{p},no-resolve", RANGES[value]),
+                5 => format!("IP-CIDR6,{},{p},no-resolve", RANGES6[value % 3]),
+                6 => format!("DOMAIN-KEYWORD,{},{p}", ["shadow", "other", "a"][value % 3]),
+                7 => format!("DST-PORT,{},{p}", [80, 443, 8443][value % 3]),
+                _ => format!("SRC-IP,192.168.1.{},{p}", value),
+            };
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text.push_str("FINAL,DIRECT\n");
+        let config = Config::parse(&text).unwrap();
+        let router = Router::new(&config).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for (host, port, sniffed) in targets {
+            let target = Target::new(HOSTS[host], [80, 443, 8443][port]);
+            let mut ctx = ConnInfo::default();
+            ctx.sniffed_domain = sniffed.map(|i| HOSTS[i].to_string()).filter(|h| h.parse::<std::net::IpAddr>().is_err());
+            ctx.src = Some("192.168.1.3:5000".parse().unwrap());
+            let (indexed, ordered) = runtime.block_on(async {
+                let i = router.match_rule(&target, &ctx).await;
+                let o = router.match_rule_in_order(&target, &ctx).await;
+                ((i.matcher.to_string(), i.policy.clone()), (o.matcher.to_string(), o.policy.clone()))
+            });
+            proptest::prop_assert_eq!(indexed, ordered, "{}:{} sniffed {:?} in\n{}", HOSTS[host], target.port, ctx.sniffed_domain, text);
+        }
+    }
+}
+
 /// A node's `interface=` and `block-quic=true` survive the profile round trip; the node's
 /// own connections resolve the interface first (a missing one fails instead of leaving
 /// by the usual egress), and QUIC through a `block-quic` node fails at once.
@@ -277,7 +326,7 @@ async fn subnet_changes_route_in_order_without_reloading_and_exposes_parameters(
 fn smart_reload_preserves_only_unchanged_proxy_identity() {
     let old = router("[Proxy]\nA = trojan,a.example,443,password=old\nB = trojan,b.example,443,password=keep\nRemoved = trojan,removed.example,443,password=gone\n[Proxy Group]\nSmart = smart,B,A,Removed\n[Rule]\nFINAL,Smart\n");
     {
-        let mut quality = old.quality.lock().unwrap();
+        let mut quality = old.quality.lock();
         for _ in 0..12 { quality.record("A", Some("site.test"), Some(20000)); }
         quality.record("B", Some("site.test"), None);
         quality.record("Removed", Some("site.test"), None);
@@ -317,7 +366,7 @@ async fn smart_retries_a_failed_handshake_through_select_and_subnet_and_observes
     assert_eq!(r.decide(&target).await.unwrap().outbound, "Good");
     assert_eq!(r.groups()[0].selected, "Good");
     assert_eq!(r.decide(&target).await.unwrap().path, vec!["Main", "Network", "Pool", "Adaptive", "Good"]);
-    let sites = r.quality.lock().unwrap();
+    let sites = r.quality.lock();
     assert_eq!(sites.candidates(&["Bad".into(), "Good".into()], "Bad", Some("target.test"), &[])[0], "Good");
     for member in ["DIRECT", "REJECT", "Nested"] {
         let cfg = Config::parse(&format!("[Proxy Group]\nNested = select,DIRECT\nSmart = smart,{member}\n[Rule]\nFINAL,Smart\n")).unwrap();
@@ -378,7 +427,7 @@ fn persistent_balance_is_stable_across_order_and_avoids_failed_nodes() {
         assert_eq!(reordered.resolve_for("Pool",Some(&target)).unwrap(),name);
     }
     assert_eq!(selected.len(),3);
-    first.latency.write().unwrap().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
+    first.latency.write().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
     for i in 0..100 {assert_ne!(first.resolve_for("Pool",Some(&Target::new(&format!("site-{i}.example"),443))).unwrap(),"B");}
 }
 
@@ -588,7 +637,7 @@ async fn probes_reject_http_errors_and_redirects_instead_of_recording_fast_succe
     for status in [302, 403, 407, 500] {
         let error = r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.err().unwrap();
         assert!(error.to_string().contains(&format!("HTTP {status}")));
-        assert!(r.latency.read().unwrap()["DIRECT"].latency_ms.is_none());
+        assert!(r.latency.read()["DIRECT"].latency_ms.is_none());
     }
     assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.unwrap().status, 204);
     server.await.unwrap();
@@ -658,7 +707,7 @@ async fn health_errors_are_stored_exposed_and_inherited() {
     assert!(r.check_group("missing").await.is_none());
     let chained = HealthCheck::from_result(Err(anyhow!("bad signature").context("TLS handshake")));
     assert_eq!(chained.error.as_deref(), Some("TLS handshake: bad signature"));
-    r.latency.write().unwrap().insert("REJECT".into(), HealthCheck::from_result(Ok(12)));
+    r.latency.write().insert("REJECT".into(), HealthCheck::from_result(Ok(12)));
     let status = &r.groups()[0].options[0];
     assert_eq!(status.latency, Some(Some(12)));
     assert!(status.error.is_none());
@@ -704,6 +753,18 @@ async fn selection() {
     assert_eq!(decide(&r, "google.com").await.1, "DIRECT");
     assert!(r.select("Proxy", "REJECT").is_err());
     assert!(r.select("Nope", "A").is_err());
+}
+
+/// A selection or mode change tells event listeners to read the policies again.
+#[tokio::test]
+async fn routing_changes_send_a_policies_event() {
+    let r = router(CONF);
+    let mut events = crate::live::subscribe();
+    r.select("Proxy", "DIRECT").unwrap();
+    r.set_mode(Mode::Global);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while events.recv().await.unwrap().kind != "policies" {}
+    }).await.expect("a policies event");
 }
 
 #[tokio::test]
@@ -815,7 +876,7 @@ FINAL,DIRECT
 async fn rule_set_with_extended_lines() {
     let r = router("[Rule]\nRULE-SET,inline.list,REJECT\nFINAL,DIRECT\n");
     let set = r.rule_sets().pop().unwrap();
-    *set.data.write().unwrap() = crate::ruleset::SetData::parse("PROCESS-NAME,curl\nDST-PORT,22\n", crate::ruleset::SetKind::Rules).0;
+    *set.data.write() = crate::ruleset::SetData::parse("PROCESS-NAME,curl\nDST-PORT,22\n", crate::ruleset::SetKind::Rules).0;
     let ctx = || ConnInfo::new(Proto::Tcp, None, None, 0).with_process("curl");
     assert_eq!(decide_ctx(&r, "x.org", ctx()).await, "RULE-SET,inline.list");
     let other = ConnInfo::new(Proto::Tcp, None, None, 0).with_process("wget");
@@ -873,7 +934,7 @@ async fn native_geosite_routes_domains_and_combinations() {
     let sets = r.rule_sets();
     assert_eq!(sets.len(), 1, "repeated categories share a loaded database view");
     assert_eq!(sets[0].source, "local.dat");
-    *sets[0].data.write().unwrap() = crate::geosite::parse(&crate::geosite::tests::fixture(), "category-ads-all").unwrap();
+    *sets[0].data.write() = crate::geosite::parse(&crate::geosite::tests::fixture(), "category-ads-all").unwrap();
     for domain in ["x.ads.example", "exact.example", "ad12.example.org", "ad-keyword.test"] {
         let (rule, outbound) = decide(&r, domain).await;
         assert!(rule.starts_with("AND,((GEOSITE,category-ads-all)"));
@@ -884,7 +945,7 @@ async fn native_geosite_routes_domains_and_combinations() {
     assert_eq!(decide(&r, "1.1.1.1").await.1, "DIRECT");
     let inverted = router("[Rule]\nGEOSITE,!category-ads-all,REJECT\nFINAL,DIRECT\n");
     assert_eq!(decide(&inverted, "normal.example").await.1, "DIRECT", "unloaded negated sets never match");
-    *inverted.rule_sets()[0].data.write().unwrap() = crate::geosite::parse(&crate::geosite::tests::fixture(), "!category-ads-all").unwrap();
+    *inverted.rule_sets()[0].data.write() = crate::geosite::parse(&crate::geosite::tests::fixture(), "!category-ads-all").unwrap();
     assert_eq!(decide(&inverted, "normal.example").await.1, "REJECT");
     assert_eq!(decide(&inverted, "ads.example").await.1, "DIRECT");
     assert_eq!(decide(&inverted, "1.1.1.1").await.1, "DIRECT");

@@ -23,7 +23,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
+use parking_lot::{Mutex, RwLock};
 use std::time::Duration;
 
 /// Offsets 0..3 are the network address, the TUN address and the DNS address; the last
@@ -141,7 +142,7 @@ impl Pool {
 
     pub fn stats(&self) -> &Stats { &self.stats }
 
-    pub fn len(&self) -> usize { self.table.lock().unwrap().by_offset.len() }
+    pub fn len(&self) -> usize { self.table.lock().by_offset.len() }
 
     pub fn is_empty(&self) -> bool { self.len() == 0 }
 
@@ -149,7 +150,7 @@ impl Pool {
     pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> {
         if !self.contains(ip) { return None; }
         let offset = u32::from(ip) - self.net;
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         let name = table.by_offset.get(&offset)?.name.clone();
         touch(&mut table, offset, crate::live::now_ms());
         Some(name)
@@ -160,7 +161,7 @@ impl Pool {
     pub fn alloc(&self, name: &str) -> Ipv4Addr {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
         let now = crate::live::now_ms();
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         if let Some(&offset) = table.by_name.get(&name) {
             touch(&mut table, offset, now);
             return self.addr(offset);
@@ -206,7 +207,7 @@ impl Pool {
             ((FIRST_OFFSET..self.size - 1).contains(&offset) && valid_name(name)).then_some((used, offset, name))
         }).collect();
         rows.sort_by_key(|(used, offset, _)| (*used, *offset));
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         for (used_ms, offset, name) in rows {
             if table.by_offset.contains_key(&offset) || table.by_name.contains_key(name) { continue; }
             table.seq += 1;
@@ -221,7 +222,7 @@ impl Pool {
     }
 
     fn render(&self) -> Option<String> {
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         if !table.dirty { return None; }
         table.dirty = false;
         let mut text = header(&self.range());
@@ -240,7 +241,7 @@ impl Pool {
         match crate::resource_cache::atomic_write(&store.path, text.as_bytes(), store.uid, None) {
             Ok(()) => Ok(true),
             Err(error) => {
-                self.table.lock().unwrap().dirty = true;
+                self.table.lock().dirty = true;
                 Err(error)
             }
         }
@@ -314,7 +315,7 @@ pub fn current() -> Option<Arc<Pool>> {
     #[cfg(test)]
     { TEST_POOL.with(|pool| pool.borrow().clone()) }
     #[cfg(not(test))]
-    { CURRENT.read().unwrap().clone() }
+    { CURRENT.read().clone() }
 }
 
 /// Whether `ip` is one of the addresses of the running enhanced mode.
@@ -329,7 +330,7 @@ pub fn install(pool: Arc<Pool>) -> Installed {
     #[cfg(test)]
     TEST_POOL.with(|slot| *slot.borrow_mut() = Some(pool.clone()));
     #[cfg(not(test))]
-    { *CURRENT.write().unwrap() = Some(pool.clone()); }
+    { *CURRENT.write() = Some(pool.clone()); }
     report(&pool, None);
     if pool.store.is_some() && tokio::runtime::Handle::try_current().is_ok() {
         let weak = Arc::downgrade(&pool);
@@ -357,7 +358,7 @@ impl Drop for Installed {
         TEST_POOL.with(|slot| { if slot.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *slot.borrow_mut() = None; } });
         #[cfg(not(test))]
         {
-            let mut current = CURRENT.write().unwrap();
+            let mut current = CURRENT.write();
             if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *current = None; }
         }
         crate::capability::set("fake-ip", "off", "");
@@ -383,8 +384,57 @@ fn report(pool: &Pool, error: Option<&std::io::Error>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn pool(prefix: u8) -> Pool { Pool::new(Ipv4Addr::new(198, 18, 0, 0), prefix) }
+
+    #[derive(Clone, Debug)]
+    enum Op { Alloc(usize, bool), Lookup(u32) }
+
+    proptest! {
+        /// Any sequence of allocations and lookups on a small table behaves like a plain
+        /// least-recently-used map from names to addresses: a name keeps its address, a new
+        /// name takes a never-used address or the least recently used one, and an address
+        /// names back the name that holds it (a lookup counts as use).
+        #[test]
+        fn the_table_is_a_least_recently_used_map(ops in proptest::collection::vec(
+            prop_oneof![(0usize..24, any::<bool>()).prop_map(|(n, upper)| Op::Alloc(n, upper)), (0u32..16).prop_map(Op::Lookup)], 1..200)) {
+            let p = pool(28); // 16 addresses, 12 usable
+            let capacity = 16 - FIRST_OFFSET as usize - 1;
+            let mut owner: std::collections::HashMap<u32, String> = Default::default();
+            let mut recency: Vec<String> = Vec::new(); // least recent first
+            let touch = |recency: &mut Vec<String>, name: &str| { recency.retain(|n| n != name); recency.push(name.to_string()); };
+            for op in ops {
+                match op {
+                    Op::Alloc(n, upper) => {
+                        let name = format!("host{n}.example");
+                        let asked = if upper { format!("{}.", name.to_ascii_uppercase()) } else { name.clone() };
+                        let ip = p.alloc(&asked);
+                        let offset = u32::from(ip) - u32::from(Ipv4Addr::new(198, 18, 0, 0));
+                        prop_assert!((FIRST_OFFSET..15).contains(&offset), "{ip} is a usable address");
+                        if let Some((&held, _)) = owner.iter().find(|(_, n)| **n == name) {
+                            prop_assert_eq!(offset, held, "{} keeps its address", name);
+                        } else if owner.len() == capacity {
+                            let oldest = recency.remove(0);
+                            let (&taken, _) = owner.iter().find(|(_, n)| **n == oldest).unwrap();
+                            prop_assert_eq!(offset, taken, "{} takes {}'s address, the least recently used", name, oldest);
+                            owner.insert(taken, name.clone());
+                        } else {
+                            prop_assert!(!owner.contains_key(&offset), "{} gets a free address", name);
+                            owner.insert(offset, name.clone());
+                        }
+                        touch(&mut recency, &name);
+                    }
+                    Op::Lookup(offset) => {
+                        let found = p.lookup(Ipv4Addr::from(u32::from(Ipv4Addr::new(198, 18, 0, 0)) + offset));
+                        prop_assert_eq!(found.as_ref(), owner.get(&offset));
+                        if let Some(name) = found { touch(&mut recency, &name); }
+                    }
+                }
+                prop_assert_eq!(p.len(), owner.len());
+            }
+        }
+    }
 
     #[test]
     fn names_keep_their_address_and_addresses_name_them_back() {

@@ -274,7 +274,7 @@ struct SheetFooter: View {
 /// core (`sluice import-nodes`) into the node library. Shows what was added and why
 /// anything was skipped.
 struct AddNodeSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var error: String?
@@ -298,9 +298,9 @@ struct AddNodeSheet: View {
                     }
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
                         Label { Text("\(node.name)：\(node.explanation)").font(DS.small).foregroundStyle(DS.ink2) }
-                            icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn) }
+                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : DS.warn) }
                     }
-                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条无法使用"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
+                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
                 }
             }
             SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=你的密码",
@@ -318,7 +318,7 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy)
+        .fittedSheet(width: 600).disabled(busy)
     }
 
     private func chooseFile() {
@@ -342,7 +342,7 @@ struct AddNodeSheet: View {
 /// added to the node library for every profile. The same address and User-Agent is the
 /// subscription already there.
 struct AddSubscriptionSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var url = ""
@@ -416,7 +416,7 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600)
+        .fittedSheet(width: 600)
         .interactiveDismissDisabled(saving)
     }
 }

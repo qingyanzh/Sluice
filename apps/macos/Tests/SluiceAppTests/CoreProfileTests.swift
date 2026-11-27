@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import SluiceApp
 
@@ -204,15 +205,16 @@ extension CoreProfileTests {
         await core.startValidated { _, path in
             XCTAssertEqual(path, core.configPath)
             XCTAssertTrue(core.validatingStart)
-            return "error: line 7: unknown policy Missing"
+            return "error: line 7: unknown policy Missing\n@problem {\"code\":\"config.line\",\"line\":7,\"raw\":\"line 7: unknown policy Missing\"}"
         }
         XCTAssertFalse(core.isActive)
         XCTAssertFalse(core.validatingStart)
-        XCTAssertEqual(core.lastActionError, "启动失败：error: line 7: unknown policy Missing")
+        XCTAssertTrue(core.lastActionError?.hasPrefix("启动失败：error: line 7: unknown policy Missing") == true)
         XCTAssertEqual(core.logs.last?.level, "ERROR")
         XCTAssertEqual(core.logs.last?.message, core.lastActionError)
         XCTAssertNil(core.problemNotice)
-        XCTAssertEqual(core.events.items.first?.title, "配置第 7 行有误")
+        XCTAssertEqual(core.events.items.first?.title, "启动未完成")
+        XCTAssertEqual(core.events.items.first?.hint, "配置第 7 行有误，内核未载入此配置")
         core.events.markRead()
         await core.startValidated { _, _ in "error: line 7: unknown policy Missing" }
         XCTAssertNil(core.problemNotice)
@@ -332,5 +334,62 @@ extension CoreProfileTests {
         XCTAssertEqual(core.enhancedModeReturnTarget, .off)
         defaults.set(TakeoverMode.enhanced.rawValue, forKey: Core.enhancedModeReturnKey)
         XCTAssertEqual(core.enhancedModeReturnTarget, .off, "A damaged prior-mode preference must not re-enable enhanced mode")
+    }
+}
+
+extension CoreProfileTests {
+    /// Results arriving together are applied in one pass: the number of change
+    /// notifications does not grow with the number of nodes.
+    @MainActor
+    func testNodeResultsArrivingTogetherAreAppliedInOnePass() throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        let names = (1...40).map { "N\($0)" }
+        core.updateGroups([PolicyGroup(group: "Proxy", type: "select", selected: "N1", options: names.map { GroupOption(name: $0, latencyMs: nil) })])
+        var tokens: [String: UUID] = [:]
+        for name in names {
+            let token = UUID()
+            tokens[name] = token
+            core.nodeTestTokens[name] = token
+        }
+        core.testingNodes = Set(names)
+        for (index, name) in names.enumerated() {
+            let failed = index == 0
+            core.queueNodeResult(.init(node: name, token: tokens[name]!, path: core.configPath,
+                result: NodeTestResult(node: name, outbound: name, ok: !failed, connectMs: 1, latencyMs: failed ? nil : 100 + index,
+                                       status: failed ? nil : 204, error: failed ? "timed out" : nil),
+                warning: failed ? "测试 N1 未完成：timed out" : nil, date: Date()))
+        }
+        // Count every write to what a view showing test state or groups reads. onChange fires
+        // once per registration, so registering again inside it counts each write.
+        var notifications = 0
+        func count() {
+            withObservationTracking {
+                _ = (core.nodeTests, core.nodeLatencies, core.automaticMeasuredAt, core.policyGroups, core.catalogGroups,
+                     core.testingNodes, core.batchPendingNodes)
+            } onChange: { notifications += 1; MainActor.assumeIsolated { count() } }
+        }
+        count()
+        core.flushNodeResults()
+        XCTAssertLessThanOrEqual(notifications, 10, "40 results must not publish per node")
+        XCTAssertTrue(core.testingNodes.isEmpty)
+        XCTAssertTrue(core.nodeTestTokens.isEmpty)
+        XCTAssertEqual(core.nodeLatencies["N1"], -1)
+        XCTAssertEqual(core.nodeLatencies["N40"], 139)
+        XCTAssertEqual(core.policyGroups.first?.options.last?.latencyMs, 139)
+        XCTAssertEqual(core.nodeTests["N1"]?.error, "timed out")
+    }
+
+    /// A result for a test that was replaced or belongs to another profile is dropped.
+    @MainActor
+    func testStaleNodeResultsAreDropped() throws {
+        let core = Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"), discoverExisting: false)
+        core.nodeTestTokens["HK"] = UUID()
+        core.testingNodes = ["HK"]
+        core.queueNodeResult(.init(node: "HK", token: UUID(), path: core.configPath,
+            result: NodeTestResult(node: "HK", outbound: "HK", ok: true, connectMs: 1, latencyMs: 5, status: 204, error: nil),
+            warning: nil, date: Date()))
+        core.flushNodeResults()
+        XCTAssertNil(core.nodeLatencies["HK"])
+        XCTAssertEqual(core.testingNodes, ["HK"], "the newer test is still running")
     }
 }

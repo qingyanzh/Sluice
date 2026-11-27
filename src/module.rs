@@ -104,8 +104,8 @@ pub struct ModuleStatus {
     /// The module does not apply here (`#!system`, `#!requirement`).
     pub skipped: Option<String>,
     /// The latest download failed or was not a usable module: the last usable copy applies.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "crate::problem::serialize_text")]
+    pub stale: Option<crate::problem::Failure>,
     /// Lines left out because Sluice does not support them or this profile lacks what they
     /// refer to, each with the reason; the rest of the module applies.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -536,7 +536,7 @@ mod tests {
                 assert!(blocked(&cfg), "attempt {attempt}: the last usable copy still applies");
                 let status = &cfg.module_status[0];
                 assert_eq!(status.error, None, "attempt {attempt}");
-                assert!(status.stale.as_deref().is_some_and(|e| !e.is_empty()), "attempt {attempt}: the failed update is reported");
+                assert!(status.stale.as_ref().is_some_and(|e| !e.raw.is_empty()), "attempt {attempt}: the failed update is reported");
                 assert_eq!(std::fs::read_to_string(&cached).unwrap(), good, "attempt {attempt}: the cache keeps the usable copy");
             }
         }).await;

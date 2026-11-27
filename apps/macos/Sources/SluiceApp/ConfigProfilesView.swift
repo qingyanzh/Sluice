@@ -50,7 +50,7 @@ struct ProfileNameSheet: View {
             SheetFooter(error: error, primary: "保存", enabled: !name.isEmpty && !busy,
                         cancel: { dismiss() }, action: save)
         }
-        .padding(28).fittedSheet(width: 460)
+        .fittedSheet(width: 460)
         .onAppear { focused = true }
     }
 

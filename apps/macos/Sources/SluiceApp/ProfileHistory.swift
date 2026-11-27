@@ -72,18 +72,53 @@ enum ProfileHistory {
     enum Change: Equatable { case same, added, removed }
     struct Line: Equatable { let change: Change; let text: String }
 
+    /// What restoring `version` does to `current`: `.added` lines come back, `.removed` lines
+    /// go. The window's summary, each row's count and the line marks all read this one
+    /// direction, so a line never says "加回" above and "−" beside it.
+    static func restoring(_ version: String, over current: String) -> [Line] {
+        diff(current, version)
+    }
+
+    /// Versions grouped by day, newest day first, in the order given within a day.
+    static func days(_ entries: [Entry], calendar: Calendar = .current) -> [(day: Date, entries: [Entry])] {
+        var out: [(day: Date, entries: [Entry])] = []
+        for entry in entries {
+            let day = calendar.startOfDay(for: entry.date)
+            if out.last?.day == day { out[out.count - 1].entries.append(entry) } else { out.append((day, [entry])) }
+        }
+        return out
+    }
+
+    /// A day's heading: 今天, 昨天, or the date with its weekday (and the year when it is not this one).
+    static func dayTitle(_ day: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        if calendar.isDate(day, inSameDayAs: now) { return L("今天") }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(day, inSameDayAs: yesterday) { return L("昨天") }
+        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+        var style: Date.FormatStyle = sameYear ? .dateTime.month().day().weekday() : .dateTime.year().month().day().weekday()
+        style.calendar = calendar; style.timeZone = calendar.timeZone
+        return style.locale(locale).format(day)
+    }
+
+    /// A version's name inside its day: the time alone.
+    static func timeTitle(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        var style: Date.FormatStyle = .dateTime.hour().minute().second()
+        style.calendar = calendar; style.timeZone = calendar.timeZone
+        return style.locale(locale).format(date)
+    }
+
+    /// One line on what a restore does, naming only the parts that happen.
+    static func restoreSummary(added: Int, removed: Int) -> String {
+        switch (added, removed) {
+        case (0, 0): return L("与当前配置相同")
+        case (_, 0): return String(format: L("恢复后加回 %lld 行"), added)
+        case (0, _): return String(format: L("恢复后删去 %lld 行"), removed)
+        default: return String(format: L("恢复后加回 %lld 行，删去 %lld 行"), added, removed)
+        }
+    }
+
     /// Lines of `old` and `new` marked as kept, added or removed. Common lines at both ends are
     /// matched directly; the middle uses a longest-common-subsequence table when it is small
     /// enough, and is otherwise shown as removed then added.
-    /// A version's name in the list, on one line: the day and the time, with the year only
-    /// when it is not this one ("11月26日 晚上11:49:20").
-    static func rowTitle(_ date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-        let day: Date.FormatStyle = sameYear ? .dateTime.month().day() : .dateTime.year().month().day()
-        let time: Date.FormatStyle = .dateTime.hour().minute().second()
-        return day.locale(locale).format(date) + " " + time.locale(locale).format(date)
-    }
-
     static func diff(_ old: String, _ new: String, budget: Int = 4_000_000) -> [Line] {
         let a = old.components(separatedBy: "\n"), b = new.components(separatedBy: "\n")
         var head = 0
@@ -121,13 +156,17 @@ enum ProfileHistory {
 
 import SwiftUI
 
-/// “历史版本”: the active profile's kept versions on the left, the difference from what is
-/// saved now on the right, and a checked restore.
+/// “历史版本”: the active profile's kept versions on the left, grouped by day, each with what
+/// restoring it would change; on the right that change line by line; then a checked restore.
+/// Built from the sheet parts (docs/design-language.md, "Dialogs"): content on grouped cards,
+/// rows selected with `rowHighlight`, never the system list's blue selection.
 struct ProfileHistorySheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [ProfileHistory.Entry] = []
+    @State private var changes: [URL: (added: Int, removed: Int)] = [:]
     @State private var selected: ProfileHistory.Entry?
+    @State private var hovered: URL?
     @State private var old = ""
     @State private var current = ""
     @State private var error: String?
@@ -138,67 +177,139 @@ struct ProfileHistorySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "clock.arrow.circlepath", title: "历史版本",
-                        detail: "每次在 Sluice 里保存配置前都会留下原来的版本，最多 50 个。恢复也会先留下当前版本，可以再恢复回来")
+                        detail: "每次保存配置前都会留下原来的版本，最多 50 个。恢复也会先留下当前版本，可以再恢复回来",
+                        trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
             if entries.isEmpty {
-                Text("还没有历史版本：下次保存配置后会出现在这里").font(DS.small).foregroundStyle(DS.ink2)
-                    .frame(maxWidth: .infinity, minHeight: 200)
-            } else {
-                HStack(alignment: .top, spacing: 12) {
-                    List(entries, selection: Binding(get: { selected?.id }, set: { id in select(entries.first { $0.id == id }) })) { entry in
-                        // One line per fact; the size follows the row's selection (white on blue).
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(ProfileHistory.rowTitle(entry.date)).font(DS.label).monospacedDigit().lineLimit(1)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).font(DS.small)
-                                .cellForeground(DS.ink2, soft: true)
-                        }
-                        .padding(.vertical, 2)
-                        .tag(entry.id)
-                    }
-                    .frame(width: 236)
-                    diffView
+                VStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 26, weight: .regular)).foregroundStyle(DS.iconRest)
+                    Text("暂无历史版本，保存配置后显示在这里").font(DS.small).foregroundStyle(DS.ink2)
                 }
-                .frame(minHeight: 360)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .groupedCard()
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    versionList.frame(width: 232)
+                    diffCard
+                }
+                .frame(maxHeight: .infinity)
             }
             SheetFooter(error: error, primary: busy ? "正在恢复…" : "恢复此版本", enabled: selected != nil && !busy && old != current,
                         cancel: { dismiss() }, action: restore)
         }
-        .padding(DS.sheetInset)
-        .frame(width: 820)
+        
+        .resizableSheet(width: 860, minWidth: 640, minHeight: 460, idealHeight: 600)
         .onAppear(perform: load)
     }
 
-    private var diffView: some View {
-        let lines = ProfileHistory.diff(old, current)
+    // MARK: versions
+
+    private var versionList: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                ForEach(ProfileHistory.days(entries), id: \.day) { day in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(ProfileHistory.dayTitle(day.day)).font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
+                        VStack(spacing: 0) {
+                            ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
+                                // No hairline against a lifted row: the highlight is its own edge.
+                                if index > 0 {
+                                    Divider().padding(.leading, 12)
+                                        .opacity(lifted(day.entries[index - 1]) || lifted(entry) ? 0 : 0.6)
+                                }
+                                versionRow(entry)
+                            }
+                        }
+                        .groupedCard()
+                    }
+                }
+            }
+            .padding(1)
+        }
+        .scrollIndicators(.automatic)
+        .focusable()
+        .focusEffectDisabled()
+        // ↑/↓ moves through the versions, as in the rules list.
+        .onMoveCommand { direction in
+            guard let index = entries.firstIndex(where: { $0.id == selected?.id }) else { return }
+            let next = direction == .up ? index - 1 : direction == .down ? index + 1 : index
+            if entries.indices.contains(next) { select(entries[next]) }
+        }
+    }
+
+    private func lifted(_ entry: ProfileHistory.Entry) -> Bool { entry.id == selected?.id || entry.id == hovered }
+
+    private func versionRow(_ entry: ProfileHistory.Entry) -> some View {
+        let isSelected = entry.id == selected?.id
+        return Button { select(entry) } label: {
+            HStack(spacing: 8) {
+                Text(ProfileHistory.timeTitle(entry.date)).font(isSelected ? DS.labelStrong : DS.label).monospacedDigit().lineLimit(1)
+                Spacer(minLength: 6)
+                ChangeCount(change: changes[entry.id])
+            }
+            .padding(.horizontal, 12).frame(minHeight: 40)
+            .rowHighlight(selected: isSelected, hovering: hovered == entry.id, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? entry.id : (hovered == entry.id ? nil : hovered) } }
+        .animation(DS.spring, value: isSelected)
+    }
+
+    // MARK: difference
+
+    private var diffCard: some View {
+        let lines = ProfileHistory.restoring(old, over: current)
         let changed = lines.indices.filter { lines[$0].change != .same }
         // Changed lines with three lines of context around each, as `diff -U3` shows them.
         let shown = Set(changed.flatMap { max(0, $0 - 3)...min(lines.count - 1, $0 + 3) }).sorted()
         let (added, removed) = ProfileHistory.counts(lines)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(changed.isEmpty ? L("与当前配置相同") : String(format: L("恢复后：删去 %lld 行，加回 %lld 行"), added, removed))
-                .font(DS.small).foregroundStyle(DS.ink2)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(shown.enumerated()), id: \.element) { position, index in
-                        if position > 0, shown[position - 1] != index - 1 { Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink3) }
-                        // The diff reads from the old version to the current one; restoring undoes it.
-                        let line = lines[index]
-                        Text((line.change == .added ? "+ " : line.change == .removed ? "− " : "  ") + line.text)
-                            .font(DS.codeSmall)
-                            .foregroundStyle(line.change == .same ? DS.ink2 : DS.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(line.change == .added ? DS.ok.opacity(0.12) : line.change == .removed ? DS.fail.opacity(0.12) : .clear)
-                            .textSelection(.enabled)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(ProfileHistory.restoreSummary(added: added, removed: removed)).font(DS.labelStrong)
+                Spacer(minLength: 8)
+                if let selected {
+                    Text(ProfileHistory.dayTitle(selected.date) + " " + ProfileHistory.timeTitle(selected.date))
+                        .font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 16).frame(minHeight: 44)
+            Divider().opacity(0.6)
+            if changed.isEmpty {
+                Text("这个版本与现在保存的配置完全一样，不需要恢复").font(DS.small).foregroundStyle(DS.ink2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.element) { position, index in
+                            if position > 0, shown[position - 1] != index - 1 {
+                                Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink3).padding(.leading, 30).padding(.vertical, 2)
+                            }
+                            DiffLine(line: lines[index])
+                        }
                     }
+                    .padding(.vertical, 8)
+                    .textSelection(.enabled)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .groupedCard()
     }
 
     private func load() {
         current = core.readConfig()
         entries = ProfileHistory.entries(for: profile)
         select(entries.first)
+        let versions = entries.map(\.url), now = current
+        Task.detached(priority: .userInitiated) {
+            var found: [URL: (added: Int, removed: Int)] = [:]
+            for url in versions {
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                found[url] = ProfileHistory.counts(ProfileHistory.restoring(text, over: now))
+            }
+            let result = found
+            await MainActor.run { if current == now { changes = result } }
+        }
     }
 
     private func select(_ entry: ProfileHistory.Entry?) {
@@ -216,5 +327,48 @@ struct ProfileHistorySheet: View {
             if let failure = await core.saveConfig(text, expected: expected) { error = failure; return }
             dismiss()
         }
+    }
+}
+
+/// What restoring a version changes, at the end of its row: "+2 −1" (lines it brings back in
+/// green, lines it removes in red), "相同" when nothing, nothing while it is being worked out.
+private struct ChangeCount: View {
+    let change: (added: Int, removed: Int)?
+    var body: some View {
+        HStack(spacing: 6) {
+            if let change {
+                if change.added == 0, change.removed == 0 {
+                    Text("相同").foregroundStyle(DS.ink3)
+                } else {
+                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(DS.ok) }
+                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(DS.fail) }
+                }
+            }
+        }
+        .font(DS.caption.monospacedDigit())
+    }
+}
+
+/// One line of a restore's difference: a sign column, then the text, on a faint wash of
+/// its colour across the whole card when it changes.
+private struct DiffLine: View {
+    let line: ProfileHistory.Line
+    var body: some View {
+        let tone: Color? = line.change == .added ? DS.ok : line.change == .removed ? DS.fail : nil
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(verbatim: line.change == .added ? "+" : line.change == .removed ? "−" : "")
+                .foregroundStyle(tone ?? DS.ink3)
+                .frame(width: 30)
+            // Long lines wrap inside the card rather than scrolling sideways.
+            Text(verbatim: line.text.isEmpty ? " " : line.text)
+                .foregroundStyle(tone == nil ? DS.ink2 : DS.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, 16)
+        }
+        .font(DS.codeSmall)
+        .padding(.vertical, 1.5)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .background(tone.map { $0.opacity(0.12) } ?? .clear)
     }
 }

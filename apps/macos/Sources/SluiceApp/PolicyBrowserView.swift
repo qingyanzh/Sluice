@@ -138,7 +138,7 @@ private struct GlobalOutboundPicker: View {
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(DS.ink3)
-                    TextField("搜索策略组或节点", text: $filter).textFieldStyle(.plain)
+                    TextField("搜索节点或策略组", text: $filter).textFieldStyle(.plain)
                     if !filter.isEmpty {
                         Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
                             .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
@@ -195,7 +195,7 @@ private struct GlobalOutboundOption: View {
 
 struct PolicyView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
     @Environment(\.openWindow) private var openWindow
@@ -222,7 +222,7 @@ struct PolicyView: View {
                 if core.loadingCatalog && core.strategyGroups.isEmpty {
                     ProgressView("正在读取策略组…").font(DS.small).frame(maxWidth: .infinity).padding(.vertical, 40)
                 } else if groups.isEmpty {
-                    EmptyState(icon: "square.stack", title: filter.isEmpty ? "还没有策略组" : "没有匹配的策略组",
+                    EmptyState(icon: "square.stack", title: filter.isEmpty ? "暂无策略组" : "没有匹配的策略组",
                                detail: filter.isEmpty ? "新建策略组，从任意订阅挑选节点" : "清除搜索后查看全部策略组",
                                action: filter.isEmpty ? ("新建策略组", { edit(nil) }) : ("清除搜索", { filter = "" }))
                         .padding(.vertical, 40)
@@ -243,14 +243,14 @@ struct PolicyView: View {
                         }
                     }
                 }
-                PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量走默认出口", action: ("查看规则", { core.requestedPane = .rule }))
+                PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量使用默认出口", action: ("查看规则", { core.requestedPane = .rule }))
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
         }
         .paneHeader {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
-                SearchField(prompt: "搜索策略组或节点", text: $filter, width: 240)
+                SearchField(prompt: "搜索节点或策略组", text: $filter, width: 240)
             } trailing: {
                 Button { openWindow(id: "policy-flow") } label: { Label("引用关系", systemImage: "point.3.connected.trianglepath.dotted") }
                     .glassButton().adaptiveAction("引用关系", help: "规则、策略组和节点之间的引用关系")
@@ -325,7 +325,7 @@ struct PolicyView: View {
             } else {
                 outboundPath(path)
             }
-            Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量走所选全局出口" : "未命中专用规则的流量走默认出口")
+            Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量经所选全局出口" : "未命中专用规则的流量使用默认出口")
                 .font(DS.small).heroSecondary()
         }.heroCard(.violet)
     }
@@ -385,14 +385,14 @@ struct PolicyView: View {
     private func delete(_ group: PolicyGroup) {
         let snapshot = core.readConfig(); let path = core.configPath
         Task {
-            core.lastActionError = await core.deletePolicyGroup(group.group, path: path, expected: snapshot)
+            if let error = await core.deletePolicyGroup(group.group, path: path, expected: snapshot) { core.fail(L("删除策略组"), message: error) }
             refreshText()
         }
     }
     private func makeDefault(_ group: PolicyGroup) {
         let snapshot = core.readConfig(); let path = core.configPath
         Task {
-            core.lastActionError = await core.makeDefaultPolicy(group.group, path: path, expected: snapshot)
+            if let error = await core.makeDefaultPolicy(group.group, path: path, expected: snapshot) { core.fail(L("设为默认出口"), message: error) }
             refreshText()
         }
     }
@@ -402,7 +402,7 @@ struct PolicyView: View {
 }
 
 private struct PolicyGroupSaveSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let request: PolicyEditRequest
     @State private var usage = PolicyGroupUse()
     var body: some View {
@@ -424,7 +424,7 @@ private struct PolicyGroupSaveSheet: View {
 }
 
 private struct PolicyReferencesSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let request: PolicyReferenceRequest
     @State private var usage = PolicyGroupUse(mode: .rule)
@@ -435,7 +435,7 @@ private struct PolicyReferencesSheet: View {
             SheetHeader(icon: "arrow.triangle.branch", title: subscriptionNodeLabel(request.name), detail: request.linkRule ? "关联专用规则" : "引用与执行链")
             if request.linkRule {
                 SheetPicker(label: "规则类型", selection: $usage.ruleType, choices: [
-                    SheetChoice(value: "DOMAIN-SUFFIX", title: "域名及子域名"), SheetChoice(value: "DOMAIN", title: "精确域名"),
+                    SheetChoice(value: "DOMAIN-SUFFIX", title: "域名后缀"), SheetChoice(value: "DOMAIN", title: "完整域名"),
                     SheetChoice(value: "PROCESS-NAME", title: "进程名称"),
                 ])
                 SheetField(label: "匹配值", prompt: usage.ruleType == "PROCESS-NAME" ? "例如 Safari" : "例如 example.com", text: $usage.value)
@@ -462,6 +462,6 @@ private struct PolicyReferencesSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
+        }.resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
     }
 }

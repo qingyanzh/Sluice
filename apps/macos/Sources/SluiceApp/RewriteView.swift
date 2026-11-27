@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct RewriteView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var text = ""
     var body: some View {
         ScrollView {
@@ -23,7 +23,7 @@ struct RewriteView: View {
 }
 
 private struct RewriteMitmSection: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let text: String
     let reloaded: () -> Void
     @State private var editing: ProfilePageEdit?
@@ -85,15 +85,15 @@ private struct RewriteMitmSection: View {
     private var certificateText: String {
         if settings.customCA { return L("使用配置中指定的证书") }
         switch certificate {
-        case .missing: return L("还没有证书")
+        case .missing: return L("暂无证书")
         case .untrusted: return L("证书尚未受信任，HTTPS 应用会报证书错误")
         case .trusted: return L("证书已生成并受信任")
         }
     }
 }
 
-private struct RewriteMitmSheet: View {
-    @EnvironmentObject private var core: Core
+struct RewriteMitmSheet: View {
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     let request: ProfilePageEdit
     let reloaded: () -> Void
@@ -110,13 +110,20 @@ private struct RewriteMitmSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
-            Toggle(L("HTTPS 解密"), isOn: $settings.enabled).disabled(busy)
-            SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts).disabled(busy)
-            Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
-                .font(DS.caption).foregroundStyle(DS.ink2)
-            Toggle(L("HTTP 抓包"), isOn: $settings.httpCapture).disabled(busy)
-            Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)
-            SheetFooter(error: error, primary: busy ? L("保存中…") : L("保存"), enabled: !busy && core.canChangeProfile,
+            SheetRowGroup {
+                SheetSwitchRow(title: "HTTPS 解密", detail: "只解密下面列出的主机", isOn: $settings.enabled)
+                SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，不需要证书", isOn: $settings.httpCapture)
+            }
+            .disabled(busy)
+            VStack(alignment: .leading, spacing: 6) {
+                SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts)
+                Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
+                    .font(DS.caption).foregroundStyle(DS.ink2)
+            }
+            .disabled(busy || !settings.enabled)
+            .opacity(settings.enabled ? 1 : 0.55)
+            .animation(DS.spring, value: settings.enabled)
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
                         cancelEnabled: !busy, cancel: { dismiss() }) {
                 guard ProfilePageConfig.singleLine(hosts) else { error = L("主机列表只能填写一行，多台主机用逗号分隔"); return }
                 guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
@@ -130,6 +137,6 @@ private struct RewriteMitmSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).fittedSheet(width: 600).interactiveDismissDisabled(busy)
+        }.fittedSheet(width: 600).interactiveDismissDisabled(busy)
     }
 }

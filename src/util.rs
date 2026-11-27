@@ -1,6 +1,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
-use std::sync::RwLock;
+use parking_lot::RwLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -19,7 +19,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Keep the OS error as a source while giving the app a stable kind and address.
 pub fn listen_error(name: &str, addr: &str, error: std::io::Error) -> anyhow::Error {
     let kind = error.kind();
-    anyhow::Error::new(error).context(format!("bind {name} on {addr}: {kind:?}"))
+    let message = format!("bind {name} on {addr}: {kind:?}");
+    if kind != std::io::ErrorKind::AddrInUse { return anyhow::Error::new(error).context(message); }
+    let mut cause = crate::problem::Cause::new(crate::problem::Code::ListenInUse, message);
+    if let Some(port) = addr.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) { cause = cause.port(port); }
+    anyhow::Error::new(cause.wrapping(error))
 }
 
 /// Set reuse before binding. Do not use SO_REUSEPORT: a live previous core must
@@ -168,12 +172,12 @@ pub struct Egress {
 static EGRESS: RwLock<Option<Egress>> = RwLock::new(None);
 
 pub fn set_egress(e: Egress) {
-    *EGRESS.write().unwrap() = Some(e);
+    *EGRESS.write() = Some(e);
 }
 
 /// The network changed on the same interface: its DNS servers replace the old ones.
 pub fn set_egress_dns(dns: Vec<SocketAddr>) {
-    if let Some(e) = EGRESS.write().unwrap().as_mut() { e.dns = dns; }
+    if let Some(e) = EGRESS.write().as_mut() { e.dns = dns; }
 }
 
 /// A DIRECT policy pinned to one interface (`interface=`): sockets opened while it is in
@@ -233,7 +237,7 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
 }
 
 fn egress_for_socket() -> Option<NonZeroU32> {
-    binding().map(|b| b.if_index).or_else(|| EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index))
+    binding().map(|b| b.if_index).or_else(|| EGRESS.read().as_ref().and_then(|e| e.if_index))
 }
 
 /// An IPv6 destination the interface Sluice's sockets are pinned to cannot reach, because it
@@ -253,10 +257,10 @@ fn needs_routable_source(ip: &std::net::Ipv6Addr) -> bool {
 /// rechecked every two seconds so an address that arrives later is used at once.
 fn has_routable_ipv6(index: NonZeroU32) -> bool {
     use std::collections::HashMap;
-    use std::sync::Mutex;
+    use parking_lot::Mutex;
     use std::time::Instant;
     static SEEN: Mutex<Option<HashMap<u32, (Instant, bool)>>> = Mutex::new(None);
-    let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    let mut seen = SEEN.lock();
     let cache = seen.get_or_insert_with(HashMap::new);
     if let Some((at, routable)) = cache.get(&index.get()) {
         if at.elapsed() < Duration::from_secs(2) { return *routable; }
@@ -313,12 +317,12 @@ pub(crate) async fn resolve_proxy(host: &str, port: u16) -> Result<Vec<SocketAdd
 
 /// The physical interface enhanced mode binds Sluice's own sockets to, if it runs.
 pub fn egress_index() -> Option<NonZeroU32> {
-    EGRESS.read().unwrap().as_ref().and_then(|e| e.if_index)
+    EGRESS.read().as_ref().and_then(|e| e.if_index)
 }
 
 /// The real (pre-TUN) DNS servers, when enhanced mode has set them.
 pub fn egress_dns() -> Vec<SocketAddr> {
-    EGRESS.read().unwrap().as_ref().map(|e| e.dns.clone()).unwrap_or_default()
+    EGRESS.read().as_ref().map(|e| e.dns.clone()).unwrap_or_default()
 }
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
@@ -534,7 +538,10 @@ mod tests {
         let error = listen_error("HTTP", "127.0.0.1:6252", std::io::Error::from(std::io::ErrorKind::AddrInUse));
         let message = format!("{error:#}");
         assert!(message.contains("bind HTTP on 127.0.0.1:6252: AddrInUse"), "{message}");
-        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::AddrInUse);
+        let io = error.chain().find_map(|e| e.downcast_ref::<std::io::Error>()).unwrap();
+        assert_eq!(io.kind(), std::io::ErrorKind::AddrInUse);
+        let failure = crate::problem::Failure::of(&error);
+        assert_eq!((failure.code, failure.port), (crate::problem::Code::ListenInUse, Some(6252)));
     }
 
     #[test]
@@ -556,13 +563,13 @@ mod tests {
 /// the log with hundreds of identical warnings. Repeats are counted and reported with the next
 /// line logged for that target.
 pub fn warn_failed_connection(target: &str, error: &str) {
-    if let Some(line) = FAILED_CONNECTIONS.lock().unwrap().note(target, error, std::time::Instant::now()) {
+    if let Some(line) = FAILED_CONNECTIONS.lock().note(target, error, std::time::Instant::now()) {
         log::warn!("{line}");
     }
 }
 
-static FAILED_CONNECTIONS: std::sync::LazyLock<std::sync::Mutex<RepeatThrottle>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(RepeatThrottle::new(std::time::Duration::from_secs(60), 512)));
+static FAILED_CONNECTIONS: std::sync::LazyLock<parking_lot::Mutex<RepeatThrottle>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(RepeatThrottle::new(std::time::Duration::from_secs(60), 512)));
 
 /// See `warn_failed_connection`: the line to log now, if any.
 pub struct RepeatThrottle {

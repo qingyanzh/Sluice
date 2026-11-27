@@ -13,6 +13,10 @@ struct LibraryRemoval: Identifiable {
         (impacts, chains) = core.libraryImpact(ofRemoving: item)
     }
 
+    init(item: NodeLibrary.Item, impacts: [NodeLibrary.Impact], chains: [String] = []) {
+        self.item = item; self.impacts = impacts; self.chains = chains
+    }
+
     /// Whether something must be changed by hand first: a rule, a network policy or a chain.
     var blocked: Bool { !chains.isEmpty || impacts.contains(where: \.blocks) }
 }
@@ -26,7 +30,7 @@ extension View {
 }
 
 private struct LibraryRemovalPresenter: ViewModifier {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Binding var removal: LibraryRemoval?
     let removed: () -> Void
     @State private var reviewing: LibraryRemoval?
@@ -38,17 +42,17 @@ private struct LibraryRemovalPresenter: ViewModifier {
                 removal = nil
                 guard request.impacts.isEmpty && request.chains.isEmpty else { reviewing = request; return }
                 Task {
-                    if let error = await core.removeLibraryItem(request.item) { core.lastActionError = error } else { removed() }
+                    if let error = await core.removeLibraryItem(request.item) { core.fail(L("删除"), message: error) } else { removed() }
                 }
             }
             .sheet(item: $reviewing) { LibraryRemovalSheet(removal: $0, removed: removed) }
     }
 }
 
-/// "删除「X」？": every profile and group it reaches, the groups left empty, and what
+/// "删除订阅「X」": every profile and group it reaches, the groups left empty, and what
 /// stops the removal until it is changed by hand.
 struct LibraryRemovalSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let removal: LibraryRemoval
     var removed: () -> Void = {}
@@ -57,15 +61,18 @@ struct LibraryRemovalSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "trash", title: String(format: L("删除%@「%@」？"), removal.item.kind, removal.item.name),
-                        detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("没有配置用到它") : L("所有配置里对它的引用会一起删除"))
+            SheetHeader(icon: "trash", title: String(format: L("删除%@「%@」"), removal.item.kind, removal.item.name),
+                        detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("没有配置使用它") : L("将同时移除所有配置中对它的引用"))
             if !removal.impacts.isEmpty || !removal.chains.isEmpty {
+                // What changes, as one grouped list: a row per affected place, parted by hairlines.
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
                             block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些链路经过它，请先修改链路"), lines: removal.chains)
+                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            if !removal.impacts.isEmpty { Divider().padding(.leading, 14) }
                         }
-                        ForEach(removal.impacts, id: \.profile) { impact in
+                        ForEach(Array(removal.impacts.enumerated()), id: \.element.profile) { index, impact in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.smallStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
@@ -76,13 +83,14 @@ struct LibraryRemovalSheet: View {
                                 if !impact.emptied.isEmpty {
                                     block(icon: "exclamationmark.triangle.fill", tone: DS.warn, title: L("这些策略组会变空，经过它们的流量会被拒绝"), lines: impact.emptied)
                                 }
-                                if impact.scope { Text("从智能配置的节点范围中去掉").font(DS.small).foregroundStyle(DS.ink2) }
+                                if impact.scope { Text("从节点范围中移除").font(DS.small).foregroundStyle(DS.ink2) }
                             }
-                            .padding(12)
+                            .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                            if index < removal.impacts.count - 1 { Divider().padding(.leading, 14) }
                         }
                     }
+                    .groupedCard()
                 }
                 .frame(maxHeight: 320)
             }
@@ -96,7 +104,7 @@ struct LibraryRemovalSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
+        .fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
     }
 
     private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
@@ -111,7 +119,7 @@ struct LibraryRemovalSheet: View {
 /// Renaming a library item: every profile's groups, rules, node scopes and saved node
 /// choices follow, or nothing changes.
 struct LibraryRenameItemSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let item: NodeLibrary.Item
     var renamed: () -> Void = {}
@@ -133,14 +141,14 @@ struct LibraryRenameItemSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 520).disabled(busy).interactiveDismissDisabled(busy)
+        .fittedSheet(width: 520).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear { name = item.name }
     }
 }
 
 /// "使用节点": which nodes a profile's groups draw on — the same rows as in "新建配置".
 struct NodeScopeSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let profile: String
     @State private var choice = ProfileNodeChoice()
@@ -164,7 +172,7 @@ struct NodeScopeSheet: View {
                 }
             }
         }
-        .padding(DS.sheetInset).frame(width: 580).fixedSize(horizontal: false, vertical: true)
+        .fittedSheet(width: 580)
         .disabled(busy).interactiveDismissDisabled(busy)
         .task {
             if core.catalogNodes.isEmpty { await core.loadNodeCatalog() }
