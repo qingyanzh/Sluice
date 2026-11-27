@@ -6,7 +6,7 @@
 
 ## 当前状态（2026-11-27）
 
-- **全面优化**（2026-11-27 定）：未完成事项见“规划 → I. 全面优化”。第一批（`parking_lot` 锁、release thin LTO、批量测速一次写入）已提交为 `7f1d9a3` 并合并进 `dialog-margins-terminology`；worktree `../Sluice-opt` 待重记性能基线后删除。
+- **全面优化**（2026-11-27 定）：未完成事项见“规划 → I. 全面优化”。第一批（`parking_lot` 锁、release thin LTO、批量测速一次写入）已提交为 `7f1d9a3` 并合并进 `dialog-margins-terminology`，性能基线已重记，worktree 已删除。
 - **主线**（2026-11-27，已含于 2.0.5）：配置包带本地订阅文件、诊断包补应用事件与日志、Helper 日志按大小轮换、模板改名时本地版本跟随、规则集命中、部分节点订阅的新节点提示、`include-all` 顺序、规则拖动排序、脚本 worker 不再继承 utun 描述符；这些改动在 `da11422` 提交，`8821cd4` 继续修正 IP 与位置卡片等界面问题。详见开发记录。
 
 - **已发布**：正式版 2.0.5（2026-11-27），发布源码快照 `891e8c3`（基于 GitHub 主线 `8821cd4`）。三架构 DMG 共用构建号 `20261127055128`（UTC），官网、三个签名 Sparkle 更新源及配套数据已上线。模板继续为 `2026112501`、最低应用 2.0.3，GeoSite 沿用已验证版本。服务端源码不变，两个服务进程和现有二进制保持运行，数据库仍为 schema 13；回滚备份 `/root/sluice-upgrade-backups/release-2.0.5.ljjt5gt0`。
@@ -208,7 +208,7 @@
 已完成（`7f1d9a3`，已合并进 `dialog-margins-terminology`）：内核锁改用 `parking_lot` 并用 `clippy.toml` 禁止 std 锁；release 配置开 thin LTO（aes 吞吐 +43%，体积 −30%）；批量测速结果合并后一次写入。详见开发记录 2026-11-27“全面优化第一批”。
 
 未完成：
-1. **合并后的收尾**：分支已合并（2026-11-27）。剩下在机器空闲时用 `perf-check.py --save` 重记性能基线（`scripts/perf-baseline.json` 仍是 LTO 之前的数），然后 `git worktree remove ../Sluice-opt` 并删除分支 `perf/kernel-locks`（它的 `target/` 约 9.5 GB）。
+1. ✅ **合并与收尾**（2026-11-27）：分支已合并，`perf-check.py --save` 重记基线（负载约 8，aes-128-gcm 1205→1740 Mbps，直连 5742→6213 Mbps，规则判断、载入、chacha20、每连接内存持平），worktree 与分支 `perf/kernel-locks` 已删除。
 2. **依赖审计**（安装 `cargo-deny` 需用户同意）：内核和服务端各配一份，加进 CI。`serde_yaml` 0.9 已归档，换成维护中的替代，用节点对照语料证明解析结果不变。
 3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
 4. **恢复 CI**（需用户决定）：启用 `CI` 工作流，把发布时排除的 7 组真实内核 Swift 测试也放进去；以后发布前必须全绿。
@@ -288,7 +288,7 @@
 ### 2026-11-27 合并全面优化第一批
 
 - **提交与合并**：worktree `../Sluice-opt` 的改动提交为 `7f1d9a3`（分支 `perf/kernel-locks`），以 `--no-ff` 合并进 `dialog-margins-terminology`（含问题上报重构 `53b7b8d`）。冲突三处：`AGENTS.md` 两边各加一句，合并保留；`reload.rs`、`ruleset.rs` 的测试同时去掉 `.unwrap()` 并保留 `Failure.raw`。问题上报新增的 `src/problem.rs` 仍用 std `Mutex`，改为 `parking_lot`。
-- **验证**：内核 `cargo test` 739 项通过、1 项忽略，全目标 Clippy 通过；服务端测试 67 项与 Clippy 通过；Swift 全量 814 项、12 项跳过、零失败。这次用 `SLUICE_CORE=target/debug/sluice` 跑了真实内核的 7 组测试（只用 127.0.0.1，系统接管已替换），没有排除。未重记性能基线、未删除 worktree（见规划 I 第 1 项），未推送，未打包。
+- **验证**：内核 `cargo test` 739 项通过、1 项忽略，全目标 Clippy 通过；服务端测试 67 项与 Clippy 通过；Swift 全量 814 项、12 项跳过、零失败。这次用 `SLUICE_CORE=target/debug/sluice` 跑了真实内核的 7 组测试（只用 127.0.0.1，系统接管已替换），没有排除。随后重记性能基线并删除 worktree（规划 I 第 1 项）。未推送，未打包。
 
 ### 2026-11-27 问题与提示重构：内核按代码上报问题，应用只有一份文案目录
 

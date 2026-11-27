@@ -2,11 +2,11 @@
   "quick": false,
   "runs": 3,
   "metrics": {
-    "load_ms": 6.58075,
-    "decide_per_sec": 50365.1758553628,
-    "ss_aes128gcm_mbps": 1205.4554076471122,
-    "ss_chacha20_mbps": 471.07858492368035,
-    "direct_relay_mbps": 5742.203573696631,
-    "memory_per_conn_kb": 2.624
+    "load_ms": 6.200541,
+    "decide_per_sec": 50902.13320015903,
+    "ss_aes128gcm_mbps": 1740.3203350952638,
+    "ss_chacha20_mbps": 463.3971669650741,
+    "direct_relay_mbps": 6213.247379641697,
+    "memory_per_conn_kb": 2.592
   }
 }
