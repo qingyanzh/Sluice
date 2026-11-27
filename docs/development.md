@@ -287,7 +287,7 @@
 
 ### 2026-11-27 合并 `main` 上的界面改动（`7755804`）
 
-- 另一个会话在主工作区完成的节点页、策略页、账号刷新、Token 归属与官网改动提交到 `main` 后合并进来。冲突三处：本文件（各自的记录都保留）、`NodeBrowser.swift` 的空列表提示（保留统一后的措辞，加上新的地区筛选清除）、英文文案（两边新增的都保留；两边原本就各有的重复键不去重，`.strings` 以后出现的为准，去重会改变现有英文）。合并后  的新界面代码还在用 `@EnvironmentObject` 取 `Core`（分支已改为 `@Observable`），`PolicyGroupSection`、`NodeBrowser` 与 `RichPageSnapshotTests` 改为 `@Environment(Core.self)`；`ClaudeDesktopRestore.bundleID` 改为 `nonisolated`。地区代码徽标的字号原是设计令牌检查按行号豁免的唯一例外，合并后行号变了，改为令牌 `DS.regionCode`，检查不再有例外。验证：内核 748 通过；全量 `swift test` 841 项、12 跳过，`GlobalNodeTestTests.testGlobalBatchCapsAtSixteenAndPublishesBeforeCompletionInMenuMode` 全量时失败一次（批量测速结果为空），单独连续 5 次通过，原因未查。
+- 另一个会话在主工作区完成的节点页、策略页、账号刷新、Token 归属与官网改动提交到 `main` 后合并进来。冲突三处：本文件（各自的记录都保留）、`NodeBrowser.swift` 的空列表提示（保留统一后的措辞，加上新的地区筛选清除）、英文文案（两边新增的都保留；两边原本就各有的重复键不去重，`.strings` 以后出现的为准，去重会改变现有英文）。合并后 `main` 的新界面代码还在用 `@EnvironmentObject` 取 `Core`（分支已改为 `@Observable`），`PolicyGroupSection`、`NodeBrowser` 与 `RichPageSnapshotTests` 改为 `@Environment(Core.self)`；`ClaudeDesktopRestore.bundleID` 改为 `nonisolated`。地区代码徽标的字号原是设计令牌检查按行号豁免的唯一例外，合并后行号变了，改为令牌 `DS.regionCode`，检查不再有例外。验证：内核 748 通过；全量 `swift test` 841 项、12 跳过，`GlobalNodeTestTests.testGlobalBatchCapsAtSixteenAndPublishesBeforeCompletionInMenuMode` 全量时失败一次（批量测速结果为空），单独连续 5 次通过，原因未查。
 
 ### 2026-11-27 界面与官网一批调整（账号刷新、日志级别、Antigravity、请求页、Token 归属、策略窗口、状态徽记）
 
