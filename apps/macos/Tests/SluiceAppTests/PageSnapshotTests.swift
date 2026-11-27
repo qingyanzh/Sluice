@@ -40,6 +40,9 @@ final class PageSnapshotTests: XCTestCase {
         core.appendLog(level: "APP", message: "system proxy set to 127.0.0.1:7890")
         core.appendLog(level: "DEBUG", message: "rule set refreshed: 25 rules")
         let draft = ConfigDraft()
+        // Two earlier versions for the history window (the first is selected when it opens).
+        _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-90))
+        _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-30))
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
         func included(_ name: String) -> Bool {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
@@ -107,6 +110,7 @@ final class PageSnapshotTests: XCTestCase {
             ("group-types", AnyView(SheetChoiceList(choices: GroupConfigSheet.typeChoices, selection: "url-test") { _ in }.background(DS.sheet))),
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
+            ("profile-history", AnyView(ProfileHistorySheet())),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),

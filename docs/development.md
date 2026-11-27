@@ -242,6 +242,13 @@
 - **测试**：内核 `cargo test --lib` 731 通过、1 忽略，`clippy --all-targets -D warnings` 通过；`swift test` 812 项、12 跳过、0 失败。新增 `testLocalSubscriptionFilesTravelAndTheLibraryFollows`、`testABundleWhoseFilesDoNotMatchItsListIsRefused`、`testANewRunAppendsAfterAMarkerAndOnlySizeRotates`、`testDiagnosticsWritesTheAppReportOnlyForTheExport`、`testTheAppReportListsEventsWithDetailsAndTheLogTail`、`a_local_override_of_a_renamed_template_group_is_reported`、`testALocalTemplateGroupVersionFollowsTheTemplatesRename`、`testNewNodesAreLeftOutOnlyOfASubscriptionTakenInPart`、`include_all_orders_nodes_as_mihomo_does`、`testARuleDraggedOntoAnotherGoesInFrontOfIt`、`a_worker_closes_the_descriptors_it_inherited`，扩充 `sets_record_their_last_load_hits_and_the_rules_that_use_them`。`LiveAPITests.testRowMenuMouseEventsTrackSnapshotAcrossRefresh` 单独跑时失败过一次、全量时通过，是偶发。
 - **未验证**：拖动排序与提示文字没有截图；Helper 日志轮换和 utun `FD_CLOEXEC` 需要新 Helper / root 内核才在真机生效。同一目录里另一个会话的界面改动（首页出口 IP、历史版本）没有动。未提交、未打包。
 
+### 2026-11-27 首页出口 IP 恢复原样式与位置；配置页切换宽度与历史版本列表
+
+- **改动**：按用户要求，首页“出口 IP”分组列表（`ce2a70e` 引入）退回原来的“IP 与归属地”卡片：`IPInfoView.swift` 整体恢复到 `ce2a70e^`（标题带图标与副标题、带文字的“刷新”按钮、IPv4/IPv6 两块并排的 `IPAddressTile` 与 `IPFamilyLayout`、按网卡分组的“本机网络”），该文件其余部分在此期间没有改动。位置回到状态卡正下方、“流量与请求”之前（原来在路线卡之后，路线卡已并入状态卡）。`design-language.md` 与用户指南同步。
+- **配置页“概况 / 配置文本”横跨整行**（`ce2a70e` 加入，2.0.4 已包含）：`GlassSegmented` 每段 `maxWidth: .infinity`，其他调用都给了宽度，只有 `ConfigView` 没给。改为宽 200。为防再犯，`DesignTokenLintTests.testSegmentedControlsHaveAWidth` 要求每个调用后几行内有 `.frame(width:` 或 `.frame(maxWidth:`；请求页侧栏的两个本来就要撑满侧栏，显式写上 `maxWidth: .infinity`。全部 17 处调用排查后只有这一处有问题。
+- **历史版本列表**：选中行的大小文字原用固定 `DS.ink3`，在系统蓝色选中底上几乎看不见，改用请求表同样的 `cellForeground`（随 `backgroundProminence` 变白）；日期原为“2026年11月26日 晚上 11:49:20”在 200 宽的列里折两行，改为 `ProfileHistory.rowTitle`（当年不写年份、一行），列宽 236。排查：用系统选中样式的只有这个 `List` 和请求表（已用 `cellForeground`）；其他可选列表是自绘选中，不受影响。
+- **验证**：`swift build`；全量 `swift test` 809 项、12 跳过、0 失败（新增 `testSegmentedControlsHaveAWidth`、`testAVersionIsNamedOnOneLineWithTheYearOnlyWhenItDiffers`；`PageSnapshotTests` 加入历史版本窗口 `profile-history`）。出图核对首页出口 IP、配置页切换宽度和历史版本日期一行；离屏窗口不是激活状态，选中蓝底与白字未实际截到。未在真机打开应用，未提交、未打包。
+
 ### 2026-11-26 发布 2.0.4
 
 - **范围**：用户要求发布 GitHub 最新主线 `01d9a5c`，发布提交与网关源码快照 `d9cd868`，包含 PR #33 的界面调整与 PR #34 的 fake IP 统一还原修复；同步应用、内核、README 与发布文档版本为 2.0.4。三架构构建号 `20261127043109`（UTC）。

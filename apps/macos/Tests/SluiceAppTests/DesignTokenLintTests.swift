@@ -12,6 +12,22 @@ final class DesignTokenLintTests: XCTestCase {
         return try files.map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
     }
 
+    /// Each segment of `GlassSegmented` takes all the width it is offered, so a call without a
+    /// width of its own stretches across its whole row (the profile page's 概况 / 配置文本 did).
+    /// Every call states one: a fixed width, a maximum, or `maxWidth: .infinity` where filling a
+    /// column is meant.
+    func testSegmentedControlsHaveAWidth() throws {
+        var found: [String] = []
+        for (name, text) in try sources() {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where line.contains("GlassSegmented(") && !line.contains("struct GlassSegmented") {
+                let following = lines[number..<min(lines.count, number + 4)].joined(separator: "\n")
+                if !following.contains(".frame(width:") && !following.contains(".frame(maxWidth:") { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "give GlassSegmented a width")
+    }
+
     /// Radii of 5 pt and more are tokens (`DS.radius`, `smallRadius`, `controlRadius`,
     /// `tagRadius`); smaller ones draw bars and thumbnails and stay as they are.
     func testCornerRadiiComeFromTokens() throws {

@@ -26,9 +26,10 @@ periods using the actual service window, such as “五小时额度” and “�
 - The activity page opens with one state card: the state, the one action that state calls for
   (a system proxy left pointing at a stopped core offers 关闭系统代理 and 启动内核; reload is a
   round icon button while running), and, under a hairline, the three route facts (出站模式, 当前节点,
-  接管方式). Then the four equal 224 pt cards in a two-column grid (each column `minWidth: 0`, so a
-  row's two cards are always the same width), then 出口 IP as an inset list (one two-line row per
-  address family, then this Mac), then traffic statistics. At narrow widths the four cards stack.
+  接管方式). Directly under it, the IP 与归属地 card: IPv4 and IPv6 as two outlined tiles side by
+  side (stacked below 680 pt), then 本机网络 by interface. Then the four equal 224 pt cards in a
+  two-column grid (each column `minWidth: 0`, so a row's two cards are always the same width), then
+  traffic statistics. At narrow widths the four cards stack.
   Rankings show three items so they stay within the shared card height. Chains are made on the
   nodes page, not here.
 - Grouped lists, as in iOS and System Settings: rows on one card, parted by hairlines that start

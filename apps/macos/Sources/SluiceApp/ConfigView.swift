@@ -31,6 +31,7 @@ struct ConfigView: View {
                 PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
                     GlassSegmented(options: [(false, "概况", nil), (true, "配置文本", nil)],
                                    selection: Binding(get: { textShown }, set: { showText = $0 }))
+                        .frame(width: 200)
                         .disabled(draft.text != draft.saved || draft.changedOnDisk)
                     // The profile list, in a popover, when the window is too narrow for its column.
                     if geometry.size.width < 940 {

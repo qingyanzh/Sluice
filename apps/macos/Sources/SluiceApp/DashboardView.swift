@@ -188,6 +188,7 @@ struct DashboardRequestsView: View {
     private var kindPicker: some View {
         GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)],
                        selection: $filters.kind)
+            .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private func actions(source: [DashboardRequest]) -> some View {
@@ -233,6 +234,7 @@ struct DashboardRequestsView: View {
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
         VStack(spacing: 8) {
             GlassSegmented(options: [(Grouping.application, "按应用", nil), (.host, "按主机", nil)], selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, 4).padding(.top, 8)
             // What happened to them: all, proxied, direct, refused.
             kindPicker.padding(.horizontal, 4)

@@ -75,6 +75,15 @@ enum ProfileHistory {
     /// Lines of `old` and `new` marked as kept, added or removed. Common lines at both ends are
     /// matched directly; the middle uses a longest-common-subsequence table when it is small
     /// enough, and is otherwise shown as removed then added.
+    /// A version's name in the list, on one line: the day and the time, with the year only
+    /// when it is not this one ("11月26日 晚上11:49:20").
+    static func rowTitle(_ date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+        let day: Date.FormatStyle = sameYear ? .dateTime.month().day() : .dateTime.year().month().day()
+        let time: Date.FormatStyle = .dateTime.hour().minute().second()
+        return day.locale(locale).format(date) + " " + time.locale(locale).format(date)
+    }
+
     static func diff(_ old: String, _ new: String, budget: Int = 4_000_000) -> [Line] {
         let a = old.components(separatedBy: "\n"), b = new.components(separatedBy: "\n")
         var head = 0
@@ -136,12 +145,16 @@ struct ProfileHistorySheet: View {
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     List(entries, selection: Binding(get: { selected?.id }, set: { id in select(entries.first { $0.id == id }) })) { entry in
+                        // One line per fact; the size follows the row's selection (white on blue).
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.date.formatted(date: .abbreviated, time: .standard)).font(DS.label)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).font(DS.small).foregroundStyle(DS.ink3)
-                        }.tag(entry.id)
+                            Text(ProfileHistory.rowTitle(entry.date)).font(DS.label).monospacedDigit().lineLimit(1)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).font(DS.small)
+                                .cellForeground(DS.ink2, soft: true)
+                        }
+                        .padding(.vertical, 2)
+                        .tag(entry.id)
                     }
-                    .frame(width: 200)
+                    .frame(width: 236)
                     diffView
                 }
                 .frame(minHeight: 360)

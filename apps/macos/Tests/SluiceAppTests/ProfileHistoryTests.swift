@@ -47,4 +47,16 @@ final class ProfileHistoryTests: XCTestCase {
         let big = ProfileHistory.diff("a\nb\nc", "a\nx\nc", budget: 0)
         XCTAssertEqual(big.map(\.change), [.same, .removed, .added, .same])
     }
+
+    func testAVersionIsNamedOnOneLineWithTheYearOnlyWhenItDiffers() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 23, minute: 49, second: 20))!
+        let zh = Locale(identifier: "zh_CN")
+        let thisYear = ProfileHistory.rowTitle(date, now: date, calendar: calendar, locale: zh)
+        XCTAssertFalse(thisYear.contains("2026"), thisYear)
+        XCTAssertTrue(thisYear.contains("11月26日"), thisYear)
+        XCTAssertFalse(thisYear.contains("\n"))
+        let nextYear = calendar.date(byAdding: .year, value: 1, to: date)!
+        XCTAssertTrue(ProfileHistory.rowTitle(date, now: nextYear, calendar: calendar, locale: zh).contains("2026"))
+    }
 }
