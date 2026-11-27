@@ -87,10 +87,8 @@ final class StructuredEditorRoundTripTests: XCTestCase {
 
     @MainActor
     func testSavedOutputPassesCoreCheckWhenBinaryExists() throws {
-        guard let binary = ["release", "debug"].map({
-            repository.appendingPathComponent("target/\($0)/sluice")
-        }).first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw XCTSkip("Build target/release/sluice or target/debug/sluice to validate saved output")
+        guard let binary = Core.developmentCore else {
+            throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE) to validate saved output")
         }
         try withSavedSample { file in
             let process = Process()

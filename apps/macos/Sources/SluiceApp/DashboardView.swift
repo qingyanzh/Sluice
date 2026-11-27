@@ -27,7 +27,7 @@ struct DashboardView: View {
             }
         }
     }
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @AppStorage("appearance") private var appearance = Appearance.system
     @State private var tab = Tab.recent
     @Environment(\.openWindow) private var openWindow
@@ -114,7 +114,7 @@ struct DashboardRequestFilters {
 /// between recent and open requests itself, and its header is the page's).
 struct DashboardRequestsView: View {
     typealias Grouping = DashboardRequestFilters.Grouping
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let active: Bool
     var mode: Binding<Bool>? = nil
     @State private var filters = DashboardRequestFilters()
@@ -237,7 +237,7 @@ struct DashboardRequestsView: View {
                     .roundMenu()
                     .actionHelp("更多", detail: "HTTPS 解密、应用列表、清除请求与重载配置")
                     .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
-                        MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
+                        MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
                     }
     }
 
@@ -374,7 +374,7 @@ struct DashboardRequestsView: View {
 }
 
 private struct DashboardTrafficView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         VStack(spacing: 0) {
@@ -390,7 +390,7 @@ private struct DashboardTrafficView: View {
 }
 
 private struct DashboardClientsView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     struct Client: Identifiable {
         let id: String
         let count: Int

@@ -29,7 +29,7 @@ final class DialogSnapshotTests: XCTestCase {
         ]
         for dark in [false, true] {
             for (name, sheet) in sheets {
-                let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
+                let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host

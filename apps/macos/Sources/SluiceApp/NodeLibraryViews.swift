@@ -30,7 +30,7 @@ extension View {
 }
 
 private struct LibraryRemovalPresenter: ViewModifier {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Binding var removal: LibraryRemoval?
     let removed: () -> Void
     @State private var reviewing: LibraryRemoval?
@@ -52,7 +52,7 @@ private struct LibraryRemovalPresenter: ViewModifier {
 /// "删除订阅「X」": every profile and group it reaches, the groups left empty, and what
 /// stops the removal until it is changed by hand.
 struct LibraryRemovalSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let removal: LibraryRemoval
     var removed: () -> Void = {}
@@ -119,7 +119,7 @@ struct LibraryRemovalSheet: View {
 /// Renaming a library item: every profile's groups, rules, node scopes and saved node
 /// choices follow, or nothing changes.
 struct LibraryRenameItemSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let item: NodeLibrary.Item
     var renamed: () -> Void = {}
@@ -148,7 +148,7 @@ struct LibraryRenameItemSheet: View {
 
 /// "使用节点": which nodes a profile's groups draw on — the same rows as in "新建配置".
 struct NodeScopeSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let profile: String
     @State private var choice = ProfileNodeChoice()

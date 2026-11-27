@@ -207,7 +207,7 @@ extension Core {
 
 /// The dashboard's MITM controls: on/off, the certificate, the hosts, and HTTP capture.
 struct MitmPopover: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     /// The selected request's host, offered for one-click decryption.
     let suggestedHost: String?
     // Start from the profile itself: a default first value would show its switch flipping

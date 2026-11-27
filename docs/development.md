@@ -213,10 +213,7 @@
 3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
 4. **恢复 CI**（2026-11-27 部分完成，余下被 GitHub 账单挡住）：工作流已改好（依赖审计；`swift test` 用 `SLUICE_CORE` 指向刚编译的 release 内核，7 组真实内核测试不再可能被跳过），`docs/release.md` 0.2 写明发布前必须 CI 全绿、Actions 不可用时在本机跑同样的检查。**未启用**：GitHub 返回“recent account payments have failed or your spending limit needs to be increased”，11 月 7 日以来所有任务（含每周的节点对照）都在 3 秒内未启动即失败。需用户在 GitHub 的 Billing & plans 处理后运行 `gh workflow enable CI`，再推送一次确认全绿。
 5. ✅ **性能基线测试**（2026-11-27）：`AppTimingBudgetTests` 给请求合并、请求筛选、策略组更新、测速结果应用测中位耗时并设上限（输出 `AUDIT_TIMING`）。顺带把请求筛选从 52 ms 降到 12 ms（5000 行）。
-6. **Core 改为 `@Observable` 并拆分**（前置：其他会话对 `Core*.swift` 的改动已提交）：
-   - `LiveFeed` 保持 `ObservableObject` 不动，因为 `LiveGate` 靠它暂停隐藏页的刷新；
-   - 替换 24 处 Combine 用法；
-   - 然后依次拆出测速、事件、接管控制、配置状态。
+6. ✅ **Core 改为 `@Observable`**（2026-11-27）：见开发记录。拆分不再做：拆分的目的是让各部分只通知自己的观察者，`@Observable` 已按属性做到；只为文件组织而拆会改动上百处调用，没有收益。
 7. **主循环与请求合并**：SSE 连着时 `Core.poll()` 不再每秒醒来；`mergedConnections` 改为按 ID 增量更新。
 8. **可靠性**：
    - 问题上报接通后，删掉按日志子串推断状态的代码；
@@ -284,6 +281,14 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 Core 改为 @Observable；真实内核测试不再用旧内核
+
+- **为什么**：`Core` 是 `ObservableObject`，约 80 个 `@Published`，任何一个变化都让全部观察 `Core` 的视图（87 处）重算 body，测速、轮询、网络检测时整窗反复重绘。
+- **改动**：`Core` 加 `@Observable`，去掉 `@Published`（`LiveFeed` 保持 `ObservableObject`，`LiveGate` 靠它暂停隐藏页）；视图 `@EnvironmentObject` → `@Environment(Core.self)`，`.environmentObject(core)` → `.environment(core)`，`SluiceApp` 的 `@StateObject` → `@State`；两处 `$core.x` 绑定改为显式 `Binding`。视图以外的订阅改用新的 `ObservationWatch`（`withObservationTracking` 循环，变化后在主队列下一轮读新值；`.value` 只在值变化时回调）：菜单栏模型（按 `MenuBarState` 实际读到的属性重建，原来任何变化都重建）、状态栏图标（状态、模式、接管）、节点质量记录、问题弹窗打开主窗口。存在 UserDefaults 里的 `autoRecheckRegions`、`migrationReport` 用 `access`/`withMutation` 声明读写。测试改用 Observation 计数写入（`testNodeResultsArrivingTogetherAreAppliedInOnePass`）。
+- **顺带发现**：`GeoSiteImportTests`、`PolicyWorkflowTests`、`StoppedProbeTests`、`StructuredEditorRoundTripTests` 和两组节点库测试各自拼 `target/release/sluice` 的路径且不认 `SLUICE_CORE`；主目录的 release 内核是 11 月 26 日编的，所以此前“含真实内核测试全部通过”其实用的是旧内核。改为统一的 `Core.developmentCore`（`SLUICE_CORE`，否则 release 与 debug 中较新的一个；空的 `SLUICE_CORE` 视为未设置），应用的 `coreBinary` 也用它。
+- **拆分**：不做，理由见规划 I 第 6 项。
+- **验证**：Swift 全量 819 项、12 项跳过（均为需要专门环境变量或 E2E 钩子的用例）、零失败，真实内核测试用本次编译的 debug 内核。没有启动应用实际看界面（本机约定不开代理、不碰 Helper）；页面与对话框截图测试通过。
 
 ### 2026-11-27 应用热路径的耗时上限；请求筛选提速
 

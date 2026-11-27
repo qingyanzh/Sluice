@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import SluiceApp
 
@@ -358,10 +359,17 @@ extension CoreProfileTests {
                                        status: failed ? nil : 204, error: failed ? "timed out" : nil),
                 warning: failed ? "测试 N1 未完成：timed out" : nil, date: Date()))
         }
+        // Count every write to what a view showing test state or groups reads. onChange fires
+        // once per registration, so registering again inside it counts each write.
         var notifications = 0
-        let watch = core.objectWillChange.sink { notifications += 1 }
+        func count() {
+            withObservationTracking {
+                _ = (core.nodeTests, core.nodeLatencies, core.automaticMeasuredAt, core.policyGroups, core.catalogGroups,
+                     core.testingNodes, core.batchPendingNodes)
+            } onChange: { notifications += 1; MainActor.assumeIsolated { count() } }
+        }
+        count()
         core.flushNodeResults()
-        watch.cancel()
         XCTAssertLessThanOrEqual(notifications, 10, "40 results must not publish per node")
         XCTAssertTrue(core.testingNodes.isEmpty)
         XCTAssertTrue(core.nodeTestTokens.isEmpty)

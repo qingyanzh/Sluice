@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ScriptsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var error: String?
     @State private var busy = false
     @State private var running: Set<String> = []

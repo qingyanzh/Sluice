@@ -10,7 +10,7 @@ struct ProfilePageEdit: Identifiable {
 }
 
 struct ProfileConfigSection: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let section: String
     let title: String
     let text: String
@@ -129,7 +129,7 @@ private struct EntryRow: View {
 }
 
 struct ProfileConfigEntrySheet: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     let request: ProfilePageEdit
     let title: String

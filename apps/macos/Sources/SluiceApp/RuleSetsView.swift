@@ -73,7 +73,7 @@ extension Core {
 }
 
 struct RuleSetsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var sets: [RuleSetStatus] = []
     @State private var error: String?
     @State private var updating = false

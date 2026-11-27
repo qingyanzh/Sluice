@@ -131,7 +131,7 @@ final class AppBatchRegressionTests: XCTestCase {
         exchange.scripts = [run]
         for detail in ["rewrite", "执行出错", "timed out", "debug note"] { XCTAssertTrue(run.accessibilityDetails.contains(detail)) }
         let panel = DashboardDetailPanel(row: row, active: false, initialTab: .timing, initialExchange: exchange)
-            .environmentObject(core).environment(\.pageActive, false).frame(width: 800, height: 600)
+            .environment(core).environment(\.pageActive, false).frame(width: 800, height: 600)
         let host = NSHostingView(rootView: panel)
         host.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
         host.layoutSubtreeIfNeeded()

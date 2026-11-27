@@ -62,7 +62,7 @@ struct ProfileBadge: View {
 /// The top of the sidebar: which profile every page shows. Drawn like a navigation row
 /// (no box of its own), opening a list of the profiles with their kinds, plus new and manage.
 struct ProfileSwitcher: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject var draft: ConfigDraft
     @Binding var pane: Pane?
     @State private var open = false

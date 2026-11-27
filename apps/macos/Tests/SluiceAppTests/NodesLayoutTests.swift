@@ -17,7 +17,7 @@ final class NodesLayoutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        let view = NodesView(intent: .constant(nil)).environmentObject(core).foregroundStyle(DS.ink).background(DS.page)
+        let view = NodesView(intent: .constant(nil)).environment(core).foregroundStyle(DS.ink).background(DS.page)
         for width in [900 - DS.sidebarWidth, 1000] {
             // Offered exactly this width, the page must not come back wider.
             // SwiftUI's own layout at the offered width: what the window would give it.
@@ -58,7 +58,7 @@ final class NodesLayoutTests: XCTestCase {
         ]
         let width = 900 - DS.sidebarWidth
         for (name, page) in pages {
-            let measured = NSHostingController(rootView: page.environmentObject(core).frame(height: 600)).sizeThatFits(in: CGSize(width: width, height: 600))
+            let measured = NSHostingController(rootView: page.environment(core).frame(height: 600)).sizeThatFits(in: CGSize(width: width, height: 600))
             XCTAssertLessThanOrEqual(measured.width, width, "\(name) must fit \(width) pt")
         }
     }

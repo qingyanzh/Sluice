@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 
 struct TrafficStatsView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var policy: String?
 
     private struct TotalRow: Identifiable {

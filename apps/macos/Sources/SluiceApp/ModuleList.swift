@@ -214,7 +214,7 @@ enum RulesPage: String {
 }
 
 struct ModulesView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var entries: [ModuleEntry] = []
     @State private var adding = false
     @State private var editing: ModuleEntry?
@@ -391,7 +391,7 @@ private struct ModuleCard: View {
 }
 
 struct AddModuleSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let existing: [ModuleEntry]
     let add: (ModuleEntry) -> Void

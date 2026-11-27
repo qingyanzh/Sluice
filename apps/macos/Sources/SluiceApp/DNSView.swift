@@ -11,7 +11,7 @@ struct DNSView: View {
 }
 
 private struct DNSCacheView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var compact = false
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []

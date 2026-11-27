@@ -232,7 +232,7 @@ extension MaintenanceSettingsTests {
             SettingsGroup(title: "网络接管") { HelperSettingsCard() }
             SettingsGroup(title: "通用") { UpdateSettingsCard() }
             SettingsGroup(title: "诊断") { DiagnosticsSettingsCard(exporter: exporter) }
-        }.environmentObject(core).padding(DS.gutter).background(DS.page)
+        }.environment(core).padding(DS.gutter).background(DS.page)
         let controller = NSHostingController(rootView: content)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false

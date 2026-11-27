@@ -180,7 +180,7 @@ enum SystemWidgets {
     private func show(_ kind: DesktopCardKind, core: Core) {
         let panel = DesktopCardPanel()
         panel.setFloating(defaults.bool(forKey: kind.floatingKey))
-        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environmentObject(core))
+        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environment(core))
         controller.sizingOptions = [.preferredContentSize]
         panel.contentViewController = controller
         panel.setContentSize(controller.view.fittingSize)
@@ -350,7 +350,7 @@ struct DesktopCardSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     let kind: DesktopCardKind
     let size: DesktopCardSize
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     func body(content: Content) -> some View {
         // The same card in both looks: dark mode changes colours, not layout.
@@ -401,7 +401,7 @@ private struct OpensRow<Content: View>: View {
 /// chip, and the newest refusal. Large: the full state line, a row per service and the last
 /// three refusals. Refusals open in the dashboard.
 struct GuardDesktopCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     let size: DesktopCardSize
 

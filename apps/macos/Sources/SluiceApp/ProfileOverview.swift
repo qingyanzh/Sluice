@@ -14,7 +14,7 @@ extension SmartTemplate {
 /// where its rules come from (Sluice's template, kept up to date, or its own), and which
 /// nodes it draws on — with the actions each one allows.
 struct ProfileOverviewCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let text: String
     let scope: () -> Void
     let detach: () -> Void

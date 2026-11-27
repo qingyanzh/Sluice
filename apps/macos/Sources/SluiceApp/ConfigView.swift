@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 struct ConfigView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject var draft: ConfigDraft
     @State private var confirmRestore = false
     @State private var pendingSwitch: String?
@@ -417,7 +417,7 @@ struct ConfigEditor: NSViewRepresentable {
 
 // This page owns its profile-row presentation; the shared list remains available to other flows.
 private struct ConfigPageProfileList: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let busy: Bool
     let switchProfile: (String) -> Void
     let edit: (ProfileEdit) -> Void

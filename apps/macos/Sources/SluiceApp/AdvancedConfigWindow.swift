@@ -6,7 +6,7 @@ import SwiftUI
 /// sidebar rows, page titles and backdrop), so the two read as one app.
 struct AdvancedConfigWindow: View {
     static let paneKey = "advanced.pane"
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @AppStorage(AdvancedConfigWindow.paneKey) private var stored = Pane.ruleSets.rawValue
     @State private var hovered: Pane?
     @State private var pageWidth: CGFloat = .infinity

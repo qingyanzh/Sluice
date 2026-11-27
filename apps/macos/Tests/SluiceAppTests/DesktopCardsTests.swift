@@ -103,13 +103,13 @@ import XCTest
             for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
                                  ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
                 let inner = size.content
-                let view = card.environmentObject(core)
+                let view = card.environment(core)
                     .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)
                 let measure = NSHostingView(rootView: view)
                 XCTAssertLessThanOrEqual(measure.fittingSize.height, inner.height + 0.5, "\(name) fits a \(size.rawValue) card")
                 guard let folder else { continue }
-                let framed = card.environmentObject(core)
-                    .modifier(DesktopCardSurface(kind: kind, size: size)).environmentObject(core).padding(18).background(Backdrop())
+                let framed = card.environment(core)
+                    .modifier(DesktopCardSurface(kind: kind, size: size)).environment(core).padding(18).background(Backdrop())
                 let dark = ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"] == "dark"
                 NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 let hosting = NSHostingView(rootView: framed.environment(\.colorScheme, dark ? .dark : .light))

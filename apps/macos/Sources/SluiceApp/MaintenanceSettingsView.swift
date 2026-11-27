@@ -50,7 +50,7 @@ struct UpdateSettingsCard: View {
 }
 
 struct HelperSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @StateObject private var helper = HelperSettings()
 
     var body: some View {
@@ -88,7 +88,7 @@ struct HelperSettingsCard: View {
 }
 
 struct DiagnosticsSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var exporter: DiagnosticsExporter
 
     init(exporter: DiagnosticsExporter? = nil) {
@@ -180,7 +180,7 @@ struct DiagnosticsSettingsCard: View {
 /// The core's own account of what it ended up doing (`capabilities` in `/v1/status`): whether
 /// scripts run sandboxed, gateway forwarding, the MITM CA, where upstream DNS comes from.
 struct CoreCapabilitiesCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var capabilities: [String: CoreCapability] = [:]
 
     var body: some View {

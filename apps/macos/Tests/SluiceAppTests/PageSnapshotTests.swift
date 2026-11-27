@@ -132,7 +132,7 @@ final class PageSnapshotTests: XCTestCase {
         ]
         for dark in [false, true] {
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
+            let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
@@ -146,7 +146,7 @@ final class PageSnapshotTests: XCTestCase {
         }
         for dark in [false, true] {
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))
+            let host = NSHostingView(rootView: page.environment(core).foregroundStyle(DS.ink).background(DS.page))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
