@@ -352,6 +352,7 @@ struct CoreCapability: Decodable, Equatable {
         case "gateway": "网关转发"
         case "mitm": "HTTPS 解密"
         case "dns-upstream": "上游 DNS"
+        case "fake-ip": "虚拟地址表"
         default: name
         }
     }
@@ -369,11 +370,14 @@ struct CoreCapability: Decodable, Equatable {
         case "off": "未开启"
         case "follows-dhcp": "跟随 DHCP"
         case "fixed": "固定"
+        case "persistent": "跨重启保留"
+        case "memory": "仅内存"
         default: state
         }
     }
-    /// States worth a second look: a fallback or an error.
-    var needsAttention: Bool { state == "error" || state == "in-process" }
+    /// States worth a second look: a fallback or an error (a fake-IP table that cannot be kept
+    /// across restarts is one: apps that cached an answer lose it when the core restarts).
+    var needsAttention: Bool { state == "error" || state == "in-process" || state == "memory" }
 }
 
 struct GlobalRoute: Codable, Equatable {

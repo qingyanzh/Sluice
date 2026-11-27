@@ -2054,6 +2054,11 @@ mod tests {
             ("imap.example.net:993", None, Some(mail)), ("imap.example.net:443", None, Some(mail)),
             ("x.datadoghq.com:443", None, Some(browser)), ("x.datadoghq.com:443", None, Some(other)),
             ("example.org:443", None, Some(other)), ("[2001:db8::1]:443", None, None),
+            // What `Router::destination` hands on (every entry point, the proxy listeners too):
+            // a fake address's name with the same name in its hello, an address replaced by the
+            // guarded name its hello carried, and a companion reached through a fake address.
+            ("api.anthropic.com:443", Some("api.anthropic.com"), Some(other)), ("claude.ai:443", Some("claude.ai"), None),
+            ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(browser)), ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(other)),
         ];
         for (target, name, path) in cases {
             assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");

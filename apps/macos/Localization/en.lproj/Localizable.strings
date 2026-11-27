@@ -2996,7 +2996,7 @@
 "%lld 条连接" = "%lld connections";
 "最近 %lld 个请求" = "%lld recent requests";
 "内核实际状态" = "What the Core Is Doing";
-"内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密和上游 DNS 的实际情况" = "While the core runs: how scripts, privileges, enhanced mode, gateway, HTTPS decryption and upstream DNS actually ended up";
+"内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密、上游 DNS 和虚拟地址表的实际情况" = "While the core runs: how scripts, privileges, enhanced mode, gateway, HTTPS decryption, upstream DNS and the fake-IP table actually ended up";
 "内核报告的实际情况，诊断信息里也有一份" = "As reported by the core; the diagnostics bundle has a copy";
 "内核权限" = "Core privileges";
 "网关转发" = "Gateway forwarding";
@@ -3008,6 +3008,9 @@
 "系统扩展" = "System extension";
 "跟随 DHCP" = "Follows DHCP";
 "固定" = "Fixed";
+"虚拟地址表" = "Fake-IP table";
+"跨重启保留" = "Kept across restarts";
+"仅内存" = "Memory only";
 "允许链接关闭保护？" = "Allow a link to switch protection off?";
 "这会让流量不再经过 Sluice，出口守护和断网保护可能失效。这类操作每次都会询问。" = "Traffic would no longer go through Sluice, and egress guard and the kill switch may stop protecting it. Sluice asks every time for this.";
 "历史版本" = "History";

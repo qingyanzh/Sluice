@@ -297,9 +297,12 @@ final class CodexWorkerPipeTests: XCTestCase {
         }
     }
     func testClosedWorkerInputReturnsAnErrorWithoutSIGPIPE() async throws {
+        // The input closes at once, so the failure comes from the closed pipe; the deadline only
+        // has to be long enough never to win. With one second it could, on a loaded machine,
+        // kill the worker before its first line wrote the pid file this fixture checks.
         try await fixture("exec 0<&-\ntrap '' TERM\nwhile :; do :; done\n") { binary, _ in
             do {
-                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: String(repeating: "x", count: 200_000), timeout: 1) { (_: [String: Int]) in nil }
+                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: String(repeating: "x", count: 200_000), timeout: 30) { (_: [String: Int]) in nil }
                 XCTFail("closed stdin must fail")
             } catch { }
         }

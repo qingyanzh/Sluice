@@ -62,7 +62,18 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         let mtu = cfg.general.tun_mtu.unwrap_or(1500);
                         let range = cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15");
                         let (net, prefix) = range.split_once('/').context("invalid fake-ip-range")?;
-                        let fake = Arc::new(crate::dns::FakeDns::new(net.parse()?, prefix.parse()?, crate::util::egress_dns()));
+                        let (net, prefix): (std::net::Ipv4Addr, u8) = (net.parse()?, prefix.parse()?);
+                        // The same table as the helper's core, kept in the profile owner's cache
+                        // and used by every entry point here too (`Router::destination`).
+                        let pool = Arc::new(match crate::fakeip::Store::for_profile(std::path::Path::new(&path)) {
+                            Ok(store) => crate::fakeip::Pool::open(net, prefix, store),
+                            Err(error) => {
+                                log::warn!("fake IPs: kept in memory only, the profile owner's cache is unknown: {error}");
+                                crate::fakeip::Pool::new(net, prefix)
+                            }
+                        });
+                        let installed = crate::fakeip::install(pool.clone());
+                        let fake = Arc::new(crate::dns::FakeDns::with_pool(pool, crate::util::egress_dns()));
                         wire.set_nonblocking(true)?;
                         let wire = tokio::net::UnixStream::from_std(wire)?;
                         let reloader = crate::reload::Reloader::start(router, &cfg, &path);
@@ -88,10 +99,11 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         tasks.spawn(crate::tun::serve(crate::packet_bridge::PacketBridge::new(wire), mtu, reloader.handle.clone(), fake));
                         reloader.mark_ready();
                         if refresh { reloader.spawn_startup_refresh(); }
-                        Ok::<_, anyhow::Error>(tasks)
+                        Ok::<_, anyhow::Error>((tasks, installed))
                     }).await.unwrap_or_else(|_| Err(anyhow::anyhow!("tunnel startup exceeded 40 seconds")));
                     match start {
-                        Ok(mut tasks) => {
+                        // `_installed` keeps the fake-IP table until the tunnel stops.
+                        Ok((mut tasks, _installed)) => {
                             let _ = ready_tx.send(Ok(()));
                             tokio::select! { _ = stop_rx => {}, result = tasks.join_next() => {
                                 match result {

@@ -42,9 +42,10 @@ async fn egress_self_test(upstream: &[SocketAddr]) -> Result<()> {
 
 async fn start_tun(
     g: &config::General,
+    profile: &str,
     handle: Arc<reload::RouterHandle>,
     tasks: &mut tokio::task::JoinSet<Result<()>>,
-) -> Result<sysnet::SystemGuard> {
+) -> Result<(sysnet::SystemGuard, sluice::fakeip::Installed)> {
     if g.enhanced_backend.as_deref() == Some("network-extension") {
         bail!("network-extension backend must be started by the macOS application");
     }
@@ -89,7 +90,17 @@ async fn start_tun(
         Err(e) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),
     }
 
-    let fake = Arc::new(dns::FakeDns::new(net, prefix, upstream.clone()));
+    // The fake-IP table for this run, kept in the profile owner's cache across restarts and
+    // installed for every entry point (`Router::destination`) until enhanced mode stops.
+    let pool = Arc::new(match sluice::fakeip::Store::for_profile(std::path::Path::new(profile)) {
+        Ok(store) => sluice::fakeip::Pool::open(net, prefix, store),
+        Err(error) => {
+            log::warn!("fake IPs: kept in memory only, the profile owner's cache is unknown: {error}");
+            sluice::fakeip::Pool::new(net, prefix)
+        }
+    });
+    let installed = sluice::fakeip::install(pool.clone());
+    let fake = Arc::new(dns::FakeDns::with_pool(pool, upstream.clone()));
     let (tun_ip, dns_ip) = (fake.addr(1), fake.addr(2));
     if let Some(other) = sysnet::interface_with_address(&tun_ip.to_string()) {
         bail!(
@@ -124,7 +135,7 @@ async fn start_tun(
         tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));
     }
     tasks.spawn(tun::serve(dev, mtu, handle, fake));
-    Ok(guard)
+    Ok((guard, installed))
 }
 
 /// Block lifecycle signals before creating runtime workers. A dedicated sigwait thread
@@ -387,7 +398,7 @@ async fn run() -> Result<()> {
             capability::set("enhanced-mode", if g.enhanced_mode { "tun" } else { "off" }, "");
             // Held until shutdown; dropping it restores routes and DNS.
             let _system = if g.enhanced_mode {
-                Some(start_tun(&g, handle.clone(), &mut tasks).await?)
+                Some(start_tun(&g, path, handle.clone(), &mut tasks).await?)
             } else {
                 None
             };
