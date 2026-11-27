@@ -456,6 +456,9 @@ pub struct GroupDef {
     pub update_interval_secs: u64,
     /// Named subscription sources whose nodes are flattened into this group.
     pub sources: Vec<String>,
+    /// Of `sources`, those whose nodes are taken in name order rather than the source's own
+    /// order (`use-by-name=`): a mihomo `include-all-proxies` lists the config's proxies sorted.
+    pub sources_by_name: Vec<String>,
     pub node_filter: Option<String>,
     /// Source nodes whose name matches this regex are left out.
     pub node_exclude_filter: Option<String>,
@@ -553,6 +556,7 @@ impl GroupDef {
         }
         parts.push(format!("update-interval={}", self.update_interval_secs));
         if !self.sources.is_empty() { parts.push(format!("use={}", self.sources.join("|"))); }
+        if !self.sources_by_name.is_empty() { parts.push(format!("use-by-name={}", self.sources_by_name.join("|"))); }
         if let Some(filter) = &self.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
         if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
         if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
@@ -1022,7 +1026,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay, smart, subnet)"),
     };
     let policy_path = params.get("policy-path").cloned();
-    let sources: Vec<String> = params.get("use").map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
+    let list = |key: &str| -> Vec<String> { params.get(key).map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default() };
+    let sources = list("use");
+    // Only a source the group uses; one an editor removed from `use=` but left here is ignored.
+    let sources_by_name: Vec<String> = list("use-by-name").into_iter().filter(|s| sources.contains(s)).collect();
     let node_filter = params.get("node-filter").cloned();
     if let Some(filter) = &node_filter { crate::util::NameFilter::new(filter).context("bad node-filter")?; }
     let node_exclude_filter = params.get("node-exclude-filter").cloned();
@@ -1046,7 +1053,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-exclude") {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
     }
-    let supported = ["policy-path", "policy-regex-exclude", "use", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "user-agent", "policy-regex-filter",
+    let supported = ["policy-path", "policy-regex-exclude", "use", "use-by-name", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "user-agent", "policy-regex-filter",
         "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
@@ -1075,6 +1082,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         policy_exclude: params.get("policy-regex-exclude").cloned(),
         update_interval_secs: num("update-interval", 86400)?.max(60),
         sources,
+        sources_by_name,
         node_filter,
         node_exclude_filter,
         node_exclude_type,

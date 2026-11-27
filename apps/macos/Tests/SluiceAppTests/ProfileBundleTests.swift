@@ -90,4 +90,48 @@ final class ProfileBundleTests: XCTestCase {
         XCTAssertEqual(opened.manifest.active, "Main")
         XCTAssertEqual(try String(contentsOf: opened.folder.appendingPathComponent("Main.conf"), encoding: .utf8), "[Rule]\nFINAL,DIRECT\n")
     }
+
+    /// A local subscription file outside the bundle's reach on the old Mac (another user
+    /// folder) comes along, lands in the restored set's own folder, and the library reads it there.
+    func testLocalSubscriptionFilesTravelAndTheLibraryFollows() async throws {
+        let elsewhere = directory.appendingPathComponent("old Mac/subscription-files", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let file = elsewhere.appendingPathComponent("nodes.yaml")
+        try "proxies: []\n".write(to: file, atomically: true, encoding: .utf8)
+        let library = "[Subscription]\nLocal = policy-path=\"\(file.absoluteString)\", update-interval=86400\nRemote = policy-path=\"https://example.com/sub\", update-interval=86400\n"
+        let source = try store("source", profiles: ["Main": "[Rule]\nFINAL,DIRECT\n"], library: library)
+        let zip = directory.appendingPathComponent("bundle.zip")
+        try await ProfileBundle.export(source, active: "Main", to: zip)
+        try FileManager.default.removeItem(at: elsewhere.deletingLastPathComponent())
+
+        let opened = try await ProfileBundle.open(zip)
+        XCTAssertEqual(opened.manifest.format, 2)
+        XCTAssertEqual(opened.manifest.localFiles, [file.path: "nodes.yaml"])
+
+        // The new Mac already has a different file of that name: it is kept, the bundled one is numbered.
+        let target = try store("target", profiles: ["Main": "current"], library: nil)
+        let localFolder = target.baseDirectory.appendingPathComponent("subscription-files", isDirectory: true)
+        try FileManager.default.createDirectory(at: localFolder, withIntermediateDirectories: true)
+        try "other".write(to: localFolder.appendingPathComponent("nodes.yaml"), atomically: true, encoding: .utf8)
+        try await ProfileBundle.restore(opened, into: target) { _ in nil }
+
+        let restored = localFolder.appendingPathComponent("nodes 2.yaml")
+        XCTAssertEqual(try String(contentsOf: restored, encoding: .utf8), "proxies: []\n")
+        XCTAssertEqual(try String(contentsOf: localFolder.appendingPathComponent("nodes.yaml"), encoding: .utf8), "other")
+        let text = try String(contentsOf: target.baseDirectory.appendingPathComponent("nodes.library"), encoding: .utf8)
+        let sources = NodeLibrary.contents(of: text).subscriptions
+        XCTAssertEqual(sources.first { $0.name == "Local" }.flatMap { URL(string: $0.url)?.path }, restored.path)
+        XCTAssertEqual(sources.first { $0.name == "Remote" }?.url, "https://example.com/sub")
+    }
+
+    func testABundleWhoseFilesDoNotMatchItsListIsRefused() throws {
+        let folder = try bundleFolder(profiles: ["Main": "[Rule]\nFINAL,DIRECT\n"], active: "Main")
+        let files = folder.appendingPathComponent("subscription-files", isDirectory: true)
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try "x".write(to: files.appendingPathComponent("unlisted.yaml"), atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try ProfileBundle.read(folder))
+        try FileManager.default.removeItem(at: files.appendingPathComponent("unlisted.yaml"))
+        try FileManager.default.createSymbolicLink(at: files.appendingPathComponent("link.yaml"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+        XCTAssertThrowsError(try ProfileBundle.read(folder), "a link is not followed")
+    }
 }

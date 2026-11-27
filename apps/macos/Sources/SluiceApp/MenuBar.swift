@@ -459,7 +459,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }
             Task {
                 await diagnostics.export(api: core.state == .running ? core.api : nil,
-                                         binary: core.coreBinary, configPath: core.configPath)
+                                         binary: core.coreBinary, configPath: core.configPath,
+                                         report: AppDiagnosticsReport.text(core: core))
                 if case .failed(let message) = diagnostics.state {
                     core.lastActionError = "导出诊断信息失败：\(message)"
                     showWindow(.overview)

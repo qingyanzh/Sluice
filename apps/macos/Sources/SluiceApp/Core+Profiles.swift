@@ -975,6 +975,34 @@ extension Core {
         return nil
     }
 
+    /// A template renamed a group the user has a local version of: the local version moves to
+    /// the new name (with its references), so the change the user made keeps applying. Each
+    /// profile and rename is tried once per launch; a failure is reported, not retried in a loop.
+    func followTemplateRenames(_ fresh: [SubscriptionStatus]) {
+        let renames = fresh.compactMap(\.template).flatMap { $0.renamedOverrides ?? [] }
+        guard !renames.isEmpty else { return }
+        let path = configPath
+        let pending = renames.filter { templateRenamesTried.insert("\(path)|\($0.from)|\($0.to)").inserted }
+        guard !pending.isEmpty else { return }
+        Task { @MainActor in
+            guard path == configPath, let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+            var updated = text
+            var moved: [TemplateInfo.RenamedOverride] = []
+            for rename in pending {
+                guard let next = PolicyChanges.followingTemplateRename(from: rename.from, to: rename.to, in: updated) else { continue }
+                updated = next; moved.append(rename)
+            }
+            guard !moved.isEmpty else { return }
+            // Events word `@source/group/name` references for people (`readableNodeReferences`).
+            let names = moved.map { String(format: L("「%@」→「%@」"), $0.from, $0.to) }.joined(separator: L("，"))
+            if let error = await saveConfig(updated, expected: text) {
+                events.post(.warning, title: L("模板改了策略组名称，本机修改的版本没能跟着改名"), hint: names, detail: error)
+            } else {
+                events.post(.info, title: L("模板改了策略组名称，本机修改的版本已跟着改名"), hint: names)
+            }
+        }
+    }
+
     func dismissSubscriptionNotice(_ notice: SubscriptionNotice) {
         subscriptionNotices.removeAll { $0 == notice }
     }
@@ -984,6 +1012,7 @@ extension Core {
     /// the app does not replay old notices.
     func receiveSubscriptions(_ fresh: [SubscriptionStatus]) {
         if subscriptions != fresh { subscriptions = fresh }
+        followTemplateRenames(fresh)
         var seen = preferences.dictionary(forKey: "subscriptions.seenChanges.v1") as? [String: UInt64] ?? [:]
         let key = { (s: SubscriptionStatus) in "\(s.group)|\(s.url)" }
         var announced: [SubscriptionNotice] = []
@@ -991,12 +1020,19 @@ extension Core {
             guard let change = status.change else { continue }
             defer { seen[key(status)] = change.at }
             guard let last = seen[key(status)], change.at > last else { continue }
-            announced.append(SubscriptionNotice(source: status.group, change: change))
+            var notice = SubscriptionNotice(source: status.group, change: change)
+            if !change.added.isEmpty {
+                let scope = (try? String(contentsOfFile: configPath, encoding: .utf8)).flatMap(NodeScope.read)
+                notice.newNodesLeftOut = scope?.leavesOutNewNodes(of: status.group, catalog: catalogNodes) ?? false
+            }
+            announced.append(notice)
         }
         preferences.set(seen, forKey: "subscriptions.seenChanges.v1")
         if !announced.isEmpty {
             subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
-            for notice in announced { events.post(.info, title: "订阅「\(notice.source)」已更新", detail: notice.summary) }
+            for notice in announced {
+                events.post(.info, title: "订阅「\(notice.source)」已更新", hint: notice.newNodesLeftOut ? L(SubscriptionNotice.leftOutHint) : nil, detail: notice.summary)
+            }
         }
         announceUnusableSubscriptions(fresh)
         let counts = SkippedNode.reportCounts(fresh)

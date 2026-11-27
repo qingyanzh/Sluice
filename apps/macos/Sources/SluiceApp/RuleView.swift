@@ -59,7 +59,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌫ 删除，右键可插入或移动" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌫ 删除，拖动可移动，右键可插入" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -82,6 +82,12 @@ struct RuleView: View {
                                     .accessibilityElement(children: .combine)
                                     .accessibilityAddTraits(selected == rule.id ? [.isButton, .isSelected] : .isButton)
                                     .accessibilityAction(named: L("修改")) { if let local, core.canChangeProfile { ruleEdit = local } }
+                                    // A local rule is dragged onto another local rule to go in front of it;
+                                    // FINAL takes drops (to go last before it) but stays put itself.
+                                    .modifier(LocalRuleReorder(id: local.flatMap { $0.isFinal ? nil : rule.id },
+                                                               accepts: local != nil && core.canChangeProfile && filter.isEmpty) { dragged in
+                                        dropLocal(dragged, before: rule.id)
+                                    })
                                     .contextMenu {
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
@@ -361,6 +367,14 @@ struct RuleView: View {
         saveRules(updated.serialise(), expected: edit.snapshot)
     }
 
+    private func dropLocal(_ dragged: Int, before target: Int) -> Bool {
+        guard let moving = localLines[dragged], let target = localLines[target],
+              let text = InlineRuleEdit.reordering(moving, before: target) else { return false }
+        selected = dragged
+        saveRules(text, expected: moving.snapshot)
+        return true
+    }
+
     private func saveRules(_ text: String, expected: String) {
         Task {
             if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error } else { rulesLoadError = nil; await load() }
@@ -486,6 +500,17 @@ struct InlineRuleEdit: Identifiable {
     let snapshot: String
     var before: Int? = nil
     var isFinal: Bool { rule.isFinal }
+
+    /// The profile with `moving` put in front of `target`; nil when nothing moves, either is
+    /// not a local line of the same snapshot, or `moving` is FINAL (which stays last).
+    static func reordering(_ moving: InlineRuleEdit, before target: InlineRuleEdit) -> String? {
+        guard let line = moving.line, let destination = target.line, line != destination, !moving.isFinal,
+              moving.snapshot == target.snapshot else { return nil }
+        var document = StructuredConfig(moving.snapshot)
+        _ = document.moveBatch([line], before: destination, in: "Rule")
+        let text = document.serialise()
+        return text == moving.snapshot ? nil : text
+    }
     func inserting() -> InlineRuleEdit {
         var rule = StructuredConfig.Rule(); rule.policy = self.rule.policy
         return InlineRuleEdit(line: nil, rule: rule, snapshot: snapshot, before: line)
@@ -556,5 +581,22 @@ enum ManagedRules {
 
     static func clearSkipped(source: String, in text: String) -> String {
         rewrite(source: source, in: text) { _ in [] } ?? text
+    }
+}
+
+/// Drag and drop for the rule list's local rows: `id` (nil: not draggable) is carried as text.
+private struct LocalRuleReorder: ViewModifier {
+    let id: Int?
+    let accepts: Bool
+    let drop: (Int) -> Bool
+
+    func body(content: Content) -> some View {
+        if accepts, let id {
+            content.draggable(String(id)).dropDestination(for: String.self) { items, _ in items.first.flatMap(Int.init).map(drop) ?? false }
+        } else if accepts {
+            content.dropDestination(for: String.self) { items, _ in items.first.flatMap(Int.init).map(drop) ?? false }
+        } else {
+            content
+        }
     }
 }

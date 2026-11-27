@@ -3027,7 +3027,8 @@
 "从配置包恢复…" = "Restore from Profile Bundle…";
 "配置包" = "Profile Bundle";
 "把全部配置和节点库导出为一个文件，或从这样的文件恢复" = "Export every profile and the node library as one file, or restore from one";
-"包含全部配置、节点库和节点选择，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。" = "Includes every profile, the node library and node choices, but not the HTTPS decryption key. Node passwords are inside: keep it safe.";
+"包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。" = "Includes every profile, the node library, node choices and local subscription files, but not the HTTPS decryption key. Node passwords are inside: keep it safe.";
+"配置包里的订阅文件与清单不符" = "The subscription files in the bundle do not match its list";
 "无法写入配置包：" = "Could not write the bundle: ";
 "无法读取配置包：" = "Could not read the bundle: ";
 "配置包里有不认识的内容：" = "The bundle holds something unexpected: ";
@@ -3146,7 +3147,7 @@
 "已删除 %@" = "Deleted %@";
 "已删除「%@」" = "Deleted “%@”";
 "设备分流" = "Route This Device";
-"双击或按 Return 编辑本地规则，⌫ 删除，右键可插入或移动" = "Double-click or press Return to edit a local rule, ⌫ to delete; right-click to insert or move";
+"双击或按 Return 编辑本地规则，⌫ 删除，拖动可移动，右键可插入" = "Double-click or press Return to edit a local rule, ⌫ to delete; drag to move, right-click to insert";
 "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用" = "Double-click or press Return to edit a local rule; turn off source rules from the context menu";
 "已切换到其他配置，无法撤销" = "Switched to another profile; cannot undo";
 "配置在删除后又被修改，无法撤销" = "The profile changed after the deletion; cannot undo";
@@ -3157,3 +3158,7 @@
 "在 Finder 中显示、历史版本、配置包与刷新配置列表" = "Show in Finder, version history, profile bundles and refreshing the list";
 "HTTPS 解密、应用列表、清除请求与重载配置" = "HTTPS decryption, the app list, clearing requests and reloading the profile";
 "导出、自动换行与清除日志（不删除磁盘日志文件）" = "Export, line wrapping and clearing the log (log files on disk are kept)";
+"「%@」→「%@」" = "“%@” → “%@”";
+"模板改了策略组名称，本机修改的版本没能跟着改名" = "The template renamed a policy group, but your local version could not be renamed with it";
+"模板改了策略组名称，本机修改的版本已跟着改名" = "The template renamed a policy group; your local version was renamed with it";
+"当前配置只选了这个订阅的部分节点，新节点不会自动加入；需要时在“配置 → 使用节点”里勾选" = "The current profile uses only some of this subscription’s nodes, so new nodes do not join it; tick them in Profile → Nodes Used if you want them";

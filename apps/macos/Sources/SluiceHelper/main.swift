@@ -139,6 +139,10 @@ private func setDNSServers(service: String, servers: [String]) -> Bool {
 /// Confined to the pipe's reader. At most two files of `limit` bytes, including
 /// during a single run; reopening checks inode identity so external cleanup heals
 /// on the next write. Opening never follows a planted file or directory symlink.
+///
+/// Rotation is by size only. A new run appends to the current file after a marker line, so
+/// the core restarts that network changes and profile switches cause do not push earlier runs
+/// out of a diagnostics bundle: the two files always hold the latest `2 × limit` bytes.
 final class RotatingCoreLog {
     let path: String
     let previousPath: String
@@ -146,14 +150,16 @@ final class RotatingCoreLog {
     private var handle: FileHandle?
     private var size = 0
 
-    init(path: String, limit: Int = 10 * 1024 * 1024) throws {
+    init(path: String, limit: Int = 10 * 1024 * 1024, runMarker: String? = nil) throws {
         precondition(limit > 0)
         self.path = path
         self.previousPath = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("previous.log").path
         self.limit = limit
         try ensureDirectory()
-        try rotate()
+        var st = stat()
+        if lstat(path, &st) == 0, st.st_size >= limit { try rotate() }
         try reopenIfNeeded()
+        if let runMarker { try write(Data(((size > 0 ? "\n" : "") + runMarker + "\n").utf8)) }
     }
 
     deinit { try? handle?.close() }
@@ -359,7 +365,7 @@ final class CoreRunner: NSObject {
             var launched = false
             defer { if !launched { try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent()) } }
             let writer: RotatingCoreLog
-            do { writer = try RotatingCoreLog(path: coreLog) }
+            do { writer = try RotatingCoreLog(path: coreLog, runMarker: "=== Sluice Helper started the core at \(ISO8601DateFormatter().string(from: Date())) ===") }
             catch { return reply(0, "", "can't write \(coreLog): \(error.localizedDescription)") }
             let output = Pipe()
             let drained = DispatchGroup()

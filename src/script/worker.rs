@@ -333,7 +333,11 @@ pub fn worker_main() -> ! {
 }
 
 /// Gives up root (for the profile owner, or `nobody`) and enters the pure-computation sandbox.
+/// First it closes every descriptor it inherited besides its pipes: the sandbox only governs
+/// what is opened later, and a descriptor the kernel left open (the utun, a listener, a
+/// connection) would otherwise stay usable by a script that escaped the engine.
 fn confine() -> Result<()> {
+    close_inherited();
     unsafe {
         if libc::geteuid() == 0 {
             let uid = std::env::var("SLUICE_SCRIPT_UID").ok().and_then(|v| v.parse::<u32>().ok()).filter(|uid| *uid != 0).unwrap_or(u32::MAX - 1);
@@ -358,6 +362,13 @@ fn confine() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Closes descriptors 3 and up. Nothing in the worker has opened any yet (`worker_main` runs
+/// first thing in `main`); the pipes to the kernel are 0 and 1, and 2 is the kernel's stderr.
+fn close_inherited() {
+    let limit = unsafe { libc::getdtablesize() }.clamp(3, 1 << 16);
+    for fd in 3..limit { unsafe { libc::close(fd); } }
 }
 
 // ------------------------------------------------------------------ the kernel's side
@@ -449,6 +460,29 @@ impl ProcessWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A descriptor the kernel left open (here a pipe without close-on-exec, as the utun was)
+    /// is closed before a worker runs anything. The child is this test binary, running only
+    /// this test with the descriptor number in the environment.
+    #[test]
+    fn a_worker_closes_the_descriptors_it_inherited() {
+        if let Ok(fd) = std::env::var("SLUICE_TEST_INHERITED_FD") {
+            let fd: i32 = fd.parse().unwrap();
+            let before = unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
+            close_inherited();
+            let after = unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0;
+            println!("inherited fd open before={before} after={after}");
+            return;
+        }
+        let mut pipe = [0; 2];
+        assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "script::worker::tests::a_worker_closes_the_descriptors_it_inherited", "--nocapture", "--test-threads=1"])
+            .env("SLUICE_TEST_INHERITED_FD", pipe[0].to_string()).output().unwrap();
+        unsafe { libc::close(pipe[0]); libc::close(pipe[1]); }
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("inherited fd open before=true after=false"), "{text}");
+    }
 
     /// A worker served on in-process pipes (the same loop `sluice script-worker` runs, without
     /// the sandbox), and a bridge whose router is gone.

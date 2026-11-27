@@ -1,8 +1,14 @@
 import AppKit
 import Foundation
 
-/// A profile bundle: every profile, the node library and the core's selection files in one
-/// `.zip`, for a backup or a new Mac. The MITM CA and its key are never included.
+/// A profile bundle: every profile, the node library, the core's selection files and the local
+/// files that library subscriptions read, in one `.zip`, for a backup or a new Mac. The MITM CA
+/// and its key are never included.
+///
+/// A local subscription is written in the library as an absolute `file://` address, which
+/// names this Mac's user folder. The bundle carries each such file in `subscription-files/`
+/// and records the address it came from; restoring puts the files in the restored set's own
+/// `subscription-files` folder and points the library there.
 ///
 /// Restoring replaces the whole set rather than merging it: node, chain and group names are
 /// unique across all profiles, so two sets cannot simply be added together. Before anything
@@ -14,6 +20,10 @@ enum ProfileBundle {
         var created: Date
         var profiles: [String]
         var active: String?
+        /// Local subscription files in the bundle: the path the library read → the name in
+        /// `subscription-files/`. A bundle with files is format 2, which older versions refuse
+        /// with "update first" instead of losing the files.
+        var localFiles: [String: String]? = nil
     }
 
     struct Opened {
@@ -25,6 +35,8 @@ enum ProfileBundle {
 
     static let manifestName = "sluice-bundle.json"
     static let libraryName = "nodes.library"
+    static let localFilesFolder = "subscription-files"
+    static let localFileLimit = 32 << 20
 
     /// Files a bundle may carry: profiles, the node library and per-profile core state.
     static func admits(_ name: String) -> Bool {
@@ -51,7 +63,9 @@ enum ProfileBundle {
         defer { try? FileManager.default.removeItem(at: staging) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for file in try currentFiles(store) { try FileManager.default.copyItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent)) }
-        let manifest = Manifest(created: Date(), profiles: try store.names(), active: active)
+        var manifest = Manifest(created: Date(), profiles: try store.names(), active: active)
+        let carried = try copyLocalFiles(of: store, into: folder.appendingPathComponent(localFilesFolder, isDirectory: true))
+        if !carried.isEmpty { manifest.format = 2; manifest.localFiles = carried }
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(manifest).write(to: folder.appendingPathComponent(manifestName))
         try? FileManager.default.removeItem(at: zip)
@@ -59,6 +73,59 @@ enum ProfileBundle {
         guard status == 0 else { throw Failure(errorDescription: L("无法写入配置包：") + output) }
         // Profiles hold node passwords: the bundle is the owner's alone.
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: zip.path)
+    }
+
+    /// The local files the library's subscriptions read, as absolute paths. A file that is
+    /// missing or unreadable is left out: it is already broken here, and the bundle still
+    /// restores everything else.
+    static func localFiles(library text: String) -> [String] {
+        var seen = Set<String>()
+        return NodeLibrary.contents(of: text).subscriptions.compactMap { source in
+            guard let url = URL(string: source.url), url.isFileURL, seen.insert(url.path).inserted else { return nil }
+            return url.path
+        }
+    }
+
+    /// Copies each local subscription file into `target` under a unique name and returns
+    /// original path → that name.
+    static func copyLocalFiles(of store: ProfileStore, into target: URL) throws -> [String: String] {
+        let library = store.baseDirectory.appendingPathComponent(libraryName)
+        guard let text = try? String(contentsOf: library, encoding: .utf8) else { return [:] }
+        var carried: [String: String] = [:]
+        for path in localFiles(library: text) {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), data.count <= localFileLimit else { continue }
+            if carried.isEmpty { try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+            let name = uniqueName(for: (path as NSString).lastPathComponent, taken: Set(carried.values))
+            try data.write(to: target.appendingPathComponent(name))
+            carried[path] = name
+        }
+        return carried
+    }
+
+    /// `name`, or `name 2`, `name 3`… (before the extension) when taken. Only plain file names
+    /// are produced; anything else becomes `subscription`.
+    static func uniqueName(for name: String, taken: Set<String>, exists: (String) -> Bool = { _ in false }) -> String {
+        let plain = name.isEmpty || name.hasPrefix(".") || name.contains("/") ? "subscription" : name
+        let ext = (plain as NSString).pathExtension
+        let base = (plain as NSString).deletingPathExtension
+        var candidate = plain
+        var number = 2
+        while taken.contains(candidate) || exists(candidate) {
+            candidate = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
+            number += 1
+        }
+        return candidate
+    }
+
+    /// `library` with every subscription that read one of `moved`'s paths pointed at its new file.
+    static func relocating(_ library: String, moved: [String: URL]) -> String {
+        var text = library
+        for source in NodeLibrary.contents(of: library).subscriptions {
+            guard let url = URL(string: source.url), url.isFileURL, let target = moved[url.path],
+                  let updated = NodeLibrary.replacingPath(of: source.name, with: target.absoluteString, in: text) else { continue }
+            text = updated
+        }
+        return text
     }
 
     /// Unpacks `zip` into a private temporary folder and checks it holds only bundle files.
@@ -74,9 +141,22 @@ enum ProfileBundle {
 
     /// The bundle in `folder`, refused when it holds anything but bundle files or links.
     static func read(_ folder: URL) throws -> Opened {
-        let items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey]
+        let items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)
+        var bundledFiles: [String] = []
         for item in items {
-            let values = try item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            let values = try item.resourceValues(forKeys: Set(keys))
+            if item.lastPathComponent == localFilesFolder, values.isDirectory == true, values.isSymbolicLink != true {
+                for file in try FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: keys) {
+                    let fileValues = try file.resourceValues(forKeys: Set(keys))
+                    guard fileValues.isRegularFile == true, fileValues.isSymbolicLink != true, !file.lastPathComponent.hasPrefix("."),
+                          (fileValues.fileSize ?? 0) <= localFileLimit else {
+                        throw Failure(errorDescription: L("配置包里有不认识的内容：") + localFilesFolder + "/" + file.lastPathComponent)
+                    }
+                    bundledFiles.append(file.lastPathComponent)
+                }
+                continue
+            }
             guard values.isRegularFile == true, values.isSymbolicLink != true, admits(item.lastPathComponent) else {
                 throw Failure(errorDescription: L("配置包里有不认识的内容：") + item.lastPathComponent)
             }
@@ -86,7 +166,11 @@ enum ProfileBundle {
               let manifest = try? decoder.decode(Manifest.self, from: data) else {
             throw Failure(errorDescription: L("这不是 Sluice 配置包"))
         }
-        guard manifest.format == 1 else { throw Failure(errorDescription: L("配置包来自更新版本的 Sluice，请先更新")) }
+        guard manifest.format == 1 || manifest.format == 2 else { throw Failure(errorDescription: L("配置包来自更新版本的 Sluice，请先更新")) }
+        // Every bundled file is one the manifest names, and every named file is there.
+        guard Set(bundledFiles) == Set((manifest.localFiles ?? [:]).values), Set(bundledFiles).count == bundledFiles.count else {
+            throw Failure(errorDescription: L("配置包里的订阅文件与清单不符"))
+        }
         guard !manifest.profiles.isEmpty else { throw Failure(errorDescription: L("配置包里没有配置")) }
         for name in manifest.profiles {
             try ProfileStore.validateName(name)
@@ -113,11 +197,34 @@ enum ProfileBundle {
         try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         for file in current { try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent)) }
         let incoming = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent != manifestName }
+            .filter { $0.lastPathComponent != manifestName && $0.lastPathComponent != localFilesFolder }
+        // Local subscription files join this set's own folder; files already there stay, and a
+        // name taken by different content gets a number. Only the files added here are undone.
+        let localFolder = store.baseDirectory.appendingPathComponent(localFilesFolder, isDirectory: true)
+        var added: [URL] = []
         do {
+            var moved: [String: URL] = [:]
+            for (path, name) in (bundle.manifest.localFiles ?? [:]).sorted(by: { $0.key < $1.key }) {
+                let data = try Data(contentsOf: bundle.folder.appendingPathComponent(localFilesFolder).appendingPathComponent(name))
+                try FileManager.default.createDirectory(at: localFolder, withIntermediateDirectories: true)
+                let existing = { (candidate: String) -> Bool in FileManager.default.fileExists(atPath: localFolder.appendingPathComponent(candidate).path) }
+                let same = existing(name) && (try? Data(contentsOf: localFolder.appendingPathComponent(name))) == data
+                let target = localFolder.appendingPathComponent(same ? name : uniqueName(for: name, taken: [], exists: existing))
+                if !same { try data.write(to: target, options: .withoutOverwriting); added.append(target) }
+                moved[path] = target
+            }
             for file in current { try FileManager.default.removeItem(at: file) }
-            for file in incoming { try FileManager.default.copyItem(at: file, to: store.baseDirectory.appendingPathComponent(file.lastPathComponent)) }
+            for file in incoming {
+                let destination = store.baseDirectory.appendingPathComponent(file.lastPathComponent)
+                if file.lastPathComponent == libraryName, !moved.isEmpty {
+                    let library = try String(contentsOf: file, encoding: .utf8)
+                    try relocating(library, moved: moved).write(to: destination, atomically: true, encoding: .utf8)
+                } else {
+                    try FileManager.default.copyItem(at: file, to: destination)
+                }
+            }
         } catch {
+            for file in added { try? FileManager.default.removeItem(at: file) }
             // Put the previous set back as it was.
             for file in (try? FileManager.default.contentsOfDirectory(at: store.baseDirectory, includingPropertiesForKeys: nil)) ?? [] where admits(file.lastPathComponent) && file.lastPathComponent != manifestName {
                 try? FileManager.default.removeItem(at: file)
@@ -139,7 +246,7 @@ extension ProfileBundle {
         panel.allowedContentTypes = [.zip]
         let day = Date().formatted(.iso8601.year().month().day())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
-        panel.message = L("包含全部配置、节点库和节点选择，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。")
+        panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。")
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         do {
             try await export(try core.profiles(), active: core.activeProfileName, to: url)

@@ -152,7 +152,8 @@ struct DiagnosticsSettingsCard: View {
             if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }
             Task {
                 await exporter.export(api: core.state == .running ? core.api : nil,
-                                      binary: core.coreBinary, configPath: core.configPath)
+                                      binary: core.coreBinary, configPath: core.configPath,
+                                      report: AppDiagnosticsReport.text(core: core))
             }
         }
         .glassButton(prominent: true).disabled(exporter.state.isExporting)

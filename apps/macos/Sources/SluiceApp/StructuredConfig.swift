@@ -71,7 +71,12 @@ struct StructuredConfig {
         }
         var sources: [String] {
             get { (parameter("use") ?? "").split(separator: "|").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty } }
-            set { setParameter("use", to: newValue.joined(separator: "|")) }
+            set {
+                setParameter("use", to: newValue.joined(separator: "|"))
+                // `use-by-name=` may only name sources still in `use=`.
+                let byName = (parameter("use-by-name") ?? "").split(separator: "|").map { StructuredConfig.trim(String($0)) }.filter(newValue.contains)
+                setParameter("use-by-name", to: byName.joined(separator: "|"))
+            }
         }
         var nodeFilter: String {
             get { parameter("node-filter") ?? "" }
@@ -100,7 +105,7 @@ struct StructuredConfig {
                     kind = String(key[..<colon]).uppercased()
                     pattern = StructuredConfig.trim(String(key[key.index(after: colon)...]))
                 } else {
-                    guard !["default", "url", "interval", "tolerance", "policy-priority", "policy-path", "use", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"].contains(key.lowercased()) else { return nil }
+                    guard !["default", "url", "interval", "tolerance", "policy-priority", "policy-path", "use", "use-by-name", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"].contains(key.lowercased()) else { return nil }
                     pattern = key
                     legacySSID = true
                 }

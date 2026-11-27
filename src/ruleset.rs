@@ -285,6 +285,21 @@ impl RuleSet {
             && self.geoip_tag == other.geoip_tag && self.download_via == other.download_via
     }
 
+    /// After a reload, each set takes the hits of the running router's copy of the same
+    /// source, paired in order (each rule keeps its own copy), so the counts on the "规则集"
+    /// page survive saving the profile or a subscription update. A copy whose rule is gone
+    /// takes its hits with it.
+    pub(crate) fn carry_hits(new: &[Arc<RuleSet>], old: &[Arc<RuleSet>]) {
+        let mut taken = vec![false; old.len()];
+        // A set the running router already holds (the same `Arc`) keeps its own count.
+        for (i, previous) in old.iter().enumerate() { taken[i] = new.iter().any(|set| Arc::ptr_eq(set, previous)); }
+        for set in new.iter().filter(|set| !old.iter().any(|previous| Arc::ptr_eq(previous, set))) {
+            let Some(i) = (0..old.len()).find(|&i| !taken[i] && old[i].same_source(set)) else { continue };
+            taken[i] = true;
+            set.hits.fetch_add(old[i].hits.load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// After a reload, a set that failed to load keeps what the running router had for the
     /// same source instead of matching nothing, so a briefly unreadable list or download does
     /// not silently send its traffic to the next rule. Returns whether it took the old data.
@@ -1065,7 +1080,16 @@ mod tests {
         assert!(missing.0[0].status.lock().unwrap().error.as_deref().unwrap().contains("missing.list"));
         let decision = router.decide(&crate::util::Target::new("cdn.ads.example", 443)).await.unwrap();
         assert_eq!(decision.policy, "REJECT");
-        assert_eq!(ads.0.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>(), 1, "only the rule that decided counts");
+        let hits = |sets: &[Arc<RuleSet>]| sets.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>();
+        assert_eq!(hits(&ads.0), 1, "only the rule that decided counts");
+        // A route test or trace is not a connection.
+        crate::router::preview_route(router.decide(&crate::util::Target::new("cdn.ads.example", 443))).await.unwrap();
+        router.trace(&crate::util::Target::new("cdn.ads.example", 443), &crate::rule::ConnInfo::default(), None).await.unwrap();
+        assert_eq!(hits(&ads.0), 1, "previews do not count");
+        // A reload carries the counts to the new copies.
+        let reloaded = crate::router::Router::new(&crate::config::Config::parse(&text).unwrap()).unwrap();
+        RuleSet::carry_hits(&reloaded.rule_sets(), &router.rule_sets());
+        assert_eq!(hits(&reloaded.rule_sets()), 1);
     }
 
     use super::*;

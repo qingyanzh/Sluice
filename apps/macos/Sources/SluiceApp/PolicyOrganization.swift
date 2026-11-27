@@ -324,18 +324,7 @@ enum PolicyChanges {
         try rejectCycles(from: group.name, in: document, knownGroups: knownGroups, removed: renamed)
 
         var saved = document.serialise()
-        // Egress guards name their exit group too: renamed in the same save, so no
-        // intermediate profile refers to a group that is gone (the core would refuse it).
-        if let renamed {
-            var guards = EgressGuardSettings(saved)
-            let before = guards
-            for index in guards.entries.indices {
-                if guards.entries[index].policy == renamed { guards.entries[index].policy = group.name }
-                guards.entries[index].nodes = guards.entries[index].nodes.map { $0 == renamed ? group.name : $0 }
-            }
-            if guards != before { saved = guards.applied(to: saved) }
-            saved = renamingDNSRuleOutbound(from: renamed, to: group.name, in: saved)
-        }
+        if let renamed { saved = renamingDependents(from: renamed, to: group.name, in: saved) }
         switch usage.mode {
         case .available: return saved
         case .defaultExit: return setDefault(group.name, in: saved)
@@ -353,6 +342,35 @@ enum PolicyChanges {
               !name.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else {
             throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
         }
+    }
+
+    /// Egress guards and DNS rules name groups too: renamed in the same save, so no
+    /// intermediate profile refers to a group that is gone (the core would refuse it).
+    static func renamingDependents(from old: String, to new: String, in text: String) -> String {
+        var saved = text
+        var guards = EgressGuardSettings(saved)
+        let before = guards
+        for index in guards.entries.indices {
+            if guards.entries[index].policy == old { guards.entries[index].policy = new }
+            guards.entries[index].nodes = guards.entries[index].nodes.map { $0 == old ? new : $0 }
+        }
+        if guards != before { saved = guards.applied(to: saved) }
+        return renamingDNSRuleOutbound(from: old, to: new, in: saved)
+    }
+
+    /// A local version of a template group the template renamed (`renamed_overrides`): it is
+    /// moved to the new reference with every reference to it, so it overrides the renamed
+    /// group as it did the old one. Nil when there is nothing to move or the new name is taken.
+    static func followingTemplateRename(from old: String, to new: String, in text: String) -> String? {
+        var document = StructuredConfig(text)
+        guard let entry = document.groups.first(where: { $0.value.name == old }),
+              !document.groups.contains(where: { $0.value.name == new }) else { return nil }
+        renameReferences(from: old, to: new, in: &document, except: entry.id)
+        var group = entry.value
+        group.name = new
+        group.renamePolicy(from: old, to: new)
+        document.setGroup(group, at: entry.id)
+        return renamingDependents(from: old, to: new, in: document.serialise())
     }
 
     /// `[DNS Rule]` lines are JSON; their `outbound` names a policy group.

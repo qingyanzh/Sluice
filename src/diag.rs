@@ -575,6 +575,8 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     version.push_str(&capture("uname", &["-a"], short));
     write_redacted(&root.join("version.txt"), &version)?;
 
+    // Includes the app's `app-report.txt` (its events and log list), which the app writes
+    // here for the length of an export so it passes through the same redaction.
     copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
     // Helper-owned cores write outside the invoking user's log directory. Keep
     // the file separate and pass it through the same no-symlink/redaction path.

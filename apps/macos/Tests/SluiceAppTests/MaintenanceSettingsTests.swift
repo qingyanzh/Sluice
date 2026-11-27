@@ -108,6 +108,41 @@ final class MaintenanceSettingsTests: XCTestCase {
         XCTAssertEqual(exporter.state, .exported(file))
     }
 
+    /// The app's report is in the log folder while the core collects it, and gone afterwards.
+    @MainActor
+    func testDiagnosticsWritesTheAppReportOnlyForTheExport() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("diag-report-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let report = folder.appendingPathComponent(AppDiagnosticsReport.fileName)
+        var seen: String?
+        let exporter = DiagnosticsExporter(present: { $0 }) { _, _, _, output in
+            seen = try? String(contentsOf: report, encoding: .utf8)
+            return output
+        }
+        await exporter.export(api: nil, binary: nil, configPath: "", report: "events here", reportFolder: folder)
+        XCTAssertEqual(seen, "events here")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: report.path))
+    }
+
+    func testTheAppReportListsEventsWithDetailsAndTheLogTail() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let events = [
+            AppEvent(id: UUID(), key: "old", date: now.addingTimeInterval(-60), level: .info, title: "Old"),
+            AppEvent(id: UUID(), key: "helper", date: now, level: .error, title: "辅助程序没有响应", hint: "重新安装", detail: "line 1\nline 2", count: 3),
+        ]
+        let logs = (0..<(AppDiagnosticsReport.logLimit + 5)).map { LogLine(id: $0, time: "00:00:\($0)", level: "INFO", message: "m\($0)") }
+        let text = AppDiagnosticsReport.text(events: events, logs: logs, header: "state: running", now: now)
+        XCTAssertTrue(text.contains("state: running"))
+        let helper = text.range(of: "[error] 辅助程序没有响应 ×3  key=helper")
+        let old = text.range(of: "[info] Old")
+        XCTAssertNotNil(helper); XCTAssertNotNil(old)
+        XCTAssertLessThan(helper!.lowerBound, old!.lowerBound, "newest first")
+        XCTAssertTrue(text.contains("    hint: 重新安装\n    | line 1\n    | line 2\n"))
+        XCTAssertTrue(text.contains("--- log (last \(AppDiagnosticsReport.logLimit) of \(AppDiagnosticsReport.logLimit + 5)) ---"))
+        XCTAssertFalse(text.contains(" m4\n"))
+        XCTAssertTrue(text.contains(" m5\n"))
+    }
+
     @MainActor
     func testDiagnosticsShowsProgressAndPreventsOverlappingMenuAndSettingsExports() async {
         let started = expectation(description: "Export started")

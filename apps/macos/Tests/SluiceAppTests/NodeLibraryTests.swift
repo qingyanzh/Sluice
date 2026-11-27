@@ -144,6 +144,13 @@ final class NodeScopeTests: XCTestCase {
         XCTAssertEqual(scope.picked(in: catalog), ["@A/HK", "我的节点"])
     }
 
+    func testNewNodesAreLeftOutOnlyOfASubscriptionTakenInPart() {
+        let scope = NodeScope(subscriptions: ["B"], nodes: ["trojan|hk.example|443"])
+        XCTAssertTrue(scope.leavesOutNewNodes(of: "A", catalog: catalog), "only HK of A is taken")
+        XCTAssertFalse(scope.leavesOutNewNodes(of: "B", catalog: catalog), "the whole of B is taken")
+        XCTAssertFalse(NodeScope(subscriptions: ["B"]).leavesOutNewNodes(of: "A", catalog: catalog), "A is not used at all")
+    }
+
     func testTheSectionIsWrittenBeforeTheGroupsAndRemovedForEveryNode() {
         let profile = "[General]\nloglevel = info\n[Proxy Group]\n默认出口 = select, use=*\n[Rule]\nFINAL,默认出口\n"
         let scoped = NodeScope.write(NodeScope(subscriptions: ["A"], nodes: ["ss|us.example|8388"]), in: profile)

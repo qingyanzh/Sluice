@@ -89,6 +89,32 @@ final class PolicyOrganizationTests: XCTestCase {
         XCTAssertTrue(output.hasPrefix("# preserve comments"))
     }
 
+    /// The template renamed Telegram to 社交: the local version follows, with rules, groups,
+    /// guards and DNS rules that named it; a profile that already has a local 社交 is left alone.
+    func testALocalTemplateGroupVersionFollowsTheTemplatesRename() throws {
+        let old = "@Sluice%20模板/group/Telegram", new = "@Sluice%20模板/group/社交"
+        let profile = """
+        [Proxy Group]
+        \(old) = select, DIRECT
+        Mine = select, \(old), DIRECT
+
+        [Rule]
+        DOMAIN-SUFFIX,t.me,\(old)
+        FINAL,DIRECT
+
+        [DNS Rule]
+        {"domain_suffix":["t.me"],"outbound":"\(old)"}
+        """
+        let output = try XCTUnwrap(PolicyChanges.followingTemplateRename(from: old, to: new, in: profile))
+        let doc = StructuredConfig(output)
+        XCTAssertEqual(doc.groups.map(\.value.name), [new, "Mine"])
+        XCTAssertEqual(doc.groups.last?.value.members, [new, "DIRECT"])
+        XCTAssertEqual(doc.rules.first?.value.policy, new)
+        XCTAssertFalse(output.contains(old))
+        XCTAssertNil(PolicyChanges.followingTemplateRename(from: old, to: new, in: output), "nothing left to move")
+        XCTAssertNil(PolicyChanges.followingTemplateRename(from: old, to: new, in: profile + "\n[Proxy Group]\n\(new) = select, DIRECT\n"))
+    }
+
     func testNewGroupCanBecomeDefaultOrAddAReachableRuleAndRejectsCyclesAndDuplicates() throws {
         var group = StructuredConfig.Group(); group.name = "Work"; group.members = ["DIRECT"]
         var usage = PolicyGroupUse(); usage.mode = .defaultExit
