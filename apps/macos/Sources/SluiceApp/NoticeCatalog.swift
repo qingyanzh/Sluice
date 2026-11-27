@@ -44,6 +44,8 @@ enum NoticeCode: String, CaseIterable {
     case updateCheckFailed = "app.update_check_failed", crashReported = "app.crash_reported"
     case claudeFolderKept = "app.claude_folder_kept", claudeRestoreFailed = "app.claude_restore_failed"
     case claudeSwitchFailed = "app.claude_switch_failed", claudeQuota = "app.claude_quota"
+    case claudeSessionsShared = "app.claude_sessions_shared", claudeSessionsShareFailed = "app.claude_sessions_share_failed"
+    case claudeSessionsSetAside = "app.claude_sessions_set_aside"
 
     /// The codes the core reports; must equal `resources/problem-codes.txt`.
     static var core: [NoticeCode] { allCases.filter { !$0.rawValue.hasPrefix("app.") } }
@@ -434,6 +436,17 @@ enum NoticeCatalog {
     }
     static func claudeSwitchFailed(_ reason: String?) -> AppNotice {
         AppNotice(code: .claudeSwitchFailed, level: .error, title: L("Claude 账号未切换"), reason: reason, action: .showAccounts)
+    }
+    static let claudeSessionsShared = AppNotice(code: .claudeSessionsShared, level: .info, title: L("Claude 各账号已共用 Code 会话"),
+                                                reason: L("已合并为一份会话列表，切换账号后可继续原会话"))
+    static func claudeSessionsSetAside(_ count: Int) -> AppNotice {
+        AppNotice(code: .claudeSessionsSetAside, level: .warning, title: String(format: L("合并 Code 会话时有 %lld 项移到一旁"), count),
+                  reason: L("同名项保留了较新的一份，另一份未删除"),
+                  fields: [.init(label: L("存放文件夹"), value: "~/Library/Application Support/Claude Accounts/.code-sessions-set-aside")])
+    }
+    static func claudeSessionsShareFailed(raw: String) -> AppNotice {
+        AppNotice(code: .claudeSessionsShareFailed, level: .warning, title: L("Code 会话未能共用"),
+                  reason: L("会话目录未完成合并，下次切换时继续"), raw: raw)
     }
     static func claudeQuota(title: String, reason: String?, exhausted: Bool, key: String) -> AppNotice {
         AppNotice(code: .claudeQuota, subject: key, level: exhausted ? .error : .warning, title: title, reason: reason)

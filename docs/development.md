@@ -285,6 +285,21 @@
 
 ## 开发记录
 
+### 2026-11-27 Claude 各账号共用 Code 会话（共用目录）
+
+- **起因**：用户希望额度用完、换账号后能接着刚才的对话。核实本机数据：桌面端 Code 会话的条目在账号文件夹的 `claude-code-sessions/<lastKnownAccountUuid>/<组织>/local_<id>.json`（`cliSessionId` 指向对话），对话本身在共用的 `~/.claude/projects/<项目>/<cliSessionId>.jsonl`；Claude 只列当前账号和组织下的条目，所以只换登录也看不到别的账号的会话。`deleted_<id>` 只记删除时间，`archived-sessions.idx` 列出归档。
+- **方案演变**：先做了“切换时复制条目”（未提交）：每个账号各存一份，只在 Sluice 切换时同步，归档不同步，账号越多重复越多，还要猜哪些字段是进度。用户选定改为共用目录：会话只有一份，Claude 自己读写，任何方式换账号都生效，Sluice 不再理解条目字段。复制方案已撤下。
+- **做法**（`ClaudeCodeSessionShare.swift`）：Claude 关闭时（`ClaudeDesktopSession.open` 对调前、`makeDefault`），`share` 把 `ClaudeDataLayout.accountFolders` 里每个 `claude-code-sessions/<账号>/<组织>` 的内容移进 `Claude Accounts/.code-sessions`（同名合并见 AGENTS.md），清空后删掉空目录、建绝对路径的符号链接（目标在账号文件夹之外，对调文件夹不影响）。每处改动前确认 Claude 没在运行。首次链接发信息通知 `app.claude_sessions_shared`，失败发警告 `app.claude_sessions_share_failed`，切换照常进行、下次继续。`claudeDesktop.shareCodeSessions` 为 false 时 `unshare`（每个链接换回含共用内容副本的普通目录，共用目录与 `Claude Accounts` 都保留）。
+- **加固**（用户要求）：每个目录第一次合并前完整复制到 `.code-sessions-set-aside/before-sharing/<账号>/<组织>`（按账号和组织，不按账号文件夹名，对调后仍认得；已有就不再复制，保留的是最初的样子）；`share`/`unshare` 动手前用 `processUses` 检查涉及的每个账号文件夹（与对调相同，含 Claude 启动的 Claude Code 和存储锁），有一个在用就全部不动，`ClaudeDesktopSession.shareCodeSessions` 遇到在用时每 0.5 秒重试、最多 10 秒。
+- **复查后的修正**（用户真机验证通过后要求）：① 主目录路径变化（换 Mac、改用户名）后链接指向不存在的旧路径，原来被当成外来链接永远不修 → `isStale` 认出指向别处 `Claude Accounts/.code-sessions` 且目标不存在的链接，改指当前共用目录（`unshare` 同样处理）；② `scheduled-tasks.json` 冲突原来按修改时间留一份，另一个账号的定时任务会悄悄消失 → `mergedList` 合并 `scheduledTasks`（按 `id`，无 `id` 按内容）与 `recordedSkips`，两份独有的字段都保留，形状不符时才按普通文件留较新的；合并过的副本仍移到一旁但不计数，真正被替换的项发警告 `app.claude_sessions_set_aside`（数量与文件夹）；③ 新账号要等第一次用过 Code、下次关闭时才链接 → `expectedPlaces` 按 `config.json` 的账号与 `dxt:allowlistEnabled:<组织>` 预先建链接（该账号已有任何会话目录时不建）。
+- **验证**：`ClaudeCodeSessionShareTests` 13 项（临时目录：合并为一份且经任一链接写入都可见、重复执行不变；文件夹对调后链接仍有效；同名条目留更新的、归档索引取并集、旧的移到一旁不删；被改回普通目录后重新合并；Claude 运行时或文件夹在用时一步不动；合并前完整副本只做一次；关闭后各自恢复完整副本且共用目录保留；只认 id 形式的目录、外来链接不碰；失效链接改指；新账号预先链接；定时任务合并；形状不符时退回并计数）；全量 `swift test` 828 项、12 跳过、0 失败。用户已用测试包在真机验证：两个账号的会话目录变为链接、Claude 重开后链接仍在、另一账号能列出并续接会话。
+
+### 2026-11-27 打包 Claude 共用 Code 会话的 Apple 芯片测试包
+
+- **范围**：用户要求打测试包。代码为 `f547d8b` 加工作区全部未提交改动（Claude 共用 Code 会话，以及同一工作区另一会话的订阅节点改动）；`BUILD_ARCH=arm64 scripts/build-dmg.sh`；未提升版本号、未发布、未安装，Intel 与通用包未重建。已发布的 2.0.5 Apple 芯片包先复制为 `dist/archive/Sluice-2.0.5-apple-silicon-release.dmg`（SHA-256 `8e725b55…5901`）。
+- **产物**：`dist/Sluice-2.0.5-apple-silicon.dmg`，版本 2.0.5，构建号 `20261127151317`，23,902,768 字节，SHA-256 `b819e449…c9f4`（同目录 `.dmg.sha256`）。不含之后“复查后的修正”。
+- **核对**：`hdiutil verify` 通过；只读挂载后应用深度严格签名通过（ad-hoc），主程序、Helper、内核均为 arm64，主程序与 `dist/Sluice.app` 一致，含共用会话代码；镜像内有 Sluice.app、Applications 链接和扩展文件夹。
+
 ### 2026-11-27 订阅节点以 mihomo 为准：一致使用或明确暂不支持，没完整识别的全部上报
 
 - **起因**：后台“导入兼容”报告 R20261126DA9234（2.0.3）附件为 `{"format:subscription":1,"node-option:alterId":10}`：订阅转换器把 VMess 的 `alterId` 写到 10 个非 VMess 节点上，Sluice 不认识这个键就跳过了整个节点，而 mihomo 只读选项结构体里的键、照常使用。之前转来的 `Sluice-diag-…-7F3EC6.zip` 是另一台 Mac 本机导出的诊断包，与这条报告无关。

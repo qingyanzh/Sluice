@@ -92,6 +92,19 @@ struct ClaudeDataLayout {
         return slot(id)
     }
 
+    /// Every account's folders as they are now: Claude's own, those waiting beside them, and
+    /// any an older version left in `Sluice/ClaudeDesktop/`.
+    var accountFolders: [URL] {
+        let waiting = [root, legacyRoot].flatMap { folder in
+            ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+                .map { folder.appendingPathComponent($0, isDirectory: true) }
+        }
+        return (Self.siblings.map { sibling(claude, $0) } + waiting).filter { url in
+            var directory: ObjCBool = false
+            return fm.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
+        }
+    }
+
     /// Moves saved accounts left in `Sluice/ClaudeDesktop/` beside Claude's folder. Skips any
     /// still in use or already present at the new place.
     func adoptLegacy() throws {
