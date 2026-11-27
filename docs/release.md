@@ -41,12 +41,17 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 git add -A && git commit -m "Release 0.1.14" && git push origin main
 ```
 
-### 0.2 本地验证
+### 0.2 验证
+
+发布的提交必须让 GitHub 上的 `CI` 工作流（`build`、`server`）全部通过；Actions 不可用时在本机跑同样的检查，全部通过才继续：
 
 ```bash
+cargo deny check
 cargo test
 cargo clippy --all-targets -- -D warnings
-(cd apps/macos && swift test)
+cargo build --release
+(cd apps/macos && SLUICE_CORE="$PWD/../../target/release/sluice" swift test)   # 含启动真实内核的测试，只用 127.0.0.1
+(cd server && cargo deny check && cargo test && cargo clippy --all-targets -- -D warnings)
 ```
 
 ### 0.3 打包三条 DMG（约 20–40 分钟）
