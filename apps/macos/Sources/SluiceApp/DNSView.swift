@@ -98,7 +98,7 @@ private struct DNSCacheView: View {
                 } else if rows.isEmpty {
                     if let loadError {
                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取 DNS 缓存",
-                                   detail: FriendlyError.explain(loadError).hint ?? "请稍后重试", action: ("重试", { requestID = UUID() }))
+                                   detail: NoticeCatalog.explain(loadError).reason ?? L("稍后重试"), action: ("重试", { requestID = UUID() }))
                     } else if !query.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "没有匹配的缓存",
                                    detail: "尝试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))

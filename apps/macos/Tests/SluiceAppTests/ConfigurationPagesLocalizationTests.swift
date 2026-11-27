@@ -109,4 +109,12 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             XCTAssertNotEqual(translation, key)
         }
     }
+
+    func testNoGlassSliderStringsRemain() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Localization/en.lproj/Localizable.strings")
+        let strings = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(strings.contains("\"玻璃效果\" ="), "the removed glass slider's strings should be gone")
+    }
 }

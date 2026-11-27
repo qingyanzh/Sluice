@@ -77,6 +77,7 @@ async fn start_tun(
     }
 
     let vpns = sysnet::connected_vpns();
+    sluice::problem::set("vpn", (!vpns.is_empty()).then(|| sluice::problem::Problem::new(sluice::problem::Code::VpnPresent).about("vpn", vpns.join("、"))));
     if !vpns.is_empty() {
         log::warn!("other VPN services are connected: {vpns:?}; Sluice's own connections bypass them through the physical network (use tun-excluded-routes for networks that must go through them)");
     }
@@ -96,6 +97,7 @@ async fn start_tun(
         Ok(store) => sluice::fakeip::Pool::open(net, prefix, store),
         Err(error) => {
             log::warn!("fake IPs: kept in memory only, the profile owner's cache is unknown: {error}");
+            sluice::problem::set("fakeip", Some(sluice::problem::Problem::new(sluice::problem::Code::FakeIpMemoryOnly).raw(error.to_string())));
             sluice::fakeip::Pool::new(net, prefix)
         }
     });
@@ -103,10 +105,10 @@ async fn start_tun(
     let fake = Arc::new(dns::FakeDns::with_pool(pool, upstream.clone()));
     let (tun_ip, dns_ip) = (fake.addr(1), fake.addr(2));
     if let Some(other) = sysnet::interface_with_address(&tun_ip.to_string()) {
-        bail!(
+        bail!(sluice::problem::Cause::new(sluice::problem::Code::TunConflict, format!(
             "{tun_ip} is already used by {other}, probably another proxy app's TUN. \
              Quit it first, or pick another fake-ip-range"
-        );
+        )).other(other));
     }
     let mtu = g.tun_mtu.unwrap_or(1500);
     let mut routes = sysnet::RoutePlan::new(range, &g.tun_included_routes, &g.tun_excluded_routes)?;
@@ -189,7 +191,8 @@ fn main() {
     runtime.shutdown_timeout(std::time::Duration::from_millis(500));
     if let Err(e) = result {
         // A closed stderr (the app already gone) must not turn an error exit into a panic.
-        { use std::io::Write as _; let _ = writeln!(std::io::stderr(), "error: {e:#}"); }
+        // The last line is the classified problem the app shows (`problem::fatal_line`).
+        { use std::io::Write as _; let _ = writeln!(std::io::stderr(), "error: {e:#}\n{}", sluice::problem::fatal_line(&e)); }
         std::process::exit(1);
     }
 }
@@ -321,7 +324,7 @@ async fn run() -> Result<()> {
                 let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
                 serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
             }).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)}));
+            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"problems":sluice::problem::of_config(&cfg),"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)}));
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();
@@ -405,7 +408,7 @@ async fn run() -> Result<()> {
             reloader.mark_ready();
             if refresh { reloader.spawn_startup_refresh(); }
             if tasks.is_empty() {
-                bail!("nothing to listen on: set http-listen, socks5-listen or enhanced-mode in [General]");
+                bail!(sluice::problem::Cause::new(sluice::problem::Code::ConfigListenMissing, "nothing to listen on: set http-listen, socks5-listen or enhanced-mode in [General]"));
             }
             if let Some(res) = tasks.join_next().await { res??; }
         }

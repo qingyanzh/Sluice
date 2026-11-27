@@ -10,6 +10,7 @@
 
 - **已发布**：正式版 2.0.5（2026-11-27），发布源码快照 `891e8c3`（基于 GitHub 主线 `8821cd4`）。三架构 DMG 共用构建号 `20261127055128`（UTC），官网、三个签名 Sparkle 更新源及配套数据已上线。模板继续为 `2026112501`、最低应用 2.0.3，GeoSite 沿用已验证版本。服务端源码不变，两个服务进程和现有二进制保持运行，数据库仍为 schema 13；回滚备份 `/root/sluice-upgrade-backups/release-2.0.5.ljjt5gt0`。
 - **安装包**：`dist/Sluice-2.0.5-{apple-silicon,intel,universal}.dmg` 已发布、未在本机安装。ad-hoc 签名，App、Helper、核心和菜单栏程序带 hardened runtime，未完成 Apple 公证。
+- **问题与提示重构**（2026-11-27，未提交、未发布）：内核按代码上报问题，应用只有一份文案目录，见“关键设计 → 问题与提示”和开发记录。
 - **本轮验证**：内核 731 项通过、1 项忽略；选定 Swift 测试 777 项、11 项跳过、零失败；全目标 Clippy、网站 10 项、更新源 2 项、模板生成一致性及两套模板 67 个主机路由检查通过。三架构包的镜像、版本、公钥、架构、代码签名和更新签名，以及官网与下载文件的公网验收均通过。应用测试排除七组真实内核相关测试，详见本次记录；CI 仍手动停用，T-83/T-84/T-85 真机验收未执行。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，已含于 2.0.3）；Gemini 桌面应用经系统代理连 fake IP 时能登录、虚拟地址表跨内核重启保留（测试矩阵 T-85，已合并，待真机验收）；24–72 小时长跑。详见“规划 → D”。
 
@@ -22,6 +23,21 @@
 - **Surge 只作参考**（2026-11-25 定）：按对 Sluice 用户的价值决定做不做，不为兼容而做。取舍清单见“规划 → 已定不做”。
 
 ## 关键设计（改动前先看）
+
+### 问题与提示：结构化上报、一份目录（2026-11-27）
+
+- **问题的根源**：内核遇到问题只写一行英文日志或 `error` 字符串；应用用 `FriendlyError` 的 29 条关键词规则按顺序匹配，套一段固定中文，`AppEvents.statusTitle` 再把应用自己的英文日志翻成状态事件。结果：原因被先命中的规则盖掉（任何用了缓存的失败都叫“远程资源更新失败”）；规则不知道对象和数据，只能写泛泛的长说明，建议常与原因无关；事件按标题去重，同一次启动的多次下载合成 ×N，问题解决后也不消失；四处界面各自翻译。
+- **内核**（`src/problem.rs`）：
+  - `Code` 是封闭的原因清单，名称稳定（`fetch.no_nodes`、`config.line`…），全部列在 `resources/problem-codes.txt`；内核与应用的测试都读这个文件，任何一边多了或少了代码都过不了。
+  - 在知道原因的地方分类一次：`Cause` 放进错误链（`ResultExt::cause`、`Cause::http`、`Cause::new(...).wrapping(e)`），显示文字不变，日志照旧；`classify` 取最内层的 `Cause`，再看带类型的超时、I/O、TLS、hyper 错误，从不读错误文字。下载（`ruleset::http_get_bytes` 各步、`validate_download` 的“只有说明没有节点”）、本地文件（`read_failure`：隐私保护带文件夹、文件不存在）、配置（`Config::parse` 出错时带行号，`read_config` 文件不存在）、监听（`util::listen_error` 带端口）、增强模式（默认路由、utun 冲突带网卡）都在源头标记。`Failure` 是分类后的结果（代码、状态码、行号、端口、相关名称、脱敏原文），`FetchResult.last_error`、`SetStatus.error`、`SubscriptionInfo.last_error`、`ModuleStatus.stale` 都是它，API 里仍序列化成原文（`problem::serialize_text`）。
+  - 问题是状态：`Board` 按分区保存。`reload::activate` 每次用 `of_config`（订阅与模板的失败及所用缓存日期、流量用尽、到期、模块、空策略组、节点范围、缺数据库的规则）整体替换 `config` 分区，用 `of_rule_sets` 替换 `rule_sets`，规则集后台刷新后也替换；`install` 因订阅全无副本而拒绝新配置前也先替换，原因不丢。运行时状况各占一个分区（`vpn`、`fakeip`、`gateway`、`interface`、`restore`、`dns-refused:<服务器>`，后者在重载时清空）。整体替换让不再成立的问题自然消失。`GET /v1/problems` 返回全部，变化时 `/v1/events` 发 `problems`；更新订阅、重载、切换配置的错误回答带 `problem`；`sluice catalog` 输出带 `problems`（内核没运行时应用也拿得到）。内核起不来时 stderr 最后一行是 `@problem {json}`（`fatal_line`）。
+- **应用**：
+  - `NoticeCatalog.swift` 是唯一写提示文字的地方：`notice(for:)` 把内核问题按代码写成 `AppNotice`（标题、一句说明、一个 `NoticeAction`、字段、原文），应用自己的事件也各有一个函数（`NoticeCode` 里 `app.` 开头的代码）。`AppEvents.post` 只收 `AppNotice`，按“代码 + 对象”合并；`sync(problems:)` 把内核问题当状态同步：新的发一条，已有的原地更新，不再存在的标“已恢复”（不删、不算未读、没有按钮）。`Core.receiveProblems` 同时留一份给订阅页、菜单栏用（`problem(forSubscription:)`）。
+  - 动作失败：`Core.fail(动作, error)` / `fail(动作, message:)` 发“动作未完成”，错误带内核 `problem` 时说明取该代码的文字，原文只进详情；`report` 发出通知，只有严重级（网络设置未恢复）才弹窗（休眠时不弹，同一问题一分钟内不重复）。`state = .failed` 不再自动报告，启动失败走 `failStart`。`lastActionError` 只是状态。
+  - 日志只是日志：`appendLog` 不再生成事件，内核日志行也不再被解析成提示。状态事件（内核启动、代理服务端口、网络变化、断网保护开关）在发生处直接发。
+  - 应用与 Helper 之间仍是字符串 RPC，会留下网络改动的回复（恢复原网络设置失败、内核 SIGKILL 后未退出）由 `SluiceHelperShared.HelperReply` 的常量写出和识别，`APIError(helperReply:)` 转成 `network.restore_failed`；接管回滚未完成（`TakeoverTransition`）直接带这个问题。增强模式预检的地址冲突带 `tun.conflict`；`SystemProxyPreferencesBusy` 对应 `app.system_busy`。
+  - 只有文字的错误（旧状态字段、表单检查）经 `NoticeCatalog.explain`：有 `@problem` 行按代码写；应用自己写给人看的中文保留第一行；其余一律“操作未完成”加原文。诊断包的事件带代码（`key`）和恢复时间，兜底出现的错误能从这里补进目录。
+- **文案规范**见 `docs/design-language.md`“Copy → Notices”。`NoticeCatalogTests` 检查每个代码都有条目、每条文案符合规范（标题长度、不加句号、禁用词、说明一句不超过 40 字），并覆盖本次的 GLaDOS 案例（订阅返回只有占位内容：标题“订阅「测试」未返回可用节点”，说明“已沿用 11月26日 的缓存，订阅链接可能已失效”，按钮“编辑订阅”）。
 
 ### 授权流水与本地通信边界
 
@@ -186,6 +202,39 @@
 
 ### 进行中与待做（按优先级）
 
+**I. 全面优化**（2026-11-27 定，全面审查后排定；分五步，每步可单独合并，不需真机的先做。每项写明原因与验收标准，完成一项在此标 ✅ 并在开发记录写一条）：
+
+*I-1 地基（不需真机）*
+1. ✅（分支 `perf/kernel-locks`，待合并）**锁不因一次 panic 连锁失效**：内核约 300 处 `std::sync::Mutex`/`RwLock` 的 `lock().unwrap()`。任一线程持锁时 panic，锁即被毒化，此后每次加锁都 panic；全局表（`conns::RECENT`/`HTTP`、统计、脚本、DNS）中招后内核进程仍在、新连接全部失败，外部看不出原因。改为 `parking_lot`（无毒化，tokio `full` 已带入依赖树），类型与守卫统一换掉，不留 std 锁混用。验收：`cargo test`、全目标 Clippy；新增“持锁 panic 后仍能记录连接”的测试。
+2. ✅（分支 `perf/kernel-locks`，待合并）**release 编译配置**：根 `Cargo.toml` 没有 `[profile.release]`。加 thin LTO、`codegen-units = 1`；`panic` 保持 unwind（tokio 按任务隔离 panic，abort 会让一个任务的 panic 结束整个内核）。验收：`perf-check.py` 前后对比、二进制体积与构建耗时记入开发记录；吞吐不升或构建耗时不可接受就不合并。
+3. **依赖审计**：CI 没有 advisories 检查。加 `cargo-deny`（advisories、来源、重复版本），内核与服务端各一份配置。`serde_yaml 0.9` 已归档，订阅解析依赖它：选维护中的替代，用节点对照语料（`node_compat.py`）证明解析结果不变后再换。
+4. **恢复代码审查**：codex 失效后，`3ab1c6b..HEAD` 只有人工抽查。用 `/code-review` 按 `review/shards.txt` 的分片补审内核、Helper、Tunnel、菜单 IPC（high），其余 medium。
+5. **CI 与并行开发**（需用户决定）：`CI` 工作流在 GitHub 上手动停用；恢复后先跑 `build`、`server`，再把被排除的 7 组真实内核 Swift 测试放进 CI。多个会话同时开发时各用 worktree，不在同一工作区并行改同一批文件。
+
+*I-2 应用流畅度*
+1. **观察粒度**：`Core` 有约 80 个 `@Published`，33 个视图文件观察它；`ObservableObject` 下任一属性变化都让全部观察者重算 `body`（测速时 `nodeLatencies`/`testingNodes` 连带侧栏、策略页、首页重绘）。最低系统 macOS 14，改用 `@Observable`：先 `LiveFeed`，再 `Core`；`LiveScope` 保留“隐藏页不刷新”的语义。验收：下面第 5 条的指标。
+2. **拆分 Core**：按领域拆成内核进程、接管控制、配置与节点库、测速、事件、实时数据几个状态对象，各自只通知自己的观察者；`Core` 只做组合与生命周期。
+3. **去掉忙等与轮询**：批量测速每 30 ms 回主线程查空位（`Core` 的 `batchNodeTest`），且每个结果单独写四五个 `@Published` 并重算全部策略组。✅（分支 `perf/kernel-locks`）结果合并后一次写入（`queueNodeResult`/`flushNodeResults`），测完一个才开始下一个（`startQueuedNodeTests`），不再轮询。待做：SSE 已连接时主循环改为事件驱动，只留低频兜底。
+4. **最近请求合并**：`mergedConnections` 每次对最多 2000 条做多次 `map`/`filter`/字典重建，改为按 ID 增量合并。
+5. **性能预算**：用 `os_signpost` 给页面切换、深浅色切换、批量测速、5000 条请求滚动打点，空闲 CPU 与这些耗时进 `perf-check` 基线，超出即失败。
+
+*I-3 可靠性*
+1. 结构化问题上报（设计见“关键设计 → 问题与提示”，另一会话实施中），实施后删去 `Core.parse` 里按日志子串推断状态的分支。
+2. 24–72 小时长跑（G-2），记录内存、描述符、任务数。
+3. 解析器模糊测试：订阅、分享链接、YAML、sing-box、模块、`.mrs` 处理外部数据，且可能在 root 下运行，用 `cargo-fuzz` 覆盖；规则匹配、fake IP 还原、守护复核用属性测试守住不变量。
+4. 崩溃收集：内核 panic 与应用崩溃目前只能靠用户导出诊断包；做用户同意后的脱敏上报（需用户决定）。
+
+*I-4 安全与信任*（需真机或账号）：内核降权第 4、5 步（G-1）；Developer ID 签名与公证（D）；审计 82 处 `unsafe`（不需真机）：`resource_cache`（23 处，`openat`+`O_NOFOLLOW`+`fchown`，不切换 euid）、`script/worker`（10 处，exec 之后按 setgroups→setgid→setuid 降权并验证不能回到 root）、`process`（11 处，libproc 缓冲按返回长度截断，按偏移解析前核对结构大小）已审，未发现问题；剩 `sysnet`、`api`、`privileged`、`tunnel_ffi`、`util`、`icmp`、`main` 等约 38 处。
+
+*I-5 界面与产品*
+1. 无障碍：55 处 `accessibilityLabel` 对 175 个源文件，图标按钮普遍没有名字；做 VoiceOver 与全键盘走查，补标签。
+2. 截图测试进 CI，与基准图比较（很多界面改动只有代码没有截图确认）。
+3. 窗口结构：主窗口、高级配置、设置、面板、引用关系、历史版本、桌面卡片七处入口；专业用户是主线，评估规则集、DNS、MITM 是否回到主窗口（需用户确认视觉与结构改动）。
+4. 新手路径：智能配置缺“添加订阅 → 选分流 → 开代理 → 验证出口”的首次引导。
+5. 范围评估（需用户决定）：账号切换与 Token 用量会移动 Claude 的数据文件夹、读 `~/.claude`/`~/.codex` 日志，依赖第三方目录结构，曾引发残留进程占满 CPU，与“专业代理软件”定位无关，评估拆成可选扩展；出口守护（应用约 3100 行、内核 2345 行、服务端与预设）先统计使用率再决定是否收缩。
+
+*核实后不列入*：服务端数据库（已用 WAL，锁毒化已处理，Argon2 在阻塞线程池；单连接对当前规模够用）。
+
 **H. 2026-11-26 改动的收尾**（模板与 2.0.5 已发布，专用机验收继续待做）：
 1. **发布模板与 GeoSite（已完成）**：模板 `2026112501`（最低应用 2.0.3）、签名 GeoSite 与全部签名已全量上线，公网六文件校验值及缓存策略核对通过，详见本次发布记录与 `deploy/UPGRADE-GUIDE.zh.md`。旧版继续用内置模板。
 2. **macOS 真机验收（待做，应用已发布至 2.0.5）**：三架构安装包、官网与更新源已上线。仍需在没有其他代理软件的 Mac 上验收 T-83（模板版本与来源、改名迁移、路由、GeoSite）、T-84（登录前断网保护、注入拦截、调用方校验与辅助程序更新、Sparkle 更新）和 T-85（Gemini 桌面应用经系统代理连接 fake IP、虚拟地址表跨内核重启保留）；两种辅助程序安装方式都走一遍更新流程。本机继续遵守不安装、不接管网络的约定。
@@ -230,6 +279,23 @@
 
 ## 开发记录
 
+### 2026-11-27 问题与提示重构：内核按代码上报问题，应用只有一份文案目录
+
+- **起因**：用户截图的事件“远程资源更新失败，已使用缓存 ×5”。查明是 GLaDOS 订阅链接现在只返回占位配置（一个 127.0.0.1:1080 的 socks5 条目），内核按“只有说明、没有节点”拒收并沿用 11 月 26 日的缓存；应用却用关键词表把它说成泛泛的下载失败、建议检查网络，同一次启动的多次下载合成 ×5。用户要求不打补丁，从全局解决。
+- **改动**：设计见“关键设计 → 问题与提示”。内核新增 `src/problem.rs`（原因代码、`Cause`/`Failure`/`classify`、`Board`、`of_config`/`of_rule_sets`、`fatal_line`）和 `resources/problem-codes.txt`；下载、本地文件、配置、监听、增强模式在源头标原因；新增 `GET /v1/problems`、事件 `problems`、错误回答的 `problem`、`catalog` 输出的 `problems`、stderr 末行 `@problem`。应用新增 `Notice.swift`、`NoticeCatalog.swift`；`AppEvents` 只收 `AppNotice`，按状态同步内核问题（结束的标“已恢复”）；`Core.fail`/`report`/`failStart` 取代 `lastActionError` 触发的报告和 `reportProblem`。删除 `FriendlyError`（29 条关键词规则）、`AppEvents.statusTitle`、`needsImmediateAttention`、`ProtectedFolder`、`noteSubscriptionUpdateFailure`、`announceUnusableSubscriptions` 和 DNS 拒绝的日志解析；`appendLog` 不再生成事件。约 60 处动作失败改为 `fail(动作, …)`，50 余处事件改为目录函数并按规范收紧文案。Helper 的“恢复原网络设置失败”“SIGKILL 后未退出”改由 `HelperReply` 常量写出和识别。英文新增 183 条、删除 46 条只供旧表使用的条目。`design-language.md` 增“Copy → Notices”，`AGENTS.md`、`test-matrix.md` 同步。
+- **验证**：内核 738 项通过、1 项忽略，全目标 Clippy 通过（新增 `problem::tests` 7 项；`listen_error` 与受保护文件夹用例改为按代码断言）。应用全部 812 项测试零失败、12 项跳过（新增 `NoticeCatalogTests` 6 项，重写 `AppEventsTests`、`ProblemNoticeTests`）；`SLUICE_CORE=target/debug/sluice` 下 `NodeLibraryCoreTests`、`MainFlowTests` 通过。用本机局域网地址提供 GLaDOS 返回的同一份占位内容，`sluice catalog` 输出 `fetch.no_nodes`（订阅「测试」）与 `group.empty`。没有在运行中的应用里看过新事件列表（本机不开代理），英文界面未截图。未提交。
+- **用户需处理**：GLaDOS 订阅链接需在服务商处重新获取。
+
+### 2026-11-27 全面优化 I-1：内核锁不再连锁失效、release 编译配置、批量测速一次写入
+
+- **方案**：全面审查后排定“规划 → I. 全面优化”五步，每项写明原因与验收；核实后撤下服务端数据库一项（已用 WAL、毒化已处理、Argon2 在阻塞线程池）。其他三个会话同时在本工作区修改（结构化问题上报、设计规范等），本次代码全部在 worktree `../Sluice-opt`、分支 `perf/kernel-locks`（基于 `109e865`），未提交、未合并。
+- **锁（I-1.1）**：内核与 `benches/` 全部 std `Mutex`/`RwLock`/`Condvar` 换成 `parking_lot`（43 个文件，tokio `full` 已带入同一版本，`Cargo.lock` 只多一行依赖），去掉约 300 处 `lock().unwrap()`。根目录 `clippy.toml` 用 `disallowed-types` 禁止再用 std 锁；`server/clippy.toml` 留空以免规则延伸到服务端（服务端在每处调用恢复毒化，保持原样）。测试 `conns::tests::a_panic_while_holding_a_table_leaves_it_usable`。合并时会与结构化问题上报的会话在 `api.rs`、`reload.rs`、`ruleset.rs`、`subscription.rs` 有文本冲突，按“去掉 unwrap”机械解决。
+- **release 配置（I-1.2）**：thin LTO、`codegen-units = 1`，panic 仍为 unwind。三次中位数（同机，负载 8–12，有噪声）：SS aes-128-gcm 1158→1656 Mbps（+43%），直连转发 5479→6011 Mbps，chacha20 444 不变，规则判断 51.0k→51.7k/s，载入 6.3→6.1 ms，每连接内存不变；二进制 39.0→27.3 MB；release 构建 66→208 s。`scripts/perf-baseline.json` 未改，合并后在空闲时用 `perf-check.py --save` 重记。
+- **批量测速（I-2.3 前半）**：原来每个结果分别写 `nodeTests`、`automaticMeasuredAt`、`nodeLatencies`、`testingNodes`、`batchPendingNodes` 并重算全部策略组与目录组（`catalogGroups` 相等也赋值），测 300 个节点约上千次整窗刷新；批量循环每 30 ms 回主线程查空位。改为结果进 `pendingNodeResults`，80 ms 内到达的一次应用（按配置路径与令牌丢弃过期结果），应用后由 `startQueuedNodeTests` 补满 16 个并发；`updateCatalogMeasurements` 相等不赋值；`NodeTestResult` 改为 `Equatable`。失败结果现在也立即更新策略组（原来要等下一次轮询）。测试 `testNodeResultsArrivingTogetherAreAppliedInOnePass`（40 个结果通知不超过 10 次）、`testStaleNodeResultsAreDropped`。
+- **unsafe 审计（I-4 部分）**：见规划 I-4。
+- **未做与需用户决定**：依赖审计要安装 `cargo-deny`（需下载）；`serde_yaml` 替换等结构化问题上报的会话合并后再做（同改 `subscription.rs`）；恢复 CI 由用户决定。
+- **验证**：内核 `cargo test --lib` 732 项通过/1 忽略，全目标 Clippy 通过；Swift 全量（排除 7 组真实内核测试）781 项/11 跳过/零失败；服务端 Clippy 通过。未启动应用、未碰本机网络、未打包。
+
 ### 2026-11-27 全量术语核查与对话框边距统一
 
 - **问题根因**：① 对话框边距由各文件自己写（28、24、`DS.sheetInset` 混用），规则编辑器还把页面容器 `glassPanel`（28 pt 页面边距 + 玻璃框 + 20 pt 内边距）套进对话框，四周叠出约 76 pt 空白，并重复了一行“规则 27”标题；② 没有术语表，同一概念多种说法（兜底/其余所有请求/最终规则、本机直连/直连、账号/账户混用、还没有/没有/暂无、保存中/正在保存），夹杂口语（走代理、你、开箱即用、推荐新手、最前面、试试、知道了、反激活）；③ 确认框标题写成问句。
@@ -243,7 +309,7 @@
 - **问题根因**：上次只改了选中行文字颜色和日期折行，窗口本身没有按“Dialogs”一节搭：用系统 `List` 的蓝色整块选中、内容不在卡片上、固定 `.frame(width: 820)` 而不是 `resizableSheet`。差异区方向自相矛盾：标题按“恢复后”写（“删去 0 行，加回 1 行”），逐行标记却是 `diff(旧, 现)`，所以要加回的行标成红色“−”。英文文案同样反了。
 - **改法**：`ProfileHistory.restoring(_:over:)` 是唯一方向（恢复会做什么），标题 `restoreSummary`、每行计数和逐行 +/− 都读它，并有测试 `testTheSummaryAndTheLineMarksReadTheRestoreTheSameWay`。左侧按天分组（`days`、`dayTitle`：今天、昨天、带星期的日期），组内只写时间（`timeTitle`），行尾是恢复会带来的 `+n −m`（后台一次算完），重复无用的“5 KB”去掉；行在 `groupedCard` 上，用 `rowHighlight` 选中，选中/悬停行两侧不画分隔线，↑/↓ 切换。右侧差异放进卡片，整行底色铺满，长行折行。窗口改 `resizableSheet(width: 860)`。
 - **全量核查与修改**：截图测试补上 10 个此前没覆盖的对话框（新建配置、节点范围、问题提示、链路节点、URL 重写、DNS 设置、MITM、配置名称、模块参数、添加模块；`DNSGeneralSheet`、`RewriteMitmSheet` 因此去掉 `private`）。发现四类问题，与“应用术语和设计规范审查”会话分工修改：① 边距写死 28/24 不一致 → 对方把边距收进 `resizableSheet`/`fittedSheet`（自带 `DS.sheetInset`，调用处不再加根边距）；② `ProblemNoticeView` 重做：警示色 `IconTile` 标题，“排查与解决”和“错误详情”各一张 `groupedCard`（详情可一键复制），`glassButton` 页脚；错误详情卡片占据剩余高度并在卡片内滚动，不再留大片空白，最小 460×360 时仍可滚动（`ProblemNoticeTests`）；③ DNS 设置、HTTPS 解密的复选框改为开关行（新文件 `SheetSwitches.swift`：`SheetSwitchRow`、`SheetRowGroup`，对话框里的开关都用它们），HTTPS 解密关闭时主机列表变淡并禁用；④ 链路节点、策略组编辑器去掉通栏分隔线、内容放上卡片 → 对方修改。
-- **验证**：`swift build`；全部 100 张截图（深浅色）复查，规则编辑器仍有标题偏高、类型列表不在卡片上、取消按钮灰底三处，已交给对方会话。全量 `swift test` 813 项中本会话相关的全部通过；另有 3 项失败来自对方会话的改动（`FittedSheetTests` 高度 +48、`ConfigurationPagesLocalizationTests`、`MenuPresentationTests`），已告知对方。未在真机打开应用，未提交、未打包。
+- **验证**：全部 100 张截图（深浅色）复查。规则编辑器最后一轮由本会话收尾：改用 `resizableSheet(inset: false)`（原来固定 860×640、没有对话框表面，取消按钮是灰底），右栏扣除滚动条宽度后与页脚右缘对齐，no-resolve 改用 `SheetSwitchRow`，条件卡片铺满宽度。全量 `swift test` 814 项、12 跳过、0 失败。未在真机打开应用，未提交、未打包。
 
 ### 2026-11-27 发布 2.0.5
 

@@ -4,70 +4,35 @@ import XCTest
 @testable import SluiceApp
 
 final class ProblemNoticeTests: XCTestCase {
-    @MainActor func testSleepAndOrdinaryFailuresRemainInEvents() throws {
+    private let restoreFailed = AppNotice(code: .networkRestoreFailed, level: .critical, title: "网络设置尚未恢复")
+
+    @MainActor func testOrdinaryFailuresStayInEventsAndSleepHoldsBackDialogs() throws {
         try withCore { core in
-            core.reportProblem("no default route; are you online?")
-            XCTAssertNil(core.problemNotice)
-            XCTAssertEqual(core.events.items.first?.title, "网络尚未就绪，增强模式无法启动")
+            core.fail("启动增强模式", APIError(message: "no default route", problem: CoreProblem(code: "network.not_ready", raw: "no default route")))
+            XCTAssertNil(core.problemNotice, "an ordinary failure is an event, not a dialog")
+            XCTAssertEqual(core.events.items.first?.title, "启动增强模式未完成")
+            XCTAssertEqual(core.events.items.first?.hint, "网络未就绪，增强模式未启动，系统没有默认路由")
             core.systemWillSleep()
-            XCTAssertNil(core.problemNotice)
-            core.reportProblem("network is unreachable", now: Date().addingTimeInterval(120))
-            XCTAssertNil(core.problemNotice)
+            core.report(restoreFailed)
+            XCTAssertNil(core.problemNotice, "never while the Mac sleeps")
+            XCTAssertEqual(core.events.items.first?.level, .critical)
             core.systemDidWake()
-            core.reportProblem("no default route; are you online?", now: Date().addingTimeInterval(600))
-            XCTAssertNil(core.problemNotice, "Slow wake recovery must not expire after ten seconds")
             try FileManager.default.removeItem(atPath: core.configPath)
             core.start()
             XCTAssertEqual(core.events.items.first?.title, "找不到当前配置文件")
         }
     }
 
-    func testStartupReasonsSurviveChineseWrappers() {
-        for prefix in ["", "增强模式启动失败：", "代理模式没有切换：", "启动失败：\n"] {
-            let raw = prefix + "error: no default route; are you online?"
-            let error = FriendlyError.explain(raw)
-            XCTAssertEqual(error.headline, "网络尚未就绪，增强模式无法启动")
-            XCTAssertTrue(error.hint?.contains("IP 地址") == true)
-            XCTAssertEqual(error.detail, raw)
-        }
-    }
-
-    func testDownloadDNSAndTunConflictsHaveDifferentRecoverySteps() {
-        let cases: [(String, String, String)] = [
-            ("download failed after 3 attempt(s): TLS handshake with download server timed out", "订阅或规则下载超时", "已有可用配置"),
-            ("resolve download server: failed to lookup address information", "无法解析服务器地址", "DNS"),
-            ("198.18.0.1 is already used by utun6, probably another proxy app's TUN", "增强模式与其他代理的虚拟网卡冲突", "VPN 软件"),
-            ("兼容辅助程序安装未完成或仍不可用", "代理辅助程序尚不可用", "登录项与扩展"),
-            ("端口 6252 已被 Example(123) 占用", "端口已被其他程序占用", "监听端口"),
-            ("Config file not found: /tmp/missing.conf", "找不到当前配置文件", "重新选择"),
-            ("error: line 7: unknown policy Missing", "配置第 7 行有误", "策略组"),
-            ("内核启动超时，系统代理未开启", "内核未能及时就绪", "第一条")
-        ]
-        for (raw, title, remedy) in cases {
-            let error = FriendlyError.explain(raw)
-            XCTAssertEqual(error.headline, title, raw)
-            XCTAssertTrue(error.hint?.contains(remedy) == true, raw)
-            XCTAssertEqual(error.detail, raw)
-        }
-        let fallback = FriendlyError.explain("https://example.test download failed (TLS handshake timed out); using stale cache")
-        XCTAssertEqual(fallback.headline, "远程资源更新失败，已使用缓存")
-        XCTAssertTrue(fallback.hint?.contains("内容可能不是最新") == true)
-    }
-
-    @MainActor func testOrdinaryFailuresStayInEventsAndMergeWrappedCauses() throws {
+    @MainActor func testRepeatedFailuresOfOneActionMerge() throws {
         try withCore { core in
             let now = Date()
-            core.lastActionError = "增强模式启动失败：no default route; are you online?"
+            core.fail("切换代理模式", message: "辅助程序不可用", now: now)
             let first = try XCTUnwrap(core.events.items.first)
-            core.lastActionError = "代理模式没有切换：no default route; are you online?"
+            core.fail("切换代理模式", message: "辅助程序不可用", now: now.addingTimeInterval(10))
             XCTAssertEqual(core.events.items.first?.id, first.id)
-            XCTAssertTrue(core.events.items.first?.detail?.hasPrefix("代理模式没有切换") == true)
-            core.reportProblem("no default route; are you online?", now: now.addingTimeInterval(10))
-            XCTAssertEqual(core.events.items.first?.id, first.id)
-            core.reportProblem("no default route; are you online?", now: now.addingTimeInterval(75))
-            XCTAssertNotEqual(core.events.items.first?.id, first.id)
-            core.reportProblem("address already in use", now: now.addingTimeInterval(76))
-            XCTAssertEqual(core.events.items.first?.title, "端口已被其他程序占用")
+            XCTAssertEqual(core.events.items.first?.count, 2)
+            core.fail("切换代理模式", message: "辅助程序不可用", now: now.addingTimeInterval(75))
+            XCTAssertNotEqual(core.events.items.first?.id, first.id, "after a minute it is a new event")
             XCTAssertNil(core.problemNotice)
         }
     }
@@ -87,37 +52,34 @@ final class ProblemNoticeTests: XCTestCase {
         }
     }
 
-    @MainActor func testFailedNetworkRollbackStillNeedsImmediateAttention() throws {
+    @MainActor func testUnrestoredNetworkOpensOneDialog() throws {
         try withCore { core in
-            core.reportProblem("代理模式没有切换：error: line 7: unknown policy Missing\n恢复未完成：系统代理恢复失败")
-            XCTAssertEqual(core.problemNotice?.error.headline, "网络设置尚未恢复")
+            let error = APIError(message: "switch failed\n恢复未完成：恢复系统代理：x",
+                                 problem: CoreProblem(code: "network.restore_failed", raw: "x"))
+            core.fail("切换代理模式", error)
+            XCTAssertEqual(core.problemNotice?.notice.title, "切换代理模式未完成")
             XCTAssertEqual(core.events.items.first?.level, .critical)
             let first = core.problemNotice?.id
-            core.reportProblem("代理模式没有切换：error: line 7: unknown policy Missing\n恢复未完成：系统代理恢复失败")
-            XCTAssertEqual(core.problemNotice?.id, first)
-            core.systemWillSleep()
-            core.reportProblem("恢复未完成：系统代理恢复失败")
-            XCTAssertNil(core.problemNotice)
-            XCTAssertEqual(core.events.items.first?.level, .critical)
+            core.fail("切换代理模式", error)
+            XCTAssertEqual(core.problemNotice?.id, first, "the open dialog is kept, not stacked")
         }
     }
 
-    @MainActor func testBackgroundCacheFailuresStayInLogWithoutInterrupting() throws {
+    @MainActor func testCoreLogLinesNeverBecomeEvents() throws {
         try withCore { core in
-            core.appendLog(level: "INFO", message: "using expired cache for startup; refresh scheduled after readiness")
-            XCTAssertNil(core.problemNotice, "Using an old cache is normal startup behavior")
-            core.appendLog(level: "WARN", message: "download failed (TLS handshake timed out); using stale cache")
-            XCTAssertNil(core.problemNotice, "A failed refresh with a usable cache is self-handled and stays in the log")
-            core.appendLog(level: "WARN", message: "download failed; using stale database cache")
-            XCTAssertNil(core.problemNotice)
-            core.appendLog(level: "WARN", message: "startup cache refresh failed, keeping the current config: unsupported group type")
+            for line in ["download failed (TLS handshake timed out); using stale cache", "download failed; using stale database cache",
+                         "startup cache refresh failed, keeping the current config: x", "proxy listening on 0.0.0.0:6252"] {
+                core.appendLog(level: "WARN", message: line)
+            }
+            XCTAssertTrue(core.events.items.isEmpty, "problems arrive as state from /v1/problems, not from log wording")
             XCTAssertNil(core.problemNotice)
         }
     }
 
     @MainActor func testNoticeKeepsLongDetailsScrollableAtMinimumSize() async throws {
-        let error = FriendlyError.explain("增强模式启动失败：error: no default route; are you online?\n" + String(repeating: "network diagnostic detail ", count: 100))
-        let view = ProblemNoticeView(notice: ProblemNotice(id: UUID(), error: error), dismiss: {}, showLogs: {})
+        var notice = NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed"))
+        notice.raw = String(repeating: "network diagnostic detail ", count: 100)
+        let view = ProblemNoticeView(notice: ProblemNotice(id: UUID(), notice: notice), dismiss: {}, showLogs: {})
         let host = NSHostingController(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 460),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: true)

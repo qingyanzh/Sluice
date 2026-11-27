@@ -31,8 +31,9 @@ extension Core {
         guard configPath == path, !isActive else { return }
         if let error {
             let message = "启动失败：\(error)"
-            lastActionError = message
             appendLog(level: "ERROR", message: message)
+            lastActionError = message
+            report(NoticeCatalog.actionFailed(L("启动"), coreOutput: error))
             return
         }
         lastActionError = nil
@@ -76,7 +77,7 @@ extension Core {
             let kinds = Dictionary(uniqueKeysWithValues: names.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
             if profileKinds != kinds { profileKinds = kinds }
         }
-        catch { lastActionError = "无法刷新配置列表：\(error.localizedDescription)" }
+        catch { fail(L("刷新配置列表"), error) }
     }
 
     func profilePolicySnapshot(_ name: String) async throws -> ProfilePolicySnapshot {
@@ -151,7 +152,7 @@ extension Core {
             return nil
         } catch let existing as RuleAlreadyExists {
             // Already routed this way: say so and show the rule, rather than report a failure.
-            events.post(.info, title: L("这条规则已经存在"), hint: "\(existing.rule) → \(subscriptionNodeLabel(existing.policy))",
+            events.post(NoticeCatalog.ruleExists(existing.rule, policy: subscriptionNodeLabel(existing.policy)),
                         action: AppEventAction(title: L("查看规则")) { [weak self] in
                             UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key)
                             self?.focusedRule = existing.rule
@@ -378,7 +379,7 @@ extension Core {
         let timing = SwitchTiming(start: "读取配置")
         defer {
             reloading = false; switchingProfile = nil
-            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)", recordEvent: false) }
+            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)") }
             // The newly active profile's guards take what the preset list added or retired
             // while another profile was active.
             if E2ELaunch.current == nil { Task { await GuardPresetFeed.shared.updateGuards() } }
@@ -725,7 +726,7 @@ extension Core {
                 // A preflight guard can fail before the transaction's defer runs.
                 if pendingTakeover?.id == requested.id {
                     pendingTakeover = nil; takeoverProgress = nil
-                    if let error, lastActionError == nil { lastActionError = error }
+                    if let error, lastActionError == nil { fail(L("切换代理模式"), message: error) }
                 }
             }
             requestedTakeoverActions = nil
@@ -779,7 +780,7 @@ extension Core {
             catch {
                 let message = "增强模式启动失败：\(error.localizedDescription)"
                 appendLog(level: "WARN", message: message)
-                reportProblem(message)
+                report(NoticeCatalog.actionFailed(L("启动增强模式"), error))
                 switched = false
                 return message
             }
@@ -817,7 +818,7 @@ extension Core {
             })
         defer {
             if let summary = timing.summary(slowerThan: 1.5) {
-                appendLog(level: "APP", message: "代理模式切换用时 \(summary)", recordEvent: false)
+                appendLog(level: "APP", message: "代理模式切换用时 \(summary)")
             }
         }
         do {
@@ -844,7 +845,10 @@ extension Core {
                 _ = self?.requestTakeover(target, control: target == .enhanced || restoreFromEnhanced ? .enhancedMode : .systemProxy)
             }) { return nil }
             let message = "代理模式没有切换：\(error.localizedDescription)"
-            if !silent, reservation == nil || pendingTakeover?.id == reservation { lastActionError = message }
+            let notice = NoticeCatalog.actionFailed(L("切换代理模式"), error)
+            if !silent, reservation == nil || pendingTakeover?.id == reservation { lastActionError = error.localizedDescription; report(notice) }
+            // A rollback that left the network changed is said even during silent recovery.
+            else if notice.level == .critical { report(notice) }
             return message
         }
     }
@@ -939,6 +943,7 @@ extension Core {
             if state != .running { scriptStatus = catalog.scripts ?? ScriptProfile.entries(in: readConfig()); scriptingEnabled = catalog.scripting ?? ScriptProfile.enabled(in: readConfig()) }
             catalogLoadedAt = Date()
             if let fresh = catalog.subscriptions, state != .running { receiveSubscriptions(fresh) }
+            if let problems = catalog.problems, state != .running { receiveProblems(problems) }
             for (reference, result) in Array(nodeTests) { recordMeasurement(result, for: reference, at: automaticMeasuredAt[reference] ?? .distantPast) }
             updateCatalogMeasurements()
             savePresentation(); scheduleAutomaticLatencyTests()
@@ -996,9 +1001,9 @@ extension Core {
             // Events word `@source/group/name` references for people (`readableNodeReferences`).
             let names = moved.map { String(format: L("「%@」→「%@」"), $0.from, $0.to) }.joined(separator: L("，"))
             if let error = await saveConfig(updated, expected: text) {
-                events.post(.warning, title: L("模板改了策略组名称，本机修改的版本没能跟着改名"), hint: names, detail: error)
+                events.post(NoticeCatalog.templateRenameFailed(names, raw: error))
             } else {
-                events.post(.info, title: L("模板改了策略组名称，本机修改的版本已跟着改名"), hint: names)
+                events.post(NoticeCatalog.templateRenamed(names))
             }
         }
     }
@@ -1031,44 +1036,11 @@ extension Core {
         if !announced.isEmpty {
             subscriptionNotices = (announced + subscriptionNotices).prefix(6).map { $0 }
             for notice in announced {
-                events.post(.info, title: "订阅「\(notice.source)」已更新", hint: notice.newNodesLeftOut ? L(SubscriptionNotice.leftOutHint) : nil, detail: notice.summary)
+                events.post(NoticeCatalog.subscriptionUpdated(notice.source, summary: notice.summary, leftOut: notice.newNodesLeftOut))
             }
         }
-        announceUnusableSubscriptions(fresh)
         let counts = SkippedNode.reportCounts(fresh)
         if !counts.isEmpty { Task { await ReportCenter.shared.submitSubscriptionIssues(counts) } }
-    }
-
-    /// A failed subscription refresh falls back to cached nodes and retries on its own, so
-    /// it posts a system notification instead of a dialog, throttled so the same failure
-    /// doesn't repeat. Only a subscription that can no longer be used opens a dialog.
-    func noteSubscriptionUpdateFailure(_ error: String) {
-        let headline = FriendlyError.explain(error).headline
-        let now = Date()
-        if headline == lastSubscriptionFailureText, now.timeIntervalSince(lastSubscriptionFailureAt) < 300 { return }
-        lastSubscriptionFailureText = headline
-        lastSubscriptionFailureAt = now
-        events.post(.warning, title: "订阅更新失败", hint: headline, detail: error, action: protectedFileAction(error))
-    }
-
-    /// Records an event when a subscription becomes unusable (expired or traffic used up),
-    /// once per source per reason so it doesn't nag on every refresh.
-    private func announceUnusableSubscriptions(_ statuses: [SubscriptionStatus]) {
-        var seen = preferences.dictionary(forKey: "subscriptions.seenUnusable.v1") as? [String: String] ?? [:]
-        var fresh: [String] = []
-        for s in statuses {
-            let key = "\(s.group)|\(s.url)"
-            let reason: String?
-            if let date = s.expiryDate, date < Date() { reason = "已过期" }
-            else if let fraction = s.usedFraction, fraction >= 1 { reason = "流量已用完" }
-            else { reason = nil }
-            guard let reason else { seen.removeValue(forKey: key); continue }
-            if seen[key] != reason { fresh.append("「\(s.group)」\(reason)") }
-            seen[key] = reason
-        }
-        preferences.set(seen, forKey: "subscriptions.seenUnusable.v1")
-        guard !fresh.isEmpty else { return }
-        reportProblem("订阅无法使用\n" + fresh.joined(separator: "\n"))
     }
 
     /// Replaces the generic first line of a check failure with one that fits the action,

@@ -1,0 +1,33 @@
+# Problem codes shared by the core (src/problem.rs, Code) and the app (NoticeCatalog.swift).
+# Tests on both sides read this file; add a code here, in the kernel and in the catalog together.
+fetch.no_nodes
+fetch.timeout
+fetch.dns
+fetch.unreachable
+fetch.tls
+fetch.denied
+fetch.not_found
+fetch.rate_limited
+fetch.server_error
+fetch.invalid
+file.protected
+file.missing
+subscription.depleted
+subscription.expired
+group.empty
+scope.missing
+module.failed
+config.line
+config.missing
+config.listen_missing
+listen.in_use
+rule.no_database
+dns.server_refused
+network.not_ready
+tun.conflict
+tun.interface_gone
+vpn.present
+fakeip.memory_only
+gateway.needs_helper
+network.restore_failed
+failed

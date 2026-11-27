@@ -1,4 +1,5 @@
 import Foundation
+import SluiceHelperShared
 
 struct SubscriptionNode: Decodable, Identifiable, Hashable {
     let id: String
@@ -16,6 +17,8 @@ struct SubscriptionCatalog: Decodable {
     let groups: [PolicyGroup]
     var warnings: [String]? = nil
     var subscriptions: [SubscriptionStatus]? = nil
+    /// The profile's problems as the core classifies them (`problem::of_config`).
+    var problems: [CoreProblem]? = nil
     /// Every rule as loaded, a managed source's included, in matching order.
     var rules: [CatalogRule]? = nil
     /// Single nodes in the profile's `[Node Scope]` no source has any more.
@@ -324,9 +327,19 @@ struct DNSFlushResult: Decodable {
     let flushed: Int
 }
 
+extension APIError {
+    /// A helper's failure reply; one that leaves the network changed carries that problem.
+    init(helperReply reply: String) {
+        self.init(message: reply, problem: HelperReply.leavesNetworkChanged(reply)
+                  ? CoreProblem(code: NoticeCode.networkRestoreFailed.rawValue, raw: reply) : nil)
+    }
+}
+
 struct APIError: LocalizedError {
     let message: String
     var status: Int? = nil
+    /// The core's classification of the failure, when it sent one (`problem` beside `error`).
+    var problem: CoreProblem? = nil
     var errorDescription: String? { message }
 }
 
@@ -472,13 +485,20 @@ struct APIClient {
         if status == 401 { throw authorizationError }
         guard (200..<300).contains(status) else {
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw APIError(message: body?["error"] as? String ?? "HTTP \(status)", status: status)
+            struct Body: Decodable { let problem: CoreProblem? }
+            let problem = (try? JSONDecoder().decode(Body.self, from: data))?.problem
+            throw APIError(message: body?["error"] as? String ?? "HTTP \(status)", status: status, problem: problem)
         }
         return data
     }
 
     private static func escape(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+/?#%"))) ?? s
+    }
+
+    /// The core's current problems (`GET /v1/problems`).
+    func problems() async throws -> [CoreProblem] {
+        try JSONDecoder().decode([CoreProblem].self, from: await request("GET", "/v1/problems", timeout: 5))
     }
 
     func status() async throws -> CoreStatus {

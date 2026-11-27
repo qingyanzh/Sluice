@@ -151,7 +151,7 @@ FINAL,REJECT
 
 地址冲突的离线测试：`EnhancedModePreflightTests` 覆盖默认/自定义 fake-IP 网段、地址归一化和接口识别；`TakeoverLifecycleTests` 在模拟系统边界下验证冲突前不安装辅助程序、不保存配置、不切换系统代理，并保留正在运行的普通内核及 PID。测试不创建真实 TUN、不改动本机网络。源码：`apps/macos/Sources/SluiceApp/EnhancedModePreflight.swift` · `EnhancedModePreflight.conflict`，`apps/macos/Sources/SluiceApp/Core+Profiles.swift` · `Core.changeTakeover`。
 
-事件提示的离线测试：`AppEventsTests` 覆盖历史容量、合并、未读、清除、延迟执行操作和小窗口布局；`ProblemNoticeTests`、`SleepWakeTests` 验证普通错误仅入事件、恢复未完成仍弹窗、休眠不弹窗；`HelperPromptTests`、`ReportCenterTests` 验证辅助程序操作及崩溃报告等待用户点击，后台更新不会自动打开窗口。源码：`apps/macos/Sources/SluiceApp/AppEvents.swift` · `AppEvents`、`AppEventsView`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.reportProblem`。
+事件提示的离线测试：`NoticeCatalogTests` 检查每个问题代码在内核、`resources/problem-codes.txt` 与目录三处一致、每条文案符合 design-language“Copy → Notices”，并覆盖订阅无节点、动作失败取内核原因、命令行 `@problem` 行和网络未恢复；`AppEventsTests` 覆盖历史容量、合并、未读、清除、内核问题按状态同步与“已恢复”、延迟执行操作和小窗口布局；`ProblemNoticeTests`、`SleepWakeTests` 验证普通失败仅入事件、日志行不生成事件、网络未恢复仍弹窗、休眠不弹窗；`HelperPromptTests`、`ReportCenterTests` 验证辅助程序操作及崩溃报告等待用户点击，后台更新不会自动打开窗口。内核侧 `problem::tests` 验证分类只看类型（最内层 `Cause`、HTTP 状态、I/O、TLS）、分区整体替换后旧问题消失、配置问题带缓存日期。源码：`src/problem.rs` · `Code`、`classify`、`Board`、`of_config`，`apps/macos/Sources/SluiceApp/NoticeCatalog.swift` · `NoticeCatalog`，`apps/macos/Sources/SluiceApp/AppEvents.swift` · `AppEvents.sync`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.report`、`Core.fail`。
 
 ### 应用、菜单栏与更新
 

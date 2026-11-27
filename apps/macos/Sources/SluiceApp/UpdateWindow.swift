@@ -86,9 +86,8 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             Updater.shared.availableReady = downloaded
             if background && window == nil {
                 phase = found
-                events.post(.info, title: String(format: L("有新版本 %@ 可用"), version), detail: notes,
-                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() },
-                                      key: "update.available")
+                events.post(NoticeCatalog.updateAvailable(version, notes: notes),
+                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
             } else {
                 present(found)
             }
@@ -118,7 +117,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         MainActor.assumeIsolated {
             if window == nil {
                 phase = .failed(message)
-                events.post(.warning, title: L("更新检查失败"), detail: message, key: "update.error")
+                events.post(NoticeCatalog.updateCheckFailed(raw: message))
                 acknowledgement()
             } else { acknowledge = acknowledgement; present(.failed(message)) }
         }
@@ -152,9 +151,8 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             choice = reply
             if window == nil {
                 phase = .ready
-                events.post(.info, title: L("更新已准备好"),
-                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() },
-                                      key: "update.available")
+                events.post(NoticeCatalog.updateReady,
+                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
             } else { present(.ready) }
         }
     }
@@ -171,7 +169,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             Updater.shared.availableVersion = nil
             if window == nil {
                 phase = .installed
-                events.post(.info, title: L("更新已安装"), key: "update.installed")
+                events.post(NoticeCatalog.updateInstalled)
                 acknowledgement()
             } else { acknowledge = acknowledgement; present(.installed) }
         }

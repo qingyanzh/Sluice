@@ -166,6 +166,8 @@ enum AppDiagnosticsReport {
         for event in events.sorted(by: { $0.date > $1.date }) {
             out += "\(clock.string(from: event.date)) [\(event.level.rawValue)] \(event.title)"
             if event.count > 1 { out += " ×\(event.count)" }
+            if let resolved = event.resolvedAt { out += "  resolved \(clock.string(from: resolved))" }
+            // `failed`/`app.action_failed` without a reason are errors the catalog does not name yet.
             out += "  key=\(event.key)\n"
             if let hint = event.hint, !hint.isEmpty { out += "    hint: \(hint)\n" }
             if let detail = event.detail, !detail.isEmpty {

@@ -51,8 +51,7 @@ enum ClaudeDesktopSession {
             try await activate(id, in: layout)
         } catch let failure as ClaudeDataLayout.Failure {
             // Nothing moved: open this once by argument instead.
-            AppEvents.shared.post(.warning, title: "Claude 账号文件夹没有切换", hint: L(Self.explain(failure)),
-                                  key: "claudeDesktop.layoutFailed")
+            AppEvents.shared.post(NoticeCatalog.claudeFolderKept(L(Self.explain(failure))))
             let directory = layout.directory(id)
             if directory != layout.claude {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

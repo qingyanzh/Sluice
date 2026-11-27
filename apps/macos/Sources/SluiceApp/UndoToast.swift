@@ -30,7 +30,7 @@ extension Core {
     func undo(_ offer: UndoOffer) async {
         undoOffer = nil
         if let error = await offer.restore() {
-            lastActionError = String(format: L("没有撤销：%@"), error)
+            fail(L("撤销"), message: error)
         } else {
             configRevision += 1
         }

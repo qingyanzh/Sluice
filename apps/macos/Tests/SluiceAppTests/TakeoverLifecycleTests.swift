@@ -39,7 +39,7 @@ final class TakeoverLifecycleTests: XCTestCase {
                                     status: { _, _, _ in .init(isSluice: false) },
                                     checkEnhanced: { checked in
             XCTAssertEqual(checked, text)
-            throw APIError(message: conflict)
+            throw APIError(message: conflict, problem: CoreProblem(code: "tun.conflict", other: "utun6", raw: conflict))
         })
         let error = await core.changeTakeover(to: .enhanced, system: system)
         XCTAssertTrue(error?.contains(conflict) == true)
@@ -49,8 +49,9 @@ final class TakeoverLifecycleTests: XCTestCase {
         XCTAssertNil(core.problemNotice)
         XCTAssertNil(defaults.object(forKey: Core.enhancedModeReturnKey))
         let event = try XCTUnwrap(core.events.items.first)
-        XCTAssertEqual(event.title, "增强模式与其他代理的虚拟网卡冲突")
-        XCTAssertEqual(event.action?.title, "使用系统代理")
+        XCTAssertEqual(event.title, "启动增强模式未完成")
+        XCTAssertEqual(event.hint, "增强模式与其他虚拟网卡冲突，utun6占用了相同地址")
+        XCTAssertEqual(core.events.action(of: event)?.title, "改用系统代理")
     }
 
     private func freePort() throws -> Int {

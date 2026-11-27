@@ -70,7 +70,7 @@ final class SleepWakeTests: XCTestCase {
         let error = await core.changeTakeover(to: .system, actions: actions, silent: true)
         XCTAssertTrue(error?.contains("恢复未完成") == true)
         XCTAssertNil(core.lastActionError, "Silent recovery still avoids ordinary action banners")
-        XCTAssertEqual(core.problemNotice?.error.headline, "网络设置尚未恢复")
+        XCTAssertEqual(core.problemNotice?.notice.reason?.hasPrefix("网络设置尚未恢复"), true)
         XCTAssertEqual(core.events.items.first?.level, .critical)
     }
 
@@ -80,7 +80,7 @@ final class SleepWakeTests: XCTestCase {
         defer { core.systemWillSleep() } // Cancel the debounced recovery before leaving the test.
         XCTAssertFalse(core.isActive)
         core.systemWillSleep()
-        core.reportProblem("no default route; are you online?")
+        core.report(NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed")))
         XCTAssertNil(core.lastActionError)
         XCTAssertNil(core.problemNotice)
         core.systemDidWake()

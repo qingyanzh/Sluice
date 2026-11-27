@@ -174,7 +174,10 @@ struct TakeoverSnapshot {
             if proxyTouched && (restoreProxy || !proxyReleased) {
                 await recover("恢复系统代理", { try await actions.proxy(restoreProxy) })
             }
-            throw APIError(message: originalError + (failures.isEmpty ? "" : "\n恢复未完成：" + failures.joined(separator: "，")))
+            let message = originalError + (failures.isEmpty ? "" : "\n恢复未完成：" + failures.joined(separator: "，"))
+            // A rollback that did not finish leaves the network changed: that is the problem.
+            throw APIError(message: message, problem: failures.isEmpty ? (error as? APIError)?.problem
+                           : CoreProblem(code: NoticeCode.networkRestoreFailed.rawValue, raw: message))
         }
     }
 }

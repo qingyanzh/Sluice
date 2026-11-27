@@ -4,28 +4,57 @@ import XCTest
 @testable import SluiceApp
 
 @MainActor final class AppEventsTests: XCTestCase {
-    func testHistoryMergesRecentCausesTracksUnreadAndCapsMemory() {
+    private func note(_ code: NoticeCode, _ title: String, level: AppEventLevel = .warning, subject: String? = nil) -> AppNotice {
+        AppNotice(code: code, subject: subject ?? title, level: level, title: title)
+    }
+
+    func testHistoryMergesRepeatsTracksUnreadAndCapsMemory() {
         let events = AppEvents()
         let now = Date()
         var invoked = false
-        let id = events.post(.warning, title: "网络未就绪", action: .init(title: "重试") { invoked = true }, key: "network", now: now)
+        let id = events.post(note(.networkOffline, "网络未就绪", subject: "net"), action: .init(title: "重试") { invoked = true }, now: now)
         events.markRead()
         XCTAssertEqual(events.unreadCount, 0)
-        events.post(.error, title: "网络未就绪", detail: "offline", key: "network", now: now.addingTimeInterval(5))
+        events.post(note(.networkOffline, "网络未就绪", level: .error, subject: "net"), now: now.addingTimeInterval(5))
         XCTAssertEqual(events.items.count, 1)
         XCTAssertEqual(events.items.first?.id, id)
         XCTAssertEqual(events.items.first?.count, 2)
         XCTAssertEqual(events.unreadCount, 1)
-        XCTAssertNotNil(events.items.first?.action)
         XCTAssertFalse(invoked)
-        events.items.first?.action?.perform()
+        events.items.first.flatMap(events.action(of:))?.perform()
         XCTAssertTrue(invoked)
-        for i in 0..<120 { events.post(.status, title: "事件 \(i)", now: now) }
+        for i in 0..<120 { events.post(note(.coreStarted, "事件 \(i)", level: .status), now: now.addingTimeInterval(10)) }
         XCTAssertEqual(events.items.count, 100)
         XCTAssertEqual(events.items.first?.title, "事件 119")
         events.clear()
         XCTAssertEqual(events.unreadCount, 0)
         XCTAssertTrue(events.items.isEmpty)
+    }
+
+    /// The core's problems are state: one event each however often they are reported, worded
+    /// by the catalog, and marked recovered (not removed, not unread) when they end.
+    func testCoreProblemsSyncAsOneEventEachAndAreMarkedRecovered() {
+        let events = AppEvents()
+        var asked: [NoticeAction] = []
+        events.perform = { asked.append($0) }
+        let a = CoreProblem(code: "fetch.no_nodes", subject: .init(kind: "subscription", name: "测试"), cacheAt: 1_795_679_602, raw: "x", sinceMs: 1_795_700_000_000)
+        let b = CoreProblem(code: "group.empty", subject: .init(kind: "group", name: "流媒体"))
+        for _ in 0..<5 { events.sync(problems: [a, b]) }
+        XCTAssertEqual(events.items.count, 2, "repeated reports are one event each")
+        XCTAssertEqual(Set(events.items.map(\.count)), [1])
+        let subscription = try! XCTUnwrap(events.items.first { $0.notice.code == .fetchNoNodes })
+        XCTAssertEqual(subscription.title, "订阅「测试」未返回可用节点")
+        events.action(of: subscription)?.perform()
+        XCTAssertEqual(asked, [.editSubscription("测试")])
+        events.markRead()
+        events.sync(problems: [b])
+        let recovered = try! XCTUnwrap(events.items.first { $0.notice.code == .fetchNoNodes })
+        XCTAssertNotNil(recovered.resolvedAt)
+        XCTAssertEqual(recovered.level, .status)
+        XCTAssertNil(events.action(of: recovered), "nothing left to fix")
+        XCTAssertEqual(events.unreadCount, 0)
+        events.sync(problems: [a, b])
+        XCTAssertEqual(events.items.filter { $0.notice.code == .fetchNoNodes }.count, 2, "a new occurrence is a new event")
     }
 
     func testTheNoticeStripShowsTheNewestMessageFirst() throws {
@@ -38,9 +67,9 @@ import XCTest
         let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
         let events = AppEvents()
         let now = Date()
-        events.post(.warning, title: "较早", key: "a", now: now)
-        events.post(.error, title: "更早", key: "b", now: now.addingTimeInterval(-300))
-        events.post(.info, title: "最新", key: "c", now: now.addingTimeInterval(5))
+        events.post(note(.networkOffline, "较早"), now: now)
+        events.post(note(.coreExited, "更早", level: .error), now: now.addingTimeInterval(-300))
+        events.post(note(.updateReady, "最新", level: .info), now: now.addingTimeInterval(5))
         let items = NoticeStrip.items(core: core, events: events)
         XCTAssertEqual(items.map(\.title), ["最新", "较早", "更早"])
         // The strip turns through every item, so no single one holds it.
@@ -48,23 +77,12 @@ import XCTest
         XCTAssertNil(NoticeStrip.shown([], turn: 3))
     }
 
-    func testOnlyUnrestoredNetworkAndUnstoppableCoreAreUrgent() {
-        for text in ["恢复原网络设置失败", "代理模式没有切换\n恢复未完成：系统代理", "core did not exit after SIGKILL"] {
-            XCTAssertTrue(AppEvents.needsImmediateAttention(text))
-        }
-        for text in ["network is unreachable", "no default route", "already used by utun6", "需要安装代理辅助程序", "更新检查失败"] {
-            XCTAssertFalse(AppEvents.needsImmediateAttention(text))
-        }
-    }
-
     func testEventPopoverRemainsCompactWithLongDetails() async throws {
         let events = AppEvents()
-        events.post(.status, title: "HTTP 代理服务已启动，监听在 127.0.0.1，端口号 6252。")
-        events.post(.info, title: "有新版本 0.2.3 可用")
-        events.post(.error, title: "增强模式与其他代理的虚拟网卡冲突",
-                    hint: "关闭其他代理的增强模式，等待虚拟网卡释放后重试，也可以使用系统代理。",
-                    detail: String(repeating: "198.18.0.1 is already used by utun6\n", count: 80),
-                    action: .init(title: "使用系统代理") {})
+        events.post(NoticeCatalog.proxyListening(http: "127.0.0.1:6252", socks: nil))
+        events.post(NoticeCatalog.updateAvailable("0.2.3", notes: nil))
+        events.post(NoticeCatalog.notice(for: CoreProblem(code: "tun.conflict", other: "utun6",
+                                                          raw: String(repeating: "198.18.0.1 is already used by utun6\n", count: 80))))
         let host = NSHostingController(rootView: AppEventsView(events: events, showLogs: {}).background(Color(nsColor: .windowBackgroundColor)))
         let size = host.sizeThatFits(in: NSSize(width: 480, height: 1000))
         XCTAssertEqual(size.width, 480, accuracy: 1)

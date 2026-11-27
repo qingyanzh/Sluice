@@ -80,5 +80,6 @@ mod mrs;
 
 pub mod script;
 pub mod capability;
+pub mod problem;
 pub mod privileged;
 pub mod fakeip;

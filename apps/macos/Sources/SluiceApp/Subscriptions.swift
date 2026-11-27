@@ -330,14 +330,12 @@ private struct SubscriptionCard: View {
                 SkippedNodesRow(skipped: skipped)
             }
             if let raw = status?.lastError {
-                let error = FriendlyError.explain(raw)
+                let notice = core.problem(forSubscription: source.name) ?? NoticeCatalog.explain(raw)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level == .warning ? DS.warn : DS.fail)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(error.headline).font(DS.smallStrong)
-                        Text([error.hint.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "。.")) }, status?.nodeCount ?? 0 > 0 ? L("当前继续使用上次下载的节点") : nil]
-                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: L("，")))
-                            .font(DS.small).foregroundStyle(DS.ink2)
+                        Text(notice.title).font(DS.smallStrong)
+                        if let reason = notice.reason { Text(reason).font(DS.small).foregroundStyle(DS.ink2) }
                     }
                     Spacer()
                     Button("复制详情") { copyText(raw) }.inlineLink()

@@ -264,12 +264,12 @@ final class GuardPresetFeedTests: XCTestCase {
         state.status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
         let suspect = try XCTUnwrap(state.suspects.first)
         let events = AppEvents.shared
-        events.post(.warning, title: "tool 访问了 Claude，已临时守护", key: "guard.suspect.\(suspect.key)")
+        events.post(NoticeCatalog.guardSuspect(app: "tool", guard: "Claude", key: suspect.key))
         state.settle(suspect, confirmation: "已将 tool 加入 Claude 的守护")
-        events.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
+        events.remove([.guardSuspect], subject: suspect.key)
         XCTAssertTrue(state.suspects.isEmpty, "its notice leaves the page at once")
         XCTAssertEqual(state.confirmation, "已将 tool 加入 Claude 的守护", "and the page says it is done")
-        XCTAssertFalse(events.items.contains { $0.key == "guard.suspect.\(suspect.key)" }, "the warning leaves the notice strip")
+        XCTAssertFalse(events.items.contains { $0.notice.code == .guardSuspect && $0.notice.subject == suspect.key }, "the warning leaves the notice strip")
     }
 }
 

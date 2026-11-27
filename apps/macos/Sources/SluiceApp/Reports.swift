@@ -69,14 +69,12 @@ final class ReportCenter: ObservableObject {
         guard !found.isEmpty else { return }
         if !autoSendCrashes {
             pendingCrashes = Array((found + pendingCrashes).prefix(5))
-            events.post(.warning, title: L("Sluice 上次意外退出"),
-                        hint: L("崩溃报告用于定位和修复问题，仅包含崩溃时的调用栈、应用和 macOS 版本、Mac 型号，不含节点、密码、配置或访问记录"),
-                        action: .init(title: L("发送")) { [weak self] in
+            events.post(NoticeCatalog.crashReported, action: .init(title: L("发送")) { [weak self] in
                 guard let self, !pendingCrashes.isEmpty else { return }
                 let reports = pendingCrashes
                 pendingCrashes = []
                 Task { await self.sendCrashes(reports) }
-            }, key: "reports.crashes")
+            })
             return
         }
         await sendCrashes(found)

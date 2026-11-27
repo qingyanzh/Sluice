@@ -19,6 +19,8 @@
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
 //!   GET  /v1/status                         pid, uid, actual enhanced mode and startup readiness
+//!   GET  /v1/problems                       current problems (`problem::Problem`); `/v1/events` sends `problems` when they change.
+//!                                           Errors from updates, reloads and profile switches carry `problem` beside `error`
 //!   POST /v1/shutdown                       stop and restore system network state
 //!   POST /v1/reload                         reload the config file (and subscriptions)
 //!   GET  /v1/mode                           outbound mode: rule, direct or global
@@ -36,7 +38,7 @@
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
-//!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log
+//!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
@@ -113,6 +115,12 @@ use tokio::net::TcpStream;
 use rand::RngCore;
 
 use crate::reload::Reloader;
+
+/// An error answer: the text, and the classified problem the app names it by.
+fn error_json(error: &anyhow::Error) -> serde_json::Value {
+    let failure = crate::problem::Failure::of(error);
+    serde_json::json!({ "error": failure.raw, "problem": failure })
+}
 use crate::rule::{ConnInfo, Proto};
 use crate::util::Target;
 
@@ -516,8 +524,9 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         ),
         ("POST", "/v1/subscriptions/update") => match reloader.update_subscriptions().await {
             Ok(summary) => ("200 OK", serde_json::json!({ "ok": true, "summary": summary }).to_string()),
-            Err(e) => ("400 Bad Request", serde_json::json!({ "error": format!("{e:#}") }).to_string()),
+            Err(e) => ("400 Bad Request", error_json(&e).to_string()),
         },
+        ("GET", "/v1/problems") => ("200 OK", serde_json::to_string(&crate::problem::list())?),
         ("GET", "/v1/rulesets") => {
             let items: Vec<serde_json::Value> = router.rule_set_usage().into_iter().map(|(sets, rules)| {
                 let set = &sets[0];
@@ -527,7 +536,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 serde_json::json!({
                     "source": set.source, "kind": set.kind.name(), "geosite": set.geosite_tag,
                     "remote": set.is_remote(), "entries": status.entries, "updated_at": status.updated_at,
-                    "from": status.from, "error": status.error.map(|e| crate::diag::redact(&e)),
+                    "from": status.from, "error": status.error.map(|e| e.raw),
                     "hits": hits,
                     "rules": rules.into_iter().map(|(index, rule, policy)| serde_json::json!({"index": index, "rule": rule, "policy": policy})).collect::<Vec<_>>(),
                 })
@@ -702,7 +711,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         ("POST", "/v1/dns/flush") => ("200 OK", format!("{{\"flushed\":{}}}", crate::dns::flush_cache())),
         ("POST", "/v1/reload") => match reloader.reload("API").await {
             Ok(summary) => ("200 OK", format!("{{\"reloaded\":true,\"summary\":{}}}", json_str(&summary))),
-            Err(e) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{e:#}")))),
+            Err(e) => ("400 Bad Request", error_json(&e).to_string()),
         },
         ("GET", "/v1/connections") => {
             ("200 OK", recent_connections_json())
@@ -749,7 +758,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 ),
                 Err(e) => (
                     "400 Bad Request",
-                    format!("{{\"error\":{},\"path\":{}}}", json_str(&format!("{e:#}")), json_str(&reloader.path())),
+                    { let mut body = error_json(&e); body["path"] = reloader.path().into(); body.to_string() },
                 ),
             },
             None => ("400 Bad Request", "{\"error\":\"missing ?path=\"}".to_string()),
@@ -1065,7 +1074,7 @@ mod tests {
                 skipped: Vec::new(),
                 group: "Airport".into(), url: "http://127.0.0.1/sub".into(),
                 metadata: crate::ruleset::FetchMetadata { upload: Some(10), download: Some(20), total: Some(100), expire: Some(1800000000), update_interval_hours: Some(6), last_fetch: Some(1700000000) },
-                last_error: Some("HTTP 403: 禁止访问".into()), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None, template: None,
+                last_error: Some(crate::problem::Failure::new(crate::problem::Code::FetchDenied, "HTTP 403: 禁止访问")), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None, template: None,
             }], ..crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()
         };
         let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");

@@ -204,15 +204,16 @@ extension CoreProfileTests {
         await core.startValidated { _, path in
             XCTAssertEqual(path, core.configPath)
             XCTAssertTrue(core.validatingStart)
-            return "error: line 7: unknown policy Missing"
+            return "error: line 7: unknown policy Missing\n@problem {\"code\":\"config.line\",\"line\":7,\"raw\":\"line 7: unknown policy Missing\"}"
         }
         XCTAssertFalse(core.isActive)
         XCTAssertFalse(core.validatingStart)
-        XCTAssertEqual(core.lastActionError, "启动失败：error: line 7: unknown policy Missing")
+        XCTAssertTrue(core.lastActionError?.hasPrefix("启动失败：error: line 7: unknown policy Missing") == true)
         XCTAssertEqual(core.logs.last?.level, "ERROR")
         XCTAssertEqual(core.logs.last?.message, core.lastActionError)
         XCTAssertNil(core.problemNotice)
-        XCTAssertEqual(core.events.items.first?.title, "配置第 7 行有误")
+        XCTAssertEqual(core.events.items.first?.title, "启动未完成")
+        XCTAssertEqual(core.events.items.first?.hint, "配置第 7 行有误，内核未载入此配置")
         core.events.markRead()
         await core.startValidated { _, _ in "error: line 7: unknown policy Missing" }
         XCTAssertNil(core.problemNotice)

@@ -386,7 +386,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             let expiry = status.expiryDate.map { "到期 " + $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) }
             subscriptions.addItem(.sectionHeader(title: status.group))
             subscriptions.addItem(readableInfo([traffic, expiry, "\(status.nodeCount) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            if status.lastError != nil { subscriptions.addItem(readableInfo("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline, color: MenuPalette.attention)) }
+            if let raw = status.lastError {
+                let notice = core.problem(forSubscription: status.group) ?? NoticeCatalog.explain(raw)
+                subscriptions.addItem(readableInfo([notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，")), color: MenuPalette.attention))
+            }
         }
         for notice in core.subscriptionNotices.prefix(3) {
             subscriptions.addItem(info("「\(notice.source)」\(notice.summary)"))
@@ -394,7 +397,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         subscriptions.addItem(.separator())
         add(to: subscriptions, core.updatingSubscriptions ? "正在更新…" : "全部更新", symbol: "arrow.triangle.2.circlepath",
             enabled: !core.subscriptions.isEmpty && !core.updatingSubscriptions) { [core] in
-            Task { if let error = await core.updateSubscriptions() { core.noteSubscriptionUpdateFailure(error) } }
+            Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
         }
         add(to: subscriptions, "管理订阅…", symbol: "link") { [showWindow] in showWindow(.subscriptions) }
 
@@ -462,7 +465,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                                          binary: core.coreBinary, configPath: core.configPath,
                                          report: AppDiagnosticsReport.text(core: core))
                 if case .failed(let message) = diagnostics.state {
-                    core.lastActionError = "导出诊断信息失败：\(message)"
+                    core.fail(L("导出诊断信息"), message: message)
                     showWindow(.overview)
                 }
             }
@@ -481,7 +484,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                     do { try await core.switchProfile(to: name) }
                     catch {
                         if HelperPrompt.handle(error, retry: { Task { try? await core.switchProfile(to: name) } }) { return }
-                        core.lastActionError = "配置没有切换\n\(error.localizedDescription)"
+                        core.fail(L("切换配置"), error)
                     }
                 }
             }

@@ -1108,10 +1108,20 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
 }
 
 impl Config {
+    /// Parses a profile. An error in a line carries `config.line` with its number.
     pub fn parse(text: &str) -> Result<Self> {
+        let at = std::cell::Cell::new(0);
+        Self::parse_lines(text, &at).map_err(|error| match at.get() {
+            0 => error,
+            line => anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::ConfigLine, format!("line {line}")).at_line(line).wrapping(error)),
+        })
+    }
+
+    fn parse_lines(text: &str, at: &std::cell::Cell<usize>) -> Result<Self> {
         let mut cfg = Config { mitm: crate::mitm::MitmConfig::new(), ..Config::default() };
         let mut section = String::new();
         for (i, raw) in text.lines().enumerate() {
+            at.set(i + 1);
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with("//") {
                 continue;
@@ -1282,6 +1292,7 @@ impl Config {
                 _ => bail!("line {}: entry outside a section", i + 1),
             }
         }
+        at.set(0);
         crate::sysnet::RoutePlan::new(cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
             &cfg.general.tun_included_routes, &cfg.general.tun_excluded_routes)?;
         if cfg.general.allow_lan {

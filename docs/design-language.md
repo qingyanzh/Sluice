@@ -37,6 +37,25 @@ state, never questions: “删除订阅「香港」”, “取消这台 Mac 的�
 repeats the verb and the line under the title says the consequence. A single-sentence message
 ends without “。”; full stops only separate sentences inside longer guidance.
 
+### Notices
+
+Every event, notice-strip message and problem dialog is written in one place,
+`NoticeCatalog.swift`, and only from a code: the core's problem codes
+(`resources/problem-codes.txt`) and the app's own (`NoticeCode`). No text is derived from log
+lines or error wording.
+
+- **Title**: the subject and its outcome — “订阅「测试」未返回可用节点”, “端口 6252 已被占用”,
+  “切换配置未完成”. At most 20 characters besides names, no full stop, no 请.
+- **Reason**: one sentence, at most 40 characters: what was done about it first, then why —
+  “已沿用 11月26日 的缓存，订阅链接可能已失效”. No instruction to wait, no list of steps.
+- **Action**: one button, a 2–4 character verb that goes where it is fixed (编辑订阅, 重试,
+  改用系统代理). None when nothing can be done.
+- **Detail**: fields (对象, HTTP 状态, 缓存, …) then 原始错误. English from the core or the
+  system appears only there.
+- A failed action is “<action>未完成”; when the core classified the failure, its words are
+  the reason. A condition that ends is marked 已恢复 in the list, not posted again.
+- Only a notice that leaves the Mac's network changed opens a dialog.
+
 ## Layout
 
 - The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)

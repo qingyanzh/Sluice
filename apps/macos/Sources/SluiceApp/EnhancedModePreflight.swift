@@ -5,12 +5,22 @@ enum EnhancedModePreflight {
     static func check(_ text: String) async throws {
         let (status, output) = await runTool("/sbin/ifconfig", ["-a"], timeout: 3)
         guard status == 0 else { throw APIError(message: "无法检查增强模式地址，请稍后重试") }
-        if let conflict = conflict(config: text, interfaces: output) {
-            throw APIError(message: conflict)
+        if let (ip, name) = conflictingInterface(config: text, interfaces: output) {
+            let message = conflictMessage(ip: ip, name: name)
+            throw APIError(message: message, problem: CoreProblem(code: NoticeCode.tunConflict.rawValue, other: name, raw: message))
         }
     }
 
     static func conflict(config: String, interfaces: String) -> String? {
+        conflictingInterface(config: config, interfaces: interfaces).map { conflictMessage(ip: $0.ip, name: $0.name) }
+    }
+
+    private static func conflictMessage(ip: String, name: String) -> String {
+        "\(ip) is already used by \(name), probably another proxy app's TUN. Quit it first, or pick another fake-ip-range"
+    }
+
+    /// The tunnel address the profile would use, and the interface that already has it.
+    static func conflictingInterface(config: String, interfaces: String) -> (ip: String, name: String)? {
         var section = ""
         var range = "198.18.0.0/15"
         for raw in config.split(separator: "\n") {
@@ -38,7 +48,7 @@ enum EnhancedModePreflight {
             if !line.hasPrefix("\t") && !line.hasPrefix(" ") { name = String(line.prefix { $0 != ":" }) }
             let fields = line.split(whereSeparator: \.isWhitespace)
             if fields.count >= 2, fields[0] == "inet", fields[1] == ip {
-                return "\(ip) is already used by \(name), probably another proxy app's TUN. Quit it first, or pick another fake-ip-range"
+                return (ip, name)
             }
         }
         return nil

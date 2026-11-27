@@ -166,7 +166,7 @@ enum HelperSystemProxy {
             if restored {
                 do { try save(before) } catch { restored = false }
             }
-            throw Failure(errorDescription: error.localizedDescription + (restored ? "" : "；恢复原网络设置失败，已保留代理备份，请检查系统网络设置"))
+            throw Failure(errorDescription: error.localizedDescription + (restored ? "" : HelperReply.restoreFailed))
         }
     }
 

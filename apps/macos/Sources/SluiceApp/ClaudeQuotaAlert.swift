@@ -106,9 +106,7 @@ enum ClaudeQuotaAdvisor {
             defer { refresher.claudeSuspended = false }
             do { try await open(key, replacingCurrent: running) }
             catch {
-                AppEvents.shared.post(.error, title: "未能切换 Claude 账号",
-                                      hint: (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限",
-                                      key: "claudeQuota.switchFailed")
+                AppEvents.shared.post(NoticeCatalog.claudeSwitchFailed((error as? ClaudeDesktopSession.Failure)?.message ?? L("无法打开 Claude 账号目录")))
             }
         }
     }
@@ -179,7 +177,7 @@ enum ClaudeAccountNames {
         guard let active, let advice = ClaudeQuotaAdvisor.advice(active: active, keys: keys, usage: usage,
                                                                 threshold: threshold, now: now) else {
             // Switched away, reset, or turned off: the old alerts no longer hold.
-            AppEvents.shared.remove(keysWithPrefix: "claudeQuota.alert.")
+            AppEvents.shared.remove([.claudeQuota])
             return
         }
         var seen = defaults.stringArray(forKey: seenKey) ?? []
@@ -187,14 +185,13 @@ enum ClaudeAccountNames {
         seen.append(advice.identity)
         defaults.set(Array(seen.suffix(50)), forKey: seenKey)
         let text = Self.text(advice) { ClaudeAccountNames.label($0, defaults: defaults) }
-        AppEvents.shared.remove(keysWithPrefix: "claudeQuota.alert.")
-        AppEvents.shared.post(advice.exhausted ? .error : .warning, title: text.title, hint: text.hint,
+        AppEvents.shared.remove([.claudeQuota])
+        AppEvents.shared.post(NoticeCatalog.claudeQuota(title: text.title, reason: text.hint, exhausted: advice.exhausted, key: advice.identity),
                               action: advice.target.map { target in
                                   AppEventAction(title: String(format: L("切换到 %@"), ClaudeAccountNames.label(target, defaults: defaults))) {
                                       ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target)
                                   }
-                              },
-                              key: "claudeQuota.alert.\(advice.identity)")
+                              })
         deliver(text.title, text.hint, advice.target)
     }
 }
