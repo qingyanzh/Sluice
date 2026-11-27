@@ -253,10 +253,8 @@ fn token_path(reloader: &Reloader, port: u16) -> Result<(PathBuf, u32)> {
     let dir = if let Some(dir) = std::env::var_os("SLUICE_API_TOKEN_DIR") {
         PathBuf::from(dir)
     } else {
-        let user = unsafe { libc::getpwuid(uid) };
-        if user.is_null() { bail!("config owner has no home directory"); }
-        let home = unsafe { std::ffi::CStr::from_ptr((*user).pw_dir) }.to_string_lossy().into_owned();
-        PathBuf::from(home).join("Library/Application Support/Sluice")
+        crate::resource_cache::home(uid).map_err(|_| anyhow::anyhow!("config owner has no home directory"))?
+            .join("Library/Application Support/Sluice")
     };
     Ok((dir.join(format!("api-token-{port}")), uid))
 }

@@ -741,14 +741,22 @@ impl Guard {
     /// one shows up in the other.
     fn expected_guard(&self, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
         let (host, port) = split_target(&m.target);
-        let names: Vec<String> = [Some(host.clone()), m.name.clone()].into_iter().flatten()
-            .map(|n| n.trim_end_matches('.').to_ascii_lowercase()).filter(|n| n.parse::<IpAddr>().is_err()).collect();
+        // In the order `Router::guard_match` judges: the name the connection carries (when it
+        // differs from the target), then the target itself.
+        let carried = m.name.as_deref().filter(|name| !name.eq_ignore_ascii_case(&host));
+        let found = carried.into_iter().chain([host.as_str()]).find_map(|subject| self.expected_for(subject, port, m, now));
+        found
+    }
+
+    /// The guard for a connection to `subject` (a name or an address) on `port`, judged
+    /// independently of `matches_full`.
+    fn expected_for(&self, subject: &str, port: u16, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
+        let subject = subject.trim_end_matches('.').to_ascii_lowercase();
+        let ip = subject.parse::<IpAddr>().ok();
         let under = |name: &str, suffix: &str| { let s = suffix.trim_start_matches('.').to_ascii_lowercase(); name == s || name.ends_with(&format!(".{s}")) };
-        for (i, d) in self.config.defs.iter().enumerate() {
-            if names.iter().any(|n| d.domains.iter().any(|s| under(n, s))) { return Some((i, "domain")); }
-        }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); }
+        match ip {
+            None => if let Some(i) = self.config.defs.iter().position(|d| d.domains.iter().any(|s| under(&subject, s))) { return Some((i, "domain")); },
+            Some(ip) => if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); },
         }
         let path = m.client.path.as_deref()?;
         let exe = format!("exe:{}", path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase());
@@ -765,10 +773,11 @@ impl Guard {
         if let Some(s) = self.suspects.lock().get(&key) {
             if now.saturating_duration_since(s.last) < SUSPECT_WINDOW { return Some((s.index, "suspect")); }
         }
+        if ip.is_some() { return None; }
         let visits = self.visits.lock();
         for (i, d) in self.config.defs.iter().enumerate() {
             let recent = visits.get(&(path.to_string(), i)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
-            if recent && names.iter().any(|n| d.companions.iter().any(|s| under(n, s))) { return Some((i, "companion")); }
+            if recent && d.companions.iter().any(|s| under(&subject, s)) { return Some((i, "companion")); }
         }
         None
     }
@@ -2060,9 +2069,47 @@ mod tests {
             // guarded name its hello carried, and a companion reached through a fake address.
             ("api.anthropic.com:443", Some("api.anthropic.com"), Some(other)), ("claude.ai:443", Some("claude.ai"), None),
             ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(browser)), ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(other)),
+            // A domain whose hello names another guarded service: the carried name decides,
+            // for the audit too (found by the property test below).
+            ("claude.ai:443", Some("mail.example"), None), ("mail.example:993", Some("api.anthropic.com"), Some(mail)),
         ];
         for (target, name, path) in cases {
             assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(300))]
+        /// Random sequences of connections (targets, carried names, programs, including
+        /// suspects and companions as they come and go): the audit's independent judgement
+        /// always names the guard the routing decision chose.
+        #[test]
+        fn the_audit_agrees_with_routing_on_random_connections(
+            calls in proptest::collection::vec((0usize..16, proptest::option::of(0usize..8), proptest::option::of(0usize..5)), 1..40),
+            dismissed in proptest::collection::vec(0usize..5, 0..3),
+        ) {
+            let mut c = GuardConfig::default();
+            c.set(r#"claude = apps="exe:claude-tool,com.anthropic.claudefordesktop", domains="anthropic.com,claude.ai", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+            c.set(r#"mail = apps="exe:mail-tool", ports="993", domains="mail.example", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+            let g = Guard::new(c);
+            let t0 = Instant::now();
+            const TARGETS: [&str; 16] = ["claude.ai:443", "api.anthropic.com:443", "ANTHROPIC.COM.:443", "notanthropic.com:443", "160.79.104.9:443",
+                "160.79.106.1:443", "104.18.32.47:443", "cdn.example.org:443", "telemetry.example.net:443", "imap.example.net:993",
+                "imap.example.net:443", "x.datadoghq.com:443", "example.org:443", "[2001:db8::1]:443", "mail.example:993", "mail.example:443"];
+            const NAMES: [&str; 8] = ["claude.ai", "api.anthropic.com", "cdn.example.org", "x.datadoghq.com", "mail.example", "example.org", "ANTHROPIC.COM", "imap.example.net"];
+            const PROGRAMS: [&str; 5] = ["/Users/x/bin/claude-tool", "/Users/x/bin/mail-tool", "/Users/x/bin/prop-browser", "/Users/x/bin/prop-other", "/Users/x/bin/prop-third"];
+            for d in dismissed { g.dismiss_suspect(PROGRAMS[d]); }
+            for (target, name, program) in calls {
+                let (target, name, path) = (TARGETS[target], name.map(|n| NAMES[n]), program.map(|p| PROGRAMS[p]));
+                let t = Target::parse_authority(target, 443).unwrap();
+                let routed = name.filter(|n| !n.eq_ignore_ascii_case(&t.host_str()))
+                    .and_then(|n| g.matches_at(&Target::new(n, t.port), path, t0))
+                    .or_else(|| g.matches_at(&t, path, t0));
+                let meta = crate::live::ConnMeta { target: target.into(), name: name.map(Into::into),
+                    client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default() };
+                let audited = g.expected_guard(&meta, t0).map(|(i, _)| i);
+                proptest::prop_assert_eq!(routed, audited, "{} name={:?} path={:?}", target, name, path);
+            }
         }
     }
 

@@ -27,6 +27,55 @@ async fn the_rule_index_picks_the_same_rule_as_checking_in_order() {
     }
 }
 
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1000))]
+    /// Random rule lists over overlapping names, suffixes, address ranges and other rule
+    /// kinds: the index picks the same rule as checking every rule in order, for any target.
+    #[test]
+    fn the_rule_index_agrees_with_checking_in_order_on_random_rules(
+        rules in proptest::collection::vec((0usize..9, 0usize..10, 0usize..3), 0..24),
+        targets in proptest::collection::vec((0usize..14, 0usize..3, proptest::option::of(0usize..14)), 1..12),
+    ) {
+        const NAMES: [&str; 10] = ["a.test", "b.a.test", "A.TEST", "c.b.a.test", "test", "other.example", "x.other.example", ".", "a.test.", "shadow.example"];
+        const RANGES: [&str; 10] = ["10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24", "192.168.0.0/16", "0.0.0.0/0", "8.8.8.8/32", "172.16.0.0/12", "10.1.2.3/32", "100.64.0.0/10", "203.0.113.0/24"];
+        const RANGES6: [&str; 3] = ["2001:db8::/32", "2001:db8:1::/48", "::/0"];
+        const HOSTS: [&str; 14] = ["a.test", "b.a.test", "c.b.a.test", "A.Test", "test", "zz.test", "other.example", "x.other.example",
+            "shadow.example", "10.1.2.3", "10.9.9.9", "192.168.1.1", "2001:db8:1::5", "::ffff:10.1.2.3"];
+        const POLICIES: [&str; 3] = ["A", "B", "C"];
+        let mut text = String::from("[Proxy]\nA = direct\nB = direct\nC = direct\n[Rule]\n");
+        for (kind, value, policy) in rules {
+            let p = POLICIES[policy];
+            let line = match kind {
+                0 => format!("DOMAIN,{},{p}", NAMES[value]),
+                1 | 2 => format!("DOMAIN-SUFFIX,{},{p}", NAMES[value]),
+                3 | 4 => format!("IP-CIDR,{},{p},no-resolve", RANGES[value]),
+                5 => format!("IP-CIDR6,{},{p},no-resolve", RANGES6[value % 3]),
+                6 => format!("DOMAIN-KEYWORD,{},{p}", ["shadow", "other", "a"][value % 3]),
+                7 => format!("DST-PORT,{},{p}", [80, 443, 8443][value % 3]),
+                _ => format!("SRC-IP,192.168.1.{},{p}", value),
+            };
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text.push_str("FINAL,DIRECT\n");
+        let config = Config::parse(&text).unwrap();
+        let router = Router::new(&config).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for (host, port, sniffed) in targets {
+            let target = Target::new(HOSTS[host], [80, 443, 8443][port]);
+            let mut ctx = ConnInfo::default();
+            ctx.sniffed_domain = sniffed.map(|i| HOSTS[i].to_string()).filter(|h| h.parse::<std::net::IpAddr>().is_err());
+            ctx.src = Some("192.168.1.3:5000".parse().unwrap());
+            let (indexed, ordered) = runtime.block_on(async {
+                let i = router.match_rule(&target, &ctx).await;
+                let o = router.match_rule_in_order(&target, &ctx).await;
+                ((i.matcher.to_string(), i.policy.clone()), (o.matcher.to_string(), o.policy.clone()))
+            });
+            proptest::prop_assert_eq!(indexed, ordered, "{}:{} sniffed {:?} in\n{}", HOSTS[host], target.port, ctx.sniffed_domain, text);
+        }
+    }
+}
+
 /// A node's `interface=` and `block-quic=true` survive the profile round trip; the node's
 /// own connections resolve the interface first (a missing one fails instead of leaving
 /// by the usual egress), and QUIC through a `block-quic` node fails at once.

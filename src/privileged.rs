@@ -200,9 +200,15 @@ fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, 
         if n < 0 { return Err(std::io::Error::last_os_error()); }
         let mut fd = None;
         let cmsg = libc::CMSG_FIRSTHDR(&msg);
-        if !cmsg.is_null() && (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
+        // Only a whole descriptor is taken (a short message would read the zeroed buffer as
+        // descriptor 0), and it is closed on exec at once: the core runs system commands, which
+        // must not inherit a tunnel or a socket.
+        if !cmsg.is_null() && (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS
+            && (*cmsg).cmsg_len as usize >= libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize {
             let raw = std::ptr::read_unaligned(libc::CMSG_DATA(cmsg) as *const RawFd);
-            fd = Some(OwnedFd::from_raw_fd(raw));
+            let owned = OwnedFd::from_raw_fd(raw);
+            if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) != 0 { return Err(std::io::Error::last_os_error()); }
+            fd = Some(owned);
         }
         Ok((n as usize, fd))
     }
@@ -424,7 +430,10 @@ mod tests {
         assert!(call(route(&["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun7"])).is_err(), "before the tunnel exists");
         let (name, fd) = call(Op::OpenUtun { address: Ipv4Addr::new(198, 18, 0, 1), peer: Ipv4Addr::new(198, 18, 0, 2), mtu: 1500 }).unwrap();
         assert_eq!(name, "utun7");
-        let mut received = UnixStream::from(fd.expect("the tunnel descriptor"));
+        let fd = fd.expect("the tunnel descriptor");
+        let flags = unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&fd), libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0, "a received descriptor is closed on exec");
+        let mut received = UnixStream::from(fd);
         received.write_all(b"packet").unwrap();
         let mut buf = [0u8; 6];
         (&test_end).read_exact(&mut buf).unwrap();
