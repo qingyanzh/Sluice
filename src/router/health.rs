@@ -70,6 +70,7 @@ impl Router {
         if let Some(error) = &health.error { warn!("health check {name}: {error}"); }
         if self.smart_node(name) { self.quality.lock().record(name, None, health.latency_ms); }
         self.latency.write().insert(name.to_string(), health);
+        crate::live::policies_changed();
         r
     }
 
@@ -145,6 +146,7 @@ impl Router {
                 latency.insert(o.clone(), r.clone());
             }
         }
+        crate::live::policies_changed();
         let current = self.selected.read()[name].clone();
         let pick = match g.kind {
             GroupKind::UrlTest { tolerance_ms } => {

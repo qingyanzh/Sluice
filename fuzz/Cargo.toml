@@ -1,0 +1,66 @@
+# Fuzz targets for the parsers that read outside data (`cargo +nightly fuzz run <target>`).
+# Separate from the core's build; docs/test-matrix.md says how to run them.
+[package]
+name = "sluice-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sluice = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[patch.crates-io]
+h3 = { path = "../vendor/h3" }
+h3-quinn = { path = "../vendor/h3-quinn" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "subscription"
+path = "fuzz_targets/subscription.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "share_link"
+path = "fuzz_targets/share_link.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml_nodes"
+path = "fuzz_targets/yaml_nodes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "module"
+path = "fuzz_targets/module.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rule_sets"
+path = "fuzz_targets/rule_sets.rs"
+test = false
+doc = false
+bench = false

@@ -60,7 +60,7 @@ struct ChainEditorRequest: Identifiable {
 }
 
 struct ProxyChainCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var chains: [StructuredConfig.Group] = []
     @State private var editing: ChainEditorRequest?
     @State private var removal: LibraryRemoval?
@@ -149,7 +149,7 @@ private struct ProxyChainHopFrames: PreferenceKey {
 }
 
 struct ProxyChainEditor: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State var group: StructuredConfig.Group
     let path: String

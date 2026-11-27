@@ -87,7 +87,7 @@ struct NodeRecord: Identifiable {
 }
 
 struct NodesView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var intent: NodesIntent?
     @State private var showAddNode = false
     @State private var showAddSub = false
@@ -413,7 +413,7 @@ struct NodeBrowserRow: View {
 }
 
 struct NodeDetailSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let node: NodeRecord
     let latency: Int?
@@ -598,7 +598,7 @@ enum NodeSource: Equatable {
 /// The sources beside the node list, as a sidebar inside the page: every node, each
 /// subscription with how much of its plan is used, manual nodes and chains.
 struct NodeSourceList: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var selection: String
     let records: [NodeRecord]
 

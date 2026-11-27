@@ -45,6 +45,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     private let fallback = MenuBarFallback()
     private var layout: MenuBarLayout
     private var subscriptions = Set<AnyCancellable>()
+    private var coreWatch: ObservationWatch?
     private var showsMode = true
     private var dimWhenNotProxying = true
     private var imageCache = MenuBarImageCache()
@@ -75,9 +76,14 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.autoenablesItems = false
         refreshSettings()
         core.enableAutomaticLatencyTesting()
-        // objectWillChange fires before @Published values are assigned. Deliver on
-        // the next main-queue turn so the image uses the new rates and state.
-        core.objectWillChange.merge(with: core.live.objectWillChange).sink { [weak self] _ in
+        // The icon shows the core's state, mode and rates: redraw when one of them changes.
+        // objectWillChange fires before @Published values are assigned; the redraw waits
+        // for the next main-queue turn so the image uses the new rates.
+        coreWatch = ObservationWatch(read: { [weak self] in
+            guard let core = self?.core else { return }
+            _ = (core.displayedSystemProxyOn, core.displayedEnhancedModeOn, core.displayedCoreState, core.mode, core.preferences)
+        }, changed: { [weak self] in self?.scheduleRefresh() })
+        core.live.objectWillChange.sink { [weak self] _ in
             self?.scheduleRefresh()
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)

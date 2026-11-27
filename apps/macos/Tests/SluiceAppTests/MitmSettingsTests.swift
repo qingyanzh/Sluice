@@ -98,7 +98,7 @@ final class MitmSettingsTests: XCTestCase {
         let json = #"{"id":1,"time_ms":1763000000000,"end_ms":1763000004200,"network":"https","target":"www.gstatic.com:443","policy":"Proxy","rule":"DOMAIN-SUFFIX,gstatic.com","outbound":"JP 02","process":null,"internal":true,"src":null,"up":417,"down":4096,"peak_up":2048,"peak_down":91000,"rule_ms":3,"connect_ms":184,"notes":[{"kind":"rule","node":"HK 01","detail":"DOMAIN-SUFFIX,gstatic.com"},{"kind":"timeout","node":"HK 01","ms":10000},{"kind":"retry","node":"JP 02"},{"kind":"connected","node":"JP 02","ms":184}]}"#
         let row = DashboardRequest(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
         func shoot(_ view: some View, _ size: NSSize, _ name: String) throws {
-            let host = NSHostingView(rootView: view.environmentObject(core).foregroundStyle(DS.ink).background(DS.surface))
+            let host = NSHostingView(rootView: view.environment(core).foregroundStyle(DS.ink).background(DS.surface))
             host.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: NSRect(x: -3000, y: -3000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = host; window.orderBack(nil)

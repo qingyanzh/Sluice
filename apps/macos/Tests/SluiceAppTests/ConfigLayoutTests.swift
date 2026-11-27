@@ -20,7 +20,7 @@ final class ConfigLayoutTests: XCTestCase {
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
         let draft = ConfigDraft()
         draft.refresh(path: core.configPath, disk: text)
-        let hosting = NSHostingView(rootView: ConfigView(draft: draft).environmentObject(core))
+        let hosting = NSHostingView(rootView: ConfigView(draft: draft).environment(core))
         for size in [NSSize(width: 640, height: 540), NSSize(width: 1180, height: 820), NSSize(width: 2200, height: 1200), NSSize(width: 680, height: 560)] {
             hosting.frame = NSRect(origin: .zero, size: size)
             hosting.layoutSubtreeIfNeeded()

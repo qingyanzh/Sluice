@@ -274,7 +274,7 @@ struct SheetFooter: View {
 /// core (`sluice import-nodes`) into the node library. Shows what was added and why
 /// anything was skipped.
 struct AddNodeSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var error: String?
@@ -342,7 +342,7 @@ struct AddNodeSheet: View {
 /// added to the node library for every profile. The same address and User-Agent is the
 /// subscription already there.
 struct AddSubscriptionSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var url = ""

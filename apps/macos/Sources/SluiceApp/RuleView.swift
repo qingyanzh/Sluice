@@ -17,7 +17,7 @@ struct RuleRow: Identifiable, Sendable, Equatable {
 }
 
 struct RuleView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var rules: [RuleRow] = []
     @State private var rulesLoaded = false
@@ -518,7 +518,7 @@ struct InlineRuleEdit: Identifiable {
 }
 
 struct LocalRulesSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var original = ""
     @State private var text = ""

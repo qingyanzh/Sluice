@@ -123,7 +123,7 @@ struct LANDevice: Identifiable, Equatable {
 
 /// The “局域网设备” group on the proxy-service page.
 struct LANDevicesSection: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject private var names = LANDeviceNames.shared
     @State private var error: String?
     @State private var busy = false

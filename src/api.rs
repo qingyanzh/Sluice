@@ -38,7 +38,8 @@
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
-//!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems
+//!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems,
+//!                                           policies (selections, latencies, mode or global exit changed; read them again)
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
@@ -252,10 +253,8 @@ fn token_path(reloader: &Reloader, port: u16) -> Result<(PathBuf, u32)> {
     let dir = if let Some(dir) = std::env::var_os("SLUICE_API_TOKEN_DIR") {
         PathBuf::from(dir)
     } else {
-        let user = unsafe { libc::getpwuid(uid) };
-        if user.is_null() { bail!("config owner has no home directory"); }
-        let home = unsafe { std::ffi::CStr::from_ptr((*user).pw_dir) }.to_string_lossy().into_owned();
-        PathBuf::from(home).join("Library/Application Support/Sluice")
+        crate::resource_cache::home(uid).map_err(|_| anyhow::anyhow!("config owner has no home directory"))?
+            .join("Library/Application Support/Sluice")
     };
     Ok((dir.join(format!("api-token-{port}")), uid))
 }

@@ -6,7 +6,7 @@ import SwiftUI
 /// A policy group with every option laid out, so the current choice, latency and
 /// availability compare at a glance. Manual groups switch by clicking an option.
 struct GroupSection: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let group: PolicyGroup
     var expanded: Binding<Bool> = .constant(true)
     var filter = ""
@@ -177,7 +177,7 @@ struct GroupSection: View {
 
 /// A node's latency and current selection; automatic groups remain read-only.
 struct OptionChip: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let group: PolicyGroup
     let option: GroupOption
     var interactive = true
@@ -302,7 +302,7 @@ enum NodeNames {
 /// A policy group as a card of one size in the page's grid: what it is, what it uses now and how
 /// its members are doing. A double click opens every member (`GroupSection`) to switch or test.
 struct PolicyGroupCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let group: PolicyGroup
     var filter = ""
     var usage: String? = nil

@@ -261,7 +261,7 @@ const GROUP_DEGRADABLE: &[&str] = &["lazy", "timeout", "max-failed-times", "expe
 const GROUP_TYPES: &[&str] = &["select", "url-test", "fallback", "load-balance", "relay", "smart", "subnet", "ssid"];
 
 /// Clash `filter`/`exclude-filter`: one or more regexes separated by backticks.
-pub(crate) fn clash_patterns(value: &serde_yaml::Value) -> std::result::Result<Option<String>, String> {
+pub(crate) fn clash_patterns(value: &serde_norway::Value) -> std::result::Result<Option<String>, String> {
     let text = value.as_str().ok_or("group-filter:invalid")?;
     let parts: Vec<_> = text.split('`').filter(|p| !p.is_empty()).collect();
     let joined = match parts.as_slice() {
@@ -275,16 +275,16 @@ pub(crate) fn clash_patterns(value: &serde_yaml::Value) -> std::result::Result<O
 
 /// One Clash group, or the report key explaining why it cannot be converted
 /// without changing which nodes it may use. The list holds degraded options.
-fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::result::Result<(GroupDef, Vec<String>), String> {
+fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::result::Result<(GroupDef, Vec<String>), String> {
     let invalid = || "group:invalid".to_string();
-    let value = |key| item.get(key).and_then(serde_yaml::Value::as_str);
+    let value = |key| item.get(key).and_then(serde_norway::Value::as_str);
     let name = value("name").ok_or_else(invalid)?;
     let kind = value("type").ok_or_else(invalid)?;
     if !GROUP_TYPES.contains(&kind) { return Err(issue_key("group-type", kind)); }
     let mut degraded = Vec::new();
     for (key, option) in item.as_mapping().ok_or_else(invalid)? {
         let key = key.as_str().ok_or_else(invalid)?;
-        let inactive = matches!(option, serde_yaml::Value::Bool(false) | serde_yaml::Value::Null)
+        let inactive = matches!(option, serde_norway::Value::Bool(false) | serde_norway::Value::Null)
             || option.as_str() == Some("") || option.as_i64() == Some(0);
         match key {
             "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority" | "strategy" |
@@ -302,7 +302,7 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
     let mut group = crate::config::parse_group(&format!("Temporary = {kind}, REJECT{priority}")).map_err(|_| invalid())?;
     group.name = name.into();
     group.options.clear();
-    for member in item.get("proxies").and_then(serde_yaml::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
+    for member in item.get("proxies").and_then(serde_norway::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
         match member.as_str().ok_or_else(invalid)? {
             // A rule-level skip; as a member it only offers "try the next rule".
             "PASS" => degraded.push("group-degraded:PASS".into()),
@@ -314,7 +314,7 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
     // As mihomo orders them: the explicit `proxies:`, then the config's own proxies sorted by
     // name (`include-all-proxies`), then the providers — all of them sorted by provider name in
     // place of `use:` (`include-all-providers`), or `use:` as written.
-    let enabled = |key: &str| item.get(key).and_then(serde_yaml::Value::as_bool) == Some(true);
+    let enabled = |key: &str| item.get(key).and_then(serde_norway::Value::as_bool) == Some(true);
     let mut wanted = Vec::new();
     if enabled("include-all") || enabled("include-all-proxies") {
         if let Some(inline) = &sources.inline { wanted.push(inline.clone()); group.sources_by_name.push(inline.clone()); }
@@ -324,7 +324,7 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
         all.sort_by(|a, b| a.0.cmp(&b.0));
         wanted.extend(all.into_iter().map(|(_, sub)| sub.clone()));
     } else {
-        for provider in item.get("use").and_then(serde_yaml::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
+        for provider in item.get("use").and_then(serde_norway::Value::as_sequence).map(Vec::as_slice).unwrap_or_default() {
             let provider = provider.as_str().ok_or_else(invalid)?;
             let (_, sub) = sources.providers.iter().find(|(clash, _)| clash == provider).ok_or("group-option:use")?;
             wanted.push(sub.clone());
@@ -362,9 +362,9 @@ fn parse_yaml_group(item: &serde_yaml::Value, sources: &GroupSources) -> std::re
         }
     }
     if let Some(url) = value("url") { group.url = url.into(); }
-    if let Some(interval) = item.get("interval").and_then(serde_yaml::Value::as_u64) { group.interval_secs = interval.max(10); }
+    if let Some(interval) = item.get("interval").and_then(serde_norway::Value::as_u64) { group.interval_secs = interval.max(10); }
     if let GroupKind::UrlTest { ref mut tolerance_ms } = group.kind {
-        if let Some(tolerance) = item.get("tolerance").and_then(serde_yaml::Value::as_u64) { *tolerance_ms = tolerance; }
+        if let Some(tolerance) = item.get("tolerance").and_then(serde_norway::Value::as_u64) { *tolerance_ms = tolerance; }
     }
     Ok((group, degraded))
 }
@@ -379,10 +379,10 @@ pub(crate) fn parse_group_defs_report(source: &str, text: &str, sources: &GroupS
     let mut issues = Vec::new();
     if text.lines().any(|l| l.starts_with("proxy-groups:")) {
         let document = crate::yaml_nodes::load(text)?;
-        let items = document.get("proxy-groups").and_then(serde_yaml::Value::as_sequence)
+        let items = document.get("proxy-groups").and_then(serde_norway::Value::as_sequence)
             .ok_or_else(|| anyhow!("subscription {source:?}: proxy-groups must be a list"))?;
         // A node with `dialer-proxy` is used through a relay of the same name.
-        let declared: HashSet<&str> = items.iter().filter_map(|i| i.get("name").and_then(serde_yaml::Value::as_str)).collect();
+        let declared: HashSet<&str> = items.iter().filter_map(|i| i.get("name").and_then(serde_norway::Value::as_str)).collect();
         for (node, dialer) in crate::yaml_nodes::dialer_chains(&document) {
             if declared.contains(node.as_str()) { issues.push("node:dialer-name-taken".into()); continue; }
             let mut relay = crate::config::parse_group("Chain = relay, REJECT").expect("relay group");
@@ -394,7 +394,7 @@ pub(crate) fn parse_group_defs_report(source: &str, text: &str, sources: &GroupS
             match parse_yaml_group(item, sources) {
                 Ok((group, degraded)) => { groups.push(group); issues.extend(degraded); }
                 Err(key) => {
-                    warn!("subscription {source:?}: group {:?} skipped ({key})", item.get("name").and_then(serde_yaml::Value::as_str).unwrap_or_default());
+                    warn!("subscription {source:?}: group {:?} skipped ({key})", item.get("name").and_then(serde_norway::Value::as_str).unwrap_or_default());
                     issues.push(key);
                 }
             }
@@ -1271,10 +1271,10 @@ fn validate_download(text: &str, source: &str) -> Result<()> {
         // from its providers: its groups and rules are what a managed source loads.
         if let Ok(v) = crate::yaml_nodes::load(content) {
             let proxies = v.get("proxies");
-            let empty = proxies.and_then(serde_yaml::Value::as_sequence).is_some_and(Vec::is_empty);
-            let topology = v.get("proxy-groups").and_then(serde_yaml::Value::as_sequence).is_some_and(|g| !g.is_empty())
-                || v.get("proxy-providers").and_then(serde_yaml::Value::as_mapping).is_some_and(|p| !p.is_empty());
-            if empty || (topology && proxies.is_none_or(serde_yaml::Value::is_null)) { return Ok(()); }
+            let empty = proxies.and_then(serde_norway::Value::as_sequence).is_some_and(Vec::is_empty);
+            let topology = v.get("proxy-groups").and_then(serde_norway::Value::as_sequence).is_some_and(|g| !g.is_empty())
+                || v.get("proxy-providers").and_then(serde_norway::Value::as_mapping).is_some_and(|p| !p.is_empty());
+            if empty || (topology && proxies.is_none_or(serde_norway::Value::is_null)) { return Ok(()); }
         }
     } else if crate::singbox_nodes::looks_like(content) {
         if serde_json::from_str::<serde_json::Value>(content).ok().and_then(|v| v.get("outbounds").and_then(serde_json::Value::as_array).map(Vec::is_empty)) == Some(true) {
@@ -1713,13 +1713,13 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
 /// same source, so `@source/node` becomes a chain (dialer first) and the node itself
 /// stays as a hidden hop. A dialer that is not a node of this source (a policy group of
 /// the source config, which is not imported) or a loop skips the node with the reason.
-fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_yaml::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
+fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_norway::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
     apply_dialers_in(cfg, source, "", doc)
 }
 
 /// [`apply_dialers`] for the nodes of one provider of a full config, named `<provider>/<node>`
 /// inside the subscription (`prefix` is `<provider>/`): a dialer is a node of that provider.
-fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, doc: &serde_yaml::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
+fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, doc: &serde_norway::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
     let pairs: Vec<(String, String)> = crate::yaml_nodes::dialer_chains(doc).into_iter().map(|(n, d)| (format!("{prefix}{n}"), format!("{prefix}{d}"))).collect();
     let mut out = Vec::new();
     let present = |cfg: &Config, name: &str| { let id = node_reference(source, name); cfg.proxies.iter().any(|(n, _)| n == &id) };
@@ -1853,7 +1853,7 @@ fn prune_empty_template_groups(cfg: &mut Config) {
 
 /// The subscriptions a managed source's `proxy-providers` were imported as. A template's
 /// providers are the profile's own node subscriptions, under their names.
-fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef, yaml: Option<&serde_yaml::Value>) -> GroupSources {
+fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef, yaml: Option<&serde_norway::Value>) -> GroupSources {
     if provider.template {
         // A template's "all providers" is every node in the profile's scope.
         return GroupSources { inline: None, providers: vec![(ALL_NODES.to_string(), ALL_NODES.to_string())] };
@@ -1865,7 +1865,7 @@ fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef
     GroupSources { inline: Some(provider.name.clone()), providers }
 }
 
-fn source_yaml(text: &str) -> Option<serde_yaml::Value> {
+fn source_yaml(text: &str) -> Option<serde_norway::Value> {
     crate::yaml_nodes::looks_like(text).then(|| crate::yaml_nodes::load(text).ok()).flatten()
 }
 

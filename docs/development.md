@@ -210,28 +210,26 @@
 
 未完成：
 1. ✅ **合并与收尾**（2026-11-27）：分支已合并，`perf-check.py --save` 重记基线（负载约 8，aes-128-gcm 1205→1740 Mbps，直连 5742→6213 Mbps，规则判断、载入、chacha20、每连接内存持平），worktree 与分支 `perf/kernel-locks` 已删除。
-2. **依赖审计**（安装 `cargo-deny` 需用户同意）：内核和服务端各配一份，加进 CI。`serde_yaml` 0.9 已归档，换成维护中的替代，用节点对照语料证明解析结果不变。
-3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
-4. **恢复 CI**（需用户决定）：启用 `CI` 工作流，把发布时排除的 7 组真实内核 Swift 测试也放进去；以后发布前必须全绿。
-5. **性能基线测试**：在 `swift test` 里给请求合并、测速结果应用、策略组更新、请求筛选测耗时并设上限，作为第 6 项改动前后的对照。
-6. **Core 改为 `@Observable` 并拆分**（前置：其他会话对 `Core*.swift` 的改动已提交）：
-   - `LiveFeed` 保持 `ObservableObject` 不动，因为 `LiveGate` 靠它暂停隐藏页的刷新；
-   - 替换 24 处 Combine 用法；
-   - 然后依次拆出测速、事件、接管控制、配置状态。
-7. **主循环与请求合并**：SSE 连着时 `Core.poll()` 不再每秒醒来；`mergedConnections` 改为按 ID 增量更新。
-8. **可靠性**：
-   - 问题上报接通后，删掉按日志子串推断状态的代码；
-   - 24–72 小时长时间运行；
-   - 用模糊测试覆盖订阅、分享链接、YAML、配置、模块、`.mrs` 的解析（需下载 `cargo-fuzz`）；
-   - 给规则索引、fake IP 还原、守护复核加属性测试；
-   - 崩溃收集（需用户决定）。
+2. ✅ **依赖审计**（2026-11-27）：内核与服务端各有 `deny.toml`，CI 的 `build`、`server` 两个任务都跑 `cargo deny check`；安全公告清零，`serde_yaml` 换成 `serde_norway`。见开发记录。
+3. **恢复代码审查**（2026-11-27 部分完成）：高风险部分（Helper、Tunnel、菜单 IPC、内核路由与守护、服务端；`3ab1c6b..53b7b8d` 中 27 个文件、约 3750 行新增）已审，5 条发现全部修复，见开发记录。其余约 2.7 万行（其余内核、界面、脚本与网站）未审，下次按同样方法分块继续，基准从 `53b7b8d` 之后的改动另算。
+4. **恢复 CI**（2026-11-27 部分完成，余下被 GitHub 账单挡住）：工作流已改好（依赖审计；`swift test` 用 `SLUICE_CORE` 指向刚编译的 release 内核，7 组真实内核测试不再可能被跳过），`docs/release.md` 0.2 写明发布前必须 CI 全绿、Actions 不可用时在本机跑同样的检查。**未启用**：GitHub 返回“recent account payments have failed or your spending limit needs to be increased”，11 月 7 日以来所有任务（含每周的节点对照）都在 3 秒内未启动即失败。需用户在 GitHub 的 Billing & plans 处理后运行 `gh workflow enable CI`，再推送一次确认全绿。
+5. ✅ **性能基线测试**（2026-11-27）：`AppTimingBudgetTests` 给请求合并、请求筛选、策略组更新、测速结果应用测中位耗时并设上限（输出 `AUDIT_TIMING`）。顺带把请求筛选从 52 ms 降到 12 ms（5000 行）。
+6. ✅ **Core 改为 `@Observable`**（2026-11-27）：见开发记录。拆分不再做：拆分的目的是让各部分只通知自己的观察者，`@Observable` 已按属性做到；只为文件组织而拆会改动上百处调用，没有收益。
+7. ✅ **主循环与请求合并**（2026-11-27）：内核发 `policies` 事件，事件流连着时主循环每 5 秒一轮；最近请求按 ID 原地合并。见开发记录。
+8. **可靠性**（2026-11-27）：
+   - ✅ 按日志文字推断状态的代码：`Core.parse` 里的已在问题上报重构时删除；本次删去没有调用方的 `ListenConflict.port(in:)`/`message(for:)`，Helper 的“没有可用的代理监听端口”改用共享常量 `HelperReply.noProxyPort`；
+   - 进行中：24 小时长跑 2026-11-27 09:07 开始，结果在 `~/Library/Logs/Sluice/soak/soak-20261127.log`（二进制复制在同目录，`nice` 运行）；跑完后看末尾的泄漏判断并记入开发记录，72 小时的那次另找机器空闲时跑；
+   - ✅ 模糊测试：`fuzz/` 六个目标、`scripts/fuzz.sh`；首轮各 5 分钟共约 640 万次，没有崩溃，发现并修复配置解析的无上限正则缓存；
+   - ✅ 属性测试：规则索引、fake IP 表、守护复核；守护复核找到并修复一处与路由判断不一致；
+   - ✅ 崩溃收集：早已实现（`ReportCenter`，启动时查找应用与内核的崩溃报告，经用户同意或“自动发送”上传，服务端 `/v1/reports`），此前规划没更新。
 9. **安全**：
-   - 剩下约 38 处 `unsafe`（`sysnet`、`api`、`privileged`、`tunnel_ffi` 等）；`resource_cache`、`script/worker`、`process` 已审，没发现问题；
-   - 内核降权第 4、5 步，Developer ID 签名与公证（需专用测试机和开发者账号）。
-10. **界面与产品**：
-    - 只有图标的按钮补无障碍标签；
-    - 截图测试改成与基准图比较；
-    - 需用户决定：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计、支付回调。
+   - ✅ `unsafe` 审计完成（见开发记录），修了两处；
+   - 内核降权第 4、5 步，Developer ID 签名与公证：需专用测试机和开发者账号，本机做不了。
+10. **界面与产品**（2026-11-27）：
+    - ✅ 只有图标的按钮：核查后都已有无障碍名称（`actionHelp` 本身会设标签，此前“55 处标签”的统计没算它）；加了检查 `scripts/ci/icon_buttons.py` 防止回退；
+    - ✅ 截图测试与基准图比较：`SnapshotBaseline`，见开发记录与 `test-matrix.md`；
+    - 需用户决定（涉及界面结构与产品取舍，按约定改界面前先征得同意，本轮未动）：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计（要上传使用数据）；
+    - 支付回调：需要支付服务商账号，本机做不了。
 
 核实后不列入：服务端数据库（已开 WAL，锁毒化已处理）。
 
@@ -320,6 +318,60 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 代码审查（高风险部分）与修复
+
+- **范围**：`3ab1c6b..53b7b8d` 中 Helper（`SluiceHelper`）、`SluiceTunnel`、菜单 IPC（`SluiceMenuKit`/`SluiceMenuIPC`/`SluiceMenuBar`）、内核路由与守护（`src/router*`、`src/guard.rs`）和服务端，27 个文件。逐段读改动及其所在函数、删去的行由谁接替、调用方是否受影响；`router.rs` 拆分的部分只核对搬移。
+- **终止开关在升级后重启时可能不生效**（已修）：重启后旧版 Helper 写的纯文本 pf 令牌不会被丢弃（新的 `discardStaleToken` 只认 JSON），`engage` 见到令牌文件就跳过 `pfctl -E`，pf 开机默认关闭，于是规则载入了却不生效，状态仍显示“开”。同一处的老问题：别的程序 `pfctl -d` 之后也一样。改为只在 pf 实际开着（`pfctl -s info` 为 Enabled）时才信令牌，pf 关着就重新取引用；无法确定开机时间的旧格式令牌一律丢弃。测试 `testAPlainTokenOrADisabledPfIsNeverTrusted`，原有测试的 `pfctl` 替身补上 pf 状态。
+- **Helper 每 0.2 秒扫描内核的全部描述符**（已修）：`watchTunnel` 在内核没有 utun 时每 0.2 秒查一次，系统代理模式下整个运行期间都是如此；找到 utun 后又要 5 秒才发现它被更换，这期间新 utun 被拦、旧名字可能已被别的程序占用而放行。改为启动后前 10 秒每 0.2 秒，之后一律每 2 秒。
+- **守护扫描反复解析已计过的连接**（已修）：每 4 秒的 `Guard::sweep` 会为每条长期绕过的连接重新查程序路径和身份（解释器还要读进程参数、解析路径）。能改变归类的只有疑似名单，现在给它加版本号 `suspect_epoch`，计数时记下，名单不变就跳过；重载后按新配置再判断一次。测试 `counted_sockets_are_judged_again_only_when_the_suspects_change`。
+- **管理员记账留下孤儿订单**（已修）：记录升级付款时，账本若在报价与结算之间变化，结算被拒（409），但刚建的订单留在用户的订单列表里待付。现在这种情况会把它取消。
+- **验证**：Helper 相关 Swift 测试 11 项、内核 746 项（1 项忽略）、服务端 67 项通过，内核与服务端 Clippy 通过。终止开关与 utun 识别没有在真机上验证（需要 Helper 与 pf，本机按约定不碰）。
+
+### 2026-11-27 界面：无障碍名称检查、截图与基准图比较
+
+- **无障碍**：写了扫描器 `scripts/ci/icon_buttons.py`（按括号匹配找出标签只有 SF Symbol 的 `Button`/`Menu`/`Toggle`，看修饰链里有没有 `accessibilityLabel`、`actionHelp`、`adaptiveAction`），先用故意不带名称的样例确认它能找出来；对应用全部源码结果为 0。规划里“55 处 `accessibilityLabel` 对 175 个文件”没算 `actionHelp`，而它会设标签。`appHelp` 只设提示，只配它的纯图标按钮会被扫描器报出。另查了把图片当按钮点的 `onTapGesture`，唯一一处所在行已合并为带按钮特性的元素。扫描器加进 CI 的 `build` 任务和 `local-check.sh`（`a11y`）。
+- **截图与基准图比较**：原来十几处截图只在设了 `SLUICE_ACTION_SNAPSHOTS` 时把 PNG 写进目录，不比较。新增 `SnapshotBaseline`，页面与对话框两组截图（共 104 张，浅色与深色）经它导出、录制或比较。基准按 macOS 大版本分目录（文字与控件的绘制随系统版本变化），存成 1 倍像素（2 倍时 104 张共 23 MB）；CI 的系统版本与本机不同，提交进仓库也帮不了 CI，只会让历史越来越大，所以基准只存在本机（`.gitignore`），改界面前录、改完对照。让结果可重复花了三步：表单里的文本框要几轮运行循环才定下高度，原来固定等 6 × 50 ms 有时不够（`sheet-add-node` 两次相差 4 pt），改为等布局尺寸连续两轮不变（`SnapshotBaseline.settle`，最多约 3 秒，整组反而从 53 s 降到 35 s）；日志与历史版本的样例时间改为固定时刻；渲染时关闭动画（`SnapshotBaseline.still`），否则活动页、日志页会截到淡入的半途（0.5%–0.8% 的差异）。之后两次运行之间只剩输入框焦点约 0.04% 的抖动，阈值定为 0.06%；把“添加节点”改成“添加新节点”被报出（0.245%）。
+- **验证**：截图对照连续 3 次全部一致；单字改动被发现后已改回。
+
+### 2026-11-27 可靠性与安全：属性测试、模糊测试、unsafe 审计、24 小时长跑
+
+- **属性测试**（`proptest`，开发依赖）：规则索引对照逐条检查（随机规则表 × 随机目标，1000 组）；fake IP 表对照一个最近最少使用映射（/28 小表，随机分配与查询，覆盖回收）；守护复核对照路由判断（随机连接序列，含疑似应用与伴随连接的状态变化）。
+- **守护复核与路由不一致**（属性测试找到）：目标是域名、连接带来的名字（嗅探到的 SNI 或 Host）属于另一个守护时，路由（`Router::guard_match`）先按带来的名字判断，复核（`Guard::expected_guard`）却把目标和名字放在一起、按守护的定义顺序判断，选出另一个守护，于是把按规则转发的连接当成违规断开。复核改为与路由同序：先用带来的名字（与目标不同时）完整判断一遍，再用目标（`expected_for`）。固定用例 `the_audit_and_the_routing_decision_agree` 加了这两种组合。
+- **模糊测试**：新增 `fuzz/`（独立 crate，`#[cfg(fuzzing)] sluice::fuzzing` 暴露 `.mrs`/`.srs` 解析）和 `scripts/fuzz.sh`。两个构建问题：QuickJS 的 C 代码按 ASan 编译后与 Rust 的 ASan 运行时版本不匹配，改为关闭 ASan（`-s none`，只用覆盖率引导，panic 与调试断言照样能发现）；boringtun 自带 cdylib，在覆盖率插桩下单独链接时缺 libFuzzer 符号，链接参数加 `-undefined dynamic_lookup`。种子用仓库里的样本加 CI 的公开节点语料，六个目标各 5 分钟、共约 640 万次执行，没有崩溃。
+- **无上限的正则缓存**（模糊测试找到）：`config` 目标常驻内存一路涨过 1 GB。`policy::priority_regex` 把 smart 组 `policy-priority` 的表达式按文本全局缓存、永不释放，每次重载改过的表达式都会留下一份，正则也没有编译大小上限（默认每个可到 10 MB）。改为最多缓存 64 个、满了清空（当前配置的几个会立刻重新编入），每个表达式编译上限 1 MB。修复后同样 80 万次执行稳定在 214 MB。`rule_sets` 目标单个输入可撑到约 500 MB：`.mrs` 允许 64 MB 解压窗口与 64 MB 结果、`.srs` 允许 32 MB，是设计上的上限，峰值随输入释放，保留不改。
+- **unsafe 审计**（规划 I 第 9 项剩下的约 38 处：`sysnet`、`api`、`privileged`、`util`、`tunnel_ffi`、`main`、`icmp`、`guard`、`tun`、`reload`、`script`、`fakeip`、`diag`、`capability`）。修了两处：`api::token_path` 用不可重入的 `getpwuid`（返回静态缓冲区，多线程下可能被覆盖），且与 `resource_cache::home` 一样没检查 `pw_dir` 为空，改为共用 `resource_cache::home`（`getpwuid_r`）并补空指针检查；`privileged::recv_with_fd` 没核对控制消息长度（对端发一个不带描述符的 `SCM_RIGHTS` 时，会把清零的缓冲区读成描述符 0，丢弃时关掉标准输入），收到的描述符也没设 `FD_CLOEXEC`（utun 在 `tun.rs` 另设，netops 送来的 UDP 套接字没有，内核之后执行的系统命令会继承），现在接收处统一核对长度并设 close-on-exec，测试断言了这一点。其余（`getifaddrs` 遍历、信号屏蔽线程、ICMP 收包、代码签名查询、`KERN_PROCARGS2` 解析、`clock_gettime`、`fchown`、FFI 入口、只载入本 worker 编译的 QuickJS 字节码）检查后没有问题。
+- **其他**：`ListenConflict.port(in:)`/`message(for:)` 已无调用方（端口占用由内核问题代码直接给出端口），删去；Helper 拒绝无端口开启系统代理的回复改为 `HelperReply.noProxyPort`，应用的 Helper 自检按它识别。规划里的“崩溃收集”早已实现（`ReportCenter`），规划没更新，已改正。
+- **24 小时长跑**：09:07 开始，`nice` 运行，结果见规划 I 第 8 项。
+- **验证**：内核 745 项通过、1 项忽略，全目标 Clippy、`cargo deny check` 通过；属性测试另用 `PROPTEST_CASES=5000` 跑过。
+
+### 2026-11-27 主循环不再每秒醒来；最近请求原地合并
+
+- **主循环**：`Core.poll` 原来每秒一轮，窗口可见时每 2 秒读一次 `/v1/policies` 和 `/v1/mode`，因为这两样没有事件。内核新增 `policies` 事件（`live::policies_changed`）：手动选择、全局出口、出站模式变化，以及单节点测速和策略组检查写入结果时发出（自动选择紧跟在检查结果之后，落在同一个 250 ms 合并窗口内）。合并靠一个守卫对象发送：等待结束或任务被丢弃（运行时关闭）时，都会清除标志并发出事件，不会卡在“待发送”。这个问题是新测试 `routing_changes_send_a_policies_event` 在全量运行时暴露的：每个 tokio 测试有自己的运行时，延时任务被丢弃后，标志一直为真。应用收到事件后读取策略组与模式（多个事件共用一次读取），连上事件流时也读一次；事件流连着时，主循环改为可被唤醒的 5 秒等待，断开时立即醒来、恢复每秒一轮；另每 30 秒兜底读一次策略组，照顾 Helper 保留下来、不发这个事件的旧内核。
+- **最近请求合并**：`mergedConnections` 原来每次刷新都把全部行建成字典，再整体排序。列表本来就按 ID 有序（较早一次运行的负 ID 在前），改为二分查找原地更新，新行接在末尾（ID 落在中间时才合并排序）。旧实现原样留在测试里作参照：`testInPlaceMergeMatchesTheReferenceOnRandomRefreshes` 每次用新种子随机生成 400 组 × 12 次刷新（重叠与部分快照、重复 ID、ID 重用与归零的重启、上限、未排序的起始列表），逐次比较，连续 6 次全部相同。首版在“未排序起始列表 + 第一次合并就重启”时，给旧行编号的顺序与旧实现不同，已改为按旧实现处理。2000 行 + 500 行的刷新从 8.5 ms 降到 3.8 ms。
+- **验证**：内核 741 项通过、1 项忽略，Clippy 通过，路由测试连跑 3 次稳定；Swift 全量 820 项、12 项跳过：第一次全量运行出现 1 个断言失败，当时没有保存日志，之后连续 4 次全量运行、相关的菜单栏、出口地区、配置、耗时上限、请求合并测试各单独重复 10 次，都没有再出现，没能确定是哪个测试；如再出现，先保存完整日志。主循环的节奏没有在运行中的应用里观察（本机不开代理、不启动内核接管）。
+
+### 2026-11-27 Core 改为 @Observable；真实内核测试不再用旧内核
+
+- **为什么**：`Core` 是 `ObservableObject`，约 80 个 `@Published`，任何一个变化都让全部观察 `Core` 的视图（87 处）重算 body，测速、轮询、网络检测时整窗反复重绘。
+- **改动**：`Core` 加 `@Observable`，去掉 `@Published`（`LiveFeed` 保持 `ObservableObject`，`LiveGate` 靠它暂停隐藏页）；视图 `@EnvironmentObject` → `@Environment(Core.self)`，`.environmentObject(core)` → `.environment(core)`，`SluiceApp` 的 `@StateObject` → `@State`；两处 `$core.x` 绑定改为显式 `Binding`。视图以外的订阅改用新的 `ObservationWatch`（`withObservationTracking` 循环，变化后在主队列下一轮读新值；`.value` 只在值变化时回调）：菜单栏模型（按 `MenuBarState` 实际读到的属性重建，原来任何变化都重建）、状态栏图标（状态、模式、接管）、节点质量记录、问题弹窗打开主窗口。存在 UserDefaults 里的 `autoRecheckRegions`、`migrationReport` 用 `access`/`withMutation` 声明读写。测试改用 Observation 计数写入（`testNodeResultsArrivingTogetherAreAppliedInOnePass`）。
+- **顺带发现**：`GeoSiteImportTests`、`PolicyWorkflowTests`、`StoppedProbeTests`、`StructuredEditorRoundTripTests` 和两组节点库测试各自拼 `target/release/sluice` 的路径且不认 `SLUICE_CORE`；主目录的 release 内核是 11 月 26 日编的，所以此前“含真实内核测试全部通过”其实用的是旧内核。改为统一的 `Core.developmentCore`（`SLUICE_CORE`，否则 release 与 debug 中较新的一个；空的 `SLUICE_CORE` 视为未设置），应用的 `coreBinary` 也用它。
+- **拆分**：不做，理由见规划 I 第 6 项。
+- **验证**：Swift 全量 819 项、12 项跳过（均为需要专门环境变量或 E2E 钩子的用例）、零失败，真实内核测试用本次编译的 debug 内核。没有启动应用实际看界面（本机约定不开代理、不碰 Helper）；页面与对话框截图测试通过。
+
+### 2026-11-27 应用热路径的耗时上限；请求筛选提速
+
+- **测试**：新增 `AppTimingBudgetTests`（调试构建、本机中位数 → 上限）：请求合并（已显示 2000、新到 500）8 ms → 40 ms；请求筛选（5000 行，搜索 + 分组 + 排序）12 ms → 80 ms；策略组更新（40 组 × 300 节点）21 ms → 150 ms；测速结果应用（16 个结果进同样的组）11 ms → 150 ms。上限按 CI 运行器较慢留了余量，作为规划 I 第 6、7 项改动前后的对照。
+- **请求筛选**：原来写在 `DashboardRequestsView.body` 里，抽成纯函数 `DashboardRequestFilters.apply(to:sortedBy:)`（返回匹配行、侧栏分组、显示行）。测出 5000 行要 52 ms，每次按键都要重算：`application`、`host` 是计算属性，前者每次访问都加锁写 `AppNames.paths`，后者每次解析 URL，一次渲染里筛选、分组、侧栏会反复访问；搜索对 8 个字段逐个做不区分大小写的查找。改为建行时算一次两个分组键，并把可搜索字段用 `\u{0}` 连成一个字符串，查一次（查询含 `\u{0}` 时不匹配，所以不会跨字段命中）。52 → 36 → 12 ms。测试 `testSearchMatchesEachFieldButNeverAcrossTwo`。
+- **验证**：上述测试与 `DashboardRequestTests`、`DashboardTests`、`RequestActionsTests` 通过；全量 Swift 测试在本轮最后统一跑。
+
+### 2026-11-27 依赖审计：cargo-deny 进 CI，安全公告清零
+
+- **工具**：安装 `cargo-deny` 0.22。根目录 `deny.toml`（只看 macOS 两个目标）和 `server/deny.toml`（Linux 两个目标加 macOS）：安全公告、不健全（unsound）和停止维护一律失败，例外须写进 `ignore` 并注明理由（目前为空）；许可证白名单；只允许 crates.io；重复版本只警告。CI 的 `build` 与 `server` 任务用 `taiki-e/install-action` 安装后运行（`cargo-deny-action` 是 Docker 动作，macOS 运行器跑不了）。根 `Cargo.toml` 加 `publish = false`。
+- **内核查出并修复**：`russh` 0.54→0.65（8 条公告，含预认证内存分配和解压无上限；`check_server_key` 现在收到 `PublicKeyOrCertificate`，主机证书按它所认证的密钥核对固定指纹或 known_hosts，与普通主机密钥同一规则）；随之 `ml-kem` 0.2→0.3（REALITY 的 X25519MLKEM768，新增往返测试 `the_mlkem_share_uses_the_standard_encodings_and_decapsulates_a_server_ciphertext`，校验 1184/1088 字节编码与解封装）；`maxminddb` 0.24→0.33（`open_mmap` 不健全；查询改为 `lookup(ip)?.decode()`）；`chrono` 停止维护，`croner` 5 改用 `jiff` 后端，定时脚本改用 `jiff`；`url` 2.5.9、`etherparse` 0.20.4、`heapless` 0.9.4（经 smoltcp，9 条不健全）。`rsa` 的 Marvin 与 `crypto-bigint` 的计时问题随 `russh` 升级消失。
+- **服务端查出并修复**：`lettre` 0.11.24（6 条 SMTP 公告）、`rusqlite` 0.37→0.43（捆绑 SQLite 的 CVE；`pragma_update` 不再收 `usize`）、`axum-server` 0.7→0.9（去掉停止维护的 `rustls-pemfile`）、`url` 2.5.9。
+- **serde_yaml**：换成 `serde_norway` 0.9.42（serde_yaml 0.9 的维护延续，同一 API 与 libyaml 移植）。用 CI 的公开语料（`fetch_compat_corpus.py`，16 份）加节点对照夹具、两套模板、本地检查夹具共 20 个文件，新旧内核 `sluice import-nodes` 输出逐字节相同。
+- **验证**：GeoIP 用 308 个地址（含 IPv6）比较新旧内核 `sluice route` 的 `GEOIP,CN` 判断，结果全部相同。内核 740 项通过、1 项忽略，全目标 Clippy 通过，`cargo deny check` 四项全过；服务端 67 项、Clippy、`cargo deny check` 通过。SSH 和 REALITY 没有和真实服务端互通（CI 的 `interop` 覆盖，需手动触发）。
 
 ### 2026-11-27 合并全面优化第一批
 

@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// Hosts every page in a real window (AppKit controls included) and, when
-/// SLUICE_ACTION_SNAPSHOTS names a folder, writes what each looks like there.
+/// Hosts every page in a real window (AppKit controls included) and compares each with its
+/// baseline (`SnapshotBaseline`); SLUICE_ACTION_SNAPSHOTS also writes them to a folder.
 final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
-        guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
+        guard SnapshotBaseline.active else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -33,16 +33,19 @@ final class PageSnapshotTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        core.appendLog(level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
-        core.appendLog(level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
-        core.appendLog(level: "INFO", message: "TCP 17.253.144.10:443 (com.apple.WebKit) -> DIRECT [GEOIP,PRIVATE] via DIRECT")
-        core.appendLog(level: "ERROR", message: "proxy HK: connection refused")
-        core.appendLog(level: "APP", message: "system proxy set to 127.0.0.1:7890")
-        core.appendLog(level: "DEBUG", message: "rule set refreshed: 25 rules")
+        // Fixed times, so the log page draws the same on every run.
+        core.appendLog(time: "09:41:00", level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
+        core.appendLog(time: "09:41:01", level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
+        core.appendLog(time: "09:41:02", level: "INFO", message: "TCP 17.253.144.10:443 (com.apple.WebKit) -> DIRECT [GEOIP,PRIVATE] via DIRECT")
+        core.appendLog(time: "09:41:03", level: "ERROR", message: "proxy HK: connection refused")
+        core.appendLog(time: "09:41:04", level: "APP", message: "system proxy set to 127.0.0.1:7890")
+        core.appendLog(time: "09:41:05", level: "DEBUG", message: "rule set refreshed: 25 rules")
         let draft = ConfigDraft()
         // Two earlier versions for the history window (the first is selected when it opens).
-        _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-90))
-        _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-30))
+        // At fixed times of today, so the list draws the same on every run.
+        let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9.5 * 3600)
+        _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: morning)
+        _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: morning.addingTimeInterval(60))
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
         func included(_ name: String) -> Bool {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
@@ -132,30 +135,28 @@ final class PageSnapshotTests: XCTestCase {
         ]
         for dark in [false, true] {
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
+            let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name)\(dark ? "-dark" : "").png"))
+            try SnapshotBaseline.check(bitmap, name: "sheet-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }
         for dark in [false, true] {
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))
+            let host = NSHostingView(rootView: page.environment(core).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("page-\(name)\(dark ? "-dark" : "").png"))
+            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }

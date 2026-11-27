@@ -384,8 +384,57 @@ fn report(pool: &Pool, error: Option<&std::io::Error>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn pool(prefix: u8) -> Pool { Pool::new(Ipv4Addr::new(198, 18, 0, 0), prefix) }
+
+    #[derive(Clone, Debug)]
+    enum Op { Alloc(usize, bool), Lookup(u32) }
+
+    proptest! {
+        /// Any sequence of allocations and lookups on a small table behaves like a plain
+        /// least-recently-used map from names to addresses: a name keeps its address, a new
+        /// name takes a never-used address or the least recently used one, and an address
+        /// names back the name that holds it (a lookup counts as use).
+        #[test]
+        fn the_table_is_a_least_recently_used_map(ops in proptest::collection::vec(
+            prop_oneof![(0usize..24, any::<bool>()).prop_map(|(n, upper)| Op::Alloc(n, upper)), (0u32..16).prop_map(Op::Lookup)], 1..200)) {
+            let p = pool(28); // 16 addresses, 12 usable
+            let capacity = 16 - FIRST_OFFSET as usize - 1;
+            let mut owner: std::collections::HashMap<u32, String> = Default::default();
+            let mut recency: Vec<String> = Vec::new(); // least recent first
+            let touch = |recency: &mut Vec<String>, name: &str| { recency.retain(|n| n != name); recency.push(name.to_string()); };
+            for op in ops {
+                match op {
+                    Op::Alloc(n, upper) => {
+                        let name = format!("host{n}.example");
+                        let asked = if upper { format!("{}.", name.to_ascii_uppercase()) } else { name.clone() };
+                        let ip = p.alloc(&asked);
+                        let offset = u32::from(ip) - u32::from(Ipv4Addr::new(198, 18, 0, 0));
+                        prop_assert!((FIRST_OFFSET..15).contains(&offset), "{ip} is a usable address");
+                        if let Some((&held, _)) = owner.iter().find(|(_, n)| **n == name) {
+                            prop_assert_eq!(offset, held, "{} keeps its address", name);
+                        } else if owner.len() == capacity {
+                            let oldest = recency.remove(0);
+                            let (&taken, _) = owner.iter().find(|(_, n)| **n == oldest).unwrap();
+                            prop_assert_eq!(offset, taken, "{} takes {}'s address, the least recently used", name, oldest);
+                            owner.insert(taken, name.clone());
+                        } else {
+                            prop_assert!(!owner.contains_key(&offset), "{} gets a free address", name);
+                            owner.insert(offset, name.clone());
+                        }
+                        touch(&mut recency, &name);
+                    }
+                    Op::Lookup(offset) => {
+                        let found = p.lookup(Ipv4Addr::from(u32::from(Ipv4Addr::new(198, 18, 0, 0)) + offset));
+                        prop_assert_eq!(found.as_ref(), owner.get(&offset));
+                        if let Some(name) = found { touch(&mut recency, &name); }
+                    }
+                }
+                prop_assert_eq!(p.len(), owner.len());
+            }
+        }
+    }
 
     #[test]
     fn names_keep_their_address_and_addresses_name_them_back() {

@@ -154,8 +154,8 @@ final class IPRegionTranslatorTests: XCTestCase {
         XCTAssertEqual(core.publicIPAddresses[.ipv4]?.ip, changed.ip)
         XCTAssertNil(core.publicIPAddresses[.ipv4]?.translatedRegion)
         let published = expectation(description: "translation published")
-        let observation = core.$publicIPAddresses.sink { addresses in
-            if addresses[.ipv4]?.translatedRegion == "上东部大区" { published.fulfill() }
+        let observation = ObservationWatch.value({ core.publicIPAddresses[.ipv4]?.translatedRegion }) { region in
+            if region == "上东部大区" { published.fulfill() }
         }
         await core.refreshIPInfo(force: true, lookup: { _ in first }, translate: { _ in "上东部大区" })
         await fulfillment(of: [published], timeout: 1)

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct RewriteView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var text = ""
     var body: some View {
         ScrollView {
@@ -23,7 +23,7 @@ struct RewriteView: View {
 }
 
 private struct RewriteMitmSection: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let text: String
     let reloaded: () -> Void
     @State private var editing: ProfilePageEdit?
@@ -93,7 +93,7 @@ private struct RewriteMitmSection: View {
 }
 
 struct RewriteMitmSheet: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @Environment(\.dismiss) private var dismiss
     let request: ProfilePageEdit
     let reloaded: () -> Void

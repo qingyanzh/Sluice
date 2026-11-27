@@ -113,7 +113,7 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 
 /// Today's traffic per subscription, with a seven-day bar for each.
 struct SubscriptionTrafficCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var confirmReset = false
 
     var body: some View {

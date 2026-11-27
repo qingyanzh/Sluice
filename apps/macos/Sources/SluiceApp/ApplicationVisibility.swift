@@ -28,7 +28,7 @@ struct ApplicationVisibility: Equatable {
 }
 
 struct ApplicationVisibilitySettingsCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @AppStorage(ApplicationVisibility.menuBarKey) private var showMenuBar = true
     @AppStorage(ApplicationVisibility.dockKey) private var showDock = true
     var body: some View {

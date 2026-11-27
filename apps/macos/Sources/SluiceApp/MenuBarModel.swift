@@ -51,6 +51,9 @@ final class MenuBarModel: ObservableObject {
     private let diagnostics: DiagnosticsExporter
     private var trackingMenus: Set<ObjectIdentifier> = []
     private var subscriptions: Set<AnyCancellable> = []
+    private var coreWatch: ObservationWatch?
+    /// The menu as of the last time Core changed; applied unless a menu is open.
+    private var latest: MenuBarState?
 
     init(core: Core, diagnostics: DiagnosticsExporter,
          notifications: NotificationCenter = .default) {
@@ -58,7 +61,13 @@ final class MenuBarModel: ObservableObject {
         self.diagnostics = diagnostics
         value = MenuBarState(core: core, diagnostics: diagnostics)
 
-        core.objectWillChange.merge(with: diagnostics.objectWillChange)
+        // Building the state reads exactly the Core properties the menu shows, so only
+        // those changes rebuild it.
+        coreWatch = ObservationWatch(read: { [weak self] in
+            guard let self else { return }
+            self.latest = MenuBarState(core: self.core, diagnostics: self.diagnostics)
+        }, changed: { [weak self] in self?.applyLatest() })
+        diagnostics.objectWillChange
             .merge(with: notifications.publisher(for: UserDefaults.didChangeNotification).map { _ in () })
             // Read @Published properties after their setters have completed.
             .receive(on: DispatchQueue.main)
@@ -87,6 +96,12 @@ final class MenuBarModel: ObservableObject {
     func refresh() {
         guard trackingMenus.isEmpty else { return }
         let next = MenuBarState(core: core, diagnostics: diagnostics)
+        if next != value { value = next }
+    }
+
+    private func applyLatest() {
+        guard trackingMenus.isEmpty, let next = latest else { return }
+        latest = nil
         if next != value { value = next }
     }
 }

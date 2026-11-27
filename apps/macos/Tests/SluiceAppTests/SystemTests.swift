@@ -95,14 +95,6 @@ final class SystemTests: XCTestCase {
                                                coreRunning: false, listenerOutput: [6153: lsof])
         XCTAssertTrue(unrelated.isSluice)
     }
-
-    func testListenConflictExtractsOnlyTheFailedPort() {
-        XCTAssertEqual(ListenConflict.port(in: "error: bind HTTP on 127.0.0.1:6252: AddrInUse: Address already in use (os error 48)"), 6252)
-        XCTAssertEqual(ListenConflict.port(in: "error: bind SOCKS5 on [::1]:1080: AddrInUse: Address already in use"), 1080)
-        XCTAssertEqual(ListenConflict.port(in: "error: bind api on 127.0.0.1:6170: AddrInUse: Address already in use"), 6170)
-        XCTAssertNil(ListenConflict.port(in: "error: bind HTTP on 127.0.0.1:6252: PermissionDenied: Permission denied"))
-        XCTAssertNil(ListenConflict.port(in: "error: connection failed"))
-    }
 }
 
 extension SystemTests {
