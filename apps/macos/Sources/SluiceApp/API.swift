@@ -152,12 +152,29 @@ struct TemplateInfo: Decodable, Hashable {
     }
 }
 
-/// One subscription entry Sluice cannot use. `key` names only the protocol or option
-/// (`node-type:hysteria`, `node-option:smux`, `node:invalid`); it is what gets reported.
+/// One subscription entry Sluice did not take exactly as written. `key` names only the
+/// protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`,
+/// `node-ignored:alterId`); it is what gets reported. A `kept` entry is one option left
+/// out of a node that is still used; otherwise the node itself was left out.
 struct SkippedNode: Decodable, Hashable {
     let name: String
     let key: String
     let reason: String
+    var kept = false
+
+    enum CodingKeys: String, CodingKey { case name, key, reason, kept }
+
+    init(name: String, key: String, reason: String, kept: Bool = false) {
+        self.name = name; self.key = key; self.reason = reason; self.kept = kept
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        key = try c.decode(String.self, forKey: .key)
+        reason = try c.decode(String.self, forKey: .reason)
+        kept = try c.decodeIfPresent(Bool.self, forKey: .kept) ?? false
+    }
 
     /// Why, in words, for the subscription card.
     var explanation: String { Self.explain(key) }
@@ -167,6 +184,7 @@ struct SkippedNode: Decodable, Hashable {
         switch family {
         case "node-type": return String(format: L("暂不支持 %@ 协议"), protocolName(value))
         case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
+        case "node-ignored": return String(format: L("已忽略参数 %@"), value)
         default: return L("节点参数无效")
         }
     }

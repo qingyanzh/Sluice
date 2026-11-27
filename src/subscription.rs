@@ -11,7 +11,7 @@ use log::{info, warn};
 use serde::Serialize;
 
 use crate::api::percent_decode;
-use crate::config::{parse_proxy, Config, GroupDef, GroupKind, ProxyDef};
+use crate::config::{Config, GroupDef, GroupKind, ProxyDef};
 use crate::ruleset::fetch_validated;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
@@ -85,25 +85,39 @@ fn renamed_overrides(source: &str, renames: &[(String, String)], local: &HashSet
 /// templates are published independently of app releases.
 pub const TEMPLATE_CHECK_SECS: u64 = 6 * 3600;
 
-/// A subscription entry Sluice cannot use. `key` is a report key that names only the
-/// protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`), never a
-/// value from the entry; `reason` is the parser's message, shown locally.
+/// A subscription entry Sluice did not take exactly as written. `key` is a report key that
+/// names only the protocol or option (`node-type:hysteria`, `node-option:smux`, `node:invalid`,
+/// `node-ignored:alterId`), never a value from the entry; `reason` is the parser's message,
+/// shown locally. A `kept` entry is one option left out of a node that is still used (one
+/// entry per option); otherwise the whole node was left out.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SkippedNode {
     pub name: String,
     pub key: String,
     pub reason: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 impl SkippedNode {
     pub(crate) fn new(name: impl Into<String>, key: String, error: &anyhow::Error) -> Self {
-        SkippedNode { name: name.into(), key, reason: format!("{error:#}") }
+        SkippedNode { name: name.into(), key, reason: format!("{error:#}"), kept: false }
     }
 
     /// An entry from a text line or link, whose key comes from the parser's message.
     pub(crate) fn from_error(name: impl Into<String>, error: &anyhow::Error) -> Self {
         let reason = format!("{error:#}");
-        SkippedNode { name: name.into(), key: key_from_error(&reason), reason }
+        SkippedNode { name: name.into(), key: key_from_error(&reason), reason, kept: false }
+    }
+
+    /// An option the node is used without: not recognized, or not usable as written.
+    pub(crate) fn ignored(name: &str, option: &str) -> Self {
+        SkippedNode { name: name.to_string(), key: format!("node-ignored:{option}"), reason: format!("option {option} ignored"), kept: true }
+    }
+
+    /// One entry per option left out of a node that is still used.
+    pub(crate) fn ignored_all<'a>(name: &'a str, options: &'a [String]) -> impl Iterator<Item = Self> + 'a {
+        options.iter().map(move |option| Self::ignored(name, option))
     }
 
     pub fn contains(&self, text: &str) -> bool { self.reason.contains(text) }
@@ -226,11 +240,17 @@ pub(crate) struct GroupSources {
     pub providers: Vec<(String, String)>,
 }
 
+/// Whether `text` names `word` on its own (`up` is not named by `unsupported`).
+pub(crate) fn names_word(text: &str, word: &str) -> bool {
+    !word.is_empty() && text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).any(|w| w.eq_ignore_ascii_case(word))
+}
+
 /// A report key holding only a fixed family and an option, type or member name.
 /// Anything else from the source is reduced to `other`, so values never leave the device.
 pub(crate) fn issue_key(family: &str, key: &str) -> String {
+    // `.` joins an option map and its key (`ws-opts.path`); option names never hold values.
     let key = if !key.is_empty() && key.len() <= 48 && key.bytes().all(|byte|
-        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) { key } else { "other" };
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) { key } else { "other" };
     format!("{family}:{key}")
 }
 
@@ -515,9 +535,52 @@ struct Link {
     user: Option<String>,
     host: String,
     port: u16,
-    query: HashMap<String, String>,
+    query: Query,
     name: Option<String>,
 }
+
+/// A link's query parameters, keys lowercased. Every key a parser looks at counts as
+/// recognized; the rest are reported as left out of the node.
+#[derive(Default)]
+struct Query {
+    map: HashMap<String, String>,
+    read: std::cell::RefCell<HashSet<String>>,
+}
+
+impl Query {
+    fn parse(query: &str) -> Self {
+        let map = query.split('&').filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode(v))).collect();
+        Query { map, read: Default::default() }
+    }
+
+    fn get(&self, key: &str) -> Option<&String> {
+        self.read.borrow_mut().insert(key.to_string());
+        self.map.get(key)
+    }
+
+    fn remove(&mut self, key: &str) -> Option<String> {
+        self.read.get_mut().insert(key.to_string());
+        self.map.remove(key)
+    }
+
+    fn pairs(&self) -> Vec<(String, String)> {
+        self.map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// Keys no parser looked at. An empty or `none` value says nothing, so it is not counted.
+    fn unread(&self) -> Vec<String> {
+        let read = self.read.borrow();
+        let mut keys: Vec<String> = self.map.iter()
+            .filter(|(key, value)| !read.contains(key.as_str()) && !value.is_empty() && !value.eq_ignore_ascii_case("none"))
+            .map(|(key, _)| key.clone()).collect();
+        keys.sort();
+        keys
+    }
+}
+
+/// A node from a link: its name, the node, and the options it is used without.
+type LinkNode = (Option<String>, ProxyDef, Vec<String>);
 
 fn split_link(body: &str) -> Result<Link> {
     let (body, name) = match body.split_once('#') {
@@ -538,12 +601,7 @@ fn split_link(body: &str) -> Result<Link> {
         (h.to_string(), p)
     };
     let port = port.trim_end_matches('/').parse().map_err(|_| anyhow!("bad port {port:?}"))?;
-    let query = query_str
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode(v)))
-        .collect();
-    Ok(Link { user, host, port, query, name })
+    Ok(Link { user, host, port, query: Query::parse(query_str), name })
 }
 
 fn truthy(v: Option<&String>) -> bool {
@@ -551,7 +609,7 @@ fn truthy(v: Option<&String>) -> bool {
 }
 
 /// `type=ws` plus `path`/`host` query parameters, shared by vless:// and trojan://.
-fn layer_from_query(q: &HashMap<String, String>) -> Result<Option<Layer>> {
+fn layer_from_query(q: &Query) -> Result<Option<Layer>> {
     match q.get("type").map(String::as_str) {
         None | Some("tcp") if q.get("headertype").map(String::as_str) == Some("http") => Ok(Some(Layer::HttpHeader(WsOpts {
             path: q.get("path").and_then(|p| p.split(',').next()).filter(|p| !p.is_empty()).unwrap_or("/").into(),
@@ -595,7 +653,7 @@ fn layer_from_query(q: &HashMap<String, String>) -> Result<Option<Layer>> {
     }
 }
 
-fn parse_ss(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_ss(body: &str) -> Result<LinkNode> {
     // SIP002: base64(method:password)@host:port; legacy: base64(method:password@host:port).
     let (main, name) = body.split_once('#').map_or((body, None), |(m, n)| (m, Some(percent_decode(n))));
     let main = main.split('?').next().unwrap_or(main);
@@ -610,8 +668,8 @@ fn parse_ss(body: &str) -> Result<(Option<String>, ProxyDef)> {
     let creds = if user.contains(':') { user } else { b64_str(&user).ok_or_else(|| anyhow!("bad ss credentials"))? };
     let (method, password) = creds.split_once(':').ok_or_else(|| anyhow!("bad ss credentials"))?;
     // SIP002 `?plugin=name;opt=v;flag` (percent-encoded).
-    let query = body.split('#').next().and_then(|b| b.split_once('?')).map_or("", |(_, q)| q);
-    let plugin = query.split('&').find_map(|kv| kv.strip_prefix("plugin=")).map(percent_decode).filter(|p| !p.is_empty());
+    let query = Query::parse(body.split('#').next().and_then(|b| b.split_once('?')).map_or("", |(_, q)| q));
+    let plugin = query.get("plugin").cloned().filter(|p| !p.is_empty());
     let plugin = match plugin {
         Some(p) => {
             let (name, opts) = p.split_once(';').unwrap_or((&p, ""));
@@ -620,16 +678,19 @@ fn parse_ss(body: &str) -> Result<(Option<String>, ProxyDef)> {
         None => None,
     };
     let def = ProxyDef::Shadowsocks { server: l.host, port: l.port, method: method.into(), password: password.into(), plugin };
-    Ok((name.filter(|n| !n.is_empty()), def))
+    Ok((name.filter(|n| !n.is_empty()), def, query.unread()))
 }
 
-fn parse_vmess(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_vmess(body: &str) -> Result<LinkNode> {
     let json: serde_json::Value = serde_json::from_str(&b64_str(body).ok_or_else(|| anyhow!("bad vmess base64"))?)?;
-    let field = |k: &str| match &json[k] {
+    let read = std::cell::RefCell::new(HashSet::from(["v".to_string()]));
+    let field = |k: &str| {
+        read.borrow_mut().insert(k.to_string());
+        match &json[k] {
         serde_json::Value::String(s) => Some(s.clone()).filter(|s| !s.is_empty()),
         serde_json::Value::Number(n) => Some(n.to_string()),
         _ => None,
-    };
+    }};
     let layer = match field("net").as_deref() {
         // v2rayN writes TCP with HTTP camouflage as `net: tcp, type: http`.
         None | Some("tcp") if field("type").as_deref() == Some("http") => Some(Layer::HttpHeader(WsOpts {
@@ -663,14 +724,27 @@ fn parse_vmess(body: &str) -> Result<(Option<String>, ProxyDef)> {
             || field("verify_cert").is_some_and(|v| v == "false"),
         layer,
         server,
-        alter_id: field("aid").map(|a| a.parse().map_err(|_| anyhow!("invalid VMess alterId"))).transpose()?.unwrap_or(0),
+        alter_id: field("aid").and_then(|a| a.parse().ok()).unwrap_or(0),
     };
-    Ok((field("ps"), def))
+    let name = field("ps");
+    // An alterId that is not a number is left at 0.
+    let bad_aid = field("aid").is_some_and(|a| a.parse::<u16>().is_err());
+    let read = read.borrow().clone();
+    let mut unread: Vec<String> = json.as_object().into_iter().flatten()
+        .filter(|(key, value)| !read.contains(key.as_str()) && !matches!(value, serde_json::Value::Null)
+            && value.as_str().is_none_or(|v| !v.is_empty() && !v.eq_ignore_ascii_case("none")))
+        .map(|(key, _)| key.clone()).collect();
+    if bad_aid { unread.push("aid".into()); }
+    unread.sort();
+    Ok((name, def, unread))
 }
 
-fn parse_vless(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_vless(body: &str) -> Result<LinkNode> {
     let l = split_link(body)?;
     let q = &l.query;
+    if let Some(encryption) = q.get("encryption").filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("none")) {
+        bail!("VLESS encryption {encryption:?} not supported");
+    }
     let flow = q.get("flow").cloned().filter(|f| !f.is_empty());
     if let Some(f) = flow.as_deref().filter(|f| !crate::vision::is_vision(f)) {
         bail!("VLESS flow {f:?} not supported");
@@ -699,10 +773,10 @@ fn parse_vless(body: &str) -> Result<(Option<String>, ProxyDef)> {
         server: l.host,
         port: l.port,
     };
-    Ok((l.name, def))
+    Ok((l.name, def, l.query.unread()))
 }
 
-fn parse_trojan(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_trojan(body: &str) -> Result<LinkNode> {
     let l = split_link(body)?;
     let q = &l.query;
     let def = ProxyDef::Trojan {
@@ -713,10 +787,10 @@ fn parse_trojan(body: &str) -> Result<(Option<String>, ProxyDef)> {
         server: l.host,
         port: l.port,
     };
-    Ok((l.name, def))
+    Ok((l.name, def, l.query.unread()))
 }
 
-fn parse_anytls(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_anytls(body: &str) -> Result<LinkNode> {
     // `split_link` decodes userinfo as a URI component: a literal '+' stays a password byte.
     let l = split_link(body)?;
     if l.host.is_empty() { bail!("anytls link without host"); }
@@ -732,7 +806,7 @@ fn parse_anytls(body: &str) -> Result<(Option<String>, ProxyDef)> {
         alpn: q.get("alpn").map_or_else(Vec::new, |s| s.split([',', '|']).filter(|s| !s.is_empty()).map(str::to_string).collect()),
         udp: !matches!(q.get("udp").map(String::as_str), Some("false" | "0")),
     };
-    Ok((l.name, def))
+    Ok((l.name, def, l.query.unread()))
 }
 
 /// `host:20000-50000` / `host:443,8443` is a port-hopping spec; the first port stands in
@@ -750,7 +824,7 @@ fn hop_link(body: &str) -> Result<(String, Option<String>)> {
 
 /// `hysteria://host:port?auth=…&peer=sni&insecure=1&upmbps=10&downmbps=50&alpn=hysteria
 /// &obfs=xplus&obfsParam=…&protocol=udp#name` (Hysteria v1's URI scheme).
-fn parse_hysteria(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_hysteria(body: &str) -> Result<LinkNode> {
     let (body, ports) = hop_link(body)?;
     let l = split_link(&body)?;
     let q = &l.query;
@@ -780,10 +854,10 @@ fn parse_hysteria(body: &str) -> Result<(Option<String>, ProxyDef)> {
         server: l.host,
         port: l.port,
     };
-    Ok((l.name, def))
+    Ok((l.name, def, l.query.unread()))
 }
 
-fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_hy2(body: &str) -> Result<LinkNode> {
     let (body, ports) = hop_link(body)?;
     let l = split_link(&body)?;
     let q = &l.query;
@@ -808,10 +882,10 @@ fn parse_hy2(body: &str) -> Result<(Option<String>, ProxyDef)> {
         server: l.host,
         port: l.port,
     };
-    Ok((l.name, def))
+    Ok((l.name, def, l.query.unread()))
 }
 
-fn parse_standard_proxy(scheme: &str, body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_standard_proxy(scheme: &str, body: &str) -> Result<LinkNode> {
     let (body, name) = body.split_once('#').map_or((body, None), |(b, n)| (b, Some(percent_decode(n))));
     let (authority, query) = body.split_once('?').unwrap_or((body, ""));
     let authority = authority.trim_end_matches('/');
@@ -832,18 +906,27 @@ fn parse_standard_proxy(scheme: &str, body: &str) -> Result<(Option<String>, Pro
         }
         None => (None, None),
     };
-    let query: HashMap<String, String> = query.split('&').filter_map(|p| p.split_once('='))
-        .map(|(k, v)| (k.to_ascii_lowercase(), percent_decode(v))).collect();
+    let query = Query::parse(query);
     let tls = scheme == "https" || scheme == "socks5-tls" || truthy(query.get("tls"));
     let sni = query.get("sni").or_else(|| query.get("peer")).cloned();
     let skip_cert_verify = truthy(query.get("insecure")) || truthy(query.get("allowinsecure"));
     let server = target.host_str(); let port = target.port;
     let proxy = if scheme.starts_with("socks") { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } }
         else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } };
-    Ok((name, proxy))
+    Ok((name, proxy, query.unread()))
 }
 
 pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
+    parse_link_reporting(line).map(|(name, def, _)| (name, def))
+}
+
+/// A link as a node, and the query options it is used without: those its parser did not
+/// read. A value Sluice cannot honour leaves the node out.
+pub(crate) fn parse_link_reporting(line: &str) -> Result<LinkNode> {
+    parse_link_exact(line)
+}
+
+fn parse_link_exact(line: &str) -> Result<LinkNode> {
     let (scheme, body) = line.split_once("://").ok_or_else(|| anyhow!("not a link"))?;
     match scheme.to_ascii_lowercase().as_str() {
         kind @ ("socks" | "socks5" | "socks5-tls" | "http" | "https") => parse_standard_proxy(kind, body),
@@ -854,14 +937,19 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
                 .split_once(':').ok_or_else(|| anyhow!("TUIC v5 link requires uuid:password"))?;
             params.insert("uuid".into(), uuid.into());
             params.insert("password".into(), password.into());
-            for (key,value) in &link.query { match key.as_str() {
-                "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" | "disable-sni" | "heartbeat-interval" | "request-timeout" => {params.insert(key.clone(),value.clone());},
-                "congestion_control" | "congestion_controller" => {params.insert("congestion-controller".into(),value.clone());},
-                "allow_insecure" | "allow-insecure" | "insecure" => {params.insert("skip-cert-verify".into(),value.clone());},
-                "alpn" => { params.insert("alpn".into(), value.split(',').collect::<Vec<_>>().join("|")); },
-                _ => bail!("unsupported TUIC URL option {key}"),
-            } }
-            Ok((link.name,ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host,link.port,&mut params)?)))
+            for (key, value) in link.query.pairs() {
+                let target = match key.as_str() {
+                    "sni" | "udp-relay-mode" | "congestion-controller" | "congestion-control" | "disable-sni" | "heartbeat-interval" | "request-timeout" => key.clone(),
+                    "congestion_control" | "congestion_controller" => "congestion-controller".into(),
+                    "allow_insecure" | "allow-insecure" | "insecure" => "skip-cert-verify".into(),
+                    "alpn" => { link.query.get(&key); params.insert("alpn".into(), value.split(',').collect::<Vec<_>>().join("|")); continue; }
+                    _ => continue,
+                };
+                link.query.get(&key);
+                params.insert(target, value);
+            }
+            let unread = link.query.unread();
+            Ok((link.name, ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host, link.port, &mut params)?), unread))
         },
         "juicity" => {
             let link = split_link(body)?;
@@ -870,17 +958,22 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
                 .split_once(':').ok_or_else(|| anyhow!("juicity link requires uuid:password"))?;
             params.insert("uuid".into(), uuid.into());
             params.insert("password".into(), password.into());
-            for (key, value) in &link.query { match key.as_str() {
-                "sni" => { params.insert("sni".into(), value.clone()); },
-                "congestion_control" | "congestion-control" | "congestion-controller" => { params.insert("congestion-controller".into(), value.clone()); },
-                "allow_insecure" | "allow-insecure" | "insecure" => { params.insert("skip-cert-verify".into(), value.clone()); },
-                "pinned_certchain_sha256" | "pinned-certchain-sha256" => { params.insert("pinned-certchain-sha256".into(), value.clone()); },
-                _ => bail!("unsupported juicity URL option {key}"),
-            } }
-            Ok((link.name, ProxyDef::Juicity(crate::juicity::Juicity::parse(link.host, link.port, &mut params)?)))
+            for (key, value) in link.query.pairs() {
+                let target = match key.as_str() {
+                    "sni" => "sni",
+                    "congestion_control" | "congestion-control" | "congestion-controller" => "congestion-controller",
+                    "allow_insecure" | "allow-insecure" | "insecure" => "skip-cert-verify",
+                    "pinned_certchain_sha256" | "pinned-certchain-sha256" => "pinned-certchain-sha256",
+                    _ => continue,
+                };
+                link.query.get(&key);
+                params.insert(target.into(), value);
+            }
+            let unread = link.query.unread();
+            Ok((link.name, ProxyDef::Juicity(crate::juicity::Juicity::parse(link.host, link.port, &mut params)?), unread))
         },
         "ss" => parse_ss(body),
-        "ssr" => crate::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c))),
+        "ssr" => crate::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c), crate::ssr::unread_link_options(line))),
         "vmess" => parse_vmess(body),
         "vless" => parse_vless(body),
         "trojan" => parse_trojan(body),
@@ -895,25 +988,18 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
 }
 
 /// The first value among several spellings of one query key, removed from the query.
-fn take_any(query: &mut HashMap<String, String>, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|key| query.remove(*key)).filter(|value| !value.is_empty())
+fn take_any(query: &mut Query, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| query.remove(key)).filter(|value| !value.is_empty())
 }
 
 /// Options a client adds that change nothing for the node itself.
-fn drop_cosmetic(query: &mut HashMap<String, String>) {
+fn drop_cosmetic(query: &mut Query) {
     for key in ["flag", "remarks", "udp"] { query.remove(key); }
-}
-
-fn reject_leftover(kind: &str, query: &HashMap<String, String>) -> Result<()> {
-    let mut keys: Vec<_> = query.keys().map(String::as_str).collect();
-    if keys.is_empty() { return Ok(()); }
-    keys.sort_unstable();
-    bail!("unsupported {kind} URL option(s): {}", keys.join(", "))
 }
 
 /// `wireguard://<private key>@host:port?publickey=…&address=10.0.0.2/32,fd00::2/128` as written
 /// by v2rayN, Hiddify and sing-box share links (also `wg://`).
-fn parse_wireguard(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_wireguard(body: &str) -> Result<LinkNode> {
     let mut l = split_link(body)?;
     let q = &mut l.query;
     drop_cosmetic(q);
@@ -953,13 +1039,13 @@ fn parse_wireguard(body: &str) -> Result<(Option<String>, ProxyDef)> {
         let all = allowed.split(',').map(str::trim).all(|a| matches!(a, "0.0.0.0/0" | "::/0"));
         if !all { bail!("WireGuard allowedips other than 0.0.0.0/0 and ::/0 are not supported"); }
     }
-    reject_leftover("WireGuard", q)?;
-    Ok((l.name, ProxyDef::WireGuard(crate::wireguard::Config::parse(l.host, l.port, &mut params)?)))
+    let unread = l.query.unread();
+    Ok((l.name, ProxyDef::WireGuard(crate::wireguard::Config::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// `ssh://user:password@host:port?hk=<host key or SHA256 fingerprint>`. A raw OpenSSH public
 /// host key is turned into its SHA256 pin; private keys go in the profile as a file path.
-fn parse_ssh_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_ssh_link(body: &str) -> Result<LinkNode> {
     let mut l = split_link(body)?;
     let q = &mut l.query;
     drop_cosmetic(q);
@@ -982,12 +1068,12 @@ fn parse_ssh_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
         };
         params.insert("host-key".into(), pin);
     }
-    reject_leftover("SSH", q)?;
-    Ok((l.name, ProxyDef::Ssh(crate::ssh::SshConfig::parse(l.host, l.port, &mut params)?)))
+    let unread = l.query.unread();
+    Ok((l.name, ProxyDef::Ssh(crate::ssh::SshConfig::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// `snell://psk@host:port?version=4&obfs=http&obfs-host=www.bing.com&reuse=true&udp-port=…`.
-fn parse_snell_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
+fn parse_snell_link(body: &str) -> Result<LinkNode> {
     let mut l = split_link(body)?;
     let q = &mut l.query;
     drop_cosmetic(q);
@@ -999,8 +1085,8 @@ fn parse_snell_link(body: &str) -> Result<(Option<String>, ProxyDef)> {
                            ("reuse", &["reuse"][..]), ("udp-port", &["udp-port", "udpport", "udp_port"][..])] {
         if let Some(value) = take_any(q, keys) { params.insert(target.into(), value); }
     }
-    reject_leftover("Snell", q)?;
-    Ok((l.name, ProxyDef::Snell(crate::snell::Config::parse(l.host, l.port, &mut params)?)))
+    let unread = l.query.unread();
+    Ok((l.name, ProxyDef::Snell(crate::snell::Config::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// Provider notices sometimes masquerade as working proxies.
@@ -1069,13 +1155,16 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
         }
         let link = !profile && line.contains("://");
         let parsed = if link {
-            parse_link(line).map(|(name, def)| (name.unwrap_or_else(|| format!("node {}", nodes.len() + 1)), def))
+            parse_link_reporting(line).map(|(name, def, ignored)| (name.unwrap_or_else(|| format!("node {}", nodes.len() + 1)), def, ignored))
         } else {
-            parse_proxy(line)
+            crate::config::parse_subscription_proxy(line)
         };
         match parsed {
-            Ok((name, def)) if node_is_metadata(&name, &def, local_source) => notices.push(name),
-            Ok(n) => nodes.push(n),
+            Ok((name, def, _)) if node_is_metadata(&name, &def, local_source) => notices.push(name),
+            Ok((name, def, ignored)) => {
+                skipped.extend(SkippedNode::ignored_all(&name, &ignored));
+                nodes.push((name, def));
+            }
             Err(e) => {
                 warn!("subscription entry skipped: {e:#}");
                 let name = if link { link_name(line) } else { line.split_once('=').map(|(name, _)| name.trim().to_string()) };
@@ -1530,7 +1619,7 @@ pub fn manual_nodes(text: &str) -> ManualImport {
                 else if !parsed.contains(dialer.as_str()) { Some(format!("dialer-proxy {dialer:?} is not one of the pasted nodes (a policy group is not imported)")) }
                 else { None };
             if let Some(reason) = reason {
-                out.skipped.push(SkippedNode { name: name.clone(), key: "node-option:dialer-proxy".into(), reason });
+                out.skipped.push(SkippedNode { name: name.clone(), key: "node-option:dialer-proxy".into(), reason, kept: false });
                 continue;
             }
             let direct = unique(&format!("{name} 直连"));
@@ -1569,7 +1658,7 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
     let mut out = Vec::new();
     // Options that only tune a provider (health checks, size limits) do not skip it.
     for (name, key) in unusable {
-        out.push((String::new(), Some(SkippedNode { name: name.clone(), key: key.clone(), reason: format!("provider {name:?} not used: {key}") })));
+        out.push((String::new(), Some(SkippedNode { name: name.clone(), key: key.clone(), reason: format!("provider {name:?} not used: {key}"), kept: false })));
     }
     for spec in specs {
         let def = Config::parse(&format!("[Subscription]\n{}\n", spec.line))?.providers.remove(0);
@@ -1582,7 +1671,7 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
             Ok(result) => decoded_body(&result.text).into_owned(),
             Err(e) => {
                 warn!("{}", subscription_failure(&format!("{}/{}", provider.name, spec.clash), &format!("{e:#}")));
-                out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {e:#}", spec.clash) })));
+                out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {e:#}", spec.clash), kept: false })));
                 continue;
             }
         };
@@ -1664,7 +1753,7 @@ fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, doc: &serde_ya
         if let Some(reason) = skipped.get(node.as_str()) {
             cfg.proxies.retain(|(n, _)| n != &id);
             cfg.subscription_nodes.retain(|n| n.id != id);
-            out.push((node.clone(), Some(SkippedNode { name: node.clone(), key: "node-option:dialer-proxy".into(), reason: reason.clone() })));
+            out.push((node.clone(), Some(SkippedNode { name: node.clone(), key: "node-option:dialer-proxy".into(), reason: reason.clone(), kept: false })));
         }
     }
     let mut taken: HashSet<String> = cfg.proxies.iter().map(|(n, _)| n.clone()).chain(cfg.groups.iter().map(|g| g.name.clone())).collect();
@@ -1846,9 +1935,11 @@ fn expansion_summary(group: &str, count: usize, source: &str, note: &str) -> Str
     crate::diag::redact(&format!("group {group}: {count} nodes from {source}{note}"))
 }
 
-pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
+pub(crate) fn summarize(entries: &[SkippedNode]) -> String {
+    let ignored = entries.iter().filter(|n| n.kept).count();
+    let skipped: Vec<&SkippedNode> = entries.iter().filter(|n| !n.kept).collect();
     if skipped.is_empty() {
-        return String::new();
+        return if ignored == 0 { String::new() } else { format!(" ({ignored} options ignored)") };
     }
     let mut reasons: Vec<(&String, usize)> = Vec::new();
     for r in skipped.iter().map(|n| &n.reason) {
@@ -1858,7 +1949,8 @@ pub(crate) fn summarize(skipped: &[SkippedNode]) -> String {
         }
     }
     let parts: Vec<String> = reasons.iter().map(|(r, n)| format!("{n}× {r}")).collect();
-    format!(" ({} skipped: {})", skipped.len(), parts.join("; "))
+    let ignored = if ignored == 0 { String::new() } else { format!("; {ignored} options ignored") };
+    format!(" ({} skipped: {}{ignored})", skipped.len(), parts.join("; "))
 }
 
 /// A smart profile keeps a local `默认出口` for its FINAL until the template has loaded once;
@@ -1889,6 +1981,7 @@ mod tests {
         }
     }
     use super::*;
+    use crate::config::parse_proxy;
 
     fn library_dir(library: &str) -> crate::util::TestPath {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-nodelib-{}", rand::random::<u64>())));
@@ -2552,9 +2645,11 @@ mod tests {
         // wg://, bare addresses, base64 reserved, key in the query, unencoded base64 and a full tunnel.
         assert_link_matches_line(&format!("wg://wg.example:51820?private_key={WG_PRIVATE}&peer_public_key={WG_PUBLIC}&ip=10.7.0.2,fd00:7::2&mtu=1280&persistent_keepalive=15&reserved=AQID&allowedips=0.0.0.0/0,::/0&flag=JP#Test%20node"), &line);
         let base = format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2", enc(WG_PRIVATE), enc(WG_PUBLIC));
-        for (extra, why) in [("&allowedips=10.0.0.0/8", "narrow allowedips"), ("&dns=1.1.1.1", "unknown option"), ("&reserved=1,2", "two reserved bytes")] {
+        for (extra, why) in [("&allowedips=10.0.0.0/8", "narrow allowedips"), ("&reserved=1,2", "two reserved bytes")] {
             assert!(parse_link(&format!("{base}{extra}")).is_err(), "{why}");
         }
+        // A parameter the parser does not read is left off and reported.
+        assert_eq!(parse_link_reporting(&format!("{base}&dns=1.1.1.1")).unwrap().2, ["dns"]);
         assert!(parse_link(&format!("wireguard://{}@wg.example:51820?address=10.7.0.2", enc(WG_PRIVATE))).is_err(), "no public key");
         assert!(parse_link(&format!("wireguard://{}@wg.example:51820?publickey={}", enc(WG_PRIVATE), enc(WG_PUBLIC))).is_err(), "no address");
     }
@@ -2592,7 +2687,7 @@ mod tests {
             "Test node = snell, snell.example, 443, psk=secret, version=5, udp-port=8443");
         assert!(parse_link("snell://snell.example:443").is_err(), "no psk");
         assert!(parse_link("snell://s@snell.example:443?version=9").is_err(), "bad version");
-        assert!(parse_link("snell://s@snell.example:443?cipher=x").is_err(), "unknown option");
+        assert_eq!(parse_link_reporting("snell://s@snell.example:443?cipher=x").unwrap().2, ["cipher"], "an unknown option is left off and reported");
     }
 
     #[test]
@@ -2832,12 +2927,12 @@ mod tests {
         assert_eq!(link.user.as_deref(), Some("p@ss:word"));
         assert_eq!((link.host.as_str(), link.port), ("2001:db8::1", 65535));
         assert_eq!(link.name.as_deref(), Some("Test node"));
-        assert_eq!(link.query.len(), 2);
-        assert_eq!(link.query["sni"], "tls.example");
-        assert_eq!(link.query["path"], "/a?b=c");
+        assert_eq!(link.query.map.len(), 2);
+        assert_eq!(link.query.map["sni"], "tls.example");
+        assert_eq!(link.query.map["path"], "/a?b=c");
         for suffix in ["", "#"] {
             let link = split_link(&format!("h:1{suffix}")).unwrap();
-            assert!(link.user.is_none() && link.name.is_none() && link.query.is_empty());
+            assert!(link.user.is_none() && link.name.is_none() && link.query.map.is_empty());
         }
     }
 
@@ -2906,6 +3001,23 @@ mod tests {
         }
     }
 
+    /// Every link parameter the parser does not read is reported, by name only; an empty or
+    /// `none` value says nothing and is not. The node is used either way.
+    #[test]
+    fn link_parameters_that_are_not_read_are_reported() {
+        let (_, def, ignored) = parse_link_reporting("vless://11111111-1111-1111-1111-111111111111@h:443?security=tls&sni=a.example&fp=chrome&spx=%2F&headerType=none&encryption=none&type=tcp#N").unwrap();
+        assert!(matches!(def, ProxyDef::Vless { tls: true, .. }));
+        assert_eq!(ignored, ["fp", "spx"]);
+        let json = serde_json::json!({"v": "2", "ps": "N", "add": "h", "port": "443", "id": "11111111-1111-1111-1111-111111111111",
+            "aid": "auto", "net": "tcp", "type": "none", "tls": "", "fp": "chrome", "alpn": "h2"});
+        let (_, _, ignored) = parse_link_reporting(&format!("vmess://{}", STANDARD.encode(json.to_string()))).unwrap();
+        assert_eq!(ignored, ["aid", "alpn", "fp"], "a non-numeric alterId is left at 0 and reported");
+        let (_, _, ignored) = parse_link_reporting("trojan://p@h:443?sni=a.example&allowInsecure=0&ed=2048#N").unwrap();
+        assert_eq!(ignored, ["ed"]);
+        let (_, _, ignored) = crate::config::parse_subscription_proxy("N = trojan, h, 443, password=p, sni=a.example, future-option=1").unwrap();
+        assert_eq!(ignored, ["future-option"], "a [Proxy] line's unknown parameter is left off and reported");
+    }
+
     #[test]
     fn invalid_nodes_do_not_hide_neighbors_or_consume_generated_names() {
         let text = "trojan://p@first:443\nss://!\nvless://h:443\nvmess://!\nhy2://p@h:443?mport=0\nBad = trojan, h, 443\ntrojan://p@last:443";
@@ -2928,11 +3040,9 @@ mod tests {
 
     #[test]
     fn xhttp_object_padding_rejects_reversed_and_overflowing_ranges() {
-        let accepted: Vec<_> = [
-            r#"{"xPaddingBytes":{"from":20,"to":10}}"#,
-            r#"{"xPaddingBytes":{"from":4294967296,"to":4294967297}}"#,
-        ].into_iter().filter(|extra| parse_link(&format!("vless://u@h:443?type=xhttp&extra={extra}")).is_ok()).collect();
-        assert!(accepted.is_empty(), "invalid padding accepted: {accepted:?}");
+        for extra in [r#"{"xPaddingBytes":{"from":20,"to":10}}"#, r#"{"xPaddingBytes":{"from":4294967296,"to":4294967297}}"#] {
+            assert!(parse_link(&format!("vless://u@h:443?type=xhttp&extra={extra}")).is_err(), "invalid padding accepted: {extra}");
+        }
     }
 
     #[test]

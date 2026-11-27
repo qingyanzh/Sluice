@@ -32,6 +32,20 @@ final class SubscriptionSkippedTests: XCTestCase {
         let counts = SkippedNode.reportCounts([a, b])
         XCTAssertEqual(counts, ["node-type:hysteria": 2, "node-option:smux": 1])
     }
+
+    /// Options left off nodes that are still used arrive as `kept` entries, one per option;
+    /// they are explained and reported like nodes left out, so nothing goes unreported.
+    func testOptionsLeftOffKeptNodesAreDecodedExplainedAndReported() throws {
+        let status = try status(#"""
+        {"group":"A","url":"u","node_count":10,"notices":[],"change":null,
+         "skipped":[{"name":"V1","key":"node-ignored:alterId","reason":"option alterId ignored","kept":true},
+                    {"name":"V2","key":"node-ignored:alterId","reason":"option alterId ignored","kept":true},
+                    {"name":"S","key":"node-type:sudoku","reason":"sudoku not supported"}]}
+        """#)
+        XCTAssertEqual(status.skipped.map(\.kept), [true, true, false])
+        XCTAssertEqual(SkippedNode.explain("node-ignored:alterId"), "已忽略参数 alterId")
+        XCTAssertEqual(SkippedNode.reportCounts([status]), ["node-ignored:alterId": 2, "node-type:sudoku": 1])
+    }
 }
 
 final class PolicyGroupNoteTests: XCTestCase {

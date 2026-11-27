@@ -431,7 +431,7 @@ macOS 应用通过 `127.0.0.1` 上的 API 管理内核，应保留示例中的 `
 - `ssh://用户名:密码@服务器:端口?hk=…`：`hk` 可以是 `SHA256:` 开头的主机指纹，也可以是 OpenSSH 格式的主机公钥（自动换算成指纹）。链接里不能带私钥；使用私钥登录时，在配置中写 `private-key=<文件路径>`。
 - `snell://PSK@服务器:端口?version=4&obfs=http&obfs-host=…`：`version`、`obfs`、`obfs-host`、`reuse`、`udp-port` 与配置行中的同名参数相同。
 
-链接里出现无法使用的参数时会报错并说明是哪一个，不会悄悄忽略。MASQUE 和 TrustTunnel 没有通用的分享链接格式，请写成配置行，或从 Clash YAML 导入。
+链接里有 Sluice 没有读取的参数时，节点照常使用，参数名列在订阅卡片上并计入兼容统计；参数的取值 Sluice 不支持时，节点标为暂不支持并说明原因。MASQUE 和 TrustTunnel 没有通用的分享链接格式，请写成配置行，或从 Clash YAML 导入。
 
 应用会转换并检查输入，保存到节点库的 `[Proxy]`。使用 `use=*`（全部节点）的组会自动包含新节点，例如“空白”起点的 `默认出口`；其他组需要在“策略”页加入。新增节点不会自动取代当前选择；到“策略”中选择它。
 
@@ -1336,7 +1336,7 @@ Sluice 不导入其他客户端的完整配置：Clash、mihomo、Surge、sing-b
 
 节点解析在添加前会构建实际出站，提前检查加密、TLS 和传输参数；连通性仍取决于服务端，来源中的 `udp=false` 会在转发时执行。
 
-Clash/mihomo 节点的参数分三类处理。只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、TUIC 的 `reduce-rtt` 等、WebSocket 的 early data、REALITY 的 `support-x25519mlkem768`）不使用，节点照常添加。会改变加密、TLS、传输或路由的参数（如 `smux` 的 yamux 协议和 `brutal-opts`、非空的 `interface-name`、`routing-mark`）不受支持时跳过该节点。Hysteria v1 的 `recv-window-conn`、`recv-window`、`disable_mtu_discovery` 属于性能参数，`auth`（base64）和 `auth-str` 都可用。VLESS 的 `encryption: none` 与留空相同。
+订阅里的节点以 mihomo 为准，结果只有两种：和在 mihomo 里一样使用，或者标为“暂不支持”并说明原因，不会悄悄降级。mihomo 不读的参数（例如订阅转换器写到 VLESS、Trojan 节点上的 VMess 参数 `alterId`、`cipher`）在 mihomo 里不起作用，Sluice 同样忽略；只影响性能的参数（`tfo`、`mptcp`、`fast-open`、`ip-version` 的 `ipv4-prefer`/`ipv6-prefer`、WebSocket 的 early data、smux 的连接数和统计等）不使用。这两类节点照常导入，订阅卡片上显示“N 个节点忽略了部分参数，照常使用”和参数名。mihomo 会读、而 Sluice 还不支持的参数或取值（如 `ech-opts`、ShadowTLS、`routing-mark`、smux 的 yamux 与 `brutal-opts`、VLESS 的非 `none` 加密、Hysteria 的 faketcp），以及无效的取值，会让节点标为“暂不支持”，不出现在策略组里，卡片上显示“N 个节点无法使用，已跳过”和原因。分享链接里解析器没有读取的参数同样列出；sing-box 出站按 sing-box 的规则，任何不认识的字段都视为暂不支持。统计只含协议和参数名称，不含取值。Hysteria v1 的 `recv-window-conn`、`recv-window`、`disable_mtu_discovery` 属于性能参数，`auth`（base64）和 `auth-str` 都可用。VLESS 的 `encryption: none` 与留空相同。
 
 `type: direct` 的节点添加为直连出口（可带 `interface-name`）。带 `dialer-proxy` 的节点变成同名的链路（先经过前置节点，再到该节点）；前置是来源里的策略组或不可用时，这个节点跳过并写明原因，不会改为直连使用。单个无法使用的节点（如格式错误的 UUID）会被跳过并记录，不影响其他节点。
 

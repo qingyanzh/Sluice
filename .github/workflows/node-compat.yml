@@ -4,6 +4,7 @@
 # Fails only when something is new against scripts/ci/node-compat-baseline.json: a node
 # mihomo loads that Sluice now skips, a different protocol, a lost relay chain, or a node
 # Sluice takes that mihomo rejects. After checking, refresh the baseline (docs/test-matrix.md).
+# Also fails when mihomo's node options differ from resources/mihomo-node-options.json.
 name: Node compatibility
 
 on:
@@ -24,6 +25,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build
       - run: brew install mihomo && mihomo -v
+      # The options mihomo reads per node type are Sluice's import contract
+      # (resources/mihomo-node-options.json): a change must be classified before a release.
+      - name: Check mihomo's node options
+        run: |
+          git clone --quiet --depth 1 --branch Meta https://github.com/MetaCubeX/mihomo "$RUNNER_TEMP/mihomo-src"
+          python3 -I scripts/ci/mihomo_options.py "$RUNNER_TEMP/mihomo-src" --check resources/mihomo-node-options.json
       - run: python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json "$RUNNER_TEMP/corpus"
       - name: Compare with mihomo
         run: |

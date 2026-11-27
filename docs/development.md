@@ -11,6 +11,7 @@
 
 - **已发布**：正式版 2.0.5（2026-11-27），发布源码快照 `891e8c3`（基于 GitHub 主线 `8821cd4`）。三架构 DMG 共用构建号 `20261127055128`（UTC），官网、三个签名 Sparkle 更新源及配套数据已上线。模板继续为 `2026112501`、最低应用 2.0.3，GeoSite 沿用已验证版本。服务端源码不变，两个服务进程和现有二进制保持运行，数据库仍为 schema 13；回滚备份 `/root/sluice-upgrade-backups/release-2.0.5.ljjt5gt0`。
 - **安装包**：`dist/Sluice-2.0.5-{apple-silicon,intel,universal}.dmg` 已发布、未在本机安装。ad-hoc 签名，App、Helper、核心和菜单栏程序带 hardened runtime，未完成 Apple 公证。
+- **订阅节点以 mihomo 为准**（2026-11-27，已提交）：mihomo 不读的参数忽略并上报，mihomo 读而 Sluice 不支持的让节点“暂不支持”，参数表从 mihomo 源码生成并每周检查，见开发记录与“关键设计 → 兼容策略”。
 - **问题与提示重构**（2026-11-27，已提交 `53b7b8d`，未发布）：内核按代码上报问题，应用只有一份文案目录，见“关键设计 → 问题与提示”和开发记录。
 - **本轮验证**：内核 731 项通过、1 项忽略；选定 Swift 测试 777 项、11 项跳过、零失败；全目标 Clippy、网站 10 项、更新源 2 项、模板生成一致性及两套模板 67 个主机路由检查通过。三架构包的镜像、版本、公钥、架构、代码签名和更新签名，以及官网与下载文件的公网验收均通过。应用测试排除七组真实内核相关测试，详见本次记录；CI 仍手动停用，T-83/T-84/T-85 真机验收未执行。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，已含于 2.0.3）；Gemini 桌面应用经系统代理连 fake IP 时能登录、虚拟地址表跨内核重启保留（测试矩阵 T-85，已合并，待真机验收）；24–72 小时长跑。详见“规划 → D”。
@@ -153,12 +154,12 @@
   - 发布：`scripts/publish-templates.sh` 先 `templates.py --check`，再用要发布的 geosite.dat 跑 `scripts/check-templates.py`（`sluice route` 逐个核对两套模板的已知主机，失败则什么都不发布），最后签名 geosite 与模板；部署是复制 `downloads/templates/`，见 `docs/release.md`“只更新智能配置模板”。
   - 没有节点的模板组在 `prune_empty_template_groups` 去掉。
   - 地区组带 `sluice-region`：已确认出口的节点按 `<配置>.conf.node-regions.json` 归类（`Config::node_regions`），否则按名称。
-- **兼容策略**：节点和组的参数分四级。展示类忽略；可翻译的转换；只影响性能的降级（记 `*-degraded`）；改变协议或安全语义的跳过该项。见 `yaml_nodes::is_degradable_option`、`subscription::GROUP_COSMETIC/GROUP_DEGRADABLE`。
+- **兼容策略**（2026-11-27 改）：订阅节点以 mihomo 为准，只有两种结果：和 mihomo 一样使用，或者“暂不支持”并说明原因，不悄悄降级。`resources/mihomo-node-options.json` 是 mihomo 各类节点读取的参数（由 `scripts/ci/mihomo_options.py` 从其源码生成，每周检查）。`yaml_nodes::import` 对每个键：Sluice 读取的交给 `proxy`；等价默认值不计；性能参数（`is_degradable_option`、`DEGRADABLE_NESTED`）不使用并报告；mihomo 不读的去掉并报告（`node-ignored:<键>`，`kept` 的 `SkippedNode`）；mihomo 读而 Sluice 不支持的、以及无效取值让节点跳过，`failure_key` 报错误最先点名的参数（选项表内的项写作 `表.键`）。选项表内同样按 `NESTED` 判断。分享链接由各解析器读取，`Query` 记录读过的参数，没读的报告（空值和 `none` 不算），不支持的取值报错；`[Proxy]` 行在订阅里经 `config::parse_subscription_proxy` 忽略并报告未知参数，配置文件自己的行仍严格检查；sing-box 出站保持严格（sing-box 本身拒绝未知字段）。策略组仍按 `subscription::GROUP_COSMETIC/GROUP_DEGRADABLE` 分级。
 - **兼容上报**：`# sluice-import-issues:` 的键由 `subscription::issue_key` 生成，只含族名和字段名。应用上报为 `import-compat`，后台在“报告 → 导入兼容”按键汇总（`/v1/admin/import-compat`）。
 - **订阅库第一版**：已删除（第 6 步）。只留 `SubscriptionLibrary.swift` 里读旧文件的 `entries(in:)`、`isReference`，给升级迁移用；内核遇到 `名称 = library` 直接报错，提示打开 Sluice 迁移。
 - **模板组的说明**：`GroupDef::note`（只在载入时设置，不解析）。`prune_empty_template_groups` 发现一个原本按地区组选择的模板组（如 AI）的地区组全被去掉时，标记 `regions-unavailable`；经 `/v1/policies` 和 `sluice catalog` 的 `note` 字段到应用，`PolicyGroup.noteText` 在策略页组卡片上显示。
 - **Hysteria v1**：`src/hysteria.rs`，协议版本 3，按上游 v1.3.5 `core/cs` 实现；控制流在连接存续期间保持打开，每个 UDP 会话占一条保持打开的流。xplus 混淆与 Hysteria2 的 Salamander 共用 `salamander::Salamander`（`Scheme::XPlus`）。速率在配置里以 Mbps 保存（`hysteria::parse_rate_mbps` 读 `50`、`100 Mbps`、`1 Gbps` 等）。
-- **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。上报键由 `yaml_nodes::issue_key` 或 `subscription::key_from_error`（文本行、分享链接、sing-box）生成，只含协议名或参数名。应用 `SkippedNodesRow` 显示，`ReportCenter.submitSubscriptionIssues` 自动上报键的计数（`format:subscription`），后台在“导入兼容”里与导入问题一起汇总。
+- **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键；`kept` 为真的是照常使用的节点上去掉的一个参数），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。跳过节点的上报键由 `yaml_nodes::failure_key` 或 `subscription::key_from_error`（文本行、分享链接、sing-box）生成，只含协议名或参数名。应用 `SkippedNodesRow` 显示，`ReportCenter.submitSubscriptionIssues` 自动上报键的计数（`format:subscription`），后台在“导入兼容”里与导入问题一起汇总。
 - **节点选择**：`<配置>.conf.selections.json` 按组名；`<配置>.conf.selection-nodes.json` 按服务器身份（`Router::node_identity`），节点改名后仍能选回。
 
 
@@ -258,6 +259,12 @@
 - 模板灰度（`# sluice-template-rollout:`）、出口地区每周复查（默认关闭）、网站模板下载和“确认出口地区”还没在真实环境用过；模块没有用真实的公开模块测试过。
 - Developer ID 签名与公证（方法见 `docs/release.md`）。
 
+**F. 节点兼容**（2026-11-27 定：保留自有内核，只导入节点，以 mihomo 为参照；规则见“关键设计 → 兼容策略”）：
+1. 分享链接订阅加入每周与 mihomo 的逐节点对照（mihomo 能把链接列表当 provider 载入；需要链接语料，按 V2Board、Xboard、SSPanel 的常见写法自备）。
+2. 按后台“导入兼容”的上报数量逐个实现“暂不支持”的协议和参数，每项与真实服务端互通验证。
+3. 常用公开规则集一键添加并选择走向（替代完整配置导入的真实需求）。
+4. 可选：外部代理程序（用户自己接的程序作为本机节点，兼容由用户负责）。
+
 **E. 已知的小问题**（不阻塞，排在相关工作里顺手做）：
 - 2026-11-27 已处理：规则集命中次数跨重载保留、预览不计；只勾部分节点的订阅出现新节点时提示；`include-all` 顺序与 mihomo 一致（`use-by-name=`）；“规则”页列表可拖动排序。
 - 很多界面改动没有截图确认（开发记录里逐条写了），截图条件见“本机环境的坑”。
@@ -277,6 +284,20 @@
 - **G. 工程质量的 1.1、1.2、2.2、2.3、3、4**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流。
 
 ## 开发记录
+
+### 2026-11-27 订阅节点以 mihomo 为准：一致使用或明确暂不支持，没完整识别的全部上报
+
+- **起因**：后台“导入兼容”报告 R20261126DA9234（2.0.3）附件为 `{"format:subscription":1,"node-option:alterId":10}`：订阅转换器把 VMess 的 `alterId` 写到 10 个非 VMess 节点上，Sluice 不认识这个键就跳过了整个节点，而 mihomo 只读选项结构体里的键、照常使用。之前转来的 `Sluice-diag-…-7F3EC6.zip` 是另一台 Mac 本机导出的诊断包，与这条报告无关。
+- **根因**：各格式都把“不认识的键”当作“不能用”：YAML 按类型白名单，`[Proxy]` 行拒绝未知参数，部分分享链接拒绝剩余参数；另一些链接（VLESS、Trojan 等）又悄悄忽略不认识的参数、不报告。
+- **讨论后的方案**（与用户确定：保留自有内核、只导入节点、以 mihomo 为参照）：先后试过手抄 mihomo 键表、通用的逐个去参数搜索（`salvage`），都已撤回：前者要手工跟上游，后者会悄悄降低保护（ECH、SSH 主机密钥）。最终规则只有一条：mihomo 不读的键忽略并报告；性能参数不使用并报告；mihomo 读而 Sluice 不支持的参数或取值、无效取值让节点“暂不支持”并报告参数名。
+- **实现**：
+  - `resources/mihomo-node-options.json`：`scripts/ci/mihomo_options.py` 从 mihomo `adapter/parser.go` 与 `adapter/outbound/*.go` 的 `proxy` 标签生成（嵌入的 `BasicOption` 展开，加共用的 `smux`，选项表内的键一并列出），当前取自 `Meta` 分支 `0455d0d`（2026-11-11），28 种类型。`.github/workflows/node-compat.yml` 每周用 `--check` 比对，上游增减参数即失败，归类后 `--write`。
+  - `yaml_nodes::import`（替代直接调用 `proxy`）：按上述规则处理顶层键和 `NESTED` 里各选项表的键；mihomo 的键名先把 `_` 换成 `-` 再比较（`mihomo_reads`）。`failure_key` 取错误里最先点名的参数（整词匹配，选项表内的项两段都要点名，同位置取更具体的），找不到时按错误里出现的取值找键，只报键名。`smux` 的未知键检查并入 `NESTED`，连接数和统计列为性能参数。
+  - 分享链接：`Link.query` 改为记录读取的 `Query`，各解析器返回没读的参数（`parse_link_reporting`）；TUIC、juicity、WireGuard、SSH、Snell 不再因未知参数拒绝；VMess 记录读取的 JSON 字段，非数字 `aid` 记为 0 并报告；SSR 由 `ssr::unread_link_options` 报告；VLESS 非 `none` 的 `encryption` 改为明确拒绝。没有照搬 mihomo 的链接转换：它会给 WebSocket 加随机 User-Agent、给 Trojan 强制 Chrome 指纹，也不认 WireGuard、SSH、Snell 链接。
+  - `[Proxy]` 行：`config::parse_subscription_proxy` 忽略并返回未知参数，配置自己的行仍经 `parse_proxy` 严格检查。sing-box 出站保持原来的严格检查。
+  - 上报：`SkippedNode.kept`（键 `node-ignored:<参数>`，每个参数一条）；`summarize` 只把未 kept 的计为跳过；`issue_key` 允许 `.`。应用 `SkippedNodesRow` 分两行显示“无法使用，已跳过”和“忽略了部分参数，照常使用”，添加节点表单同样区分；`reportCounts` 全部计入。
+- **测试**：新增 `yaml_nodes::tests::keys_are_ignored_reported_or_refused_by_what_mihomo_reads`、`subscription::tests::link_parameters_that_are_not_read_are_reported`、`SubscriptionSkippedTests.testOptionsLeftOffKeptNodesAreDecodedExplainedAndReported`；性能参数现在会报告（`hysteria`、smux 测试相应调整），smux 不支持的协议报 `node-option:smux.protocol`。内核 740 项通过、1 项忽略，全目标 Clippy 通过。`mihomo_options.py --check` 对生成时的源码通过；工作流的新步骤未在 GitHub 上跑过。未用真实订阅和真机验证，未打包。
+- **未做**：分享链接订阅还没有加入每周与 mihomo 的逐节点对照（需要链接语料）；常用公开规则集一键添加、可选的外部代理程序留作规划。
 
 ### 2026-11-27 Helper 内核日志不再滞后
 
