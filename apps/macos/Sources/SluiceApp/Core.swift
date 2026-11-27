@@ -507,6 +507,16 @@ final class Core {
     var suppressProblemPopup = false
     private var eventTask: Task<Void, Never>?
     private var eventRefreshTask: Task<Void, Never>?
+    /// The policy refresh a `policies` event asked for; events arriving meanwhile share it.
+    private var policyEventTask: Task<Void, Never>?
+    /// The poll loop's wait while events flow; ended early when the event stream drops.
+    private var pollNap: Task<Void, Never>?
+    /// How long the poll loop waits between rounds while events carry the live state.
+    static let eventPollInterval: Duration = .seconds(5)
+    /// While events flow, policies are still read this often, for a core that does not send
+    /// `policies` events (one the helper kept running from an older version).
+    static let eventPolicyFallback: TimeInterval = 30
+    private var lastPolicyRead = Date.distantPast
     var monitoringID = UUID()
     var controlGeneration: UUID { monitoringID }
     func acceptsControlReply(path: String, generation: UUID) -> Bool {
@@ -1238,6 +1248,8 @@ final class Core {
         guard rateSource.connected != connected else { return }
         rateSource.setConnected(connected)
         eventsConnected = connected
+        // The poll loop waits longer while events flow; it takes over again at once.
+        if !connected { pollNap?.cancel() }
         // Never derive a rate across a source handoff or a core counter reset.
         pollHistory = TrafficHistory()
         if connected {
@@ -1412,6 +1424,7 @@ final class Core {
                     await self.refreshActiveConnections(api)
                     await self.refreshScriptNotifications(api)
                     await self.refreshProblems(api)
+                    await self.refreshRouting(api)
                 } receive: { frame in
                     guard self.monitoringID == generation,
                           MonitoringPolicy.shouldFollowEvents(state: self.state, windowVisible: self.windowVisible) else { throw CancellationError() }
@@ -1471,6 +1484,13 @@ final class Core {
             receiveRouteTakeover(data)
         case "problems":
             receiveProblems(try decoder.decode([CoreProblem].self, from: data))
+        case "policies":
+            guard policyEventTask == nil else { return }
+            let generation = monitoringID
+            policyEventTask = Task {
+                defer { if monitoringID == generation { policyEventTask = nil } }
+                await refreshRouting(api)
+            }
         case "log":
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
@@ -1569,9 +1589,10 @@ final class Core {
                     Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }
                 }
             }
-            if let api, state == .running, maintenanceDue && tick % 2 == 0 {
-                _ = await refreshPolicies(api)
-                if !changingMode, let m = try? await api.mode(), !changingMode, mode != m { mode = m }
+            // Policies and the mode come with `policies` events while events flow.
+            if let api, state == .running, maintenanceDue,
+               eventsConnected ? Date().timeIntervalSince(lastPolicyRead) >= Self.eventPolicyFallback : tick % 2 == 0 {
+                await refreshRouting(api)
             }
             guard !Task.isCancelled else { return }
             if let api, state == .running, tick % 10 == 0 {
@@ -1608,9 +1629,24 @@ final class Core {
                 }
             }
             tick += 1
-            // Low-frequency policy/stats maintenance; live activity uses SSE.
-            try? await Task.sleep(for: .seconds(state == .starting ? 0.1 : 1))
+            // Low-frequency policy/stats maintenance; live activity uses SSE. While events
+            // flow the loop waits longer, and wakes at once when the stream drops.
+            if eventsConnected, state == .running {
+                let nap = Task { _ = try? await Task.sleep(for: Self.eventPollInterval) }
+                pollNap = nap
+                await withTaskCancellationHandler { await nap.value } onCancel: { nap.cancel() }
+                pollNap = nil
+            } else {
+                try? await Task.sleep(for: .seconds(state == .starting ? 0.1 : 1))
+            }
         }
+    }
+
+    /// Reads the policy groups and the outbound mode.
+    private func refreshRouting(_ api: APIClient) async {
+        lastPolicyRead = Date()
+        _ = await refreshPolicies(api)
+        if !changingMode, let m = try? await api.mode(), !changingMode, mode != m { mode = m }
     }
 
     func refreshPolicies(_ api: APIClient) async -> Bool {

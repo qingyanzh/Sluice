@@ -310,6 +310,29 @@ pub fn publish(kind: &'static str, data: &str) {
     let _ = bus().send(Event { kind, data: data.to_string() });
 }
 
+/// Tells event listeners that what `/v1/policies`, `/v1/mode` or `/v1/global` returns changed
+/// (a selection, an automatic pick, a latency, the mode or the global exit), so the app reads
+/// them only then instead of polling. Changes within 250 ms send one `policies` event.
+pub fn policies_changed() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    /// Sends the event when the wait ends or its task is dropped (its runtime shut down), so
+    /// a change is never left waiting with `PENDING` stuck on.
+    struct Send;
+    impl Drop for Send {
+        fn drop(&mut self) {
+            PENDING.store(false, Ordering::Release);
+            publish("policies", "{}");
+        }
+    }
+    if PENDING.swap(true, Ordering::AcqRel) { return; }
+    let send = Send;
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    runtime.spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        drop(send);
+    });
+}
+
 pub fn subscribe() -> broadcast::Receiver<Event> {
     bus().subscribe()
 }

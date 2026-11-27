@@ -706,6 +706,18 @@ async fn selection() {
     assert!(r.select("Nope", "A").is_err());
 }
 
+/// A selection or mode change tells event listeners to read the policies again.
+#[tokio::test]
+async fn routing_changes_send_a_policies_event() {
+    let r = router(CONF);
+    let mut events = crate::live::subscribe();
+    r.select("Proxy", "DIRECT").unwrap();
+    r.set_mode(Mode::Global);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while events.recv().await.unwrap().kind != "policies" {}
+    }).await.expect("a policies event");
+}
+
 #[tokio::test]
 async fn modes() {
     let r = router(&CONF.replace("FINAL,DIRECT", "FINAL,Proxy"));

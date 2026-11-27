@@ -587,7 +587,7 @@ impl Router {
 
     pub fn set_mode(&self, mode: Mode) {
         let changed = std::mem::replace(&mut *self.mode.write(), mode) != mode;
-        if changed { self.reroute_guarded("the outbound mode changed"); }
+        if changed { crate::live::policies_changed(); self.reroute_guarded("the outbound mode changed"); }
     }
 
     /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
@@ -667,7 +667,10 @@ impl Router {
     pub fn select_global(&self, name: &str) -> Result<()> {
         if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
         let previous = self.global_policy.write().replace(name.to_string());
-        if previous.as_deref() != Some(name) && self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
+        if previous.as_deref() != Some(name) {
+            crate::live::policies_changed();
+            if self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
+        }
         Ok(())
     }
 
@@ -1416,7 +1419,7 @@ impl Router {
             return Err(e);
         }
         info!("group {group} -> {option}");
-        if previous.as_deref() != Some(option) { self.reroute_guarded("a group switched nodes"); }
+        if previous.as_deref() != Some(option) { crate::live::policies_changed(); self.reroute_guarded("a group switched nodes"); }
         Ok(())
     }
 
