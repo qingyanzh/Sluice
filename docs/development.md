@@ -212,7 +212,7 @@
 2. ✅ **依赖审计**（2026-11-27）：内核与服务端各有 `deny.toml`，CI 的 `build`、`server` 两个任务都跑 `cargo deny check`；安全公告清零，`serde_yaml` 换成 `serde_norway`。见开发记录。
 3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
 4. **恢复 CI**（2026-11-27 部分完成，余下被 GitHub 账单挡住）：工作流已改好（依赖审计；`swift test` 用 `SLUICE_CORE` 指向刚编译的 release 内核，7 组真实内核测试不再可能被跳过），`docs/release.md` 0.2 写明发布前必须 CI 全绿、Actions 不可用时在本机跑同样的检查。**未启用**：GitHub 返回“recent account payments have failed or your spending limit needs to be increased”，11 月 7 日以来所有任务（含每周的节点对照）都在 3 秒内未启动即失败。需用户在 GitHub 的 Billing & plans 处理后运行 `gh workflow enable CI`，再推送一次确认全绿。
-5. **性能基线测试**：在 `swift test` 里给请求合并、测速结果应用、策略组更新、请求筛选测耗时并设上限，作为第 6 项改动前后的对照。
+5. ✅ **性能基线测试**（2026-11-27）：`AppTimingBudgetTests` 给请求合并、请求筛选、策略组更新、测速结果应用测中位耗时并设上限（输出 `AUDIT_TIMING`）。顺带把请求筛选从 52 ms 降到 12 ms（5000 行）。
 6. **Core 改为 `@Observable` 并拆分**（前置：其他会话对 `Core*.swift` 的改动已提交）：
    - `LiveFeed` 保持 `ObservableObject` 不动，因为 `LiveGate` 靠它暂停隐藏页的刷新；
    - 替换 24 处 Combine 用法；
@@ -284,6 +284,12 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 应用热路径的耗时上限；请求筛选提速
+
+- **测试**：新增 `AppTimingBudgetTests`（调试构建、本机中位数 → 上限）：请求合并（已显示 2000、新到 500）8 ms → 40 ms；请求筛选（5000 行，搜索 + 分组 + 排序）12 ms → 80 ms；策略组更新（40 组 × 300 节点）21 ms → 150 ms；测速结果应用（16 个结果进同样的组）11 ms → 150 ms。上限按 CI 运行器较慢留了余量，作为规划 I 第 6、7 项改动前后的对照。
+- **请求筛选**：原来写在 `DashboardRequestsView.body` 里，抽成纯函数 `DashboardRequestFilters.apply(to:sortedBy:)`（返回匹配行、侧栏分组、显示行）。测出 5000 行要 52 ms，每次按键都要重算：`application`、`host` 是计算属性，前者每次访问都加锁写 `AppNames.paths`，后者每次解析 URL，一次渲染里筛选、分组、侧栏会反复访问；搜索对 8 个字段逐个做不区分大小写的查找。改为建行时算一次两个分组键，并把可搜索字段用 `\u{0}` 连成一个字符串，查一次（查询含 `\u{0}` 时不匹配，所以不会跨字段命中）。52 → 36 → 12 ms。测试 `testSearchMatchesEachFieldButNeverAcrossTwo`。
+- **验证**：上述测试与 `DashboardRequestTests`、`DashboardTests`、`RequestActionsTests` 通过；全量 Swift 测试在本轮最后统一跑。
 
 ### 2026-11-27 依赖审计：cargo-deny 进 CI，安全公告清零
 
