@@ -11,7 +11,8 @@ use aes_gcm::{
 use anyhow::{anyhow, bail, Result};
 use chacha20poly1305::ChaCha20Poly1305;
 use rand::RngCore;
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
+use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[derive(Clone, Debug)]
@@ -137,7 +138,7 @@ impl Snell {
         header.extend_from_slice(host.as_bytes());
         header.extend_from_slice(&target.port.to_be_bytes());
         let idle = if reusable {
-            let mut pool = self.pool.lock().unwrap();
+            let mut pool = self.pool.lock();
             pool.retain(|session| session.since.elapsed() < Duration::from_secs(15));
             pool.pop()
         } else { None };
@@ -188,7 +189,7 @@ impl Snell {
             if tokio::try_join!(upload, download).is_ok() && reusable && uses < 2 {
                 // Both zero chunks were observed; no bytes from this request may
                 // leak into the next one. Bound age, pool size and server reuse.
-                let mut pool = pool.lock().unwrap();
+                let mut pool = pool.lock();
                 if pool.len() < 10 { pool.push(IdleSession { read, write, since: Instant::now(), uses }); }
             }
         });
@@ -640,14 +641,14 @@ mod tests {
             drop(stream);
             if index == 0 {
                 for _ in 0..100 {
-                    if !node.pool.lock().unwrap().is_empty() { break; }
+                    if !node.pool.lock().is_empty() { break; }
                     tokio::task::yield_now().await;
                 }
-                assert_eq!(node.pool.lock().unwrap().len(), 1);
+                assert_eq!(node.pool.lock().len(), 1);
             }
         }
         tokio::time::timeout(Duration::from_secs(1), peer).await.unwrap().unwrap();
-        assert!(node.pool.lock().unwrap().is_empty(), "A transport is discarded at the server's supported reuse bound");
+        assert!(node.pool.lock().is_empty(), "A transport is discarded at the server's supported reuse bound");
     }
 
     #[tokio::test]

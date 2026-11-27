@@ -1383,11 +1383,11 @@ mod tests {
 // A relay supplies the connection to the next proxy server. The scope is local
 // to one handshake and consumes that stream exactly once, never a direct fallback.
 tokio::task_local! {
-    static RELAY_WIRE: std::sync::Mutex<Option<BoxStream>>;
+    static RELAY_WIRE: parking_lot::Mutex<Option<BoxStream>>;
 }
 
 pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
-    match RELAY_WIRE.try_with(|wire| wire.lock().unwrap().take()) {
+    match RELAY_WIRE.try_with(|wire| wire.lock().take()) {
         Ok(Some(stream)) => Ok(stream),
         Ok(None) => bail!("relay transport attempted a second direct connection"),
         Err(_) => Ok(Box::new(crate::util::connect_proxy_tcp(server, port).await?)),
@@ -1396,16 +1396,16 @@ pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
 
 /// Consume a relay wire synchronously before spawning protocol workers.
 pub(crate) fn take_relay_stream() -> Result<BoxStream> {
-    RELAY_WIRE.try_with(|wire| wire.lock().unwrap().take())
+    RELAY_WIRE.try_with(|wire| wire.lock().take())
         .ok().flatten().ok_or_else(|| anyhow::anyhow!("relay transport has no supplied connection"))
 }
 
 pub fn supplied() -> bool { RELAY_WIRE.try_with(|_| ()).is_ok() }
 
 pub async fn through<T, F: std::future::Future<Output = Result<T>>>(wire: BoxStream, handshake: F) -> Result<T> {
-    RELAY_WIRE.scope(std::sync::Mutex::new(Some(wire)), async {
+    RELAY_WIRE.scope(parking_lot::Mutex::new(Some(wire)), async {
         let result = handshake.await?;
-        if RELAY_WIRE.with(|wire| wire.lock().unwrap().is_some()) { bail!("relay handshake did not use the supplied connection"); }
+        if RELAY_WIRE.with(|wire| wire.lock().is_some()) { bail!("relay handshake did not use the supplied connection"); }
         Ok(result)
     }).await
 }

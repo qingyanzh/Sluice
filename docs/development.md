@@ -6,11 +6,12 @@
 
 ## 当前状态（2026-11-27）
 
+- **全面优化**（2026-11-27 定）：未完成事项见“规划 → I. 全面优化”。第一批（`parking_lot` 锁、release thin LTO、批量测速一次写入）已提交为 `7f1d9a3` 并合并进 `dialog-margins-terminology`；worktree `../Sluice-opt` 待重记性能基线后删除。
 - **主线**（2026-11-27，已含于 2.0.5）：配置包带本地订阅文件、诊断包补应用事件与日志、Helper 日志按大小轮换、模板改名时本地版本跟随、规则集命中、部分节点订阅的新节点提示、`include-all` 顺序、规则拖动排序、脚本 worker 不再继承 utun 描述符；这些改动在 `da11422` 提交，`8821cd4` 继续修正 IP 与位置卡片等界面问题。详见开发记录。
 
 - **已发布**：正式版 2.0.5（2026-11-27），发布源码快照 `891e8c3`（基于 GitHub 主线 `8821cd4`）。三架构 DMG 共用构建号 `20261127055128`（UTC），官网、三个签名 Sparkle 更新源及配套数据已上线。模板继续为 `2026112501`、最低应用 2.0.3，GeoSite 沿用已验证版本。服务端源码不变，两个服务进程和现有二进制保持运行，数据库仍为 schema 13；回滚备份 `/root/sluice-upgrade-backups/release-2.0.5.ljjt5gt0`。
 - **安装包**：`dist/Sluice-2.0.5-{apple-silicon,intel,universal}.dmg` 已发布、未在本机安装。ad-hoc 签名，App、Helper、核心和菜单栏程序带 hardened runtime，未完成 Apple 公证。
-- **问题与提示重构**（2026-11-27，未提交、未发布）：内核按代码上报问题，应用只有一份文案目录，见“关键设计 → 问题与提示”和开发记录。
+- **问题与提示重构**（2026-11-27，已提交 `53b7b8d`，未发布）：内核按代码上报问题，应用只有一份文案目录，见“关键设计 → 问题与提示”和开发记录。
 - **本轮验证**：内核 731 项通过、1 项忽略；选定 Swift 测试 777 项、11 项跳过、零失败；全目标 Clippy、网站 10 项、更新源 2 项、模板生成一致性及两套模板 67 个主机路由检查通过。三架构包的镜像、版本、公钥、架构、代码签名和更新签名，以及官网与下载文件的公网验收均通过。应用测试排除七组真实内核相关测试，详见本次记录；CI 仍手动停用，T-83/T-84/T-85 真机验收未执行。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：Helper 协议 8 的开机启动与调用方校验、协议 7 的网络保护（测试矩阵 T-80–T-82）；NE 隧道重启、配置路径同步、外部断开检测；同网卡换网 DNS 跟随；系统代理例外（需新 Helper）；脚本子进程能否进入沙盒（看“内核实际状态”里脚本是否为“沙盒子进程”）；网关模式与局域网设备；无可用 IPv6 时微信等直连不再等满 10 秒；其他程序（如 EasyGPT）逐个服务写 PAC 时 Sluice 最终改回；Chrome 里 Gemini 登录不再被复核断开（访问时旧伴随连接全部重连，已含于 2.0.3）；Gemini 桌面应用经系统代理连 fake IP 时能登录、虚拟地址表跨内核重启保留（测试矩阵 T-85，已合并，待真机验收）；24–72 小时长跑。详见“规划 → D”。
 
@@ -202,38 +203,36 @@
 
 ### 进行中与待做（按优先级）
 
-**I. 全面优化**（2026-11-27 定，全面审查后排定；分五步，每步可单独合并，不需真机的先做。每项写明原因与验收标准，完成一项在此标 ✅ 并在开发记录写一条）：
+**I. 全面优化**（2026-11-27 定，按顺序做；标“需用户决定”的先问）
 
-*I-1 地基（不需真机）*
-1. ✅（分支 `perf/kernel-locks`，待合并）**锁不因一次 panic 连锁失效**：内核约 300 处 `std::sync::Mutex`/`RwLock` 的 `lock().unwrap()`。任一线程持锁时 panic，锁即被毒化，此后每次加锁都 panic；全局表（`conns::RECENT`/`HTTP`、统计、脚本、DNS）中招后内核进程仍在、新连接全部失败，外部看不出原因。改为 `parking_lot`（无毒化，tokio `full` 已带入依赖树），类型与守卫统一换掉，不留 std 锁混用。验收：`cargo test`、全目标 Clippy；新增“持锁 panic 后仍能记录连接”的测试。
-2. ✅（分支 `perf/kernel-locks`，待合并）**release 编译配置**：根 `Cargo.toml` 没有 `[profile.release]`。加 thin LTO、`codegen-units = 1`；`panic` 保持 unwind（tokio 按任务隔离 panic，abort 会让一个任务的 panic 结束整个内核）。验收：`perf-check.py` 前后对比、二进制体积与构建耗时记入开发记录；吞吐不升或构建耗时不可接受就不合并。
-3. **依赖审计**：CI 没有 advisories 检查。加 `cargo-deny`（advisories、来源、重复版本），内核与服务端各一份配置。`serde_yaml 0.9` 已归档，订阅解析依赖它：选维护中的替代，用节点对照语料（`node_compat.py`）证明解析结果不变后再换。
-4. **恢复代码审查**：codex 失效后，`3ab1c6b..HEAD` 只有人工抽查。用 `/code-review` 按 `review/shards.txt` 的分片补审内核、Helper、Tunnel、菜单 IPC（high），其余 medium。
-5. **CI 与并行开发**（需用户决定）：`CI` 工作流在 GitHub 上手动停用；恢复后先跑 `build`、`server`，再把被排除的 7 组真实内核 Swift 测试放进 CI。多个会话同时开发时各用 worktree，不在同一工作区并行改同一批文件。
+已完成（`7f1d9a3`，已合并进 `dialog-margins-terminology`）：内核锁改用 `parking_lot` 并用 `clippy.toml` 禁止 std 锁；release 配置开 thin LTO（aes 吞吐 +43%，体积 −30%）；批量测速结果合并后一次写入。详见开发记录 2026-11-27“全面优化第一批”。
 
-*I-2 应用流畅度*
-1. **观察粒度**：`Core` 有约 80 个 `@Published`，33 个视图文件观察它；`ObservableObject` 下任一属性变化都让全部观察者重算 `body`（测速时 `nodeLatencies`/`testingNodes` 连带侧栏、策略页、首页重绘）。最低系统 macOS 14，改用 `@Observable`：先 `LiveFeed`，再 `Core`；`LiveScope` 保留“隐藏页不刷新”的语义。验收：下面第 5 条的指标。
-2. **拆分 Core**：按领域拆成内核进程、接管控制、配置与节点库、测速、事件、实时数据几个状态对象，各自只通知自己的观察者；`Core` 只做组合与生命周期。
-3. **去掉忙等与轮询**：批量测速每 30 ms 回主线程查空位（`Core` 的 `batchNodeTest`），且每个结果单独写四五个 `@Published` 并重算全部策略组。✅（分支 `perf/kernel-locks`）结果合并后一次写入（`queueNodeResult`/`flushNodeResults`），测完一个才开始下一个（`startQueuedNodeTests`），不再轮询。待做：SSE 已连接时主循环改为事件驱动，只留低频兜底。
-4. **最近请求合并**：`mergedConnections` 每次对最多 2000 条做多次 `map`/`filter`/字典重建，改为按 ID 增量合并。
-5. **性能预算**：用 `os_signpost` 给页面切换、深浅色切换、批量测速、5000 条请求滚动打点，空闲 CPU 与这些耗时进 `perf-check` 基线，超出即失败。
+未完成：
+1. **合并后的收尾**：分支已合并（2026-11-27）。剩下在机器空闲时用 `perf-check.py --save` 重记性能基线（`scripts/perf-baseline.json` 仍是 LTO 之前的数），然后 `git worktree remove ../Sluice-opt` 并删除分支 `perf/kernel-locks`（它的 `target/` 约 9.5 GB）。
+2. **依赖审计**（安装 `cargo-deny` 需用户同意）：内核和服务端各配一份，加进 CI。`serde_yaml` 0.9 已归档，换成维护中的替代，用节点对照语料证明解析结果不变。
+3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
+4. **恢复 CI**（需用户决定）：启用 `CI` 工作流，把发布时排除的 7 组真实内核 Swift 测试也放进去；以后发布前必须全绿。
+5. **性能基线测试**：在 `swift test` 里给请求合并、测速结果应用、策略组更新、请求筛选测耗时并设上限，作为第 6 项改动前后的对照。
+6. **Core 改为 `@Observable` 并拆分**（前置：其他会话对 `Core*.swift` 的改动已提交）：
+   - `LiveFeed` 保持 `ObservableObject` 不动，因为 `LiveGate` 靠它暂停隐藏页的刷新；
+   - 替换 24 处 Combine 用法；
+   - 然后依次拆出测速、事件、接管控制、配置状态。
+7. **主循环与请求合并**：SSE 连着时 `Core.poll()` 不再每秒醒来；`mergedConnections` 改为按 ID 增量更新。
+8. **可靠性**：
+   - 问题上报接通后，删掉按日志子串推断状态的代码；
+   - 24–72 小时长时间运行；
+   - 用模糊测试覆盖订阅、分享链接、YAML、配置、模块、`.mrs` 的解析（需下载 `cargo-fuzz`）；
+   - 给规则索引、fake IP 还原、守护复核加属性测试；
+   - 崩溃收集（需用户决定）。
+9. **安全**：
+   - 剩下约 38 处 `unsafe`（`sysnet`、`api`、`privileged`、`tunnel_ffi` 等）；`resource_cache`、`script/worker`、`process` 已审，没发现问题；
+   - 内核降权第 4、5 步，Developer ID 签名与公证（需专用测试机和开发者账号）。
+10. **界面与产品**：
+    - 只有图标的按钮补无障碍标签；
+    - 截图测试改成与基准图比较；
+    - 需用户决定：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计、支付回调。
 
-*I-3 可靠性*
-1. 结构化问题上报（设计见“关键设计 → 问题与提示”，另一会话实施中），实施后删去 `Core.parse` 里按日志子串推断状态的分支。
-2. 24–72 小时长跑（G-2），记录内存、描述符、任务数。
-3. 解析器模糊测试：订阅、分享链接、YAML、sing-box、模块、`.mrs` 处理外部数据，且可能在 root 下运行，用 `cargo-fuzz` 覆盖；规则匹配、fake IP 还原、守护复核用属性测试守住不变量。
-4. 崩溃收集：内核 panic 与应用崩溃目前只能靠用户导出诊断包；做用户同意后的脱敏上报（需用户决定）。
-
-*I-4 安全与信任*（需真机或账号）：内核降权第 4、5 步（G-1）；Developer ID 签名与公证（D）；审计 82 处 `unsafe`（不需真机）：`resource_cache`（23 处，`openat`+`O_NOFOLLOW`+`fchown`，不切换 euid）、`script/worker`（10 处，exec 之后按 setgroups→setgid→setuid 降权并验证不能回到 root）、`process`（11 处，libproc 缓冲按返回长度截断，按偏移解析前核对结构大小）已审，未发现问题；剩 `sysnet`、`api`、`privileged`、`tunnel_ffi`、`util`、`icmp`、`main` 等约 38 处。
-
-*I-5 界面与产品*
-1. 无障碍：55 处 `accessibilityLabel` 对 175 个源文件，图标按钮普遍没有名字；做 VoiceOver 与全键盘走查，补标签。
-2. 截图测试进 CI，与基准图比较（很多界面改动只有代码没有截图确认）。
-3. 窗口结构：主窗口、高级配置、设置、面板、引用关系、历史版本、桌面卡片七处入口；专业用户是主线，评估规则集、DNS、MITM 是否回到主窗口（需用户确认视觉与结构改动）。
-4. 新手路径：智能配置缺“添加订阅 → 选分流 → 开代理 → 验证出口”的首次引导。
-5. 范围评估（需用户决定）：账号切换与 Token 用量会移动 Claude 的数据文件夹、读 `~/.claude`/`~/.codex` 日志，依赖第三方目录结构，曾引发残留进程占满 CPU，与“专业代理软件”定位无关，评估拆成可选扩展；出口守护（应用约 3100 行、内核 2345 行、服务端与预设）先统计使用率再决定是否收缩。
-
-*核实后不列入*：服务端数据库（已用 WAL，锁毒化已处理，Argon2 在阻塞线程池；单连接对当前规模够用）。
+核实后不列入：服务端数据库（已开 WAL，锁毒化已处理）。
 
 **H. 2026-11-26 改动的收尾**（模板与 2.0.5 已发布，专用机验收继续待做）：
 1. **发布模板与 GeoSite（已完成）**：模板 `2026112501`（最低应用 2.0.3）、签名 GeoSite 与全部签名已全量上线，公网六文件校验值及缓存策略核对通过，详见本次发布记录与 `deploy/UPGRADE-GUIDE.zh.md`。旧版继续用内置模板。
@@ -279,6 +278,11 @@
 
 ## 开发记录
 
+### 2026-11-27 合并全面优化第一批
+
+- **提交与合并**：worktree `../Sluice-opt` 的改动提交为 `7f1d9a3`（分支 `perf/kernel-locks`），以 `--no-ff` 合并进 `dialog-margins-terminology`（含问题上报重构 `53b7b8d`）。冲突三处：`AGENTS.md` 两边各加一句，合并保留；`reload.rs`、`ruleset.rs` 的测试同时去掉 `.unwrap()` 并保留 `Failure.raw`。问题上报新增的 `src/problem.rs` 仍用 std `Mutex`，改为 `parking_lot`。
+- **验证**：内核 `cargo test` 739 项通过、1 项忽略，全目标 Clippy 通过；服务端测试 67 项与 Clippy 通过；Swift 全量 814 项、12 项跳过、零失败。这次用 `SLUICE_CORE=target/debug/sluice` 跑了真实内核的 7 组测试（只用 127.0.0.1，系统接管已替换），没有排除。未重记性能基线、未删除 worktree（见规划 I 第 1 项），未推送，未打包。
+
 ### 2026-11-27 问题与提示重构：内核按代码上报问题，应用只有一份文案目录
 
 - **起因**：用户截图的事件“远程资源更新失败，已使用缓存 ×5”。查明是 GLaDOS 订阅链接现在只返回占位配置（一个 127.0.0.1:1080 的 socks5 条目），内核按“只有说明、没有节点”拒收并沿用 11 月 26 日的缓存；应用却用关键词表把它说成泛泛的下载失败、建议检查网络，同一次启动的多次下载合成 ×5。用户要求不打补丁，从全局解决。
@@ -286,14 +290,14 @@
 - **验证**：内核 738 项通过、1 项忽略，全目标 Clippy 通过（新增 `problem::tests` 7 项；`listen_error` 与受保护文件夹用例改为按代码断言）。应用全部 812 项测试零失败、12 项跳过（新增 `NoticeCatalogTests` 6 项，重写 `AppEventsTests`、`ProblemNoticeTests`）；`SLUICE_CORE=target/debug/sluice` 下 `NodeLibraryCoreTests`、`MainFlowTests` 通过。用本机局域网地址提供 GLaDOS 返回的同一份占位内容，`sluice catalog` 输出 `fetch.no_nodes`（订阅「测试」）与 `group.empty`。没有在运行中的应用里看过新事件列表（本机不开代理），英文界面未截图。未提交。
 - **用户需处理**：GLaDOS 订阅链接需在服务商处重新获取。
 
-### 2026-11-27 全面优化 I-1：内核锁不再连锁失效、release 编译配置、批量测速一次写入
+### 2026-11-27 全面优化第一批：内核锁不再连锁失效、release 编译配置、批量测速一次写入
 
 - **方案**：全面审查后排定“规划 → I. 全面优化”五步，每项写明原因与验收；核实后撤下服务端数据库一项（已用 WAL、毒化已处理、Argon2 在阻塞线程池）。其他三个会话同时在本工作区修改（结构化问题上报、设计规范等），本次代码全部在 worktree `../Sluice-opt`、分支 `perf/kernel-locks`（基于 `109e865`），未提交、未合并。
-- **锁（I-1.1）**：内核与 `benches/` 全部 std `Mutex`/`RwLock`/`Condvar` 换成 `parking_lot`（43 个文件，tokio `full` 已带入同一版本，`Cargo.lock` 只多一行依赖），去掉约 300 处 `lock().unwrap()`。根目录 `clippy.toml` 用 `disallowed-types` 禁止再用 std 锁；`server/clippy.toml` 留空以免规则延伸到服务端（服务端在每处调用恢复毒化，保持原样）。测试 `conns::tests::a_panic_while_holding_a_table_leaves_it_usable`。合并时会与结构化问题上报的会话在 `api.rs`、`reload.rs`、`ruleset.rs`、`subscription.rs` 有文本冲突，按“去掉 unwrap”机械解决。
-- **release 配置（I-1.2）**：thin LTO、`codegen-units = 1`，panic 仍为 unwind。三次中位数（同机，负载 8–12，有噪声）：SS aes-128-gcm 1158→1656 Mbps（+43%），直连转发 5479→6011 Mbps，chacha20 444 不变，规则判断 51.0k→51.7k/s，载入 6.3→6.1 ms，每连接内存不变；二进制 39.0→27.3 MB；release 构建 66→208 s。`scripts/perf-baseline.json` 未改，合并后在空闲时用 `perf-check.py --save` 重记。
-- **批量测速（I-2.3 前半）**：原来每个结果分别写 `nodeTests`、`automaticMeasuredAt`、`nodeLatencies`、`testingNodes`、`batchPendingNodes` 并重算全部策略组与目录组（`catalogGroups` 相等也赋值），测 300 个节点约上千次整窗刷新；批量循环每 30 ms 回主线程查空位。改为结果进 `pendingNodeResults`，80 ms 内到达的一次应用（按配置路径与令牌丢弃过期结果），应用后由 `startQueuedNodeTests` 补满 16 个并发；`updateCatalogMeasurements` 相等不赋值；`NodeTestResult` 改为 `Equatable`。失败结果现在也立即更新策略组（原来要等下一次轮询）。测试 `testNodeResultsArrivingTogetherAreAppliedInOnePass`（40 个结果通知不超过 10 次）、`testStaleNodeResultsAreDropped`。
-- **unsafe 审计（I-4 部分）**：见规划 I-4。
-- **未做与需用户决定**：依赖审计要安装 `cargo-deny`（需下载）；`serde_yaml` 替换等结构化问题上报的会话合并后再做（同改 `subscription.rs`）；恢复 CI 由用户决定。
+- **锁**：内核与 `benches/` 全部 std `Mutex`/`RwLock`/`Condvar` 换成 `parking_lot`（43 个文件，tokio `full` 已带入同一版本，`Cargo.lock` 只多一行依赖），去掉约 300 处 `lock().unwrap()`。根目录 `clippy.toml` 用 `disallowed-types` 禁止再用 std 锁；`server/clippy.toml` 留空以免规则延伸到服务端（服务端在每处调用恢复毒化，保持原样）。测试 `conns::tests::a_panic_while_holding_a_table_leaves_it_usable`。合并时会与结构化问题上报的会话在 `api.rs`、`reload.rs`、`ruleset.rs`、`subscription.rs` 有文本冲突，按“去掉 unwrap”机械解决。
+- **release 配置**：thin LTO、`codegen-units = 1`，panic 仍为 unwind。三次中位数（同机，负载 8–12，有噪声）：SS aes-128-gcm 1158→1656 Mbps（+43%），直连转发 5479→6011 Mbps，chacha20 444 不变，规则判断 51.0k→51.7k/s，载入 6.3→6.1 ms，每连接内存不变；二进制 39.0→27.3 MB；release 构建 66→208 s。`scripts/perf-baseline.json` 未改，合并后重记（规划 I 第 1 项）。
+- **批量测速**：原来每个结果分别写 `nodeTests`、`automaticMeasuredAt`、`nodeLatencies`、`testingNodes`、`batchPendingNodes` 并重算全部策略组与目录组（`catalogGroups` 相等也赋值），测 300 个节点约上千次整窗刷新；批量循环每 30 ms 回主线程查空位。改为结果进 `pendingNodeResults`，80 ms 内到达的一次应用（按配置路径与令牌丢弃过期结果），应用后由 `startQueuedNodeTests` 补满 16 个并发；`updateCatalogMeasurements` 相等不赋值；`NodeTestResult` 改为 `Equatable`。失败结果现在也立即更新策略组（原来要等下一次轮询）。测试 `testNodeResultsArrivingTogetherAreAppliedInOnePass`（40 个结果通知不超过 10 次）、`testStaleNodeResultsAreDropped`。
+- **unsafe 审计（部分）**：`resource_cache`（23 处，`openat`+`O_NOFOLLOW`+`fchown`，不切换 euid）、`script/worker`（10 处，exec 后 setgroups→setgid→setuid 并验证不能回到 root）、`process`（11 处，libproc 缓冲按返回长度截断，按偏移解析前核对结构大小）已审，未发现问题；剩余清单见规划 I 第 9 项。
+- **后续**：未完成事项见规划 I。
 - **验证**：内核 `cargo test --lib` 732 项通过/1 忽略，全目标 Clippy 通过；Swift 全量（排除 7 组真实内核测试）781 项/11 跳过/零失败；服务端 Clippy 通过。未启动应用、未碰本机网络、未打包。
 
 ### 2026-11-27 全量术语核查与对话框边距统一

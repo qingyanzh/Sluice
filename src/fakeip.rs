@@ -23,7 +23,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
+use parking_lot::{Mutex, RwLock};
 use std::time::Duration;
 
 /// Offsets 0..3 are the network address, the TUN address and the DNS address; the last
@@ -141,7 +142,7 @@ impl Pool {
 
     pub fn stats(&self) -> &Stats { &self.stats }
 
-    pub fn len(&self) -> usize { self.table.lock().unwrap().by_offset.len() }
+    pub fn len(&self) -> usize { self.table.lock().by_offset.len() }
 
     pub fn is_empty(&self) -> bool { self.len() == 0 }
 
@@ -149,7 +150,7 @@ impl Pool {
     pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> {
         if !self.contains(ip) { return None; }
         let offset = u32::from(ip) - self.net;
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         let name = table.by_offset.get(&offset)?.name.clone();
         touch(&mut table, offset, crate::live::now_ms());
         Some(name)
@@ -160,7 +161,7 @@ impl Pool {
     pub fn alloc(&self, name: &str) -> Ipv4Addr {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
         let now = crate::live::now_ms();
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         if let Some(&offset) = table.by_name.get(&name) {
             touch(&mut table, offset, now);
             return self.addr(offset);
@@ -206,7 +207,7 @@ impl Pool {
             ((FIRST_OFFSET..self.size - 1).contains(&offset) && valid_name(name)).then_some((used, offset, name))
         }).collect();
         rows.sort_by_key(|(used, offset, _)| (*used, *offset));
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         for (used_ms, offset, name) in rows {
             if table.by_offset.contains_key(&offset) || table.by_name.contains_key(name) { continue; }
             table.seq += 1;
@@ -221,7 +222,7 @@ impl Pool {
     }
 
     fn render(&self) -> Option<String> {
-        let mut table = self.table.lock().unwrap();
+        let mut table = self.table.lock();
         if !table.dirty { return None; }
         table.dirty = false;
         let mut text = header(&self.range());
@@ -240,7 +241,7 @@ impl Pool {
         match crate::resource_cache::atomic_write(&store.path, text.as_bytes(), store.uid, None) {
             Ok(()) => Ok(true),
             Err(error) => {
-                self.table.lock().unwrap().dirty = true;
+                self.table.lock().dirty = true;
                 Err(error)
             }
         }
@@ -314,7 +315,7 @@ pub fn current() -> Option<Arc<Pool>> {
     #[cfg(test)]
     { TEST_POOL.with(|pool| pool.borrow().clone()) }
     #[cfg(not(test))]
-    { CURRENT.read().unwrap().clone() }
+    { CURRENT.read().clone() }
 }
 
 /// Whether `ip` is one of the addresses of the running enhanced mode.
@@ -329,7 +330,7 @@ pub fn install(pool: Arc<Pool>) -> Installed {
     #[cfg(test)]
     TEST_POOL.with(|slot| *slot.borrow_mut() = Some(pool.clone()));
     #[cfg(not(test))]
-    { *CURRENT.write().unwrap() = Some(pool.clone()); }
+    { *CURRENT.write() = Some(pool.clone()); }
     report(&pool, None);
     if pool.store.is_some() && tokio::runtime::Handle::try_current().is_ok() {
         let weak = Arc::downgrade(&pool);
@@ -357,7 +358,7 @@ impl Drop for Installed {
         TEST_POOL.with(|slot| { if slot.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *slot.borrow_mut() = None; } });
         #[cfg(not(test))]
         {
-            let mut current = CURRENT.write().unwrap();
+            let mut current = CURRENT.write();
             if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *current = None; }
         }
         crate::capability::set("fake-ip", "off", "");

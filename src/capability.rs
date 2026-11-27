@@ -7,7 +7,7 @@
 //! written to `capabilities.json` in the log directory, which the diagnostics bundle collects;
 //! a real-machine check reads them there instead of guessing from symptoms.
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -28,7 +28,7 @@ static STATES: Mutex<BTreeMap<String, Capability>> = Mutex::new(BTreeMap::new())
 pub fn set(name: &str, state: &str, detail: impl Into<String>) {
     let detail = crate::diag::redact(&detail.into());
     let snapshot = {
-        let mut states = STATES.lock().unwrap();
+        let mut states = STATES.lock();
         if states.get(name).is_some_and(|c| c.state == state && c.detail == detail) { return; }
         states.insert(name.to_string(), Capability { state: state.into(), detail: detail.clone(), since_ms: crate::live::now_ms() });
         serde_json::to_string_pretty(&*states).unwrap_or_default()
@@ -39,12 +39,12 @@ pub fn set(name: &str, state: &str, detail: impl Into<String>) {
 
 /// Every recorded state, by name.
 pub fn snapshot() -> Value {
-    serde_json::to_value(&*STATES.lock().unwrap()).unwrap_or(Value::Null)
+    serde_json::to_value(&*STATES.lock()).unwrap_or(Value::Null)
 }
 
 /// The state of one capability, if recorded.
 pub fn get(name: &str) -> Option<Capability> {
-    STATES.lock().unwrap().get(name).cloned()
+    STATES.lock().get(name).cloned()
 }
 
 /// `capabilities.json` beside the logs; written whole and renamed into place.

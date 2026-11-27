@@ -130,7 +130,7 @@ impl Router {
                     None => false,
                 },
                 Matcher::GeoSite { tag, set } => {
-                    let data = set.data.read().unwrap();
+                    let data = set.data.read();
                     data.geosite_loaded && domain.is_some_and(|name| data.match_domain(name) != tag.starts_with('!'))
                 }
                 Matcher::IpAsn { asn, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
@@ -177,14 +177,14 @@ impl Router {
                 Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved, script_cache).await,
                 Matcher::RuleSet { set, no_resolve } => {
                     let (domain_hit, has_ip, others) = {
-                        let data = set.data.read().unwrap();
+                        let data = set.data.read();
                         (domain.is_some_and(|name| data.match_domain(name)), data.has_ip_rules(), data.others())
                     };
                     if domain_hit
                         || (has_ip
                             && Self::ip_of(target, *no_resolve, &mut *resolved)
                                 .await
-                                .is_some_and(|ip| set.data.read().unwrap().match_ip(ip)))
+                                .is_some_and(|ip| set.data.read().match_ip(ip)))
                     {
                         return true;
                     }

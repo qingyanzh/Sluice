@@ -10,7 +10,8 @@ pub use worker::{enable_process_host, worker_main};
 use worker::{Bridge, LocalBridge, ProcessWorker, WorkerJob};
 pub(crate) mod http;
 pub use config::ScriptConfig;
-use std::{collections::HashMap, sync::{Arc, Mutex, RwLock, Weak, mpsc}, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::{Arc, Weak, mpsc}, time::{Duration, Instant}};
+use parking_lot::{Mutex, RwLock};
 use anyhow::{anyhow, Result};
 use rquickjs::{Context, Function, Module, Runtime};
 use serde::{Deserialize, Serialize};
@@ -73,7 +74,7 @@ impl ScriptHost {
                 let mut process: Option<ProcessWorker> = None;
                 let mut host_failed = false;
                 loop {
-                    let Ok(job) = receiver.lock().unwrap().recv() else { break };
+                    let Ok(job) = receiver.lock().recv() else { break };
                     if job.reply.is_closed() { continue; }
                     let bridge = Arc::new(LocalBridge::new(job.script.clone(), job.router.clone(), job.handle.clone(), job.store.clone(), job.canceled.clone()));
                     let work = WorkerJob::new(&job.script, job.globals.clone());
@@ -117,18 +118,18 @@ impl ScriptHost {
         Arc::new(Self { enabled: cfg.general.scripting.unwrap_or(true), scripts: cfg.scripts.clone(), overrides: RwLock::new(HashMap::new()), queue,
             router: RwLock::new(Weak::new()), store: store::Store::open(cfg.script_store.clone(), cfg.script_store_uid), last: Mutex::new(HashMap::new()), runtime: RwLock::new(None), cron_started: false.into() })
     }
-    pub fn bind(&self, router: &Arc<Router>) { *self.router.write().unwrap() = Arc::downgrade(router); *self.runtime.write().unwrap() = tokio::runtime::Handle::try_current().ok(); }
-    pub fn is_enabled(&self, script: &ScriptConfig) -> bool { *self.overrides.read().unwrap().get(&script.name).unwrap_or(&script.enabled) }
+    pub fn bind(&self, router: &Arc<Router>) { *self.router.write() = Arc::downgrade(router); *self.runtime.write() = tokio::runtime::Handle::try_current().ok(); }
+    pub fn is_enabled(&self, script: &ScriptConfig) -> bool { *self.overrides.read().get(&script.name).unwrap_or(&script.enabled) }
     pub fn set_enabled(&self, name: &str, enabled: bool) -> bool {
         if !self.scripts.iter().any(|s| s.name==name) { return false; }
-        self.overrides.write().unwrap().insert(name.into(),enabled); true
+        self.overrides.write().insert(name.into(),enabled); true
     }
-    pub fn inherit_overrides(&self, old: &Self) { *self.overrides.write().unwrap()=old.overrides.read().unwrap().clone(); }
+    pub fn inherit_overrides(&self, old: &Self) { *self.overrides.write()=old.overrides.read().clone(); }
     pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && self.is_enabled(s) && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
     pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| self.is_enabled(s) && s.kind.starts_with("http-")) }
-    pub fn record(&self, run: &ScriptRun) {self.last.lock().unwrap().insert(run.name.clone(),run.clone());}
+    pub fn record(&self, run: &ScriptRun) {self.last.lock().insert(run.name.clone(),run.clone());}
     pub fn status(&self) -> Value {
-        let last = self.last.lock().unwrap();
+        let last = self.last.lock();
         json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| { let mut v = serde_json::to_value(s).unwrap(); v["enabled"] = json!(self.is_enabled(s)); v["last"] = serde_json::to_value(last.get(&s.name)).unwrap(); v }).collect::<Vec<_>>()})
     }
     pub async fn run_named(&self, name: &str, kind: &str, globals: Value) -> Output {
@@ -147,7 +148,7 @@ impl ScriptExecutor for ScriptHost {
         struct Cancel(Arc<std::sync::atomic::AtomicBool>);
         impl Drop for Cancel {fn drop(&mut self) {self.0.store(true,std::sync::atomic::Ordering::Release);}}
         let _cancel=Cancel(canceled.clone());
-        let job = Job {canceled, script: script.clone(), globals, handle: tokio::runtime::Handle::current(), router: self.router.read().unwrap().clone(), store: self.store.clone(), reply};
+        let job = Job {canceled, script: script.clone(), globals, handle: tokio::runtime::Handle::current(), router: self.router.read().clone(), store: self.store.clone(), reply};
         let output = match self.queue.try_send(job) {
             Ok(()) => rx.await.unwrap_or_else(|_| failure("script worker stopped")),
             Err(_) => failure("script queue full"),
@@ -189,7 +190,7 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, brid
     rt.set_host_promise_rejection_tracker(Some(Box::new(move |_,promise,reason,handled| {
         use std::hash::{Hash,Hasher};
         let mut hash=std::collections::hash_map::DefaultHasher::new();promise.hash(&mut hash);let id=hash.finish();
-        let mut values=rejections.lock().unwrap();
+        let mut values=rejections.lock();
         if handled {values.remove(&id);} else {values.insert(id,format!("unhandled promise rejection: {reason:?}"));}
     })));
     let done = Arc::new(Mutex::new(None::<Value>));
@@ -198,11 +199,11 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, brid
         let context = Context::full(rt)?;
         context.with(|ctx| -> Result<()> {
             let d = done.clone();
-            ctx.globals().set("__done", Function::new(ctx.clone(), move |v: String| { let mut d = d.lock().unwrap(); if d.is_none() { *d = serde_json::from_str(&v).ok(); } })?)?;
+            ctx.globals().set("__done", Function::new(ctx.clone(), move |v: String| { let mut d = d.lock(); if d.is_none() { *d = serde_json::from_str(&v).ok(); } })?)?;
             let n = notes.clone(); let debug = job.debug; let b = bridge.clone();
             ctx.globals().set("__log", Function::new(ctx.clone(), move |level: String, message: String| {
                 b.log(&level, &message);
-                let mut notes = n.lock().unwrap(); if debug && notes.len() < 100 { notes.push(message.chars().take(2048).collect()); }
+                let mut notes = n.lock(); if debug && notes.len() < 100 { notes.push(message.chars().take(2048).collect()); }
             })?)?;
             let b = bridge.clone();
             ctx.globals().set("__store", Function::new(ctx.clone(), move |op: String, key: String, value: String| -> String { b.store(&op, &key, &value) })?)?;
@@ -235,11 +236,11 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, brid
                 loop {
                     if Instant::now() >= deadline || bridge.stopped() { return Err(anyhow!("script timed out or canceled")); }
                     if promise.state() == rquickjs::promise::PromiseState::Rejected { promise.result::<()>().unwrap()?; }
-                    if done.lock().unwrap().is_some() { break; }
+                    if done.lock().is_some() { break; }
                     if let Some((id, result)) = bridge.poll() { ctx.eval::<(), _>(format!("__reply({id},{result});"))?; }
                     ctx.eval::<(), _>("__tick();")?;
                     while ctx.execute_pending_job() { if Instant::now() >= deadline || bridge.stopped() { return Err(anyhow!("script timed out or canceled")); } }
-                    if done.lock().unwrap().is_some() { break; }
+                    if done.lock().is_some() { break; }
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 Ok(())
@@ -249,10 +250,10 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, brid
     })();
     // The runtime outlives the run: it must not keep this run's bridge.
     rt.set_interrupt_handler(None);
-    let result=result.and_then(|_| match rejected.lock().unwrap().values().next() {Some(reason)=>Err(anyhow!("{reason}")),None=>Ok(())});
+    let result=result.and_then(|_| match rejected.lock().values().next() {Some(reason)=>Err(anyhow!("{reason}")),None=>Ok(())});
     let error = result.err().map(|e| if Instant::now() >= deadline { "script timed out".into() } else { format!("{e:#}") });
-    let value = if error.is_none() { done.lock().unwrap().take().unwrap_or(json!({})) } else { json!({}) };
-    let notes = notes.lock().unwrap().clone();
+    let value = if error.is_none() { done.lock().take().unwrap_or(json!({})) } else { json!({}) };
+    let notes = notes.lock().clone();
     Output {value, run: ScriptRun {name: job.name.clone(), kind: job.kind.clone(), time_ms: crate::live::now_ms(), ms: started.elapsed().as_millis() as u64, outcome: if error.is_some() {"error"} else {"done"}.into(), error, notes} }
 }
 
@@ -388,8 +389,8 @@ mod phase_two_tests {
         let mut events=crate::live::subscribe();router.scripts.fire_event("engine-started",json!({}));
         let note=tokio::time::timeout(Duration::from_secs(2),async{loop{let e=events.recv().await.unwrap();if e.kind=="notification" && e.data.contains("script-test"){break e;}}}).await.unwrap();
         assert!(note.data.contains("subtitle"));assert!(notifications().as_array().unwrap().iter().any(|n|n["title"]=="script-test"));
-        tokio::time::timeout(Duration::from_secs(2),async{loop{if router.scripts.last.lock().unwrap().get("listener").is_some(){break;}tokio::task::yield_now().await;}}).await.unwrap();
-        assert!(router.scripts.last.lock().unwrap()["listener"].error.is_some());
+        tokio::time::timeout(Duration::from_secs(2),async{loop{if router.scripts.last.lock().get("listener").is_some(){break;}tokio::task::yield_now().await;}}).await.unwrap();
+        assert!(router.scripts.last.lock()["listener"].error.is_some());
     }
     #[test]
     fn script_references_must_exist_and_have_the_right_type() {

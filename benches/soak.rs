@@ -102,7 +102,7 @@ fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
     let samples = runtime.block_on(async move {
         let (tcp_port, udp_port) = (tcp_sink().await, udp_echo().await);
-        let router = Arc::new(std::sync::RwLock::new(Arc::new(Router::new(&Config::parse(PROFILE).unwrap()).unwrap())));
+        let router = Arc::new(parking_lot::RwLock::new(Arc::new(Router::new(&Config::parse(PROFILE).unwrap()).unwrap())));
         let done = Arc::new(AtomicU64::new(0));
         let failures = Arc::new(AtomicU64::new(0));
         let started = Instant::now();
@@ -112,7 +112,7 @@ fn main() {
             tokio::spawn(async move {
                 let mut round = 0u64;
                 loop {
-                    let current = router.read().unwrap().clone();
+                    let current = router.read().clone();
                     let hold = Duration::from_millis(if (worker + round).is_multiple_of(10) { 2000 } else { 20 });
                     let result = if round % 5 == 4 { udp_round(current, udp_port).await } else { tcp_round(current, tcp_port, hold).await };
                     if result.is_err() { failures.fetch_add(1, Ordering::Relaxed); }
@@ -127,7 +127,7 @@ fn main() {
             tokio::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(3)).await;
-                    *router.write().unwrap() = Arc::new(Router::new(&Config::parse(PROFILE).unwrap()).unwrap());
+                    *router.write() = Arc::new(Router::new(&Config::parse(PROFILE).unwrap()).unwrap());
                     sluice::dns::flush_cache();
                 }
             });
