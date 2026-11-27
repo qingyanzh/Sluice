@@ -66,13 +66,35 @@ final class CoreLogWriterTests: XCTestCase {
         process.standardOutput = pipe; process.standardError = pipe
         try process.run()
         try pipe.fileHandleForWriting.close()
-        while let data = try pipe.fileHandleForReading.read(upToCount: 64 * 1024), !data.isEmpty {
-            try writer.write(data)
-        }
+        try drainPipe(pipe.fileHandleForReading) { try writer.write($0) }
         process.waitUntilExit()
         try pipe.fileHandleForReading.close()
         XCTAssertEqual(process.terminationStatus, 0)
         XCTAssertEqual(try String(contentsOfFile: path), "stdout\nstderr\n")
+    }
+
+    /// A running core's output reaches the file at once, not after 64 KB or exit (diagnostics
+    /// bundles used to miss the minutes before they were taken).
+    func testOutputReachesTheFileWhileTheProcessKeepsRunning() throws {
+        let path = try directory().appendingPathComponent("core.log").path
+        let writer = try RotatingCoreLog(path: path)
+        let pipe = Pipe(), process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "printf 'first line\\n'; sleep 30"]
+        process.standardOutput = pipe; process.standardError = pipe
+        try process.run()
+        addTeardownBlock { if process.isRunning { process.terminate() } }
+        try pipe.fileHandleForWriting.close()
+        let written = expectation(description: "first line written")
+        DispatchQueue.global().async {
+            try? drainPipe(pipe.fileHandleForReading) { data in
+                try writer.write(data)
+                if (try? String(contentsOfFile: path)) == "first line\n" { written.fulfill() }
+            }
+        }
+        wait(for: [written], timeout: 5)
+        XCTAssertTrue(process.isRunning)
+        process.terminate(); process.waitUntilExit()
     }
 
     func testAdoptingOldUnboundedLogEnforcesBudget() throws {
