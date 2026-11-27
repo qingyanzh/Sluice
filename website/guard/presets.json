@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-16",
+  "updated": "2026-11-27",
   "presets": {
     "chatgpt": {
       "domains": [
@@ -78,6 +78,7 @@
     "gemini": {
       "domains": [
         "gemini.google.com",
+        "antigravity.google",
         "aistudio.google.com",
         "generativelanguage.googleapis.com",
         "notebooklm.google.com",
@@ -93,7 +94,8 @@
       ],
       "apps": [
         "com.google.geminimacos",
-        "npm:@google/gemini-cli"
+        "npm:@google/gemini-cli",
+        "com.google.antigravity"
       ],
       "companions": [
         "oauth2.googleapis.com",
@@ -105,7 +107,8 @@
         "gstatic.com"
       ],
       "app-prefixes": [
-        "com.google.gemini"
+        "com.google.gemini",
+        "com.google.antigravity"
       ]
     },
     "grok": {

@@ -7,10 +7,10 @@
   <meta name="description" content="Sluice 是一款原生 macOS 规则代理：订阅只提供节点，策略组自己编写，规则决定每条连接的去向。">
   <link rel="icon" href="assets/favicon.png">
   <link rel="stylesheet" href="assets/site.css?v=20261127055128">
-  <link rel="stylesheet" href="assets/home.css?v=20261113233000">
-  <script src="assets/i18n.js?v=20261127055128" defer></script>
+  <link rel="stylesheet" href="assets/home.css?v=20261127200000">
+  <script src="assets/i18n.js?v=20261127200000" defer></script>
   <script src="assets/site.js?v=20261127055128" defer></script>
-  <script src="assets/home.js?v=20261113233000" defer></script>
+  <script src="assets/home.js?v=20261127200000" defer></script>
 </head>
 <body data-page="home" data-title="title.home">
   <header class="site-header">
@@ -51,13 +51,15 @@
           <div class="mock-bar"><i></i><i></i><i></i><span class="mock-title">Sluice</span><span class="mock-pill on" data-i18n="mock.proxyOn">系统代理</span></div>
           <div class="mock-body">
             <div class="mock-side">
+              <small data-i18n="mock.overview">概览</small>
               <div class="on" data-i18n="mock.activity">活动</div>
-              <small data-i18n="mock.proxy">代理</small>
               <div data-i18n="mock.requests">请求</div>
+              <div data-i18n="mock.logs">日志</div>
+              <small data-i18n="mock.proxy">代理</small>
               <div data-i18n="mock.policy">策略</div>
-              <div data-i18n="mock.subscriptions">订阅</div>
               <div data-i18n="mock.nodes">节点</div>
               <div data-i18n="mock.rules">规则</div>
+              <div data-i18n="mock.guard">出口守护</div>
             </div>
             <div class="mock-main">
               <div class="mock-card mock-state">
@@ -418,12 +420,40 @@ SSID:Office-* = 10.0.0.53</code></pre>
       </div>
     </section>
 
+    <section class="block" id="guard">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow" data-i18n="guard.eyebrow">出口守护</span>
+          <h2 data-i18n="guard.title">对出口地区敏感的服务，始终从同一个出口出去</h2>
+          <p data-i18n="guard.lead">为 ChatGPT、Claude、Gemini 等服务指定出口。应用、命令行工具和网页的连接都按守护转发，出口地区不对或绕过代理时立即拦下。</p>
+        </div>
+        <div class="ext-grid">
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark">1</span><h3 data-i18n="guard.c1">按服务守护</h3></div>
+            <ul>
+              <li data-i18n="guard.c1a">内置常用服务的应用、域名与开发者签名，清单随服务器更新</li>
+              <li data-i18n="guard.c1b">新装的同厂商应用自动纳入，访问守护域名的陌生程序会被提示</li>
+              <li data-i18n="guard.c1c">桌面应用、命令行工具与网页登录共用同一个出口</li>
+            </ul>
+          </article>
+          <article class="ext-card">
+            <div class="ext-head"><span class="ext-mark alt">2</span><h3 data-i18n="guard.c2">复核与断网保护</h3></div>
+            <ul>
+              <li data-i18n="guard.c2a">每条连接按守护重新复核，不合规的立即断开</li>
+              <li data-i18n="guard.c2b">检查本机所有连接，发现绕过代理的流量会记录并提醒</li>
+              <li data-i18n="guard.c2c">严格模式下出口异常时自动开启增强模式与断网保护</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <section class="block" id="extensions">
       <div class="wrap">
         <div class="section-head">
           <span class="eyebrow" data-i18n="ext.eyebrow">扩展</span>
           <h2 data-i18n="ext.title">桌面 AI 应用的账号，也归到一处</h2>
-          <p data-i18n="ext.lead">在「扩展」页管理 ChatGPT 和 Claude 桌面应用的登录。扩展单独安装，不需要的人不会多装任何东西。</p>
+          <p data-i18n="ext.lead">在「账号切换」页管理 ChatGPT 和 Claude 桌面应用的登录，并查看各账号的 Token 用量。扩展单独安装，不需要的人不会多装任何东西。</p>
         </div>
         <div class="ext-grid">
           <article class="ext-card">
@@ -439,10 +469,11 @@ SSID:Office-* = 10.0.0.53</code></pre>
             <ul>
               <li data-i18n="ext.claude1">每个账号使用独立的数据文件夹，互不干扰</li>
               <li data-i18n="ext.claude2">自动读取登录邮箱、官方方案和额度，无需填写备注</li>
-              <li data-i18n="ext.claude3">API Key 登录显示为按量计费，密钥留在 Claude 自己的配置里</li>
+              <li data-i18n="ext.claude3">额度将用完时提醒，并推荐额度最多的账号</li>
             </ul>
           </article>
         </div>
+        <p class="ext-note" data-i18n="ext.tokens">Token 用量读取 Codex 与 Claude Code 的本机日志，按日、周、月汇总到模型、来源和账号；日志删除后数字仍然保留。</p>
         <p class="ext-note" data-i18n="ext.note">账号凭据保存在 macOS 钥匙串中，不会上传。更新 Sluice 不会替换已安装的扩展。</p>
       </div>
     </section>
@@ -462,10 +493,10 @@ SSID:Office-* = 10.0.0.53</code></pre>
             <p data-i18n="start.s2t">用邮箱和验证码注册，保存好生成的账户密钥，在 Sluice 里用邮箱和密钥登录，开始 14 天免费试用。</p>
             <small data-i18n="start.s2tip">没有密码要记，密钥只显示一次，可以复制或下载保存。</small></div></li>
           <li><span class="dot"></span><div class="tl-card"><span class="n">3</span><h3 data-i18n="start.s3">导入节点</h3>
-            <p data-i18n="start.s3t">在「节点」页添加订阅地址，或粘贴一条分享链接；已经有完整配置的话，在「配置」页一键导入。</p>
-            <small data-i18n="start.s3tip">在节点页点「测试全部」，先确认节点可用。</small></div></li>
-          <li><span class="dot"></span><div class="tl-card"><span class="n">4</span><h3 data-i18n="start.s4">整理策略组与规则</h3>
-            <p data-i18n="start.s4t">默认配置已经包含常用的直连规则和一个 Proxy 策略组，可以直接用；需要时再新建策略组，或在请求页右键把常用站点变成规则。</p>
+            <p data-i18n="start.s3t">在「节点」页添加订阅地址，或粘贴分享链接；其他客户端的配置文件也可以导入，Sluice 只取其中的节点。</p>
+            <small data-i18n="start.s3tip">在节点页点「测试延迟」，先确认节点可用。</small></div></li>
+          <li><span class="dot"></span><div class="tl-card"><span class="n">4</span><h3 data-i18n="start.s4">选择配置</h3>
+            <p data-i18n="start.s4t">新手选智能配置，分流规则由 Sluice 托管、随模板更新；想自己掌控就用自定义配置，从空白或 Sluice 规则开始编写策略组和规则。</p>
             <small data-i18n="start.s4tip">「策略」页可以随时看到每类流量最终从哪里出去。</small></div></li>
           <li><span class="dot"></span><div class="tl-card"><span class="n">5</span><h3 data-i18n="start.s5">开启代理</h3>
             <p data-i18n="start.s5t">点工具栏的「系统代理」开始接管。遇到终端、游戏这类不读系统代理的应用，再打开「增强模式」。</p>

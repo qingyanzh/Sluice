@@ -73,6 +73,19 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     var usesDefaultDirectory: Bool { root.resolvingSymlinksInPath().path == defaultRoot.resolvingSymlinksInPath().path }
+    /// Only operations the user started block the controls; a quota refresh in the
+    /// background never dims or disables the page.
+    var blocksInput: Bool { busy && !isRefreshing }
+
+    /// A user action takes over from a background quota refresh: the refresh is cancelled
+    /// (the last snapshot stays) and the action starts once it has stopped.
+    func preemptRefresh() async {
+        guard busy, isRefreshing else { return }
+        cancelRequested = true; worker?.cancel()
+        while busy && isRefreshing { try? await Task.sleep(for: .milliseconds(40)) }
+        cancelRequested = false
+    }
+
     var canCancel: Bool { switchPhase != .activating && switchPhase != .opening }
     private func receiptURL(in directory: URL) -> URL { directory.appendingPathComponent("installed.json") }
     private func receipt() throws -> Receipt { try Self.receipt(in: root) }
@@ -385,6 +398,7 @@ final class CodexExtensionManager: ObservableObject {
 
     func perform(_ request: CodexExtensionRequest) async {
         guard kind == .codex else { return }
+        await preemptRefresh()
         if request.action == .activate, let id = request.accountID {
             await switchAccount(to: id)
             return
@@ -584,6 +598,8 @@ final class CodexExtensionManager: ObservableObject {
         guard kind == .claude, installed, enabled else {
             throw ClaudeUsage.Failure(message: "请先安装并启用 Claude 账号扩展")
         }
+        let backgroundRead = requested.action == .desktopStatus || requested.action == .desktopUsage
+        if !backgroundRead { await preemptRefresh() }
         guard !busy else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
         let queriesNetwork = [.desktopUsage, .codeUsage, .resolveSource].contains(requested.action)
         let desktopPID = queriesNetwork ? ClaudeDesktopSession.runningPID : nil

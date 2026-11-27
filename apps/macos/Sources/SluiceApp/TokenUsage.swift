@@ -39,6 +39,83 @@ struct TokenEvent: Equatable, Sendable {
     /// history into resumed sessions, so a message is counted once across all files.
     let id: String?
     let counts: TokenCounts
+    /// Who was signed in when Sluice read the line (`TokenLogins`): the logs name no login, so
+    /// Sluice notes it as it reads and keeps it in the ledger. Nil for lines read before Sluice
+    /// did this, or read too long after they were written to be sure.
+    var login: String? = nil
+}
+
+/// The login each tool was using when Sluice read its logs. Neither tool writes the account into
+/// its session logs (Claude Code writes none; Codex only the workspace, which several logins can
+/// share), so the account is taken from the tool's own sign-in at the time a line is read: Sluice
+/// reads the appended lines every 5 minutes, so a fresh line was written under that login.
+///
+/// Values: `email:<address>` for a command-line login, `desktop:<key>` for the saved Claude
+/// account open in the Claude app (`ClaudeAccountTimeline`).
+enum TokenLogins {
+    /// A line written longer ago than this, when first read, may predate a switch: not stamped.
+    static let freshness: TimeInterval = 20 * 60
+
+    struct Snapshot: Sendable {
+        var codexEmail: String?
+        var claudeEmail: String?
+        var timeline = ClaudeAccountTimeline()
+    }
+
+    static func current(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                        defaults: UserDefaults = .standard) -> Snapshot {
+        Snapshot(codexEmail: codexEmail(home.appendingPathComponent(".codex/auth.json")),
+                 claudeEmail: claudeEmail(home.appendingPathComponent(".claude.json")),
+                 timeline: ClaudeAccountTimeline.load(defaults))
+    }
+
+    /// The login an event read now belongs to.
+    static func stamp(_ event: TokenEvent, tool: TokenTool, logins: Snapshot, now: Date) -> String? {
+        if tool == .claude, event.source == "claude-desktop" {
+            // The Claude app's Code runs under the account open in the app, whenever it was.
+            return logins.timeline.account(at: event.date).map { "desktop:" + $0 }
+        }
+        guard now.timeIntervalSince(event.date) <= freshness else { return nil }
+        let email = tool == .codex ? logins.codexEmail : logins.claudeEmail
+        return email.map { "email:" + $0 }
+    }
+
+    /// `~/.claude.json`: `oauthAccount.emailAddress`, the `claude` command's own login.
+    static func claudeEmail(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = object["oauthAccount"] as? [String: Any],
+              let email = account["emailAddress"] as? String, !email.isEmpty else { return nil }
+        return email.lowercased()
+    }
+
+    /// `~/.codex/auth.json`: the email claim of the ChatGPT sign-in's ID token.
+    static func codexEmail(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = object["tokens"] as? [String: Any],
+              let token = tokens["id_token"] as? String else { return nil }
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        guard let payload = Data(base64Encoded: base64),
+              let claims = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let email = claims["email"] as? String, !email.isEmpty else { return nil }
+        return email.lowercased()
+    }
+
+    /// The address in an `email:` login.
+    static func email(_ login: String?) -> String? {
+        guard let login, login.hasPrefix("email:") else { return nil }
+        return String(login.dropFirst(6))
+    }
+
+    /// The saved Claude account key in a `desktop:` login.
+    static func desktopKey(_ login: String?) -> String? {
+        guard let login, login.hasPrefix("desktop:") else { return nil }
+        return String(login.dropFirst(8))
+    }
 }
 
 enum TokenLogParser {
@@ -141,6 +218,8 @@ struct TokenLedger: Codable, Equatable, Sendable {
         var source: String
         var model: String
         var account: String?
+        /// `TokenEvent.login`; absent in ledgers written before logins were noted.
+        var login: String? = nil
         var input: Int
         var cacheRead: Int
         var cacheWrite: Int
@@ -169,11 +248,11 @@ struct TokenLedger: Codable, Equatable, Sendable {
             // Claude attribution follows account switches within a five-minute slot.
             let t = Int(event.date.timeIntervalSince1970) / slotLength * slotLength
             let attributionTime = tool == .claude ? event.date.timeIntervalSince1970 : nil
-            let key = "\(t)|\(attributionTime ?? 0)|\(event.source)|\(event.model)|\(event.account ?? "")"
+            let key = "\(t)|\(attributionTime ?? 0)|\(event.source)|\(event.model)|\(event.account ?? "")|\(event.login ?? "")"
             if slots[key] == nil {
                 order.append(key)
                 slots[key] = Slot(t: t, attributionTime: attributionTime, source: event.source, model: event.model, account: event.account,
-                                  input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
+                                  login: event.login, input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
             }
             let slot = slots[key]!
             let counts = TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output) + event.counts
@@ -190,7 +269,8 @@ struct TokenLedger: Codable, Equatable, Sendable {
         file.slots.map { slot in
             TokenEvent(date: Date(timeIntervalSince1970: slot.attributionTime ?? TimeInterval(slot.t)), source: slot.source, model: slot.model,
                        account: slot.account, id: nil,
-                       counts: TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output))
+                       counts: TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output),
+                       login: slot.login)
         }
     }
 
@@ -247,13 +327,16 @@ actor TokenLogScanner {
     private let roots: [Root]
     private let horizon: TimeInterval
     private let ledgerURL: URL?
+    private let logins: @Sendable () -> TokenLogins.Snapshot
     private var ledger: TokenLedger?
     private var files: [String: FileState] = [:]
 
-    init(roots: [Root], horizon: TimeInterval = TokenReport.horizon, ledgerURL: URL? = nil) {
+    init(roots: [Root], horizon: TimeInterval = TokenReport.horizon, ledgerURL: URL? = nil,
+         logins: @escaping @Sendable () -> TokenLogins.Snapshot = { TokenLogins.Snapshot() }) {
         self.roots = roots
         self.horizon = horizon
         self.ledgerURL = ledgerURL
+        self.logins = logins
     }
 
     static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TokenLogScanner {
@@ -261,13 +344,14 @@ actor TokenLogScanner {
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/sessions")),
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/archived_sessions")),
             Root(tool: .claude, directory: home.appendingPathComponent(".claude/projects")),
-        ], ledgerURL: TokenLedger.standardURL)
+        ], ledgerURL: TokenLedger.standardURL, logins: { TokenLogins.current(home: home) })
     }
 
     /// Every event of the last `horizon`, per tool, with Claude's repeated messages counted once:
     /// from the logs still on disk, and from the ledger for logs that are gone.
     func scan(now: Date = .now) -> [TokenTool: [TokenEvent]] {
         let since = now.addingTimeInterval(-horizon)
+        let signedIn = logins()
         var stored = ledger ?? ledgerURL.map(TokenLedger.load) ?? TokenLedger()
         stored.prune(since: since)
         var found: [(root: Root, url: URL, key: String)] = []
@@ -292,7 +376,7 @@ actor TokenLogScanner {
         }
         for (root, url, key) in found {
             var counted: [TokenEvent] = []
-            for event in read(url, tool: root.tool, since: since) {
+            for event in read(url, tool: root.tool, since: since, logins: signedIn, now: now) {
                 if let id = event.id {
                     guard seen.insert(root.tool.rawValue + id).inserted else { continue }
                 }
@@ -333,7 +417,7 @@ actor TokenLogScanner {
         return found.sorted { $0.path < $1.path }
     }
 
-    private func read(_ url: URL, tool: TokenTool, since: Date) -> [TokenEvent] {
+    private func read(_ url: URL, tool: TokenTool, since: Date, logins: TokenLogins.Snapshot, now: Date) -> [TokenEvent] {
         let path = url.path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
@@ -374,7 +458,11 @@ actor TokenLogScanner {
                             let event = tool == .codex ? TokenLogParser.codexLine(state.partial, state: &state.codex)
                                 : TokenLogParser.claudeLine(state.partial)
                             // Parsing old totals still advances Codex's cumulative baseline.
-                            if let event, event.date >= since { state.events.append(event) }
+                            if var event, event.date >= since {
+                                // Noted once, when the line is first read; kept with the event.
+                                event.login = TokenLogins.stamp(event, tool: tool, logins: logins, now: now)
+                                state.events.append(event)
+                            }
                         }
                         state.partial = Data()
                         state.skippingLongLine = false
@@ -492,7 +580,8 @@ struct TokenReport: Equatable, Sendable {
         }
     }
 
-    static let unattributed = "未区分账号"
+    /// Lines Sluice read before it noted logins, or read too long after they were written.
+    static let unattributed = "未记录账号"
 
     /// The log's name for a client, as people know it.
     static func sourceName(_ raw: String, tool: TokenTool) -> String {
@@ -539,7 +628,7 @@ struct TokenReport: Equatable, Sendable {
 
 /// When each saved Claude account was the one open in the Claude app, so the app's Code
 /// tokens (`claude-desktop`) can be told apart by account. Kept from the moment Sluice first
-/// saw a switch; earlier tokens, and the `claude` command (its own login), stay unattributed.
+/// saw a switch. Lines read now carry their login (`TokenLogins`); the timeline serves older ones.
 struct ClaudeAccountTimeline: Codable, Equatable, Sendable {
     struct Mark: Codable, Equatable, Sendable {
         let date: Date

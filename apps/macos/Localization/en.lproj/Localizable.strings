@@ -2064,7 +2064,7 @@
 "统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话" = "Codex sessions on this Mac (the ChatGPT app and the codex command); ordinary chats excluded";
 "统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话" = "Claude Code sessions on this Mac (the Claude app and the claude command); ordinary chats excluded";
 "未保存的账号" = "Unsaved account";
-"未区分账号" = "Not attributed";
+"未记录账号" = "Account not recorded";
 "未知模型" = "Unknown model";
 "ChatGPT 应用" = "ChatGPT app";
 "Codex 命令行" = "Codex CLI";
@@ -3162,3 +3162,7 @@
 "模板改了策略组名称，本机修改的版本没能跟着改名" = "The template renamed a policy group, but your local version could not be renamed with it";
 "模板改了策略组名称，本机修改的版本已跟着改名" = "The template renamed a policy group; your local version was renamed with it";
 "当前配置只选了这个订阅的部分节点，新节点不会自动加入；需要时在“配置 → 使用节点”里勾选" = "The current profile uses only some of this subscription’s nodes, so new nodes do not join it; tick them in Profile → Nodes Used if you want them";
+"按应用或主机筛选请求的侧栏" = "Sidebar that filters requests by app or host";
+"HTTPS 解密、清除请求与重载配置" = "HTTPS decryption, clearing requests and reloading the profile";
+"点击节点切换" = "Click a node to switch";
+"启动代理后可切换" = "Start the proxy to switch";

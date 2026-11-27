@@ -47,19 +47,34 @@ final class TokenUsageStore: ObservableObject {
 
     // MARK: accounts
 
-    /// A Codex session names the ChatGPT account it ran under (`creator_account_id`), which is
-    /// the saved account's `workspace`. Two saved logins in one workspace cannot be told apart.
+    /// The saved ChatGPT account an event belongs to. The login Sluice noted when it read the
+    /// line comes first (the saved account with that email, or the email itself); older lines
+    /// fall back to the session's workspace (`creator_account_id`), which names an account only
+    /// when one saved login is in it.
     static func codexAccount(_ event: TokenEvent, accounts: [CodexAccount]) -> String? {
+        if let email = TokenLogins.email(event.login) {
+            return accounts.first { !$0.usesAPIKey && $0.email.lowercased() == email }?.label ?? email
+        }
         guard let id = event.account, !id.isEmpty else { return nil }
         let matches = accounts.filter { !$0.usesAPIKey && $0.workspace == id }
         if matches.count == 1 { return matches[0].label }
         return matches.isEmpty ? L("未保存的账号") : nil
     }
 
-    /// Only the Claude app's own Code runs under the account open in the app; the `claude`
-    /// command signs in by itself. With a single saved account every app token is that account's,
-    /// including those from before Sluice began noting which account was open.
+    /// Whether an event is this saved ChatGPT account's.
+    static func isCodexAccount(_ event: TokenEvent, _ account: CodexAccount, among accounts: [CodexAccount]) -> Bool {
+        if let email = TokenLogins.email(event.login) { return account.email.lowercased() == email }
+        return !account.workspace.isEmpty && event.account == account.workspace
+            && accounts.filter({ !$0.usesAPIKey && $0.workspace == account.workspace }).count == 1
+    }
+
+    /// Who a Claude event belongs to: a saved account's key (the Claude app's Code runs under
+    /// the account open in the app), or the `claude` command's own login as `email:<address>`.
+    /// Lines read before Sluice noted logins fall back to the account timeline; with a single
+    /// saved account every app token is that account's.
     static func claudeAccountKey(_ event: TokenEvent, timeline: ClaudeAccountTimeline, soleAccount: String? = nil) -> String? {
+        if let key = TokenLogins.desktopKey(event.login) { return key }
+        if let login = event.login, TokenLogins.email(login) != nil { return login }
         guard event.source == "claude-desktop" else { return nil }
         return soleAccount ?? timeline.account(at: event.date)
     }

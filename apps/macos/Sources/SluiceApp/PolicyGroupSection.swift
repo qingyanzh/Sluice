@@ -343,6 +343,15 @@ struct PolicyGroupCard: View {
                     Text(subline).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
+                // The group's test sits with its other actions in the header, as an icon.
+                Button { core.test(group: group.group) } label: {
+                    Image(systemName: "speedometer").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(testing ? DS.accent : DS.ink2)
+                        .symbolEffect(.pulse, isActive: testing)
+                }
+                .buttonStyle(RoundIconStyle())
+                .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
+                .actionHelp(testing ? "测试中…" : "测试", detail: "测试这个策略组里每个选项的延迟")
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
                         Button("查看节点") { showingMembers = true }
@@ -363,7 +372,7 @@ struct PolicyGroupCard: View {
                     .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
                 }
             }
-            Spacer(minLength: 10)
+            Color.clear.frame(height: 12)
             // What the group uses now, the figure people look for. A manual group switches
             // right here: the row is a menu of its members.
             if canSwitch {
@@ -388,34 +397,23 @@ struct PolicyGroupCard: View {
                 currentRow(current: current, testing: testing, menu: false)
             }
             memberPreview.padding(.top, 6)
-            Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
-                    .foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
-                Spacer(minLength: 6)
-                Button(testing ? "测试中…" : "测试") { core.test(group: group.group) }
-                    .buttonStyle(SecondaryCapsuleStyle()).controlSize(.small)
-                    .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
-                    .appHelp("测试这个策略组里每个选项的延迟")
-            }
+            Spacer(minLength: 10)
+            Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
+                .foregroundStyle(failed == 0 ? DS.ink3 : failed == tested ? DS.fail : DS.warn)
+                .padding(.horizontal, 10)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: Self.cardHeight, maxHeight: Self.cardHeight, alignment: .topLeading)
+        // As tall as its content; `EqualRowGrid` makes the cards of one row the same height.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
         .contentShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .onHover { hovering = $0 }
         .onTapGesture { showingMembers = true }
         .appHelp(L("点击查看全部节点"))
         .accessibilityAction(named: L("查看节点")) { showingMembers = true }
-        .solidPopover(isPresented: $showingMembers, arrowEdge: .trailing) {
-            ScrollView {
-                GroupSection(group: group, filter: filter, interactive: true, usage: usage, embedded: true)
-                    .environment(\.onCard, true)
-            }
-            .nestedScroll()
-            .frame(width: 560).frame(maxHeight: 560)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(4)
+        // Every member in a sheet of its own: a list, not tiles floating over the next cards.
+        .sheet(isPresented: $showingMembers) {
+            GroupMembersSheet(group: group, usage: usage).environmentObject(core)
         }
     }
 
@@ -445,10 +443,8 @@ struct PolicyGroupCard: View {
                 Button(L("还有 \(others.count - shown.count) 个…")) { showingMembers = true }
                     .inlineLink().padding(.horizontal, 10).frame(height: Self.previewRowHeight - 6)
             }
-            Spacer(minLength: 0)
         }
-        .frame(height: CGFloat(Self.previewCount) * Self.previewRowHeight, alignment: .top)
-        .clipped()
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     /// A manual group of a running core switches from the card itself.
@@ -486,10 +482,165 @@ struct PolicyGroupCard: View {
 }
 
 
+/// A group's members as a sheet, opened from its card: a header saying how the group chooses,
+/// a search field, one row per member (the current one checked, each with its latency; a
+/// manual group of a running core switches by clicking a row) and the group's test.
+struct GroupMembersSheet: View {
+    @EnvironmentObject var core: Core
+    @Environment(\.dismiss) private var dismiss
+    let group: PolicyGroup
+    var usage: String? = nil
+    @State private var filter = ""
+
+    private var canSwitch: Bool { group.isSelectable && core.state == .running }
+    private var testing: Bool { core.testingGroups.contains(group.group) }
+
+    private var shown: [GroupOption] {
+        guard !filter.isEmpty else { return group.options }
+        return group.options.filter { subscriptionNodeLabel($0.name).localizedCaseInsensitiveContains(filter) }
+    }
+
+    private var detail: String {
+        var parts = [L(GroupSection.kindLabel(group.type))]
+        parts.append(group.isSelectable
+            ? L(core.state == .running ? "点击节点切换" : "启动代理后可切换")
+            : L(GroupSection.orderHint(group.type)))
+        if let usage { parts.append(usage) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                IconTile(symbol: GroupSection.kindIcon(group.type), size: 36, tint: GroupSection.kindTint(group.type))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(subscriptionShortLabel(group.group)).font(DS.sheetTitle).lineLimit(1).truncationMode(.middle)
+                    Text(detail).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2)
+                }
+                Spacer(minLength: 12)
+                Text(L("\(group.options.count) 个选项")).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
+            }
+            if group.options.count > 6 { SearchField(prompt: "搜索节点", text: $filter, width: nil) }
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(shown, id: \.name) { option in row(option) }
+                    if shown.isEmpty {
+                        Text(L("没有匹配的节点")).font(DS.small).foregroundStyle(DS.ink3)
+                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    }
+                }
+                .padding(4)
+            }
+            .frame(minHeight: 120, maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            HStack(spacing: 8) {
+                if testing { ProgressView().controlSize(.small) }
+                Button(testing ? "测试中…" : "测试延迟") { core.test(group: group.group) }
+                    .glassButton()
+                    .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
+                    .appHelp("测试这个策略组里每个选项的延迟")
+                Spacer()
+                Button("完成") { dismiss() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(DS.sheetInset)
+        .frame(width: 520)
+    }
+
+    private func row(_ option: GroupOption) -> some View {
+        GroupMemberRow(group: group, option: option, canSwitch: canSwitch,
+                       testing: testing || core.testingNodes.contains(option.name))
+    }
+}
+
+private struct GroupMemberRow: View {
+    @EnvironmentObject var core: Core
+    let group: PolicyGroup
+    let option: GroupOption
+    let canSwitch: Bool
+    let testing: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let chosen = group.selected == option.name
+        let content = HStack(spacing: 10) {
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DS.accent)
+                .opacity(chosen ? 1 : 0).frame(width: 14)
+            Text(subscriptionShortLabel(option.name)).font(chosen ? DS.labelStrong : DS.label)
+                .foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let error = option.error, (option.latencyMs ?? 0) < 0 {
+                Image(systemName: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.fail).appHelp(error)
+            }
+            LatencyBadge(latency: option.latencyMs, testing: testing)
+        }
+        .padding(.horizontal, 10).frame(height: 34)
+        .rowHighlight(selected: chosen, hovering: hovering && canSwitch, in: RoundedRectangle(cornerRadius: DS.smallRadius - 2, style: .continuous))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .appHelp(subscriptionNodeLabel(option.name))
+        .contextMenu {
+            Button(core.testingNodes.contains(option.name) ? "测试中…" : "测试节点") { core.test(node: option.name) }
+                .disabled(!core.canTestNodes || core.testingNodes.contains(option.name))
+        }
+        if canSwitch {
+            Button { if !chosen { core.select(group: group.group, option: option.name) } } label: { content }
+                .buttonStyle(PressableStyle()).disabled(core.reloading || core.restarting)
+        } else { content }
+    }
+}
+
 /// The group's own card on a page; none inside a popover, which is the surface there.
 private struct GroupCardSurface: ViewModifier {
     let embedded: Bool
     func body(content: Content) -> some View {
         if embedded { content } else { content.glass() }
+    }
+}
+
+
+/// Cards in as many columns as fit (each at least `minimum` wide), every card of a row as tall
+/// as the tallest one in it: rows of small groups stay short, and cards side by side line up.
+struct EqualRowGrid: Layout {
+    var minimum: CGFloat = 260
+    var spacing: CGFloat = DS.gap
+
+    private func columns(_ width: CGFloat) -> Int {
+        guard width.isFinite, width > 0 else { return 1 }
+        return max(1, Int((width + spacing) / (minimum + spacing)))
+    }
+
+    private func rows(_ subviews: Subviews, width: CGFloat) -> (column: CGFloat, heights: [CGFloat], count: Int) {
+        let count = columns(width)
+        let column = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
+        var heights: [CGFloat] = []
+        for start in stride(from: 0, to: subviews.count, by: count) {
+            let row = subviews[start..<min(start + count, subviews.count)]
+            heights.append(row.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height }.max() ?? 0)
+        }
+        return (column, heights, count)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // Unbounded or unknown (a scroll view measuring): three columns' worth.
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? (minimum * 3 + spacing * 2)
+        let layout = rows(subviews, width: width)
+        let height = layout.heights.reduce(0, +) + spacing * CGFloat(max(0, layout.heights.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = rows(subviews, width: bounds.width)
+        var y = bounds.minY
+        for (rowIndex, height) in layout.heights.enumerated() {
+            for column in 0..<layout.count {
+                let index = rowIndex * layout.count + column
+                guard index < subviews.count else { break }
+                let x = bounds.minX + CGFloat(column) * (layout.column + spacing)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: layout.column, height: height))
+            }
+            y += height + spacing
+        }
     }
 }
