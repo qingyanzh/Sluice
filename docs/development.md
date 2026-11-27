@@ -7,8 +7,8 @@
 ## 当前状态（2026-11-27）
 
 - **已发布**：正式版 2.0.5（2026-11-27，发布提交 `891e8c3`）。官网、三个签名 Sparkle 更新源、模板 `2026112501`（最低应用 2.0.3）和签名 GeoSite 均已上线；服务端仍为 schema 13。各版本的提交、构建号和回滚备份见“发布历史”。
-- **`main` 上未发布的改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
-- **安装包**：`dist/Sluice-2.0.5-{intel,universal}.dmg` 是发布包；`dist/Sluice-2.0.5-apple-silicon.dmg` 已换成 Claude 共用会话的测试包（构建号 `20261127151317`），发布的那份在 `dist/archive/Sluice-2.0.5-apple-silicon-release.dmg`。全部 ad-hoc 签名、带 hardened runtime，未公证。
+- **2.0.6 所含主线改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
+- **2.0.6 发布进行中**：基于 GitHub 最新主线 `448df78`，版本已同步为 2.0.6。三架构共用构建号 `20261127183404`（UTC），三架构打包和签名核验完成，等待部署。服务端订单处理与依赖有变化，Linux 服务单任务构建中，切换前要验证数据库副本；数据库预期继续为 schema 13。
 - **只在本机的测试数据**（均被忽略）：截图基准图 `apps/macos/Tests/SluiceAppTests/Snapshots/`（`SnapshotBaseline` 比较用）、模糊测试语料 `fuzz/corpus/`（`scripts/fuzz.sh` 用）。
 - **CI**：工作流已改好，但 GitHub 账单问题让 11 月 7 日以来所有任务在 3 秒内未启动即失败；需用户在 GitHub 的 Billing & plans 处理后 `gh workflow enable CI`。在此之前发布前按 `docs/release.md` 0.2 在本机跑同样的检查。
 - **需要真机确认**（本机按约定不开代理、不碰 Helper，见“验证 → 本机约束”）：
@@ -274,6 +274,16 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-27 发布 2.0.6（进行中）
+
+- **范围**：用户要求发布 GitHub 最新主线 `448df78`；包含结构化问题、术语与界面统一、mihomo 节点选项对照、Claude 共用 Code 会话、Observation/事件驱动优化、锁与依赖加固、进程内读取出口网络等改动。应用版本 2.0.6，三架构构建号 `20261127183404`（UTC）。
+- **部署前检查**：服务器无构建任务，无新的失败构建或传输残留；清理约 4.5 MB apt 下载缓存，保留服务 release 缓存及全部发布、回滚、数据库、备份、下载包和扩展。根盘可用约 22 GB、数据盘约 17 GB，两个服务正常。回滚备份 `/root/sluice-upgrade-backups/release-2.0.6.fh0k3olw` 含 SQLite 在线一致性快照（schema 13、完整性通过）和原官网、更新源、模板/GeoSite、服务二进制。
+- **本地验证**：`cargo test --locked` 内核 750 项通过/1 忽略，内核与服务端依赖审计及 Clippy 通过；本地服务端 67 项测试通过。Swift 选定测试 806 项/11 跳过/零失败（截图约束见下条）。网站 10 项、更新源 2 项和模板生成一致性检查通过。应用按本机约定排除 `MainFlowTests`、`TakeoverLifecycleTests`、`GlobalNodeTestTests`、`AppBatchRegressionTests`、`NodeLibraryCoreTests`、`NodeLibraryMigrationCoreTests`、`ProxyChainTests`，不安装应用、不操作 Helper、不启动代理内核或网络接管。GitHub CI 仍受账单限制，真机验收继续待专用机执行。
+
+- **截图基准**：首轮 Swift 有 11 处本机快照差异；目视核对是已合并的策略卡布局、按钮/日志文案、守护预设数量和样本数据变化，旧基准备份在 `/tmp/sluice-206-old-snapshot-baselines/` 后只更新对应的忽略目录基准。复跑仅剩账号页深色截图：`ExtensionsView` 读取本机持续增长的真实 Token 用量，不适合作为固定基准。最终用 `SLUICE_SNAPSHOT_FILTER` 检查其余页面与表单，选定测试 806 项/11 跳过/零失败；账号页动态数据截图仍记为未通过，没有改低阈值或改产品代码。
+
+- **安装包**：三份 DMG 的镜像、版本/构建号、架构、公钥、代码签名、hardened runtime 与 Helper RunAtLoad 全部通过；三个 DMG、两份模板与 GeoSite 的 Ed25519 签名用发布公钥独立验证通过。模板仍为 `2026112501`、最低应用 2.0.3，GeoSite 沿用既有签名数据；新内核对两套模板 67 个主机路由检查通过。网站 10 项与更新源 2 项测试在生成官网后再次通过。
 
 ### 2026-11-27 负载高时误判换网、断开全部受守护连接（根治）
 
