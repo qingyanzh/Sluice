@@ -98,7 +98,7 @@ struct EgressGuardView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(settings.entries.isEmpty ? L("选择要守护的服务") : L("受守护的服务")).font(DS.heading)
                     if settings.entries.isEmpty {
-                        Text("还没有守护任何服务，点按一个开始设置它允许的出口 IP").font(DS.small).foregroundStyle(DS.ink3)
+                        Text("暂无守护的服务，点按服务以设置允许的出口 IP").font(DS.small).foregroundStyle(DS.ink3)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -153,7 +153,7 @@ struct EgressGuardView: View {
             } cancel: { editing = nil }
             .environmentObject(core)
         }
-        .alert(String(format: L("移除 %@ 的出口守护？"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
             Button("移除", role: .destructive) {
                 if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }
@@ -1185,7 +1185,7 @@ struct EgressGuardEditor: View {
             }
             if customNodes.isEmpty {
                 Divider().opacity(0.6)
-                Text("还没有节点").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
+                Text("暂无节点").font(DS.small).foregroundStyle(DS.ink3).padding(.vertical, 12)
             }
             Divider().opacity(0.6)
             HStack(spacing: 12) {

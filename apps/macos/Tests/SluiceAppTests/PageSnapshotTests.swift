@@ -90,7 +90,7 @@ final class PageSnapshotTests: XCTestCase {
                 }
                 HStack(spacing: 10) {
                     TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: true) {}
-                    Button("保存当前账户") {}.glassButton()
+                    Button("保存当前账号") {}.glassButton()
                     Button("刷新状态") {}.glassButton()
                 }
                 HStack(spacing: 10) {
@@ -111,6 +111,16 @@ final class PageSnapshotTests: XCTestCase {
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("profile-history", AnyView(ProfileHistorySheet())),
+            ("new-profile", AnyView(NewProfileSheet())),
+            ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
+            ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), error: .explain("恢复原网络设置失败\nnetworksetup exited 1")), dismiss: {}, showLogs: {}))),
+            ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil))),
+            ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
+            ("dns-general", AnyView(DNSGeneralSheet(request: ProfilePageEdit(section: "General", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
+            ("rewrite-mitm", AnyView(RewriteMitmSheet(request: ProfilePageEdit(section: "MITM", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
+            ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
+            ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
+            ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),

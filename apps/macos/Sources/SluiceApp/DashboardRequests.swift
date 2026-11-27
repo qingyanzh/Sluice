@@ -353,7 +353,7 @@ struct DashboardDetailPanel: View {
                 .fixedSize()
             if !rules.isEmpty {
                 Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面"))
+                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
             }
             if let filter {
                 Menu {

@@ -139,7 +139,7 @@ struct SubscriptionTrafficCard: View {
                 }) { core.requestedPane = .subscriptions }
             }
         }
-        .confirmationDialog("重置订阅流量统计？", isPresented: $confirmReset, titleVisibility: .visible) {
+        .confirmationDialog("重置订阅流量统计", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("重置", role: .destructive) {
                 Task {
                     if let error = await core.resetSubscriptionTraffic() { core.lastActionError = "订阅流量没有重置：\(error)" }

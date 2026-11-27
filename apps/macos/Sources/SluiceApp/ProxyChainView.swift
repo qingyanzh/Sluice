@@ -171,21 +171,20 @@ struct ProxyChainEditor: View {
         self.path = path; self.snapshot = snapshot; self.originalName = originalName; self.inLibrary = inLibrary
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 14) {
                 SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: "配置链路节点", detail: "从不同订阅选择节点，按入口到出口的顺序连接")
                 SheetField(label: "链路名称", prompt: "例如 Chain", text: $group.name)
-            }.padding(24)
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                Text("拖拽左侧把手调整节点顺序").font(DS.small).foregroundStyle(DS.ink3).padding(.horizontal, 24)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                SheetLabel("节点顺序（拖动把手调整）")
                 ScrollView {
                     VStack(spacing: 4) {
                         ForEach($hops) { $hop in
                             let index = hops.firstIndex(where: { $0.id == hop.id }) ?? 0
                             HStack(spacing: 12) {
                                 Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
-                                    .frame(width: 28, height: 40).contentShape(Rectangle()).appHelp("拖拽调整顺序")
+                                    .frame(width: 28, height: 40).contentShape(Rectangle()).appHelp("拖动调整顺序")
                                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("proxyChainHops"))
                                         .onChanged { value in
                                             draggedHop = hop.id
@@ -218,15 +217,16 @@ struct ProxyChainEditor: View {
                                     Color.clear.preference(key: ProxyChainHopFrames.self, value: [hop.id: geometry.frame(in: .named("proxyChainHops"))])
                                 })
                         }
-                    }.padding(.horizontal, 8)
+                    }.padding(.vertical, 6)
                         .animation(.easeInOut(duration: 0.16), value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
-                if loading { ProgressView("正在读取节点…").controlSize(.small).padding(.horizontal, 24) }
+                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                    .groupedCard()
+                if loading { ProgressView("正在读取节点…").controlSize(.small) }
                 Button("添加中转", systemImage: "plus") { ProxyChainHop.insertRelay(in: &hops) }
-                    .glassButton().disabled(hops.count >= 16).padding(.horizontal, 24)
-            }.padding(.vertical, 16).frame(minHeight: 240, maxHeight: .infinity)
-            Divider()
+                    .glassButton().disabled(hops.count >= 16)
+            }.frame(minHeight: 240, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 12) {
                 DisclosureGroup("节点协议与使用范围") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -235,16 +235,16 @@ struct ProxyChainEditor: View {
                 }.font(DS.small)
                 Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
-                HStack {
-                    Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
+                HStack(spacing: 12) {
                     if inLibrary, let originalName {
                         Button(role: .destructive) { removal = LibraryRemoval(item: .chain(originalName), core: core) } label: { Label("删除", systemImage: "trash") }
                             .glassButton()
                     }
                     Spacer()
-                    Button("保存链路节点") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                    Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
+                    Button("保存") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
                 }
-            }.padding(24)
+            }
         }
         .resizableSheet(width: 760, minWidth: 650, minHeight: 540, idealHeight: 660)
         .disabled(saving).interactiveDismissDisabled(saving)

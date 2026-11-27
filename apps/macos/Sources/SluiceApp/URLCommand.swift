@@ -91,7 +91,7 @@ enum URLCommand: Equatable {
         case .mode(let mode): return String(format: L("出站模式改为%@"), L(mode.title))
         case .profile(let name): return String(format: L("切换到配置「%@」"), name)
         case .select(let group, let option): return String(format: L("策略组「%@」选择「%@」"), group, option)
-        case .reload: return L("重新载入配置")
+        case .reload: return L("重载配置")
         case .testAll: return L("测试全部节点延迟")
         case .updateSubscriptions: return L("更新全部订阅")
         }
@@ -128,8 +128,8 @@ enum URLCommand: Equatable {
         if risky || (command.changesSomething && !core.preferences.bool(forKey: allowKey)) {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
-            alert.messageText = L(risky ? "允许链接关闭保护？" : "允许链接控制 Sluice？")
-            alert.informativeText = String(format: L("一个链接（可能来自快捷指令、脚本或网页）请求：%@。"), command.summary)
+            alert.messageText = L(risky ? "允许链接关闭保护" : "允许链接控制 Sluice")
+            alert.informativeText = String(format: L("一个链接（可能来自快捷指令、脚本或网页）请求：%@"), command.summary)
                 + (risky ? "\n\n" + L("这会让流量不再经过 Sluice，出口守护和断网保护可能失效。这类操作每次都会询问。") : "")
             if risky { alert.alertStyle = .critical }
             alert.addButton(withTitle: L("允许"))

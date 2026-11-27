@@ -1393,8 +1393,8 @@ final class Core: ObservableObject {
             // A core warning the person has to act on: a DNS server their own rules refuse.
             if log.level == "WARN", log.message.contains("is rejected by your rules"),
                let server = log.message.components(separatedBy: "encrypted DNS server ").dropFirst().first?.split(separator: " ").first {
-                events.post(.warning, title: L("DNS 服务器 \(server) 被你的规则拒绝"),
-                            hint: L("它负责解析的域名无法解析。给它加一条走代理的规则，或关闭“加密 DNS 跟随出站模式”"),
+                events.post(.warning, title: L("DNS 服务器 \(server) 被规则拒绝"),
+                            hint: L("该服务器负责的域名无法解析。为它添加经代理的规则，或关闭“加密 DNS 跟随出站模式”"),
                             detail: log.message, key: "dns.refused.\(server)")
             }
             // Routing decisions include rejected requests, which have no active event.

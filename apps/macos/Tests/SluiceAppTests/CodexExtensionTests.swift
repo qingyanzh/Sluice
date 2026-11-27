@@ -50,10 +50,10 @@ final class CodexExtensionTests: XCTestCase {
 
     func testLegacyWorkerMessagesUseChatGPTDesktopNameAndKeepCodexCLIName() {
         XCTAssertEqual(
-            ChatGPTAccountCopy.workerMessage("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号。"),
+            ChatGPTAccountCopy.workerMessage("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号"),
             "请先退出 ChatGPT 并结束独立的 Codex CLI 任务，再切换账号"
         )
-        let configurationError = "无法读取 Codex 配置，请检查文件权限。"
+        let configurationError = "无法读取 Codex 配置，请检查文件权限"
         XCTAssertEqual(ChatGPTAccountCopy.workerMessage(configurationError), configurationError)
     }
 

@@ -7,7 +7,7 @@ import XCTest
 final class AppPerformanceTests: XCTestCase {
     @MainActor func testSearchControlUsesItsRequestedWidthWithoutOverflow() {
         for width: CGFloat in [160, 200, 240, 360] {
-            let controller = NSHostingController(rootView: SearchField(prompt: "搜索策略组或节点", text: .constant(""), width: width))
+            let controller = NSHostingController(rootView: SearchField(prompt: "搜索节点或策略组", text: .constant(""), width: width))
             let size = controller.sizeThatFits(in: NSSize(width: width, height: 40))
             XCTAssertEqual(size.width, width, accuracy: 0.5)
         }

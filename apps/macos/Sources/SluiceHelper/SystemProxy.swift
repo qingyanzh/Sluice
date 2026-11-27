@@ -50,11 +50,11 @@ enum HelperSystemProxy {
     private static func validate(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int) throws {
         func validate(_ host: String, _ port: Int) throws {
             guard (host.isEmpty && port == 0) || (["127.0.0.1", "::1"].contains(host) && (1...65535).contains(port)) else {
-                throw Failure(errorDescription: "系统代理只允许本机回环地址和有效端口。")
+                throw Failure(errorDescription: "系统代理只允许本机回环地址和有效端口")
             }
         }
         try validate(httpHost, httpPort); try validate(socksHost, socksPort)
-        guard !enabled || httpPort != 0 || socksPort != 0 else { throw Failure(errorDescription: "没有可用的代理监听端口。") }
+        guard !enabled || httpPort != 0 || socksPort != 0 else { throw Failure(errorDescription: "没有可用的代理监听端口") }
     }
 
     static func apply(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int) throws {
@@ -143,7 +143,7 @@ enum HelperSystemProxy {
         let before = try load()
         let next = plan(services: services, snapshots: before, enabled: enabled,
                         httpHost: httpHost, httpPort: httpPort, socksHost: socksHost, socksPort: socksPort)
-        if enabled && !services.contains(where: \.enabled) { throw Failure(errorDescription: "没有可设置系统代理的网络服务。") }
+        if enabled && !services.contains(where: \.enabled) { throw Failure(errorDescription: "没有可设置系统代理的网络服务") }
         // Persist the recovery journal before the first network write. A daemon
         // crash at any later point still leaves enough information to restore.
         try save(enabled ? next.snapshots : before)

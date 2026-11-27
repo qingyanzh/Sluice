@@ -64,9 +64,9 @@ struct ProfileOverviewCard: View {
 
     private var headline: String {
         switch kind {
-        case .smart: L("智能配置：策略组和规则由 Sluice 托管，模板更新后自动生效，你只需选择节点")
+        case .smart: L("智能配置：策略组和规则由 Sluice 托管，随模板自动更新，只需选择节点")
         case .managed: L("完整导入：策略组和规则跟随来源更新")
-        case .custom: L("自定义配置：策略组、规则、DNS 等都由这份配置自己决定")
+        case .custom: L("自定义配置：策略组、规则与 DNS 由这份配置定义")
         }
     }
 
@@ -83,7 +83,7 @@ struct ProfileOverviewCard: View {
         case .managed(let sources): return String(format: L("跟随 %@"), sources.joined(separator: "、"))
         case .custom:
             let config = StructuredConfig(text)
-            return String(format: L("本配置自己编写 · %lld 个策略组 · %lld 条规则"), config.groups.count, config.rules.count)
+            return String(format: L("自定义 · %lld 个策略组 · %lld 条规则"), config.groups.count, config.rules.count)
         }
     }
 

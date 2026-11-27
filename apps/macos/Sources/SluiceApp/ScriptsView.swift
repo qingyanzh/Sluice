@@ -16,7 +16,7 @@ struct ScriptsView: View {
             VStack(alignment: .leading, spacing: DS.gap) {
                 if let error { ErrorText(raw: error) }
                 if shown.isEmpty {
-                    EmptyState(icon: "curlybraces", title: L("没有脚本"), detail: L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"), action: nil).frame(height: 180).glass()
+                    EmptyState(icon: "curlybraces", title: L("暂无脚本"), detail: L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"), action: nil).frame(height: 180).glass()
                 }
                 ForEach(shown) { script in
                     VStack(alignment: .leading, spacing: DS.gap) {

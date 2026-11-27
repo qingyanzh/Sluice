@@ -48,15 +48,35 @@ final class ProfileHistoryTests: XCTestCase {
         XCTAssertEqual(big.map(\.change), [.same, .removed, .added, .same])
     }
 
-    func testAVersionIsNamedOnOneLineWithTheYearOnlyWhenItDiffers() {
+    func testTheSummaryAndTheLineMarksReadTheRestoreTheSameWay() {
+        // The version had gateway-mode, the saved profile does not: restoring brings it back.
+        let version = "[General]\nallow-lan = true\ngateway-mode = true\n"
+        let current = "[General]\nallow-lan = true\n"
+        let lines = ProfileHistory.restoring(version, over: current)
+        XCTAssertEqual(lines.filter { $0.change == .added }.map(\.text), ["gateway-mode = true"])
+        XCTAssertTrue(lines.filter { $0.change == .removed }.isEmpty)
+        let (added, removed) = ProfileHistory.counts(lines)
+        XCTAssertEqual(added, 1); XCTAssertEqual(removed, 0)
+        XCTAssertEqual(ProfileHistory.restoreSummary(added: added, removed: removed), L("恢复后加回 %lld 行").replacingOccurrences(of: "%lld", with: "1"))
+        XCTAssertEqual(ProfileHistory.restoreSummary(added: 0, removed: 0), L("与当前配置相同"))
+    }
+
+    func testVersionsAreGroupedByDayAndNamedByTimeWithinIt() {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
-        let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 23, minute: 49, second: 20))!
         let zh = Locale(identifier: "zh_CN")
-        let thisYear = ProfileHistory.rowTitle(date, now: date, calendar: calendar, locale: zh)
-        XCTAssertFalse(thisYear.contains("2026"), thisYear)
-        XCTAssertTrue(thisYear.contains("11月26日"), thisYear)
-        XCTAssertFalse(thisYear.contains("\n"))
-        let nextYear = calendar.date(byAdding: .year, value: 1, to: date)!
-        XCTAssertTrue(ProfileHistory.rowTitle(date, now: nextYear, calendar: calendar, locale: zh).contains("2026"))
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 10))!
+        func entry(_ day: Int, _ hour: Int) -> ProfileHistory.Entry {
+            ProfileHistory.Entry(url: URL(fileURLWithPath: "/v/\(day)-\(hour)"), date: calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour))!, size: 1)
+        }
+        let days = ProfileHistory.days([entry(27, 9), entry(27, 8), entry(26, 23), entry(20, 12)], calendar: calendar)
+        XCTAssertEqual(days.map(\.entries.count), [2, 1, 1])
+        XCTAssertEqual(ProfileHistory.dayTitle(days[0].day, now: now, calendar: calendar, locale: zh), L("今天"))
+        XCTAssertEqual(ProfileHistory.dayTitle(days[1].day, now: now, calendar: calendar, locale: zh), L("昨天"))
+        let older = ProfileHistory.dayTitle(days[2].day, now: now, calendar: calendar, locale: zh)
+        XCTAssertTrue(older.contains("11月20日"), older); XCTAssertFalse(older.contains("2026"), older)
+        let lastYear = calendar.date(byAdding: .year, value: 1, to: now)!
+        XCTAssertTrue(ProfileHistory.dayTitle(days[2].day, now: lastYear, calendar: calendar, locale: zh).contains("2026"))
+        let time = ProfileHistory.timeTitle(days[1].entries[0].date, calendar: calendar, locale: zh)
+        XCTAssertFalse(time.contains("11月"), time); XCTAssertTrue(time.contains("23:00:00"), time)
     }
 }

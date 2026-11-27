@@ -79,8 +79,8 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertFalse(lookup.onlyDirect("Apple"))
         XCTAssertFalse(lookup.onlyDirect("REJECT"))
         XCTAssertEqual(MenuPolicyPresentation.selectionLabel(region, lookup: lookup), "仅直连")
-        XCTAssertEqual(MenuPolicyPresentation.selectionLabel(service, lookup: lookup), "本机直连")
-        XCTAssertTrue(MenuPolicyPresentation.optionLabel("DIRECT").contains("本机直连"))
+        XCTAssertEqual(MenuPolicyPresentation.selectionLabel(service, lookup: lookup), "直连")
+        XCTAssertTrue(MenuPolicyPresentation.optionLabel("DIRECT").contains("直连"))
     }
 
     func testProbeResponseRetainsActualOutboundTargetAndHTTPStatus() throws {

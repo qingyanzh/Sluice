@@ -230,6 +230,21 @@
 
 ## 开发记录
 
+### 2026-11-27 全量术语核查与对话框边距统一
+
+- **问题根因**：① 对话框边距由各文件自己写（28、24、`DS.sheetInset` 混用），规则编辑器还把页面容器 `glassPanel`（28 pt 页面边距 + 玻璃框 + 20 pt 内边距）套进对话框，四周叠出约 76 pt 空白，并重复了一行“规则 27”标题；② 没有术语表，同一概念多种说法（兜底/其余所有请求/最终规则、本机直连/直连、账号/账户混用、还没有/没有/暂无、保存中/正在保存），夹杂口语（走代理、你、开箱即用、推荐新手、最前面、试试、知道了、反激活）；③ 确认框标题写成问句。
+- **改法（设计层面）**：边距归 `fittedSheet`/`resizableSheet` 统一提供（`DS.sheetInset`），根视图不再自己加；固定页眉页脚的对话框用 `inset: false`。`StructuredConfigEditors` 改为工具栏 + `groupedCard` 表格，条数放进 `SheetHeader(trailing:)`；`LocalRulesSheet` 改 `resizableSheet`。策略组编辑器、链路编辑器去掉通栏分隔线，内容放在 `groupedCard` 上，链路编辑器的取消按钮与主按钮并列。添加规则对话框的页眉、类型列表（`groupedCard`）和页脚（`SheetFooter`）与其他对话框一致。删除节点库项目的影响清单改为一张分组卡片（行间细线），不再一配置一张小卡片。`docs/design-language.md` 的“Copy”新增术语表与文案规则（标题不用问句、不用第二人称、单句不加句号），“Dialogs”新增“Margin”一条。
+- **术语核查**：逐条读完应用全部约 3500 条中文文案，按术语表改约 110 条（脚本按字面量替换源码并同步改 `Localizable.strings` 的键），54 条单句错误提示去掉句尾“。”；英文对应项同步更新。存量的 Claude 默认账号名“默认账户”在启动时迁移为“默认账号”。`user-guide.md` 相应改词。
+- **协作**：与另一会话（对话框按设计语言重做）分工，`ProblemNotice`、DNS 设置、HTTPS 解密、历史版本四处由它改，术语映射已交给它应用。
+- **验证**：`swift build`；`swift test`（排除七组真实内核测试）778 项、11 跳过、零失败；新增 `DialogSnapshotTests`（规则列表编辑器、删除影响清单），与 `PageSnapshotTests` 一起出图核对添加规则、新建配置、链路编辑器。未在真机打开应用，未提交、未打包。
+
+### 2026-11-27 历史版本窗口按设计语言重做；对话框全量核查
+
+- **问题根因**：上次只改了选中行文字颜色和日期折行，窗口本身没有按“Dialogs”一节搭：用系统 `List` 的蓝色整块选中、内容不在卡片上、固定 `.frame(width: 820)` 而不是 `resizableSheet`。差异区方向自相矛盾：标题按“恢复后”写（“删去 0 行，加回 1 行”），逐行标记却是 `diff(旧, 现)`，所以要加回的行标成红色“−”。英文文案同样反了。
+- **改法**：`ProfileHistory.restoring(_:over:)` 是唯一方向（恢复会做什么），标题 `restoreSummary`、每行计数和逐行 +/− 都读它，并有测试 `testTheSummaryAndTheLineMarksReadTheRestoreTheSameWay`。左侧按天分组（`days`、`dayTitle`：今天、昨天、带星期的日期），组内只写时间（`timeTitle`），行尾是恢复会带来的 `+n −m`（后台一次算完），重复无用的“5 KB”去掉；行在 `groupedCard` 上，用 `rowHighlight` 选中，选中/悬停行两侧不画分隔线，↑/↓ 切换。右侧差异放进卡片，整行底色铺满，长行折行。窗口改 `resizableSheet(width: 860)`。
+- **全量核查与修改**：截图测试补上 10 个此前没覆盖的对话框（新建配置、节点范围、问题提示、链路节点、URL 重写、DNS 设置、MITM、配置名称、模块参数、添加模块；`DNSGeneralSheet`、`RewriteMitmSheet` 因此去掉 `private`）。发现四类问题，与“应用术语和设计规范审查”会话分工修改：① 边距写死 28/24 不一致 → 对方把边距收进 `resizableSheet`/`fittedSheet`（自带 `DS.sheetInset`，调用处不再加根边距）；② `ProblemNoticeView` 重做：警示色 `IconTile` 标题，“排查与解决”和“错误详情”各一张 `groupedCard`（详情可一键复制），`glassButton` 页脚；错误详情卡片占据剩余高度并在卡片内滚动，不再留大片空白，最小 460×360 时仍可滚动（`ProblemNoticeTests`）；③ DNS 设置、HTTPS 解密的复选框改为开关行（新文件 `SheetSwitches.swift`：`SheetSwitchRow`、`SheetRowGroup`，对话框里的开关都用它们），HTTPS 解密关闭时主机列表变淡并禁用；④ 链路节点、策略组编辑器去掉通栏分隔线、内容放上卡片 → 对方修改。
+- **验证**：`swift build`；全部 100 张截图（深浅色）复查，规则编辑器仍有标题偏高、类型列表不在卡片上、取消按钮灰底三处，已交给对方会话。全量 `swift test` 813 项中本会话相关的全部通过；另有 3 项失败来自对方会话的改动（`FittedSheetTests` 高度 +48、`ConfigurationPagesLocalizationTests`、`MenuPresentationTests`），已告知对方。未在真机打开应用，未提交、未打包。
+
 ### 2026-11-27 发布 2.0.5
 
 - **范围**：用户要求发布 GitHub 最新主线 `8821cd4`，发布提交与网关源码快照为 `891e8c3`，包含配置包携带本地订阅、诊断包应用日志、Helper 日志轮换、模板本地版本改名迁移、规则与节点体验修正、脚本 worker 描述符隔离，以及 IP 与位置卡片等界面调整。版本同步到 2.0.5，三架构共用构建号 `20261127055128`（UTC）。

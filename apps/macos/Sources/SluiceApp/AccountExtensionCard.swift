@@ -76,7 +76,7 @@ struct AccountExtensionCard: View {
                     Task { await manager.uninstall(eraseAccounts: eraseAccounts) }
                 }.glassButton(prominent: true)
             }
-        }.padding(28).fittedSheet(width: 480)
+        }.fittedSheet(width: 480)
     }
 
 }

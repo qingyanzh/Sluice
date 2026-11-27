@@ -179,6 +179,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
         MainActor.assumeIsolated { applyVisibility(preferences: preferences) }
+        // The default Claude label was renamed with the app's wording (账户 is the Sluice account,
+        // 账号 an AI account); a stored old default would otherwise stay untranslated.
+        if preferences.string(forKey: "claudeDesktop.defaultLabel") == "默认账户" {
+            preferences.set("默认账号", forKey: "claudeDesktop.defaultLabel")
+        }
         if let iconURL = Bundle.main.url(forResource: "Sluice", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
@@ -229,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         MainActor.assumeIsolated {
             guard let core, EgressGuardState.shared.killSwitchOn, E2ELaunch.current == nil else { return .terminateNow }
             let alert = NSAlert()
-            alert.messageText = L("退出后保留断网保护？")
+            alert.messageText = L("退出后保留断网保护")
             alert.informativeText = L("保留时，在再次打开 Sluice 之前，本机应用都无法联网，受守护的应用不会以真实 IP 连接，解除后，所有应用恢复直接联网")
             alert.addButton(withTitle: L("解除并退出"))
             alert.addButton(withTitle: L("保留并退出"))
@@ -354,7 +359,7 @@ struct ProxyCommands: View {
         Button("测试延迟") { core.testAll() }
             .keyboardShortcut("t", modifiers: .command)
             .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
-        Button("重新载入配置") { core.reload() }
+        Button("重载配置") { core.reload() }
             .keyboardShortcut("r", modifiers: .command)
             .disabled(core.state != .running || core.reloading)
     }

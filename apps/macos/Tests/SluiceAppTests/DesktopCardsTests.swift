@@ -98,7 +98,7 @@ import XCTest
                                quotas: [SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: reset, windowMinutes: 300),
                                         SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: reset, windowMinutes: 10_080)],
                                status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false,
-                               choices: [.init(id: "default", label: "默认账户", enabled: true)], choose: { _ in }),
+                               choices: [.init(id: "default", label: "默认账号", enabled: true)], choose: { _ in }),
             ]
             for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
                                  ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {

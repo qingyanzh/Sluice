@@ -74,7 +74,7 @@ enum ClaudeDesktopSession {
         // The storage lock shows which folder Claude really opened.
         guard try await usesProfile(app, directory: layout.directory(id).resolvingSymlinksInPath()) else {
             if !app.isTerminated { _ = app.terminate() }
-            throw Failure(message: "无法确认 Claude 已打开目标账户，请重试")
+            throw Failure(message: "无法确认 Claude 已打开目标账号，请重试")
         }
         _ = app.activate()
     }

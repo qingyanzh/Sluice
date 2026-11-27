@@ -13,7 +13,7 @@ enum SmartTemplate: String, CaseIterable, Hashable {
     case cn = "smart-cn", global = "smart-global"
     var title: String { self == .cn ? "中国大陆" : "其他地区" }
     var detail: String {
-        self == .cn ? "国内网站与 Apple、Microsoft 下载直连，其余按需要走代理" : "全部走代理，国内网站默认直连，可改走中国节点"
+        self == .cn ? "国内网站与 Apple、Microsoft 下载直连，其余经代理" : "国内网站默认直连，其余经代理，可改用中国节点"
     }
     var symbol: String { self == .cn ? "map" : "globe.asia.australia" }
     /// Mainland China by region or by time zone (many there run an English system), otherwise elsewhere.
@@ -56,11 +56,11 @@ struct NewProfileSheet: View {
                 SheetHeader(icon: "doc.badge.plus", title: "新建配置",
                             detail: "配置决定流量如何分流，节点由所有配置共用")
                 HStack(spacing: 12) {
-                    ProfileKindCard(symbol: "sparkles", title: "智能配置", badge: "推荐新手",
-                                    detail: "规则由 Sluice 维护并自动更新，开箱即用",
+                    ProfileKindCard(symbol: "sparkles", title: "智能配置", badge: "托管",
+                                    detail: "规则由 Sluice 托管，随模板自动更新",
                                     selected: mode == .smart) { withAnimation(DS.spring) { mode = .smart } }
                     ProfileKindCard(symbol: "slider.horizontal.3", title: "自定义配置", badge: nil,
-                                    detail: "策略组、规则、DNS 全部自己掌控",
+                                    detail: "策略组、规则与 DNS 完全自定义",
                                     selected: mode == .custom) { withAnimation(DS.spring) { mode = .custom } }
                 }
                 FormSection("名称") {
@@ -76,10 +76,10 @@ struct NewProfileSheet: View {
                             if item != SmartTemplate.allCases.last { FormDivider() }
                         }
                     } else {
-                        RadioRow(symbol: "square.dashed", title: "空白", detail: "只有一个使用全部节点的“默认出口”，规则自己写",
+                        RadioRow(symbol: "square.dashed", title: "空白", detail: "仅含使用全部节点的“默认出口”，规则自行添加",
                                  selected: !copyRules) { copyRules = false }
                         FormDivider()
-                        RadioRow(symbol: "doc.on.doc", title: "复制 Sluice 规则", detail: "复制一份后归你所有，不再随模板更新",
+                        RadioRow(symbol: "doc.on.doc", title: "复制 Sluice 规则", detail: "复制为本地规则，不再随模板更新",
                                  selected: copyRules) { copyRules = true } trailing: {
                             CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
                                 .disabled(!copyRules).opacity(copyRules ? 1 : 0.45)
@@ -264,16 +264,14 @@ private struct SingleNodePicker: View {
     var body: some View {
         VStack(spacing: 0) {
             SheetHeader(icon: "checklist", title: "挑选节点", detail: "勾选的节点固定按服务器识别，节点改名后仍然有效")
-                .padding(DS.sheetInset)
-            Divider()
+                .frame(maxWidth: .infinity, alignment: .leading).padding(DS.sheetInset)
             NodeChecklist(catalog: catalog, selected: $picked, prompt: "搜索节点")
-            Divider()
             SheetFooter(error: nil, primary: "完成", enabled: true, cancel: { dismiss() }) {
                 choice.nodes = picked
                 dismiss()
             }.padding(DS.sheetInset)
         }
-        .resizableSheet(width: 560, minWidth: 480, minHeight: 480, idealHeight: 620)
+        .resizableSheet(width: 560, minWidth: 480, minHeight: 480, idealHeight: 620, inset: false)
         .onAppear { picked = choice.nodes }
     }
 

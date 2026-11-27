@@ -63,7 +63,7 @@ struct FriendlyError: Equatable {
         (["辅助程序", "helper unavailable", "helper protocol", "xpc", "requiresapproval"], "代理辅助程序尚不可用", "从「应用程序」文件夹运行 Sluice，在设置的「代理辅助程序」中查看状态并修复，按系统提示完成授权\n若提示等待批准，前往系统设置的「通用 → 登录项与扩展」允许 Sluice 后重试"),
         (["http 401", "http 403", "status 401", "status 403", "forbidden"], "订阅服务器拒绝了访问", "订阅链接可能已过期或被重置：在服务商处重新复制订阅地址，到「订阅」中编辑该订阅、替换地址后保存"),
         (["http 404", "status 404"], "订阅地址不存在", "地址可能复制不完整：在服务商处重新复制完整链接，到「订阅」中编辑该订阅并保存"),
-        (["http 429", "too many requests"], "请求过于频繁", "订阅服务器暂时限制了访问：等几分钟后，在「订阅」中点「全部更新」重试"),
+        (["http 429", "too many requests"], "请求过于频繁", "订阅服务器暂时限制了访问：数分钟后在「订阅」中点「全部更新」重试"),
         (["http 5", "status 5", "bad gateway", "service unavailable"], "订阅服务器暂时不可用", "这是服务商一侧的问题：已下载的节点仍可继续使用，稍后在「订阅」中重试更新"),
         (["connection reset", "connection aborted", "broken pipe", "unexpected eof"], "下载连接被中断", "可先启动已有可用配置，让下载通过当前代理，再重新导入或更新订阅"),
         (["timed out", "timeout", "deadline"], "连接超时", "检查网络是否可用，如订阅需要代理才能访问，可先开启系统代理再更新"),

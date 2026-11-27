@@ -101,7 +101,7 @@ private struct DNSCacheView: View {
                                    detail: FriendlyError.explain(loadError).hint ?? "请稍后重试", action: ("重试", { requestID = UUID() }))
                     } else if !query.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "没有匹配的缓存",
-                                   detail: "试试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))
+                                   detail: "尝试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))
                     } else {
                         EmptyState(icon: "network", title: "暂无 DNS 缓存",
                                    detail: "域名解析后，缓存记录会自动显示在这里",

@@ -187,7 +187,7 @@ enum RequestMenu {
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
         if !facts.rule.isEmpty {
             out.append(.separator)
-            out.append(.action("在规则中查看", enabled: true, .showRule(facts.rule)))
+            out.append(.action("在规则页查看", enabled: true, .showRule(facts.rule)))
         }
         out.append(.action("路由追踪…", enabled: canEditRules, .trace(RouteTraceQuery(facts))))
         if !rules.isEmpty {

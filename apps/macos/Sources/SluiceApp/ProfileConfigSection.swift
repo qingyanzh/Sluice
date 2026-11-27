@@ -158,9 +158,9 @@ struct ProfileConfigEntrySheet: View {
                     else { rewriteFields }
                 }.padding(.vertical, 2)
             }
-            SheetFooter(error: error, primary: busy ? L("保存中…") : L("保存"), enabled: !busy && core.canChangeProfile,
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
-        }.padding(28).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
+        }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -172,7 +172,7 @@ struct ProfileConfigEntrySheet: View {
     }
     private var ruleFields: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SheetPicker(label: "匹配类型", selection: $rule.kind, choices: DNSRuleEntry.kinds.map { SheetChoice(value: $0, title: $0 == "FINAL" ? L("全部域名（FINAL）") : $0) })
+            SheetPicker(label: "匹配类型", selection: $rule.kind, choices: DNSRuleEntry.kinds.map { SheetChoice(value: $0, title: $0 == "FINAL" ? L("最终规则（FINAL）") : $0) })
             if rule.kind != "FINAL" { SheetField(label: "匹配内容", prompt: "域名、正则、规则集地址或逻辑条件", text: $rule.value) }
             SheetField(label: "DNS 服务器", prompt: "多台服务器用逗号分隔", text: $rule.servers)
             SheetField(label: "出站（可选）", prompt: "留空跟随 DNS 设置，可填 DIRECT、节点或策略组名", text: $rule.outbound)
