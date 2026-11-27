@@ -394,6 +394,7 @@ DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings cha
 - [Server deployment](deploy/README.md#production-data-disk) covers storage for installers, build caches and release archives, along with [TCP tuning for installer downloads](deploy/README.md#installer-download-throughput).
 - [Test matrix](docs/test-matrix.md): test coverage and validation boundaries.
 - [Design language](docs/design-language.md): interface conventions.
+- [Development notes](docs/development.md) (Chinese): current status, plans, key design decisions, verification and release history.
 
 Update these existing documents as behavior changes. Consolidate related material and avoid
 creating dated per-change reports; create a separate document only for content that needs
