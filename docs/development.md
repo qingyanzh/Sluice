@@ -211,7 +211,7 @@
 1. ✅ **合并与收尾**（2026-11-27）：分支已合并，`perf-check.py --save` 重记基线（负载约 8，aes-128-gcm 1205→1740 Mbps，直连 5742→6213 Mbps，规则判断、载入、chacha20、每连接内存持平），worktree 与分支 `perf/kernel-locks` 已删除。
 2. ✅ **依赖审计**（2026-11-27）：内核与服务端各有 `deny.toml`，CI 的 `build`、`server` 两个任务都跑 `cargo deny check`；安全公告清零，`serde_yaml` 换成 `serde_norway`。见开发记录。
 3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
-4. **恢复 CI**（需用户决定）：启用 `CI` 工作流，把发布时排除的 7 组真实内核 Swift 测试也放进去；以后发布前必须全绿。
+4. **恢复 CI**（2026-11-27 部分完成，余下被 GitHub 账单挡住）：工作流已改好（依赖审计；`swift test` 用 `SLUICE_CORE` 指向刚编译的 release 内核，7 组真实内核测试不再可能被跳过），`docs/release.md` 0.2 写明发布前必须 CI 全绿、Actions 不可用时在本机跑同样的检查。**未启用**：GitHub 返回“recent account payments have failed or your spending limit needs to be increased”，11 月 7 日以来所有任务（含每周的节点对照）都在 3 秒内未启动即失败。需用户在 GitHub 的 Billing & plans 处理后运行 `gh workflow enable CI`，再推送一次确认全绿。
 5. **性能基线测试**：在 `swift test` 里给请求合并、测速结果应用、策略组更新、请求筛选测耗时并设上限，作为第 6 项改动前后的对照。
 6. **Core 改为 `@Observable` 并拆分**（前置：其他会话对 `Core*.swift` 的改动已提交）：
    - `LiveFeed` 保持 `ObservableObject` 不动，因为 `LiveGate` 靠它暂停隐藏页的刷新；

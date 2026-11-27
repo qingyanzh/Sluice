@@ -77,7 +77,7 @@ cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 1
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（内核测试、clippy、安全检查、`swift test`）和 `server`。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较（见 `docs/test-matrix.md`）。
+- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（依赖审计、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。工作流目前在 GitHub 上停用：账户付款失败时任务根本不会启动，恢复后用 `gh workflow enable CI` 启用。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较（见 `docs/test-matrix.md`）。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
 
 ## 版本与发布
