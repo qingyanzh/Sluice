@@ -524,7 +524,9 @@ mod parse_tests {
     fn every_syntax_reads_the_same_node_and_the_line_round_trips() {
         let yaml = "proxies:\n  - {name: HY, type: hysteria, server: hy.example, port: 443, auth-str: secret auth, obfs: mask, alpn: [h3], protocol: udp, up: 20, down: 100, sni: cdn.example, skip-cert-verify: true, recv-window-conn: 12582912, fast-open: true}\n";
         let (nodes, skipped) = crate::yaml_nodes::parse(yaml).unwrap();
-        assert!(skipped.is_empty(), "{skipped:?}");
+        // Tuning options Sluice does not use are reported; the node is the same.
+        assert_eq!(skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
+            [(true, "node-ignored:recv-window-conn"), (true, "node-ignored:fast-open")]);
         assert_eq!(line(&nodes[0].1), line(&expected()));
         // `auth` is base64 in mihomo; up/down as rate text.
         let base64 = yaml.replace("auth-str: secret auth", "auth: c2VjcmV0IGF1dGg=").replace("up: 20", "up: '20'").replace("down: 100", "down: 100 Mbps").replace("100 Mbps", "100");

@@ -1829,9 +1829,10 @@ rule-providers:
         let info = |name: &str| cfg.subscriptions.iter().find(|s| s.group == name).unwrap().clone();
         let airport = info("机场");
         assert_eq!(airport.node_count, 1);
-        let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
-        assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku"), ("🇯🇵 日本 smux", "node:invalid"),
-                             ("🇺🇸 美国 mieru", "node:invalid"), ("🇸🇬 新加坡 坏", "node:invalid")],
+        let mut entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str(), n.kept)).collect();
+        entries.sort();
+        assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku", false), ("🇯🇵 日本 smux", "node-option:smux.protocol", false),
+                             ("🇸🇬 新加坡 坏", "node:invalid", false), ("🇺🇸 美国 mieru", "node-option:transport", false)],
                    "a filtered-out entry is not listed");
         let links = info("链接");
         assert_eq!(links.node_count, 1);
@@ -1992,7 +1993,7 @@ rule-providers:
         assert_eq!(cfg.rules.len(),1); assert_eq!(cfg.rules[0].policy,"默认出口");
         assert!(!imported.contains("Unknown")); assert!(!imported.contains("nameserver-policy"));
         assert!(has_lost(&convert(source,"https://subscription.example/anytls",BASE).unwrap()));
-        assert!(convert_nodes_named(&source.replace("password: secret","password: secret, multiplex: true"),"https://subscription.example/anytls",BASE,Path::new("."),"测试订阅").is_err());
+        assert!(convert_nodes_named(&source.replace("password: secret","password: secret, shadow-tls-opts: {password: x}"),"https://subscription.example/anytls",BASE,Path::new("."),"测试订阅").is_err());
     }
 
     #[test]

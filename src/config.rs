@@ -671,8 +671,8 @@ fn listen_addr(v: &str) -> String {
     }
 }
 
-pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
-    let (name, rest) = split_kv(line)?;
+/// The comma-separated fields of a proxy line's value; quoted values may hold commas.
+fn proxy_fields(rest: &str) -> Result<Vec<&str>> {
     let mut quoted = false;
     let mut escaped = false;
     let parts: Vec<&str> = rest.split(|c| {
@@ -682,6 +682,23 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         c == ',' && !quoted
     }).map(str::trim).collect();
     if quoted || escaped { bail!("unterminated quoted proxy value"); }
+    Ok(parts)
+}
+
+pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
+    parse_proxy_with(line, false).map(|(name, def, _)| (name, def))
+}
+
+/// A `[Proxy]` line from a subscription: parameters Sluice does not read are left off and
+/// returned, as the subscription's own client would ignore them. A profile's own lines go
+/// through `parse_proxy`, where an unknown parameter is a mistake to point out.
+pub(crate) fn parse_subscription_proxy(line: &str) -> Result<(String, ProxyDef, Vec<String>)> {
+    parse_proxy_with(line, true)
+}
+
+fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<String>)> {
+    let (name, rest) = split_kv(line)?;
+    let parts = proxy_fields(rest)?;
     let value = |s: &str| -> Result<String> {
         if s.starts_with('"') {
             // New exports use JSON escapes. Retain legacy quoted paths such as
@@ -706,12 +723,12 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         };
         let def = ProxyDef::Direct(crate::direct::Config::parse(&mut params)?);
         let def = if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
-        if !params.is_empty() {
-            let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
-            unknown.sort_unstable();
+        let mut unknown: Vec<String> = params.into_keys().collect();
+        unknown.sort_unstable();
+        if !unknown.is_empty() && !lenient {
             bail!("unsupported direct parameter(s): {}", unknown.join(", "));
         }
-        return Ok((name.to_string(), def));
+        return Ok((name.to_string(), def, unknown));
     }
     if parts.len() < 3 {
         bail!("proxy needs `type, server, port, ...`");
@@ -936,9 +953,9 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
     };
     let mux = crate::singmux::MuxOptions::take(&mut params)?;
     let egress = NodeEgress::take(&mut params)?;
-    if !params.is_empty() {
-        let mut unknown: Vec<_> = params.keys().map(String::as_str).collect();
-        unknown.sort_unstable();
+    let mut unknown: Vec<String> = params.into_keys().collect();
+    unknown.sort_unstable();
+    if !unknown.is_empty() && !lenient {
         bail!("unsupported proxy parameter(s): {}", unknown.join(", "));
     }
     let def = match mux {
@@ -961,7 +978,7 @@ pub fn parse_proxy(line: &str) -> Result<(String, ProxyDef)> {
         Some(egress) => ProxyDef::Egress { inner: Box::new(def), egress },
         None => def,
     };
-    Ok((name.to_string(), if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def }))
+    Ok((name.to_string(), if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def }, unknown))
 }
 
 pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {

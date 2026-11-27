@@ -3,6 +3,7 @@
 use base64::Engine as _;
 use anyhow::{anyhow, bail, Result};
 use serde_yaml::Value;
+use std::collections::{HashMap, HashSet};
 
 use crate::config::ProxyDef;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
@@ -90,9 +91,20 @@ fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
     }
 }
 
-#[cfg(test)]
-/// Nested options in the same performance-only category, as `parent.key`.
+/// The keys Sluice reads inside each option map.
+const NESTED: &[(&str, &[&str])] = &[
+    ("ws-opts", &["path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name"]),
+    ("grpc-opts", &["grpc-service-name"]),
+    ("http-opts", &["method", "path", "headers"]),
+    ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"]),
+    ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"]),
+    ("obfs-opts", &["mode", "host"]),
+    ("smux", &["enabled", "protocol", "padding", "only-tcp", "max-connections", "min-streams", "max-streams", "statistic", "brutal-opts"]),
+];
+
+/// Nested options in the same performance-only category, as `parent.key`: read, not used.
 const DEGRADABLE_NESTED: &[(&str, &str)] = &[
+    ("smux", "max-connections"), ("smux", "min-streams"), ("smux", "max-streams"), ("smux", "statistic"),
     ("ws-opts", "max-early-data"), ("ws-opts", "early-data-header-name"),
     ("reality-opts", "support-x25519mlkem768"),
 ];
@@ -164,6 +176,7 @@ pub(crate) fn degraded_options(v: &Value) -> Vec<String> {
 
 /// Why a node cannot be imported, as a report key holding only the protocol or
 /// option name (never a value): `node-type:hysteria`, `node-option:smux`.
+#[cfg(test)]
 pub(crate) fn issue_key(v: &Value) -> (&'static str, String) {
     let Some(kind) = s(v, "type") else { return ("node", "invalid".into()) };
     if specific_options(&kind).is_none() { return ("node-type", kind); }
@@ -270,14 +283,8 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
 /// Linux kernel module on both ends and is refused.
 fn smux(v: &Value) -> Result<Option<crate::singmux::MuxOptions>> {
     let Some(value) = v.get("smux") else { return Ok(None) };
-    let Some(map) = value.as_mapping() else { bail!("smux must be a mapping") };
+    if value.as_mapping().is_none() { bail!("smux must be a mapping") }
     if !flag(value, "enabled") { return Ok(None); }
-    for key in map.keys() {
-        let key = key.as_str().unwrap_or_default();
-        if !matches!(key, "enabled" | "protocol" | "padding" | "only-tcp" | "max-connections" | "min-streams" | "max-streams" | "statistic" | "brutal-opts") {
-            bail!("unsupported smux option {key:?}");
-        }
-    }
     if value.get("brutal-opts").is_some_and(|b| flag(b, "enabled")) { bail!("smux brutal-opts not supported"); }
     Ok(Some(crate::singmux::MuxOptions {
         protocol: crate::singmux::Protocol::parse(&s(value, "protocol").unwrap_or_default())?,
@@ -339,17 +346,11 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
             if fp != "chrome" || v.get("reality-opts").is_none() { bail!("VLESS client-fingerprint is only supported by the Chrome-like REALITY handshake"); }
         }
     }
-    for (name, allowed) in [
-        ("ws-opts", &["path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name"][..]),
-        ("grpc-opts", &["grpc-service-name"][..]),
-        ("http-opts", &["method", "path", "headers"][..]),
-        ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"][..]),
-        ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"][..]),
-        ("obfs-opts", &["mode", "host"][..]),
-    ] {
-        if let Some(options) = v.get(name) {
+    for (name, allowed) in NESTED {
+        if let Some(options) = v.get(*name).filter(|o| !o.is_null()) {
             for key in options.as_mapping().ok_or_else(|| anyhow!("{name} must be a mapping"))?.keys() {
-                if !key.as_str().is_some_and(|key| allowed.contains(&key)) { bail!("unsupported YAML node {name} option"); }
+                let key = key.as_str().unwrap_or_default();
+                if !allowed.contains(&key) { bail!("unsupported YAML node option {name}.{key}"); }
             }
         }
     }
@@ -594,6 +595,106 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     Ok((name, def))
 }
 
+/// mihomo's node options per type (`resources/mihomo-node-options.json`, generated from its
+/// source by `scripts/ci/mihomo_options.py`; the weekly node check fails when mihomo changes).
+struct Contract {
+    options: HashSet<String>,
+    maps: HashMap<String, HashSet<String>>,
+}
+
+fn contract(kind: &str) -> Option<&'static Contract> {
+    static TABLE: std::sync::OnceLock<HashMap<String, Contract>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../resources/mihomo-node-options.json")).expect("mihomo node options");
+        let list = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
+        doc["nodes"].as_object().expect("nodes").iter().map(|(kind, node)| (kind.clone(), Contract {
+            options: list(&node["options"]),
+            maps: node["maps"].as_object().into_iter().flatten().map(|(name, keys)| (name.clone(), list(keys))).collect(),
+        })).collect()
+    }).get(match kind { "trust-tunnel" => "trusttunnel", other => other })
+}
+
+/// What a key outside Sluice's reading of the type is, by the one rule for every node:
+/// a key mihomo does not read for the type is irrelevant there too (left off, reported);
+/// one it reads that Sluice cannot honour means the node is not supported yet.
+fn mihomo_reads(kind: &str, map: Option<&str>, key: &str) -> bool {
+    // mihomo's decoder turns `_` into `-` before matching.
+    let key = key.replace('_', "-");
+    contract(kind).is_some_and(|c| match map {
+        None => c.options.contains(&key),
+        Some(map) => c.maps.get(map).is_some_and(|keys| keys.contains(&key)),
+    })
+}
+
+/// A node from a `proxies:` entry, and the options it is used without: keys mihomo would not
+/// read for the type, and tuning options Sluice leaves out. An option mihomo reads that
+/// Sluice cannot honour (or an invalid value) leaves the node out, naming the option.
+pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
+    need(v, "name")?;
+    let kind = need(v, "type")?;
+    let Some(specific) = specific_options(&kind) else { bail!("{kind} not supported") };
+    let mut doc = v.clone();
+    let mut ignored = Vec::new();
+    let map = doc.as_mapping_mut().ok_or_else(|| anyhow!("node must be a mapping"))?;
+    let keys: Vec<(String, Value)> = map.iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.clone()))).collect();
+    for (key, value) in &keys {
+        if matches!(key.as_str(), "name" | "type" | "server" | "port" | "udp" | "dialer-proxy") || specific.contains(&key.as_str())
+            || is_default_option(&kind, key, value) {
+            continue;
+        }
+        if is_degradable_option(&kind, key, value) {
+            ignored.push(key.clone());
+        } else if mihomo_reads(&kind, None, key) {
+            bail!("unsupported YAML {kind} node option {key:?}");
+        } else {
+            map.remove(key.as_str());
+            ignored.push(key.clone());
+        }
+    }
+    for (name, allowed) in NESTED {
+        let Some(inner) = map.get_mut(*name).and_then(Value::as_mapping_mut) else { continue };
+        let inner_keys: Vec<(String, Value)> = inner.iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.clone()))).collect();
+        for (key, value) in inner_keys {
+            let path = format!("{name}.{key}");
+            if allowed.contains(&key.as_str()) {
+                if DEGRADABLE_NESTED.contains(&(*name, key.as_str())) && !explicitly_disabled(&value) && !value.is_null() { ignored.push(path); }
+            } else if mihomo_reads(&kind, Some(name), &key) {
+                bail!("unsupported YAML {kind} node option {path:?}");
+            } else {
+                inner.remove(key.as_str());
+                ignored.push(path);
+            }
+        }
+    }
+    let (name, def) = proxy(&doc)?;
+    Ok((name, def, ignored))
+}
+
+/// The report key for an entry that could not be used: an unknown type, the option the
+/// error names (or whose value it names, as in `transport "kcp"`; only the key is
+/// reported), or `node:invalid`.
+fn failure_key(v: &Value, error: &anyhow::Error) -> String {
+    let Some(kind) = s(v, "type") else { return "node:invalid".into() };
+    if specific_options(&kind).is_none() { return crate::subscription::issue_key("node-type", &kind); }
+    let text = format!("{error:#}");
+    let mut paths: Vec<String> = Vec::new();
+    for (key, value) in v.as_mapping().into_iter().flatten() {
+        let Some(key) = key.as_str().filter(|k| !matches!(*k, "name" | "type" | "server" | "port")) else { continue };
+        paths.extend(value.as_mapping().into_iter().flatten().filter_map(|(k, _)| k.as_str()).map(|k| format!("{key}.{k}")));
+        paths.push(key.to_string());
+    }
+    // Where the error names an option (both parts, for an entry of an option map), the one it
+    // names first is what it is about; the narrower path wins a tie.
+    let position = |word: &str| text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        .position(|w| w.eq_ignore_ascii_case(word));
+    let named = paths.iter().filter_map(|path| {
+        let at = path.split('.').map(position).collect::<Option<Vec<_>>>()?;
+        Some((at.into_iter().min()?, std::cmp::Reverse(path.matches('.').count()), path))
+    }).min().map(|(_, _, path)| path)
+        .or_else(|| paths.iter().filter(|p| !p.contains('.')).find(|key| s(v, key).is_some_and(|value| crate::subscription::names_word(&text, &value))));
+    named.map_or_else(|| "node:invalid".into(), |key| crate::subscription::issue_key("node-option", key))
+}
+
 /// Named nodes, in file order.
 pub type Nodes = Vec<(String, ProxyDef)>;
 
@@ -620,12 +721,14 @@ pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec
                 continue;
             }
         }
-        match proxy(item) {
-            Ok(n) => nodes.push(n),
+        match import(item) {
+            Ok((name, def, ignored)) => {
+                skipped.extend(crate::subscription::SkippedNode::ignored_all(&name, &ignored));
+                nodes.push((name, def));
+            }
             Err(e) => {
-                let (family, key) = issue_key(item);
                 let name = s(item, "name").unwrap_or_else(|| format!("node {}", nodes.len() + skipped.len() + 1));
-                skipped.push(crate::subscription::SkippedNode::new(name, crate::subscription::issue_key(family, &key), &e));
+                skipped.push(crate::subscription::SkippedNode::new(name, failure_key(item, &e), &e));
             }
         }
     }
@@ -680,7 +783,9 @@ mod tests {
         ] {
             let yaml = format!("proxies: [{{name: M, server: proxy.test, port: 443, {node}, smux: {{enabled: true, protocol: smux, padding: true, max-connections: 4, min-streams: 4, statistic: false}}}}]");
             let (nodes, skipped) = parse(&yaml).unwrap();
-            assert!(skipped.is_empty(), "{node}: {skipped:?}");
+            // Connection counts and statistics only tune sharing: read, left out, reported.
+            assert_eq!(skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
+                [(true, "node-ignored:smux.max-connections"), (true, "node-ignored:smux.min-streams")], "{node}");
             let mux = nodes[0].1.mux_options().cloned().unwrap();
             assert_eq!((mux.protocol, mux.padding, mux.only_tcp), (crate::singmux::Protocol::Smux, true, false));
             let line = nodes[0].1.to_line("M");
@@ -694,9 +799,10 @@ mod tests {
         assert_eq!((mux.protocol, mux.only_tcp), (crate::singmux::Protocol::H2Mux, true), "h2mux is the default");
         let (nodes, _) = parse("proxies: [{name: M, type: trojan, server: h, port: 443, password: x, smux: {enabled: false, protocol: smux}}]").unwrap();
         assert!(nodes[0].1.mux_options().is_none());
+        // Where mux cannot ride, the node is not supported yet: mihomo would multiplex it.
         for refused in [format!("type: vless, uuid: {uuid}, flow: xtls-rprx-vision, tls: true"), "type: hysteria2, password: x".to_string()] {
             let (nodes, skipped) = parse(&format!("proxies: [{{name: M, server: h, port: 443, {refused}, smux: {{enabled: true}}}}]")).unwrap();
-            assert!(nodes.is_empty() && skipped.len() == 1, "{refused}");
+            assert!(nodes.is_empty() && skipped.len() == 1 && skipped[0].key == "node-option:smux", "{refused}: {skipped:?}");
         }
         assert!(crate::config::parse_proxy("M = hysteria2, h, 443, password=x, smux=true").is_err());
     }
@@ -891,30 +997,45 @@ mod tests {
         assert!(nodes.is_empty()); assert_eq!(skipped.len(), 1);
     }
 
+    /// One rule for every node, with mihomo (`resources/mihomo-node-options.json`) as the
+    /// reference: a key mihomo does not read for the type is left off and reported; a tuning
+    /// option is left out and reported; an option mihomo reads that Sluice cannot honour, or an
+    /// invalid value, leaves the node out under that option's name. Reports carry no values.
     #[test]
-    fn protocol_options_and_invalid_flags_are_not_silently_discarded() {
-        for extra in ["tls: null", "skip-cert-verify: maybe", "multiplex: true",
-            "smux: false", "smux: {enabled: true, protocol: yamux}", "smux: {enabled: true, brutal-opts: {enabled: true}}", "routing-mark: 42", "ip-version: ipv6",
-            "packet-encoding: packetaddr", "encryption: custom"] {
-            let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: u, {extra}}}");
-            let (nodes, skipped) = parse(&yaml).unwrap();
-            assert!(nodes.is_empty(), "{extra}"); assert_eq!(skipped.len(), 1);
+    fn keys_are_ignored_reported_or_refused_by_what_mihomo_reads() {
+        let uuid = "11111111-1111-1111-1111-111111111111";
+        for (extra, reported) in [
+            ("alterId: 0, cipher: auto", &["alterId", "cipher"][..]), ("multiplex: true", &["multiplex"]),
+            ("password: x, plugin: obfs", &["password", "plugin"]),
+            ("tfo: true", &["tfo"]), ("mptcp: true", &["mptcp"]), ("ip-version: ipv4-prefer", &["ip-version"]),
+            ("network: ws, ws-opts: {path: /a, max-early-data: 2048, future-key: 1}", &["ws-opts.max-early-data", "ws-opts.future-key"]),
+            ("encryption: none", &[]), ("tfo: false", &[]), ("smux: {enabled: false, protocol: yamux}", &[]),
+        ] {
+            let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
+            assert_eq!(nodes.len(), 1, "{extra}: {skipped:?}");
+            let mut keys: Vec<&str> = skipped.iter().map(|n| { assert!(n.kept, "{extra}"); n.key.strip_prefix("node-ignored:").unwrap() }).collect();
+            keys.sort();
+            let mut expected = reported.to_vec(); expected.sort();
+            assert_eq!(keys, expected, "{extra}");
         }
-        // Performance-only options are left out without dropping the node, and reported.
-        for (extra, key) in [("network: ws, ws-opts: {max-early-data: 2048}", "ws-opts-max-early-data"), ("tfo: true", "tfo"),
-            ("mptcp: true", "mptcp"), ("ip-version: ipv4-prefer", "ip-version"), ("encryption: none", "")] {
-            let yaml = format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: 11111111-1111-1111-1111-111111111111, {extra}}}");
-            let (nodes, skipped) = parse(&yaml).unwrap();
-            assert_eq!((nodes.len(), skipped.len()), (1, 0), "{extra}: {skipped:?}");
-            let item = &load(&yaml).unwrap()["proxies"][0];
-            assert_eq!(degraded_options(item), if key.is_empty() { vec![] } else { vec![key.to_string()] }, "{extra}");
+        for (extra, key) in [
+            ("encryption: custom", "encryption"), ("packet-addr: true", "packet-addr"), ("routing-mark: 42", "routing-mark"),
+            ("ip-version: ipv6", "ip-version"), ("ech-opts: {enable: true}", "ech-opts"), ("smux: {enabled: true, protocol: yamux}", "smux.protocol"),
+            ("smux: {enabled: true, brutal-opts: {enabled: true}}", "smux.brutal-opts"), ("network: grpc, grpc-opts: {grpc-service-name: s, ping-interval: 5}", "grpc-opts.ping-interval"),
+            ("network: kcp", "network"), ("tls: null", "tls"), ("skip_cert_verify: maybe", "skip_cert_verify"),
+        ] {
+            let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
+            assert!(nodes.is_empty(), "{extra}");
+            assert_eq!((skipped.len(), skipped[0].kept, skipped[0].key.clone()), (1, false, format!("node-option:{key}")), "{extra}: {skipped:?}");
         }
-        let item = &load("proxies: [{name: T, type: vless, server: h, port: 443, uuid: u, multiplex: true}]").unwrap()["proxies"][0];
-        assert_eq!(issue_key(item), ("node-option", "multiplex".to_string()));
-        let item = &load("proxies: [{name: T, type: shadowquic, server: h, port: 443}]").unwrap()["proxies"][0];
-        assert_eq!(issue_key(item), ("node-type", "shadowquic".to_string()));
-        let (nodes, skipped) = parse("proxies:\n- {name: Test, type: vmess, server: h, port: 443, uuid: u, alterId: invalid}").unwrap();
-        assert!(nodes.is_empty()); assert!(skipped[0].contains("alterId"));
+        for (node, key) in [("type: hysteria, auth-str: a, up: 1, down: 1, protocol: faketcp", "node-option:protocol"),
+            ("type: anytls, password: p, shadow-tls-opts: {password: x}", "node-option:shadow-tls-opts"),
+            ("type: shadowquic, password: p", "node-type:shadowquic")] {
+            let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, server: h, port: 443, {node}}}")).unwrap();
+            assert!(nodes.is_empty() && skipped[0].key == key, "{node}: {skipped:?}");
+        }
+        assert!(mihomo_reads("vless", None, "skip_cert_verify") && !mihomo_reads("vless", None, "alterId"));
+        assert!(mihomo_reads("trojan", Some("ws-opts"), "v2ray-http-upgrade-fast-open") && !mihomo_reads("juicity", None, "uuid"));
     }
 
     #[test]

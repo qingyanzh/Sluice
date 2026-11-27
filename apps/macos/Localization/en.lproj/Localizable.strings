@@ -2156,7 +2156,10 @@
 "；" = "; ";
 "%lld 个节点无法使用，已跳过" = "%lld nodes can't be used and were skipped";
 "查看节点" = "Show Nodes";
-"订阅里这些节点使用了 Sluice 暂不支持的协议或参数，不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些" = "These nodes use a protocol or option Sluice doesn't support yet, so they don't appear in any policy group. Sluice counts only the protocol and option names, to decide what to support first";
+"Sluice 没有完整识别这些节点：mihomo 也不会使用的参数和只影响性能的参数已忽略，节点照常使用；协议或参数暂不支持的节点不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些" = "Sluice didn't fully recognize these nodes. Options mihomo wouldn't use either, and options that only tune performance, are ignored and the node is used as usual; nodes whose protocol or options aren't supported yet are left out of every policy group. Sluice counts only the protocol and option names, to decide what to support first";
+"已忽略参数 %@" = "Option %@ ignored";
+"%lld 个节点忽略了部分参数，照常使用" = "%lld nodes used without some options";
+"另有 %lld 条" = "%lld more";
 "订阅中没有本组可用地区的节点，当前只能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。请添加含其他地区节点的订阅，或在“节点”页确认出口地区。" = "None of your subscriptions has nodes in the regions this group picks from, so it can only use %@. AI services usually don't serve mainland China or Hong Kong and may not work. Add a subscription with nodes in other regions, or confirm exit regions on the Nodes page.";
 "订阅库" = "Library";
 "立即确认…" = "Confirm Now…";
@@ -2222,7 +2225,6 @@
 "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用" = "Paste share links, proxy lines, or Clash or sing-box node snippets, several at once; nodes go to the node library, shared by every profile";
 "从文件读取…" = "Read from File…";
 "已添加 %lld 个：%@" = "Added %1$lld: %2$@";
-"另有 %lld 条无法使用" = "%lld more can't be used";
 "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用" = "A node list or a full Clash, Surge or sing-box config; only nodes, usage and expiry are imported. Subscriptions go to the node library, shared by every profile";
 "留空使用地址的主机名" = "Leave empty to use the address's host";
 "排除节点（正则，可选）" = "Exclude Nodes (Regex, Optional)";

@@ -107,6 +107,18 @@ pub fn parse_link(link: &str) -> Result<(Option<String>, Config)> {
     Ok((q.get("remarks").cloned().filter(|r| !r.is_empty()), config))
 }
 
+/// The options of an `ssr://` link that `parse_link` does not read (`group` only names the
+/// provider), for reporting.
+pub fn unread_link_options(link: &str) -> Vec<String> {
+    let Some(text) = link.strip_prefix("ssr://").and_then(|body| b64(body.trim()).ok()).and_then(|b| String::from_utf8(b).ok()) else { return Vec::new() };
+    let query = text.split_once("/?").or_else(|| text.split_once('?')).map_or("", |(_, q)| q);
+    let mut keys: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('='))
+        .filter(|(k, v)| !v.is_empty() && !matches!(*k, "protoparam" | "obfsparam" | "remarks" | "group"))
+        .map(|(k, _)| k.to_string()).collect();
+    keys.sort();
+    keys
+}
+
 /// SSR links use URL-safe or standard base64, usually without padding.
 fn b64(s: &str) -> Result<Vec<u8>> {
     let s = s.trim().replace('-', "+").replace('_', "/");

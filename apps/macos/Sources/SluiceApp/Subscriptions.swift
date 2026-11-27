@@ -618,32 +618,43 @@ struct GuideStrip: View {
     }
 }
 
-/// Entries in a subscription that Sluice cannot use: a count with the reasons, and the
-/// names on request. They are left out of every group, so the user knows why a node they
-/// see in another client is missing here.
+/// Entries in a subscription that Sluice did not take exactly as written: nodes left out
+/// (they are in no group, so the user knows why a node they see in another client is missing
+/// here) and options left off nodes that are still used. Counts with the reasons, and the
+/// names on request.
 private struct SkippedNodesRow: View {
     let skipped: [SkippedNode]
     @State private var expanded = false
 
-    private var reasons: [(String, Int)] {
+    private var leftOut: [SkippedNode] { skipped.filter { !$0.kept } }
+    /// Nodes in use with at least one option left off.
+    private var adjustedNodes: Int { Set(skipped.filter(\.kept).map(\.name)).count }
+
+    private func reasons(_ entries: [SkippedNode]) -> String {
         var order: [String] = []
         var counts: [String: Int] = [:]
-        for node in skipped {
+        for node in entries {
             let text = node.explanation
             if counts[text] == nil { order.append(text) }
             counts[text, default: 0] += 1
         }
-        return order.map { ($0, counts[$0]!) }
+        return order.map { String(format: L("%@（%lld 个）"), $0, counts[$0]!) }.joined(separator: L("；"))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn)
+                Image(systemName: leftOut.isEmpty ? "info.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(leftOut.isEmpty ? DS.ink3 : DS.warn)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(skipped.count) 个节点无法使用，已跳过").font(DS.smallStrong)
-                    Text(reasons.map { String(format: L("%@（%lld 个）"), $0.0, $0.1) }.joined(separator: L("；")))
-                        .font(DS.small).foregroundStyle(DS.ink2)
+                    if !leftOut.isEmpty {
+                        Text(String(format: L("%lld 个节点无法使用，已跳过"), leftOut.count)).font(DS.smallStrong)
+                        Text(reasons(leftOut)).font(DS.small).foregroundStyle(DS.ink2)
+                    }
+                    if adjustedNodes > 0 {
+                        Text(String(format: L("%lld 个节点忽略了部分参数，照常使用"), adjustedNodes)).font(DS.smallStrong)
+                        Text(reasons(skipped.filter(\.kept))).font(DS.small).foregroundStyle(DS.ink2)
+                    }
                 }
                 Spacer()
                 Button(expanded ? "收起" : "查看节点") { withAnimation(DS.spring) { expanded.toggle() } }.inlineLink()
@@ -663,8 +674,8 @@ private struct SkippedNodesRow: View {
             }
         }
         .padding(10)
-        .background(DS.warn.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        .appHelp("订阅里这些节点使用了 Sluice 暂不支持的协议或参数，不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
+        .background((leftOut.isEmpty ? DS.ink3 : DS.warn).opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .appHelp("Sluice 没有完整识别这些节点：mihomo 也不会使用的参数和只影响性能的参数已忽略，节点照常使用；协议或参数暂不支持的节点不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
     }
 }
 
