@@ -186,7 +186,9 @@ struct Monitor {
     /// Sockets already counted, with the guard they counted for (`None`: an unrelated
     /// bypass), so each is counted once per classification: a socket counted as unrelated is
     /// counted again if its program later becomes guarded or a suspect.
-    counted: HashMap<crate::process::Flow, Option<usize>>,
+    /// With the suspect list's epoch it was judged at: an unrelated socket is judged again only
+    /// after the list changed, the only thing that can make it guarded later.
+    counted: HashMap<crate::process::Flow, (Option<usize>, u64)>,
     /// Leaks for a guard, newest last.
     leaks: Vec<Bypass>,
     /// Other bypassing programs, by path.
@@ -503,6 +505,8 @@ pub struct Guard {
     teams: Mutex<HashMap<String, Option<String>>>,
     /// Programs that reached a guarded domain without being named, by `Suspect::app_id`.
     suspects: Mutex<HashMap<String, Suspect>>,
+    /// Bumped whenever a program becomes or stops being a suspect (see `Monitor::counted`).
+    suspect_epoch: std::sync::atomic::AtomicU64,
     /// Suspects the person said are not the service's.
     dismissed: Mutex<std::collections::HashSet<String>>,
     /// Programs seen reaching a guard's domains, not suspects yet: first contact, how many.
@@ -545,7 +549,7 @@ impl Guard {
         let held = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -694,6 +698,7 @@ impl Guard {
                    id.exe, path, self.config.defs[index].name);
         let mut suspects = self.suspects.lock();
         if suspects.len() >= 64 { suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW); }
+        self.suspect_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         suspects.insert(key, Suspect {
             index, process: path.rsplit('/').next().unwrap_or(path).to_string(), path: path.to_string(),
             bundle: id.bundle.clone(), team, script: id.script.clone(),
@@ -809,11 +814,15 @@ impl Guard {
             }
             let first = *monitor.pending.entry(*flow).or_insert(now);
             if now.saturating_duration_since(first) < BYPASS_GRACE { continue; }
+            // Judged before and nothing could have changed the verdict: no need to look up the
+            // program again (its identity can cost a sysctl and a path resolution per socket).
+            let epoch = self.suspect_epoch.load(std::sync::atomic::Ordering::Acquire);
+            if monitor.counted.get(flow).is_some_and(|(index, at)| index.is_some() || *at == epoch) { continue; }
             let path = paths(flow.pid);
             // Sluice's own app and helpers reach the internet for themselves.
             if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) { continue; }
             let index = self.leak_guard(flow, path.as_deref(), now);
-            if monitor.counted.insert(*flow, index) == Some(index) { continue; }
+            if monitor.counted.insert(*flow, (index, epoch)).map(|(before, _)| before) == Some(index) { continue; }
             let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
             let bypass = Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
             match index {
@@ -918,6 +927,7 @@ impl Guard {
     /// Stops treating a program as the service's (the person said it is not).
     pub fn dismiss_suspect(&self, key: &str) -> bool {
         self.dismissed.lock().insert(key.to_string());
+        self.suspect_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.suspects.lock().remove(key).is_some()
     }
 
@@ -1105,7 +1115,8 @@ impl Guard {
         monitor.audited = old_monitor.audited;
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
-        monitor.counted = old_monitor.counted.iter().map(|(flow, index)| (*flow, index.and_then(by_name))).collect();
+        // Judged again once against this configuration's suspects.
+        monitor.counted = old_monitor.counted.iter().map(|(flow, (index, _))| (*flow, (index.and_then(by_name), u64::MAX))).collect();
         monitor.pending = old_monitor.pending.clone();
         monitor.others = old_monitor.others.clone();
         monitor.violations = old_monitor.violations.iter().filter_map(|v| Some(Violation { index: by_name(v.index)?, ..v.clone() })).collect();
@@ -1920,6 +1931,32 @@ mod tests {
     fn keep_using(g: &Guard, name: &str, path: Option<&str>, t0: Instant) -> Instant {
         for s in [0, 15, 30] { g.matches_at(&Target::new(name, 443), path, t0 + Duration::from_secs(s)); }
         t0 + SUSPECT_SPREAD
+    }
+
+    /// A socket counted as an unrelated bypass is not looked up again sweep after sweep; once
+    /// its program becomes a suspect it is counted again, for the guard.
+    #[test]
+    fn counted_sockets_are_judged_again_only_when_the_suspects_change() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let tool = "/Users/x/.local/bin/sweeptool";
+        let looked = std::cell::Cell::new(0);
+        let paths = |_: i32| { looked.set(looked.get() + 1); Some(tool.to_string()) };
+        let flows = [crate::process::Flow { udp: false, local: "192.168.1.5:50200".parse().unwrap(), remote: "93.184.216.34:443".parse().unwrap(), pid: 20 }];
+        let carried = std::collections::HashSet::new();
+        let t0 = Instant::now();
+        g.sweep(&flows, &carried, 99, true, &paths, t0);
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "no guard's leak");
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""remote":"93.184.216.34:443""#), "listed as an unrelated bypass");
+        let after_first = looked.get();
+        for i in 2..6 { assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * i).is_empty()); }
+        assert_eq!(looked.get(), after_first, "nothing changed: the program is not looked up again");
+        let t1 = keep_using(&g, "claude.ai", Some(tool), t0);
+        assert_eq!(g.suspects().len(), 1);
+        let found = g.sweep(&flows, &carried, 99, true, &paths, t1);
+        assert_eq!(found.iter().map(|b| b.index).collect::<Vec<_>>(), vec![Some(0)], "the same socket now counts for the guard");
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t1 + BYPASS_GRACE).is_empty(), "and only once");
     }
 
     #[test]

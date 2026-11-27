@@ -210,7 +210,7 @@
 未完成：
 1. ✅ **合并与收尾**（2026-11-27）：分支已合并，`perf-check.py --save` 重记基线（负载约 8，aes-128-gcm 1205→1740 Mbps，直连 5742→6213 Mbps，规则判断、载入、chacha20、每连接内存持平），worktree 与分支 `perf/kernel-locks` 已删除。
 2. ✅ **依赖审计**（2026-11-27）：内核与服务端各有 `deny.toml`，CI 的 `build`、`server` 两个任务都跑 `cargo deny check`；安全公告清零，`serde_yaml` 换成 `serde_norway`。见开发记录。
-3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
+3. **恢复代码审查**（2026-11-27 部分完成）：高风险部分（Helper、Tunnel、菜单 IPC、内核路由与守护、服务端；`3ab1c6b..53b7b8d` 中 27 个文件、约 3750 行新增）已审，5 条发现全部修复，见开发记录。其余约 2.7 万行（其余内核、界面、脚本与网站）未审，下次按同样方法分块继续，基准从 `53b7b8d` 之后的改动另算。
 4. **恢复 CI**（2026-11-27 部分完成，余下被 GitHub 账单挡住）：工作流已改好（依赖审计；`swift test` 用 `SLUICE_CORE` 指向刚编译的 release 内核，7 组真实内核测试不再可能被跳过），`docs/release.md` 0.2 写明发布前必须 CI 全绿、Actions 不可用时在本机跑同样的检查。**未启用**：GitHub 返回“recent account payments have failed or your spending limit needs to be increased”，11 月 7 日以来所有任务（含每周的节点对照）都在 3 秒内未启动即失败。需用户在 GitHub 的 Billing & plans 处理后运行 `gh workflow enable CI`，再推送一次确认全绿。
 5. ✅ **性能基线测试**（2026-11-27）：`AppTimingBudgetTests` 给请求合并、请求筛选、策略组更新、测速结果应用测中位耗时并设上限（输出 `AUDIT_TIMING`）。顺带把请求筛选从 52 ms 降到 12 ms（5000 行）。
 6. ✅ **Core 改为 `@Observable`**（2026-11-27）：见开发记录。拆分不再做：拆分的目的是让各部分只通知自己的观察者，`@Observable` 已按属性做到；只为文件组织而拆会改动上百处调用，没有收益。
@@ -282,6 +282,15 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 代码审查（高风险部分）与修复
+
+- **范围**：`3ab1c6b..53b7b8d` 中 Helper（`SluiceHelper`）、`SluiceTunnel`、菜单 IPC（`SluiceMenuKit`/`SluiceMenuIPC`/`SluiceMenuBar`）、内核路由与守护（`src/router*`、`src/guard.rs`）和服务端，27 个文件。逐段读改动及其所在函数、删去的行由谁接替、调用方是否受影响；`router.rs` 拆分的部分只核对搬移。
+- **终止开关在升级后重启时可能不生效**（已修）：重启后旧版 Helper 写的纯文本 pf 令牌不会被丢弃（新的 `discardStaleToken` 只认 JSON），`engage` 见到令牌文件就跳过 `pfctl -E`，pf 开机默认关闭，于是规则载入了却不生效，状态仍显示“开”。同一处的老问题：别的程序 `pfctl -d` 之后也一样。改为只在 pf 实际开着（`pfctl -s info` 为 Enabled）时才信令牌，pf 关着就重新取引用；无法确定开机时间的旧格式令牌一律丢弃。测试 `testAPlainTokenOrADisabledPfIsNeverTrusted`，原有测试的 `pfctl` 替身补上 pf 状态。
+- **Helper 每 0.2 秒扫描内核的全部描述符**（已修）：`watchTunnel` 在内核没有 utun 时每 0.2 秒查一次，系统代理模式下整个运行期间都是如此；找到 utun 后又要 5 秒才发现它被更换，这期间新 utun 被拦、旧名字可能已被别的程序占用而放行。改为启动后前 10 秒每 0.2 秒，之后一律每 2 秒。
+- **守护扫描反复解析已计过的连接**（已修）：每 4 秒的 `Guard::sweep` 会为每条长期绕过的连接重新查程序路径和身份（解释器还要读进程参数、解析路径）。能改变归类的只有疑似名单，现在给它加版本号 `suspect_epoch`，计数时记下，名单不变就跳过；重载后按新配置再判断一次。测试 `counted_sockets_are_judged_again_only_when_the_suspects_change`。
+- **管理员记账留下孤儿订单**（已修）：记录升级付款时，账本若在报价与结算之间变化，结算被拒（409），但刚建的订单留在用户的订单列表里待付。现在这种情况会把它取消。
+- **验证**：Helper 相关 Swift 测试 11 项、内核 746 项（1 项忽略）、服务端 67 项通过，内核与服务端 Clippy 通过。终止开关与 utun 识别没有在真机上验证（需要 Helper 与 pf，本机按约定不碰）。
 
 ### 2026-11-27 界面：无障碍名称检查、截图与基准图比较
 

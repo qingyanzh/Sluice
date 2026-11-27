@@ -210,8 +210,13 @@ async fn record_payment(State(s): State<AppState>, headers: HeaderMap, Path(emai
     let method: String = req.method.chars().take(40).collect();
     let note: String = req.note.chars().take(200).collect();
     s.store.create_order(&id, a.id, &req.plan, &req.mode, req.seats, amount, billing::CURRENCY, now, Some(revision)).map_err(|e| ApiError::internal(lang, e))?;
-    let license = s.store.settle_order(&id, Some(&method), &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?
-        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "order_state", lang))?;
+    let Some(license) = s.store.settle_order(&id, Some(&method), &note, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))? else {
+        // The license changed between quoting and settling (an upgrade is priced against one
+        // revision): the order made for this record is not left pending in the account's list.
+        s.store.update_order(&id, "pending", "canceled", None, &method, "license changed while recording; record again")
+            .map_err(|e| ApiError::internal(lang, e))?;
+        return Err(ApiError::new(StatusCode::CONFLICT, "order_state", lang));
+    };
     log(&s, &me, "order.record", &a.email, &format!("{id} {amount} {method}"), lang)?;
     if let Err(e) = s.mailer.send(&a.email, billing::paid_notice(&license), lang).await {
         tracing::warn!("license notice failed: {e:#}");
