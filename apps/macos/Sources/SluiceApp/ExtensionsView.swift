@@ -130,9 +130,9 @@ struct ExtensionsView: View {
 
     /// This account's tokens, when its sessions can be told from the other saved accounts'.
     private func codexTokenNote(_ account: CodexAccount) -> String? {
-        guard tokens.updatedAt != nil, !account.usesAPIKey, !account.workspace.isEmpty,
-              savedAccounts.filter({ !$0.usesAPIKey && $0.workspace == account.workspace }).count == 1 else { return nil }
-        return TokenReport.tokens(tokens.weekTotal(.codex) { $0.account == account.workspace })
+        guard tokens.updatedAt != nil, !account.usesAPIKey else { return nil }
+        let accounts = savedAccounts
+        return TokenReport.tokens(tokens.weekTotal(.codex) { TokenUsageStore.isCodexAccount($0, account, among: accounts) })
     }
 
     private var accountsSection: some View {
@@ -157,7 +157,7 @@ struct ExtensionsView: View {
                     ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
                 }
             }
-        }.disabled(manager.busy)
+        }.disabled(manager.blocksInput)
     }
 
     private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {

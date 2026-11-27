@@ -69,7 +69,7 @@ final class DesignTokenLintTests: XCTestCase {
                 found.append("\(name):\(number + 1)")
             }
         }
-        XCTAssertEqual(found, ["NodeBrowser.swift:383"], "text uses a DS type token (the region-code badge is the one exception)")
+        XCTAssertEqual(found, [], "text uses a DS type token")
     }
 
     /// An icon-only button has a spoken name: `actionHelp` (name and tooltip) or an

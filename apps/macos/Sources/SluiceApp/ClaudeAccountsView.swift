@@ -128,7 +128,7 @@ struct ClaudeAccountsView: View {
                             accountCard(destination: .saved(profile.id), profile: profile)
                         }
                     }
-                }.disabled(pendingLogin != nil || extensionManager.busy || refresher.isRefreshingSavedClaude)
+                }.disabled(pendingLogin != nil || extensionManager.blocksInput)
             }
             // Read from Claude Code's own logs: shown with or without the extension.
             TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
@@ -236,7 +236,9 @@ struct ClaudeAccountsView: View {
     private var claudeTokens: TokenReport {
         let timeline = ClaudeAccountTimeline.load()
         return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude) { event in
-            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: soleAccountKey).map { displayLabel(destination(forKey: $0)) }
+            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: soleAccountKey).map { key in
+                TokenLogins.email(key) ?? displayLabel(destination(forKey: key))
+            }
         }
     }
 
@@ -247,9 +249,11 @@ struct ClaudeAccountsView: View {
     /// The Claude app's Code tokens of the last 7 days while this account was the open one.
     private func claudeTokenNote(_ destination: Destination) -> String? {
         let timeline = ClaudeAccountTimeline.load()
-        guard tokens.updatedAt != nil, !timeline.marks.isEmpty || soleAccountKey != nil else { return nil }
+        guard tokens.updatedAt != nil else { return nil }
+        let email = usage[destination.storageKey]?.email?.lowercased()
         return TokenReport.tokens(tokens.weekTotal(.claude) {
-            TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: soleAccountKey) == destination.storageKey
+            let key = TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: soleAccountKey)
+            return key == destination.storageKey || (key.flatMap(TokenLogins.email) == email && email != nil)
         })
     }
 
@@ -293,7 +297,7 @@ struct ClaudeAccountsView: View {
     }
 
     @MainActor private func captureAccount() async {
-        guard enabled && extensionManager.installed && !opening && !extensionManager.busy else { return }
+        guard enabled && extensionManager.installed && !opening && !extensionManager.blocksInput else { return }
         opening = true
         defer { opening = false }
         launchError = nil
@@ -338,7 +342,7 @@ struct ClaudeAccountsView: View {
     }
 
     @MainActor private func addAccount() async {
-        guard enabled && extensionManager.installed && !opening && !extensionManager.busy && pendingLogin == nil else { return }
+        guard enabled && extensionManager.installed && !opening && !extensionManager.blocksInput && pendingLogin == nil else { return }
         let profile = Profile(id: UUID(), label: "")
         save(profiles + [profile])
         await openDesktop(.saved(profile.id), replacingCurrent: true)
@@ -391,7 +395,7 @@ struct ClaudeAccountsView: View {
     }
 
     @MainActor private func openDesktop(_ destination: Destination, replacingCurrent: Bool) async {
-        guard enabled && extensionManager.installed && !opening && !extensionManager.busy else { return }
+        guard enabled && extensionManager.installed && !opening && !extensionManager.blocksInput else { return }
         launchError = nil
         feedback = nil
         opening = true

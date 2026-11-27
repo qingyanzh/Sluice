@@ -13,7 +13,7 @@ struct AccountExtensionCard: View {
         AccountManagementCard(tool: tool, subtitle: manager.version.map(L) ?? L("账号切换与额度")) {
             if manager.installed {
                 Toggle("启用扩展", isOn: Binding(get: { manager.enabled }, set: { manager.setEnabled($0) }))
-                    .toggleStyle(.switch).tint(DS.accent).disabled(manager.busy || operationInProgress)
+                    .toggleStyle(.switch).tint(DS.accent).disabled(manager.blocksInput || operationInProgress)
                 Button("扩展设置") { showingExtensionSettings.toggle() }.glassButton()
             } else { StatusBadge(text: "未安装", tone: DS.ink3) }
         } details: {
@@ -21,10 +21,10 @@ struct AccountExtensionCard: View {
                 Text("权限：登录文件、钥匙串、官方账号服务").font(DS.small).foregroundStyle(DS.ink2)
                 HStack(spacing: 10) {
                     Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
-                        .glassButton(prominent: !manager.installed).disabled(manager.busy || operationInProgress)
-                    Button("从文件安装…") { Task { await manager.installFromFile() } }.glassButton().disabled(manager.busy || operationInProgress)
+                        .glassButton(prominent: !manager.installed).disabled(manager.blocksInput || operationInProgress)
+                    Button("从文件安装…") { Task { await manager.installFromFile() } }.glassButton().disabled(manager.blocksInput || operationInProgress)
                     if manager.installed {
-                        Button("卸载…", role: .destructive) { eraseAccounts = false; uninstalling = true }.glassButton().disabled(manager.busy || operationInProgress)
+                        Button("卸载…", role: .destructive) { eraseAccounts = false; uninstalling = true }.glassButton().disabled(manager.blocksInput || operationInProgress)
                     }
                     Spacer()
                 }
@@ -60,7 +60,7 @@ struct AccountExtensionCard: View {
             if !manager.usesDefaultDirectory {
                 Button("恢复默认") { manager.restoreDefaultDirectory() }.glassButton()
             }
-        }.disabled(manager.busy || operationInProgress)
+        }.disabled(manager.blocksInput || operationInProgress)
     }
 
     private var uninstallSheet: some View {

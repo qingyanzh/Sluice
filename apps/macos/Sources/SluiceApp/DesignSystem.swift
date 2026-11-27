@@ -294,6 +294,8 @@ enum DS {
     static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
     /// Secondary code beside a value: rule numbers, options, examples.
     static let codeSmall = Font.system(size: 11, weight: .regular, design: .monospaced)
+    /// A node's two-letter region code in its small badge (`NodeRegionMark`).
+    static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
     /// Code typed into a field (a licence key, a pasted line).
     static let codeField = Font.system(size: 13, weight: .regular, design: .monospaced)
     /// The command palette's search line.

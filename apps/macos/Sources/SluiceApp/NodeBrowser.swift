@@ -99,6 +99,9 @@ struct NodesView: View {
     @State private var search = ""
     /// The source shown beside the list: every node, one subscription, manual nodes or chains.
     @AppStorage("nodes.source") private var sourceKey = "all"
+    /// The region the list is narrowed to (an ISO code); nil shows every region.
+    @State private var region: String?
+    @AppStorage("nodes.sort") private var sortKey = NodeSort.original.rawValue
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
     @State private var scopeProfile: String?
@@ -155,7 +158,11 @@ struct NodesView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let source = NodeSource(key: sourceKey)
-        let visible = allRecords.filter { $0.matches(query) && source.contains($0) }
+        let inSource = allRecords.filter { $0.matches(query) && source.contains($0) }
+        let regions = NodeRegionFilter.regions(of: inSource)
+        // A region that is no longer among the nodes shown stops narrowing the list.
+        let activeRegion = regions.contains { $0.code == region } ? region : nil
+        let visible = inSource.filter { activeRegion == nil || NodeRegion.code(for: $0.displayName) == activeRegion }
         VStack(spacing: 0) {
             PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() } trailing: { EmptyView() }
             // One toolbar row: what to show on the left, what to do on the right.
@@ -189,28 +196,46 @@ struct NodesView: View {
             NodeSourceList(selection: $sourceKey, records: allRecords)
                 .frame(width: 236)
                 .padding(.leading, DS.gutter).padding(.bottom, DS.gutter)
+            VStack(spacing: 12) {
+            // Narrow by region and choose the order: the everyday way to find a node that works.
+            if !inSource.isEmpty {
+                HStack(spacing: 12) {
+                    NodeRegionFilter(regions: regions, total: inSource.count, selection: Binding(get: { activeRegion }, set: { region = $0 }))
+                    Menu {
+                        Picker("排序", selection: $sortKey) {
+                            ForEach(NodeSort.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
+                        }.pickerStyle(.inline).labelsHidden()
+                    } label: {
+                        Label(L(NodeSort(rawValue: sortKey)?.title ?? NodeSort.original.title), systemImage: "arrow.up.arrow.down")
+                    }
+                    .glassMenu().fixedSize()
+                    .appHelp("节点的排列顺序")
+                }
+                .padding(.trailing, DS.gutter)
+            }
             ScrollView(.vertical) {
-                // One card per source: nodes added by hand first, then each subscription.
-                LazyVStack(alignment: .leading, spacing: DS.sectionGap) {
+                // One card per source: the subscriptions first (where most nodes are), then
+                // nodes added by hand and chains. Each card names its source in its own header
+                // and lists its nodes as one-line rows in aligned columns.
+                LazyVStack(alignment: .leading, spacing: DS.gap) {
                     if case .subscription(let name) = source {
                         SubscriptionsView(only: name)
                     }
                     ForEach(nodeSections(visible, grouped: source == .all), id: \.title) { section in
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(spacing: 0) {
                             if !section.title.isEmpty {
-                                HStack(spacing: 8) {
-                                    Text(section.title).font(DS.heading)
-                                    Text("\(section.nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                                }
-                                .padding(.leading, 4)
+                                NodeSectionHeader(title: section.title, nodes: section.nodes, latency: latency(for:),
+                                                  icon: section.icon, status: section.local ? nil : core.subscriptions.first { $0.group == section.title })
+                                Rectangle().fill(DS.hairline).frame(height: 1)
                             }
-                            // Columns as the width allows, so long subscriptions stay short to scroll.
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 0)], spacing: 0) {
-                                ForEach(section.nodes) { node in nodeRow(node) }
+                            // As many columns as the width allows (two on a wide window), so a
+                            // long subscription is short to scroll and the card has no empty band.
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 16)], spacing: 0) {
+                                ForEach(sorted(section.nodes)) { node in nodeRow(node) }
                             }
-                            .padding(.vertical, 4)
-                            .glass()
+                            .padding(.vertical, 6).padding(.horizontal, 4)
                         }
+                        .glass()
                     }
                 }
                 // Nodes added, removed or filtered fade in and out instead of jumping.
@@ -226,8 +251,9 @@ struct NodesView: View {
                                action: ("添加订阅", { showAddSub = true }), secondary: ("添加节点", { showAddNode = true }))
                 } else if visible.isEmpty && !core.loadingCatalog {
                     EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "尝试其他名称、协议或服务器地址",
-                               action: ("清除筛选", { search = ""; sourceKey = "all" }))
+                               action: ("清除筛选", { search = ""; sourceKey = "all"; region = nil }))
                 }
+            }
             }
             }
         }
@@ -273,7 +299,7 @@ struct NodesView: View {
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
     }
 
-    private struct NodeSection { let title: String; let local: Bool; let nodes: [NodeRecord] }
+    private struct NodeSection { let title: String; let local: Bool; var icon = "link"; let nodes: [NodeRecord] }
 
     private func nodeSections(_ nodes: [NodeRecord], grouped: Bool) -> [NodeSection] {
         guard grouped else { return nodes.isEmpty ? [] : [NodeSection(title: "", local: false, nodes: nodes)] }
@@ -288,10 +314,10 @@ struct NodesView: View {
             if bySource[node.transport] == nil { order.append(node.transport) }
             bySource[node.transport, default: []].append(node)
         }
-        return (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, nodes: local)])
-            + (chains.isEmpty ? [] : [NodeSection(title: L("链路"), local: true, nodes: chains)])
-            + (own.isEmpty ? [] : [NodeSection(title: L("仅这份配置"), local: true, nodes: own)])
-            + order.map { NodeSection(title: $0, local: false, nodes: bySource[$0] ?? []) }
+        return order.map { NodeSection(title: $0, local: false, nodes: bySource[$0] ?? []) }
+            + (local.isEmpty ? [] : [NodeSection(title: L("手动添加"), local: true, icon: "hand.point.up.left", nodes: local)])
+            + (chains.isEmpty ? [] : [NodeSection(title: L("链路"), local: true, icon: "point.3.connected.trianglepath.dotted", nodes: chains)])
+            + (own.isEmpty ? [] : [NodeSection(title: L("仅这份配置"), local: true, icon: "doc.text", nodes: own)])
     }
 
     private func nodeRow(_ node: NodeRecord) -> some View {
@@ -325,6 +351,24 @@ struct NodesView: View {
                 chainEdit = node.inLibrary ? .library(core: core, group: chain) : .make(core: core, group: chain)
             }
         } else { selected = node }
+    }
+
+    /// A source's nodes in the chosen order. By latency: tested ones fastest first, then the
+    /// untested, then the failed, so the usable ones come to the top.
+    private func sorted(_ nodes: [NodeRecord]) -> [NodeRecord] {
+        switch NodeSort(rawValue: sortKey) ?? .original {
+        case .original: return nodes
+        case .name: return nodes.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        case .latency:
+            func rank(_ node: NodeRecord) -> (Int, Int) {
+                guard let ms = latency(for: node) else { return (1, 0) }
+                return ms < 0 ? (2, 0) : (0, ms)
+            }
+            return nodes.enumerated().sorted { a, b in
+                let (x, y) = (rank(a.element), rank(b.element))
+                return x != y ? x < y : a.offset < b.offset
+            }.map(\.element)
+        }
     }
 
     private func latency(for node: NodeRecord) -> Int? {
@@ -365,6 +409,69 @@ struct NodesView: View {
     }
 }
 
+/// A source's own header inside its card: what it is, how many nodes it has and, for a
+/// subscription, how much of the plan is used and when it ends.
+struct NodeSectionHeader: View {
+    @Environment(Core.self) var core
+    let title: String
+    let nodes: [NodeRecord]
+    let latency: (NodeRecord) -> Int?
+    let icon: String
+    let status: SubscriptionStatus?
+
+    var body: some View {
+        let measured = nodes.compactMap(latency)
+        let failed = measured.filter { $0 < 0 }.count
+        let testing = nodes.contains { core.isTesting(node: $0.reference) }
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.accent).frame(width: 20)
+            Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
+            Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+            // How many answered the last test, and how many did not.
+            if !measured.isEmpty {
+                HStack(spacing: 10) {
+                    Label { Text(String(format: L("%lld 可用"), measured.count - failed)) } icon: { Circle().fill(DS.ok).frame(width: 6, height: 6) }
+                    if failed > 0 {
+                        Label { Text(String(format: L("%lld 失败"), failed)) } icon: { Circle().fill(DS.fail).frame(width: 6, height: 6) }
+                    }
+                }
+                .labelStyle(NodeDotLabelStyle())
+                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                .padding(.leading, 6)
+            }
+            Spacer(minLength: 12)
+            if let status, let fraction = status.usedFraction {
+                Text(plan(status, fraction)).font(DS.caption.monospacedDigit())
+                    .foregroundStyle(fraction >= 0.9 ? DS.warn : DS.ink2).lineLimit(1)
+                Capsule().fill(DS.quotaTrack).frame(width: 72, height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(fraction >= 0.9 ? DS.warn : DS.accent).frame(width: max(4, 72 * fraction), height: 4)
+                    }
+            } else if let date = status?.expiryDate {
+                Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.caption).foregroundStyle(DS.ink2)
+            }
+            // Test only this source's nodes.
+            Button { core.testNodes(nodes.filter { !$0.isSubscription }.map(\.reference)) } label: {
+                Image(systemName: "speedometer").font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(testing ? DS.accent : DS.ink2)
+                    .symbolEffect(.pulse, isActive: testing)
+            }
+            .buttonStyle(RoundIconStyle())
+            .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+            .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
+        }
+        .padding(.leading, 18).padding(.trailing, 12).frame(height: 46)
+    }
+
+    private func plan(_ status: SubscriptionStatus, _ fraction: Double) -> String {
+        var parts = [String(format: L("已用 %lld%%"), Int((fraction * 100).rounded()))]
+        if let date = status.expiryDate { parts.append(date.formatted(.dateTime.month(.defaultDigits).day()) + L(" 到期")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// One node as one line: region, name, protocol and latency in fixed columns, so the rows of a
+/// source line up. The server and everything else are in the node's details.
 struct NodeBrowserRow: View {
     let node: NodeRecord
     let latency: Int?
@@ -372,43 +479,119 @@ struct NodeBrowserRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            // The region the name points to, as its flag; a chain shows its link, others a quiet globe.
-            Group {
-                if node.isChain || node.isSubscription {
-                    Image(systemName: "link").font(.system(size: 14, weight: .medium)).foregroundStyle(DS.accent)
-                } else if let flag = NodeRegion.flag(for: node.displayName) {
-                    Text(flag).font(.system(size: 20))
-                } else if let code = NodeRegion.code(for: node.displayName) {
-                    Text(code).font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(DS.ink2)
-                        .frame(width: 24, height: 17)
-                        .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(DS.fieldStroke, lineWidth: 0.75))
-                } else {
-                    Image(systemName: "globe").font(.system(size: 15, weight: .regular)).foregroundStyle(DS.ink3)
-                }
-            }
-            .frame(width: 28, height: 28)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(node.displayName).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
-                Text(node.canDelete ? node.endpoint : "\(node.transport) · \(node.endpoint)").font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            // Protocol and latency sit in fixed columns so badges line up down the list.
-            Text(node.kind.uppercased()).font(DS.tag).tracking(0.2)
-                .foregroundStyle(DS.ink3).lineLimit(1)
-                .padding(.horizontal, 7).frame(height: 20).tagWash(nil)
-                .frame(minWidth: 44, alignment: .trailing).fixedSize()
-            if !node.isSubscription { LatencyBadge(latency: latency, testing: testing) }
-            Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        line
+        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius - 2, style: .continuous))
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .appHelp("查看 \(node.name) 的详情")
+    }
+
+    /// Region, name, protocol and latency; the server and the rest are in the details.
+    private var line: some View {
+        HStack(spacing: 10) {
+            NodeRegionMark(node: node)
+            Text(node.displayName).font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(node.kind.uppercased()).font(DS.tag).tracking(0.2).foregroundStyle(DS.ink3).lineLimit(1)
+                .fixedSize()
+            Group {
+                if node.isSubscription { Color.clear } else { LatencyBadge(latency: latency, testing: testing) }
+            }
+            .frame(width: 64, alignment: .trailing)
+        }
+    }
+}
+
+private struct NodeDotLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) { configuration.icon; configuration.title }
+    }
+}
+
+/// The order of the nodes in each source.
+enum NodeSort: String, CaseIterable {
+    case original, latency, name
+    var title: String {
+        switch self {
+        case .original: "默认顺序"
+        case .latency: "按延迟"
+        case .name: "按名称"
+        }
+    }
+}
+
+/// The regions among the nodes shown, as a row of chips with their counts: the region a node's
+/// name points to, most nodes first. Picking one narrows the list; "全部" shows them all.
+struct NodeRegionFilter: View {
+    struct Region: Equatable { let code: String; let count: Int }
+    let regions: [Region]
+    let total: Int
+    @Binding var selection: String?
+
+    static func regions(of nodes: [NodeRecord]) -> [Region] {
+        var counts: [String: Int] = [:]
+        for node in nodes { if let code = NodeRegion.code(for: node.displayName) { counts[code, default: 0] += 1 } }
+        return counts.map { Region(code: $0.key, count: $0.value) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.code < $1.code }
+    }
+
+    /// In the app's own language (not the system's), so the chips read like the rest of the page.
+    static func name(_ code: String) -> String {
+        let locale = Locale(identifier: Localization.isEnglish ? "en" : "zh-Hans")
+        return locale.localizedString(forRegionCode: code).map { $0.replacingOccurrences(of: "中国", with: "") }.flatMap { $0.isEmpty ? nil : $0 } ?? code
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                chip(nil, title: L("全部"), count: total)
+                ForEach(regions, id: \.code) { region in chip(region.code, title: Self.name(region.code), count: region.count) }
+            }
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.never)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chip(_ code: String?, title: String, count: Int) -> some View {
+        let on = selection == code
+        return Button { withAnimation(DS.spring) { selection = code } } label: {
+            HStack(spacing: 5) {
+                Text(title).font(on ? DS.labelStrong : DS.label)
+                Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.accent : DS.ink3)
+            }
+            .foregroundStyle(on ? DS.accent : DS.ink2)
+            .padding(.horizontal, 11).frame(height: 28)
+            .background(on ? DS.accent.opacity(0.12) : DS.ink3.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? DS.accent.opacity(0.3) : .clear, lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Where a node is, as its region code in a small chip (the same for every region, rather than
+/// flags for some and letters for others); a chain shows its link, a node without a region a globe.
+struct NodeRegionMark: View {
+    let node: NodeRecord
+    var body: some View {
+        Group {
+            if node.isChain || node.isSubscription {
+                Image(systemName: "link").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.accent)
+            } else if let code = NodeRegion.code(for: node.displayName) {
+                Text(code).font(DS.regionCode).foregroundStyle(DS.ink2)
+                    .frame(width: 26, height: 18)
+                    .background(DS.ink3.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            } else {
+                Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(DS.ink3)
+            }
+        }
+        .frame(width: 30)
     }
 }
 
@@ -606,11 +789,10 @@ struct NodeSourceList: View {
         let library = NodeLibrary.contents(of: core.nodeLibrary.read())
         let subscriptions = library.subscriptions.map(\.name)
         // As tall as its rows: a short list is a short card, a long one scrolls inside it.
-        ViewThatFits(in: .vertical) {
-            list(subscriptions)
-            ScrollView { list(subscriptions) }.scrollIndicators(.never)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
+        // A panel the full height of the page, as a sidebar is, scrolling inside when long.
+        ScrollView { list(subscriptions) }.scrollIndicators(.never)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .glass()
         .onAppear { if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" } }
     }
 
@@ -631,7 +813,6 @@ struct NodeSourceList: View {
             row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
         }
         .padding(8)
-        .glass()
     }
 
     private func header(_ text: String) -> some View {

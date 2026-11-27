@@ -15,7 +15,7 @@ import SluiceClaudeShared
 @MainActor
 final class ClaudeDesktopRestore {
     static let shared = ClaudeDesktopRestore()
-    static let bundleID = "com.anthropic.claudefordesktop"
+    nonisolated static let bundleID = "com.anthropic.claudefordesktop"
     /// Off with `defaults write … claudeDesktop.restoreLast -bool false`.
     static let enabledKey = "claudeDesktop.restoreLast"
 
