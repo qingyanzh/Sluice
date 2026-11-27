@@ -168,7 +168,9 @@ struct LocalIPAddress: Identifiable, Equatable {
     }
 }
 
-/// Pure content shared by the live homepage and layout regression checks.
+/// Pure content shared by the live homepage and layout regression checks: an inset list, one
+/// two-line row per address family (the address, then where it is and who runs it), then this
+/// Mac's own addresses.
 struct IPInfoContent: View {
     let addresses: [IPFamily: PublicIPInfo]
     let errors: [IPFamily: String]
@@ -177,65 +179,49 @@ struct IPInfoContent: View {
     let local: [LocalIPAddress]
     var direct = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            IPFamilyLayout { tiles }
-            Divider().overlay(DS.ink3.opacity(0.08))
-            VStack(alignment: .leading, spacing: 10) {
-                Text("本机网络").font(DS.smallStrong).foregroundStyle(DS.ink2)
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(interfaceNames, id: \.self) { name in
-                        let items = local.filter { $0.interface == name }
-                        if let first = items.first {
-                            HStack(alignment: .top, spacing: 12) {
-                                Label(first.displayName, systemImage: first.interfaceSymbol).font(DS.small).foregroundStyle(DS.ink2)
-                                    .appHelp(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ForEach(items) { item in
-                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                            Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
-                                            Text(item.address).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if local.isEmpty { Text("未找到活动网卡地址").font(DS.small).foregroundStyle(DS.ink3) }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(IPFamily.allCases) { family in
+                IPAddressRow(family: family, info: addresses[family], error: errors[family], loading: loading.contains(family),
+                             disabled: family == .ipv6 && !ipv6Enabled,
+                             missingLocalIPv6: direct && family == .ipv6 && !local.contains { $0.family == .ipv6 })
+                Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 56)
             }
+            localRow
         }
+        .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
+
     private var interfaceNames: [String] { Array(Swift.Set<String>(local.map { $0.interface })).sorted() }
-    private var tiles: some View {
-        ForEach(IPFamily.allCases) { family in
-            IPAddressTile(family: family, info: addresses[family], error: errors[family], loading: loading.contains(family), disabled: family == .ipv6 && !ipv6Enabled, missingLocalIPv6: direct && family == .ipv6 && !local.contains { $0.family == .ipv6 })
+
+    private var localRow: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: local.first?.interfaceSymbol ?? "network").font(DS.label).foregroundStyle(DS.ink3)
+                .frame(width: 32, alignment: .center).padding(.top, 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(local.first.map { L("本机 · \($0.displayName)") } ?? L("本机")).font(DS.labelStrong)
+                if local.isEmpty {
+                    Text("未找到活动网卡地址").font(DS.small).foregroundStyle(DS.ink3)
+                }
+                ForEach(interfaceNames, id: \.self) { name in
+                    ForEach(local.filter { $0.interface == name }) { item in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
+                            Text(item.address).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled)
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .appHelp(L("网络接口：\(name)"))
+                    }
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12).padding(.vertical, 12)
     }
 }
 
-/// Choose columns from the offered width without imposing a 680-point minimum
-/// on the window. Each tile receives its actual width before height is measured.
-private struct IPFamilyLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 320
-        let horizontal = width >= 680
-        let itemWidth = horizontal ? (width - 14) / 2 : width
-        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: itemWidth, height: nil)) }
-        return CGSize(width: width, height: horizontal ? sizes.map(\.height).max() ?? 0 : sizes.reduce(0) { $0 + $1.height } + CGFloat(max(0, sizes.count - 1)) * 12)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let horizontal = bounds.width >= 680
-        let width = horizontal ? (bounds.width - 14) / 2 : bounds.width
-        var y = bounds.minY
-        for (index, item) in subviews.enumerated() {
-            let size = item.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            item.place(at: CGPoint(x: bounds.minX + (horizontal ? CGFloat(index) * (width + 14) : 0), y: y), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: horizontal ? bounds.height : size.height))
-            if !horizontal { y += size.height + 12 }
-        }
-    }
-}
-
-private struct IPAddressTile: View {
+/// One address family: a family badge, the address and its state on the first line, where it is
+/// and who runs it on the second. Loading, switched off and failed say so in the same place.
+private struct IPAddressRow: View {
     let family: IPFamily
     let info: PublicIPInfo?
     let error: String?
@@ -243,32 +229,42 @@ private struct IPAddressTile: View {
     let disabled: Bool
     var missingLocalIPv6: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Text(family.title).font(DS.labelStrong).foregroundStyle(DS.ink)
-                Spacer(minLength: 8)
-                if loading { ProgressView().controlSize(.small) }
-                else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.caption).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
-            }
-            Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
-                .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).appHelp(error ?? "")
-            if let info {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if let flag = info.flag { Text(flag).font(DS.label) }
-                    Text(info.location.ifEmpty("归属地暂不可用")).font(DS.small).foregroundStyle(DS.ink2)
+        HStack(alignment: .top, spacing: 12) {
+            Text(family == .ipv4 ? "v4" : "v6").font(DS.captionStrong).foregroundStyle(info == nil ? DS.ink3 : DS.accent)
+                .frame(width: 32, height: 22)
+                .background(RoundedRectangle(cornerRadius: DS.controlRadius - 4, style: .continuous).fill((info == nil ? DS.ink3 : DS.accent).opacity(0.1)))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
+                        .font(info == nil ? DS.label : DS.codeStrong).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(error ?? "")
+                    Spacer(minLength: 8)
+                    state
                 }
-                if let isp = info.isp, !isp.isEmpty { Text(isp).font(DS.small).foregroundStyle(DS.ink3).textSelection(.enabled) }
-            } else {
-                Text(disabled ? "当前配置关闭了 IPv6（[General] ipv6）" : loading ? "正在获取出口地址与归属地" : missingLocalIPv6 ? "本机网络未分配 IPv6 地址" : "检测未完成，可点击刷新重试")
-                    .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                if let info {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if let flag = info.flag { Text(flag).font(DS.small) }
+                        Text(info.location.ifEmpty("归属地暂不可用")).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                        if let isp = info.isp, !isp.isEmpty {
+                            Text("· \(isp)").font(DS.small).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail).textSelection(.enabled)
+                        }
+                    }
+                } else {
+                    Text(disabled ? "当前配置关闭了 IPv6（[General] ipv6）" : loading ? "正在获取出口地址与归属地" : missingLocalIPv6 ? "本机网络未分配 IPv6 地址" : "检测未完成，可点击刷新重试")
+                        .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(16)
-        // Side by side, both tiles take the taller one's height.
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var state: some View {
+        if loading { ProgressView().controlSize(.small) }
+        else if info != nil {
+            Image(systemName: error == nil ? "checkmark.circle.fill" : "clock").font(DS.small).foregroundStyle(error == nil ? DS.ok : DS.ink3)
+                .appHelp(error == nil ? L("已连接") : L("上次结果"))
+        }
     }
 }
 
@@ -277,18 +273,18 @@ struct IPInfoCard: View {
     @EnvironmentObject var core: Core
     @State private var local: [LocalIPAddress] = []
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                ThemedGlyph(symbol: "globe", tint: DS.accent, size: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("IP 与归属地").font(DS.heading)
-                    Text(core.state == .running && core.currentPolicyReference != "DIRECT" ? "默认代理出口" : "当前网络出口").font(DS.caption).foregroundStyle(DS.ink3)
-                }
+                CardTitle(text: "出口 IP", icon: "globe", tint: DS.Hue.sapphire.color)
+                Text(core.state == .running && core.currentPolicyReference != "DIRECT" ? "默认代理出口" : "当前网络出口").font(DS.caption).foregroundStyle(DS.ink3)
                 Spacer()
-                Button("刷新", systemImage: "arrow.clockwise") {
+                Button {
                     local = LocalIPAddress.current()
                     Task { await core.refreshIPInfo(force: true) }
-                }.glassButton().disabled(core.loadingIPInfo)
+                } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(RoundIconStyle())
+                    .actionHelp("刷新", detail: "重新检测出口地址与归属地")
+                    .disabled(core.loadingIPInfo)
             }
             IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local,
                           direct: core.state != .running || core.currentPolicyReference == "DIRECT")

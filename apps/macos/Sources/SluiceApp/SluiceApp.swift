@@ -301,6 +301,7 @@ struct SluiceApp: App {
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandGroup(after: .windowArrangement) { DashboardWindowButton() }
+            CommandMenu("代理") { ProxyCommands(core: core) }
             if E2ELaunch.current != nil {
                 CommandMenu("界面检查") {
                     Button("打开菜单栏菜单") { delegate.inspectStatusMenu() }
@@ -331,6 +332,31 @@ struct SluiceApp: App {
         .defaultSize(width: 1320, height: 820)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
+    }
+}
+
+/// The menu bar's 代理 menu: what the toolbar and the status menu do, with shortcuts, so the
+/// everyday actions are reachable from the keyboard and discoverable in the menu bar.
+struct ProxyCommands: View {
+    @ObservedObject var core: Core
+    var body: some View {
+        Toggle("系统代理", isOn: Binding(get: { core.systemProxyOn }, set: { core.setSystemProxy($0) }))
+            .keyboardShortcut("s", modifiers: [.command, .option])
+        Divider()
+        Section("出站模式") {
+            ForEach(Array(OutboundMode.allCases.enumerated()), id: \.element) { index, mode in
+                Toggle(mode.title, isOn: Binding(get: { core.mode == mode.rawValue }, set: { if $0 { core.setMode(mode.rawValue) } }))
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                    .disabled(core.state != .running || !core.canChangeRouting)
+            }
+        }
+        Divider()
+        Button("测试延迟") { core.testAll() }
+            .keyboardShortcut("t", modifiers: .command)
+            .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+        Button("重新载入配置") { core.reload() }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(core.state != .running || core.reloading)
     }
 }
 

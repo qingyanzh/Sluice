@@ -55,7 +55,7 @@ final class DashboardTests: XCTestCase {
             }
             let tableView = try XCTUnwrap(table(in: controller.view))
             XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
-                           ["ID", "时间", "客户端", "URL", "规则", "策略", "协议", "上传", "下载", "时长"].map(L),
+                           ["时间", "客户端", "URL", "规则", "策略", "协议", "上传", "下载", "时长"].map(L),
                            "the request table's columns, in order")
             XCTAssertGreaterThan(try XCTUnwrap(tableView.enclosingScrollView).bounds.height, controller.view.bounds.height * 0.7,
                                  "Inspection controls must leave most of the window to requests")

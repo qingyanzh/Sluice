@@ -64,7 +64,7 @@ struct NewProfileSheet: View {
                                     selected: mode == .custom) { withAnimation(DS.spring) { mode = .custom } }
                 }
                 FormSection("名称") {
-                    TextField("", text: $name, prompt: Text(L("例如 工作、旅行")).foregroundStyle(DS.ink3))
+                    QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
                         .textFieldStyle(.plain).font(DS.label)
                         .padding(.horizontal, 14).frame(height: 44)
                         .accessibilityLabel(L("配置名称"))
@@ -88,7 +88,7 @@ struct NewProfileSheet: View {
                 }
                 if libraryEmpty {
                     FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
-                        TextField("", text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.ink3))
+                        QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
                             .textFieldStyle(.plain).font(DS.codeField)
                             .padding(.horizontal, 14).frame(height: 44)
                             .accessibilityLabel(L("订阅地址"))
@@ -454,8 +454,8 @@ struct CompactSegmented<T: Hashable>: View {
                         .padding(.horizontal, 10).frame(height: 24)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.selectionOnCard)
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
+                                RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(DS.selectionOnCard)
+                                    .overlay(RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
                                     .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5)
                             }
                         }
@@ -465,7 +465,7 @@ struct CompactSegmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 }
 

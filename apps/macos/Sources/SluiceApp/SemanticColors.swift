@@ -115,7 +115,7 @@ extension View {
     /// has none), no outline. Rule types, outbounds, protocols and states all use it.
     func tagWash(_ tone: Color?, capsule: Bool = false) -> some View {
         let fill = tone.map { $0.opacity(0.09) } ?? DS.ink.opacity(0.045)
-        return background { if capsule { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(fill) } }
+        return background { if capsule { Capsule().fill(fill) } else { RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(fill) } }
     }
 }
 
@@ -125,12 +125,23 @@ struct RuleTypeTag: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         // No colour and no box: the type in small monospaced grey, read like a label.
-        Text(type.uppercased())
+        Text(compact ? Self.short(type) : type.uppercased())
             .font(DS.tag)
             .tracking(0.3)
             .foregroundStyle(prominence == .increased ? .white : DS.ink2)
             .lineLimit(1)
             .fixedSize()
+    }
+
+    /// The type as a table cell shows it beside its value: the part after `DOMAIN-` or
+    /// `PROCESS-` (the value already says it is a domain or a process), so the value keeps the
+    /// column's room. The full type is in the cell's tooltip.
+    static func short(_ type: String) -> String {
+        let upper = type.uppercased()
+        for prefix in ["DOMAIN-", "PROCESS-"] where upper.hasPrefix(prefix) && upper.count > prefix.count {
+            return String(upper.dropFirst(prefix.count))
+        }
+        return upper
     }
 }
 

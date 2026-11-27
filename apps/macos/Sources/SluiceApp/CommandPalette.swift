@@ -199,7 +199,7 @@ struct CommandPalette: View {
                         .onExitCommand { close() }
                     Text("esc").font(DS.caption).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 6).frame(height: 20)
-                        .quietPanel(in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }
                 .padding(.horizontal, 18).frame(height: 54)
                 Divider().opacity(0.6)

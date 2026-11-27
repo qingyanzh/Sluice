@@ -385,7 +385,8 @@ struct MainView: View {
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {
                 case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
-                case .overview: OverviewView()
+                // Only E2E screenshots stay on this pane; everyone else gets the settings window.
+                case .overview: SettingsWindow()
                 case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
                 case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)
@@ -485,6 +486,7 @@ struct MainView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
         }
+        .overlay { UndoToast() }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
         .sharpScrollEdges()
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
