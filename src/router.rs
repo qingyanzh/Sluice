@@ -1578,6 +1578,7 @@ async fn reclaim_tunnel_routes() {
 async fn repair_pinned_route() {
     if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {
         warn!("the interface enhanced mode is pinned to is gone; enhanced mode needs a restart");
+        crate::problem::set("interface", Some(crate::problem::Problem::new(crate::problem::Code::TunInterfaceGone)));
         crate::live::publish("network", "{\"restart\":true}");
     }
 }

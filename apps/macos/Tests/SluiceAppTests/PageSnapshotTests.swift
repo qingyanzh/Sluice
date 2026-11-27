@@ -113,7 +113,7 @@ final class PageSnapshotTests: XCTestCase {
             ("profile-history", AnyView(ProfileHistorySheet())),
             ("new-profile", AnyView(NewProfileSheet())),
             ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
-            ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), error: .explain("恢复原网络设置失败\nnetworksetup exited 1")), dismiss: {}, showLogs: {}))),
+            ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), notice: NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed", raw: "networksetup exited 1"))), dismiss: {}, showLogs: {}))),
             ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil))),
             ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
             ("dns-general", AnyView(DNSGeneralSheet(request: ProfilePageEdit(section: "General", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),

@@ -112,11 +112,7 @@ final class Core: ObservableObject {
         }
     }
 
-    @Published private(set) var state: State = .stopped {
-        didSet {
-            if case .failed(let reason) = state { reportProblem(reason) }
-        }
-    }
+    @Published private(set) var state: State = .stopped
     @Published var groups: [PolicyGroup] = []
     @Published var networkHealth = NetworkHealth()
     @Published var networkHealthChecking = false
@@ -170,8 +166,6 @@ final class Core: ObservableObject {
     /// `path|from|to` of template renames already applied to local group versions this launch.
     var templateRenamesTried: Set<String> = []
     @Published var updatingSubscriptions = false
-    var lastSubscriptionFailureAt = Date.distantPast
-    var lastSubscriptionFailureText: String?
     /// Bytes per subscription per day, from the core's per-node totals.
     @Published var subscriptionTraffic = SubscriptionTrafficLedger()
     @Published var resettingSubscriptionTraffic = false
@@ -182,6 +176,7 @@ final class Core: ObservableObject {
     var pendingLogs: [LogLine] = []
     var logFlushTask: Task<Void, Never>?
     private var lastSubscriptionPoll = Date.distantPast
+    private var lastProblemPoll = Date.distantPast
     var catalogRevision = UUID()
     var nodeTestTokens: [String: UUID] = [:]
     var groupTestTasks: [String: Task<Void, Never>] = [:]
@@ -296,45 +291,77 @@ final class Core: ObservableObject {
     }
 
     @Published private(set) var summary = ConfigSummary(text: "")
-    @Published var lastActionError: String? {
-        didSet { if let message = lastActionError, message != oldValue { reportProblem(message) } }
-    }
+    /// The latest failed action's message (state for the menu and tests). Setting it no longer
+    /// reports anything: `fail` reports the failure as a notice and records it here.
+    @Published var lastActionError: String?
     @Published var problemNotice: ProblemNotice?
+    /// The core's current problems (`/v1/problems`, or the catalog when it is not running).
+    @Published var coreProblems: [CoreProblem] = []
     let events: AppEvents
     @Published var requestedEvents = false
     var recentProblems: [String: Date] = [:]
 
-    /// For an error about a subscription file macOS keeps the core from reading (Desktop,
-    /// Documents, …): copies it into Sluice's folder and points the subscription there.
-    func protectedFileAction(_ message: String) -> AppEventAction? {
-        guard let file = ProtectedFolder.file(in: message), librarySubscription(readingFile: file.path) != nil else { return nil }
-        return AppEventAction(title: L("复制到配置文件夹")) { [weak self] in
-            Task { @MainActor in
-                guard let self, let error = await self.copySubscriptionFileIntoSluice(path: file.path) else { return }
-                self.lastActionError = error
+    /// An action the person started did not complete: the core's classification, when the
+    /// error carries one, words it.
+    func fail(_ action: String, _ error: Error, now: Date = Date()) {
+        lastActionError = error.localizedDescription
+        report(NoticeCatalog.actionFailed(action, error), now: now)
+    }
+
+    /// As `fail(_:_:)` for a failure the app words itself (its first line is the reason).
+    func fail(_ action: String, message: String, now: Date = Date()) {
+        lastActionError = message
+        report(NoticeCatalog.actionFailed(action, raw: message), now: now)
+    }
+
+    /// Posts a notice; a critical one (network settings left changed) also opens a dialog,
+    /// once a minute at most, never while the Mac sleeps.
+    func report(_ notice: AppNotice, action: AppEventAction? = nil, now: Date = Date()) {
+        events.post(notice, action: action, now: now)
+        guard notice.level == .critical, !systemSleeping else { return }
+        if problemNotice?.notice.key != notice.key,
+           let previous = recentProblems[notice.key], now.timeIntervalSince(previous) < 60 { return }
+        if problemNotice?.notice == notice { return }
+        recentProblems = recentProblems.filter { now.timeIntervalSince($0.value) < 60 }
+        recentProblems[notice.key] = now
+        problemNotice = ProblemNotice(id: problemNotice?.id ?? UUID(), notice: notice)
+    }
+
+    /// Carries out a notice's standard action.
+    func perform(_ action: NoticeAction) {
+        switch action {
+        case .editSubscription(let name):
+            UserDefaults.standard.set("sub:" + name, forKey: "nodes.source")
+            requestedPane = .nodes
+        case .showSubscriptions:
+            requestedPane = .nodes
+        case .updateSubscriptions:
+            Task { if let error = await updateSubscriptions() { fail(L("更新订阅"), message: error) } }
+        case .showRuleSets: requestedPane = .ruleSets
+        case .showModules: requestedPane = .modules
+        case .editGroup, .editNodeScope: requestedPane = .policy
+        case .openProfile, .chooseProfile: requestedPane = .profile
+        case .showRules: requestedPane = .rule
+        case .showProxyService: requestedPane = .service
+        case .showLogs: requestedPane = .logs
+        case .showEgressGuard: requestedPane = .egressGuard
+        case .showAccounts: requestedPane = .extensions
+        case .useSystemProxy: requestOrdinaryProxy()
+        case .repairHelper: HelperPrompt.ask(.failed(""), retry: { [weak self] in self?.start() })
+        case .copyFileIntoSluice(let subscription):
+            Task {
+                guard let path = librarySubscriptionFile(named: subscription) else { return }
+                if let error = await copySubscriptionFileIntoSluice(path: path) { fail(L("复制订阅文件"), message: error) }
             }
         }
     }
 
-    func reportProblem(_ message: String, now: Date = Date()) {
-        let error = FriendlyError.explain(message)
-        let urgent = AppEvents.needsImmediateAttention(message)
-        let conflict = message.contains("already used by") && message.contains("TUN")
-        let action = conflict ? AppEventAction(title: "使用系统代理", perform: { [weak self] in
-            self?.requestOrdinaryProxy()
-        }) : protectedFileAction(message)
-        events.post(urgent ? .critical : .error, title: error.headline, hint: error.hint,
-                    detail: error.detail, action: action, key: "problem." + error.headline, now: now)
-        guard urgent, !systemSleeping else { return }
-        // Enrich an open notice instead of stacking the inner error and the
-        // takeover transaction's wrapped version in two separate popups.
-        if problemNotice?.error.headline != error.headline,
-           let previous = recentProblems[error.headline], now.timeIntervalSince(previous) < 60 { return }
-        if problemNotice?.error == error { return }
-        recentProblems = recentProblems.filter { now.timeIntervalSince($0.value) < 60 }
-        recentProblems[error.headline] = now
-        problemNotice = ProblemNotice(id: problemNotice?.id ?? UUID(), error: error)
+    /// The core cannot run: the state says so, and the notice says why.
+    func failStart(_ notice: AppNotice, action: AppEventAction? = nil) {
+        state = .failed(notice.title)
+        report(notice, action: action)
     }
+
     @Published var systemProxyOn = false
     @Published var settingSystemProxy = false
     @Published var settingEnhancedMode = false
@@ -551,6 +578,7 @@ final class Core: ObservableObject {
     // Models created for tests or previews must not stop the user's running core
     // or replace the application's license-expiry handler.
     init(defaults: UserDefaults = .standard, profilesDirectory: URL? = nil, attachment: E2ELaunch? = nil, discoverExisting: Bool = false) {
+        var loadFailure: Error?
         self.attachment = attachment
         events = attachment == nil && discoverExisting ? .shared : AppEvents()
         let defaults = attachment?.preferences() ?? defaults
@@ -571,8 +599,11 @@ final class Core: ObservableObject {
                 self?.refreshProfiles()
             }
         } catch {
-            lastActionError = "无法载入配置列表：\(error.localizedDescription)"
+            lastActionError = error.localizedDescription
+            loadFailure = error
         }
+        events.perform = { [weak self] action in self?.perform(action) }
+        if let loadFailure { fail(L("载入配置列表"), loadFailure) }
         refreshSummary()
         if attachment == nil && discoverExisting {
             // An expired or revoked license turns the proxy off.
@@ -598,6 +629,7 @@ final class Core: ObservableObject {
                 }
             }
             appendLog(level: "APP", message: "attached to existing core at \(attachment.host):\(attachment.port)")
+            events.post(NoticeCatalog.coreAttached)
             // There is no child stdout/log file in attach mode. Subscribe immediately;
             // the shared monitor reconnects this stream and consumes its log events.
             pollTask = Task { await self.poll() }
@@ -630,7 +662,7 @@ final class Core: ObservableObject {
             privileged = true
             do { try await Core.stopRoot(pid: helperPID, viaHelper: true) }
             catch {
-                state = .failed("无法停止现有内核：\(error.localizedDescription)")
+                failStart(NoticeCatalog.actionFailed(L("停止现有内核"), error))
                 runningSummary = summary
                 pollTask = Task { await self.poll() }
                 return
@@ -654,7 +686,7 @@ final class Core: ObservableObject {
                     runningSummary = nil
                 } catch {
                     state = .running
-                    lastActionError = error.localizedDescription
+                    fail(L("停止现有内核"), error)
                     pollTask = Task { await self.poll() }
                     return
                 }
@@ -671,12 +703,12 @@ final class Core: ObservableObject {
                         rootPID = nil
                         privileged = false
                     } catch {
-                        state = .failed(error.localizedDescription)
+                        failStart(NoticeCatalog.actionFailed(L("停止现有内核"), error))
                         pollTask = Task { await self.poll() }
                         return
                     }
                 } else {
-                    state = .failed("检测到运行中的内核，但无法确定其 PID，请停止现有内核后重试")
+                    failStart(NoticeCatalog.actionFailed(L("停止现有内核"), raw: L("检测到运行中的内核，但无法确定其进程号")))
                     return
                 }
             }
@@ -694,7 +726,7 @@ final class Core: ObservableObject {
                     rootPID = nil
                     privileged = false
                 } catch {
-                    state = .failed(error.localizedDescription)
+                    failStart(NoticeCatalog.actionFailed(L("停止现有内核"), error))
                     pollTask = Task { await self.poll() }
                     return
                 }
@@ -760,21 +792,23 @@ final class Core: ObservableObject {
         if resetProblemHistory { resetProblemsForUserAction() }
         refreshSummary()
         guard FileManager.default.fileExists(atPath: configPath) else {
-            state = .failed("Config file not found: \(configPath)")
+            failStart(NoticeCatalog.notice(for: CoreProblem(code: NoticeCode.configMissing.rawValue, raw: configPath)))
             return
         }
         guard summary.apiPort != nil else {
-            state = .failed("The app controls Sluice through its API. Add `api-listen = 127.0.0.1:6170` to [General].")
+            failStart(NoticeCatalog.apiListenMissing)
             return
         }
         guard let binary = coreBinary else {
-            state = .failed("Sluice core binary not found. Build it with `cargo build --release`.")
+            failStart(NoticeCatalog.coreMissing)
             return
         }
 
         usesConnectionAPI = true
         outputLines = CoreLogLines()
         startupError = nil
+        startupNotice = nil
+        fatalProblem = nil
         resetStats()
         runningSummary = summary
 
@@ -795,7 +829,7 @@ final class Core: ObservableObject {
         do {
             try p.run()
         } catch {
-            state = .failed("Couldn't launch the core: \(error.localizedDescription)")
+            failStart(NoticeCatalog.actionFailed(L("启动内核"), error))
             return
         }
         process = p
@@ -820,6 +854,7 @@ final class Core: ObservableObject {
         stopping = false
         state = .starting
         appendLog(level: "APP", message: "started core \(binary.path) with \(configPath)")
+        events.post(NoticeCatalog.coreStarted)
         pollTask = Task { await self.poll() }
     }
 
@@ -840,7 +875,8 @@ final class Core: ObservableObject {
                 pollTask = Task { await self.poll() }
             } catch {
                 networkExtensionActive = false; privileged = false
-                state = .failed(error.localizedDescription); lastActionError = error.localizedDescription
+                lastActionError = error.localizedDescription
+                failStart(NoticeCatalog.actionFailed(L("启动增强模式"), error))
             }
         }
     }
@@ -852,7 +888,7 @@ final class Core: ObservableObject {
             guard let self else { return }
             guard NetworkExtensionLiveness.ended(status: status, active: self.networkExtensionActive,
                                                  stopping: self.stopping, running: self.state == .running) else { return }
-            self.startupError = L("系统隧道已在 Sluice 之外断开（可能在系统设置中被关闭，或被其他 VPN 取代）")
+            self.startupNotice = NoticeCatalog.tunnelDisconnected
             self.appendLog(level: "WARN", message: "network extension tunnel disconnected outside Sluice")
             self.exited(code: 1)
         }
@@ -888,8 +924,8 @@ final class Core: ObservableObject {
                 appendLog(level: "ERROR", message: message)
                 announceHeldKillSwitch()
                 if !suppressProblemPopup, HelperPrompt.handle(error, retry: { self.start() }) { state = .stopped; return }
-                state = .failed(message)
                 lastActionError = message
+                failStart(NoticeCatalog.actionFailed(L("启动增强模式"), error))
             }
         }
     }
@@ -907,6 +943,7 @@ final class Core: ObservableObject {
         state = .starting
         rootStarted(pid: pid, log: HelperClient.coreLogPath, viaHelper: true)
         appendLog(level: "APP", message: "took over core \(pid) that kept running after the app ended")
+        events.post(NoticeCatalog.coreAttached)
         return true
     }
 
@@ -916,6 +953,7 @@ final class Core: ObservableObject {
         rootViaHelper = viaHelper
         privileged = true
         appendLog(level: "APP", message: "started core as root (pid \(pid)\(viaHelper ? ", via helper" : "")) with \(configPath)")
+        events.post(NoticeCatalog.coreStartedPrivileged)
         pollTask = Task { await self.poll() }
     }
 
@@ -969,7 +1007,7 @@ final class Core: ObservableObject {
             }.value
             guard rootPID == pid, rootLog == path, logSessionID == session else { return }
             logTail = next
-            if result.skipped { appendLog(level: "INFO", message: "日志已轮转或积压过多，已从最近的日志继续", recordEvent: false) }
+            if result.skipped { appendLog(level: "INFO", message: "日志已轮转或积压过多，已从最近的日志继续") }
             for line in result.lines { parse(line) }
         }
         logReadTask = task
@@ -987,7 +1025,7 @@ final class Core: ObservableObject {
             stopping = true
             Task {
                 do { try await NetworkExtensionController.shared.waitUntilStopped(); networkExtensionActive = false; exited(code: 0) }
-                catch { stopping = false; lastActionError = error.localizedDescription }
+                catch { stopping = false; fail(L("停止系统隧道"), error) }
             }
             return
         }
@@ -1009,7 +1047,7 @@ final class Core: ObservableObject {
                 } catch {
                     guard rootPID == pid else { return }
                     stopping = false
-                    lastActionError = "停止失败：\(error.localizedDescription)"
+                    fail(L("停止"), error)
                 }
             }
             return
@@ -1025,7 +1063,7 @@ final class Core: ObservableObject {
             catch {
                 guard process === p else { return }
                 stopping = false
-                lastActionError = "停止失败：\(error.localizedDescription)"
+                fail(L("停止"), error)
             }
         }
     }
@@ -1043,7 +1081,7 @@ final class Core: ObservableObject {
             defer { restarting = false }
             let deadline = Date().addingTimeInterval(20)
             while isActive && Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-            guard !isActive else { lastActionError = "内核停止超时，未能应用新配置"; return }
+            guard !isActive else { lastActionError = L("内核停止超时"); report(NoticeCatalog.coreStopTimeout); return }
             start()
             guard proxyWasOn else { return }
             let ready = Date().addingTimeInterval(30)
@@ -1054,7 +1092,7 @@ final class Core: ObservableObject {
                 try await writeSystemProxy(true, using: takeoverSystem)
                 refreshSystemProxy()
             } catch {
-                lastActionError = "重启后重新设置系统代理失败：\(error.localizedDescription)"
+                fail(L("重启后恢复系统代理"), error)
             }
         }
     }
@@ -1129,17 +1167,26 @@ final class Core: ObservableObject {
         appendLog(level: "APP", message: statusKnown ? "core exited with status \(code)" : "core process ended; exit status unavailable")
         if wasStopping || code == 0 {
             state = .stopped
+            if !wasStopping { events.post(NoticeCatalog.coreStopped) }
         } else {
-            let reason = startupError ?? (statusKnown ? "the core exited with status \(code)" : "增强模式内核进程已退出，退出码未知，请查看诊断日志")
-            state = .failed(reason)
+            // What the core said as it ended (`@problem`), else that it exited.
+            var notice = startupNotice ?? NoticeCatalog.coreExited(status: statusKnown ? code : nil)
+            if startupNotice == nil { notice.raw = startupError }
             if attachment == nil {
                 ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError)
                 announceHeldKillSwitch()
             }
-            Task {
-                guard let message = await ListenConflict.message(for: reason),
-                      state == .failed(reason), !isActive else { return }
-                state = .failed(message)
+            if notice.code == .listenInUse, let port = fatalProblem?.port {
+                // Names the program that holds the port before saying so.
+                state = .failed(notice.title)
+                Task {
+                    if let owner = ListenConflict.parseOwners(await ListenConflict.output(port: port)).first {
+                        notice.reason = L("占用进程：\(owner.process)（\(owner.pid)）")
+                    }
+                    report(notice)
+                }
+            } else {
+                failStart(notice)
             }
         }
         refreshSystemProxy()
@@ -1313,6 +1360,26 @@ final class Core: ObservableObject {
         }
     }
 
+    /// Reads the core's current problems into the event list.
+    func refreshProblems(_ api: APIClient) async {
+        let path = configPath, generation = controlGeneration
+        guard let problems = try? await api.problems(), acceptsControlReply(path: path, generation: generation) else { return }
+        receiveProblems(problems)
+    }
+
+    /// The core's problems now: kept for pages that show one beside its subject, and synced
+    /// into the event list.
+    func receiveProblems(_ problems: [CoreProblem]) {
+        if coreProblems != problems { coreProblems = problems }
+        events.sync(problems: problems)
+    }
+
+    /// What is wrong with a subscription (or template) by name, worded by the catalog.
+    func problem(forSubscription name: String) -> AppNotice? {
+        let mine = coreProblems.filter { ["subscription", "template"].contains($0.subject?.kind) && $0.subject?.name == name }
+        return (mine.first { $0.code.hasPrefix("fetch.") || $0.code.hasPrefix("file.") } ?? mine.first).map(NoticeCatalog.notice(for:))
+    }
+
     private func followEvents(_ api: APIClient) async {
         var backoff: Double = 1
         let generation = monitoringID
@@ -1329,6 +1396,7 @@ final class Core: ObservableObject {
                     await self.refreshConnections(api)
                     await self.refreshActiveConnections(api)
                     await self.refreshScriptNotifications(api)
+                    await self.refreshProblems(api)
                 } receive: { frame in
                     guard self.monitoringID == generation,
                           MonitoringPolicy.shouldFollowEvents(state: self.state, windowVisible: self.windowVisible) else { throw CancellationError() }
@@ -1356,7 +1424,7 @@ final class Core: ObservableObject {
             if let note = try ScriptNotification.decode(frame) { receiveScriptNotification(note) }
         case "script_updated":
             let value = try decoder.decode([String: String].self, from: data)
-            events.post(.info, title: L("脚本内容已更新"), detail: value["name"], key: "script.updated.\(value["name"] ?? "")")
+            events.post(NoticeCatalog.scriptUpdated(value["name"] ?? ""))
             Task { await refreshScripts() }
         case "traffic":
             guard rateSource.source == .events else { return }
@@ -1386,17 +1454,12 @@ final class Core: ObservableObject {
             Task { await refreshGuardStatus() }
         case "takeover":
             receiveRouteTakeover(data)
+        case "problems":
+            receiveProblems(try decoder.decode([CoreProblem].self, from: data))
         case "log":
             let log = try decoder.decode(LogEvent.self, from: data)
             let time = Self.clock.string(from: Date(timeIntervalSince1970: Double(log.timeMs) / 1000))
-            let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR", recordEvent: false)
-            // A core warning the person has to act on: a DNS server their own rules refuse.
-            if log.level == "WARN", log.message.contains("is rejected by your rules"),
-               let server = log.message.components(separatedBy: "encrypted DNS server ").dropFirst().first?.split(separator: " ").first {
-                events.post(.warning, title: L("DNS 服务器 \(server) 被规则拒绝"),
-                            hint: L("该服务器负责的域名无法解析。为它添加经代理的规则，或关闭“加密 DNS 跟随出站模式”"),
-                            detail: log.message, key: "dns.refused.\(server)")
-            }
+            let line = appendLog(time: time, level: log.level, message: log.message, coalesce: log.level != "ERROR")
             // Routing decisions include rejected requests, which have no active event.
             // A log event invalidates the recent snapshot as well.
             requestsDirty = true
@@ -1483,6 +1546,9 @@ final class Core: ObservableObject {
                     await restoreRoutingPreferences(api)
                     guard !Task.isCancelled, state == .starting else { return }
                     state = .running
+                    let listening = runningSummary ?? summary
+                    events.post(NoticeCatalog.proxyListening(http: listening.httpListen, socks: listening.socksListen))
+                    await refreshProblems(api)
                     refreshSystemProxy()
                     // A kill switch kept from before (quit, reboot) must not block a run that does not want it.
                     Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }
@@ -1509,6 +1575,11 @@ final class Core: ObservableObject {
                 if !eventsConnected { await sampleTraffic(api) }
                 if windowVisible, !eventsConnected { await refreshConnections(api) }
                 if windowVisible, !eventsConnected, observingActiveConnections { await refreshActiveConnections(api) }
+                // Problems are state: read them whenever the live feed is not carrying them.
+                if !eventsConnected, Date().timeIntervalSince(lastProblemPoll) >= 10 {
+                    lastProblemPoll = Date()
+                    await refreshProblems(api)
+                }
                 if Date().timeIntervalSince(lastSubscriptionPoll) >= 60 {
                     lastSubscriptionPoll = Date()
                     recheckRegionsIfDue()
@@ -1575,7 +1646,7 @@ final class Core: ObservableObject {
                 lastActionError = nil
                 _ = await refreshPolicies(api)
             } catch {
-                lastActionError = "\(what)失败：\(error.localizedDescription)"
+                fail(what, error)
             }
         }
     }
@@ -1604,7 +1675,7 @@ final class Core: ObservableObject {
                 if let index = groups.firstIndex(where: { $0.group == group }), groups[index].selected == option {
                     groups[index].selected = previous
                 }
-                lastActionError = "切换到 \(option) 失败：\(error.localizedDescription)"
+                fail(L("切换到 \(option)"), error)
             }
             _ = await refreshPolicies(api)
         }
@@ -1946,7 +2017,7 @@ final class Core: ObservableObject {
                 activeConnections.removeAll { $0.id == id }
                 displayedConnectionRates.removeValue(forKey: id)
                 lastActionError = nil
-            } catch { lastActionError = "断开连接失败：\(error.localizedDescription)" }
+            } catch { fail(L("断开连接"), error) }
         }
     }
 
@@ -1957,7 +2028,7 @@ final class Core: ObservableObject {
                 try await api.closeAllConnections()
                 await refreshActiveConnections(api)
                 lastActionError = nil
-            } catch { lastActionError = "全部断开失败：\(error.localizedDescription)" }
+            } catch { fail(L("全部断开"), error) }
         }
     }
 
@@ -1987,7 +2058,7 @@ final class Core: ObservableObject {
             } catch {
                 guard configPath == path else { return }
                 mode = previous; preferences.set(previous, forKey: "routing.mode." + path)
-                lastActionError = "切换出站模式失败：\(error.localizedDescription)"
+                fail(L("切换出站模式"), error)
             }
         }
     }
@@ -2029,7 +2100,7 @@ final class Core: ObservableObject {
         Task {
             defer { changingGlobalRoute = false }
             do { try await api.selectGlobal(name); if configPath == path { lastActionError = nil } }
-            catch { if configPath == path { globalRoute = previous; preferences.set(previousPreference, forKey: "routing.global." + path); lastActionError = "全局出口没有切换：\(error.localizedDescription)" } }
+            catch { if configPath == path { globalRoute = previous; preferences.set(previousPreference, forKey: "routing.global." + path); fail(L("切换全局出口"), error) } }
         }
     }
 
@@ -2047,7 +2118,7 @@ final class Core: ObservableObject {
         let saved = preferences.string(forKey: "routing.mode." + path) ?? mode
         if OutboundMode(rawValue: saved) != nil {
             do { try await api.setMode(saved); if configPath == path { mode = saved } }
-            catch { if configPath == path { appendLog(level: "ERROR", message: "恢复出站模式失败：\(error.localizedDescription)") } }
+            catch { if configPath == path { appendLog(level: "ERROR", message: "恢复出站模式失败：\(error.localizedDescription)"); fail(L("恢复出站模式"), error) } }
         }
     }
 
@@ -2077,7 +2148,7 @@ final class Core: ObservableObject {
         preferences.set(Date(), forKey: regionCheckKey)
         Task {
             let summary = await confirmNodeRegions()
-            events.post(.info, title: L("已自动复查出口地区"), detail: summary)
+            events.post(NoticeCatalog.regionsRechecked(summary))
         }
     }
 
@@ -2129,7 +2200,7 @@ final class Core: ObservableObject {
         guard state == .running, !reloading, !takeoverBusy else { return }
         Task {
             do { try await reloadAndWait(); lastActionError = nil }
-            catch { lastActionError = "重载配置失败：\(error.localizedDescription)" }
+            catch { fail(L("重载配置"), error) }
         }
     }
 
@@ -2158,6 +2229,9 @@ final class Core: ObservableObject {
     // MARK: output parsing
 
     private var startupError: String?
+    /// The notice for why the core ended: its own `@problem` line, or a tunnel closed outside.
+    private var startupNotice: AppNotice?
+    private var fatalProblem: CoreProblem?
 
     private func ingest(_ data: Data) {
         for line in outputLines.append(data) { parse(line) }
@@ -2168,14 +2242,19 @@ final class Core: ObservableObject {
 
     private func parse(_ line: String) {
         guard !line.isEmpty else { return }
+        if let problem = CoreProblem.fatal(fromLine: line) {
+            fatalProblem = problem
+            startupNotice = NoticeCatalog.notice(for: problem)
+            return
+        }
         if line.hasPrefix("error:") { startupError = line }
         guard let m = line.wholeMatch(of: Core.logPattern) else {
-            appendLog(level: line.hasPrefix("error:") ? "ERROR" : "OUT", message: line, coalesce: !line.hasPrefix("error:"), recordEvent: false)
+            appendLog(level: line.hasPrefix("error:") ? "ERROR" : "OUT", message: line, coalesce: !line.hasPrefix("error:"))
             return
         }
         guard !eventsConnected else { return }
         let (time, level, message) = (String(m.1), String(m.2), String(m.3))
-        let log = appendLog(time: time, level: level, message: message, coalesce: level != "ERROR", recordEvent: false)
+        let log = appendLog(time: time, level: level, message: message, coalesce: level != "ERROR")
         if !usesConnectionAPI, let connection = connection(from: log) {
             connections.append(connection)
             if connections.count > maxLines { connections.removeFirst(connections.count - maxLines) }
@@ -2190,22 +2269,10 @@ final class Core: ObservableObject {
     }
 
     @discardableResult
-    func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false, recordEvent: Bool = true) -> LogLine {
-        // Per-connection failures belong to the high-frequency log. Only app
-        // actions and resource/startup warnings enter the bounded event history.
-        let resourceWarning = ["using stale cache", "using stale database cache", "startup cache refresh failed"]
-            .contains { message.contains($0) }
-        if AppEvents.needsImmediateAttention(message) {
-            reportProblem(message)
-        } else if ["WARN", "ERROR"].contains(level), recordEvent || resourceWarning {
-            let error = FriendlyError.explain(message)
-            events.post(level == "ERROR" ? .error : .warning,
-                        title: error.headline, hint: error.hint, detail: message,
-                        key: "problem." + (error.headline == "操作没有完成" ? message : error.headline))
-        } else if level == "APP" || message.contains("proxy listening on") || message.contains("system routes and DNS restored") {
-            let title = AppEvents.statusTitle(message)
-            events.post(.status, title: title, detail: title == message ? nil : message)
-        }
+    /// Adds a line to the log page. Logging never posts events: notices are posted where
+    /// the situation is known (`events.post`, `report`, `fail`) and core problems arrive as
+    /// state (`AppEvents.sync`).
+    func appendLog(time: String? = nil, level: String, message: String, coalesce: Bool = false) -> LogLine {
         nextID += 1
         let t = time.map(Core.shortTime) ?? Core.clock.string(from: Date())
         let line = LogLine(id: nextID, time: t, level: level, message: message)

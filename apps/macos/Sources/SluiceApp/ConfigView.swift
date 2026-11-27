@@ -142,7 +142,7 @@ struct ConfigView: View {
             if let name = pendingDetach {
                 Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
                     pendingDetach = nil
-                    Task { do { try await core.detachProfile(name) } catch { core.lastActionError = error.localizedDescription } }
+                    Task { do { try await core.detachProfile(name) } catch { core.fail(L("取消托管"), error) } }
                 }
             }
             Button("取消", role: .cancel) { pendingDetach = nil }
@@ -156,7 +156,7 @@ struct ConfigView: View {
             if let name = pendingDelete {
                 Button("删除配置", role: .destructive) {
                     do { try core.deleteProfile(name) }
-                    catch { core.lastActionError = error.localizedDescription }
+                    catch { core.fail(L("修改配置"), error) }
                     pendingDelete = nil
                 }
             }
@@ -235,7 +235,7 @@ struct ConfigView: View {
                 load()
             } catch {
                 draft.message = (error.localizedDescription, false)
-                core.lastActionError = error.localizedDescription
+                core.fail(L("切换配置"), error)
             }
         }
     }
@@ -505,7 +505,7 @@ private struct ConfigPageProfileList: View {
             if let name = converting {
                 Button("只保留本地组和规则") {
                     converting = nil
-                    Task { if let error = await core.convertKeepingLocalRules(name) { core.lastActionError = error } }
+                    Task { if let error = await core.convertKeepingLocalRules(name) { core.fail(L("转换配置"), message: error) } }
                 }
             }
             Button("取消", role: .cancel) { converting = nil }

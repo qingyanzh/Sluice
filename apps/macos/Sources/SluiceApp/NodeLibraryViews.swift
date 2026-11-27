@@ -42,7 +42,7 @@ private struct LibraryRemovalPresenter: ViewModifier {
                 removal = nil
                 guard request.impacts.isEmpty && request.chains.isEmpty else { reviewing = request; return }
                 Task {
-                    if let error = await core.removeLibraryItem(request.item) { core.lastActionError = error } else { removed() }
+                    if let error = await core.removeLibraryItem(request.item) { core.fail(L("删除"), message: error) } else { removed() }
                 }
             }
             .sheet(item: $reviewing) { LibraryRemovalSheet(removal: $0, removed: removed) }

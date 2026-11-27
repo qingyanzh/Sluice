@@ -385,14 +385,14 @@ struct PolicyView: View {
     private func delete(_ group: PolicyGroup) {
         let snapshot = core.readConfig(); let path = core.configPath
         Task {
-            core.lastActionError = await core.deletePolicyGroup(group.group, path: path, expected: snapshot)
+            if let error = await core.deletePolicyGroup(group.group, path: path, expected: snapshot) { core.fail(L("删除策略组"), message: error) }
             refreshText()
         }
     }
     private func makeDefault(_ group: PolicyGroup) {
         let snapshot = core.readConfig(); let path = core.configPath
         Task {
-            core.lastActionError = await core.makeDefaultPolicy(group.group, path: path, expected: snapshot)
+            if let error = await core.makeDefaultPolicy(group.group, path: path, expected: snapshot) { core.fail(L("设为默认出口"), message: error) }
             refreshText()
         }
     }

@@ -871,9 +871,8 @@ extension HelperClient {
             guard announced["audit/" + violation.id] == nil else { continue }
             announced["audit/" + violation.id] = violation.guard
             let title = EgressGuardSettings.Entry(name: violation.guard).title
-            core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))", recordEvent: false)
-            AppEvents.shared.post(.warning, title: L("已断开不符合 \(title) 守护的连接"),
-                                  hint: "\(violation.target) · \(violation.kindText)", key: "guard.audit.\(violation.guard)")
+            core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))")
+            AppEvents.shared.post(NoticeCatalog.guardViolation(guard: title, target: violation.target, kind: violation.kindText))
         }
         for leak in status.monitor?.leaks ?? [] {
             guard let name = leak.guard, announced["leak/" + leak.id] == nil else { continue }
@@ -882,10 +881,9 @@ extension HelperClient {
             if let core, core.guardSettings.strict { Task { await core.lockDown(after: leak) } }
             let title = EgressGuardSettings.Entry(name: name).title
             let enhanced = core?.summary.enhancedMode ?? false
-            AppEvents.shared.post(.error, title: L("\(leak.displayName) 未经过 Sluice 连接了 \(title)"),
-                                  hint: L(enhanced ? "\(leak.remote)：该连接绕过了隧道，开启断网保护可阻止" : "\(leak.remote)：该程序不使用系统代理，需开启增强模式"),
-                                  action: enhanced ? nil : AppEventAction(title: "开启增强模式") { [weak self] in Task { _ = await self?.core?.setEnhancedMode(true) } },
-                                  key: "guard.leak.\(name).\(leak.path ?? leak.process)")
+            AppEvents.shared.post(NoticeCatalog.guardLeak(app: leak.displayName, guard: title, remote: leak.remote, enhanced: enhanced,
+                                                          key: "\(name).\(leak.path ?? leak.process)"),
+                                  action: enhanced ? nil : AppEventAction(title: L("开启增强模式")) { [weak self] in Task { _ = await self?.core?.setEnhancedMode(true) } })
         }
         let dismissed = Set(defaults.stringArray(forKey: Self.dismissedKey) ?? [])
         for suspect in status.suspects ?? [] {
@@ -895,10 +893,8 @@ extension HelperClient {
             announced["suspect/" + suspect.key] = suspect.guard
             let title = EgressGuardSettings.Entry(name: suspect.guard).title
             core?.appendLog(level: "APP", message: "egress guard: \(suspect.path) reached \(suspect.guard) without being guarded; guarding it until confirmed")
-            AppEvents.shared.post(.warning, title: L("\(suspect.displayName) 访问了 \(title)，已临时守护"),
-                                  hint: L("该程序不在守护列表中，确认后持续守护，或在出口守护页忽略"),
-                                  action: AppEventAction(title: "加入守护") { [weak self] in Task { _ = await self?.core?.confirmSuspect(suspect) } },
-                                  key: "guard.suspect.\(suspect.key)")
+            AppEvents.shared.post(NoticeCatalog.guardSuspect(app: suspect.displayName, guard: title, key: suspect.key),
+                                  action: AppEventAction(title: L("加入守护")) { [weak self] in Task { _ = await self?.core?.confirmSuspect(suspect) } })
         }
         for g in status.guards {
             for node in g.nodes {
@@ -909,22 +905,18 @@ extension HelperClient {
                 if node.isProblem, let dual = node.dualStackExit {
                     troubled.insert(key)
                     let guardName = g.name
-                    AppEvents.shared.post(.error, title: L("\(title)：\(dual.title(node.node))，请求已拦截"), hint: dual.detail,
+                    AppEvents.shared.post(NoticeCatalog.guardExitFamily(guard: title, title: L("\(dual.title(node.node))，请求已拦截"), detail: dual.detail),
                                           action: AppEventAction(title: dual.forceLabel) { [weak self] in
                                               Task { await self?.core?.forceExitFamily(guard: guardName, family: dual.wanted) }
-                                          },
-                                          key: "guard.\(g.name)")
+                                          })
                 } else if node.isProblem {
                     troubled.insert(key)
-                    AppEvents.shared.post(state == "leak" ? .critical : .error,
-                                          title: L("\(title) 的出口异常，请求已拦截"),
-                                          hint: L("\(subscriptionNodeLabel(node.node))：\(node.stateText) \(node.ips.joined(separator: ", "))"),
-                                          key: "guard.\(g.name)")
+                    AppEvents.shared.post(NoticeCatalog.guardExitBlocked(guard: title, node: subscriptionNodeLabel(node.node),
+                                                                         state: "\(node.stateText) \(node.ips.joined(separator: ", "))", leak: state == "leak"))
                 } else if state == "verified", troubled.remove(key) != nil {
                     // Only after a problem: a check that starts over (a restart, a reload, a new
                     // network) passes through no state at all and is not a recovery.
-                    AppEvents.shared.post(.info, title: L("\(title) 的出口已恢复"),
-                                          hint: L("\(subscriptionNodeLabel(node.node))：\(node.ips.joined(separator: ", "))"), key: "guard.\(g.name)")
+                    AppEvents.shared.post(NoticeCatalog.guardExitRestored(guard: title, node: "\(subscriptionNodeLabel(node.node))：\(node.ips.joined(separator: ", "))"))
                 }
             }
         }
@@ -1004,14 +996,14 @@ extension Core {
                     s.entries[i].domains.append(host.lowercased())
                 }
             case .guardApp(let path, let name):
-                guard let id = GuardableApp.bundleID(forExecutable: path) else { lastActionError = L("没有找到这个进程所属的应用"); return }
+                guard let id = GuardableApp.bundleID(forExecutable: path) else { fail(L("加入出口守护"), message: L("没有找到这个进程所属的应用")); return }
                 error = await updateGuard { s in
                     guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].apps.contains(id) else { return }
                     s.entries[i].apps.append(id)
                 }
             default: return
             }
-            if let error { lastActionError = L("没有加入出口守护：\(error)") }
+            if let error { fail(L("加入出口守护"), message: error) }
         }
     }
 
@@ -1021,7 +1013,7 @@ extension Core {
             guard let i = s.entries.firstIndex(where: { $0.name == name }) else { return }
             s.entries[i].exitFamily = family
         }
-        if let error { lastActionError = L("未能改为仅 \(family == "ipv6" ? "IPv6" : "IPv4")：\(error)") }
+        if let error { fail(L("改为仅 \(family == "ipv6" ? "IPv6" : "IPv4")"), message: error) }
         await refreshGuardStatus()
     }
 
@@ -1031,7 +1023,7 @@ extension Core {
             guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].expect.contains(range) else { return }
             s.entries[i].expect.append(range)
         }
-        if let error { lastActionError = L("未能加入允许的出口：\(error)") }
+        if let error { fail(L("加入允许的出口"), message: error) }
         await refreshGuardStatus()
     }
 
@@ -1063,37 +1055,37 @@ extension Core {
         // Another proxy app may be what carried it out: Sluice takes over all the same (the
         // user chose to take the proxy back), and names it.
         if let other = await otherProxyApp() {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; taking over anyway", recordEvent: false)
-            AppEvents.shared.post(.critical, title: L("检测到泄漏：\(other) 正在运行，Sluice 正在接管"), hint: who, key: "guard.lockdown")
+            appendLog(level: "WARN", message: "egress guard leak (\(who)) while \(other) runs; taking over anyway")
+            report(NoticeCatalog.guardLockdown(L("检测到泄漏，\(other) 运行时 Sluice 正在接管"), who: who))
         }
         if !summary.enhancedMode {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode", recordEvent: false)
-            AppEvents.shared.post(.critical, title: L("检测到泄漏，已自动开启增强模式"), hint: who, key: "guard.lockdown")
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on enhanced mode")
+            report(NoticeCatalog.guardLockdown(L("检测到泄漏，已开启增强模式"), who: who))
             if let error = await setEnhancedMode(true) {
                 // The failed switch has already held traffic back with the kill switch if it could.
-                let title = state.killSwitchOn ? L("增强模式没有开启，已用断网保护阻止直连") : L("增强模式没有开启，泄漏无法阻止")
-                AppEvents.shared.post(.critical, title: title, hint: who, detail: error, key: "guard.lockdown")
+                let title = state.killSwitchOn ? L("增强模式未开启，断网保护已阻止直连") : L("增强模式未开启，泄漏无法阻止")
+                report(NoticeCatalog.guardLockdown(title, who: who, raw: error))
                 return
             }
         }
         if networkExtensionUsed {
             // The system tunnel's includeAllNetworks should have kept it in.
-            AppEvents.shared.post(.critical, title: L("系统隧道未拦住泄漏"), hint: who, key: "guard.lockdown")
+            report(NoticeCatalog.guardLockdown(L("系统隧道未拦住泄漏"), who: who))
             return
         }
         if !guardSettings.killSwitch {
-            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch", recordEvent: false)
+            appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch")
             if let error = await updateGuard({ $0.killSwitch = true }) {
-                AppEvents.shared.post(.critical, title: L("断网保护没有开启，泄漏无法阻止"), hint: who, detail: error, key: "guard.lockdown")
+                report(NoticeCatalog.guardLockdown(L("断网保护未开启，泄漏无法阻止"), who: who, raw: error))
             } else {
-                AppEvents.shared.post(.critical, title: L("检测到泄漏，已开启断网保护"), hint: who, key: "guard.lockdown")
+                report(NoticeCatalog.guardLockdown(L("检测到泄漏，已开启断网保护"), who: who))
             }
             return
         }
         if state.killSwitchOn {
             // On, yet something got out: apply the rules again and say so.
-            appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again", recordEvent: false)
-            AppEvents.shared.post(.critical, title: L("断网保护未拦住泄漏，已重新应用"), hint: who, key: "guard.lockdown")
+            appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again")
+            report(NoticeCatalog.guardLockdown(L("断网保护未拦住泄漏，已重新应用"), who: who))
             try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
             return
         }
@@ -1115,8 +1107,8 @@ extension Core {
         let title = L("已将 \(suspect.displayName) 加入 \(EgressGuardSettings.Entry(name: suspect.guard).title) 的守护")
         // The question is answered: its notice goes, the answer takes its place.
         EgressGuardState.shared.settle(suspect, confirmation: title)
-        AppEvents.shared.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
-        AppEvents.shared.post(.info, title: title, hint: L("其全部连接将按该服务守护"), key: "guard.confirmed.\(suspect.key)")
+        AppEvents.shared.remove([.guardSuspect], subject: suspect.key)
+        AppEvents.shared.post(NoticeCatalog.guardSuspectConfirmed(app: suspect.displayName, guard: EgressGuardSettings.Entry(name: suspect.guard).title, key: suspect.key))
         // A bundle or a script names the app the same on every Mac; an executable name may not.
         if let preset, !suspect.app.hasPrefix("exe:") {
             await GuardReporter.shared.send([.init(preset: preset, kind: "app", value: suspect.app)])
@@ -1132,7 +1124,7 @@ extension Core {
             if !keys.contains(suspect.key) { keys.append(suspect.key) }
             UserDefaults.standard.set(Array(keys.suffix(200)), forKey: EgressGuardState.dismissedKey)
             EgressGuardState.shared.settle(suspect, confirmation: nil)
-            AppEvents.shared.remove(keysWithPrefix: "guard.suspect.\(suspect.key)")
+            AppEvents.shared.remove([.guardSuspect], subject: suspect.key)
         }
         guard let api else { return }
         let key = suspect.key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? suspect.key
@@ -1165,6 +1157,7 @@ extension Core {
             // A new network may be the first chance to read the shared list in a while.
             GuardPresetFeed.shared.refreshNow()
             self.appendLog(level: "APP", message: "network changed; checking egress guard exits again")
+            self.events.post(NoticeCatalog.networkChanged(.recheckingGuard))
             await self.checkGuardNow()
         }
     }
@@ -1181,7 +1174,7 @@ extension Core {
         state.leaksAcknowledgedMs = UInt64(Date().timeIntervalSince1970 * 1000)
         state.statusError = nil
         state.resetAnnouncements()
-        for prefix in ["guard.", "dns.refused."] { AppEvents.shared.remove(keysWithPrefix: prefix) }
+        AppEvents.shared.remove([.guardViolation, .guardLeak, .guardSuspect, .guardExitFamily, .guardExitBlocked, .guardLockdown, .killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
         await checkGuardNow()
     }
 
@@ -1261,10 +1254,8 @@ extension Core {
         if let other = await otherProxyApp() {
             EgressGuardState.shared.killSwitchConflict = other
             if !EgressGuardState.shared.killSwitchOn {
-                appendLog(level: "WARN", message: "egress guard kill switch on while \(other) runs; its own direct traffic is blocked", recordEvent: false)
-                AppEvents.shared.post(.warning, title: L("\(other) 正在运行，断网保护会拦截它自己发出的流量"),
-                                      hint: L("两个代理软件同时运行会互相冲突，建议退出 \(other)"),
-                                      key: "guard.killswitch")
+                appendLog(level: "WARN", message: "egress guard kill switch on while \(other) runs; its own direct traffic is blocked")
+                AppEvents.shared.post(NoticeCatalog.killSwitchConflict(other))
             }
         } else {
             EgressGuardState.shared.killSwitchConflict = nil
@@ -1274,12 +1265,11 @@ extension Core {
             // Applied again even when on (rules can be flushed from outside); said only when it changes.
             try await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
             EgressGuardState.shared.killSwitchOn = true; EgressGuardState.shared.killSwitchError = nil
-            if !wasOn { appendLog(level: "APP", message: "egress guard kill switch on") }
+            if !wasOn { appendLog(level: "APP", message: "egress guard kill switch on"); events.post(NoticeCatalog.killSwitchOn) }
         } catch {
             EgressGuardState.shared.killSwitchError = error.localizedDescription
-            appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)", recordEvent: false)
-            AppEvents.shared.post(.critical, title: L("断网保护没有开启"), hint: L("Sluice 停止或崩溃时可能直连"),
-                                  detail: error.localizedDescription, key: "guard.killswitch")
+            appendLog(level: "ERROR", message: "egress guard kill switch failed: \(error.localizedDescription)")
+            report(NoticeCatalog.killSwitchFailed(raw: error.localizedDescription))
         }
     }
 
@@ -1299,8 +1289,9 @@ extension Core {
             try await disable(tunnelSource)
             guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，请重试")) }
             EgressGuardState.shared.killSwitchOn = false; EgressGuardState.shared.killSwitchError = nil
-            AppEvents.shared.remove(keysWithPrefix: "guard.killswitch")
+            AppEvents.shared.remove([.killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
             appendLog(level: "APP", message: "egress guard kill switch off")
+            events.post(NoticeCatalog.killSwitchOff)
         } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
     }
 
@@ -1338,10 +1329,8 @@ extension Core {
     func announceHeldKillSwitch() {
         let carrying = state == .running && privileged
         guard EgressGuardState.shared.killSwitchOn, !carrying else { return }
-        appendLog(level: "WARN", message: "enhanced mode is not running; egress guard kill switch kept on", recordEvent: false)
-        AppEvents.shared.post(.critical, title: L("增强模式没有运行，断网保护保持开启"),
-                              hint: L("受守护的应用不会直连。修复后重新开启增强模式；要恢复直连，关闭增强模式或在出口守护页关闭断网保护"),
-                              key: "guard.killswitch.held")
+        appendLog(level: "WARN", message: "enhanced mode is not running; egress guard kill switch kept on")
+        report(NoticeCatalog.killSwitchHeld)
     }
 
     func refreshKillSwitchStatus() async {

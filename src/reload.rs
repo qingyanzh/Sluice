@@ -26,7 +26,10 @@ pub fn read_config(path: &str) -> Result<Config> {
 }
 
 fn read_config_snapshot(path: &str) -> Result<(Config, String)> {
-    let text = std::fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+    let text = std::fs::read_to_string(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::ConfigMissing, format!("read {path}")).wrapping(e)),
+        _ => anyhow::Error::new(e).context(format!("read {path}")),
+    })?;
     let cfg = Config::parse(&text)?;
     if let Some(migrated) = migrate_app_config(&text, &cfg) {
         let cfg = Config::parse(&migrated)?;
@@ -353,6 +356,10 @@ fn woke_from_sleep(before: Duration, now: Duration) -> Option<Duration> {
 
 /// Starts the router's background work (health checks, rule-set refresh).
 fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
+    crate::problem::replace("config", crate::problem::of_config(cfg));
+    crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&router.rule_sets()));
+    // The rules that refused an encrypted DNS server may have changed; a refusal reports again.
+    crate::problem::clear_prefix("dns-refused:");
     router.spawn_health_checks();
     ruleset::spawn_refresh(router.rule_sets(), rule_set_interval(cfg), path);
 }
@@ -556,8 +563,10 @@ impl Reloader {
         // A failed source without a cached body is not an intentional empty
         // subscription. Never replace the live nodes/router with that result.
         if let Some(source) = cfg.subscriptions.iter().find(|s| s.node_count == 0 && s.last_error.is_some()) {
+            // The live config stays, but the person learns why the update did not land.
+            crate::problem::replace("config", crate::problem::of_config(&cfg));
             bail!("subscription {:?}: {}; keeping the current config", source.group,
-                  crate::diag::redact(source.last_error.as_deref().unwrap_or("download failed")));
+                  source.last_error.as_ref().map_or("download failed", |e| e.raw.as_str()));
         }
         let previous_sets = self.handle.current().rule_sets();
         for set in router.rule_sets() { set.keep_previous_on_failure(&previous_sets); }
@@ -626,6 +635,7 @@ impl Reloader {
         if self.enhanced_mode() {
             if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {
                 warn!("after wake the pinned interface is gone; the app restarts enhanced mode");
+                crate::problem::set("interface", Some(crate::problem::Problem::new(crate::problem::Code::TunInterfaceGone)));
             }
         }
         self.handle.current().refresh_network_environment().await;
@@ -958,7 +968,7 @@ mod tests {
         server.await.unwrap();
         let sources = core.subscriptions.read().unwrap();
         assert_eq!(sources[0].node_count, 1);
-        assert!(sources[0].last_error.as_ref().unwrap().contains("503"));
+        assert!(sources[0].last_error.as_ref().unwrap().raw.contains("503"));
         assert!(core.ready());
         assert_eq!(std::fs::read(&cache).unwrap(), original);
         std::fs::remove_file(cache).unwrap();
@@ -1114,7 +1124,7 @@ mod tests {
         core.refresh_startup_cache(None).await.unwrap();
         server.await.unwrap();
         assert_eq!(core.subscriptions.read().unwrap()[0].node_count, 1);
-        assert!(core.subscriptions.read().unwrap()[0].last_error.as_ref().unwrap().contains("invalid"));
+        assert!(core.subscriptions.read().unwrap()[0].last_error.as_ref().unwrap().raw.contains("invalid"));
         assert_eq!(std::fs::read(&cache).unwrap(), original);
         assert!(core.ready());
         std::fs::remove_file(cache).unwrap();

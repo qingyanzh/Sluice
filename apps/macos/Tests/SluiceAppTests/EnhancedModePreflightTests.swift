@@ -14,7 +14,11 @@ final class EnhancedModePreflightTests: XCTestCase {
     func testDefaultRangeFindsOwnerAndProvidesFriendlyRecoverySteps() throws {
         let reason = try XCTUnwrap(EnhancedModePreflight.conflict(config: "[General]\nenhanced-mode = true", interfaces: interfaces))
         XCTAssertTrue(reason.contains("198.18.0.1 is already used by utun6"))
-        XCTAssertEqual(FriendlyError.explain(reason).headline, "增强模式与其他代理的虚拟网卡冲突")
+        let conflict = try XCTUnwrap(EnhancedModePreflight.conflictingInterface(config: "[General]\nenhanced-mode = true", interfaces: interfaces))
+        XCTAssertEqual(conflict.name, "utun6")
+        let notice = NoticeCatalog.notice(for: CoreProblem(code: "tun.conflict", other: conflict.name, raw: reason))
+        XCTAssertEqual(notice.title, "增强模式与其他虚拟网卡冲突")
+        XCTAssertEqual(notice.action, .useSystemProxy)
     }
 
     func testCustomRangesUseMaskedNetworkAndLastGeneralSetting() {

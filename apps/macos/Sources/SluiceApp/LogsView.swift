@@ -74,7 +74,7 @@ struct LogsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try lines.map { "[\($0.time)] \($0.level) \($0.message)" }.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-        } catch { core.lastActionError = "日志导出失败：\(error.localizedDescription)" }
+        } catch { core.fail(L("导出日志"), error) }
     }
 
 

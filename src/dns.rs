@@ -569,6 +569,7 @@ fn note_refused(server: &str, now: std::time::Instant) {
     let warned = refused.iter().any(|(s, _, warned)| s == server && *warned);
     refused.retain(|(s, _, _)| s != server);
     refused.push((server.to_string(), now, true));
+    crate::problem::set(&format!("dns-refused:{server}"), Some(crate::problem::Problem::new(crate::problem::Code::DnsServerRefused).about("dns_server", server)));
     if !warned {
         log::warn!("encrypted DNS server {server} is rejected by your rules (encrypted-dns-follow-outbound-mode is on): names it serves cannot be resolved; send it to a proxy with a rule such as IP-CIDR,{}/32,<policy>, or turn the option off",
                    server.rsplit_once(':').map_or(server, |(h, _)| h).trim_matches(['[', ']']));

@@ -193,7 +193,7 @@ struct ProfileSwitcher: View {
                 draft.restore(core.readConfig())
                 draft.path = core.configPath
             }
-            catch { core.lastActionError = error.localizedDescription }
+            catch { core.fail(L("切换配置"), error) }
         }
     }
 }

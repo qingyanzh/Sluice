@@ -506,7 +506,7 @@ final class CoreRunner: NSObject {
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             let killDeadline = ContinuousClock.now + .seconds(2)
             while p.isRunning && ContinuousClock.now < killDeadline { usleep(50_000) }
-            let error = p.isRunning ? "core \(p.processIdentifier) did not exit after SIGKILL" : nil
+            let error = p.isRunning ? HelperReply.coreNotExited(p.processIdentifier) : nil
             if error == nil { p.waitUntilExit(); drained?.wait() }
             self.queue.async {
                 var error = error

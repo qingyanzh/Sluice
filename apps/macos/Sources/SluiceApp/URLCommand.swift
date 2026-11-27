@@ -104,24 +104,24 @@ enum URLCommand: Equatable {
         case .systemProxy(let on): core.setSystemProxy(on ?? !core.displayedSystemProxyOn)
         case .enhancedMode(let on):
             let target = on ?? !core.displayedEnhancedModeOn
-            Task { if let error = await core.setEnhancedMode(target) { core.lastActionError = error } }
+            Task { if let error = await core.setEnhancedMode(target) { core.fail(L("切换增强模式"), message: error) } }
         case .mode(let mode): core.setMode(mode.rawValue)
         case .profile(let name):
             Task {
                 do { try await core.switchProfile(to: name) }
-                catch { core.lastActionError = L("切换配置失败：") + error.localizedDescription }
+                catch { core.fail(L("切换配置"), error) }
             }
         case .select(let group, let option): core.select(group: group, option: option)
         case .reload: core.reload()
         case .testAll: core.testAll()
-        case .updateSubscriptions: Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+        case .updateSubscriptions: Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
         }
     }
 
     /// Runs `url`, asking first when it would change something and links are not allowed to.
     @MainActor static func handle(_ url: URL, core: Core) {
         guard let command = parse(url) else {
-            core.lastActionError = L("无法识别的链接：") + url.absoluteString
+            core.fail(L("打开链接"), message: L("无法识别的链接：") + url.absoluteString)
             return
         }
         let risky = command.lowersProtection(systemProxyOn: core.displayedSystemProxyOn, enhancedModeOn: core.displayedEnhancedModeOn)

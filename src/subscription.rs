@@ -23,7 +23,8 @@ pub struct SubscriptionInfo {
     pub url: String,
     #[serde(flatten)]
     pub metadata: crate::ruleset::FetchMetadata,
-    pub last_error: Option<String>,
+    #[serde(serialize_with = "crate::problem::serialize_text")]
+    pub last_error: Option<crate::problem::Failure>,
     pub node_count: usize,
     /// Informational entries supplied as pseudo-nodes by the provider.
     pub notices: Vec<String>,
@@ -1170,7 +1171,7 @@ fn validate_download(text: &str, source: &str) -> Result<()> {
     let (nodes, skipped, notices) = parse_with_metadata(text, source);
     let remote = source.starts_with("http://") || source.starts_with("https://");
     if !nodes.is_empty() || (!remote && !notices.is_empty()) { return Ok(()); }
-    if remote && !notices.is_empty() { bail!("subscription contains notices but no usable nodes"); }
+    if remote && !notices.is_empty() { bail!(crate::problem::Cause::new(crate::problem::Code::FetchNoNodes, "subscription contains notices but no usable nodes")); }
     let decoded = b64_str(text);
     let content = decoded.as_deref().filter(|_| !text.contains(',') && !text.contains("://") && !crate::yaml_nodes::looks_like(text) && !crate::singbox_nodes::looks_like(text)).unwrap_or(text);
     if !remote && content.lines().all(|line| { let line = line.trim(); line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") }) {
@@ -1247,7 +1248,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 Err(e) if strict => return Err(e.context(format!("subscription for group {:?}", cfg.groups[gi].name))),
                 Err(e) => {
                     warn!("{}", subscription_failure(&cfg.groups[gi].name, &format!("{e:#}")));
-                    (String::new(), Default::default(), Some(format!("{e:#}")))
+                    (String::new(), Default::default(), Some(crate::problem::Failure::of(&e)))
                 }
             };
             let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &source);
@@ -1312,9 +1313,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             }
             Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
             Err(e) => {
-                let error = format!("{e:#}");
-                warn!("{}", subscription_failure(&provider.name, &error));
-                (String::new(), Default::default(), Some(error))
+                warn!("{}", subscription_failure(&provider.name, &format!("{e:#}")));
+                (String::new(), Default::default(), Some(crate::problem::Failure::of(&e)))
             }
         };
         let text = decoded_body(&text).into_owned();
@@ -2189,7 +2189,7 @@ mod tests {
     fn updates_record_added_and_removed_nodes_and_keep_the_last_change() {
         let info = |nodes: &[&str], error: Option<&str>| SubscriptionInfo {
             skipped: Vec::new(),
-            group: "A".into(), url: "u".into(), metadata: Default::default(), last_error: error.map(Into::into),
+            group: "A".into(), url: "u".into(), metadata: Default::default(), last_error: error.map(|e| crate::problem::Failure::new(crate::problem::Code::Failed, e)),
             node_count: nodes.len(), notices: vec![], nodes: nodes.iter().map(|n| n.to_string()).collect(), groups: vec![], rules: None, change: None, template: None,
         };
         let first = vec![info(&["HK", "JP"], None)];
@@ -2518,7 +2518,7 @@ mod tests {
         assert_eq!(cfg.subscriptions.iter().map(|s| (s.group.as_str(), s.node_count)).collect::<Vec<_>>(), [("All", 2), ("HKOnly", 1), ("Missing", 0)]);
         assert_eq!(cfg.subscriptions[0].url, "nodes.txt");
         assert!(cfg.subscriptions[0].last_error.is_none());
-        assert!(cfg.subscriptions[2].last_error.as_ref().unwrap().contains("missing.txt"));
+        assert!(cfg.subscriptions[2].last_error.as_ref().unwrap().raw.contains("missing.txt"));
         assert_eq!(cfg.groups[2].options, ["REJECT"]);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -19,7 +19,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Keep the OS error as a source while giving the app a stable kind and address.
 pub fn listen_error(name: &str, addr: &str, error: std::io::Error) -> anyhow::Error {
     let kind = error.kind();
-    anyhow::Error::new(error).context(format!("bind {name} on {addr}: {kind:?}"))
+    let message = format!("bind {name} on {addr}: {kind:?}");
+    if kind != std::io::ErrorKind::AddrInUse { return anyhow::Error::new(error).context(message); }
+    let mut cause = crate::problem::Cause::new(crate::problem::Code::ListenInUse, message);
+    if let Some(port) = addr.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) { cause = cause.port(port); }
+    anyhow::Error::new(cause.wrapping(error))
 }
 
 /// Set reuse before binding. Do not use SO_REUSEPORT: a live previous core must
@@ -534,7 +538,10 @@ mod tests {
         let error = listen_error("HTTP", "127.0.0.1:6252", std::io::Error::from(std::io::ErrorKind::AddrInUse));
         let message = format!("{error:#}");
         assert!(message.contains("bind HTTP on 127.0.0.1:6252: AddrInUse"), "{message}");
-        assert_eq!(error.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::AddrInUse);
+        let io = error.chain().find_map(|e| e.downcast_ref::<std::io::Error>()).unwrap();
+        assert_eq!(io.kind(), std::io::ErrorKind::AddrInUse);
+        let failure = crate::problem::Failure::of(&error);
+        assert_eq!((failure.code, failure.port), (crate::problem::Code::ListenInUse, Some(6252)));
     }
 
     #[test]

@@ -162,7 +162,7 @@ pub fn default_interface() -> Result<String> {
     let out = sh("route", &["-n", "get", "default"])?;
     out.lines()
         .find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
-        .ok_or_else(|| anyhow!("no default route; are you online?"))
+        .ok_or_else(|| anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::NetworkNotReady, "no default route; are you online?")))
 }
 
 pub fn if_index(name: &str) -> Option<NonZeroU32> {
@@ -254,6 +254,7 @@ fn restore_dns_services(
             }
             if let Err(error) = result {
                 warn!("restore DNS for {service}: {error:#}; backup kept in {DNS_BACKUP}");
+                crate::problem::set("restore", Some(crate::problem::Problem::new(crate::problem::Code::NetworkRestoreFailed).about("interface", service.as_str()).raw(format!("{error:#}"))));
                 false
             } else { true }
         })).collect();

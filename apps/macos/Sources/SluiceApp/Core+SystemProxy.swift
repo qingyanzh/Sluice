@@ -74,7 +74,10 @@ extension Core {
             // and its route still has to follow the network (Wi-Fi back after sleep, another router).
             let enhanced = isActive && config.enhancedMode
             if enhanced, state == .running, let api, let verdict = await Self.networkVerdict(api), verdict != "restart" {
-                if verdict == "repaired" { appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running") }
+                if verdict == "repaired" {
+                    appendLog(level: "APP", message: "network changed on the same interface; enhanced mode moved its route to the new gateway and keeps running")
+                    events.post(NoticeCatalog.networkChanged(.sameInterface))
+                }
                 return
             }
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
@@ -98,11 +101,13 @@ extension Core {
                 return
             }
             appendLog(level: "APP", message: reason)
+            events.post(NoticeCatalog.networkChanged(enhanced ? .otherInterface : .restartingCore))
             let error = await recoverTakeover(to: target, forceRestart: forceRestart)
             guard !Task.isCancelled, !systemSleeping else { return }
             if let error {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
             } else if resumeAfterWake == nil {
                 wakeRecoveryPending = false
             }
@@ -239,6 +244,7 @@ extension Core {
                 if let error {
                     let seconds = recoveryGate.noteFailure()
                     appendLog(level: "APP", message: "唤醒后恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                    events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
                     do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 } else {
                     resumeAfterWake = nil
@@ -306,7 +312,7 @@ extension Core {
     func exportDiagnostics() {
         guard !exportingDiagnostics else { return }
         guard let binary = coreBinary else {
-            lastActionError = "导出诊断信息失败：找不到 Sluice 内核"
+            fail(L("导出诊断信息"), message: L("找不到 Sluice 内核"))
             return
         }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
@@ -335,7 +341,7 @@ extension Core {
                     self.lastActionError = nil
                     NSWorkspace.shared.activateFileViewerSelecting([out])
                 case .failure(let error):
-                    self.lastActionError = "导出诊断信息失败：\(error.localizedDescription)"
+                    self.fail(L("导出诊断信息"), error)
                 }
             }
         }

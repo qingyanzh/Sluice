@@ -56,6 +56,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         crate::capability::record_process();
                         crate::capability::set("enhanced-mode", "network-extension", "");
                         let (cfg, router, refresh) = crate::reload::build_for_startup(cfg, &path).await?;
+                        crate::problem::set("gateway", cfg.general.gateway_mode.then(|| crate::problem::Problem::new(crate::problem::Code::GatewayNeedsHelper)));
                         if cfg.general.gateway_mode {
                             log::warn!("gateway-mode needs the helper backend (enhanced-backend = helper); the system extension cannot turn on IP forwarding, so other devices are not served");
                         }
@@ -69,6 +70,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                             Ok(store) => crate::fakeip::Pool::open(net, prefix, store),
                             Err(error) => {
                                 log::warn!("fake IPs: kept in memory only, the profile owner's cache is unknown: {error}");
+                                crate::problem::set("fakeip", Some(crate::problem::Problem::new(crate::problem::Code::FakeIpMemoryOnly).raw(error.to_string())));
                                 crate::fakeip::Pool::new(net, prefix)
                             }
                         });
@@ -81,7 +83,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         let mut tasks = tokio::task::JoinSet::new();
                         for (name, address) in [("HTTP", cfg.general.http_listen), ("SOCKS5", cfg.general.socks5_listen)] {
                             if let Some(address) = address {
-                                let listener = crate::util::listen_tcp(&address, Duration::ZERO).await?;
+                                let listener = crate::util::listen_tcp(&address, Duration::ZERO).await.map_err(|e| crate::util::listen_error(name, &address, e))?;
                                 let handle = reloader.handle.clone();
                                 tasks.spawn(async move {
                                     loop {
@@ -93,7 +95,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                             }
                         }
                         if let Some(address) = cfg.general.api_listen {
-                            let listener = crate::util::listen_tcp(&address, Duration::ZERO).await?;
+                            let listener = crate::util::listen_tcp(&address, Duration::ZERO).await.map_err(|e| crate::util::listen_error("api", &address, e))?;
                             tasks.spawn(crate::api::serve_listener(listener, reloader.clone()));
                         }
                         tasks.spawn(crate::tun::serve(crate::packet_bridge::PacketBridge::new(wire), mtu, reloader.handle.clone(), fake));

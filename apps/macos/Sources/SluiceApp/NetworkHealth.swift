@@ -201,11 +201,11 @@ extension Core {
 
     private func publishNetworkHealthChange(from before: NetworkHealth) {
         if networkHealth.needsAttention, !before.needsAttention {
-            events.remove(keysWithPrefix: "network.connectivity")
-            events.post(.warning, title: L(networkHealth.title), hint: L("正在自动重新检测，未验证的守护连接继续暂停"), key: "network.connectivity")
+            events.remove([.networkOffline, .networkRestored])
+            events.post(NoticeCatalog.networkOffline(L(networkHealth.title)))
         } else if !networkHealth.needsAttention, before.needsAttention, networkHealth.phase == .available {
-            events.remove(keysWithPrefix: "network.connectivity")
-            events.post(.info, title: L("网络已恢复"), hint: state == .running ? L("正在重新验证守护出口") : nil, key: "network.connectivity")
+            events.remove([.networkOffline, .networkRestored])
+            events.post(NoticeCatalog.networkRestored(rechecking: state == .running))
         }
     }
 }

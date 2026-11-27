@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ProblemNotice: Identifiable {
     let id: UUID
-    let error: FriendlyError
+    let notice: AppNotice
 }
 
 /// Immediate attention for failures that can leave network settings unrestored.
@@ -22,7 +22,7 @@ struct ProblemNoticeView: View {
             remedy
             // The raw error takes the room the window has: no blank band under a short one, and a
             // long one scrolls inside its card down to the smallest window.
-            if let detail = notice.error.detail { details(detail) } else { Spacer(minLength: 0) }
+            if let detail = notice.notice.detail { details(detail) } else { Spacer(minLength: 0) }
             HStack(spacing: 8) {
                 Button("查看日志", systemImage: "doc.text.magnifyingglass", action: showLogs).glassButton()
                 Spacer()
@@ -38,7 +38,7 @@ struct ProblemNoticeView: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: DS.warn)
             VStack(alignment: .leading, spacing: 3) {
-                Text(notice.error.headline).font(DS.sheetTitle).fixedSize(horizontal: false, vertical: true)
+                Text(notice.notice.title).font(DS.sheetTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.small).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -50,7 +50,7 @@ struct ProblemNoticeView: View {
             SheetLabel("排查与解决")
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "wrench.and.screwdriver").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.warn)
-                Text(L(notice.error.hint ?? "请查看日志中的具体错误，或在设置中导出诊断信息"))
+                Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
                     .font(DS.label).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

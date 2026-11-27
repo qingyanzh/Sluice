@@ -84,6 +84,6 @@ final class ClaudeQuotaAdvisorTests: XCTestCase {
         // Used up is a second stage of the same window.
         watch.evaluate(active: "default", keys: ["default", "a"], usage: ["default": entry(session: 0, week: 50), "a": usage["a"]!], now: now)
         XCTAssertEqual(delivered.count, 2)
-        AppEvents.shared.remove(keysWithPrefix: "claudeQuota.")
+        AppEvents.shared.remove([.claudeQuota])
     }
 }

@@ -48,7 +48,7 @@ struct ProfileOverviewCard: View {
                 switch kind {
                 case .smart:
                     Button(core.updatingSubscriptions ? "正在检查…" : "检查模板更新") {
-                        Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+                        Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
                     }
                     .glassButton().disabled(core.updatingSubscriptions)
                     .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
