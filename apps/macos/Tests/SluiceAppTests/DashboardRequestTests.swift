@@ -11,6 +11,17 @@ final class DashboardRequestTests: XCTestCase {
         return try JSONDecoder().decode(Connection.self, from: Data(json.utf8))
     }
 
+    func testSearchMatchesEachFieldButNeverAcrossTwo() throws {
+        let row = DashboardRequest(try connection(""))
+        for query in ["gstatic", "GSTATIC.COM", "Calculator", "Proxy", "DOMAIN-SUFFIX", "AnyTLS-1", "127.0.0.1", "", "  "] {
+            XCTAssertTrue(row.matches(query.trimmingCharacters(in: .whitespaces)), query)
+        }
+        // "...:443" ends the target and "Calculator" begins the next field.
+        for query in ["443Calculator", "443\u{0}Calculator", "ProxyDOMAIN", "nothing-like-this"] {
+            XCTAssertFalse(row.matches(query), query)
+        }
+    }
+
     func testRowsCarryClientRemoteAndTiming() throws {
         let c = try connection(#","end_ms":1763000004200,"pid":88452,"process_path":"/System/Applications/Calculator.app/Contents/MacOS/Calculator","internal":false,"remote":"179.255.120.43:443","country":"US","asn":13335"#)
         let row = DashboardRequest(c)

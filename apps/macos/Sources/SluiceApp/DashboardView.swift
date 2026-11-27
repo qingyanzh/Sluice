@@ -94,6 +94,19 @@ struct DashboardRequestFilters {
         }
     }
     mutating func reveal() { kind = .all; selectedGroup = nil; query = "" }
+
+    func key(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
+
+    /// What the list shows of `source`: the rows passing the kind and search filters,
+    /// grouped by application or host for the sidebar, and the selected group's rows sorted.
+    func apply(to source: [DashboardRequest], sortedBy sortOrder: [KeyPathComparator<DashboardRequest>])
+        -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) }
+        let groups = Dictionary(grouping: matching, by: key)
+        let selected = selectedGroup.map { groups[$0] ?? [] } ?? matching
+        return (matching, groups, selected.sorted(using: sortOrder))
+    }
 }
 
 /// Requests as a table with an app/host sidebar and a detail panel: the panel window's
@@ -123,14 +136,11 @@ struct DashboardRequestsView: View {
     private var source: [DashboardRequest] {
         paused ? frozen : active ? core.activeConnections.map(DashboardRequest.init) : core.connections.map(DashboardRequest.init)
     }
-    private func groupKey(_ row: DashboardRequest) -> String { filters.grouping == .application ? row.application : row.host }
 
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let source = source
-        let matching = source.filter { filters.kind.admits($0.outbound) && $0.matches(filters.query.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        let groups = Dictionary(grouping: matching, by: groupKey)
-        let rows = matching.filter { filters.selectedGroup == nil || groupKey($0) == filters.selectedGroup }.sorted(using: sortOrder)
+        let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
         VStack(spacing: 0) {
             let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
             if let mode {
