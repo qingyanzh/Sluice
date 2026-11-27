@@ -151,9 +151,9 @@ enum AppDiagnosticsReport {
     static let fileName = "app-report.txt"
     static let logLimit = 3000
 
-    @MainActor static func text(core: Core, events: AppEvents = .shared, now: Date = Date()) -> String {
+    @MainActor static func text(core: Core, events: AppEvents? = nil, now: Date = Date()) -> String {
         let state = "state: \(core.state)  profile: \(core.activeProfileName ?? "-")  config: \(core.configPath)"
-        return text(events: events.items, logs: core.logs, header: state, now: now)
+        return text(events: (events ?? .shared).items, logs: core.logs, header: state, now: now)
     }
 
     static func text(events: [AppEvent], logs: [LogLine], header: String, now: Date = Date()) -> String {

@@ -25,21 +25,20 @@
     "skipped:easytier:node-type:easytier",
     "skipped:en1-direct:node-option:routing-mark",
     "skipped:gost-relay-hop:node-type:gost-relay",
-    "skipped:masque-h2:node-option:network",
-    "skipped:masque-h3-l4proxy:node-option:network",
+    "skipped:masque-h2:node-option:private-key",
+    "skipped:masque-h3-l4proxy:node-option:private-key",
     "skipped:masque:node-option:private-key",
     "skipped:rematch:node-type:rematch",
     "skipped:shadowquic:node-type:shadowquic",
     "skipped:snell-jls:node:invalid",
     "skipped:snell-restls:node:invalid",
     "skipped:snell-shadow-tls:node:invalid",
-    "skipped:ss-jls:node:invalid",
-    "skipped:ss4-shadow-tls:node:invalid",
-    "skipped:ss5:node:invalid",
-    "skipped:ssr:node:invalid",
+    "skipped:ss-jls:node-option:plugin",
+    "skipped:ss4-shadow-tls:node-option:plugin",
+    "skipped:ss5:node-option:plugin",
+    "skipped:ssr:node-option:protocol",
     "skipped:sudoku:node-type:sudoku",
     "skipped:tailscale:node-type:tailscale",
-    "skipped:trojan-xtls:node-option:flow",
     "skipped:trusttunnel:node-option:health-check",
     "skipped:tuic:node-option:token",
     "skipped:vmess-h2:node-option:h2-opts",
@@ -59,6 +58,16 @@
   },
   "node-compat-fixture": {
    "differences": []
+  },
+  "node-compat-links": {
+   "differences": [
+    "skipped:VMess h2:node-option:network"
+   ]
+  },
+  "node-compat-links-base64": {
+   "differences": [
+    "skipped:VMess h2:node-option:network"
+   ]
   },
   "qichiyuhub_rule-config_mihomo_config_config": {
    "differences": []

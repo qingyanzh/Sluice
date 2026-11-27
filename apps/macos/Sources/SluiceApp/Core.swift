@@ -810,7 +810,7 @@ final class Core {
     var networkExtensionUsed: Bool { networkExtensionActive }
     var isActive: Bool { networkExtensionActive || attachment != nil || process != nil || rootPID != nil }
 
-    static let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Sluice")
+    nonisolated static let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Sluice")
 
     func start(resetProblemHistory: Bool = true) {
         guard !discovering, !isActive else { return }

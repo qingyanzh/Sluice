@@ -321,6 +321,15 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
         _ => bail!("unsupported YAML {kind} node options {}", unsupported.join(", ")),
     }
     if kind == "ss" {
+        // An unsupported plugin is the reason, not the fingerprint that comes with it.
+        if let Some(name) = s(v, "plugin").filter(|p| !p.trim().is_empty()) {
+            if let Err(error) = crate::obfs::SsPlugin::parse(&name, &plugin_opts(v)) {
+                let text = format!("{error:#}");
+                // Name the plugin, so the report says what the node needs.
+                if crate::subscription::names_word(&text, &name) { return Err(error); }
+                bail!("ss plugin {name}: {text}");
+            }
+        }
         if let Some(fingerprint) = v.get("client-fingerprint").filter(|value| !value.is_null()) {
             let fingerprint = fingerprint.as_str().ok_or_else(|| anyhow!("ss client-fingerprint must be text"))?;
             // Mihomo does not use this field for plain SS, simple-obfs, or v2ray-plugin.
@@ -636,6 +645,12 @@ pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
     let mut doc = v.clone();
     let mut ignored = Vec::new();
     let map = doc.as_mapping_mut().ok_or_else(|| anyhow!("node must be a mapping"))?;
+    // mihomo's decoder reads `skip_cert_verify` as `skip-cert-verify` (and inside option maps
+    // too), so the same node must mean the same here.
+    dash_keys(map);
+    for (_, inner) in map.iter_mut() {
+        if let Some(inner) = inner.as_mapping_mut() { dash_keys(inner); }
+    }
     let keys: Vec<(String, Value)> = map.iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.clone()))).collect();
     for (key, value) in &keys {
         if matches!(key.as_str(), "name" | "type" | "server" | "port" | "udp" | "dialer-proxy") || specific.contains(&key.as_str())
@@ -670,6 +685,16 @@ pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
     Ok((name, def, ignored))
 }
 
+/// Spells `_` in keys as `-`, as mihomo's decoder does, unless the `-` spelling is also there.
+fn dash_keys(map: &mut serde_norway::Mapping) {
+    let renamed: Vec<(String, String)> = map.keys().filter_map(Value::as_str).filter(|k| k.contains('_'))
+        .map(|k| (k.to_string(), k.replace('_', "-"))).collect();
+    for (from, to) in renamed {
+        if map.contains_key(to.as_str()) { continue; }
+        if let Some(value) = map.remove(from.as_str()) { map.insert(Value::String(to), value); }
+    }
+}
+
 /// The report key for an entry that could not be used: an unknown type, the option the
 /// error names (or whose value it names, as in `transport "kcp"`; only the key is
 /// reported), or `node:invalid`.
@@ -680,8 +705,10 @@ fn failure_key(v: &Value, error: &anyhow::Error) -> String {
     let mut paths: Vec<String> = Vec::new();
     for (key, value) in v.as_mapping().into_iter().flatten() {
         let Some(key) = key.as_str().filter(|k| !matches!(*k, "name" | "type" | "server" | "port")) else { continue };
-        paths.extend(value.as_mapping().into_iter().flatten().filter_map(|(k, _)| k.as_str()).map(|k| format!("{key}.{k}")));
-        paths.push(key.to_string());
+        // Reported in the `-` spelling, which is how the node was read (`dash_keys`).
+        let key = key.replace('_', "-");
+        paths.extend(value.as_mapping().into_iter().flatten().filter_map(|(k, _)| k.as_str()).map(|k| format!("{key}.{}", k.replace('_', "-"))));
+        paths.push(key);
     }
     // Where the error names an option (both parts, for an entry of an option map), the one it
     // names first is what it is about; the narrower path wins a tie.
@@ -691,7 +718,7 @@ fn failure_key(v: &Value, error: &anyhow::Error) -> String {
         let at = path.split('.').map(position).collect::<Option<Vec<_>>>()?;
         Some((at.into_iter().min()?, std::cmp::Reverse(path.matches('.').count()), path))
     }).min().map(|(_, _, path)| path)
-        .or_else(|| paths.iter().filter(|p| !p.contains('.')).find(|key| s(v, key).is_some_and(|value| crate::subscription::names_word(&text, &value))));
+        .or_else(|| paths.iter().filter(|p| !p.contains('.')).find(|key| s(v, key).or_else(|| s(v, &key.replace('-', "_"))).is_some_and(|value| crate::subscription::names_word(&text, &value))));
     named.map_or_else(|| "node:invalid".into(), |key| crate::subscription::issue_key("node-option", key))
 }
 
@@ -1022,18 +1049,25 @@ mod tests {
             ("encryption: custom", "encryption"), ("packet-addr: true", "packet-addr"), ("routing-mark: 42", "routing-mark"),
             ("ip-version: ipv6", "ip-version"), ("ech-opts: {enable: true}", "ech-opts"), ("smux: {enabled: true, protocol: yamux}", "smux.protocol"),
             ("smux: {enabled: true, brutal-opts: {enabled: true}}", "smux.brutal-opts"), ("network: grpc, grpc-opts: {grpc-service-name: s, ping-interval: 5}", "grpc-opts.ping-interval"),
-            ("network: kcp", "network"), ("tls: null", "tls"), ("skip_cert_verify: maybe", "skip_cert_verify"),
+            ("network: kcp", "network"), ("tls: null", "tls"), ("skip_cert_verify: maybe", "skip-cert-verify"),
         ] {
             let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
             assert!(nodes.is_empty(), "{extra}");
             assert_eq!((skipped.len(), skipped[0].kept, skipped[0].key.clone()), (1, false, format!("node-option:{key}")), "{extra}: {skipped:?}");
         }
         for (node, key) in [("type: hysteria, auth-str: a, up: 1, down: 1, protocol: faketcp", "node-option:protocol"),
+            ("type: ss, cipher: aes-128-gcm, password: p, plugin: jls, client-fingerprint: chrome, plugin-opts: {host: h}", "node-option:plugin"),
+            ("type: ss, cipher: aes-128-gcm, password: p, plugin: shadow-tls, client-fingerprint: chrome, plugin-opts: {host: h, password: x, version: 2}", "node-option:plugin"),
             ("type: anytls, password: p, shadow-tls-opts: {password: x}", "node-option:shadow-tls-opts"),
             ("type: shadowquic, password: p", "node-type:shadowquic")] {
             let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, server: h, port: 443, {node}}}")).unwrap();
             assert!(nodes.is_empty() && skipped[0].key == key, "{node}: {skipped:?}");
         }
+        // Written with `_`, as mihomo also reads them: used exactly like the `-` spelling.
+        let (nodes, skipped) = parse("proxies:\n- {name: U, type: trojan, server: h, port: 443, password: p, skip_cert_verify: true, network: ws, ws_opts: {path: /a, max_early_data: 0}}").unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let line = nodes[0].1.to_line("U");
+        assert!(line.contains("skip-cert-verify=true") && line.contains("ws-path=/a"), "{line}");
         assert!(mihomo_reads("vless", None, "skip_cert_verify") && !mihomo_reads("vless", None, "alterId"));
         assert!(mihomo_reads("trojan", Some("ws-opts"), "v2ray-http-upgrade-fast-open") && !mihomo_reads("juicity", None, "uuid"));
     }

@@ -205,17 +205,15 @@
 ### 进行中与待做（按优先级）
 
 **I. 全面优化**（2026-11-27 定，完成的部分见“已完成的规划”）：
-1. **代码审查的其余部分**：`3ab1c6b..53b7b8d` 的高风险部分已审（5 条发现全部修复）；其余约 2.7 万行（其余内核、界面、脚本与网站）和 `53b7b8d` 之后的改动未审，按“验证 → 代码审查”的方法分块继续。
+1. **代码审查的其余部分**：`3ab1c6b..53b7b8d` 的高风险部分已审（5 条发现全部修复）；`53b7b8d` 之后的内核改动看过 `yaml_nodes`、`subscription`、`guard`（无新发现，节点导入的问题由 mihomo 对照找到并修复）。其余约 2.7 万行（其余内核、界面、脚本与网站）未审，按“验证 → 代码审查”的方法分块继续。
 2. **恢复 CI**：被 GitHub 账单挡住，见“当前状态”。
-3. **长时间运行**：24 小时长跑（`cargo bench --bench soak`），结果记入开发记录；72 小时的那次另找机器空闲时跑。
+3. **长时间运行**：24 小时长跑 2026-11-27 13:00 起在本机运行（合并后的代码，`nice` 运行，二进制与日志在 `~/Library/Logs/Sluice/soak/`，日志 `soak-20261127.log`）；跑完看末尾的泄漏判断并记入开发记录。72 小时的那次另找机器空闲时跑。
 4. **需用户决定**（涉及界面结构与产品取舍，按约定改界面前先征得同意）：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计（要上传使用数据）。
 5. 本机做不了：内核降权第 4、5 步、Developer ID 签名与公证（需专用测试机和开发者账号）；支付回调（需支付服务商账号）。
 
 **J. 节点兼容**（2026-11-27 定：保留自有内核，只导入节点，以 mihomo 为参照；规则见“关键设计 → 兼容策略”）：
-1. 分享链接订阅加入每周与 mihomo 的逐节点对照（mihomo 能把链接列表当 provider 载入；需要链接语料，按 V2Board、Xboard、SSPanel 的常见写法自备）。
-2. 按后台“导入兼容”的上报数量逐个实现“暂不支持”的协议和参数，每项与真实服务端互通验证。
-3. 常用公开规则集一键添加并选择走向（替代完整配置导入的真实需求）。
-4. 可选：外部代理程序（用户自己接的程序作为本机节点，兼容由用户负责）。
+1. 按后台“导入兼容”的上报数量逐个实现“暂不支持”的协议和参数，每项与真实服务端互通验证。
+2. 可选：外部代理程序（用户自己接的程序作为本机节点，兼容由用户负责）。
 
 **H. 真机验收**（需要一台没有其他代理软件的 Mac）：
 1. 在专用机上验收 T-83（模板）、T-84（登录前断网保护、注入拦截、调用方校验与辅助程序更新、Sparkle 更新）、T-85（Gemini 桌面应用与虚拟地址表），两种辅助程序安装方式都走一遍更新流程。
@@ -227,7 +225,7 @@
 2. **商业闭环**（暂缓，用户 2026-11-25 决定）：支付回调，取代管理员在后台手动确认付款。
 
 **D. 真实环境与发布**：
-- 与真实服务端互通：只和按文档或上游源码写的内存服务端测过的有 Hysteria v1（官方 v1.3.5）与 Brutal 的实际吞吐（没有按速率发送的节拍器，突发比官方客户端大）、juicity、mieru（UDP 包在会话里的格式只按文档写）、sing-mux（sing-box、mihomo 服务端）、VMess HTTP 头伪装（Xray）。`node-compat.yml` 也还没在 GitHub 上实际跑过。
+- 与真实服务端互通：VMess HTTP 头伪装（Xray）、sing-mux（mihomo）、mieru TCP 与 UDP（mihomo）已于 2026-11-27 在本机通过。仍只和内存服务端测过的有 Hysteria v1（官方 v1.3.5，CI 的 interop 任务会装）与 Brutal 的实际吞吐（没有按速率发送的节拍器，突发比官方客户端大）、juicity、sing-mux 对 sing-box 服务端。`node-compat.yml` 也还没在 GitHub 上实际跑过。
 - 网关模式：IP 转发、53 端口、其他设备的流量进入隧道，以及 ipstack 是否接受非本机来源的包。
 - 模板灰度（`# sluice-template-rollout:`）、出口地区每周复查（默认关闭）、网站模板下载和“确认出口地区”还没在真实环境用过；模块没有用真实的公开模块测试过。
 - Developer ID 签名与公证（方法见 `docs/release.md`）：ad-hoc 签名下，能改写 Sluice.app 本体的程序仍可冒充它，只有 Developer ID 能根除。
@@ -252,6 +250,7 @@
 - **F. 对照 Surge 的取舍**（2026-11-25）：系统代理例外、拒绝空响应、节点网卡与禁用 QUIC、模块逐行忽略、链接控制、DoH3、局域网设备、脚本子进程。
 - **G 的大部分**（2026-11-25）：能力状态、性能基线与两处提速、拆分 router 与 Core、主流程测试、控制 API 全部要令牌与 CA 写入加固、配置历史与配置包、路由追踪、节点质量历史、局域网设备分流、内核降权第 1–3 步。
 - **H 的不需真机部分**（2026-11-26–27）：模板与签名 GeoSite 独立发布、配置包带本地订阅文件、诊断包补应用日志、模板改名的本地版本跟随；2.0.3–2.0.5 发布。
+- **J 的分享链接对照与常用规则集**（2026-11-27）：链接列表进入每周 mihomo 对照，规则编辑器的“常用规则集”。
 - **E 的小问题**（2026-11-27）：规则集命中次数跨重载保留、预览不计；只勾部分节点的订阅出现新节点时提示；`include-all` 顺序与 mihomo 一致（`use-by-name=`）；“规则”页可拖动排序。
 - **I 的大部分**（2026-11-27）：`parking_lot` 锁与 thin LTO（aes 吞吐 +43%，体积 −30%）、批量测速一次写入、重记性能基线；`cargo deny` 进 CI、安全公告清零（`serde_yaml` 换成 `serde_norway`）；`AppTimingBudgetTests`（请求筛选 52 → 12 ms）；`@Observable` Core；内核 `policies` 事件与最近请求原地合并；删去按日志文字推断状态的代码；模糊测试（`fuzz/` 六个目标、`scripts/fuzz.sh`）与属性测试（规则索引、fake IP 表、守护复核）；`unsafe` 审计；图标按钮无障碍名称检查（`scripts/ci/icon_buttons.py`）与截图基准比较；高风险部分代码审查。崩溃收集早已实现（`ReportCenter`）。
 
@@ -274,6 +273,17 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-27 节点兼容：分享链接与 mihomo 对照、真实服务端互通、常用规则集
+
+- **范围**：用户要求合并后按文档继续做客观上能做的事。做了规划 J 第 1、3 项，D 里本机有参考实现的互通，24 小时长跑，以及部分代码审查。没做的及原因：J 的“按上报实现暂不支持的协议”需要生产后台的导入兼容统计（本机没有服务器访问）；J 的“外部代理程序”标为可选、要先定设计；规划 I 第 4 项需用户决定；CI 被 GitHub 账单挡住；真机验收、内核降权第 4、5 步、Developer ID、支付回调同前。
+- **分享链接对照**（J 第 1 项）：`node_compat.py` 增加链接列表，mihomo 作为文件型 proxy provider 读入（`/providers/proxies/links`），与 `sluice import-nodes` 逐节点比较；语料 `scripts/ci/node-compat-links.txt` 30 条，按 V2Board、Xboard、SSPanel 常见写法自备，另比较其 base64 形式；每周工作流自动包含。脚本原来把“节点照常使用、只忽略部分参数”（`kept`）也算差异，已改正。基线按 mihomo 1.19.34 重写。
+- **对照找到并修复的问题**：TUIC 链接 `udp_relay_mode`、`heartbeat_interval` 等下划线参数被丢掉，`udp_relay_mode=quic` 实际按 native 运行；YAML 节点 mihomo 会把键里的 `_` 读成 `-`（`skip_cert_verify: true` 有效），Sluice 原来整个跳过该节点，现在 `yaml_nodes::dash_keys` 同样处理（顶层与选项表）；Trojan 链接的 `security=tls` 与 gRPC 的 `mode=gun` 被误报为忽略，`security=reality` 原来被悄悄忽略、现在标为暂不支持；SS 的 jls、shadow-tls v2 插件被报成 `client-fingerprint`，不支持的传输报成 `node:invalid`，改为 `plugin`、`network`。测试：`share_link_parameters_match_what_mihomo_reads`，扩充 `keys_are_ignored_reported_or_refused_by_what_mihomo_reads`。
+- **真实服务端互通**（D）：`protocol_interop.py` 新增 VMess + HTTP 头伪装（Xray）、sing-mux 的 h2mux/smux/填充与 VMess + sing-mux（mihomo）、mieru 与错误密码（mihomo），全部通过；本机去掉 REALITY 后 57 个用例 55 个通过，另两个是环境原因（见 `test-matrix.md`）。顺带修了脚本两处：就绪检查用的 `/v1/policies` 自 11-25 起要令牌，脚本永远等不到，改为 `/v1/status`；macOS 自带 Python（LibreSSL）不能要求 TLS 1.3 时不再直接退出。
+- **常用规则集**（J 第 3 项）：规则编辑器里“规则集”类型的地址栏下加“常用规则集”菜单（`PublicRuleSets.swift`，17 份 blackmatrix7 Surge 列表，分 AI、流媒体、社交、平台与开发、广告与本地网络），选中即填地址并显示名称，策略照常在同一编辑器里选。地址逐个确认可下载；其中的 `USER-AGENT` 等不支持行由内核跳过并写入日志。新增 `PublicRuleSetsTests`，用户指南“外部规则集”一节补说明。没有截图确认菜单外观。
+- **其他**：合并后 `DiagnosticsExport` 有两处 Swift 6 下会成为错误的 actor 隔离警告（默认参数里引用主线程属性），`Core.logDir` 改为 `nonisolated`、`events` 默认值改在函数体内取。
+- **长跑**：分支文档说 09:07 开始的 24 小时长跑并不在运行（目录和进程都不存在）；13:00 用合并后的代码重新开始，见规划 I 第 3 项。
+- **验证**：内核 `cargo test --lib` 748 通过、1 忽略；`clippy --all-targets -D warnings` 通过；`swift build` 无警告；全量 `swift test`（`SLUICE_CORE` 指向本次编译的 release 内核）835 项、12 跳过、0 失败；图标按钮检查通过；节点对照对基线无新差异。未提交前未在应用里实际打开菜单。
 
 ### 2026-11-27 合并 `dialog-margins-terminology` 进 `main`
 

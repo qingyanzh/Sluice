@@ -509,6 +509,14 @@ struct RuleConfigSheet: View {
             if !kind.examples.isEmpty {
                 ExampleChips(examples: kind.examples) { rule.value = $0 }
             }
+            if kind.id == "RULE-SET" {
+                HStack(spacing: 8) {
+                    PublicRuleSetMenu { rule.value = $0 }
+                    if let set = PublicRuleSet.named(rule.value) {
+                        Text(verbatim: set.name).font(DS.caption).foregroundStyle(DS.ink2)
+                    }
+                }
+            }
         }
     }
 

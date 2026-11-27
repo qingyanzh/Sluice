@@ -19,11 +19,16 @@ for every *.yaml / *.yml in the corpus, plus scripts/ci/node-compat-fixture.yaml
 
 Prints one line per file and writes report.json and summary.md to the work dir. With
 --baseline, exit status 1 means something is new against the accepted differences;
-differences that went away are listed as fixed. Without it, any difference fails.
+differences that went away are listed as fixed.
+
+Share-link lists (*.txt, plain or base64 as V2Board, Xboard and SSPanel serve them, plus
+scripts/ci/node-compat-links.txt and its base64 form) are compared the same way, except that
+mihomo reads the whole list as a file proxy provider: links it cannot parse are simply absent. Without it, any difference fails.
 --write-baseline saves this run's state. Proxy providers are not downloaded: their
 nodes are a subscription's, which the subscription tests cover. Stdlib only.
 """
 import argparse
+import base64
 import http.client
 import json
 import os
@@ -38,6 +43,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FIXTURE = ROOT / "node-compat-fixture.yaml"
+LINKS = ROOT / "node-compat-links.txt"
 TOP_KEY = re.compile(r"^([A-Za-z0-9_-]+)\s*:")
 # mihomo's type names → Sluice's line kinds.
 TYPES = {
@@ -166,7 +172,8 @@ def sluice_nodes(binary, path):
     for line in data["chains"]:
         name, _, value = line.partition(" = ")
         chains[name.strip()] = value.strip()
-    skipped = {s["name"]: s["key"] for s in data["skipped"]}
+    # A `kept` entry is an option left out of a node that is still used, not a skipped node.
+    skipped = {s["name"]: s["key"] for s in data["skipped"] if not s.get("kept")}
     return nodes, chains, skipped
 
 
@@ -248,6 +255,82 @@ def compare_file(path, work, args):
     return entry
 
 
+def provider_proxies(binary, home, links, sock, log):
+    """The nodes mihomo takes from a share-link list, read as a file proxy provider."""
+    config = Path(links).parent / "provider.yaml"
+    config.write_text("\n".join([
+        "proxy-providers:",
+        f"  links: {{type: file, path: {json.dumps(str(Path(links).resolve()))}}}",
+        "mode: global", "allow-lan: false", "dns: {enable: false}", "geodata-mode: false", "geo-auto-update: false",
+        f"external-controller-unix: {json.dumps(str(sock))}",
+    ]) + "\n")
+    if sock.exists():
+        sock.unlink()
+    env = {**os.environ, "SAFE_PATHS": str(Path(links).resolve().parent)}
+    with open(log, "w") as out:
+        proc = subprocess.Popen([binary, "-d", str(home), "-f", str(config)], stdout=out, stderr=subprocess.STDOUT, env=env)
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError("mihomo exited: " + (Path(log).read_text(errors="ignore").strip().splitlines() or ["?"])[-1][:200])
+            if sock.exists():
+                try:
+                    conn = UnixHTTP(str(sock))
+                    conn.request("GET", "/providers/proxies/links")
+                    body = json.loads(conn.getresponse().read())
+                    conn.close()
+                    return {p["name"]: str(p.get("type", "")).lower() for p in body["proxies"]}
+                except (OSError, ValueError, KeyError):
+                    pass
+            time.sleep(0.3)
+        raise RuntimeError("mihomo did not answer within 60 s")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def compare_links(path, work, args, name=None, text=None):
+    name = name or path.stem
+    folder = work / name
+    folder.mkdir(parents=True, exist_ok=True)
+    home = folder / "home"
+    home.mkdir(exist_ok=True)
+    links = folder / "links.txt"
+    links.write_text(text if text is not None else path.read_text(errors="replace"))
+    nodes, chains, skipped = sluice_nodes(args.sluice, links)
+    sockets = Path(tempfile.mkdtemp(prefix="nc-"))
+    try:
+        types = provider_proxies(args.mihomo, home, links, sockets / "m.sock", folder / "mihomo.log")
+    finally:
+        shutil.rmtree(sockets, ignore_errors=True)
+    differences = []
+    for label, kind in types.items():
+        if label in skipped:
+            differences.append(f"skipped:{label}:{skipped[label]}")
+        elif label in nodes:
+            want = TYPES.get(kind, kind)
+            if want and nodes[label] != want and (want, nodes[label]) != ("http", "https"):
+                differences.append(f"type:{label}:{want}/{nodes[label]}")
+        elif label not in chains:
+            differences.append(f"missing:{label}")
+    for label in nodes:
+        if label not in types:
+            differences.append(f"lenient:{label}")
+    source = text if text is None or "://" in text else base64.b64decode(text).decode(errors="replace")
+    entries_count = sum(1 for line in (source or links.read_text()).splitlines() if "://" in line)
+    entry = {
+        "entries": entries_count, "mihomo_accepts": len(types), "mihomo_rejects": {},
+        "sluice_nodes": len(nodes), "sluice_chains": len(chains), "sluice_skipped": skipped,
+        "differences": sorted(differences),
+    }
+    (folder / "result.json").write_text(json.dumps(entry, ensure_ascii=False, indent=1))
+    return entry
+
+
 def against(report, baseline):
     known = baseline.get("files", {})
     new, fixed, missing = {}, {}, []
@@ -301,19 +384,27 @@ def main():
     args.sluice = str(Path(args.sluice).resolve())
     work = Path(args.work).resolve()
     work.mkdir(parents=True, exist_ok=True)
-    files = sorted(p for p in Path(args.corpus).iterdir() if p.suffix in (".yaml", ".yml")) + [FIXTURE]
+    corpus = sorted(Path(args.corpus).iterdir())
+    files = [p for p in corpus if p.suffix in (".yaml", ".yml")] + [FIXTURE]
+    files += [p for p in corpus if p.suffix == ".txt"] + [LINKS]
+    jobs = [(path.stem, path, None) for path in files]
+    # Panels serve the same list base64-encoded; both forms must give the same nodes.
+    jobs.append((LINKS.stem + "-base64", LINKS, base64.b64encode(LINKS.read_bytes()).decode() + "\n"))
     report = {}
-    for path in files:
-        if args.only and args.only not in path.stem:
+    for stem, path, text in jobs:
+        if args.only and args.only not in stem:
             continue
         try:
-            entry = compare_file(path, work, args)
-            print(f"{path.stem}: {entry['entries']} entries, mihomo {entry['mihomo_accepts']}, Sluice {entry['sluice_nodes']}+{entry['sluice_chains']} chains, "
+            if path.suffix == ".txt":
+                entry = compare_links(path, work, args, stem, text)
+            else:
+                entry = compare_file(path, work, args)
+            print(f"{stem}: {entry['entries']} entries, mihomo {entry['mihomo_accepts']}, Sluice {entry['sluice_nodes']}+{entry['sluice_chains']} chains, "
                   f"{len(entry['differences'])} differences")
         except Exception as error:  # one broken file should not hide the others
             entry = {"error": str(error)[:300]}
-            print(f"{path.stem}: error: {error}")
-        report[path.stem] = entry
+            print(f"{stem}: error: {error}")
+        report[stem] = entry
     (work / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
     new, fixed, missing = ({}, {}, [])
     if args.baseline:

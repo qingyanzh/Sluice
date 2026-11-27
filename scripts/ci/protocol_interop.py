@@ -252,7 +252,12 @@ class Suite:
             origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
             if secure:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                context.minimum_version = ssl.TLSVersion.TLSv1_3
+                # REALITY needs a TLS 1.3 target. macOS's system Python (LibreSSL) cannot pin
+                # the minimum; the other cases still run there, REALITY's do not succeed.
+                try:
+                    context.minimum_version = ssl.TLSVersion.TLSv1_3
+                except ValueError:
+                    print("note: this Python cannot require TLS 1.3; REALITY cases will fail")
                 context.set_alpn_protocols(["h2", "http/1.1"])
                 context.load_cert_chain(self.cert, self.key)
                 origin.socket = context.wrap_socket(origin.socket, server_side=True)
@@ -438,6 +443,32 @@ class Suite:
                         f"{protocol}, 127.0.0.1, {server_port}, password=test-secret, sni=test.local",
                         negative=True,
                     )
+        # VMess over TCP with Xray's HTTP header camouflage (mihomo `network: http`).
+        server_port = port()
+        inbounds.append(
+            {
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "protocol": "vmess",
+                "settings": {"clients": [{"id": UUID}]},
+                "streamSettings": {
+                    "network": "tcp",
+                    "tcpSettings": {
+                        "header": {
+                            "type": "http",
+                            "request": {
+                                "path": ["/camouflage"],
+                                "headers": {"Host": ["test.local"]},
+                            },
+                        }
+                    },
+                },
+            }
+        )
+        self.node(
+            "vmess-http-header",
+            f"vmess, 127.0.0.1, {server_port}, uuid={UUID}, http-header=true, ws-path=/camouflage, ws-headers=Host:test.local",
+        )
         for secure in (False, True):
             server_port = port()
             settings = {
@@ -903,6 +934,63 @@ class Suite:
         self.node(
             "anytls-mihomo",
             f"anytls, 127.0.0.1, {server_port}, password=test-secret, sni=test.local, skip-cert-verify=true",
+        )
+        # sing-mux sessions: mihomo's sing-based listeners accept them without extra settings.
+        server_port = port()
+        listeners.append(
+            {
+                "name": "ss-mux",
+                "type": "shadowsocks",
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "cipher": "aes-256-gcm",
+                "password": "test-secret",
+                "udp": True,
+            }
+        )
+        for protocol in ("h2mux", "smux"):
+            self.node(
+                "ss-singmux-" + protocol + "-mihomo",
+                f"ss, 127.0.0.1, {server_port}, encrypt-method=aes-256-gcm, password=test-secret, smux=true, smux-protocol={protocol}",
+            )
+        self.node(
+            "ss-singmux-padding-mihomo",
+            f"ss, 127.0.0.1, {server_port}, encrypt-method=aes-256-gcm, password=test-secret, smux=true, smux-padding=true",
+        )
+        server_port = port()
+        listeners.append(
+            {
+                "name": "vmess-mux",
+                "type": "vmess",
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "users": [{"username": "test", "uuid": UUID, "alterId": 0}],
+            }
+        )
+        self.node(
+            "vmess-singmux-mihomo",
+            f"vmess, 127.0.0.1, {server_port}, uuid={UUID}, smux=true",
+        )
+        # mieru over TCP against mihomo's own server.
+        server_port = port()
+        listeners.append(
+            {
+                "name": "mieru",
+                "type": "mieru",
+                "listen": "127.0.0.1",
+                "port": server_port,
+                "transport": "TCP",
+                "users": {"test": "test-secret"},
+            }
+        )
+        self.node(
+            "mieru-mihomo",
+            f"mieru, 127.0.0.1, {server_port}, username=test, password=test-secret",
+        )
+        self.node(
+            "mieru-mihomo-wrong-password",
+            f"mieru, 127.0.0.1, {server_port}, username=test, password=wrong",
+            negative=True,
         )
         path = self.file(
             "mihomo.json",
@@ -1405,8 +1493,9 @@ class Suite:
             if self.core.poll() is not None:
                 raise RuntimeError("core failed to start; inspect sluice.log")
             try:
+                # The one endpoint that answers without the token (every other needs it).
                 with self.http.open(
-                    f"http://127.0.0.1:{self.api_port}/v1/policies", timeout=0.3
+                    f"http://127.0.0.1:{self.api_port}/v1/status", timeout=0.3
                 ):
                     return
             except OSError:
@@ -1435,7 +1524,10 @@ class Suite:
         )
         wire, _ = socks_connect(self.socks_port, (host, target_port))
         context = ssl.create_default_context(cafile=str(self.ca))
-        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        try:
+            context.minimum_version = ssl.TLSVersion.TLSv1_3
+        except ValueError:
+            pass  # LibreSSL (macOS system Python): see the origin set-up
         conn = http.client.HTTPConnection(host, target_port, timeout=12)
         conn.sock = context.wrap_socket(wire, server_hostname="test.local")
         try:
