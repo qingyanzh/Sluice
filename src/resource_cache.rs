@@ -76,6 +76,13 @@ pub(crate) fn directory_for_profile(path: &Path) -> io::Result<PathBuf> {
     Ok(profile_owner(path)?.directory)
 }
 
+/// The profile owner's cache directory and uid, for a file written later from tasks that do
+/// not carry the profile's scope (the fake-IP table, written while the core runs).
+pub(crate) fn owner_for_profile(path: &Path) -> io::Result<(PathBuf, u32)> {
+    let owner = profile_owner(path)?;
+    Ok((owner.directory, owner.uid))
+}
+
 pub async fn with_profile<T>(path: &str, future: impl std::future::Future<Output = Result<T>>) -> Result<T> {
     let owner = profile_owner(Path::new(path)).with_context(|| format!("read profile owner {path}"))?;
     OWNER.scope(owner, future).await
