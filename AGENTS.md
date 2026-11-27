@@ -66,6 +66,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 cargo build --release                 # 内核
 cargo test                            # 内核单元测试
 cargo clippy --all-targets -- -D warnings
+cargo deny check                      # 依赖的安全公告、许可证与来源（deny.toml；服务端在 server/ 里另跑一次）
 (cd apps/macos && swift build)        # 应用
 (cd apps/macos && swift test)         # 应用测试
 (cd server && cargo test && cargo clippy --all-targets -- -D warnings)
