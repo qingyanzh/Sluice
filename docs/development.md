@@ -198,6 +198,7 @@
 
 - 2026-11-21–25 用 codex CLI 按 `.codex-brief/review/shards.txt` 把源码分 28 片做了全量只读审查，发现都已核实处理；脚本与报告在 `.codex-brief/`（被 `.gitignore` 忽略，只在本机）。未修的发现以 `.codex-brief/review/deferred.md` 为准，只剩需要真机或真实服务端验证的条目。
 - **本机已没有 codex CLI**（2026-11-27 确认），`review/diff.sh` 会立即失败；`review/last-reviewed` 仍是 `3ab1c6b`。之后改为人工审查：2026-11-27 审完 `3ab1c6b..53b7b8d` 中的高风险部分（Helper、Tunnel、菜单 IPC、内核路由与守护、服务端），其余进度见“规划 → I 第 3 项”。
+- **codex CLI**：ChatGPT.app 自带一份（`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`，2026-11-27 为 0.171），`run.sh`、`diff.sh` 先找 PATH 里的 `codex`，没有就用它。`diff.sh` 按 `JOBS`（默认 4）并行跑分片。2026-11-27 对 `3ab1c6b` 以来的改动分出 33 片，33 片同时启动后很快用完账号额度，只审完 D16、D28、D33（无发现）；用户决定先不跑，太费额度。以后继续：`JOBS=2 zsh .codex-brief/review/diff.sh 3ab1c6b`（已完成的分片会跳过）。
 - 方法不变：按约 4 千行分块，界面、展示、CI 脚本、网站、打包看正确性，内核、服务端、Helper、Tunnel、菜单 IPC 还要看安全边界；每条发现读代码核实后再改，改完跑相关测试，并和审查开始前的提交对比失败清单。
 
 ## 规划
@@ -273,6 +274,13 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-27 推送、偶发测试、截图核对、codex 审查（暂停）
+
+- **推送**：`main` 推到 GitHub（`ad52497..67c8445`，之后 `2a2d9d3`）。CI 仍因账单问题不会运行。
+- **`GlobalNodeTestTests` 偶发失败**：原因在测试的假内核：第 16 个请求先更新内存里的峰值、再截断重写 `peak` 文件，`N15` 只等内存值，测试可能恰好读到被截断的空文件（与当时的空值一致）。改为先写临时文件再改名、最后更新峰值。修复前后在 CPU 加压下各跑 20 次都通过，未能复现原失败。
+- **截图核对**：`PageSnapshotTests` 加入“规则集”编辑器（`sheet-rule-set`），“常用规则集”菜单浅色、深色正常；另一会话的节点页、策略页（`RichPageSnapshotTests`）看过无明显问题。节点页地区筛选在测试截图里是英文名，是测试进程的语言判断所致（`Localization.isEnglish` 为真但没有翻译表），应用里跟随界面语言。
+- **codex 审查**：见“验证 → 代码审查”。审完 3 片无发现，D26 的输出答非所问已作废；其余 30 片因额度上限未完成，用户决定暂停。
 
 ### 2026-11-27 节点兼容：分享链接与 mihomo 对照、真实服务端互通、常用规则集
 
