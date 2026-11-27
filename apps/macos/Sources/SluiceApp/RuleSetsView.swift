@@ -103,15 +103,15 @@ struct RuleSetsView: View {
                 if core.state == .running {
                     let shown = sets.filter { matches($0.source) || matches($0.label) || $0.rules.contains { matches($0.policy) } }
                     if shown.isEmpty {
-                        EmptyState(icon: "list.bullet.rectangle", title: sets.isEmpty ? L("没有规则集") : L("没有匹配的规则集"),
-                                   detail: sets.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("试试其他关键词"),
+                        EmptyState(icon: "list.bullet.rectangle", title: sets.isEmpty ? L("暂无规则集") : L("没有匹配的规则集"),
+                                   detail: sets.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("尝试其他关键词"),
                                    action: nil).frame(height: 160).glass()
                     }
                     if !shown.isEmpty { RuleSetTable(sets: shown) }
                 } else {
                     let sources = stoppedSources.filter { matches($0.source) }
                     if sources.isEmpty {
-                        EmptyState(icon: "list.bullet.rectangle", title: L("没有规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
+                        EmptyState(icon: "list.bullet.rectangle", title: L("暂无规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
                             .frame(height: 160).glass()
                     }
                     if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }) }

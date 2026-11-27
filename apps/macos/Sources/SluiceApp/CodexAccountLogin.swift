@@ -66,6 +66,6 @@ enum CodexAccountLogin {
             }
             try await pause()
         }
-        throw CodexFailure("登录尚未完成，完成后点击保存当前账户")
+        throw CodexFailure("登录尚未完成，完成后点击保存当前账号")
     }
 }

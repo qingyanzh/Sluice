@@ -107,7 +107,7 @@ enum ClaudeQuotaAdvisor {
             do { try await open(key, replacingCurrent: running) }
             catch {
                 AppEvents.shared.post(.error, title: "未能切换 Claude 账号",
-                                      hint: (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账户目录，请检查权限",
+                                      hint: (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限",
                                       key: "claudeQuota.switchFailed")
             }
         }
@@ -117,7 +117,7 @@ enum ClaudeQuotaAdvisor {
 /// Asks before a switch that quits and reopens the desktop app.
 @MainActor func confirmDesktopSwitch(to label: String, message: String) -> Bool {
     let alert = NSAlert()
-    alert.messageText = String(format: L("切换到 %@？"), label)
+    alert.messageText = String(format: L("切换到 %@"), label)
     alert.informativeText = L(message)
     alert.addButton(withTitle: L("退出并切换"))
     alert.addButton(withTitle: L("取消"))
@@ -134,7 +134,7 @@ enum ClaudeAccountNames {
         if let email = usage?.email, !email.isEmpty, usage?.usesCodeLogin != true { return email }
         if key == "default" {
             let label = defaults.string(forKey: "claudeDesktop.defaultLabel") ?? ""
-            return label.isEmpty ? L("默认账户") : L(label)
+            return label.isEmpty ? L("默认账号") : L(label)
         }
         let profiles = defaults.data(forKey: "claudeDesktop.profiles").flatMap {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)

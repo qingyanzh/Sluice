@@ -346,7 +346,7 @@ struct UpdateView: View {
         switch driver.phase {
         case .checking: L("正在连接 sluice.top")
         case .found: L("安装时 Sluice 会自动重新打开，代理只会短暂断开")
-        case .downloading, .extracting: L("可以继续使用 Sluice，完成后会提示你安装")
+        case .downloading, .extracting: L("可继续使用 Sluice，下载完成后提示安装")
         case .ready: L("安装时 Sluice 会退出并自动重新打开，代理会短暂断开")
         case .installing: L("Sluice 会在安装后重新打开")
         case .upToDate: String(format: L("Sluice %@ 是目前的最新版本"), current)

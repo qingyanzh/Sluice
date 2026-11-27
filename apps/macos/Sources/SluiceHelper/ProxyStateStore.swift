@@ -26,7 +26,7 @@ struct ProxyStateStore {
             while path.path != "/" {
                 if let value = try metadata(path.path) {
                     guard value.st_mode & S_IFMT == S_IFDIR, value.st_uid == owner, value.st_mode & 0o022 == 0 else {
-                        throw HelperSystemProxy.Failure(errorDescription: "系统代理备份目录的上级路径不安全。")
+                        throw HelperSystemProxy.Failure(errorDescription: "系统代理备份目录的上级路径不安全")
                     }
                 }
                 path.deleteLastPathComponent()
@@ -38,7 +38,7 @@ struct ProxyStateStore {
         }
         guard let value = try metadata(directory.path), value.st_mode & S_IFMT == S_IFDIR,
               value.st_uid == owner, value.st_mode & 0o077 == 0 else {
-            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份目录必须由辅助程序拥有且仅所有者可访问。")
+            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份目录必须由辅助程序拥有且仅所有者可访问")
         }
     }
 
@@ -53,7 +53,7 @@ struct ProxyStateStore {
               value.st_uid == owner, value.st_mode & 0o077 == 0, value.st_nlink == 1,
               value.st_size <= 4 * 1024 * 1024 else {
             close(fd)
-            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份文件的权限或类型不安全。")
+            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份文件的权限或类型不安全")
         }
         return fd
     }
@@ -66,12 +66,12 @@ struct ProxyStateStore {
         let value = try PropertyListSerialization.propertyList(from: data, format: nil)
         guard let root = value as? [String: Any], root["version"] as? Int == 1,
               let services = root["services"] as? [String: [String: Any]] else {
-            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份格式无效，未修改网络设置。")
+            throw HelperSystemProxy.Failure(errorDescription: "系统代理备份格式无效，未修改网络设置")
         }
         var snapshots: [String: HelperSystemProxy.Snapshot] = [:]
         for (id, service) in services {
             guard let original = service["original"] as? [String: Any], let applied = service["applied"] as? [String: Any] else {
-                throw HelperSystemProxy.Failure(errorDescription: "系统代理备份内容无效，未修改网络设置。")
+                throw HelperSystemProxy.Failure(errorDescription: "系统代理备份内容无效，未修改网络设置")
             }
             snapshots[id] = .init(original: original, applied: applied)
         }

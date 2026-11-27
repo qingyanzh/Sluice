@@ -1263,7 +1263,7 @@ extension Core {
             if !EgressGuardState.shared.killSwitchOn {
                 appendLog(level: "WARN", message: "egress guard kill switch on while \(other) runs; its own direct traffic is blocked", recordEvent: false)
                 AppEvents.shared.post(.warning, title: L("\(other) 正在运行，断网保护会拦截它自己发出的流量"),
-                                      hint: L("两个代理软件同时运行会互相争抢，建议退出 \(other)"),
+                                      hint: L("两个代理软件同时运行会互相冲突，建议退出 \(other)"),
                                       key: "guard.killswitch")
             }
         } else {

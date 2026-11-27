@@ -51,7 +51,7 @@ struct SavedAccountsHeader: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             if let extra { extra }
-            Button("保存当前账户", action: capture).glassButton()
+            Button("保存当前账号", action: capture).glassButton()
             Button("添加账号…", action: add).glassButton(prominent: true).appHelp(addHelp)
             AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
             Button(action: open) {

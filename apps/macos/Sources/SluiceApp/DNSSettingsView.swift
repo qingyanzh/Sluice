@@ -71,7 +71,7 @@ struct DNSSettingsView: View {
     private func reload() { text = core.readConfig() }
 }
 
-private struct DNSGeneralSheet: View {
+struct DNSGeneralSheet: View {
     @EnvironmentObject private var core: Core
     @Environment(\.dismiss) private var dismiss
     let request: ProfilePageEdit
@@ -91,8 +91,12 @@ private struct DNSGeneralSheet: View {
                     ForEach(DNSSettingsView.fields, id: \.0) { key, label, prompt in
                         SheetField(label: label, prompt: prompt, text: binding(key))
                     }
-                    Toggle(L("引导失败时回退系统 DNS"), isOn: flag("dns-bootstrap-system-fallback"))
-                    Toggle(L("加密 DNS 跟随出站规则"), isOn: flag("encrypted-dns-follow-outbound-mode"))
+                    SheetRowGroup(label: "行为") {
+                        SheetSwitchRow(title: "引导失败时回退系统 DNS", detail: "引导服务器都不可用时，用系统 DNS 解析节点域名",
+                                       isOn: flag("dns-bootstrap-system-fallback"))
+                        SheetSwitchRow(title: "加密 DNS 跟随出站规则", detail: "加密 DNS 的连接按规则选择出站，而不是总是直连",
+                                       isOn: flag("encrypted-dns-follow-outbound-mode"))
+                    }
                     SheetPicker(label: "DNS IPv6 查询", selection: Binding(get: {
                         let value = settings["dns-ipv6"]
                         return value == "1" ? "true" : value == "0" ? "false" : value
@@ -101,7 +105,7 @@ private struct DNSGeneralSheet: View {
                         .font(DS.caption).foregroundStyle(DS.ink2)
                 }.padding(.vertical, 2).disabled(busy)
             }
-            SheetFooter(error: error, primary: busy ? L("保存中…") : L("保存"), enabled: !busy && core.canChangeProfile,
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
                         cancelEnabled: !busy, cancel: { dismiss() }) {
                 if let problem = settings.problem { error = problem; return }
                 guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
@@ -113,7 +117,7 @@ private struct DNSGeneralSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 680).interactiveDismissDisabled(busy)
+        }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 680).interactiveDismissDisabled(busy)
     }
     private func binding(_ key: String) -> Binding<String> { Binding(get: { settings[key] }, set: { settings[key] = $0 }) }
     private func flag(_ key: String) -> Binding<Bool> { Binding(get: { ["true", "1"].contains(settings[key]) }, set: { settings[key] = $0 ? "true" : "false" }) }

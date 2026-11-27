@@ -55,10 +55,10 @@ enum MenuPolicyPresentation {
     static func selectionLabel(_ group: PolicyGroup, lookup: PolicyLatencyLookup) -> String {
         if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if lookup.leaf(group.group) == "REJECT" { return "拒绝连接" }
-        return lookup.onlyDirect(group.group) ? "仅直连" : group.selected == "DIRECT" ? "本机直连" : subscriptionShortLabel(group.selected)
+        return lookup.onlyDirect(group.group) ? "仅直连" : group.selected == "DIRECT" ? "直连" : subscriptionShortLabel(group.selected)
     }
     static func optionLabel(_ name: String) -> String {
-        name == "DIRECT" ? "DIRECT · 本机直连" : subscriptionShortLabel(name)
+        name == "DIRECT" ? "DIRECT · 直连" : subscriptionShortLabel(name)
     }
     static func showsGroups(mode: OutboundMode) -> Bool { mode == .rule }
     static func dimsIcon(enabled: Bool, systemProxy: Bool, enhanced: Bool) -> Bool { enabled && !systemProxy && !enhanced }

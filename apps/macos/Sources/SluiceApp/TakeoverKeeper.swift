@@ -226,13 +226,13 @@ extension Core {
             try await writeSystemProxy(true, using: .live)
             appendLog(level: "WARN", message: "system proxy had been changed by \(name); pointed it back at Sluice", recordEvent: false)
             let repeated = proxyReclaimPacer.repeated(now: Date())
-            events.post(.warning, title: repeated ? L("\(name) 反复改写系统代理，Sluice 持续改回") : L("系统代理被 \(name) 改走，已改回"),
-                        hint: repeated ? L("两个代理软件同时运行会互相争抢，建议退出 \(name)") : L("流量继续经过 Sluice"),
+            events.post(.warning, title: repeated ? L("\(name) 反复改写系统代理，Sluice 持续改回") : L("系统代理被 \(name) 修改，已恢复"),
+                        hint: repeated ? L("两个代理软件同时运行会互相冲突，建议退出 \(name)") : L("流量继续经过 Sluice"),
                         key: "takeover.proxy")
             return true
         } catch {
             appendLog(level: reportFailure ? "ERROR" : "WARN", message: "could not take the system proxy back from \(name): \(error.localizedDescription)", recordEvent: false)
-            if reportFailure { events.post(.critical, title: L("系统代理被 \(name) 改走，未能改回"), hint: L("读取系统代理的应用会经 \(name) 联网"),
+            if reportFailure { events.post(.critical, title: L("系统代理被 \(name) 修改，未能恢复"), hint: L("读取系统代理的应用会经 \(name) 联网"),
                         detail: error.localizedDescription, key: "takeover.proxy") }
             return false
         }

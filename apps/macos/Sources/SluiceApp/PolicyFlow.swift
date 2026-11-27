@@ -23,7 +23,7 @@ struct PolicyFlowWindow: View {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.bottom, 12) }
             if !loading && layout.columns.isEmpty {
                 EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("没有可显示的引用"),
-                           detail: L("这份配置还没有规则和策略组"), action: nil)
+                           detail: L("这份配置暂无规则和策略组"), action: nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.horizontal, .vertical]) {
@@ -36,7 +36,7 @@ struct PolicyFlowWindow: View {
         }
         .paneHeader {
             PaneHeader(title: "引用关系", subtitle: String(format: L("%lld 个策略组 · %lld 条规则"), groups.count, rules.count)) {
-                SearchField(prompt: L("查找策略组或节点"), text: $query)
+                SearchField(prompt: L("搜索节点或策略组"), text: $query)
                     .frame(width: 240)
                     .onChange(of: query) { _, text in
                         let match = layout.first(matching: text)
@@ -342,7 +342,7 @@ struct PolicyFlowCanvas: View {
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {
-                    Text(box.final && box.rules == 1 ? L("兜底") : "\(box.rules)")
+                    Text(box.final && box.rules == 1 ? L("最终规则") : "\(box.rules)")
                         .font(DS.captionStrong).foregroundStyle(DS.violet).monospacedDigit()
                         .padding(.horizontal, 7).frame(height: 18)
                         .background(DS.violet.opacity(0.12), in: Capsule())

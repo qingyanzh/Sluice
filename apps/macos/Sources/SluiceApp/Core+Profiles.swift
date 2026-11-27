@@ -546,7 +546,7 @@ extension Core {
         do {
             var baseline: [TrafficTotal]?
             if state == .running, let api { baseline = try await api.stats()?.nodes }
-            guard generation == monitoringID else { return "代理状态已改变，请重新重置" }
+            guard generation == monitoringID else { return "代理状态已变化，请重试" }
             // Invalidate every stats request started before this reset completed.
             subscriptionTrafficRevision = UUID()
             subscriptionTraffic.reset(nodes: baseline, run: subscriptionTrafficRun)

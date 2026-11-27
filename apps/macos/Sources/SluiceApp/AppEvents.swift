@@ -358,7 +358,7 @@ struct NoticeStrip: View {
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("知道了", detail: "")
+                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
             }
         }
         .padding(.horizontal, 12).frame(height: DS.compactControlHeight)

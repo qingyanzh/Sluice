@@ -4,9 +4,13 @@ import SwiftUI
 extension View {
     /// A sheet has an initial size and lower bounds, while its content and native
     /// window remain free to grow. Updating a form must not reset a user's size.
+    ///
+    /// The sheet owns its margin (`DS.sheetInset`) so every dialog has the same edges; callers
+    /// never pad their root. A dialog that lays out its own fixed header and footer around a
+    /// scrolling area passes `inset: false` and uses `DS.sheetInset` for those edges itself.
     @ViewBuilder func resizableSheet(width: CGFloat, minWidth: CGFloat? = nil,
-                        minHeight: CGFloat = 280, idealHeight: CGFloat = 440) -> some View {
-        let content = frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
+                        minHeight: CGFloat = 280, idealHeight: CGFloat = 440, inset: Bool = true) -> some View {
+        let content = padding(inset ? DS.sheetInset : 0).frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
             .background(DS.sheet).environment(\.onCard, true)
         Group {
@@ -24,8 +28,10 @@ extension View {
     /// The sheet window is sized once when it opens; content that grows afterwards (a check that
     /// finishes, a summary that appears, a choice that reveals more fields) used to overflow both
     /// ends until an edge was dragged. The window now follows the content's height.
+    ///
+    /// Like `resizableSheet`, the sheet supplies the `DS.sheetInset` margin.
     @ViewBuilder func fittedSheet(width: CGFloat) -> some View {
-        FittedSheet(width: width) { self }
+        FittedSheet(width: width) { self.padding(DS.sheetInset) }
     }
 }
 

@@ -21,7 +21,7 @@ struct UpdateSettingsCard: View {
             }
             Divider().padding(.leading, 64).opacity(0.6)
             SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
-                        detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，由你决定何时安装") {
+                        detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
                 Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
                     .disabled(!updater.isAvailable)
             }

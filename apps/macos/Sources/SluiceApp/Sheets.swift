@@ -318,7 +318,7 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy)
+        .fittedSheet(width: 600).disabled(busy)
     }
 
     private func chooseFile() {
@@ -416,7 +416,7 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600)
+        .fittedSheet(width: 600)
         .interactiveDismissDisabled(saving)
     }
 }

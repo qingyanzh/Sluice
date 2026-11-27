@@ -477,7 +477,7 @@ private struct SubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             name = source.name
             path = core.configPath
@@ -509,7 +509,7 @@ private struct SubscriptionRenameSheet: View {
                     if error == nil { dismiss() }
                 }
             }
-        }.padding(28).fittedSheet(width: 540).disabled(busy).interactiveDismissDisabled(busy)
+        }.fittedSheet(width: 540).disabled(busy).interactiveDismissDisabled(busy)
             .onAppear { name = source.name; path = core.configPath }
     }
 }
@@ -706,7 +706,7 @@ private struct LibrarySubscriptionEditSheet: View {
                 }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
+        .fittedSheet(width: 600).disabled(busy).interactiveDismissDisabled(busy)
         .onAppear {
             url = source.url; userAgent = source.userAgent; hours = max(1, source.intervalSeconds / 3600)
             exclude = ConfigText.lines(of: "Subscription", in: core.nodeLibrary.read())

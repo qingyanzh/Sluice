@@ -478,7 +478,7 @@ enum HelperPrompt {
         switch state {
         case .needsApproval:
             title = L("请允许 Sluice 在后台运行")
-            hint = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次")
+            hint = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后返回 Sluice 重试")
             action = L("打开系统设置")
         case .needsUpdate:
             title = L("代理辅助程序需要更新")

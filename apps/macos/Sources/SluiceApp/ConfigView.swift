@@ -120,7 +120,7 @@ struct ConfigView: View {
         }
         // Validation feedback belongs to the submitted version of the text.
         .onChange(of: draft.text) { if !draft.busy { draft.message = nil } }
-        .confirmationDialog("放弃当前未保存的修改？", isPresented: $confirmRestore) {
+        .confirmationDialog("放弃未保存的修改", isPresented: $confirmRestore) {
             Button("载入磁盘版本", role: .destructive) {
                 do { draft.restore(try String(contentsOfFile: core.configPath, encoding: .utf8)) }
                 catch { draft.message = ("无法读取配置：\(error.localizedDescription)", false) }
@@ -137,7 +137,7 @@ struct ConfigView: View {
         } message: {
             Text("复制草稿会覆盖目标配置，原配置文件保持不变")
         }
-        .confirmationDialog(pendingDetachIsSmart ? String(format: L("取消「%@」的托管？"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源？", isPresented: Binding(
+        .confirmationDialog(pendingDetachIsSmart ? String(format: L("取消「%@」的托管"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源", isPresented: Binding(
             get: { pendingDetach != nil }, set: { if !$0 { pendingDetach = nil } })) {
             if let name = pendingDetach {
                 Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
@@ -151,7 +151,7 @@ struct ConfigView: View {
                  ? L("策略组和规则将写入这份配置，转为自定义配置后可自由修改，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
                  : L("策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销"))
         }
-        .confirmationDialog("删除「\(pendingDelete ?? "")」？", isPresented: Binding(
+        .confirmationDialog("删除「\(pendingDelete ?? "")」", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             if let name = pendingDelete {
                 Button("删除配置", role: .destructive) {
@@ -501,7 +501,7 @@ private struct ConfigPageProfileList: View {
         .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
             if let scoping { NodeScopeSheet(profile: scoping) }
         }
-        .confirmationDialog(String(format: L("把「%@」转为自定义配置？"), converting ?? ""), isPresented: Binding(get: { converting != nil }, set: { if !$0 { converting = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(String(format: L("将「%@」转为自定义配置"), converting ?? ""), isPresented: Binding(get: { converting != nil }, set: { if !$0 { converting = nil } }), titleVisibility: .visible) {
             if let name = converting {
                 Button("只保留本地组和规则") {
                     converting = nil

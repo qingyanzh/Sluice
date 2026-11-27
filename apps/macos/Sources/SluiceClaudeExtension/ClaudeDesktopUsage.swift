@@ -59,7 +59,7 @@ enum ClaudeDesktopUsage {
             case 200: return data
             case 401: throw ClaudeUsage.Failure.desktopExpired
             case 403: throw ClaudeUsage.Failure(message: "Claude 暂时拒绝查询，请在桌面端确认登录后重试")
-            case 429: throw ClaudeUsage.Failure(message: "查询太频繁，请稍后重试")
+            case 429: throw ClaudeUsage.Failure(message: "查询过于频繁，请稍后重试")
             default: throw ClaudeUsage.Failure.invalidResponse
             }
         }
@@ -74,7 +74,7 @@ enum ClaudeDesktopUsage {
             organization = organizations.count == 1 ? organizations.first : nil
         }
         guard let organization, UUID(uuidString: organization.uuid) != nil else {
-            throw ClaudeUsage.Failure(message: "请先在 Claude 桌面端选择要查看的账户")
+            throw ClaudeUsage.Failure(message: "请先在 Claude 桌面端选择要查看的账号")
         }
         async let quotaData = request("organizations/\(organization.uuid)/usage?cedar_ember=1&skip_spend=1")
         async let accountReply = request("account")
@@ -85,7 +85,7 @@ enum ClaudeDesktopUsage {
         let after = try await Task.detached { try readSession(directory) }.value
         try requireDesktop()
         guard session == after else {
-            throw ClaudeUsage.Failure(message: "Claude 桌面账户已变化，请重新刷新")
+            throw ClaudeUsage.Failure(message: "Claude 桌面账号已变化，请刷新")
         }
         return Result(snapshot: snapshot, email: account.email_address, plan: organization.plan, resetCredits: resetCredits(data))
     }

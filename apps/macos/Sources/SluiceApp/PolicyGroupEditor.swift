@@ -65,9 +65,8 @@ struct GroupConfigSheet: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.padding(24)
-            Divider()
+        VStack(alignment: .leading, spacing: 20) {
+            header
             GeometryReader { geometry in
                 if group.isSubnet {
                     networkConditions
@@ -80,8 +79,9 @@ struct GroupConfigSheet: View {
                 }
             }
             .frame(minHeight: 260, maxHeight: .infinity)
-            Divider()
-            footer.padding(.horizontal, 24).padding(.vertical, 16)
+            .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .groupedCard()
+            footer
         }
         .font(DS.label)
         .resizableSheet(width: 820, minWidth: 720, minHeight: 560, idealHeight: 680)

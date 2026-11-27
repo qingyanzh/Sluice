@@ -24,8 +24,8 @@ struct GroupSection: View {
     /// What the order of a group's members means for its type, as a short hint.
     static func orderHint(_ type: String) -> String {
         switch type.lowercased() {
-        case "fallback": "按顺序使用首个可用的"
-        case "url-test": "定时测速，使用最快的"
+        case "fallback": "按顺序选用首个可用成员"
+        case "url-test": "定时测速，选用延迟最低的成员"
         case "load-balance": "分摊到各成员"
         case "smart": "按测速与稳定性自动选择"
         default: "在策略页手动选择"
@@ -111,7 +111,7 @@ struct GroupSection: View {
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
                         if let onEdit { Button("编辑策略组", action: onEdit) }
-                        if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
                         if let onOverride { Button("在本机修改此组…", action: onOverride) }
                         if let onDefault { Button("设为默认出口", action: onDefault) }
                         if let onRule { Button("关联专用规则…", action: onRule) }
@@ -348,7 +348,7 @@ struct PolicyGroupCard: View {
                         Button("查看节点") { showingMembers = true }
                         Divider()
                         if let onEdit { Button("编辑策略组", action: onEdit) }
-                        if let onCopy { Button("复制为我的组…", action: onCopy) }
+                        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
                         if let onOverride { Button("在本机修改此组…", action: onOverride) }
                         if let onDefault { Button("设为默认出口", action: onDefault) }
                         if let onRule { Button("关联专用规则…", action: onRule) }
