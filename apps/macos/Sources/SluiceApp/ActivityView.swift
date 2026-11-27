@@ -15,9 +15,10 @@ struct ActivityView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.sectionGap) {
-                    // State and route first, then live traffic: what is happening outranks
-                    // where the Mac's address comes from. Chains are made on the nodes page.
+                    // State and route first, then where traffic comes out, then live traffic.
+                    // Chains are made on the nodes page.
                     hero.entrance(0)
+                    IPInfoCard().entrance(1)
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("流量与请求").font(DS.heading)
@@ -33,8 +34,7 @@ struct ActivityView: View {
                                 topCard
                             }
                         }
-                    }.entrance(1)
-                    IPInfoCard().entrance(2)
+                    }.entrance(2)
                     TrafficStatsView().entrance(3).id("stats")
                 }
                 .frame(maxWidth: .infinity)
