@@ -215,15 +215,15 @@
 5. ✅ **性能基线测试**（2026-11-27）：`AppTimingBudgetTests` 给请求合并、请求筛选、策略组更新、测速结果应用测中位耗时并设上限（输出 `AUDIT_TIMING`）。顺带把请求筛选从 52 ms 降到 12 ms（5000 行）。
 6. ✅ **Core 改为 `@Observable`**（2026-11-27）：见开发记录。拆分不再做：拆分的目的是让各部分只通知自己的观察者，`@Observable` 已按属性做到；只为文件组织而拆会改动上百处调用，没有收益。
 7. ✅ **主循环与请求合并**（2026-11-27）：内核发 `policies` 事件，事件流连着时主循环每 5 秒一轮；最近请求按 ID 原地合并。见开发记录。
-8. **可靠性**：
-   - 问题上报接通后，删掉按日志子串推断状态的代码；
-   - 24–72 小时长时间运行；
-   - 用模糊测试覆盖订阅、分享链接、YAML、配置、模块、`.mrs` 的解析（需下载 `cargo-fuzz`）；
-   - 给规则索引、fake IP 还原、守护复核加属性测试；
-   - 崩溃收集（需用户决定）。
+8. **可靠性**（2026-11-27）：
+   - ✅ 按日志文字推断状态的代码：`Core.parse` 里的已在问题上报重构时删除；本次删去没有调用方的 `ListenConflict.port(in:)`/`message(for:)`，Helper 的“没有可用的代理监听端口”改用共享常量 `HelperReply.noProxyPort`；
+   - 进行中：24 小时长跑 2026-11-27 09:07 开始，结果在 `~/Library/Logs/Sluice/soak/soak-20261127.log`（二进制复制在同目录，`nice` 运行）；跑完后看末尾的泄漏判断并记入开发记录，72 小时的那次另找机器空闲时跑；
+   - ✅ 模糊测试：`fuzz/` 六个目标、`scripts/fuzz.sh`；首轮各 5 分钟共约 640 万次，没有崩溃，发现并修复配置解析的无上限正则缓存；
+   - ✅ 属性测试：规则索引、fake IP 表、守护复核；守护复核找到并修复一处与路由判断不一致；
+   - ✅ 崩溃收集：早已实现（`ReportCenter`，启动时查找应用与内核的崩溃报告，经用户同意或“自动发送”上传，服务端 `/v1/reports`），此前规划没更新。
 9. **安全**：
-   - 剩下约 38 处 `unsafe`（`sysnet`、`api`、`privileged`、`tunnel_ffi` 等）；`resource_cache`、`script/worker`、`process` 已审，没发现问题；
-   - 内核降权第 4、5 步，Developer ID 签名与公证（需专用测试机和开发者账号）。
+   - ✅ `unsafe` 审计完成（见开发记录），修了两处；
+   - 内核降权第 4、5 步，Developer ID 签名与公证：需专用测试机和开发者账号，本机做不了。
 10. **界面与产品**：
     - 只有图标的按钮补无障碍标签；
     - 截图测试改成与基准图比较；
@@ -281,6 +281,17 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 可靠性与安全：属性测试、模糊测试、unsafe 审计、24 小时长跑
+
+- **属性测试**（`proptest`，开发依赖）：规则索引对照逐条检查（随机规则表 × 随机目标，1000 组）；fake IP 表对照一个最近最少使用映射（/28 小表，随机分配与查询，覆盖回收）；守护复核对照路由判断（随机连接序列，含疑似应用与伴随连接的状态变化）。
+- **守护复核与路由不一致**（属性测试找到）：目标是域名、连接带来的名字（嗅探到的 SNI 或 Host）属于另一个守护时，路由（`Router::guard_match`）先按带来的名字判断，复核（`Guard::expected_guard`）却把目标和名字放在一起、按守护的定义顺序判断，选出另一个守护，于是把按规则转发的连接当成违规断开。复核改为与路由同序：先用带来的名字（与目标不同时）完整判断一遍，再用目标（`expected_for`）。固定用例 `the_audit_and_the_routing_decision_agree` 加了这两种组合。
+- **模糊测试**：新增 `fuzz/`（独立 crate，`#[cfg(fuzzing)] sluice::fuzzing` 暴露 `.mrs`/`.srs` 解析）和 `scripts/fuzz.sh`。两个构建问题：QuickJS 的 C 代码按 ASan 编译后与 Rust 的 ASan 运行时版本不匹配，改为关闭 ASan（`-s none`，只用覆盖率引导，panic 与调试断言照样能发现）；boringtun 自带 cdylib，在覆盖率插桩下单独链接时缺 libFuzzer 符号，链接参数加 `-undefined dynamic_lookup`。种子用仓库里的样本加 CI 的公开节点语料，六个目标各 5 分钟、共约 640 万次执行，没有崩溃。
+- **无上限的正则缓存**（模糊测试找到）：`config` 目标常驻内存一路涨过 1 GB。`policy::priority_regex` 把 smart 组 `policy-priority` 的表达式按文本全局缓存、永不释放，每次重载改过的表达式都会留下一份，正则也没有编译大小上限（默认每个可到 10 MB）。改为最多缓存 64 个、满了清空（当前配置的几个会立刻重新编入），每个表达式编译上限 1 MB。修复后同样 80 万次执行稳定在 214 MB。`rule_sets` 目标单个输入可撑到约 500 MB：`.mrs` 允许 64 MB 解压窗口与 64 MB 结果、`.srs` 允许 32 MB，是设计上的上限，峰值随输入释放，保留不改。
+- **unsafe 审计**（规划 I 第 9 项剩下的约 38 处：`sysnet`、`api`、`privileged`、`util`、`tunnel_ffi`、`main`、`icmp`、`guard`、`tun`、`reload`、`script`、`fakeip`、`diag`、`capability`）。修了两处：`api::token_path` 用不可重入的 `getpwuid`（返回静态缓冲区，多线程下可能被覆盖），且与 `resource_cache::home` 一样没检查 `pw_dir` 为空，改为共用 `resource_cache::home`（`getpwuid_r`）并补空指针检查；`privileged::recv_with_fd` 没核对控制消息长度（对端发一个不带描述符的 `SCM_RIGHTS` 时，会把清零的缓冲区读成描述符 0，丢弃时关掉标准输入），收到的描述符也没设 `FD_CLOEXEC`（utun 在 `tun.rs` 另设，netops 送来的 UDP 套接字没有，内核之后执行的系统命令会继承），现在接收处统一核对长度并设 close-on-exec，测试断言了这一点。其余（`getifaddrs` 遍历、信号屏蔽线程、ICMP 收包、代码签名查询、`KERN_PROCARGS2` 解析、`clock_gettime`、`fchown`、FFI 入口、只载入本 worker 编译的 QuickJS 字节码）检查后没有问题。
+- **其他**：`ListenConflict.port(in:)`/`message(for:)` 已无调用方（端口占用由内核问题代码直接给出端口），删去；Helper 拒绝无端口开启系统代理的回复改为 `HelperReply.noProxyPort`，应用的 Helper 自检按它识别。规划里的“崩溃收集”早已实现（`ReportCenter`），规划没更新，已改正。
+- **24 小时长跑**：09:07 开始，`nice` 运行，结果见规划 I 第 8 项。
+- **验证**：内核 745 项通过、1 项忽略，全目标 Clippy、`cargo deny check` 通过；属性测试另用 `PROPTEST_CASES=5000` 跑过。
 
 ### 2026-11-27 主循环不再每秒醒来；最近请求原地合并
 

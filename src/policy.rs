@@ -47,12 +47,18 @@ fn wildcard(pattern: &str, value: &str) -> bool {
 
 /// Validation prewarms this cache while loading config, outside the quality lock.
 /// Runtime selections clone an Arc instead of recompiling each expression per node.
+/// Bounded: every reload with edited expressions would otherwise keep the old ones forever
+/// (found by fuzzing `Config::parse`). When full it starts over; the profile's own few
+/// expressions come straight back. Each expression may compile to at most 1 MB.
 pub(crate) fn priority_regex(pattern: &str) -> Result<Arc<regex::Regex>> {
+    const MAX_PATTERNS: usize = 64;
     static CACHE: std::sync::OnceLock<parking_lot::RwLock<HashMap<String, Arc<regex::Regex>>>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(compiled) = cache.read().get(pattern) { return Ok(compiled.clone()); }
-    let compiled = Arc::new(regex::Regex::new(pattern)?);
-    cache.write().insert(pattern.to_string(), compiled.clone());
+    let compiled = Arc::new(regex::RegexBuilder::new(pattern).size_limit(1 << 20).build()?);
+    let mut cache = cache.write();
+    if cache.len() >= MAX_PATTERNS { cache.clear(); }
+    cache.insert(pattern.to_string(), compiled.clone());
     Ok(compiled)
 }
 
@@ -367,6 +373,16 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Expressions are cached and reused, a huge one is refused, and many distinct ones
+    /// (reload after reload) still compile and match: the cache starts over instead of growing.
+    #[test]
+    fn priority_expressions_are_cached_within_a_bound() {
+        let a = priority_regex("^HK").unwrap();
+        assert!(Arc::ptr_eq(&a, &priority_regex("^HK").unwrap()));
+        assert!(priority_regex("(a{1000}){1000}").is_err(), "compiles past the size limit");
+        for i in 0..500 { assert!(priority_regex(&format!("^node{i}$")).unwrap().is_match(&format!("node{i}"))); }
+        assert!(priority_regex("^HK").unwrap().is_match("HK 01"));
+    }
     #[test]
     fn roaming_and_ipv6_rotation_are_the_same_network() {
         let home = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Home".into()), bssid: Some("aa:bb".into()),
