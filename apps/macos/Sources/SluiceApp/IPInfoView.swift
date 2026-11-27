@@ -274,7 +274,7 @@ private struct IPAddressTile: View {
 
 struct IPInfoCard: View {
     @Environment(\.pageActive) private var pageActive
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var local: [LocalIPAddress] = []
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

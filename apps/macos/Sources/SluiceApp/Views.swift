@@ -334,7 +334,7 @@ enum Appearance: String, CaseIterable {
 enum NodesIntent: Equatable { case node, subscription }
 
 struct MainView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
@@ -538,7 +538,7 @@ struct MainView: View {
                 core.requestedPane = nil
             }
         }
-        .sheet(item: $core.problemNotice) { notice in
+        .sheet(item: Binding(get: { core.problemNotice }, set: { core.problemNotice = $0 })) { notice in
             ProblemNoticeView(notice: notice, dismiss: { core.problemNotice = nil }, showLogs: {
                 core.problemNotice = nil
                 pane = .logs

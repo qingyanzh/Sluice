@@ -163,7 +163,7 @@ struct E2ELaunch {
                             UserDefaults.standard.set(value, forKey: key)
                         }
                     }
-                    let host = NSHostingView(rootView: DesktopCardRoot(kind: kind).environmentObject(core))
+                    let host = NSHostingView(rootView: DesktopCardRoot(kind: kind).environment(core))
                     let card = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
                     card.isOpaque = false
                     card.backgroundColor = NSColor(calibratedRed: 0.32, green: 0.45, blue: 0.62, alpha: 1)

@@ -37,18 +37,18 @@ impl ScriptHost {
             tokio::spawn(async move {
                 let mut triggered=VecDeque::new();let mut warned=false;
                 loop {
-                    let now=chrono::Local::now();let Ok(next)=cron.find_next_occurrence(&now,false) else {break;};
-                    let Ok(delay)=(next-now).to_std() else {break;};
+                    let now=jiff::ZonedDateTime::now();let Ok(next)=cron.find_next_occurrence(&now,false) else {break;};
+                    let Ok(delay)=Duration::try_from(next.duration_since(&now)) else {break;};
                     // Recheck the wall clock frequently. A wake skips missed occurrences.
-                    let target=next.timestamp_millis();
+                    let target=next.timestamp().as_millisecond();
                     let mut wait=delay;
                     loop {
                         tokio::select! {_=stopped.cancelled()=>return, _=tokio::time::sleep(wait.min(Duration::from_secs(1)))=>{}}
-                        let wall=chrono::Local::now().timestamp_millis();
+                        let wall=jiff::Timestamp::now().as_millisecond();
                         if wall>=target {break;}
                         wait=Duration::from_millis((target-wall) as u64);
                     }
-                    if chrono::Local::now().timestamp_millis()-target>1500 {continue;}
+                    if jiff::Timestamp::now().as_millisecond()-target>1500 {continue;}
                     let Some(router)=weak.upgrade() else {break;};
                     let now=Instant::now(); while triggered.front().is_some_and(|t| now.duration_since(*t)>=Duration::from_secs(3600)) {triggered.pop_front();}
                     triggered.push_back(now);if triggered.len()>10 && !warned {log::warn!("cron script {} triggered more than 10 times per hour",script.name);warned=true;} else if triggered.len()<=10 {warned=false;}

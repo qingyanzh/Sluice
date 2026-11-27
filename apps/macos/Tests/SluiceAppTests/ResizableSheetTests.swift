@@ -41,7 +41,7 @@ final class ResizableSheetTests: XCTestCase {
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: SettingsWindow().environmentObject(core).defaultAppStorage(defaults))
+        window.contentView = NSHostingView(rootView: SettingsWindow().environment(core).defaultAppStorage(defaults))
         let deadline = Date().addingTimeInterval(5)
         while !window.styleMask.contains(.resizable) && Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))

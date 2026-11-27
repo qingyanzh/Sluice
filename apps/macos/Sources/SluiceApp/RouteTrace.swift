@@ -107,7 +107,7 @@ extension APIClient {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L("路由追踪") + " · " + query.target
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: RouteTraceView(query: query).environmentObject(core))
+        window.contentView = NSHostingView(rootView: RouteTraceView(query: query).environment(core))
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -119,7 +119,7 @@ extension APIClient {
 }
 
 struct RouteTraceView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let query: RouteTraceQuery
     @State private var trace: RouteTrace?
     @State private var error: String?

@@ -17,8 +17,7 @@ use chacha20poly1305::ChaCha20Poly1305;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use log::debug;
-use ml_kem::kem::Decapsulate;
-use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
+use ml_kem::{Decapsulate, Kem, KeyExport, MlKem768};
 use rand::RngCore;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -611,8 +610,8 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
     let mut random = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut random);
 
-    let (mlkem_dk, mlkem_ek) = MlKem768::generate(&mut rand::thread_rng());
-    let mut hello = client_hello(&random, public.as_bytes(), mlkem_ek.as_bytes().as_slice(), server_name);
+    let (mlkem_dk, mlkem_ek) = MlKem768::generate_keypair();
+    let mut hello = client_hello(&random, public.as_bytes(), mlkem_ek.to_bytes().as_slice(), server_name);
     let mut auth_key = [0u8; 32];
     match &mut auth {
         Auth::Reality(opts) => {
@@ -665,7 +664,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
     let mut shared = Vec::with_capacity(64);
     if group == X25519_MLKEM768 {
         let ct = ml_kem::Ciphertext::<MlKem768>::try_from(&server_share[..MLKEM_CT_LEN]).map_err(|_| anyhow!("bad ML-KEM ciphertext"))?;
-        let ss = mlkem_dk.decapsulate(&ct).map_err(|_| anyhow!("ML-KEM decapsulation failed"))?;
+        let ss = mlkem_dk.decapsulate(&ct);
         shared.extend_from_slice(ss.as_slice());
     }
     shared.extend_from_slice(secret.diffie_hellman(&PublicKey::from(x_share)).as_bytes());
@@ -846,6 +845,21 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mlkem_share_uses_the_standard_encodings_and_decapsulates_a_server_ciphertext() {
+        use ml_kem::{Encapsulate, TryKeyInit};
+        let (dk, ek) = MlKem768::generate_keypair();
+        let sent = ek.to_bytes();
+        assert_eq!(sent.len(), MLKEM_EK_LEN);
+        // The server rebuilds the key from the wire bytes and answers with a ciphertext.
+        let server_ek = ml_kem::EncapsulationKey::<MlKem768>::new_from_slice(&sent).unwrap();
+        let (ct, server_secret) = server_ek.encapsulate();
+        assert_eq!(ct.len(), MLKEM_CT_LEN);
+        let received = ml_kem::Ciphertext::<MlKem768>::try_from(ct.as_slice()).unwrap();
+        assert_eq!(dk.decapsulate(&received), server_secret);
+        assert!(ml_kem::Ciphertext::<MlKem768>::try_from(&ct[..MLKEM_CT_LEN - 1]).is_err());
+    }
 
     #[test]
     fn key_updates_install_new_secrets_and_order_reciprocal_updates() {

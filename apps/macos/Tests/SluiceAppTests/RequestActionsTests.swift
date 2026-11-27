@@ -99,7 +99,7 @@ final class RequestActionsTests: XCTestCase {
         for (name, facts, rates) in [("recent", try recent("shop.example.co.uk:443"), nil as (String, String)?), ("open", open, ("12 KB/s", "340 KB/s"))] {
             let connection = try JSONDecoder().decode(Connection.self, from: JSONSerialization.data(withJSONObject: ["id": 7, "time_ms": 1700000000000, "network": facts.network, "target": facts.target, "policy": facts.policyChain, "rule": facts.rule, "outbound": facts.outbound]))
             let view = DashboardDetailPanel(row: DashboardRequest(connection), active: rates != nil, filter: { _ in })
-                .environmentObject(core).foregroundStyle(DS.ink).frame(width: 340, height: 620).background(DS.surface)
+                .environment(core).foregroundStyle(DS.ink).frame(width: 340, height: 620).background(DS.surface)
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: 340, height: 620)
             host.layoutSubtreeIfNeeded()

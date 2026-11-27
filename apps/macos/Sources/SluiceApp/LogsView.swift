@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct LogsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     var compact = false
     @State private var filter = ""
     @State private var follow = true

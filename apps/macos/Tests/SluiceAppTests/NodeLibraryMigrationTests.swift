@@ -119,12 +119,7 @@ final class NodeLibraryMigrationTests: XCTestCase {
 /// The move with real files and the core: backup, report, saved choices, routing before
 /// and after, and putting everything back.
 final class NodeLibraryMigrationCoreTests: XCTestCase {
-    private var core: URL? {
-        if let path = ProcessInfo.processInfo.environment["SLUICE_CORE"] { return URL(fileURLWithPath: path) }
-        let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("target/release/sluice")
-        return FileManager.default.isExecutableFile(atPath: built.path) ? built : nil
-    }
+    private var core: URL? { Core.developmentCore }
 
     private func route(_ profile: URL, _ host: String) throws -> String {
         let process = Process()
@@ -176,7 +171,7 @@ final class NodeLibraryMigrationCoreTests: XCTestCase {
     }
 
     @MainActor func testMovingKeepsRoutingAndCanBeUndone() async throws {
-        try XCTSkipIf(core == nil, "needs a built core (SLUICE_CORE or target/release/sluice)")
+        try XCTSkipIf(core == nil, "needs a built core (cargo build, or SLUICE_CORE)")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let dir = root.appendingPathComponent("profiles")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -218,7 +213,7 @@ final class NodeLibraryMigrationCoreTests: XCTestCase {
     }
 
     @MainActor func testFullImportsBecomeCustomOrAreFlaggedWhenTheirSourceCannotBeRead() async throws {
-        try XCTSkipIf(core == nil, "needs a built core (SLUICE_CORE or target/release/sluice)")
+        try XCTSkipIf(core == nil, "needs a built core (cargo build, or SLUICE_CORE)")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let dir = root.appendingPathComponent("profiles")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

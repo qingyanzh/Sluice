@@ -186,7 +186,9 @@ struct Monitor {
     /// Sockets already counted, with the guard they counted for (`None`: an unrelated
     /// bypass), so each is counted once per classification: a socket counted as unrelated is
     /// counted again if its program later becomes guarded or a suspect.
-    counted: HashMap<crate::process::Flow, Option<usize>>,
+    /// With the suspect list's epoch it was judged at: an unrelated socket is judged again only
+    /// after the list changed, the only thing that can make it guarded later.
+    counted: HashMap<crate::process::Flow, (Option<usize>, u64)>,
     /// Leaks for a guard, newest last.
     leaks: Vec<Bypass>,
     /// Other bypassing programs, by path.
@@ -503,6 +505,8 @@ pub struct Guard {
     teams: Mutex<HashMap<String, Option<String>>>,
     /// Programs that reached a guarded domain without being named, by `Suspect::app_id`.
     suspects: Mutex<HashMap<String, Suspect>>,
+    /// Bumped whenever a program becomes or stops being a suspect (see `Monitor::counted`).
+    suspect_epoch: std::sync::atomic::AtomicU64,
     /// Suspects the person said are not the service's.
     dismissed: Mutex<std::collections::HashSet<String>>,
     /// Programs seen reaching a guard's domains, not suspects yet: first contact, how many.
@@ -545,7 +549,7 @@ impl Guard {
         let held = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
         Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
                 recent, probe: None }
     }
 
@@ -694,6 +698,7 @@ impl Guard {
                    id.exe, path, self.config.defs[index].name);
         let mut suspects = self.suspects.lock();
         if suspects.len() >= 64 { suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW); }
+        self.suspect_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         suspects.insert(key, Suspect {
             index, process: path.rsplit('/').next().unwrap_or(path).to_string(), path: path.to_string(),
             bundle: id.bundle.clone(), team, script: id.script.clone(),
@@ -741,14 +746,22 @@ impl Guard {
     /// one shows up in the other.
     fn expected_guard(&self, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
         let (host, port) = split_target(&m.target);
-        let names: Vec<String> = [Some(host.clone()), m.name.clone()].into_iter().flatten()
-            .map(|n| n.trim_end_matches('.').to_ascii_lowercase()).filter(|n| n.parse::<IpAddr>().is_err()).collect();
+        // In the order `Router::guard_match` judges: the name the connection carries (when it
+        // differs from the target), then the target itself.
+        let carried = m.name.as_deref().filter(|name| !name.eq_ignore_ascii_case(&host));
+        let found = carried.into_iter().chain([host.as_str()]).find_map(|subject| self.expected_for(subject, port, m, now));
+        found
+    }
+
+    /// The guard for a connection to `subject` (a name or an address) on `port`, judged
+    /// independently of `matches_full`.
+    fn expected_for(&self, subject: &str, port: u16, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
+        let subject = subject.trim_end_matches('.').to_ascii_lowercase();
+        let ip = subject.parse::<IpAddr>().ok();
         let under = |name: &str, suffix: &str| { let s = suffix.trim_start_matches('.').to_ascii_lowercase(); name == s || name.ends_with(&format!(".{s}")) };
-        for (i, d) in self.config.defs.iter().enumerate() {
-            if names.iter().any(|n| d.domains.iter().any(|s| under(n, s))) { return Some((i, "domain")); }
-        }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); }
+        match ip {
+            None => if let Some(i) = self.config.defs.iter().position(|d| d.domains.iter().any(|s| under(&subject, s))) { return Some((i, "domain")); },
+            Some(ip) => if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); },
         }
         let path = m.client.path.as_deref()?;
         let exe = format!("exe:{}", path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase());
@@ -765,10 +778,11 @@ impl Guard {
         if let Some(s) = self.suspects.lock().get(&key) {
             if now.saturating_duration_since(s.last) < SUSPECT_WINDOW { return Some((s.index, "suspect")); }
         }
+        if ip.is_some() { return None; }
         let visits = self.visits.lock();
         for (i, d) in self.config.defs.iter().enumerate() {
             let recent = visits.get(&(path.to_string(), i)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
-            if recent && names.iter().any(|n| d.companions.iter().any(|s| under(n, s))) { return Some((i, "companion")); }
+            if recent && d.companions.iter().any(|s| under(&subject, s)) { return Some((i, "companion")); }
         }
         None
     }
@@ -800,11 +814,15 @@ impl Guard {
             }
             let first = *monitor.pending.entry(*flow).or_insert(now);
             if now.saturating_duration_since(first) < BYPASS_GRACE { continue; }
+            // Judged before and nothing could have changed the verdict: no need to look up the
+            // program again (its identity can cost a sysctl and a path resolution per socket).
+            let epoch = self.suspect_epoch.load(std::sync::atomic::Ordering::Acquire);
+            if monitor.counted.get(flow).is_some_and(|(index, at)| index.is_some() || *at == epoch) { continue; }
             let path = paths(flow.pid);
             // Sluice's own app and helpers reach the internet for themselves.
             if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) { continue; }
             let index = self.leak_guard(flow, path.as_deref(), now);
-            if monitor.counted.insert(*flow, index) == Some(index) { continue; }
+            if monitor.counted.insert(*flow, (index, epoch)).map(|(before, _)| before) == Some(index) { continue; }
             let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
             let bypass = Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
             match index {
@@ -909,6 +927,7 @@ impl Guard {
     /// Stops treating a program as the service's (the person said it is not).
     pub fn dismiss_suspect(&self, key: &str) -> bool {
         self.dismissed.lock().insert(key.to_string());
+        self.suspect_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.suspects.lock().remove(key).is_some()
     }
 
@@ -1096,7 +1115,8 @@ impl Guard {
         monitor.audited = old_monitor.audited;
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
-        monitor.counted = old_monitor.counted.iter().map(|(flow, index)| (*flow, index.and_then(by_name))).collect();
+        // Judged again once against this configuration's suspects.
+        monitor.counted = old_monitor.counted.iter().map(|(flow, (index, _))| (*flow, (index.and_then(by_name), u64::MAX))).collect();
         monitor.pending = old_monitor.pending.clone();
         monitor.others = old_monitor.others.clone();
         monitor.violations = old_monitor.violations.iter().filter_map(|v| Some(Violation { index: by_name(v.index)?, ..v.clone() })).collect();
@@ -1913,6 +1933,32 @@ mod tests {
         t0 + SUSPECT_SPREAD
     }
 
+    /// A socket counted as an unrelated bypass is not looked up again sweep after sweep; once
+    /// its program becomes a suspect it is counted again, for the guard.
+    #[test]
+    fn counted_sockets_are_judged_again_only_when_the_suspects_change() {
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let g = Guard::new(c);
+        let tool = "/Users/x/.local/bin/sweeptool";
+        let looked = std::cell::Cell::new(0);
+        let paths = |_: i32| { looked.set(looked.get() + 1); Some(tool.to_string()) };
+        let flows = [crate::process::Flow { udp: false, local: "192.168.1.5:50200".parse().unwrap(), remote: "93.184.216.34:443".parse().unwrap(), pid: 20 }];
+        let carried = std::collections::HashSet::new();
+        let t0 = Instant::now();
+        g.sweep(&flows, &carried, 99, true, &paths, t0);
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "no guard's leak");
+        assert!(g.status_json(&|_| Vec::new()).contains(r#""remote":"93.184.216.34:443""#), "listed as an unrelated bypass");
+        let after_first = looked.get();
+        for i in 2..6 { assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * i).is_empty()); }
+        assert_eq!(looked.get(), after_first, "nothing changed: the program is not looked up again");
+        let t1 = keep_using(&g, "claude.ai", Some(tool), t0);
+        assert_eq!(g.suspects().len(), 1);
+        let found = g.sweep(&flows, &carried, 99, true, &paths, t1);
+        assert_eq!(found.iter().map(|b| b.index).collect::<Vec<_>>(), vec![Some(0)], "the same socket now counts for the guard");
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t1 + BYPASS_GRACE).is_empty(), "and only once");
+    }
+
     #[test]
     fn one_fetch_of_a_page_is_a_visit_and_coming_back_makes_a_suspect() {
         let mut c = GuardConfig::default();
@@ -2060,9 +2106,47 @@ mod tests {
             // guarded name its hello carried, and a companion reached through a fake address.
             ("api.anthropic.com:443", Some("api.anthropic.com"), Some(other)), ("claude.ai:443", Some("claude.ai"), None),
             ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(browser)), ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(other)),
+            // A domain whose hello names another guarded service: the carried name decides,
+            // for the audit too (found by the property test below).
+            ("claude.ai:443", Some("mail.example"), None), ("mail.example:993", Some("api.anthropic.com"), Some(mail)),
         ];
         for (target, name, path) in cases {
             assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(300))]
+        /// Random sequences of connections (targets, carried names, programs, including
+        /// suspects and companions as they come and go): the audit's independent judgement
+        /// always names the guard the routing decision chose.
+        #[test]
+        fn the_audit_agrees_with_routing_on_random_connections(
+            calls in proptest::collection::vec((0usize..16, proptest::option::of(0usize..8), proptest::option::of(0usize..5)), 1..40),
+            dismissed in proptest::collection::vec(0usize..5, 0..3),
+        ) {
+            let mut c = GuardConfig::default();
+            c.set(r#"claude = apps="exe:claude-tool,com.anthropic.claudefordesktop", domains="anthropic.com,claude.ai", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+            c.set(r#"mail = apps="exe:mail-tool", ports="993", domains="mail.example", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+            let g = Guard::new(c);
+            let t0 = Instant::now();
+            const TARGETS: [&str; 16] = ["claude.ai:443", "api.anthropic.com:443", "ANTHROPIC.COM.:443", "notanthropic.com:443", "160.79.104.9:443",
+                "160.79.106.1:443", "104.18.32.47:443", "cdn.example.org:443", "telemetry.example.net:443", "imap.example.net:993",
+                "imap.example.net:443", "x.datadoghq.com:443", "example.org:443", "[2001:db8::1]:443", "mail.example:993", "mail.example:443"];
+            const NAMES: [&str; 8] = ["claude.ai", "api.anthropic.com", "cdn.example.org", "x.datadoghq.com", "mail.example", "example.org", "ANTHROPIC.COM", "imap.example.net"];
+            const PROGRAMS: [&str; 5] = ["/Users/x/bin/claude-tool", "/Users/x/bin/mail-tool", "/Users/x/bin/prop-browser", "/Users/x/bin/prop-other", "/Users/x/bin/prop-third"];
+            for d in dismissed { g.dismiss_suspect(PROGRAMS[d]); }
+            for (target, name, program) in calls {
+                let (target, name, path) = (TARGETS[target], name.map(|n| NAMES[n]), program.map(|p| PROGRAMS[p]));
+                let t = Target::parse_authority(target, 443).unwrap();
+                let routed = name.filter(|n| !n.eq_ignore_ascii_case(&t.host_str()))
+                    .and_then(|n| g.matches_at(&Target::new(n, t.port), path, t0))
+                    .or_else(|| g.matches_at(&t, path, t0));
+                let meta = crate::live::ConnMeta { target: target.into(), name: name.map(Into::into),
+                    client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default() };
+                let audited = g.expected_guard(&meta, t0).map(|(i, _)| i);
+                proptest::prop_assert_eq!(routed, audited, "{} name={:?} path={:?}", target, name, path);
+            }
         }
     }
 

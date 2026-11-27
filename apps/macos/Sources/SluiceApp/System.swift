@@ -211,19 +211,6 @@ enum ListenConflict {
         return owners
     }
 
-    /// Rust includes a stable error kind and the exact failing listener in its message.
-    static func port(in error: String) -> Int? {
-        guard error.contains("AddrInUse"), let start = error.range(of: " on "),
-              let end = error.range(of: ": AddrInUse", range: start.upperBound..<error.endIndex) else { return nil }
-        return SystemProxy.split(String(error[start.upperBound..<end.lowerBound]))?.1
-    }
-
-    static func message(for error: String) async -> String? {
-        guard let port = port(in: error) else { return nil }
-        let messages = parseOwners(await output(port: port)).map { $0.message(port: port) }
-        return messages.isEmpty ? nil : messages.joined(separator: "\n")
-    }
-
     static func output(port: Int) async -> String {
         let (_, output) = await runTool("/usr/sbin/lsof", ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"], timeout: 3)
         return output

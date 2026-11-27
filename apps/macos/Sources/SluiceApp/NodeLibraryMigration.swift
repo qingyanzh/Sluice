@@ -342,13 +342,14 @@ struct NodeLibraryMigrationReport: Codable, Equatable {
 
 extension Core {
     var migrationReport: NodeLibraryMigrationReport? {
+        access(keyPath: \.migrationReport)
         guard let data = preferences.data(forKey: NodeLibraryMigrationReport.key) else { return nil }
         return try? JSONDecoder().decode(NodeLibraryMigrationReport.self, from: data)
     }
 
-    private func saveMigrationReport(_ report: NodeLibraryMigrationReport) {
-        objectWillChange.send()
-        if let data = try? JSONEncoder().encode(report) { preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+    fileprivate func saveMigrationReport(_ report: NodeLibraryMigrationReport) {
+        guard let data = try? JSONEncoder().encode(report) else { return }
+        withMutation(keyPath: \.migrationReport) { preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
     }
 
     /// Moves every profile's own nodes into the node library, once (see
@@ -586,7 +587,7 @@ extension Core {
             if var report = migrationReport {
                 report.needsAttention.removeValue(forKey: name)
                 if !profile.notes.isEmpty { report.notes[name] = profile.notes }
-                if let data = try? JSONEncoder().encode(report) { objectWillChange.send(); preferences.set(data, forKey: NodeLibraryMigrationReport.key) }
+                saveMigrationReport(report)
             }
             refreshProfiles()
             Task { await loadNodeCatalog(force: true) }

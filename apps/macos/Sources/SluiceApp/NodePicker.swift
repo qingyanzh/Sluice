@@ -134,7 +134,7 @@ struct NodeChecklist: View {
 /// "检测出口 IP": pick nodes, check what each one's exit is, then choose which to allow.
 /// Nothing is added before you have seen the results.
 struct ExitFinder: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let catalog: NodeCatalog
     /// The guard's own exit nodes (route mode), expanded, for the first shortcut.
     let ownNodes: [String]

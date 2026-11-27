@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// Renders the dialogs not covered by `PageSnapshotTests` when SLUICE_ACTION_SNAPSHOTS names a
-/// folder: the rule list editor and the library removal review.
+/// Renders the dialogs not covered by `PageSnapshotTests` (the rule list editor and the library
+/// removal review) and compares them with their baselines (`SnapshotBaseline`).
 final class DialogSnapshotTests: XCTestCase {
     @MainActor func testDialogSnapshots() throws {
-        guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
+        guard SnapshotBaseline.active else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -29,15 +29,14 @@ final class DialogSnapshotTests: XCTestCase {
         ]
         for dark in [false, true] {
             for (name, sheet) in sheets {
-                let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
+                let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host
-                for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                SnapshotBaseline.settle(host)
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
-                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name)\(dark ? "-dark" : "").png"))
+                try SnapshotBaseline.check(bitmap, name: "dialog-\(name)\(dark ? "-dark" : "")")
                 window.contentView = nil
             }
         }

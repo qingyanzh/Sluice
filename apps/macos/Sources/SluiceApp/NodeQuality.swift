@@ -83,7 +83,7 @@ struct NodeQualityLedger: Codable, Equatable {
 @MainActor final class NodeQualityHistory: ObservableObject {
     static let shared = NodeQualityHistory()
     @Published private(set) var ledger = NodeQualityLedger()
-    private var watching: AnyCancellable?
+    private var watching: ObservationWatch?
     private var previous: [String: Int] = [:]
     private var saveScheduled = false
     private let file: URL
@@ -100,9 +100,7 @@ struct NodeQualityLedger: Codable, Equatable {
     func start(core: Core) {
         guard watching == nil else { return }
         previous = core.nodeLatencies
-        watching = core.$nodeLatencies.receive(on: DispatchQueue.main).sink { [weak self] latest in
-            MainActor.assumeIsolated { self?.receive(latest) }
-        }
+        watching = .value({ [weak core] in core?.nodeLatencies ?? [:] }) { [weak self] latest in self?.receive(latest) }
     }
 
     /// A value that changed is a new measurement; the same value again cannot be told apart

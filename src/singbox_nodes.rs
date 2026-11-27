@@ -57,7 +57,7 @@ fn copy(from: &Map<String, Value>, to: &mut Map<String, Value>, names: &[(&str, 
     }
 }
 
-fn wireguard(map: &Map<String, Value>) -> Result<serde_yaml::Value> {
+fn wireguard(map: &Map<String, Value>) -> Result<serde_norway::Value> {
     let endpoint = map.contains_key("peers");
     let mut out = Map::new();
     out.insert("type".into(), "wireguard".into());
@@ -168,10 +168,10 @@ fn wireguard(map: &Map<String, Value>) -> Result<serde_yaml::Value> {
             ],
         );
     }
-    Ok(serde_yaml::to_value(out)?)
+    Ok(serde_norway::to_value(out)?)
 }
 
-fn node(value: &Value) -> Result<serde_yaml::Value> {
+fn node(value: &Value) -> Result<serde_norway::Value> {
     let map = object(value, "outbound")?;
     let kind = map
         .get("type")
@@ -512,7 +512,7 @@ fn node(value: &Value) -> Result<serde_yaml::Value> {
             _ => bail!("unsupported sing-box transport {kind:?}"),
         }
     }
-    Ok(serde_yaml::to_value(out)?)
+    Ok(serde_norway::to_value(out)?)
 }
 
 pub fn parse_with_metadata(

@@ -495,17 +495,17 @@ impl Router {
 
 
     pub(crate) fn country(&self, ip: IpAddr) -> Option<String> {
-        let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?;
-        country.country?.iso_code.map(str::to_string)
+        let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?.decode().ok()??;
+        country.country.iso_code.map(str::to_string)
     }
 
     pub(crate) fn asn_of(&self, ip: IpAddr) -> Option<u32> {
-        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
+        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?.decode().ok()??;
         asn.autonomous_system_number
     }
 
     pub(crate) fn asn_organization(&self, ip: IpAddr) -> Option<String> {
-        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
+        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?.decode().ok()??;
         asn.autonomous_system_organization.map(String::from)
     }
     pub(crate) fn script_network(&self) -> serde_json::Value {
@@ -587,7 +587,7 @@ impl Router {
 
     pub fn set_mode(&self, mode: Mode) {
         let changed = std::mem::replace(&mut *self.mode.write(), mode) != mode;
-        if changed { self.reroute_guarded("the outbound mode changed"); }
+        if changed { crate::live::policies_changed(); self.reroute_guarded("the outbound mode changed"); }
     }
 
     /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
@@ -667,7 +667,10 @@ impl Router {
     pub fn select_global(&self, name: &str) -> Result<()> {
         if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
         let previous = self.global_policy.write().replace(name.to_string());
-        if previous.as_deref() != Some(name) && self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
+        if previous.as_deref() != Some(name) {
+            crate::live::policies_changed();
+            if self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
+        }
         Ok(())
     }
 
@@ -1416,7 +1419,7 @@ impl Router {
             return Err(e);
         }
         info!("group {group} -> {option}");
-        if previous.as_deref() != Some(option) { self.reroute_guarded("a group switched nodes"); }
+        if previous.as_deref() != Some(option) { crate::live::policies_changed(); self.reroute_guarded("a group switched nodes"); }
         Ok(())
     }
 

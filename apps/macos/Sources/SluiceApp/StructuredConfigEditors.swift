@@ -3,7 +3,7 @@ import AppKit
 
 /// All modes edit ConfigDraft.text. The Config pane owns validation/save/reload.
 struct StructuredConfigEditors: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var text: String
     var section: String
     var parsedDocument: StructuredConfig? = nil

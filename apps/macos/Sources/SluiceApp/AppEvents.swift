@@ -154,7 +154,7 @@ struct AppEvent: Identifiable {
 
 struct AppEventsButton: View {
     @ObservedObject var events: AppEvents
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var handlesRequests = false
     var showLogs: (() -> Void)? = nil
     @State private var shown = false
@@ -274,7 +274,7 @@ struct AppEventsView: View {
 /// (another app holds the system proxy), then unread events newest first, each with its fix
 /// when there is one. Clicking opens every event. Hidden when there is nothing to say.
 struct NoticeStrip: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
     /// Just the icon (and how many): the words are in the tooltip and the list.
     var compact = false

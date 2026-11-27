@@ -1104,8 +1104,8 @@ impl Fallback {
         let ips = answer_ips(response);
         !ips.is_empty() && ips.into_iter().all(|ip| {
             !self.blocked.iter().any(|cidr| cidr.contains(ip)) && self.geoip.as_ref().is_none_or(|reader| {
-                reader.lookup::<maxminddb::geoip2::Country>(ip).ok()
-                    .and_then(|result| result.country).and_then(|country| country.iso_code) == Some(self.country.as_str())
+                reader.lookup(ip).ok().and_then(|found| found.decode::<maxminddb::geoip2::Country>().ok().flatten())
+                    .and_then(|result| result.country.iso_code) == Some(self.country.as_str())
             })
         })
     }

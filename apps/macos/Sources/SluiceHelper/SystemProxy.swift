@@ -54,7 +54,7 @@ enum HelperSystemProxy {
             }
         }
         try validate(httpHost, httpPort); try validate(socksHost, socksPort)
-        guard !enabled || httpPort != 0 || socksPort != 0 else { throw Failure(errorDescription: "没有可用的代理监听端口") }
+        guard !enabled || httpPort != 0 || socksPort != 0 else { throw Failure(errorDescription: HelperReply.noProxyPort) }
     }
 
     static func apply(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int) throws {
