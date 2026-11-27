@@ -307,7 +307,7 @@ struct MitmPopover: View {
         }
         .controlSize(.small)
         .padding(10)
-        .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
     private func reload() { settings = core.mitmSettings; certificate = MitmCertificate.state() }
@@ -340,7 +340,7 @@ private struct FlowChips: View {
                 HStack(spacing: 4) {
                     Text(host).font(DS.code).lineLimit(1)
                     Button { remove(host) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).appHelp(L("移除"))
+                        .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                 }
                 .padding(.horizontal, 8).frame(height: 24)
                 .quietPanel(in: Capsule())

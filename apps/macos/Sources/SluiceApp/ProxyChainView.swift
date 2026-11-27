@@ -63,7 +63,7 @@ struct ProxyChainCard: View {
     @EnvironmentObject var core: Core
     @State private var chains: [StructuredConfig.Group] = []
     @State private var editing: ChainEditorRequest?
-    @State private var deleting: StructuredConfig.Group?
+    @State private var removal: LibraryRemoval?
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             AdaptiveToolbar(spacing: 10) {
@@ -90,7 +90,7 @@ struct ProxyChainCard: View {
                         Button("测试", systemImage: "gauge.with.dots.needle.33percent") { core.test(node: chain.name) }
                             .glassButton().adaptiveAction("测试", help: "测试整条链路的延迟").disabled(!core.canTestNodes || core.isTesting(node: chain.name) || core.updatingProxyChain)
                         Button("编辑", systemImage: "slider.horizontal.3") { editing = .library(core: core, group: chain) }.glassButton().adaptiveAction("编辑", help: "编辑链路节点及中转顺序").disabled(!canEdit)
-                        Button { deleting = chain } label: { Label("删除", systemImage: "trash") }.glassButton().adaptiveAction("删除", help: "删除链路节点").disabled(!canEdit)
+                        Button { removal = LibraryRemoval(item: .chain(chain.name), core: core) } label: { Label("删除", systemImage: "trash") }.glassButton().adaptiveAction("删除", help: "删除链路节点").disabled(!canEdit)
                     }
                     Text(chain.members.map(subscriptionNodeLabel).joined(separator: " → "))
                         .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -106,17 +106,7 @@ struct ProxyChainCard: View {
         .sheet(item: $editing, onDismiss: refresh) { request in
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
-        .confirmationDialog("删除链路节点？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            if let chain = deleting {
-                Button("删除", role: .destructive) {
-                    Task {
-                        core.lastActionError = await core.removeLibraryItem(.chain(chain.name))
-                        refresh()
-                    }
-                }
-            }
-            Button("取消", role: .cancel) { deleting = nil }
-        } message: { Text("被策略组或规则引用的链路无法删除") }
+        .libraryRemoval($removal, removed: refresh)
     }
     private var canEdit: Bool { core.canChangeProfile && !core.updatingProxyChain }
     private func refresh() { chains = StructuredConfig(core.nodeLibrary.read()).chainNodes.map(\.value) }
@@ -259,7 +249,7 @@ struct ProxyChainEditor: View {
         .resizableSheet(width: 760, minWidth: 650, minHeight: 540, idealHeight: 660)
         .disabled(saving).interactiveDismissDisabled(saving)
         .task { await load() }
-        .sheet(item: $removal) { removal in LibraryRemovalSheet(removal: removal) { dismiss() } }
+        .libraryRemoval($removal) { dismiss() }
     }
     private func protocolScope(_ scope: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {

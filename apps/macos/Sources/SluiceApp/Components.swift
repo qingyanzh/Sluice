@@ -222,13 +222,13 @@ struct TestAllLatencyButton: View {
                     Text(core.automaticLatencyTotal > 0 ? "测试中… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "测试中…")
                         .monospacedDigit().frame(minWidth: 100, alignment: .trailing)
                 } else {
-                    Label("测试全部", systemImage: "speedometer")
+                    Label("测试延迟", systemImage: "speedometer")
                 }
             }
         }
         .glassButton()
         .disabled(!core.canTestNodes || core.isMeasuringLatency)
-        .adaptiveAction("测试全部", help: help)
+        .adaptiveAction("测试延迟", help: help)
     }
 }
 
@@ -376,8 +376,8 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
             // The field's own prompt, not a label drawn over it: an input method composing text
             // (pinyin) has not committed any yet, and a drawn label stayed under the composition.
-            TextField("", text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink3)).textFieldStyle(.plain)
-                .lineLimit(1).focused($focused).accessibilityLabel(L(prompt))
+            QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused).textFieldStyle(.plain)
+                .lineLimit(1).accessibilityLabel(L(prompt))
                 .onExitCommand { text = ""; focused = false }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
@@ -399,6 +399,35 @@ struct SearchField: View {
             .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
         .animation(DS.spring, value: text.isEmpty)
         .animation(.easeOut(duration: 0.18), value: focused)
+    }
+}
+
+/// A text field whose placeholder is always the faintest grey. macOS honours the prompt's colour
+/// only while the field is being edited, and draws an unfocused prompt nearly as bright as text,
+/// so the field draws the placeholder itself when it is not focused. While focused it keeps the
+/// native prompt: an input method composing text (pinyin) has committed nothing yet, and a drawn
+/// label would stay under the composition. Typed text is ink.
+struct QuietTextField: View {
+    @Binding var text: String
+    let prompt: Text
+    var axis: Axis = .horizontal
+    /// The caller's focus, when it moves focus itself (⌘F, sheets); otherwise the field's own.
+    var focus: FocusState<Bool>.Binding?
+    @FocusState private var ownFocus: Bool
+
+    var body: some View {
+        let focused = focus?.wrappedValue ?? ownFocus
+        let field = TextField("", text: $text, prompt: focused ? prompt.foregroundColor(DS.ink3) : nil, axis: axis)
+            .foregroundStyle(DS.ink)
+            .overlay(alignment: axis == .vertical ? .topLeading : .leading) {
+                if !focused && text.isEmpty {
+                    // Its natural width, as the native prompt draws: the field's text inset would
+                    // otherwise cut a prompt that fits by a few points.
+                    prompt.foregroundColor(DS.ink3).lineLimit(1).fixedSize(horizontal: axis == .horizontal, vertical: false)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        if let focus { field.focused(focus) } else { field.focused($ownFocus) }
     }
 }
 
@@ -746,6 +775,23 @@ struct BadgeLabelStyle: LabelStyle {
 }
 
 /// Section heading in the System Settings manner: small, secondary, above a group of cards.
+/// What a page's settings mean, said once under the content as System Settings does: quiet
+/// grey text, no box and no icon, so the page opens on the work rather than an explanation.
+/// A link may lead to the page the note talks about. Notices that report a state the user may
+/// need to act on stay as `GuideStrip`s at the top.
+struct PageFootnote: View {
+    let text: String
+    var action: (String, () -> Void)? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(L(text)).font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            if let action { Button(L(action.0), action: action.1).inlineLink() }
+        }
+        .padding(.horizontal, 4).padding(.top, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SectionTitle: View {
     let text: String
     var color: Color = .secondary

@@ -107,6 +107,18 @@ extension Core {
         } catch { return error.localizedDescription }
     }
 
+    /// Deletes a group nothing uses, at once, with undo.
+    func deletePolicyGroup(_ name: String, path: String, expected: String) async -> String? {
+        guard canChangeProfile, configPath == path else { return L("当前配置已切换或正在应用修改，请刷新后重试") }
+        do {
+            let text = try PolicyChanges.removing(name, in: expected)
+            if let error = await saveConfig(text, expected: expected) { return error }
+            offerUndo(String(format: L("已删除策略组「%@」"), name), before: expected, after: text)
+            await loadNodeCatalog(force: true)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
     func makeDefaultPolicy(_ name: String, path: String, expected: String) async -> String? {
         guard canChangeProfile, configPath == path, policyGroups.contains(where: { $0.group == name }) else {
             return "当前配置或策略组已变化，请刷新后重试"
@@ -864,8 +876,10 @@ extension Core {
         }
         let updated = ConfigText.remove(name, from: isSubscription ? (independent ? "Subscription" : "Proxy Group") : "Proxy", of: text)
         guard updated != text else { return "配置里找不到「\(name)」" }
-        return Core.explain(await saveConfig(updated, expected: text),
-                            as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
+        let error = Core.explain(await saveConfig(updated, expected: text),
+                                 as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
+        if error == nil { offerUndo("已删除「\(name)」", before: text, after: updated) }
+        return error
     }
 
     func browserRules(path: String, text: String) async throws -> [RuleRow] {

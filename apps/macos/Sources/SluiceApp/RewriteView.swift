@@ -7,17 +7,17 @@ struct RewriteView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "lock.shield", text: L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书"))
                 RewriteMitmSection(text: text, reloaded: reload)
                 ForEach(RewriteEntry.Kind.allCases) { kind in
                     ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
                 }
+                PageFootnote(text: "HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书")
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
             PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
         }
-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { if !core.reloading { reload() } }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }
     private func reload() { text = core.readConfig() }
 }
