@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 
@@ -92,7 +92,7 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
     for pid in likely_pids() {
         if find(&sys::scan_pid(pid), udp, local, rport).is_some_and(|s| s.local_ip == exact && s.remote_port == rport) { return owner_of(pid, None); }
     }
-    let mut guard = SNAPSHOT.lock().unwrap();
+    let mut guard = SNAPSHOT.lock();
     // Only a scan taken after the socket existed can tell: an older one may hold another
     // program's socket that had the same port a moment ago (ports are reused at once).
     let mut pid = guard.as_ref().filter(|s| s.taken >= asked).and_then(|s| find(&s.sockets, udp, local, rport)).map(|s| s.pid);
@@ -113,11 +113,11 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
 static LIKELY: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 const LIKELY_KEEP: usize = 24;
 
-fn likely_pids() -> Vec<i32> { LIKELY.lock().unwrap().clone() }
+fn likely_pids() -> Vec<i32> { LIKELY.lock().clone() }
 
 fn note_likely(pid: i32) {
     if pid == std::process::id() as i32 { return; }
-    let mut likely = LIKELY.lock().unwrap();
+    let mut likely = LIKELY.lock();
     likely.retain(|p| *p != pid);
     likely.insert(0, pid);
     likely.truncate(LIKELY_KEEP);
@@ -174,7 +174,7 @@ fn prefetch(udp: bool, client: SocketAddr, port: u16) {
 }
 
 fn begin_prefetch(key: EarlyKey, asked: Instant) {
-    let mut early = EARLY.lock().unwrap();
+    let mut early = EARLY.lock();
     early.retain(|(old, at, _)| *old != key && asked.saturating_duration_since(*at) < EARLY_KEEP);
     if early.len() == EARLY_LIMIT { early.remove(0); }
     // A new socket invalidates the old result immediately, before its lookup runs.
@@ -182,7 +182,7 @@ fn begin_prefetch(key: EarlyKey, asked: Instant) {
 }
 
 fn remember_owner(key: EarlyKey, owner: Owner, asked: Instant) {
-    let mut early = EARLY.lock().unwrap();
+    let mut early = EARLY.lock();
     // A slow lookup for an older socket must not replace its successor's result.
     if let Some((_, _, entry)) = early.iter_mut().find(|(old, at, _)| *old == key && *at == asked) { *entry = Some(owner); }
 }
@@ -190,7 +190,7 @@ fn remember_owner(key: EarlyKey, owner: Owner, asked: Instant) {
 /// The owner found early for this transport/client/peer-port tuple, if any.
 pub fn early_owner(udp: bool, client: SocketAddr, remote_port: u16) -> Option<Owner> {
     let now = Instant::now();
-    EARLY.lock().unwrap().iter().rev().find(|(key, at, _)| *key == (udp, client, remote_port) && now.saturating_duration_since(*at) < EARLY_KEEP).and_then(|(_, _, o)| o.clone())
+    EARLY.lock().iter().rev().find(|(key, at, _)| *key == (udp, client, remote_port) && now.saturating_duration_since(*at) < EARLY_KEEP).and_then(|(_, _, o)| o.clone())
 }
 
 /// Whether this core can see every process's sockets. Running as a normal user (system
@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn an_owner_found_early_outlives_its_socket() {
-        let _test = EARLY_TEST.lock().unwrap();
+        let _test = EARLY_TEST.lock();
         let client: SocketAddr = "127.0.0.1:61001".parse().unwrap();
         let owner = Owner { pid: 7, name: "wpscloudsvr".into(), path: Some("/Applications/wpsoffice.app/x".into()) };
         assert!(early_owner(false, client, 443).is_none());
@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn early_owners_are_scoped_bounded_and_old_prefetches_cannot_win() {
-        let _test = EARLY_TEST.lock().unwrap();
+        let _test = EARLY_TEST.lock();
         let client: SocketAddr = "127.0.0.1:61003".parse().unwrap();
         let owner = Owner { pid: 7, name: "old".into(), path: None };
         let key = (false, client, 443);
@@ -565,7 +565,7 @@ mod tests {
         remember_owner(key, owner.clone(), next);
         assert_eq!(early_owner(false, client, 443), Some(owner));
         for port in 1..=EARLY_LIMIT + 1 { begin_prefetch((true, client, port as u16), Instant::now()); }
-        assert!(EARLY.lock().unwrap().len() <= EARLY_LIMIT);
+        assert!(EARLY.lock().len() <= EARLY_LIMIT);
     }
 
     #[test]
@@ -693,7 +693,7 @@ mod address_tests {
         let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         socket.connect("127.0.0.1:9").unwrap();
         let local = socket.local_addr().unwrap();
-        *SNAPSHOT.lock().unwrap() = Some(Snapshot {
+        *SNAPSHOT.lock() = Some(Snapshot {
             taken: Instant::now() - Duration::from_millis(50),
             sockets: Sockets::from([((true, local.port()), vec![SocketOwner { local_ip: local.ip(), remote_port: 9, pid: -7 }])]),
             names: HashMap::new(),

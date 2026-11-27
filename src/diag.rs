@@ -7,7 +7,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -181,7 +182,7 @@ static CRASH_CONFIG: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 /// Remembers which config a crash report should summarize.
 pub fn set_crash_config(path: &str) {
-    *CRASH_CONFIG.get_or_init(Default::default).lock().unwrap() = Some(path.to_string());
+    *CRASH_CONFIG.get_or_init(Default::default).lock() = Some(path.to_string());
 }
 
 fn is_closed_output(payload: &(dyn std::any::Any + Send)) -> bool {
@@ -205,7 +206,7 @@ pub fn install_panic_hook() {
         if is_closed_output(info.payload()) {
             std::process::exit(0);
         }
-        let config = CRASH_CONFIG.get().and_then(|m| m.lock().ok()?.clone());
+        let config = CRASH_CONFIG.get().and_then(|m| m.lock().clone());
         let report = crash_report(&msg, config.as_deref());
         match write_crash(&report) {
             Ok(p) => { let mut err = io::stderr(); let _ = writeln!(err, "crash report written to {}", p.display()); }

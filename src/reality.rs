@@ -773,7 +773,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
 /// the connection open.
 fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
     use crate::vision::RecordLayer;
-    let records = std::sync::Arc::new(std::sync::Mutex::new(records));
+    let records = std::sync::Arc::new(parking_lot::Mutex::new(records));
     let received = records.clone();
     let pending = std::sync::Arc::new(tokio::sync::Notify::new());
     let wake_writer = pending.clone();
@@ -796,7 +796,7 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
                 continue;
             }
             let record = [header.as_slice(), &body].concat();
-            let result = received.lock().unwrap().open(&record);
+            let result = received.lock().open(&record);
             wake_writer.notify_one();
             match result {
                 Ok(Some(data)) => {
@@ -821,14 +821,14 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
                 },
                 _ = pending.notified() => 0,
             };
-            let out = records.lock().unwrap().seal(&buf[..n]);
+            let out = records.lock().seal(&buf[..n]);
             let Ok(out) = out else { reader_abort.abort(); return };
             if wr.write_all(&out).await.is_err() {
                 reader_abort.abort();
                 return;
             }
         }
-        let close = records.lock().unwrap().close();
+        let close = records.lock().close();
         let _ = wr.write_all(&close).await; // close_notify
         let _ = wr.shutdown().await;
         // Half-closed: the reader may still have a reply to deliver, but not forever.

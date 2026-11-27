@@ -17,7 +17,8 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use parking_lot::Mutex;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -301,7 +302,7 @@ pub fn remote() -> bool { REMOTE.get().is_some() }
 
 fn call(op: Op) -> Result<(String, Option<OwnedFd>)> {
     let remote = REMOTE.get().ok_or_else(|| anyhow!("not connected to netops"))?;
-    let stream = remote.stream.lock().unwrap();
+    let stream = remote.stream.lock();
     let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     send(&stream, &Request { id, op }, None)?;
     let (reply, fd): (Reply, Option<OwnedFd>) = receive(&stream)?;
@@ -407,13 +408,13 @@ mod tests {
         let (tunnel_end, test_end) = UnixStream::pair().unwrap();
         let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
         let server = std::thread::spawn(move || serve(ops, Host {
-            exec: Box::new(move |program, args| { log.lock().unwrap().push(format!("{program} {}", args.join(" "))); Ok("done".into()) }),
-            open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().unwrap().take().unwrap(), "utun7".into()))),
+            exec: Box::new(move |program, args| { log.lock().push(format!("{program} {}", args.join(" "))); Ok("done".into()) }),
+            open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
             bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
         }));
         let remote = Remote { stream: Mutex::new(core), next: 0.into() };
         let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
-            let stream = remote.stream.lock().unwrap();
+            let stream = remote.stream.lock();
             let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             send(&stream, &Request { id, op }, None)?;
             let (reply, fd): (Reply, Option<OwnedFd>) = receive(&stream)?;
@@ -435,7 +436,7 @@ mod tests {
         let (_, socket) = call(Op::BindUdp { addr: "127.0.0.1:53".parse().unwrap() }).unwrap();
         assert!(std::net::UdpSocket::from(socket.unwrap()).local_addr().is_ok());
         assert!(call(Op::BindUdp { addr: "127.0.0.1:22".parse().unwrap() }).is_err(), "only port 53");
-        assert_eq!(*ran.lock().unwrap(), ["route -n add -net 0.0.0.0/1 -interface utun7"], "refused commands never ran");
+        assert_eq!(*ran.lock(), ["route -n add -net 0.0.0.0/1 -interface utun7"], "refused commands never ran");
         drop(remote);
         server.join().unwrap().unwrap();
     }

@@ -11,7 +11,8 @@
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
+use parking_lot::Mutex as StdMutex;
 use std::task::{Context, Poll};
 
 use anyhow::{anyhow, bail, Result};
@@ -374,7 +375,7 @@ struct SmuxStreamOwner {
 impl Drop for SmuxStreamOwner {
     fn drop(&mut self) {
         self.tasks.abort_all();
-        self.streams.lock().unwrap().remove(&self.sid);
+        self.streams.lock().remove(&self.sid);
         if !self.finished.swap(true, Ordering::Relaxed)
             && self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[])).is_err()
         {
@@ -382,7 +383,7 @@ impl Drop for SmuxStreamOwner {
             // Bound cleanup by closing that session instead of spawning waiters.
             self.closed.store(true, Ordering::Relaxed);
             for task in &self.session_tasks { task.abort(); }
-            self.streams.lock().unwrap().clear();
+            self.streams.lock().clear();
         }
     }
 }
@@ -424,13 +425,13 @@ impl SmuxSession {
                     rd.read_exact(&mut payload).await?;
                     match head[1] {
                         CMD_PSH if !payload.is_empty() => {
-                            let sender = table.lock().unwrap().get(&sid).cloned();
+                            let sender = table.lock().get(&sid).cloned();
                             if let Some(sender) = sender {
-                                if sender.send(payload).await.is_err() { table.lock().unwrap().remove(&sid); }
+                                if sender.send(payload).await.is_err() { table.lock().remove(&sid); }
                             }
                         }
                         // Dropping the sender ends that stream's reads.
-                        CMD_FIN => { table.lock().unwrap().remove(&sid); }
+                        CMD_FIN => { table.lock().remove(&sid); }
                         CMD_SYN | CMD_NOP | CMD_PSH => {}
                         _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "smux: unknown command")),
                     }
@@ -438,7 +439,7 @@ impl SmuxSession {
             }.await;
             if let Err(e) = result { debug!("sing-mux smux: session ended: {e}"); }
             reader_closed.store(true, Ordering::Relaxed);
-            table.lock().unwrap().clear();
+            table.lock().clear();
         });
         SmuxSession { frames, streams, next: AtomicU32::new(1), closed, tasks: [writer, reader] }
     }
@@ -446,7 +447,7 @@ impl SmuxSession {
     fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
         for task in &self.tasks { task.abort(); }
-        self.streams.lock().unwrap().clear();
+        self.streams.lock().clear();
     }
 
     async fn open(&self) -> Result<BoxStream> {
@@ -455,7 +456,7 @@ impl SmuxSession {
         let sid = self.next.fetch_add(2, Ordering::Relaxed) + 2;
         let (incoming, mut received) = mpsc::channel::<Vec<u8>>(128);
         let permit = self.frames.reserve().await.map_err(|_| anyhow!("smux session closed"))?;
-        self.streams.lock().unwrap().insert(sid, incoming);
+        self.streams.lock().insert(sid, incoming);
         permit.send(smux_frame(CMD_SYN, sid, &[]));
         let (app, bridge) = tokio::io::duplex(64 * 1024);
         let (mut input, mut output) = tokio::io::split(bridge);
@@ -484,7 +485,7 @@ impl SmuxSession {
                 let _ = output.shutdown().await;
             };
             tokio::join!(upload, download);
-            streams.lock().unwrap().remove(&sid);
+            streams.lock().remove(&sid);
         });
         Ok(crate::util::keep_stream(Box::new(app), SmuxStreamOwner {
             tasks, frames: self.frames.clone(), streams: self.streams.clone(), sid, finished,
@@ -754,7 +755,7 @@ mod tests {
         while session.frames.try_send(smux_frame(CMD_NOP, 0, &[])).is_ok() {}
         drop(stream);
         assert!(session.closed.load(Ordering::Relaxed));
-        assert!(session.streams.lock().unwrap().is_empty());
+        assert!(session.streams.lock().is_empty());
         let mut bytes = Vec::new();
         tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_to_end(&mut bytes)).await.unwrap().unwrap();
         assert!(bytes.len() <= 8, "no live session remains after a lost FIN");
@@ -789,9 +790,9 @@ mod tests {
         let mut frame = [0u8; 8];
         peer.read_exact(&mut frame).await.unwrap();
         assert_eq!(frame, smux_frame(CMD_SYN, 3, &[]).as_slice());
-        assert_eq!(session.streams.lock().unwrap().len(), 1);
+        assert_eq!(session.streams.lock().len(), 1);
         drop(stream);
-        assert!(session.streams.lock().unwrap().is_empty());
+        assert!(session.streams.lock().is_empty());
         tokio::time::timeout(std::time::Duration::from_secs(1), peer.read_exact(&mut frame)).await.unwrap().unwrap();
         assert_eq!(frame, smux_frame(CMD_FIN, 3, &[]).as_slice());
         session.close();
@@ -851,7 +852,7 @@ mod tests {
             }
             other => panic!("protocol {other}"),
         }
-        let seen = seen.lock().unwrap().clone();
+        let seen = seen.lock().clone();
         seen
     }
 
@@ -894,7 +895,7 @@ mod tests {
     async fn serve_stream(mut stream: BoxStream, seen: Arc<StdMutex<Vec<(u16, Target)>>>) {
         let flags = stream.read_u16().await.unwrap();
         let target = crate::udp::read_socks_addr(&mut stream).await.unwrap();
-        seen.lock().unwrap().push((flags, target.clone()));
+        seen.lock().push((flags, target.clone()));
         if target.host_str() == "refused.example" {
             let mut answer = vec![1u8, 7];
             answer.extend_from_slice(b"refused");

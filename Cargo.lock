@@ -3031,6 +3031,7 @@ dependencies = [
  "md-5",
  "ml-kem",
  "p12-keystore",
+ "parking_lot",
  "plist",
  "psl",
  "quinn",

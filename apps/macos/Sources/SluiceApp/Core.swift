@@ -182,9 +182,13 @@ final class Core: ObservableObject {
     var groupTestTasks: [String: Task<Void, Never>] = [:]
     var groupTestTokens: [String: UUID] = [:]
     @Published var groupPendingOptions: [String: Set<String>] = [:]
-    private var batchNodeTest: Task<Void, Never>?
-    private var batchNodeTestToken = UUID()
+    /// Nodes of a batch test not started yet, last one first; started as earlier tests finish.
+    private var batchQueue: [String] = []
+    private var batchPath = ""
     @Published private(set) var batchPendingNodes: Set<String> = []
+    /// Node test results waiting to be applied together (see `flushNodeResults`).
+    private var pendingNodeResults: [NodeResultEntry] = []
+    private var nodeResultFlush: Task<Void, Never>?
     @Published private(set) var publicIPAddresses: [IPFamily: PublicIPInfo] = [:]
     @Published private(set) var loadingIPFamilies: Set<IPFamily> = []
     @Published private(set) var ipInfoErrors: [IPFamily: String] = [:]
@@ -1815,33 +1819,21 @@ final class Core: ObservableObject {
                     guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
                     result = try await Self.probe(binary: binary, config: path, node: node, url: url)
                 }
-                await InteractiveMainActor.run {
-                    guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
-                    defer { self.finishNodeTest(node, token: token) }
-                    self.latencyRevision += 1
-                    self.recordMeasurement(result, for: node)
-                    self.updateGroups(self.groups, preferTestResults: true)
-                    self.updateCatalogMeasurements()
-                    self.lastActionError = nil
-                }
+                let entry = NodeResultEntry(node: node, token: token, path: path, result: result, warning: nil, date: Date())
+                await InteractiveMainActor.run { self.queueNodeResult(entry) }
             } catch {
-                await InteractiveMainActor.run {
-                    guard self.configPath == path, self.nodeTestTokens[node] == token else { return }
-                    if !(error is CancellationError) {
-                        self.appendLog(level: "WARN", message: "测试 \(subscriptionNodeLabel(node)) 未完成：\(error.localizedDescription)")
-                        self.recordMeasurement(NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
-                                                              status: (error as? APIError)?.status, error: error.localizedDescription), for: node)
-                    }
-                    self.finishNodeTest(node, token: token)
+                let entry: NodeResultEntry
+                if error is CancellationError {
+                    entry = NodeResultEntry(node: node, token: token, path: path, result: nil, warning: nil, date: Date())
+                } else {
+                    entry = NodeResultEntry(node: node, token: token, path: path,
+                        result: NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                               status: (error as? APIError)?.status, error: error.localizedDescription),
+                        warning: "测试 \(subscriptionNodeLabel(node)) 未完成：\(error.localizedDescription)", date: Date())
                 }
+                await InteractiveMainActor.run { self.queueNodeResult(entry) }
             }
         }
-    }
-
-    private func finishNodeTest(_ node: String, token: UUID) {
-        guard nodeTestTokens[node] == token else { return }
-        testingNodes.remove(node); nodeTestTokens.removeValue(forKey: node)
-        batchPendingNodes.remove(node)
     }
 
     var canTestNodes: Bool { state != .starting && !reloading && !restarting && (state == .running || coreBinary != nil) }
@@ -1957,9 +1949,11 @@ final class Core: ObservableObject {
     }
 
     func updateCatalogMeasurements() {
-        catalogGroups = catalogGroups.map { group in
+        let next = catalogGroups.map { group in
             group.updated(options: group.options.map(measuredOption))
         }
+        // Assigning an equal value still notifies every observer.
+        if catalogGroups != next { catalogGroups = next }
     }
 
     nonisolated static func probe(binary: URL, config: String, node: String, url: String? = nil) async throws -> NodeTestResult {
@@ -1973,39 +1967,97 @@ final class Core: ObservableObject {
     func isGlobalNodeTesting(_ name: String) -> Bool { batchPendingNodes.contains(name) || isTesting(node: name) }
 
     func cancelBatchNodeTest() {
-        batchNodeTestToken = UUID()
-        batchNodeTest?.cancel(); batchNodeTest = nil
+        batchQueue = []
         batchPendingNodes = []
     }
 
+    /// At most this many node tests run at once; a batch starts the next one as each finishes.
+    static let concurrentNodeTests = 16
+
     func testNodes(_ names: [String]) {
-        guard canTestNodes, testingGroups.isEmpty, batchNodeTest == nil, batchPendingNodes.isEmpty else { return }
+        guard canTestNodes, testingGroups.isEmpty, batchQueue.isEmpty, batchPendingNodes.isEmpty else { return }
         cancelAutomaticLatencyTests()
-        let path = configPath, token = UUID()
-        batchNodeTestToken = token
         var seen = Set<String>()
         let names = names.filter { seen.insert($0).inserted }
+        batchPath = configPath
+        batchQueue = names.reversed()
         batchPendingNodes = Set(names)
-        batchNodeTest = Task.detached(priority: .userInitiated) { [self] in
-            for name in names {
-                while !Task.isCancelled {
-                    let ready = await InteractiveMainActor.run { () -> Int in
-                        guard self.configPath == path, self.batchNodeTestToken == token, self.canTestNodes else { return -1 }
-                        guard self.testingNodes.count < 16 else { return 0 }
-                        self.test(node: name)
-                        if !self.testingNodes.contains(name) { self.batchPendingNodes.remove(name) }
-                        return 1
-                    }
-                    if ready < 0 { break }
-                    if ready > 0 { break }
-                    try? await Task.sleep(for: .milliseconds(30))
-                }
-                if Task.isCancelled { break }
-            }
-            await InteractiveMainActor.run {
-                if self.batchNodeTestToken == token { self.batchNodeTest = nil; self.batchPendingNodes.formIntersection(self.testingNodes) }
+        startQueuedNodeTests()
+    }
+
+    /// Starts queued batch tests up to the concurrency limit. Called when a batch starts and
+    /// whenever results are applied, so nothing polls for a free slot.
+    private func startQueuedNodeTests() {
+        guard !batchQueue.isEmpty else { return }
+        guard configPath == batchPath, canTestNodes else {
+            // The batch no longer applies (another profile, core restarting): drop what has not started.
+            batchQueue = []
+            batchPendingNodes.formIntersection(testingNodes)
+            return
+        }
+        while testingNodes.count < Self.concurrentNodeTests, let name = batchQueue.popLast() {
+            test(node: name)
+            if !testingNodes.contains(name) { batchPendingNodes.remove(name) }
+        }
+    }
+
+    struct NodeResultEntry {
+        let node: String
+        let token: UUID
+        let path: String
+        /// Nil when the test was cancelled: the node only stops being shown as testing.
+        let result: NodeTestResult?
+        let warning: String?
+        let date: Date
+    }
+
+    /// Queues a finished test. Each published change redraws every view observing `Core`,
+    /// so results arriving together (a batch finishes up to 16 at a time) are applied in one
+    /// pass rather than several writes and a full group recomputation per node.
+    func queueNodeResult(_ entry: NodeResultEntry) {
+        pendingNodeResults.append(entry)
+        guard nodeResultFlush == nil else { return }
+        nodeResultFlush = Task.detached(priority: .userInitiated) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            await InteractiveMainActor.run { self?.flushNodeResults() }
+        }
+    }
+
+    func flushNodeResults() {
+        nodeResultFlush = nil
+        let entries = pendingNodeResults.filter { configPath == $0.path && nodeTestTokens[$0.node] == $0.token }
+        pendingNodeResults = []
+        guard !entries.isEmpty else { return }
+        var tests = nodeTests, measuredAt = automaticMeasuredAt, latencies = nodeLatencies
+        var measured = false, succeeded = false
+        for entry in entries {
+            if let warning = entry.warning { appendLog(level: "WARN", message: warning) }
+            guard let result = entry.result else { continue }
+            measured = true
+            if entry.warning == nil { succeeded = true }
+            for key in measurementKeys(for: entry.node) {
+                tests[key] = result
+                measuredAt[key] = entry.date
+                latencies[key] = result.ok ? (result.latencyMs ?? -1) : -1
             }
         }
+        if measured {
+            latencyRevision += 1
+            if nodeTests != tests { nodeTests = tests }
+            automaticMeasuredAt = measuredAt
+            if nodeLatencies != latencies { nodeLatencies = latencies }
+            updateGroups(groups, preferTestResults: true)
+            updateCatalogMeasurements()
+        }
+        if succeeded { lastActionError = nil }
+        var testing = testingNodes, pending = batchPendingNodes
+        for entry in entries {
+            nodeTestTokens.removeValue(forKey: entry.node)
+            testing.remove(entry.node); pending.remove(entry.node)
+        }
+        testingNodes = testing
+        if batchPendingNodes != pending { batchPendingNodes = pending }
+        startQueuedNodeTests()
     }
 
     func closeConnection(_ id: UInt64) {

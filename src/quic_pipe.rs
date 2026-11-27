@@ -9,9 +9,10 @@ use std::{
     io::{self, IoSliceMut},
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::Arc,
     task::{Context, Poll, Waker},
 };
+use parking_lot::Mutex;
 
 tokio::task_local! {
     static PATH: Mutex<Option<UdpPipe>>;
@@ -29,7 +30,7 @@ pub(crate) async fn with_route<F: std::future::Future>(route: &[String], future:
 }
 pub(crate) fn route() -> Option<Vec<String>> { ROUTE.try_with(Clone::clone).ok().flatten() }
 pub fn take() -> Result<Option<UdpPipe>> {
-    match PATH.try_with(|path| path.lock().unwrap().take()) {
+    match PATH.try_with(|path| path.lock().take()) {
         Ok(Some(pipe)) => Ok(Some(pipe)),
         Ok(None) => bail!("relay datagram transport already consumed"),
         Err(_) => Ok(None),
@@ -52,7 +53,7 @@ pub(crate) fn test_server(config: quinn::ServerConfig) -> Result<(UdpPipe, quinn
 }
 
 fn wake_writers(writers: &Mutex<Vec<Waker>>) {
-    let pending = std::mem::take(&mut *writers.lock().unwrap());
+    let pending = std::mem::take(&mut *writers.lock());
     // Wakers may immediately re-enter a poller; never call them under its lock.
     for waker in pending { waker.wake(); }
 }
@@ -125,7 +126,7 @@ impl quinn::UdpPoller for Poller {
     fn poll_writable(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         // Serialize state checks with the worker's final wake-up. Otherwise it
         // can close and drain before we register a waker on a full queue.
-        let mut writers = self.0.writers.lock().unwrap();
+        let mut writers = self.0.writers.lock();
         if self.0.tx.is_closed() {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
@@ -163,7 +164,7 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
         buffers: &mut [IoSliceMut<'_>],
         meta: &mut [quinn::udp::RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        let packet = match std::task::ready!(self.rx.lock().unwrap().poll_recv(cx)) {
+        let packet = match std::task::ready!(self.rx.lock().poll_recv(cx)) {
             Some(packet) => packet,
             None => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
         };
@@ -202,16 +203,16 @@ mod tests {
         struct Reentrant { writers: Arc<Mutex<Vec<Waker>>>, calls: AtomicUsize }
         impl std::task::Wake for Reentrant {
             fn wake(self: Arc<Self>) {
-                assert!(self.writers.try_lock().is_ok(), "wake must not retain the poller's lock");
+                assert!(self.writers.try_lock().is_some(), "wake must not retain the poller's lock");
                 self.calls.fetch_add(1, Ordering::SeqCst);
             }
         }
         let writers = Arc::new(Mutex::new(Vec::new()));
         let waiter = Arc::new(Reentrant { writers: writers.clone(), calls: AtomicUsize::new(0) });
-        writers.lock().unwrap().push(Waker::from(waiter.clone()));
+        writers.lock().push(Waker::from(waiter.clone()));
         wake_writers(&writers);
         assert_eq!(waiter.calls.load(Ordering::SeqCst), 1);
-        assert!(writers.lock().unwrap().is_empty());
+        assert!(writers.lock().is_empty());
     }
 
     #[tokio::test]

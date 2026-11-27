@@ -19,7 +19,7 @@
 //! kernel, that file and the app catalog agree.
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Mutex;
+use parking_lot::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -339,7 +339,7 @@ static BOARD: Mutex<Option<Board>> = Mutex::new(None);
 /// Replaces the problems of `section` (e.g. `config` after a reload) and tells listeners.
 pub fn replace(section: &str, problems: Vec<Problem>) {
     let list = {
-        let mut board = BOARD.lock().unwrap();
+        let mut board = BOARD.lock();
         let board = board.get_or_insert_with(Board::default);
         if !board.replace(section, problems, crate::live::now_ms()) { return; }
         board.list()
@@ -356,7 +356,7 @@ pub fn set(section: &str, problem: Option<Problem>) {
 /// reload makes stale, such as `dns-refused:<server>`).
 pub fn clear_prefix(prefix: &str) {
     let list = {
-        let mut board = BOARD.lock().unwrap();
+        let mut board = BOARD.lock();
         let Some(board) = board.as_mut() else { return };
         let before = board.sections.len();
         board.sections.retain(|name, _| !name.starts_with(prefix));
@@ -367,7 +367,7 @@ pub fn clear_prefix(prefix: &str) {
 }
 
 pub fn list() -> Vec<Problem> {
-    BOARD.lock().unwrap().as_ref().map(Board::list).unwrap_or_default()
+    BOARD.lock().as_ref().map(Board::list).unwrap_or_default()
 }
 
 /// The problems a loaded profile has: its subscriptions and templates, modules, groups left
@@ -412,10 +412,10 @@ pub fn of_config(cfg: &crate::config::Config) -> Vec<Problem> {
 /// carries that copy's date.
 pub fn of_rule_sets(sets: &[std::sync::Arc<crate::ruleset::RuleSet>]) -> Vec<Problem> {
     sets.iter().filter_map(|set| {
-        let status = set.status.lock().unwrap();
+        let status = set.status.lock();
         let failure = status.error.as_ref()?;
         let kind = if set.geosite_tag.is_some() || set.geoip_tag.is_some() { "database" } else { "rule_set" };
-        let kept = set.data.read().unwrap().loaded;
+        let kept = set.data.read().loaded;
         Some(Problem::failure(failure, kind, &set.source, if kept { status.updated_at } else { None }))
     }).collect()
 }
