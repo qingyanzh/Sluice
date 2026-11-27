@@ -320,7 +320,7 @@ struct DesktopCardRoot: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .appHelp(L(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方"))
+                .actionHelp(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方", detail: "")
                 // On the card's corner, in the shadow margin, so it never covers the content.
                 .offset(x: 7, y: -7)
                 .transition(.opacity)

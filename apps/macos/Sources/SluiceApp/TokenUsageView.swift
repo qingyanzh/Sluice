@@ -259,8 +259,8 @@ struct TokenUsageSection: View {
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.floating, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+        .background(DS.floating, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
         .allowsHitTesting(false)
     }

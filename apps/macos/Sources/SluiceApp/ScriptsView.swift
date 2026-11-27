@@ -14,7 +14,6 @@ struct ScriptsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "curlybraces", text: L("脚本随当前配置运行。请求和响应脚本只执行首个匹配项，出错时保留原请求，规则与 DNS 脚本出错时回退。"))
                 if let error { ErrorText(raw: error) }
                 if shown.isEmpty {
                     EmptyState(icon: "curlybraces", title: L("没有脚本"), detail: L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"), action: nil).frame(height: 180).glass()
@@ -51,6 +50,7 @@ struct ScriptsView: View {
                     }
                     .padding(DS.cardPadding).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
+                PageFootnote(text: "脚本随当前配置运行。请求和响应脚本只执行首个匹配项，出错时保留原请求，规则与 DNS 脚本出错时回退。")
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {

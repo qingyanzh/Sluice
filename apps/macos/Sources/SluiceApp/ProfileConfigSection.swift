@@ -16,7 +16,6 @@ struct ProfileConfigSection: View {
     let text: String
     let reloaded: () -> Void
     @State private var editing: ProfilePageEdit?
-    @State private var deleting: ProfilePageEdit?
     @State private var busy = false
     @State private var error: String?
 
@@ -47,45 +46,37 @@ struct ProfileConfigSection: View {
                     .font(DS.caption).foregroundStyle(DS.ink2)
             }
             if !rows.isEmpty {
+                // A list like the rules page: the row opens its editor, right-click edits or
+                // deletes, and a deletion takes effect at once with an undo offer instead of a
+                // confirmation, so there is no column of buttons on every row.
                 VStack(spacing: 0) {
                     HStack(spacing: 12) {
                         ForEach(headers, id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-                        Text(L("操作")).frame(width: 132, alignment: .trailing)
-                    }.font(DS.captionStrong).foregroundStyle(DS.ink2).padding(12)
+                        Color.clear.frame(width: 12)
+                    }.font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.horizontal, 12).padding(.vertical, 10)
                     Divider()
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                HStack(alignment: .top, spacing: 12) {
-                                    ForEach(row.columns.indices, id: \.self) { column in
-                                        Text(row.columns[column]).font(DS.code).lineLimit(3)
-                                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                                            .appHelp(row.columns[column])
-                                    }
-                                    HStack(spacing: 8) {
-                                        Button(L("编辑")) { editing = request(row.id) }.glassButton()
-                                        Button(L("删除"), role: .destructive) { deleting = request(row.id) }.glassButton()
-                                    }.frame(width: 132, alignment: .trailing).disabled(!core.canChangeProfile || busy)
-                                }.padding(12).background(index % 2 == 1 ? DS.zebra : .clear)
+                                EntryRow(columns: row.columns, zebra: index % 2 == 1, enabled: core.canChangeProfile && !busy,
+                                         edit: { editing = request(row.id) }, delete: { delete(row) })
                             }
                         }
-                    }.frame(height: min(300, CGFloat(rows.count) * 76)).nestedScroll()
+                    }.frame(height: min(300, CGFloat(rows.count) * 44)).nestedScroll()
                 }
             }
         }.padding(DS.cardPadding).glass()
         .sheet(item: $editing) { request in
             ProfileConfigEntrySheet(request: request, title: title) { line in await save(line, request: request) }
         }
-        .confirmationDialog(L("删除这条配置？"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            if let request = deleting {
-                Button(L("删除"), role: .destructive) {
-                    deleting = nil; busy = true
-                    Task { error = await save(nil, request: request); busy = false }
-                }
-            }
-            Button(L("取消"), role: .cancel) { deleting = nil }
-        } message: {
-            if let request = deleting, let row = rows.first(where: { $0.id == request.line }) { Text(row.columns.joined(separator: " · ")) }
+    }
+    private func delete(_ row: Row) {
+        let request = request(row.id)
+        busy = true
+        Task {
+            error = await save(nil, request: request)
+            if error == nil { core.offerUndo("已删除 \(row.columns.first ?? title)", before: request.snapshot, after: core.readConfig()) }
+            busy = false
         }
     }
     private func request(_ id: Int?) -> ProfilePageEdit { .init(section: section, line: id, snapshot: text, path: core.configPath) }
@@ -95,6 +86,45 @@ struct ProfileConfigSection: View {
         let result = await core.saveConfig(updated, expected: request.snapshot)
         if core.configPath == request.path { reloaded() }
         return result
+    }
+}
+
+/// One entry: its columns, a chevron that says the row opens, and the same two actions on
+/// right-click. Return or a click edits; ⌫ deletes the focused row.
+private struct EntryRow: View {
+    let columns: [String]
+    let zebra: Bool
+    let enabled: Bool
+    let edit: () -> Void
+    let delete: () -> Void
+    @State private var hovering = false
+    var body: some View {
+        Button(action: edit) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                ForEach(columns.indices, id: \.self) { column in
+                    Text(columns[column]).font(DS.code).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .appHelp(columns[column])
+                }
+                Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3).frame(width: 12)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(zebra ? DS.zebra : .clear)
+            .rowHighlight(selected: false, hovering: hovering, in: Rectangle())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(L("编辑…"), action: edit)
+            Divider()
+            Button(L("删除"), role: .destructive, action: delete)
+        }
+        .onDeleteCommand(perform: enabled ? delete : nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(L("打开编辑"))
+        .accessibilityAction(named: L("删除"), delete)
     }
 }
 

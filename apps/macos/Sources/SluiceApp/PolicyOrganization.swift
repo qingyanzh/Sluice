@@ -256,6 +256,50 @@ enum PolicyChanges {
         return text
     }
 
+    /// Why `name` cannot be deleted from `text`, read from the profile itself: rules, other
+    /// groups, egress guards and DNS rule outbounds that would be left pointing at nothing.
+    /// `nil` when it can go.
+    static func removalBlocker(_ name: String, in text: String) -> String? {
+        let document = StructuredConfig(text)
+        let rules = document.rules.filter { $0.value.policy == name }.count
+        if rules > 0 { return String(format: L("%lld 条规则使用它"), rules) }
+        let parents = document.groups.filter { $0.value.name != name && $0.value.members.contains(name) }.map(\.value.name)
+        if !parents.isEmpty { return String(format: L("策略组「%@」包含它"), parents.joined(separator: L("、"))) }
+        let guards = EgressGuardSettings(text).entries.filter { $0.policy == name || $0.nodes.contains(name) }.map(\.name)
+        if !guards.isEmpty { return String(format: L("出口守护「%@」使用它"), guards.joined(separator: L("、"))) }
+        if dnsRuleOutbounds(in: text).contains(name) { return L("DNS 规则使用它") }
+        return nil
+    }
+
+    /// Every name something in `text` points at (the union `removalBlocker` checks one by
+    /// one), read once for a whole list of groups.
+    static func namesInUse(in text: String) -> Set<String> {
+        let document = StructuredConfig(text)
+        var names = Set(document.rules.map(\.value.policy))
+        for group in document.groups { names.formUnion(group.value.members) }
+        for entry in EgressGuardSettings(text).entries { names.insert(entry.policy); names.formUnion(entry.nodes) }
+        return names.union(dnsRuleOutbounds(in: text))
+    }
+
+    /// The `outbound` of every `[DNS Rule]` line, read from the JSON itself as
+    /// `renamingDNSRuleOutbound` does: a line the table cannot show still names a policy.
+    static func dnsRuleOutbounds(in text: String) -> Set<String> {
+        Set(ConfigText.lines(of: "DNS Rule", in: text).compactMap { line in
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let outbound = object["outbound"] as? String, !outbound.isEmpty else { return nil }
+            return outbound
+        })
+    }
+
+    /// The profile without the group `name`, or an error saying what still uses it.
+    static func removing(_ name: String, in text: String) throws -> String {
+        var document = StructuredConfig(text)
+        guard let entry = document.groups.first(where: { $0.value.name == name }) else { throw APIError(message: L("策略组已被删除，请刷新后重试")) }
+        if let blocker = removalBlocker(name, in: text) { throw APIError(message: String(format: L("「%@」没有删除：%@"), name, blocker)) }
+        document.delete(entry.id, in: "Proxy Group")
+        return document.serialise()
+    }
+
     /// Creates `group`, or replaces `originalName` with it (renaming references),
     /// rejects cycles, then applies `usage`.
     static func upsert(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,

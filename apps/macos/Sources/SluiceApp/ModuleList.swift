@@ -226,7 +226,6 @@ struct ModulesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "puzzlepiece.extension", text: L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。"))
                 if let error { ErrorText(raw: error) }
                 if entries.isEmpty {
                     EmptyState(icon: "puzzlepiece.extension", title: L("没有模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
@@ -240,6 +239,7 @@ struct ModulesView: View {
                                move: { offset in move(index, by: offset) },
                                remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
                 }
+                PageFootnote(text: "模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。")
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
             .pageScrollContent()
@@ -385,6 +385,7 @@ private struct ModuleCard: View {
         .onHover { hovering = $0 }
         .confirmationDialog(String(format: L("移除模块「%@」？"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
+            Button("取消", role: .cancel) {}
         } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
     }
 }

@@ -111,9 +111,9 @@ struct NodesView: View {
             Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
                 .adaptiveAction("刷新列表", help: "重新读取节点和订阅")
             Button { core.testNodes(all.map(\.reference)) } label: {
-                Label(core.testingNodes.isEmpty ? "测速" : "测速中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
+                Label(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
             }
-            .adaptiveAction(core.testingNodes.isEmpty ? "测速" : "测速中…", help: "测试全部节点的延迟，无需启动代理")
+            .adaptiveAction(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
                 Menu {
@@ -418,7 +418,6 @@ struct NodeDetailSheet: View {
     let node: NodeRecord
     let latency: Int?
     var changed: () -> Void = {}
-    @State private var confirmDelete = false
     @State private var working = false
     @State private var error: String?
     @State private var impact: LibraryRemoval?
@@ -474,7 +473,7 @@ struct NodeDetailSheet: View {
                         .glassButton().disabled(working)
                     Button("修改名称…") { renaming = true }.glassButton().disabled(working || !core.canChangeProfile)
                 } else if node.canDelete {
-                    Button(role: .destructive) { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
+                    Button(role: .destructive) { deleteOwn() } label: { Label("删除", systemImage: "trash") }
                         .glassButton().disabled(working)
                 }
                 if node.isSubscription {
@@ -496,23 +495,19 @@ struct NodeDetailSheet: View {
             }
         }
         .padding(24).fittedSheet(width: 480)
-        .sheet(item: $impact) { removal in LibraryRemovalSheet(removal: removal) { changed(); dismiss() } }
+        .libraryRemoval($impact) { changed(); dismiss() }
         .sheet(isPresented: $renaming) {
             if let item = node.libraryItem { LibraryRenameItemSheet(item: item) { changed(); dismiss() } }
         }
-        .confirmationDialog(node.isSubscription ? "删除订阅「\(node.name)」？" : "删除节点「\(node.name)」？",
-                            isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button(node.isSubscription ? "删除订阅" : "删除节点", role: .destructive) {
-                working = true
-                Task {
-                    error = await core.removeEntry(node.name, isSubscription: node.isSubscription)
-                    working = false
-                    if error == nil { changed(); dismiss() }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("会同时从所有策略组中移除它，并立即保存配置")
+    }
+
+    /// A node or subscription the profile carries itself: removed at once, with undo.
+    private func deleteOwn() {
+        working = true
+        Task {
+            error = await core.removeEntry(node.name, isSubscription: node.isSubscription)
+            working = false
+            if error == nil { changed(); dismiss() }
         }
     }
 
@@ -610,28 +605,33 @@ struct NodeSourceList: View {
     var body: some View {
         let library = NodeLibrary.contents(of: core.nodeLibrary.read())
         let subscriptions = library.subscriptions.map(\.name)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
-                header("订阅")
-                if subscriptions.isEmpty {
-                    Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
-                }
-                ForEach(subscriptions, id: \.self) { name in
-                    let status = core.subscriptions.first { $0.group == name }
-                    row(.subscription(name), icon: "link", title: name, count: records.filter { !$0.canDelete && $0.transport == name }.count,
-                        detail: detail(status), alert: alert(status))
-                }
-                header("本机")
-                row(.manual, icon: "hand.point.up.left", title: L("手动添加"), count: records.filter { $0.canDelete && !$0.isChain }.count)
-                row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
-            }
-            .padding(8)
+        // As tall as its rows: a short list is a short card, a long one scrolls inside it.
+        ViewThatFits(in: .vertical) {
+            list(subscriptions)
+            ScrollView { list(subscriptions) }.scrollIndicators(.never)
         }
-        .scrollIndicators(.never)
         .frame(maxHeight: .infinity, alignment: .top)
-        .glass()
         .onAppear { if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" } }
+    }
+
+    private func list(_ subscriptions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
+            header("订阅")
+            if subscriptions.isEmpty {
+                Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            ForEach(subscriptions, id: \.self) { name in
+                let status = core.subscriptions.first { $0.group == name }
+                row(.subscription(name), icon: "link", title: name, count: records.filter { !$0.canDelete && $0.transport == name }.count,
+                    detail: detail(status), alert: alert(status))
+            }
+            header("本机")
+            row(.manual, icon: "hand.point.up.left", title: L("手动添加"), count: records.filter { $0.canDelete && !$0.isChain }.count)
+            row(.chains, icon: "point.3.connected.trianglepath.dotted", title: L("链路"), count: records.filter(\.isChain).count)
+        }
+        .padding(8)
+        .glass()
     }
 
     private func header(_ text: String) -> some View {

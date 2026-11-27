@@ -55,7 +55,7 @@ final class PageSnapshotTests: XCTestCase {
             ("logs", AnyView(LogsView())),
             ("dns", AnyView(DNSView())),
             ("profile", AnyView(ConfigView(draft: draft))),
-            ("settings", AnyView(OverviewView())),
+            ("settings", AnyView(SettingsWindow())),
             ("extensions", AnyView(ExtensionsView())),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),

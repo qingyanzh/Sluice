@@ -79,8 +79,7 @@ struct ProxyServicePage: View {
                     }
                 }
                 if lan.allowLan { LANDevicesSection() }
-                Text(String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
-                    .font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 4)
+                PageFootnote(text: String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
             .pageScrollContent()
@@ -142,7 +141,7 @@ struct ProxyServicePage: View {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
                         Image(systemName: "doc.on.doc")
-                    }.glassButton().appHelp(L("复制代理地址"))
+                    }.glassButton().actionHelp("复制代理地址", detail: "")
                     Text(host).font(DS.code).foregroundStyle(DS.ink3)
                     TextField(L("端口"), text: port).textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                         .onSubmit { if dirty { save() } }

@@ -128,7 +128,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-01 | 在活动页、侧栏底部和菜单栏分别启动、停止 Sluice | 状态依次显示启动中、运行中、已停止；停止后监听端口释放 | 否 | `apps/macos/Sources/SluiceApp/ActivityView.swift` `ActivityView.hero`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift` `MenuBarStatusItem.menuNeedsUpdate` |  |
 | T-02 | 重新载入配置（按钮和 ⌘R）、重启内核 | 重载不断开已有连接；重启后手动选择保留 | 否 | `apps/macos/Sources/SluiceApp/Core.swift` `Core.restart` |  |
-| T-03 | 在工具栏、设置和菜单栏开关系统代理 | `networksetup -getwebproxy/-getsecurewebproxy/-getsocksfirewallproxy` 与开关一致；三处状态同步 | 否 | `apps/macos/Sources/SluiceApp/Views.swift` `MainView.topPills`<br>`apps/macos/Sources/SluiceApp/SettingsViews.swift` `OverviewView.body` |  |
+| T-03 | 在工具栏和菜单栏开关系统代理，并查看设置窗口“网络接管”的当前接管状态 | `networksetup -getwebproxy/-getsecurewebproxy/-getsocksfirewallproxy` 与开关一致；三处状态同步 | 否 | `apps/macos/Sources/SluiceApp/Views.swift` `MainView.topPills`<br>`apps/macos/Sources/SluiceApp/SettingsViews.swift` `OverviewView.body` |  |
 | T-04 | 系统代理开启时关闭接管 | 先恢复系统代理再停止内核，网络服务的代理设置恢复到开启前 | 否 | `apps/macos/Sources/SluiceApp/TakeoverTransition.swift` |  |
 | T-05 | 系统代理开启时退出应用（菜单和 ⌘Q） | 退出前恢复系统代理，内核不残留 | 否 | `apps/macos/Sources/SluiceApp/Core.swift` `Core.stopForQuit` |  |
 | T-06 | 系统代理开启时用 `kill -9` 结束内核 | 菜单栏提示“系统代理已开启，内核未运行”；在设置中可关闭残留代理 | 否 | `apps/macos/Sources/SluiceApp/Core.swift` `Core.refreshSystemProxy` |  |
