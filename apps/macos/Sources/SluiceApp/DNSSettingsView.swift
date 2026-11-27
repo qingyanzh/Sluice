@@ -14,10 +14,10 @@ struct DNSSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "network", text: L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS 缓存”里查看"))
                 general
                 ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
                 ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
+                PageFootnote(text: "DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS 缓存”里查看")
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
@@ -31,7 +31,7 @@ struct DNSSettingsView: View {
                     .glassButton().appHelp(L("在面板中查看和清空内核的 DNS 缓存"))
             }
         }
-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { if !core.reloading { reload() } }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }
     }
     private var general: some View {

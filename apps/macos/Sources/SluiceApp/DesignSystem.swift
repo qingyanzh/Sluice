@@ -105,7 +105,8 @@ enum DS {
     })
     static let ink3 = Color(nsColor: NSColor(name: nil) { a in
         // Dark Cards: translucent white, so it reads the same on black and on a coloured card.
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7A / 255, green: 0x83 / 255, blue: 0x96 / 255, alpha: 1)
+        // #8A93A7: 4.5:1 on the dark card colour even on a zebra row (WCAG AA for small text).
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x8A / 255, green: 0x93 / 255, blue: 0xA7 / 255, alpha: 1)
             : NSColor(srgbRed: CGFloat((0x63686F >> 16) & 0xFF) / 255, green: CGFloat((0x63686F >> 8) & 0xFF) / 255, blue: CGFloat(0x63686F & 0xFF) / 255, alpha: 1)
     })
     /// Border of secondary buttons and fields: visible enough to read as clickable.

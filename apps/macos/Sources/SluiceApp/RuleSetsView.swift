@@ -109,13 +109,13 @@ struct RuleSetsView: View {
                     }
                     if !shown.isEmpty { RuleSetTable(sets: shown) }
                 } else {
-                    GuideStrip(icon: "info.circle", text: L("代理运行时显示每个规则集的条目数、更新时间和命中次数"))
                     let sources = stoppedSources.filter { matches($0.source) }
                     if sources.isEmpty {
                         EmptyState(icon: "list.bullet.rectangle", title: L("没有规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
                             .frame(height: 160).glass()
                     }
                     if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }) }
+                    PageFootnote(text: "代理运行时显示每个规则集的条目数、更新时间和命中次数")
                 }
                 let others = elsewhere.filter { matches($0.source) }
                 if !others.isEmpty {

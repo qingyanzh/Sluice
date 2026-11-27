@@ -162,11 +162,18 @@ struct RuleCell: View {
     let value: String
     var body: some View {
         // On the value's baseline, and always a full text line tall: a type alone (FINAL) would
-        // otherwise make a shorter cell that sits above the row's other columns.
+        // otherwise make a shorter cell that sits above the row's other columns. The value names
+        // the rule and the type only qualifies it, so in a narrow column the type gives way first
+        // (it stays in the tooltip) instead of squeezing the value to a few letters.
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             RuleTypeTag(type: type, compact: true)
-            Text(value.isEmpty ? "\u{200B}" : value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
+            valueText.layoutPriority(1)
         }
+        .appHelp(value.isEmpty ? type : "\(type),\(value)")
+    }
+
+    private var valueText: some View {
+        Text(value.isEmpty ? "\u{200B}" : value).lineLimit(1).truncationMode(.middle).cellForeground(DS.ink)
     }
 }
 

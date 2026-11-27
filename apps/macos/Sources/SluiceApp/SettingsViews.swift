@@ -407,9 +407,8 @@ struct SettingsWindow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
-                    TextField("", text: $query, prompt: Text(L("搜索设置")).foregroundStyle(DS.ink3))
+                    QuietTextField(text: $query, prompt: Text(L("搜索设置")), focus: $searching)
                         .textFieldStyle(.plain).font(DS.small)
-                        .focused($searching)
                         .onSubmit { if let first = listed.first { stored = first.rawValue } }
                         .task {
                             // The window opens on its settings, not in a field with a blinking caret.

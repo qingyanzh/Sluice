@@ -160,10 +160,6 @@ struct SubscriptionsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
-                    if !sources.isEmpty {
-                        GuideStrip(icon: "info.circle", text: "订阅属于节点库，由所有配置共用，只提供节点。流量使用哪些节点由“策略”页的策略组决定",
-                                   action: ("前往策略", { core.requestedPane = .policy }))
-                    }
                     if let error { ErrorText(raw: error).transition(.opacity) }
                     ForEach(core.subscriptionNotices) { notice in
                         SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
@@ -175,6 +171,10 @@ struct SubscriptionsView: View {
                                          rename: { if source.inLibrary { libraryRename = .subscription(source.name) } else { renaming = source } },
                                          delete: { if source.inLibrary { removal = LibraryRemoval(item: .subscription(source.name), core: core) } else { deleting = source } })
                             .modifier(Entrance(index: index))
+                    }
+                    if !sources.isEmpty {
+                        PageFootnote(text: "订阅属于节点库，由所有配置共用，只提供节点。流量使用哪些节点由“策略”页的策略组决定",
+                                     action: ("前往策略", { core.requestedPane = .policy }))
                     }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
@@ -201,19 +201,13 @@ struct SubscriptionsView: View {
         .sheet(item: $renaming, onDismiss: refresh) { SubscriptionRenameSheet(source: $0) }
         .sheet(item: $libraryEdit, onDismiss: refresh) { LibrarySubscriptionEditSheet(source: $0) }
         .sheet(item: Binding(get: { libraryRename.map(IdentifiedItem.init) }, set: { libraryRename = $0?.item }), onDismiss: refresh) { LibraryRenameItemSheet(item: $0.item) }
-        .sheet(item: $removal, onDismiss: refresh) { LibraryRemovalSheet(removal: $0) }
-        .confirmationDialog("删除订阅「\(deleting?.name ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible) {
-            Button("删除订阅", role: .destructive) {
-                guard let source = deleting else { return }
-                Task {
-                    error = await core.removeEntry(source.name, isSubscription: true)
-                    refresh()
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("这是这份配置自带的订阅，它的节点会从这份配置的所有策略组中移除，并立即保存配置")
+        .libraryRemoval($removal, removed: refresh)
+        // A profile's own subscription: removed at once, with undo, like a library item no
+        // profile uses.
+        .onChange(of: deleting?.id) {
+            guard let source = deleting else { return }
+            deleting = nil
+            Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }
         }
         .onAppear { refresh() }
         .onChange(of: core.configPath) { refresh() }

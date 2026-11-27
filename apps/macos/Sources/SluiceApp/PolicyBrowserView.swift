@@ -217,8 +217,6 @@ struct PolicyView: View {
         let unused = groups.filter { organization.usage(of: $0.group) == "未引用" }
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                GuideStrip(icon: "info.circle", text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量走默认出口",
-                           action: ("查看规则", { core.requestedPane = .rule }))
                 executionCard(organization)
                 if let error = core.catalogError { ErrorText(raw: error).alertCard(tone: DS.fail) }
                 if core.loadingCatalog && core.strategyGroups.isEmpty {
@@ -245,6 +243,7 @@ struct PolicyView: View {
                         }
                     }
                 }
+                PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量走默认出口", action: ("查看规则", { core.requestedPane = .rule }))
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
@@ -286,7 +285,8 @@ struct PolicyView: View {
     /// Every group as a card of one size, in config order, as many to a row as fit; a double
     /// click opens its members.
     private func groupList(_ groups: [PolicyGroup], organization: PolicyOrganization) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: DS.gap)], spacing: DS.gap) {
+        let inUse = PolicyChanges.namesInUse(in: text)
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: DS.gap)], spacing: DS.gap) {
             ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
                 PolicyGroupCard(group: group, filter: filter, usage: organization.usage(of: group.group),
@@ -294,7 +294,9 @@ struct PolicyView: View {
                                 onCopy: owned ? nil : { copy(group) },
                                 onOverride: owned || PolicyOrganization.importedSource(of: group.group).map { !followed.contains($0) } ?? true ? nil : { override(group) },
                                 onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
-                                onRule: { references(group, link: true) }, onReferences: { references(group, link: false) })
+                                onRule: { references(group, link: true) }, onReferences: { references(group, link: false) },
+                                onDelete: owned ? { delete(group) } : nil,
+                                deleteBlocked: inUse.contains(group.group))
             }
         }
     }
@@ -379,6 +381,13 @@ struct PolicyView: View {
         var name = base; var suffix = 2
         while taken.contains(name) { name = "\(base) \(suffix)"; suffix += 1 }
         editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: org.ownedCopy(of: group, named: name), originalName: nil, knownGroups: core.policyGroups)
+    }
+    private func delete(_ group: PolicyGroup) {
+        let snapshot = core.readConfig(); let path = core.configPath
+        Task {
+            core.lastActionError = await core.deletePolicyGroup(group.group, path: path, expected: snapshot)
+            refreshText()
+        }
     }
     private func makeDefault(_ group: PolicyGroup) {
         let snapshot = core.readConfig(); let path = core.configPath

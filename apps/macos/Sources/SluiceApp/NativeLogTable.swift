@@ -129,7 +129,8 @@ struct NativeLogTable: NSViewRepresentable {
                 // Information and debug stay faint; anything above reads in its own colour on a
                 // light wash of it (warning amber, error red, Sluice's own messages sapphire).
                 let quiet = level == .info || level == .debug
-                cell.setText(NSAttributedString(string: level.label, attributes: [
+                // Info and debug are the normal case and show no word; only warnings and errors speak.
+                cell.setText(NSAttributedString(string: quiet ? "" : level.label, attributes: [
                     .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
                     .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)]))
                 cell.textField?.alignment = .left

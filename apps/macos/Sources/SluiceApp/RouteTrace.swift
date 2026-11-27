@@ -129,7 +129,7 @@ struct RouteTraceView: View {
             HStack {
                 Text(query.target).font(DS.heading).textSelection(.enabled)
                 Spacer()
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.glassButton().appHelp(L("按现在的配置重新追踪"))
+                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.glassButton().actionHelp("按现在的配置重新追踪", detail: "")
             }
             Text(L("按现在的配置和选择重新判断这个请求，不会改动任何设置")).font(DS.small).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }

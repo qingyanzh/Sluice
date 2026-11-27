@@ -196,13 +196,16 @@ struct DashboardRequestsView: View {
                     paused.toggle()
                 } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
                     .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
-                if !active {
-                    Button { core.clearConnections(); frozen = []; selection = nil } label: { Label("清除请求", systemImage: "trash") }
-                        .adaptiveAction("清除请求", help: "清除最近请求记录，网络流量不受影响").disabled(source.isEmpty)
+                // The details panel is a view toggle, drawn as one: an icon that is tinted while
+                // the panel shows (as Mail and Finder do), its name in the tooltip.
+                Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
+                    Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(showDetails ? DS.accent : DS.ink2)
                 }
-                Button { showDetails.toggle() } label: { Label(showDetails ? "隐藏详情" : "显示详情", systemImage: "rectangle.bottomhalf.inset.filled") }
-                    .adaptiveAction(showDetails ? "隐藏详情" : "显示详情", help: "显示或隐藏选中请求的详情面板")
-                // The everyday actions keep their words; the occasional ones share one menu.
+                .buttonStyle(RoundIconStyle())
+                .actionHelp(showDetails ? "隐藏详情" : "显示详情", detail: "显示或隐藏选中请求的详情面板")
+                .accessibilityAddTraits(showDetails ? .isSelected : [])
+                // The everyday action keeps its words; the occasional ones share one menu.
                 let listShown = showApplications ?? roomForApplications
                 Menu {
                     Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
@@ -211,12 +214,17 @@ struct DashboardRequestsView: View {
                             withAnimation(DS.spring) { showApplications = !listShown }
                         }
                     }
+                    if !active {
+                        Divider()
+                        Button("清除请求", systemImage: "trash", role: .destructive) { core.clearConnections(); frozen = []; selection = nil }
+                            .disabled(source.isEmpty)
+                    }
                     Divider()
                     Button("重载配置", systemImage: "arrow.triangle.2.circlepath") { core.reload() }
                         .disabled(core.state != .running || core.reloading)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
-                    .actionHelp("更多", detail: "HTTPS 解密、应用列表与重载配置")
+                    .actionHelp("更多", detail: "HTTPS 解密、应用列表、清除请求与重载配置")
                     .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                         MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environmentObject(core)
                     }
@@ -318,7 +326,7 @@ struct DashboardRequestsView: View {
             }.width(min: 76, ideal: 82)
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: 92, ideal: 108)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 190)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue).appHelp($0.rule) }.width(min: 110, ideal: 140)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: 110, ideal: 165)
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 90)
             TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
             TableColumn("上传", value: \.up) { FigureText(text: formatBytes(Double($0.up))) }.width(min: 50, ideal: 58)

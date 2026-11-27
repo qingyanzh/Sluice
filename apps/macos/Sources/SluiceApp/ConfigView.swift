@@ -43,16 +43,18 @@ struct ConfigView: View {
                             }
                     }
                 } trailing: {
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
-                        Label("在 Finder 中显示", systemImage: "folder")
-                    }.glassButton().adaptiveAction("在 Finder 中显示", help: "在 Finder 中显示配置文件")
+                    // One main action; the occasional ones (files, versions, bundles) share one menu.
                     Menu {
-                        Button("导出配置包…") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
-                        Button("从配置包恢复…") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
-                    } label: { Label("配置包", systemImage: "shippingbox") }
-                        .glassMenu().disabled(draft.busy).appHelp("把全部配置和节点库导出为一个文件，或从这样的文件恢复")
-                    Button { showingHistory = true } label: { Label("历史版本", systemImage: "clock.arrow.circlepath") }
-                        .glassButton().disabled(draft.busy).adaptiveAction("历史版本", help: "查看并恢复这份配置以前保存的版本")
+                        Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                        Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                        Divider()
+                        Button("导出配置包…", systemImage: "square.and.arrow.up") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
+                        Button("从配置包恢复…", systemImage: "square.and.arrow.down") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
+                        Divider()
+                        Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
+                    } label: { Image(systemName: "ellipsis") }
+                        .roundMenu().disabled(draft.busy)
+                        .actionHelp("更多", detail: "在 Finder 中显示、历史版本、配置包与刷新配置列表")
                     Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
                         .glassButton(prominent: true).disabled(draft.busy)
                         .appHelp("新建智能配置或自定义配置")
@@ -425,15 +427,8 @@ private struct ConfigPageProfileList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            AdaptiveToolbar {
-                Text("全部配置").font(DS.heading)
-                Spacer()
-                Button { core.refreshProfiles() } label: {
-                    Label("刷新配置列表", systemImage: "arrow.clockwise").font(DS.label)
-                }
-                .buttonStyle(.plain).foregroundStyle(DS.ink2)
-                .disabled(busy).adaptiveAction("刷新配置列表", help: "重新读取磁盘上的本地配置列表")
-            }
+            Text("全部配置").font(DS.heading)
+                .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
             ScrollView {
                 VStack(spacing: 4) {
                     if core.profileNames.isEmpty {
@@ -498,11 +493,6 @@ private struct ConfigPageProfileList: View {
                     }
                 }
             }.scrollBarRoom()
-            // One short line, with the detail on hover, instead of a paragraph in a narrow column.
-            Divider().opacity(0.6)
-            Label(L("单击配置名称即可切换"), systemImage: "info.circle")
-                .font(DS.caption).foregroundStyle(DS.ink3)
-                .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .card()
