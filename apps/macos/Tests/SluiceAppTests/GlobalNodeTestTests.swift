@@ -27,7 +27,9 @@ final class GlobalNodeTestTests: XCTestCase {
                     self.reply({});return
                 name=urllib.parse.unquote(self.path.split('/')[3])
                 with lock:
-                    active+=1;peak=max(active,peak);(root/'peak').write_text(str(peak))
+                    active+=1;seen=max(active,peak)
+                    # The file is complete before N15 can see the new peak: the test reads it then.
+                    (root/'peak.tmp').write_text(str(seen));os.replace(root/'peak.tmp',root/'peak');peak=seen
                 if name=='N15':
                     while peak<16:time.sleep(.005)
                 else:

@@ -68,6 +68,8 @@ final class PageSnapshotTests: XCTestCase {
             ("dashboard", AnyView(DashboardView())),
         ]
         var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
+        var ruleSet = StructuredConfig.Rule(); ruleSet.type = "RULE-SET"; ruleSet.policy = "Proxy"
+        ruleSet.value = PublicRuleSet.all.first { $0.name == "OpenAI" }!.url
         var both = StructuredConfig.Rule(); both.type = "AND"; both.value = "((DOMAIN-SUFFIX,example.com),(DST-PORT,443))"; both.policy = "Proxy"
         let reset = Date().addingTimeInterval(7_000)
         let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
@@ -83,6 +85,7 @@ final class PageSnapshotTests: XCTestCase {
         let sheets: [(String, AnyView)] = [
             ("account-list", AnyView(AccountList(summary: list) {})),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("rule-set", AnyView(RuleConfigSheet(rule: ruleSet, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("status-colours", AnyView(VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
