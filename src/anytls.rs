@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::{Arc, Weak};
+use parking_lot::{Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -219,7 +220,7 @@ impl AnyTlsServer {
     /// An optional provider-supplied initial scheme. Server updates still replace it.
     pub fn with_padding_scheme(self, scheme: Option<&str>) -> Result<Self> {
         if let Some(scheme) = scheme {
-            *self.client.scheme.write().unwrap() = PaddingScheme::parse(scheme.as_bytes())?;
+            *self.client.scheme.write() = PaddingScheme::parse(scheme.as_bytes())?;
         }
         Ok(self)
     }
@@ -228,7 +229,7 @@ impl AnyTlsServer {
     /// through another entry node. Keep the transport parameters, isolate its pool.
     pub fn isolated(&self) -> Self {
         Self { transport: self.transport.clone(), hash: self.hash, udp: self.udp,
-            client: Arc::new(Client { scheme: RwLock::new(self.client.scheme.read().unwrap().clone()),
+            client: Arc::new(Client { scheme: RwLock::new(self.client.scheme.read().clone()),
                 sessions: Mutex::new(Vec::new()), opening: tokio::sync::Mutex::new(()) }) }
     }
 
@@ -242,7 +243,6 @@ impl AnyTlsServer {
             .client
             .sessions
             .lock()
-            .unwrap()
             .iter()
             .rev()
             .find(|s| s.is_idle())
@@ -257,7 +257,7 @@ impl AnyTlsServer {
                 // Independent new TLS sessions can dial concurrently. Reserve a stream
                 // before publishing the session, so another caller cannot claim it idle.
                 drop(opening);
-                let scheme = self.client.scheme.read().unwrap().clone();
+                let scheme = self.client.scheme.read().clone();
                 let mut wire = tokio::time::timeout(IO_TIMEOUT, self.transport.connect())
                     .await
                     .context("AnyTLS TLS connect timeout")?
@@ -274,7 +274,7 @@ impl AnyTlsServer {
                 .context("AnyTLS authentication write")?;
                 let session = Session::start(wire, scheme, Arc::downgrade(&self.client));
                 let opened = session.open(&address)?;
-                self.client.sessions.lock().unwrap().push(session);
+                self.client.sessions.lock().push(session);
                 opened
             }
         };
@@ -358,7 +358,7 @@ impl AnyTlsServer {
 }
 
 fn trim_idle(client: &Client) {
-    let mut sessions = client.sessions.lock().unwrap();
+    let mut sessions = client.sessions.lock();
     let mut idle = 0;
     // Reverse retain keeps the newest idle sessions.
     for session in sessions.iter().rev() {
@@ -369,7 +369,7 @@ fn trim_idle(client: &Client) {
             }
         }
     }
-    sessions.retain(|s| !s.state.lock().unwrap().closed);
+    sessions.retain(|s| !s.state.lock().closed);
 }
 
 struct StreamStatus {
@@ -475,7 +475,7 @@ impl Session {
             let maintenance = async {
                 loop {
                     tokio::time::sleep(Duration::from_secs(1)).await;
-                    let state = s.state.lock().unwrap();
+                    let state = s.state.lock();
                     if state.streams.is_empty() && state.idle_since.elapsed() >= IDLE_TIMEOUT {
                         return "AnyTLS idle session expired";
                     }
@@ -502,7 +502,7 @@ impl Session {
     }
 
     fn is_idle(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock();
         !state.closed
             && state.next_id != u32::MAX
             && state.streams.is_empty()
@@ -513,7 +513,7 @@ impl Session {
         self: &Arc<Self>,
         address: &[u8],
     ) -> Result<(AnyTlsStream, oneshot::Receiver<io::Result<()>>)> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.closed || state.next_id == u32::MAX {
             bail!("AnyTLS session unavailable");
         }
@@ -570,13 +570,13 @@ impl Session {
     }
 
     fn close(&self, error: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         if state.closed {
             return;
         }
         state.closed = true;
         for (_, entry) in state.streams.drain() {
-            *entry.status.lock().unwrap() = StreamStatus {
+            *entry.status.lock() = StreamStatus {
                 closed: true,
                 error: Some(error.into()),
             };
@@ -585,10 +585,10 @@ impl Session {
     }
 
     fn finish(&self, sid: u32, notify: bool, error: Option<String>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock();
         let mut writer_failed = false;
         if let Some(entry) = state.streams.remove(&sid) {
-            *entry.status.lock().unwrap() = StreamStatus {
+            *entry.status.lock() = StreamStatus {
                 closed: true,
                 error,
             };
@@ -623,7 +623,6 @@ impl Session {
                 let tx = self
                     .state
                     .lock()
-                    .unwrap()
                     .streams
                     .get(&sid)
                     .map(|e| e.tx.clone());
@@ -636,14 +635,14 @@ impl Session {
                 }
             }
             FIN => self.finish(sid, false, None),
-            SYNACK if self.state.lock().unwrap().version >= 2 => {
+            SYNACK if self.state.lock().version >= 2 => {
                 if !data.is_empty() {
                     self.finish(
                         sid,
                         true,
                         Some(format!("AnyTLS remote: {}", String::from_utf8_lossy(&data))),
                     );
-                } else if let Some(entry) = self.state.lock().unwrap().streams.get_mut(&sid) {
+                } else if let Some(entry) = self.state.lock().streams.get_mut(&sid) {
                     entry.acknowledged = true;
                 }
             }
@@ -656,7 +655,7 @@ impl Session {
             UPDATE_PADDING => match PaddingScheme::parse(&data) {
                 Ok(scheme) => {
                     if let Some(client) = self.client.upgrade() {
-                        let mut current = client.scheme.write().unwrap();
+                        let mut current = client.scheme.write();
                         if current.md5 != scheme.md5 {
                             log::info!("AnyTLS padding scheme updated: {}", scheme.md5);
                             *current = scheme;
@@ -676,7 +675,7 @@ impl Session {
             SERVER_SETTINGS => {
                 for line in String::from_utf8_lossy(&data).lines() {
                     if let Some(v) = line.strip_prefix("v=").and_then(|v| v.parse().ok()) {
-                        self.state.lock().unwrap().version = v;
+                        self.state.lock().version = v;
                     }
                 }
             }
@@ -733,7 +732,7 @@ impl AsyncRead for AnyTlsStream {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Some(data)) => self.buffer = data,
                 Poll::Ready(None) => {
-                    let status = self.status.lock().unwrap();
+                    let status = self.status.lock();
                     return Poll::Ready(match &status.error {
                         Some(e) => Err(io::Error::other(e.clone())),
                         None => Ok(()),
@@ -759,7 +758,7 @@ impl AsyncWrite for AnyTlsStream {
             Poll::Ready(Ok(())) => {}
         }
         {
-            let status = self.status.lock().unwrap();
+            let status = self.status.lock();
             if status.closed {
                 return Poll::Ready(Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
@@ -947,31 +946,31 @@ mod tests {
             .receive(SYNACK, 1, b"ignored for v1".to_vec())
             .await
             .unwrap();
-        assert!(session.state.lock().unwrap().streams.contains_key(&1));
+        assert!(session.state.lock().streams.contains_key(&1));
         session
             .receive(SERVER_SETTINGS, 0, b"v=2\nextra=ignored".to_vec())
             .await
             .unwrap();
         session.receive(SYNACK, 1, vec![]).await.unwrap();
-        assert!(session.state.lock().unwrap().streams[&1].acknowledged);
+        assert!(session.state.lock().streams[&1].acknowledged);
         let update = b"stop=2\n0=12-12\n1=100-100";
         session
             .receive(UPDATE_PADDING, 0, update.to_vec())
             .await
             .unwrap();
-        let md5 = client.scheme.read().unwrap().md5.clone();
+        let md5 = client.scheme.read().md5.clone();
         session
             .receive(UPDATE_PADDING, 0, update.to_vec())
             .await
             .unwrap();
-        assert_eq!(client.scheme.read().unwrap().md5, md5);
+        assert_eq!(client.scheme.read().md5, md5);
         // This existing writer is on packet 2 of the old scheme: no padding.
         session.receive(HEART_REQUEST, 99, vec![]).await.unwrap();
         assert_eq!(
             read_frame(&mut remote).await.unwrap(),
             (HEART_RESPONSE, 99, vec![])
         );
-        assert_eq!(client.scheme.read().unwrap().padding0(), 12);
+        assert_eq!(client.scheme.read().padding0(), 12);
         session.close("test finished");
     }
 
@@ -1051,10 +1050,10 @@ mod tests {
     impl Drop for Peer {
         fn drop(&mut self) {
             self.listener.abort();
-            for task in self.tasks.lock().unwrap().drain(..) {
+            for task in self.tasks.lock().drain(..) {
                 task.abort();
             }
-            for session in self.server.client.sessions.lock().unwrap().iter() {
+            for session in self.server.client.sessions.lock().iter() {
                 session.close("test finished");
             }
         }
@@ -1109,7 +1108,7 @@ mod tests {
                     assert!(padding.len() == 30 || padding.len() == 12);
                     run_peer(&mut wire, hearts).await;
                 });
-                t.lock().unwrap().push(task);
+                t.lock().push(task);
             }
         });
         Peer {
@@ -1293,19 +1292,19 @@ mod tests {
             let c = echo(&peer.server, b"reused newest").await;
             assert_eq!(peer.accepted.load(Ordering::SeqCst), 2);
             {
-                let sessions = peer.server.client.sessions.lock().unwrap();
-                assert_eq!(sessions[0].state.lock().unwrap().next_id, 2);
-                assert_eq!(sessions[1].state.lock().unwrap().next_id, 3);
+                let sessions = peer.server.client.sessions.lock();
+                assert_eq!(sessions[0].state.lock().next_id, 2);
+                assert_eq!(sessions[1].state.lock().next_id, 3);
             }
-            assert_eq!(peer.server.client.scheme.read().unwrap().padding0(), 12);
+            assert_eq!(peer.server.client.scheme.read().padding0(), 12);
             // HeartRequest is handled without interfering with the streams.
             while peer.hearts.load(Ordering::SeqCst) < 2 {
                 tokio::task::yield_now().await;
             }
             drop(c);
             // Force expiry without wall-clock sleeps, then verify a fresh TLS session.
-            for session in peer.server.client.sessions.lock().unwrap().iter() {
-                session.state.lock().unwrap().idle_since = Instant::now() - IDLE_TIMEOUT;
+            for session in peer.server.client.sessions.lock().iter() {
+                session.state.lock().idle_since = Instant::now() - IDLE_TIMEOUT;
             }
             drop(echo(&peer.server, b"new after expiry").await);
             assert_eq!(peer.accepted.load(Ordering::SeqCst), 3);
@@ -1339,7 +1338,6 @@ mod tests {
                     .client
                     .sessions
                     .lock()
-                    .unwrap()
                     .iter()
                     .all(|s| s.is_idle())
                 {
@@ -1441,9 +1439,9 @@ mod tests {
             }
             assert_eq!(peer.accepted.load(Ordering::SeqCst), 1);
             {
-                let sessions = peer.server.client.sessions.lock().unwrap();
+                let sessions = peer.server.client.sessions.lock();
                 assert_eq!(sessions.len(), 1);
-                let state = sessions[0].state.lock().unwrap();
+                let state = sessions[0].state.lock();
                 assert_eq!(state.next_id, 2);
                 assert_eq!(state.streams.len(), 1);
             }
@@ -1505,7 +1503,7 @@ mod tests {
         });
         let session = Session::start(
             Box::new(wire),
-            client.scheme.read().unwrap().clone(),
+            client.scheme.read().clone(),
             Arc::downgrade(&client),
         );
         let (mut a, _) = session.open(&[1, 127, 0, 0, 1, 0, 80]).unwrap();
@@ -1535,8 +1533,8 @@ mod tests {
         // Dropping one stream leaves the other open, and late frames are discarded.
         drop(a);
         session.receive(PSH, 1, b"late".to_vec()).await.unwrap();
-        assert!(!session.state.lock().unwrap().streams.contains_key(&1));
-        assert!(session.state.lock().unwrap().streams.contains_key(&2));
+        assert!(!session.state.lock().streams.contains_key(&1));
+        assert!(session.state.lock().streams.contains_key(&2));
         session.close("test disconnect");
         assert!(b
             .read_u8()
@@ -1544,33 +1542,33 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("test disconnect"));
-        assert!(session.state.lock().unwrap().streams.is_empty());
+        assert!(session.state.lock().streams.is_empty());
         // Invalid updates leave the previous scheme intact.
         session
             .receive(UPDATE_PADDING, 0, b"invalid".to_vec())
             .await
             .unwrap();
         session.receive(UPDATE_PADDING, 0, format!("stop=2\n1={}", ["65535-65535"; 5].join(",")).into_bytes()).await.unwrap();
-        assert_eq!(client.scheme.read().unwrap().stop, 0);
+        assert_eq!(client.scheme.read().stop, 0);
         let mut peers = Vec::new();
         for _ in 0..MAX_IDLE + 2 {
             let (wire, remote) = tokio::io::duplex(1024);
             peers.push(remote);
             let s = Session::start(
                 Box::new(wire),
-                client.scheme.read().unwrap().clone(),
+                client.scheme.read().clone(),
                 Arc::downgrade(&client),
             );
-            client.sessions.lock().unwrap().push(s);
+            client.sessions.lock().push(s);
         }
-        let newest = client.sessions.lock().unwrap().last().unwrap().clone();
+        let newest = client.sessions.lock().last().unwrap().clone();
         trim_idle(&client);
-        assert_eq!(client.sessions.lock().unwrap().len(), MAX_IDLE);
+        assert_eq!(client.sessions.lock().len(), MAX_IDLE);
         assert!(Arc::ptr_eq(
-            client.sessions.lock().unwrap().last().unwrap(),
+            client.sessions.lock().last().unwrap(),
             &newest
         ));
-        for s in client.sessions.lock().unwrap().iter() {
+        for s in client.sessions.lock().iter() {
             s.close("test finished");
         }
     }

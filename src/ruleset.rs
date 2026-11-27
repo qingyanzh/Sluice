@@ -6,7 +6,8 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use parking_lot::RwLock;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -249,7 +250,7 @@ pub struct RuleSet {
     pub data: RwLock<SetData>,
     /// Times a rule matched through this set since it was loaded.
     pub hits: std::sync::atomic::AtomicU64,
-    pub status: std::sync::Mutex<SetStatus>,
+    pub status: parking_lot::Mutex<SetStatus>,
 }
 
 /// The last load of a rule set, for `GET /v1/rulesets`.
@@ -304,17 +305,17 @@ impl RuleSet {
     /// same source instead of matching nothing, so a briefly unreadable list or download does
     /// not silently send its traffic to the next rule. Returns whether it took the old data.
     pub(crate) fn keep_previous_on_failure(&self, previous: &[Arc<RuleSet>]) -> bool {
-        if self.data.read().unwrap().loaded { return false; }
-        let Some(error) = self.status.lock().unwrap().error.clone() else { return false };
-        let Some(old) = previous.iter().find(|old| old.same_source(self) && old.data.read().unwrap().loaded) else { return false };
-        *self.data.write().unwrap() = old.data.read().unwrap().clone();
-        *self.status.lock().unwrap() = SetStatus { error: Some(error), ..old.status.lock().unwrap().clone() };
+        if self.data.read().loaded { return false; }
+        let Some(error) = self.status.lock().error.clone() else { return false };
+        let Some(old) = previous.iter().find(|old| old.same_source(self) && old.data.read().loaded) else { return false };
+        *self.data.write() = old.data.read().clone();
+        *self.status.lock() = SetStatus { error: Some(error), ..old.status.lock().clone() };
         warn!("rule set {}: keeping the previously loaded entries after a failed reload", self.source);
         true
     }
 
     fn record(&self, outcome: &Result<(usize, String)>) {
-        let mut status = self.status.lock().unwrap();
+        let mut status = self.status.lock();
         match outcome {
             Ok((entries, from)) => {
                 *status = SetStatus {
@@ -333,7 +334,7 @@ impl RuleSet {
     fn install(&self, text: &str, from: &str) -> usize {
         let (data, skipped) = SetData::parse(text, self.kind);
         let n = data.len();
-        *self.data.write().unwrap() = SetData { loaded: true, ..data };
+        *self.data.write() = SetData { loaded: true, ..data };
         let note = if skipped > 0 { format!(" ({skipped} unsupported lines skipped)") } else { String::new() };
         info!("rule set {}: {n} entries from {from}{note}", self.source);
         n
@@ -685,8 +686,8 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
     let enabled = true;
     // Every GEOSITE category loads on its own; after one failure the rest go straight to the
     // fallback instead of asking the website again (a profile has dozens of categories).
-    static UNAVAILABLE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let recently_failed = UNAVAILABLE.lock().unwrap().is_some_and(|at| at.elapsed() < Duration::from_secs(600));
+    static UNAVAILABLE: parking_lot::Mutex<Option<std::time::Instant>> = parking_lot::Mutex::new(None);
+    let recently_failed = UNAVAILABLE.lock().is_some_and(|at| at.elapsed() < Duration::from_secs(600));
     if enabled && !recently_failed {
         let url = format!("{}/geosite.dat", template_base().trim_end_matches('/'));
         let signature_url = format!("{url}.sig");
@@ -717,9 +718,9 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
             anyhow::Ok(data)
         };
         match signed.await {
-            Ok(data) => { *UNAVAILABLE.lock().unwrap() = None; return Ok(data) }
+            Ok(data) => { *UNAVAILABLE.lock() = None; return Ok(data) }
             Err(e) => {
-                *UNAVAILABLE.lock().unwrap() = Some(std::time::Instant::now());
+                *UNAVAILABLE.lock() = Some(std::time::Instant::now());
                 warn!("Sluice GeoSite database unavailable ({e:#}); using {}", crate::geosite::DEFAULT_DATABASE);
             }
         }
@@ -810,7 +811,7 @@ async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: O
         // The data is usable, but nothing new arrived: keep the last successful update time.
         Some(error) if outcome.is_ok() => {
             let (entries, from) = outcome.as_ref().map(|(n, from)| (*n, from.clone())).unwrap();
-            let mut status = set.status.lock().unwrap();
+            let mut status = set.status.lock();
             status.entries = entries;
             status.from = Some(from);
             status.error = Some(error.clone());
@@ -825,7 +826,7 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
         let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag)).await
             .with_context(|| format!("GEOSITE {tag}: database {}", set.source))?;
         let n = data.len();
-        *set.data.write().unwrap() = SetData { loaded: true, ..data };
+        *set.data.write() = SetData { loaded: true, ..data };
         info!("GEOSITE {tag}: {n} entries from {}", set.source);
         return Ok((n, "database".into()));
     }
@@ -839,7 +840,7 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
             _ => crate::geosite::parse_geoip(bytes, set.geoip_tag.as_deref().ok_or_else(|| anyhow!("GEOIP-DAT requires a country"))?),
         }).await.with_context(|| format!("binary rule set {}", set.source))?;
         let n = data.len();
-        *set.data.write().unwrap() = SetData { loaded: true, ..data };
+        *set.data.write() = SetData { loaded: true, ..data };
         return Ok((n, if set.is_remote() { "network or cache" } else { "file" }.into()));
     }
     let result = fetch_validated(&set.source, base, max_age, None, |text| {
@@ -919,7 +920,7 @@ struct BinaryDownload {
 static DOWNLOAD_ROUTER: RwLock<Option<std::sync::Weak<crate::reload::RouterHandle>>> = RwLock::new(None);
 
 pub fn set_download_router(router: &Arc<crate::reload::RouterHandle>) {
-    *DOWNLOAD_ROUTER.write().unwrap() = Some(Arc::downgrade(router));
+    *DOWNLOAD_ROUTER.write() = Some(Arc::downgrade(router));
 }
 
 fn download_proxy() -> Result<Option<std::net::SocketAddr>> {
@@ -960,7 +961,7 @@ async fn download_transport(host: &str, port: u16, attempt: usize, proxy: Option
     if !local {
         let target = crate::util::Target::new(host, port);
         if let Some(proxy) = proxy { return proxy_tunnel(proxy, &target).await; }
-        let handle = DOWNLOAD_ROUTER.read().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
+        let handle = DOWNLOAD_ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade);
         if let Some(handle) = handle {
             let router = handle.current();
             let decision = router.decide(&target).await?;
@@ -1073,11 +1074,11 @@ mod tests {
         let ads = usage.iter().find(|(s, _)| s[0].source.ends_with("ads.list")).unwrap();
         assert_eq!(ads.1.iter().map(|(i, _, p)| (*i, p.as_str())).collect::<Vec<_>>(), [(1, "REJECT"), (2, "DIRECT")], "the same file is one set used by two rules");
         assert_eq!(ads.0.len(), 2, "each rule keeps its own copy");
-        let status = ads.0[0].status.lock().unwrap().clone();
+        let status = ads.0[0].status.lock().clone();
         assert_eq!((status.entries, status.from.as_deref(), status.error.as_ref()), (2, Some("file"), None));
         assert!(status.updated_at.is_some());
         let missing = usage.iter().find(|(s, _)| s[0].source.ends_with("missing.list")).unwrap();
-        assert!(missing.0[0].status.lock().unwrap().error.as_deref().unwrap().contains("missing.list"));
+        assert!(missing.0[0].status.lock().error.as_deref().unwrap().contains("missing.list"));
         let decision = router.decide(&crate::util::Target::new("cdn.ads.example", 443)).await.unwrap();
         assert_eq!(decision.policy, "REJECT");
         let hits = |sets: &[Arc<RuleSet>]| sets.iter().map(|s| s.hits.load(std::sync::atomic::Ordering::Relaxed)).sum::<u64>();
@@ -1435,12 +1436,12 @@ mod tests {
             std::fs::write(&cache, good).unwrap();
             let set = RuleSet::new(&url, kind);
             assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 1);
-            assert!(set.data.read().unwrap().match_domain("cached.example"));
+            assert!(set.data.read().match_domain("cached.example"));
             assert_eq!(std::fs::read_to_string(&cache).unwrap(), good);
             assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 1);
-            assert!(set.data.read().unwrap().match_domain("new.example"));
+            assert!(set.data.read().match_domain("new.example"));
             assert_eq!(load(&set, Path::new("."), Duration::ZERO).await.unwrap(), 0);
-            assert!(set.data.read().unwrap().is_empty());
+            assert!(set.data.read().is_empty());
             server.await.unwrap();
             std::fs::remove_file(cache.with_extension("meta.json")).unwrap();
             std::fs::remove_file(cache).unwrap();
@@ -1567,10 +1568,10 @@ mod tests {
         std::fs::write(&path, crate::geosite::tests::fixture()).unwrap();
         let set = RuleSet::geosite("category-ads-all", "fixture.dat");
         assert_eq!(load(&set, &root, Duration::ZERO).await.unwrap(), 4);
-        assert!(set.data.read().unwrap().match_domain("sub.ads.example"));
+        assert!(set.data.read().match_domain("sub.ads.example"));
         std::fs::write(&path, b"bad database").unwrap();
         assert!(load(&set, &root, Duration::ZERO).await.is_err());
-        assert!(set.data.read().unwrap().match_domain("sub.ads.example"));
+        assert!(set.data.read().match_domain("sub.ads.example"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1738,7 +1739,7 @@ mod tests {
         let source = url::Url::from_file_path(path).unwrap();
         let set = RuleSet::new(source.as_str(), SetKind::Rules);
         assert!(load(&set, Path::new("/unused"), Duration::ZERO).await.unwrap() > 0);
-        assert!(set.data.read().unwrap().match_domain("set.test"));
+        assert!(set.data.read().match_domain("set.test"));
         assert!(fetch("file://remote.example/rules.list", Path::new("."), Duration::ZERO, None).await.is_err());
     }
 
@@ -1754,10 +1755,10 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         let rebuilt = RuleSet::new(source.as_str(), SetKind::Rules);
         assert!(load(&rebuilt, &dir, Duration::ZERO).await.is_err());
-        assert!(!rebuilt.data.read().unwrap().match_domain("a.private.test"));
+        assert!(!rebuilt.data.read().match_domain("a.private.test"));
         assert!(rebuilt.keep_previous_on_failure(std::slice::from_ref(&running)));
-        assert!(rebuilt.data.read().unwrap().match_domain("a.private.test"), "matches what the running set had");
-        assert!(rebuilt.status.lock().unwrap().error.is_some(), "the failure is still reported");
+        assert!(rebuilt.data.read().match_domain("a.private.test"), "matches what the running set had");
+        assert!(rebuilt.status.lock().error.is_some(), "the failure is still reported");
         // A different source is never borrowed from.
         let other = RuleSet::new("file:///elsewhere.list", SetKind::Rules);
         other.record(&Err(anyhow!("missing")));

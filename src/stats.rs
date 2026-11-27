@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -57,14 +58,13 @@ static BUCKETS: Mutex<Buckets> = Mutex::new(BTreeMap::new());
 
 /// The counter for a policy or node, created on first use.
 pub fn bucket(kind: Kind, name: &str) -> Arc<Bucket> {
-    BUCKETS.lock().unwrap().entry((kind, name.to_string())).or_default().clone()
+    BUCKETS.lock().entry((kind, name.to_string())).or_default().clone()
 }
 
 /// (name, up, down) for every policy or node seen so far.
 pub fn totals(kind: Kind) -> Vec<(String, u64, u64)> {
     BUCKETS
         .lock()
-        .unwrap()
         .iter()
         .filter(|((k, _), _)| *k == kind)
         .map(|((_, n), b)| (n.clone(), b.up.load(Ordering::Relaxed), b.down.load(Ordering::Relaxed)))
@@ -124,7 +124,7 @@ pub const RING_SECS: usize = 600;
 static RING: Mutex<Option<Ring>> = Mutex::new(None);
 
 pub fn history() -> Vec<Sample> {
-    RING.lock().unwrap().as_ref().map_or_else(Vec::new, Ring::samples)
+    RING.lock().as_ref().map_or_else(Vec::new, Ring::samples)
 }
 
 pub fn sample_json(s: &Sample) -> String {
@@ -141,8 +141,8 @@ pub fn sample_json(s: &Sample) -> String {
 pub fn spawn_sampler() {
     // One sampler per runtime: the Network Extension shuts its runtime down and starts a new
     // one in the same process (sleep, network recovery), which ends the old sampler with it.
-    static SAMPLER: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>> = std::sync::Mutex::new(None);
-    let mut sampler = SAMPLER.lock().unwrap();
+    static SAMPLER: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>> = parking_lot::Mutex::new(None);
+    let mut sampler = SAMPLER.lock();
     if sampler.as_ref().is_some_and(|task| !task.is_finished()) { return; }
     *sampler = Some({
         tokio::spawn(async {
@@ -155,13 +155,13 @@ pub fn spawn_sampler() {
                 last = tokio::time::Instant::now();
                 let (up, down, active) = snapshot();
                 let sample = {
-                    let mut ring = RING.lock().unwrap();
+                    let mut ring = RING.lock();
                     let ring = ring.get_or_insert_with(|| Ring::new(RING_SECS));
                     ring.tick(crate::live::now_ms(), secs, (up, down), &totals(Kind::Policy)).cloned()
                 };
                 for c in crate::live::active() {
                     let (u, d) = (c.up.load(Ordering::Relaxed), c.down.load(Ordering::Relaxed));
-                    let (pu, pd) = std::mem::replace(&mut *c.seen.lock().unwrap(), (u, d));
+                    let (pu, pd) = std::mem::replace(&mut *c.seen.lock(), (u, d));
                     let (ru, rd) = (((u - pu) as f64 / secs) as u64, ((d - pd) as f64 / secs) as u64);
                     c.rate_up.store(ru, Ordering::Relaxed);
                     c.rate_down.store(rd, Ordering::Relaxed);

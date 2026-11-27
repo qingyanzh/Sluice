@@ -46,7 +46,8 @@
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::util::{Host, Target};
@@ -614,14 +615,14 @@ impl Guard {
             if let Some(index) = self.app_match(identity, Some(target.port)) { return Some(index); }
             // A program caught using the service without being named: all of it, for a while.
             let key = identity_key(identity, path.unwrap_or_default());
-            if let Some(suspect) = self.suspects.lock().unwrap().get(&key) {
+            if let Some(suspect) = self.suspects.lock().get(&key) {
                 if now.saturating_duration_since(suspect.last) < SUSPECT_WINDOW { return Some(suspect.index); }
             }
         }
         // A shared host is guarded only for the program that was just using the service.
         let (Host::Domain(name), Some(path)) = (&target.host, path) else { return None };
         let name = name.trim_end_matches('.').to_ascii_lowercase();
-        let visits = self.visits.lock().unwrap();
+        let visits = self.visits.lock();
         self.config.defs.iter().enumerate().position(|(index, d)| {
             d.companions.iter().any(|s| name == *s || name.ends_with(&format!(".{s}")))
                 && visits.get(&(path.to_string(), index)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW)
@@ -651,9 +652,9 @@ impl Guard {
 
     fn team_of(&self, path: &str) -> Option<String> {
         let signed = signed_path(path);
-        if let Some(cached) = self.teams.lock().unwrap().get(&signed) { return cached.clone(); }
+        if let Some(cached) = self.teams.lock().get(&signed) { return cached.clone(); }
         let found = team_identifier(&signed);
-        let mut teams = self.teams.lock().unwrap();
+        let mut teams = self.teams.lock();
         if teams.len() > 512 { teams.clear(); }
         teams.insert(signed, found.clone());
         found
@@ -671,8 +672,8 @@ impl Guard {
     fn suspect(&self, path: &str, id: &Identity, index: usize, now: Instant) -> bool {
         if self.app_match(id, None).is_some() || never_suspect(path, id) { return false; }
         let key = identity_key(id, path);
-        if self.dismissed.lock().unwrap().contains(&key) { return false; }
-        if let Some(known) = self.suspects.lock().unwrap().get_mut(&key) {
+        if self.dismissed.lock().contains(&key) { return false; }
+        if let Some(known) = self.suspects.lock().get_mut(&key) {
             let lapsed = now.saturating_duration_since(known.last) >= SUSPECT_WINDOW;
             known.last = now; known.index = index;
             return lapsed;
@@ -680,7 +681,7 @@ impl Guard {
         let team = id.team.clone().or_else(|| self.team_of(path));
         if id.script.is_none() && team.is_some() { return false; }
         {
-            let mut contacts = self.contacts.lock().unwrap();
+            let mut contacts = self.contacts.lock();
             if contacts.len() > 512 { contacts.retain(|_, (first, _)| now.saturating_duration_since(*first) < SUSPECT_WATCH); }
             let contact = (key.clone(), self.config.defs[index].name.clone());
             let entry = contacts.entry(contact.clone()).or_insert((now, 0));
@@ -691,7 +692,7 @@ impl Guard {
         }
         log::warn!("egress guard: {} ({}) reached guard {} without being one of its apps; guarding it until it is confirmed",
                    id.exe, path, self.config.defs[index].name);
-        let mut suspects = self.suspects.lock().unwrap();
+        let mut suspects = self.suspects.lock();
         if suspects.len() >= 64 { suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW); }
         suspects.insert(key, Suspect {
             index, process: path.rsplit('/').next().unwrap_or(path).to_string(), path: path.to_string(),
@@ -725,7 +726,7 @@ impl Guard {
             found.push(Violation { index, kind, why, target: m.target.clone(), process: m.process.clone(), path: m.client.path.clone(),
                                    outbound: m.outbound.clone(), time_ms: crate::live::now_ms() });
         }
-        let mut monitor = self.monitor.lock().unwrap();
+        let mut monitor = self.monitor.lock();
         monitor.audited += checked;
         monitor.carried = checked as usize;
         monitor.violation_total += found.len() as u64;
@@ -761,10 +762,10 @@ impl Guard {
             if named { return Some((i, "app")); }
         }
         let key = bundle.clone().or_else(|| script.clone()).unwrap_or_else(|| path.to_string());
-        if let Some(s) = self.suspects.lock().unwrap().get(&key) {
+        if let Some(s) = self.suspects.lock().get(&key) {
             if now.saturating_duration_since(s.last) < SUSPECT_WINDOW { return Some((s.index, "suspect")); }
         }
-        let visits = self.visits.lock().unwrap();
+        let visits = self.visits.lock();
         for (i, d) in self.config.defs.iter().enumerate() {
             let recent = visits.get(&(path.to_string(), i)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
             if recent && names.iter().any(|n| d.companions.iter().any(|s| under(n, s))) { return Some((i, "companion")); }
@@ -776,7 +777,7 @@ impl Guard {
     /// (TCP or UDP) of the connections Sluice carries; `paths` names a process.
     pub fn sweep(&self, flows: &[crate::process::Flow], carried: &std::collections::HashSet<(bool, u16)>, own_pid: i32,
                  sees_all: bool, paths: &dyn Fn(i32) -> Option<String>, now: Instant) -> Vec<Bypass> {
-        let mut monitor = self.monitor.lock().unwrap();
+        let mut monitor = self.monitor.lock();
         monitor.sweeps += 1;
         monitor.sees_all = sees_all;
         monitor.processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
@@ -784,7 +785,7 @@ impl Guard {
         monitor.pending.retain(|f, _| live.contains(f));
         monitor.counted.retain(|f, _| live.contains(f));
         let now_ms = crate::live::now_ms();
-        let elsewhere = self.tunnel_addresses_elsewhere.lock().unwrap().clone();
+        let elsewhere = self.tunnel_addresses_elsewhere.lock().clone();
         let mut found = Vec::new();
         for flow in flows {
             // A socket bound to the tunnel's address can only leave through Sluice: one this
@@ -849,28 +850,28 @@ impl Guard {
                 let plain = |a: SocketAddr| SocketAddr::new(crate::process::canonical(a.ip()), a.port());
                 crate::process::Flow { udp: f.udp, local: plain(f.local), remote: plain(f.remote), pid: f.pid }
             }).collect();
-        *self.fed.lock().unwrap() = Some(now);
+        *self.fed.lock() = Some(now);
         Ok(self.sweep(&flows, &crate::live::carried_ports(), std::process::id() as i32, false, &|pid| paths.get(&pid).cloned(), now))
     }
 
     /// What `sysnet::tunnel_addresses_held_elsewhere` found before this sweep.
     pub fn note_tunnel_addresses_elsewhere(&self, addresses: std::collections::HashSet<IpAddr>) {
-        *self.tunnel_addresses_elsewhere.lock().unwrap() = addresses;
+        *self.tunnel_addresses_elsewhere.lock() = addresses;
     }
 
     /// Notes the core's own look at the sockets (how many programs it could see).
     pub fn note_own_view(&self, processes: usize, now: Instant) {
-        *self.own_view.lock().unwrap() = Some((now, processes));
+        *self.own_view.lock() = Some((now, processes));
     }
 
     /// The core's own sweep saw other programs just now.
     pub fn sees_for_itself(&self, now: Instant) -> bool {
-        self.own_view.lock().unwrap().is_some_and(|(at, n)| n > 1 && now.saturating_duration_since(at) < Duration::from_secs(15))
+        self.own_view.lock().is_some_and(|(at, n)| n > 1 && now.saturating_duration_since(at) < Duration::from_secs(15))
     }
 
     /// The app sent its sockets within the last few sweeps.
     pub fn fed_recently(&self, now: Instant) -> bool {
-        self.fed.lock().unwrap().is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(15))
+        self.fed.lock().is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(15))
     }
 
     /// The guard a bypassing socket leaks for: its address is a guard's, or its program is
@@ -881,13 +882,13 @@ impl Guard {
         let path = path?;
         let id = self.identity(path, Some(flow.pid));
         if let Some(index) = self.app_match(&id, Some(flow.remote.port())) { return Some(index); }
-        let suspects = self.suspects.lock().unwrap();
+        let suspects = self.suspects.lock();
         suspects.get(&identity_key(&id, path)).filter(|s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW).map(|s| s.index)
     }
 
     fn monitor_json(&self) -> String {
         use crate::live::json_str;
-        let monitor = self.monitor.lock().unwrap();
+        let monitor = self.monitor.lock();
         let item = |b: &Bypass| format!(
             "{{\"guard\":{},\"process\":{},\"path\":{},\"pid\":{},\"remote\":{},\"network\":\"{}\",\"first_ms\":{},\"last_ms\":{},\"count\":{}}}",
             b.index.map_or("null".into(), |i| json_str(&self.config.defs[i].name)), json_str(&b.process),
@@ -901,14 +902,14 @@ impl Guard {
             v.path.as_deref().map_or("null".into(), json_str), json_str(&v.outbound), v.time_ms)).collect();
         format!("{{\"audited\":{},\"carried\":{},\"violation_total\":{},\"violations\":[{}],\"sweeps\":{},\"sees_all\":{},\"processes\":{},\"own_processes\":{},\"fed\":{},\"leaks\":[{}],\"others\":[{}]}}",
                 monitor.audited, monitor.carried, monitor.violation_total, violations.join(","), monitor.sweeps, monitor.sees_all, monitor.processes,
-                self.own_view.lock().unwrap().map_or(0, |(_, n)| n), self.fed_recently(Instant::now()),
+                self.own_view.lock().map_or(0, |(_, n)| n), self.fed_recently(Instant::now()),
                 monitor.leaks.iter().map(item).collect::<Vec<_>>().join(","), others.iter().take(30).map(|b| item(b)).collect::<Vec<_>>().join(","))
     }
 
     /// Stops treating a program as the service's (the person said it is not).
     pub fn dismiss_suspect(&self, key: &str) -> bool {
-        self.dismissed.lock().unwrap().insert(key.to_string());
-        self.suspects.lock().unwrap().remove(key).is_some()
+        self.dismissed.lock().insert(key.to_string());
+        self.suspects.lock().remove(key).is_some()
     }
 
     /// A suspect some guard now names (it was added to the guard): no longer a suspect.
@@ -918,7 +919,7 @@ impl Guard {
     }
 
     pub fn suspects(&self) -> Vec<(String, Suspect)> {
-        let mut out: Vec<_> = self.suspects.lock().unwrap().iter().filter(|(_, s)| !self.named(s)).map(|(k, s)| (k.clone(), s.clone())).collect();
+        let mut out: Vec<_> = self.suspects.lock().iter().filter(|(_, s)| !self.named(s)).map(|(k, s)| (k.clone(), s.clone())).collect();
         out.sort_by_key(|(_, s)| s.since_ms);
         out
     }
@@ -926,7 +927,7 @@ impl Guard {
     /// Records a visit; true when it starts a new companion window (none was running).
     fn visited(&self, path: &str, index: usize, now: Instant) -> bool {
         if self.config.defs[index].companions.is_empty() { return false; }
-        let mut visits = self.visits.lock().unwrap();
+        let mut visits = self.visits.lock();
         if visits.len() > 1024 { visits.retain(|_, at| now.saturating_duration_since(*at) < COMPANION_WINDOW); }
         visits.insert((path.to_string(), index), now).is_none_or(|at| now.saturating_duration_since(at) >= COMPANION_WINDOW)
     }
@@ -957,7 +958,7 @@ impl Guard {
     /// visit's sweep. The guard to close it for.
     pub fn missed_companion(&self, m: &crate::live::ConnMeta, now: Instant) -> Option<usize> {
         let path = m.client.path.as_deref()?;
-        let visits = self.visits.lock().unwrap();
+        let visits = self.visits.lock();
         (0..self.config.defs.len()).find(|&index| {
             visits.get(&(path.to_string(), index)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW)
                 && self.unguarded_companion_of(m, index)
@@ -965,27 +966,27 @@ impl Guard {
     }
 
     fn bundle_of(&self, path: &str) -> Option<String> {
-        if let Some(cached) = self.bundles.lock().unwrap().get(path) { return cached.clone(); }
+        if let Some(cached) = self.bundles.lock().get(path) { return cached.clone(); }
         let found = bundle_identifier(path);
-        let mut bundles = self.bundles.lock().unwrap();
+        let mut bundles = self.bundles.lock();
         if bundles.len() > 512 { bundles.clear(); }
         bundles.insert(path.to_string(), found.clone());
         found
     }
 
     pub fn exit(&self, index: usize, node: &str) -> Option<Exit> {
-        self.exits.lock().unwrap().get(&(index, node.to_string())).cloned()
+        self.exits.lock().get(&(index, node.to_string())).cloned()
     }
 
     #[cfg(test)]
     pub(crate) fn record_exit_for_test(&self, index: usize, node: &str, state: State) {
-        self.exits.lock().unwrap().insert((index, node.to_string()),
+        self.exits.lock().insert((index, node.to_string()),
             Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: crate::live::now_ms() });
     }
 
     #[cfg(test)]
     pub(crate) fn record_exit_ips_for_test(&self, index: usize, node: &str, ips: &[&str]) {
-        self.exits.lock().unwrap().insert((index, node.to_string()), Exit {
+        self.exits.lock().insert((index, node.to_string()), Exit {
             state: State::Verified, ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(), error: None,
             checked: Instant::now(), checked_ms: crate::live::now_ms() });
     }
@@ -1002,20 +1003,20 @@ impl Guard {
 
     /// A connection through `node` failed: check it again soon, still trusting it meanwhile.
     pub fn mark_stale(&self, index: usize, node: &str) {
-        if let Some(e) = self.exits.lock().unwrap().get_mut(&(index, node.to_string())) {
+        if let Some(e) = self.exits.lock().get_mut(&(index, node.to_string())) {
             if let Some(earlier) = Instant::now().checked_sub(self.config.recheck / 2) { e.checked = e.checked.min(earlier); }
         }
     }
 
     pub fn note_use(&self, index: usize, node: &str) {
-        let mut used = self.used.lock().unwrap();
+        let mut used = self.used.lock();
         used.insert((index, node.to_string()), Instant::now());
         used.retain(|_, at| at.elapsed() < Duration::from_secs(1800));
     }
 
     /// Nodes of guard `index` used in the last ten minutes.
     pub fn recently_used(&self, index: usize) -> Vec<String> {
-        self.used.lock().unwrap().iter().filter(|((i, _), at)| *i == index && at.elapsed() < Duration::from_secs(600))
+        self.used.lock().iter().filter(|((i, _), at)| *i == index && at.elapsed() < Duration::from_secs(600))
             .map(|((_, node), _)| node.clone()).collect()
     }
 
@@ -1031,7 +1032,7 @@ impl Guard {
             self.count_block(index);
         }
         let ips = node.and_then(|n| self.exit(index, n)).map(|e| e.ips).unwrap_or_default();
-        let mut recent = self.recent.lock().unwrap();
+        let mut recent = self.recent.lock();
         let Some(queue) = recent.get_mut(index) else { return };
         // Refusals and requests held for an exit check each keep their own latest
         // RECENT_BLOCKS: an outage holds thousands of requests, and they must not push the
@@ -1047,51 +1048,51 @@ impl Guard {
 
     /// Ties the newest unlinked block for `target` to the request record it was logged as.
     pub fn link_block(&self, index: usize, target: &str, request: u64) {
-        let mut recent = self.recent.lock().unwrap();
+        let mut recent = self.recent.lock();
         let Some(queue) = recent.get_mut(index) else { return };
         if let Some(block) = queue.iter_mut().rev().find(|b| b.request.is_none() && b.target == target) { block.request = Some(request); }
     }
 
     /// Forgets every result, after a network change: exits and the real address may differ now.
     pub fn invalidate_all(&self) {
-        let mut epoch = self.network_epoch.lock().unwrap();
+        let mut epoch = self.network_epoch.lock();
         *epoch = epoch.wrapping_add(1);
-        let nodes: Vec<(usize, String)> = self.exits.lock().unwrap().drain().map(|(k, _)| k).collect();
-        *self.real.lock().unwrap() = None;
+        let nodes: Vec<(usize, String)> = self.exits.lock().drain().map(|(k, _)| k).collect();
+        *self.real.lock() = None;
         for (index, node) in nodes { self.close_guarded(index, &node); }
     }
 
     /// Keeps results of nodes whose definition did not change across a reload.
     pub fn inherit(&self, old: &Guard, unchanged: &dyn Fn(&str) -> bool) {
-        let old_exits = old.exits.lock().unwrap();
-        let mut exits = self.exits.lock().unwrap();
+        let old_exits = old.exits.lock();
+        let mut exits = self.exits.lock();
         for ((index, node), exit) in old_exits.iter() {
             let Some(def) = old.config.defs.get(*index) else { continue };
             let Some(new_index) = self.config.defs.iter().position(|d| d == def) else { continue };
             if unchanged(node) { exits.insert((new_index, node.clone()), exit.clone()); }
         }
-        *self.real.lock().unwrap() = old.real.lock().unwrap().clone();
+        *self.real.lock() = old.real.lock().clone();
         drop(exits);
         drop(old_exits);
         // What was learned about programs carries over too, by guard name: suspects, dismissals,
         // recent visits (companions), signatures, and the sweep's findings.
         let by_name = |index: usize| old.config.defs.get(index).and_then(|d| self.config.defs.iter().position(|n| n.name == d.name));
-        let mut suspects = self.suspects.lock().unwrap();
-        for (key, suspect) in old.suspects.lock().unwrap().iter() {
+        let mut suspects = self.suspects.lock();
+        for (key, suspect) in old.suspects.lock().iter() {
             let Some(index) = by_name(suspect.index) else { continue };
             let carried = Suspect { index, ..suspect.clone() };
             // One the new configuration names was confirmed: it is the service's now, not a suspect.
             if !self.named(&carried) { suspects.insert(key.clone(), carried); }
         }
-        self.dismissed.lock().unwrap().extend(old.dismissed.lock().unwrap().iter().cloned());
-        self.contacts.lock().unwrap().extend(old.contacts.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)));
-        let mut visits = self.visits.lock().unwrap();
-        for ((path, index), at) in old.visits.lock().unwrap().iter() {
+        self.dismissed.lock().extend(old.dismissed.lock().iter().cloned());
+        self.contacts.lock().extend(old.contacts.lock().iter().map(|(k, v)| (k.clone(), *v)));
+        let mut visits = self.visits.lock();
+        for ((path, index), at) in old.visits.lock().iter() {
             if let Some(index) = by_name(*index) { visits.insert((path.clone(), index), *at); }
         }
-        self.teams.lock().unwrap().extend(old.teams.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())));
-        let old_monitor = old.monitor.lock().unwrap();
-        let mut monitor = self.monitor.lock().unwrap();
+        self.teams.lock().extend(old.teams.lock().iter().map(|(k, v)| (k.clone(), v.clone())));
+        let old_monitor = old.monitor.lock();
+        let mut monitor = self.monitor.lock();
         monitor.audited = old_monitor.audited;
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
@@ -1106,11 +1107,11 @@ impl Guard {
     }
 
     fn lock_for(&self, index: usize, node: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.locks.lock().unwrap().entry((index, node.to_string())).or_default().clone()
+        self.locks.lock().entry((index, node.to_string())).or_default().clone()
     }
 
     fn record(&self, index: usize, node: &str, exit: Exit, epoch: u64) {
-        let current = self.network_epoch.lock().unwrap();
+        let current = self.network_epoch.lock();
         if *current != epoch { return; }
         // A check that could not measure (probe timed out, TLS reset) says nothing about the
         // exit. While the last verified result is still valid it stands: no connection is closed
@@ -1118,7 +1119,7 @@ impl Guard {
         // (it starts at half the interval) and only a wrong exit, or no success before the
         // result expires, revokes it.
         if exit.state == State::Failed {
-            let exits = self.exits.lock().unwrap();
+            let exits = self.exits.lock();
             if let Some(was) = exits.get(&(index, node.to_string())).filter(|w| w.state == State::Verified && w.checked.elapsed() < self.config.recheck) {
                 let age = was.checked.elapsed().as_secs();
                 drop(exits);
@@ -1128,7 +1129,7 @@ impl Guard {
             }
             drop(exits);
         }
-        let was = self.exits.lock().unwrap().insert((index, node.to_string()), exit.clone());
+        let was = self.exits.lock().insert((index, node.to_string()), exit.clone());
         let def = &self.config.defs[index];
         let ips: Vec<String> = exit.ips.iter().map(ToString::to_string).collect();
         let changed = was.as_ref().map(|w| (w.state, w.ips.clone())) != Some((exit.state, exit.ips.clone()));
@@ -1166,13 +1167,13 @@ impl Guard {
     }
 
     /// Finds this machine's own address again on the next check.
-    pub fn forget_real(&self) { *self.real.lock().unwrap() = None; }
+    pub fn forget_real(&self) { *self.real.lock() = None; }
 
     async fn check(&self, router: &crate::router::Router, index: usize, node: &str, force: bool) {
         let lock = self.lock_for(index, node);
         let _held = lock.lock().await;
         if !force && self.allows(index, node) && !self.wants_refresh(index, node) { return; }
-        let epoch = *self.network_epoch.lock().unwrap();
+        let epoch = *self.network_epoch.lock();
         let def = self.config.defs[index].clone();
         // The probes (each its own connection) and the look-up of this machine's own address
         // run at once: a check takes about one probe, so a guarded request that waits for it
@@ -1231,12 +1232,12 @@ impl Guard {
 
     /// This machine's own public addresses, found over DIRECT and kept until the network changes.
     pub async fn real_addresses(&self, router: &crate::router::Router) -> Vec<IpAddr> {
-        if let Some((ips, at)) = self.real.lock().unwrap().clone() {
+        if let Some((ips, at)) = self.real.lock().clone() {
             if at.elapsed() < Duration::from_secs(600) { return ips; }
         }
         let _held = self.real_lock.lock().await;
-        let epoch = *self.network_epoch.lock().unwrap();
-        if let Some((ips, at)) = self.real.lock().unwrap().clone() {
+        let epoch = *self.network_epoch.lock();
+        if let Some((ips, at)) = self.real.lock().clone() {
             if at.elapsed() < Duration::from_secs(600) { return ips; }
         }
         let mut ips = Vec::new();
@@ -1250,17 +1251,17 @@ impl Guard {
             ips.extend([v4, v6].into_iter().filter_map(|r| r.ok().map(|(ip, _)| ip)));
         }
         // Not knowing the real address only drops the extra leak test; ranges still apply.
-        let current = self.network_epoch.lock().unwrap();
-        if *current == epoch && !ips.is_empty() { *self.real.lock().unwrap() = Some((ips.clone(), Instant::now())); }
+        let current = self.network_epoch.lock();
+        if *current == epoch && !ips.is_empty() { *self.real.lock() = Some((ips.clone(), Instant::now())); }
         ips
     }
 
-    pub fn known_real(&self) -> Vec<IpAddr> { self.real.lock().unwrap().as_ref().map(|r| r.0.clone()).unwrap_or_default() }
+    pub fn known_real(&self) -> Vec<IpAddr> { self.real.lock().as_ref().map(|r| r.0.clone()).unwrap_or_default() }
 
     pub fn status_json(&self, nodes: &dyn Fn(&str) -> Vec<String>) -> String {
         use crate::live::json_str;
-        let exits = self.exits.lock().unwrap();
-        let locks = self.locks.lock().unwrap();
+        let exits = self.exits.lock();
+        let locks = self.locks.lock();
         let guards: Vec<String> = self.config.defs.iter().enumerate().map(|(index, d)| {
             let sources: Vec<&String> = if d.route { d.nodes.iter().collect() } else { (!d.policy.is_empty()).then_some(&d.policy).into_iter().collect() };
             let mut shown: Vec<String> = Vec::new();
@@ -1283,7 +1284,7 @@ impl Guard {
                     exit.map_or("null".into(), |e| e.checked_ms.to_string()),
                     exit.and_then(|e| e.error.as_deref()).map_or("null".into(), json_str))
             }).collect();
-            let recent: Vec<String> = self.recent.lock().unwrap().get(index).map(|q| q.iter().rev().map(|b| format!(
+            let recent: Vec<String> = self.recent.lock().get(index).map(|q| q.iter().rev().map(|b| format!(
                 "{{\"time_ms\":{},\"target\":{},\"node\":{},\"ips\":[{}],\"reason\":{},\"process\":{},\"process_path\":{},\"pid\":{},\"network\":\"{}\",\"request_id\":{}}}",
                 b.time_ms, json_str(&b.target), b.node.as_deref().map_or("null".into(), json_str),
                 b.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), json_str(&b.reason),
@@ -1361,7 +1362,7 @@ pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &
     let kind: u8 = if family == ExitFamily::V6 { 28 } else { 1 };
     let key = (node.to_string(), name.clone(), kind);
     let cache = CACHE.get_or_init(Default::default);
-    if let Some((ip, until)) = cache.lock().unwrap().get(&key) { if Instant::now() < *until { return Ok(*ip); } }
+    if let Some((ip, until)) = cache.lock().get(&key) { if Instant::now() < *until { return Ok(*ip); } }
     let record = if kind == 28 { "AAAA" } else { "A" };
     let google = async {
         let path = format!("/resolve?name={name}&type={record}");
@@ -1373,7 +1374,7 @@ pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &
     };
     let body = match google.await { Ok(body) => body, Err(first) => cloudflare.await.map_err(|second| anyhow!("{first:#}; {second:#}"))? };
     let (ip, ttl) = dns_answer(&body, kind).ok_or_else(|| anyhow!("no {record} address for {name}"))?;
-    let mut cache = cache.lock().unwrap();
+    let mut cache = cache.lock();
     if cache.len() > 2048 { let now = Instant::now(); cache.retain(|_, (_, until)| now < *until); }
     cache.insert(key, (ip, Instant::now() + Duration::from_secs(ttl.clamp(30, 300))));
     Ok(ip)
@@ -1396,9 +1397,9 @@ pub fn rule_name(guard: &str) -> String { format!("GUARD,{guard}") }
 pub fn cached_bundle_identifier(path: &str) -> Option<String> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Option<String>>>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().unwrap().get(path) { return hit.clone(); }
+    if let Some(hit) = cache.lock().get(path) { return hit.clone(); }
     let found = bundle_identifier(path);
-    let mut cache = cache.lock().unwrap();
+    let mut cache = cache.lock();
     if cache.len() > 1024 { cache.clear(); }
     cache.insert(path.to_string(), found.clone());
     found
@@ -2316,7 +2317,7 @@ mod tests {
         assert!(GuardConfig::default().set("m = domains=x.com, ports=443, policy=P, expect-ip=1.2.3.4").is_err(), "ports needs apps");
         assert!(GuardConfig::default().set("m = apps=a, ports=0, policy=P, expect-ip=1.2.3.4").is_err());
         let g = Guard::new(c);
-        g.bundles.lock().unwrap().insert("/x/WebKit.Networking".into(), Some("com.apple.webkit.networking".into()));
+        g.bundles.lock().insert("/x/WebKit.Networking".into(), Some("com.apple.webkit.networking".into()));
         assert_eq!(g.matches(&Target::new("pixel.mailer.example", 443), Some("/x/WebKit.Networking")), Some(0));
         assert_eq!(g.matches(&Target::new("imap.mail.example", 993), Some("/x/WebKit.Networking")), None, "IMAP stays out");
         assert_eq!(g.matches(&Target::new("openai.com", 993), None), Some(0), "domains match on any port");

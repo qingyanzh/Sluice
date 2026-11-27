@@ -10,7 +10,8 @@
 //! over the stream cipher, without the TCP obfuscation layer.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
@@ -946,7 +947,7 @@ impl SsrServer {
         let iv_len = iv_len(&c.method);
         let iv = random_bytes(iv_len);
         let obfs_overhead = Obfs::overhead(&c.obfs);
-        let ids = self.ids.lock().unwrap().next();
+        let ids = self.ids.lock().next();
         let mut protocol: Box<dyn Protocol> = match c.protocol.as_str() {
             "auth_aes128_md5" => Box::new(AuthAes128::new(false, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
             "auth_aes128_sha1" => Box::new(AuthAes128::new(true, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
@@ -992,9 +993,9 @@ impl SsrServer {
                 loop {
                     let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
                     let mut out = Vec::with_capacity(n + 64);
-                    protocol.lock().unwrap().encode(&buf[..n], &mut out);
+                    protocol.lock().encode(&buf[..n], &mut out);
                     encrypt(&mut out);
-                    let wire = obfs.lock().unwrap().encode(&out);
+                    let wire = obfs.lock().encode(&out);
                     if wr.write_all(&wire).await.is_err() { return; }
                 }
                 let _ = wr.shutdown().await;
@@ -1024,7 +1025,7 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
         let n = rd.read(&mut buf).await?;
         if n == 0 { return Ok(()); }
         raw.extend_from_slice(&buf[..n]);
-        let mut payload = obfs.lock().unwrap().decode(&mut raw)?;
+        let mut payload = obfs.lock().decode(&mut raw)?;
         if decrypt.is_none() {
             let need = iv_len - server_iv.len();
             let take = need.min(payload.len());
@@ -1035,7 +1036,7 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
         (decrypt.as_mut().unwrap())(&mut payload);
         framed.extend(payload);
         let mut plain = Vec::new();
-        protocol.lock().unwrap().decode(&mut framed, &mut plain)?;
+        protocol.lock().decode(&mut framed, &mut plain)?;
         if !plain.is_empty() { out.write_all(&plain).await?; }
     }
 }

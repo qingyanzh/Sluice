@@ -277,7 +277,7 @@ async fn subnet_changes_route_in_order_without_reloading_and_exposes_parameters(
 fn smart_reload_preserves_only_unchanged_proxy_identity() {
     let old = router("[Proxy]\nA = trojan,a.example,443,password=old\nB = trojan,b.example,443,password=keep\nRemoved = trojan,removed.example,443,password=gone\n[Proxy Group]\nSmart = smart,B,A,Removed\n[Rule]\nFINAL,Smart\n");
     {
-        let mut quality = old.quality.lock().unwrap();
+        let mut quality = old.quality.lock();
         for _ in 0..12 { quality.record("A", Some("site.test"), Some(20000)); }
         quality.record("B", Some("site.test"), None);
         quality.record("Removed", Some("site.test"), None);
@@ -317,7 +317,7 @@ async fn smart_retries_a_failed_handshake_through_select_and_subnet_and_observes
     assert_eq!(r.decide(&target).await.unwrap().outbound, "Good");
     assert_eq!(r.groups()[0].selected, "Good");
     assert_eq!(r.decide(&target).await.unwrap().path, vec!["Main", "Network", "Pool", "Adaptive", "Good"]);
-    let sites = r.quality.lock().unwrap();
+    let sites = r.quality.lock();
     assert_eq!(sites.candidates(&["Bad".into(), "Good".into()], "Bad", Some("target.test"), &[])[0], "Good");
     for member in ["DIRECT", "REJECT", "Nested"] {
         let cfg = Config::parse(&format!("[Proxy Group]\nNested = select,DIRECT\nSmart = smart,{member}\n[Rule]\nFINAL,Smart\n")).unwrap();
@@ -378,7 +378,7 @@ fn persistent_balance_is_stable_across_order_and_avoids_failed_nodes() {
         assert_eq!(reordered.resolve_for("Pool",Some(&target)).unwrap(),name);
     }
     assert_eq!(selected.len(),3);
-    first.latency.write().unwrap().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
+    first.latency.write().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
     for i in 0..100 {assert_ne!(first.resolve_for("Pool",Some(&Target::new(&format!("site-{i}.example"),443))).unwrap(),"B");}
 }
 
@@ -588,7 +588,7 @@ async fn probes_reject_http_errors_and_redirects_instead_of_recording_fast_succe
     for status in [302, 403, 407, 500] {
         let error = r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.err().unwrap();
         assert!(error.to_string().contains(&format!("HTTP {status}")));
-        assert!(r.latency.read().unwrap()["DIRECT"].latency_ms.is_none());
+        assert!(r.latency.read()["DIRECT"].latency_ms.is_none());
     }
     assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.unwrap().status, 204);
     server.await.unwrap();
@@ -658,7 +658,7 @@ async fn health_errors_are_stored_exposed_and_inherited() {
     assert!(r.check_group("missing").await.is_none());
     let chained = HealthCheck::from_result(Err(anyhow!("bad signature").context("TLS handshake")));
     assert_eq!(chained.error.as_deref(), Some("TLS handshake: bad signature"));
-    r.latency.write().unwrap().insert("REJECT".into(), HealthCheck::from_result(Ok(12)));
+    r.latency.write().insert("REJECT".into(), HealthCheck::from_result(Ok(12)));
     let status = &r.groups()[0].options[0];
     assert_eq!(status.latency, Some(Some(12)));
     assert!(status.error.is_none());
@@ -815,7 +815,7 @@ FINAL,DIRECT
 async fn rule_set_with_extended_lines() {
     let r = router("[Rule]\nRULE-SET,inline.list,REJECT\nFINAL,DIRECT\n");
     let set = r.rule_sets().pop().unwrap();
-    *set.data.write().unwrap() = crate::ruleset::SetData::parse("PROCESS-NAME,curl\nDST-PORT,22\n", crate::ruleset::SetKind::Rules).0;
+    *set.data.write() = crate::ruleset::SetData::parse("PROCESS-NAME,curl\nDST-PORT,22\n", crate::ruleset::SetKind::Rules).0;
     let ctx = || ConnInfo::new(Proto::Tcp, None, None, 0).with_process("curl");
     assert_eq!(decide_ctx(&r, "x.org", ctx()).await, "RULE-SET,inline.list");
     let other = ConnInfo::new(Proto::Tcp, None, None, 0).with_process("wget");
@@ -873,7 +873,7 @@ async fn native_geosite_routes_domains_and_combinations() {
     let sets = r.rule_sets();
     assert_eq!(sets.len(), 1, "repeated categories share a loaded database view");
     assert_eq!(sets[0].source, "local.dat");
-    *sets[0].data.write().unwrap() = crate::geosite::parse(&crate::geosite::tests::fixture(), "category-ads-all").unwrap();
+    *sets[0].data.write() = crate::geosite::parse(&crate::geosite::tests::fixture(), "category-ads-all").unwrap();
     for domain in ["x.ads.example", "exact.example", "ad12.example.org", "ad-keyword.test"] {
         let (rule, outbound) = decide(&r, domain).await;
         assert!(rule.starts_with("AND,((GEOSITE,category-ads-all)"));
@@ -884,7 +884,7 @@ async fn native_geosite_routes_domains_and_combinations() {
     assert_eq!(decide(&r, "1.1.1.1").await.1, "DIRECT");
     let inverted = router("[Rule]\nGEOSITE,!category-ads-all,REJECT\nFINAL,DIRECT\n");
     assert_eq!(decide(&inverted, "normal.example").await.1, "DIRECT", "unloaded negated sets never match");
-    *inverted.rule_sets()[0].data.write().unwrap() = crate::geosite::parse(&crate::geosite::tests::fixture(), "!category-ads-all").unwrap();
+    *inverted.rule_sets()[0].data.write() = crate::geosite::parse(&crate::geosite::tests::fixture(), "!category-ads-all").unwrap();
     assert_eq!(decide(&inverted, "normal.example").await.1, "REJECT");
     assert_eq!(decide(&inverted, "ads.example").await.1, "DIRECT");
     assert_eq!(decide(&inverted, "1.1.1.1").await.1, "DIRECT");

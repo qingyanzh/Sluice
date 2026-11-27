@@ -168,14 +168,14 @@ fn build_messages(session: u32, target: &Target, payload: &[u8], max: usize, msg
 /// Routes incoming datagrams of one connection to their UDP sessions.
 #[derive(Default)]
 struct UdpDemux {
-    sessions: std::sync::Mutex<HashMap<u32, tokio::sync::mpsc::Sender<Packet>>>,
+    sessions: parking_lot::Mutex<HashMap<u32, tokio::sync::mpsc::Sender<Packet>>>,
 }
 
 async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
     let mut partial = crate::udp::DatagramFragments::default();
     while let Ok(raw) = conn.read_datagram().await {
         let Some(m) = parse_message(&raw) else { continue };
-        let tx = demux.sessions.lock().unwrap().get(&m.session).cloned();
+        let tx = demux.sessions.lock().get(&m.session).cloned();
         let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
         if let Some(packet) = partial.feed((m.session, m.msg_id), m.frag_id, m.frag_count,
             Target::new(&m.host, m.port), &m.data, std::time::Instant::now()) {
@@ -367,7 +367,7 @@ impl HysteriaServer {
             bail!("hysteria server refused UDP: {message}");
         }
         let (in_tx, mut in_rx) = tokio::sync::mpsc::channel(256);
-        demux.sessions.lock().unwrap().insert(session, in_tx);
+        demux.sessions.lock().insert(session, in_tx);
         let (app, mut side) = pipe_pair();
         let first_id = self.msg_id.fetch_add(1, Ordering::Relaxed);
         tokio::spawn(async move {
@@ -395,7 +395,7 @@ impl HysteriaServer {
                     r = recv.read(&mut hold) => if !matches!(r, Ok(Some(_))) { break },
                 }
             }
-            demux.sessions.lock().unwrap().remove(&session);
+            demux.sessions.lock().remove(&session);
             let _ = send.finish();
         });
         Ok(app)
@@ -721,7 +721,7 @@ mod peer_tests {
         let UdpPipe { tx, rx } = pipe;
         drop(rx);
         tokio::time::timeout(Duration::from_secs(2), async {
-            while !demux.sessions.lock().unwrap().is_empty() { tokio::task::yield_now().await; }
+            while !demux.sessions.lock().is_empty() { tokio::task::yield_now().await; }
         }).await.unwrap();
         drop(tx);
         peer.abort();

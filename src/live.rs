@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+use parking_lot::Mutex;
 use std::task::Waker;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -83,7 +84,7 @@ impl LiveConn {
 
     /// Remembers who to wake if the connection is closed while I/O is pending.
     pub(crate) fn park(&self, w: &Waker) {
-        let mut ws = self.wakers.lock().unwrap();
+        let mut ws = self.wakers.lock();
         if !ws.iter().any(|x| x.will_wake(w)) {
             if ws.len() >= 4 {
                 ws.remove(0);
@@ -105,7 +106,7 @@ impl LiveConn {
 
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        for w in self.wakers.lock().unwrap().drain(..) {
+        for w in self.wakers.lock().drain(..) {
             w.wake();
         }
     }
@@ -134,7 +135,7 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
     });
     if c.meta.lookup.is_some() { spawn_identifier(); }
     {
-        let mut active = ACTIVE.lock().unwrap();
+        let mut active = ACTIVE.lock();
         active.insert(c.id, c.clone());
         // Publish before another thread can observe and unregister this connection.
         publish("conn_open", &conn_json(&c));
@@ -170,18 +171,18 @@ static HELD: Mutex<Vec<(bool, u16)>> = Mutex::new(Vec::new());
 pub struct HeldPort((bool, u16));
 
 pub fn hold_port(udp: bool, port: u16) -> HeldPort {
-    HELD.lock().unwrap().push((udp, port));
+    HELD.lock().push((udp, port));
     HeldPort((udp, port))
 }
 
 impl Drop for HeldPort {
     fn drop(&mut self) {
-        let mut held = HELD.lock().unwrap();
+        let mut held = HELD.lock();
         if let Some(i) = held.iter().position(|p| *p == self.0) { held.swap_remove(i); }
     }
 }
 
-pub fn held_ports() -> Vec<(bool, u16)> { HELD.lock().unwrap().clone() }
+pub fn held_ports() -> Vec<(bool, u16)> { HELD.lock().clone() }
 
 /// Whether a flow's `network` (`Proto::name`: TCP, HTTP, HTTPS, UDP, QUIC) runs over UDP.
 fn is_udp(network: &str) -> bool { network.eq_ignore_ascii_case("udp") || network.eq_ignore_ascii_case("quic") }
@@ -195,7 +196,7 @@ pub fn carried_ports() -> std::collections::HashSet<(bool, u16)> {
 }
 
 pub fn unregister(id: u64) {
-    if let Some(c) = ACTIVE.lock().unwrap().remove(&id) {
+    if let Some(c) = ACTIVE.lock().remove(&id) {
         c.meta.traffic.end();
         publish("conn_close", &conn_json(&c));
     }
@@ -209,7 +210,7 @@ pub fn unregister(id: u64) {
 /// connections listed from its own thread; otherwise one test's reroute closed another test's
 /// connection (`inheriting_global_mode_does_not_close_guarded_connections` failed at random).
 pub fn active() -> Vec<Arc<LiveConn>> {
-    let all = ACTIVE.lock().unwrap();
+    let all = ACTIVE.lock();
     #[cfg(test)]
     { let me = std::thread::current().id(); all.values().filter(|c| c.test_thread == me).cloned().collect() }
     #[cfg(not(test))]
@@ -218,7 +219,7 @@ pub fn active() -> Vec<Arc<LiveConn>> {
 
 /// Closes one connection; false if no such id is open.
 pub fn close(id: u64) -> bool {
-    let c = ACTIVE.lock().unwrap().get(&id).cloned();
+    let c = ACTIVE.lock().get(&id).cloned();
     c.inspect(|c| c.close()).is_some()
 }
 

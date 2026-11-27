@@ -1,6 +1,7 @@
 //! Local HTTP and SOCKS5 proxy listeners.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
@@ -389,10 +390,10 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                         // the association's receiver keeps dropping that destination's replies
                         // until the client sends to it again and it is routed afresh.
                         if flows.remove(&key).is_some_and(|flow| !flow.is_closed()) {
-                            live_flows.lock().unwrap().remove(&key);
+                            live_flows.lock().remove(&key);
                         }
                     }
-                    let mut markers = live_flows.lock().unwrap();
+                    let mut markers = live_flows.lock();
                     if markers.len() > 2 * MAX_UDP_FLOWS { markers.retain(|_, flow| !flow.is_closed()); }
                     drop(markers);
                     rejected.retain(|_, at: &mut tokio::time::Instant| at.elapsed() < REJECTED_UDP_RETRY);
@@ -500,7 +501,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             if !sent { continue; }
             let flow = flows.entry(key.clone()).or_insert_with(|| {
                 let flow = crate::live::UdpLive::new(meta);
-                live_flows.lock().unwrap().insert(key.clone(), flow.0.clone());
+                live_flows.lock().insert(key.clone(), flow.0.clone());
                 flow
             });
             flow.add(payload_len, 0);
@@ -512,11 +513,11 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             tokio::spawn(async move {
                 while let Some(p) = rx.recv().await {
                     let from = alias.clone().unwrap_or(p.addr);
-                    if live_flows.lock().unwrap().get(&from.to_string()).is_some_and(|flow| flow.is_closed()) {
+                    if live_flows.lock().get(&from.to_string()).is_some_and(|flow| flow.is_closed()) {
                         continue;
                     }
                     crate::stats::add_down(p.data.len());
-                    if let Some(flow) = live_flows.lock().unwrap().get(&from.to_string()) {
+                    if let Some(flow) = live_flows.lock().get(&from.to_string()) {
                         flow.add(0, p.data.len());
                     }
                     let mut out = vec![0u8, 0, 0];
@@ -668,7 +669,7 @@ mod tests {
         let router = Arc::new(Router::new(&cfg).unwrap());
         router.set_network_environment(Default::default());
         let (_peer, outbound) = tokio::io::duplex(1024);
-        *router.test_streams.lock().unwrap() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
+        *router.test_streams.lock() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
         let (_client, server) = tokio::io::duplex(65536);
         tokio::time::timeout(Duration::from_secs(1), open_after_name(
             server, &router, &Target::new("192.0.2.1", 443), ConnInfo::default(),
@@ -896,7 +897,7 @@ mod tests {
         let router = Arc::new(Router::new(&cfg).unwrap());
         router.set_network_environment(Default::default());
         let (peer, outbound) = tokio::io::duplex(65536);
-        *router.test_streams.lock().unwrap() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
+        *router.test_streams.lock() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
         (router, peer)
     }
 
@@ -992,7 +993,7 @@ mod tests {
         let closed = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
         assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "closed: the app asks DNS again");
         server.await.unwrap().unwrap();
-        assert!(router.test_streams.lock().unwrap().as_ref().is_some_and(|q| q.len() == 1), "nothing was opened");
+        assert!(router.test_streams.lock().as_ref().is_some_and(|q| q.len() == 1), "nothing was opened");
         assert!(pool.stats().stale_refused.load(std::sync::atomic::Ordering::Relaxed) >= 1);
         assert_eq!(pool.stats().dial_refused.load(std::sync::atomic::Ordering::Relaxed), 0, "refused at the gate, not at the last check");
     }

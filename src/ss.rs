@@ -467,7 +467,8 @@ mod tests {
     async fn hysteria2_relay_hops_ports_after_real_http3_auth_without_losing_udp_session() {
         use std::collections::{HashMap, HashSet};
         use std::net::SocketAddr;
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
+        use parking_lot::Mutex;
         use std::time::Duration;
         use tokio::net::UdpSocket;
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
@@ -523,7 +524,7 @@ mod tests {
                 let (target, offset) = parse_socks_addr(&plain).unwrap();
                 assert_eq!(target.host_str(), "127.0.0.1");
                 assert!(ports.contains(&target.port));
-                observations.lock().unwrap().insert(target.port);
+                observations.lock().insert(target.port);
                 let path = (client, target.port);
                 if let std::collections::hash_map::Entry::Vacant(slot) = paths.entry(path) {
                     let forward = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -561,7 +562,7 @@ mod tests {
             assert_eq!(received.data, payload);
             tokio::time::sleep(Duration::from_millis(1100)).await;
         }
-        assert_eq!(*observed.lock().unwrap(), HashSet::from(ports));
+        assert_eq!(*observed.lock(), HashSet::from(ports));
         stop_tx.send(()).unwrap();
         peer.await.unwrap(); relay.abort();
     }
