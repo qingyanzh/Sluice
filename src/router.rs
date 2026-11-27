@@ -495,17 +495,17 @@ impl Router {
 
 
     pub(crate) fn country(&self, ip: IpAddr) -> Option<String> {
-        let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?;
-        country.country?.iso_code.map(str::to_string)
+        let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?.decode().ok()??;
+        country.country.iso_code.map(str::to_string)
     }
 
     pub(crate) fn asn_of(&self, ip: IpAddr) -> Option<u32> {
-        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
+        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?.decode().ok()??;
         asn.autonomous_system_number
     }
 
     pub(crate) fn asn_organization(&self, ip: IpAddr) -> Option<String> {
-        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?;
+        let asn: maxminddb::geoip2::Asn = self.asn.as_ref()?.lookup(ip).ok()?.decode().ok()??;
         asn.autonomous_system_organization.map(String::from)
     }
     pub(crate) fn script_network(&self) -> serde_json::Value {

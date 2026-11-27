@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use anyhow::{anyhow, bail, Result};
-use serde_yaml::Value;
+use serde_norway::Value;
 
 use crate::config::ProxyDef;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
@@ -17,7 +17,7 @@ pub fn looks_like(text: &str) -> bool {
 
 /// Parses a YAML profile with `<<: *anchor` merge keys applied, as Clash does.
 pub(crate) fn load(text: &str) -> Result<Value> {
-    let mut doc: Value = serde_yaml::from_str(text).map_err(|e| anyhow!("YAML: {e}"))?;
+    let mut doc: Value = serde_norway::from_str(text).map_err(|e| anyhow!("YAML: {e}"))?;
     doc.apply_merge().map_err(|e| anyhow!("YAML merge: {e}"))?;
     Ok(doc)
 }

@@ -24,6 +24,9 @@ jobs:
           sudo xcode-select -s "$xcode"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Advisories, licenses and sources of the core's dependencies (deny.toml).
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
       - run: bash scripts/ci/test_tun_lifecycle.sh
       - run: python3 scripts/ci/test-appcasts.py
       - name: Smart-profile templates match scripts/templates.py
@@ -106,6 +109,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+      - uses: taiki-e/install-action@cargo-deny
+      - run: cargo deny check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
 

@@ -209,7 +209,7 @@
 
 未完成：
 1. ✅ **合并与收尾**（2026-11-27）：分支已合并，`perf-check.py --save` 重记基线（负载约 8，aes-128-gcm 1205→1740 Mbps，直连 5742→6213 Mbps，规则判断、载入、chacha20、每连接内存持平），worktree 与分支 `perf/kernel-locks` 已删除。
-2. **依赖审计**（安装 `cargo-deny` 需用户同意）：内核和服务端各配一份，加进 CI。`serde_yaml` 0.9 已归档，换成维护中的替代，用节点对照语料证明解析结果不变。
+2. ✅ **依赖审计**（2026-11-27）：内核与服务端各有 `deny.toml`，CI 的 `build`、`server` 两个任务都跑 `cargo deny check`；安全公告清零，`serde_yaml` 换成 `serde_norway`。见开发记录。
 3. **恢复代码审查**：`3ab1c6b..HEAD` 一直没审过。按 Helper、Tunnel、内核路由与守护、菜单 IPC、其余内核、服务端、界面的顺序分块审。
 4. **恢复 CI**（需用户决定）：启用 `CI` 工作流，把发布时排除的 7 组真实内核 Swift 测试也放进去；以后发布前必须全绿。
 5. **性能基线测试**：在 `swift test` 里给请求合并、测速结果应用、策略组更新、请求筛选测耗时并设上限，作为第 6 项改动前后的对照。
@@ -284,6 +284,14 @@
 - **原因**：Helper 用 `FileHandle.read(upToCount: 64 * 1024)` 读内核的输出管道，这个调用在管道上要凑满 64 KB 或遇到 EOF 才返回（脚本复现：子进程输出一行后睡 4 秒，读取在 4.0 秒、进程退出时才返回）。内核运行期间，最近最多 64 KB 的日志一直留在 Helper 内存里：诊断包缺最近几分钟，应用在事件流不可用时跟读 `core.log` 也看不到。内核退出时会读到 EOF，所以启动失败的原因不受影响。
 - **修复**：`SluiceHelper/main.swift` 新增 `drainPipe`，用 `read(2)` 读到多少写多少，EINTR 重试，0 为 EOF；内核输出排空改用它。其他 `read(upToCount:)` 都是读普通文件或读到结尾，不受影响。
 - **测试**：`CoreLogWriterTests.testOutputReachesTheFileWhileTheProcessKeepsRunning`（子进程输出一行后不退出，5 秒内必须出现在文件里），原有的排空测试改用 `drainPipe`。`swift test --filter SluiceHelperTests` 54 项通过。没有在真机 Helper 上验证（本机不碰 Helper），未打包。
+
+### 2026-11-27 依赖审计：cargo-deny 进 CI，安全公告清零
+
+- **工具**：安装 `cargo-deny` 0.22。根目录 `deny.toml`（只看 macOS 两个目标）和 `server/deny.toml`（Linux 两个目标加 macOS）：安全公告、不健全（unsound）和停止维护一律失败，例外须写进 `ignore` 并注明理由（目前为空）；许可证白名单；只允许 crates.io；重复版本只警告。CI 的 `build` 与 `server` 任务用 `taiki-e/install-action` 安装后运行（`cargo-deny-action` 是 Docker 动作，macOS 运行器跑不了）。根 `Cargo.toml` 加 `publish = false`。
+- **内核查出并修复**：`russh` 0.54→0.65（8 条公告，含预认证内存分配和解压无上限；`check_server_key` 现在收到 `PublicKeyOrCertificate`，主机证书按它所认证的密钥核对固定指纹或 known_hosts，与普通主机密钥同一规则）；随之 `ml-kem` 0.2→0.3（REALITY 的 X25519MLKEM768，新增往返测试 `the_mlkem_share_uses_the_standard_encodings_and_decapsulates_a_server_ciphertext`，校验 1184/1088 字节编码与解封装）；`maxminddb` 0.24→0.33（`open_mmap` 不健全；查询改为 `lookup(ip)?.decode()`）；`chrono` 停止维护，`croner` 5 改用 `jiff` 后端，定时脚本改用 `jiff`；`url` 2.5.9、`etherparse` 0.20.4、`heapless` 0.9.4（经 smoltcp，9 条不健全）。`rsa` 的 Marvin 与 `crypto-bigint` 的计时问题随 `russh` 升级消失。
+- **服务端查出并修复**：`lettre` 0.11.24（6 条 SMTP 公告）、`rusqlite` 0.37→0.43（捆绑 SQLite 的 CVE；`pragma_update` 不再收 `usize`）、`axum-server` 0.7→0.9（去掉停止维护的 `rustls-pemfile`）、`url` 2.5.9。
+- **serde_yaml**：换成 `serde_norway` 0.9.42（serde_yaml 0.9 的维护延续，同一 API 与 libyaml 移植）。用 CI 的公开语料（`fetch_compat_corpus.py`，16 份）加节点对照夹具、两套模板、本地检查夹具共 20 个文件，新旧内核 `sluice import-nodes` 输出逐字节相同。
+- **验证**：GeoIP 用 308 个地址（含 IPv6）比较新旧内核 `sluice route` 的 `GEOIP,CN` 判断，结果全部相同。内核 740 项通过、1 项忽略，全目标 Clippy 通过，`cargo deny check` 四项全过；服务端 67 项、Clippy、`cargo deny check` 通过。SSH 和 REALITY 没有和真实服务端互通（CI 的 `interop` 覆盖，需手动触发）。
 
 ### 2026-11-27 合并全面优化第一批
 

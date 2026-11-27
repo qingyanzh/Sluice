@@ -373,15 +373,15 @@ mod phase_two_tests {
     }
     #[test]
     fn script_dns_answers_are_exclusive_and_typed_and_cron_uses_fixed_clock() {
-        use chrono::TimeZone;
         assert!(matches!(dns::answer(&json!({"address":"203.0.113.8"})).unwrap(),dns::Answer::Addresses(_,None)));
         assert!(matches!(dns::answer(&json!({"addresses":["203.0.113.8","2001:db8::8"],"ttl":30})).unwrap(),dns::Answer::Addresses(_,Some(30))));
         assert!(matches!(dns::answer(&json!({"server":"1.1.1.1"})).unwrap(),dns::Answer::Servers(_)));
         assert!(matches!(dns::answer(&json!({})).unwrap(),dns::Answer::Fallback));
         for v in [json!({"address":"1.1.1.1","server":"8.8.8.8"}),json!({"address":"bad"}),json!({"addresses":[]}),json!({"address":"1.1.1.1","ttl":-1})] {assert!(dns::answer(&v).is_err());}
-        let start=chrono::Utc.with_ymd_and_hms(2026,11,21,10,0,29).unwrap();
-        assert_eq!(parse_cron("*/10 * * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),chrono::Utc.with_ymd_and_hms(2026,11,21,10,0,30).unwrap());
-        assert_eq!(parse_cron("5 * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),chrono::Utc.with_ymd_and_hms(2026,11,21,10,5,0).unwrap());
+        let at=|t:&str| t.parse::<jiff::Timestamp>().unwrap().in_tz("UTC").unwrap();
+        let start=at("2026-11-21T10:00:29Z");
+        assert_eq!(parse_cron("*/10 * * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),at("2026-11-21T10:00:30Z"));
+        assert_eq!(parse_cron("5 * * * *").unwrap().find_next_occurrence(&start,false).unwrap(),at("2026-11-21T10:05:00Z"));
     }
     #[tokio::test]
     async fn script_events_notifications_are_buffered_and_recursion_is_rejected() {

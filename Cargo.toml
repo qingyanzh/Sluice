@@ -3,6 +3,7 @@ name = "sluice"
 version = "2.0.5"
 edition = "2021"
 description = "Rule-based network proxy"
+publish = false
 
 [lib]
 crate-type = ["rlib", "staticlib"]
@@ -24,7 +25,7 @@ hex = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "0.26"
-maxminddb = "0.24"
+maxminddb = "0.33"
 socket2 = { version = "0.6", features = ["all"] }
 ipstack = "1.0.1"
 ipnet = "2"
@@ -62,19 +63,20 @@ fancy-regex = "0.19"
 ring = "0.17"
 # mihomo `.mrs` rule sets are zstd-compressed.
 ruzstd = "0.9.1"
-serde_yaml = "0.9"
+# Maintained continuation of serde_yaml 0.9 (archived), same API and libyaml port.
+serde_norway = "0.9"
 blake2 = "0.10"
 h2 = "0.4"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 hmac = "0.12"
-ml-kem = "0.2.3"
+ml-kem = { version = "0.3", features = ["getrandom"] }
 hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 rcgen = { version = "0.13", default-features = false, features = ["ring", "pem", "x509-parser"] }
 p12-keystore = "0.2"
 time = "0.3"
-russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 boringtun = "0.7"
 tokio-smoltcp = "0.7"
 # Tunnel UDP must fragment at the interface MTU and reassemble full datagrams.
@@ -83,8 +85,8 @@ futures-util = { version = "0.3", features = ["sink"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 plist = "1.10"
 rquickjs = { version = "0.14.0", features = ["loader", "array-buffer"] }
-croner = "4.0.3"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+croner = { version = "5", default-features = false, features = ["std", "jiff"] }
+jiff = "1"
 
 [dev-dependencies]
 # Paused clocks for deadline tests (`tokio::test(start_paused = true)`).

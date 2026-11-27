@@ -132,8 +132,11 @@ impl client::Handler for VerifyHost {
     type Error = russh::Error;
     async fn check_server_key(
         &mut self,
-        key: &ssh_key::PublicKey,
+        offered: &keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
+        // A host certificate is checked by the key it certifies, like a plain host key:
+        // the pin and known_hosts name keys, not certificate authorities.
+        let key = &offered.public_key();
         let config = &self.0;
         if let Some(pin) = &config.host_key {
             return Ok(pin == &key.fingerprint(ssh_key::HashAlg::Sha256).to_string());
@@ -192,8 +195,9 @@ mod tests {
         async fn auth_password(&mut self, _: &str, _: &str) -> Result<russh::server::Auth, Self::Error> {
             Ok(russh::server::Auth::Accept)
         }
-        async fn channel_open_direct_tcpip(&mut self, _: russh::Channel<russh::server::Msg>, _: &str, _: u32, _: &str, _: u32, _: &mut russh::server::Session) -> Result<bool, Self::Error> {
-            Ok(true)
+        async fn channel_open_direct_tcpip(&mut self, _: russh::Channel<russh::server::Msg>, _: &str, _: u32, _: &str, _: u32, reply: russh::server::ChannelOpenHandle, _: &mut russh::server::Session) -> Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
         }
         async fn data(&mut self, _: russh::ChannelId, _: &[u8], _: &mut russh::server::Session) -> Result<(), Self::Error> {
             let _ = self.0.send(()).await;
@@ -204,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn dropping_a_stream_cancels_a_driver_blocked_on_transport_write() {
         tokio::time::timeout(Duration::from_secs(5), async {
-            let key = ssh_key::PrivateKey::random(&mut rand::thread_rng(), ssh_key::Algorithm::Ed25519).unwrap();
+            let key = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&rand::random()));
             let pin = key.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string();
             let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
             let (wire, peer) = tokio::io::duplex(1024);
