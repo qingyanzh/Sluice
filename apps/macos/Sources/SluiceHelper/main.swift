@@ -228,6 +228,20 @@ final class RotatingCoreLog {
     }
 }
 
+/// Hands over whatever a pipe holds as soon as it arrives, until EOF. `FileHandle.read(upToCount:)`
+/// waits for the full count on a pipe, which held up to that much of the core's log back from
+/// the file (and from diagnostics bundles) for as long as the core kept running.
+func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, into consume: (Data) throws -> Void) throws {
+    var buffer = [UInt8](repeating: 0, count: chunk)
+    while true {
+        let count = buffer.withUnsafeMutableBytes { read(handle.fileDescriptor, $0.baseAddress, chunk) }
+        if count > 0 { try consume(Data(buffer[0..<count])); continue }
+        if count == 0 { return }
+        if errno == EINTR { continue }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+}
+
 // MARK: daemon
 
 final class CoreRunner: NSObject {
@@ -385,7 +399,7 @@ final class CoreRunner: NSObject {
                 defer { drained.leave() }
                 defer { try? output.fileHandleForReading.close() }
                 do {
-                    while let data = try output.fileHandleForReading.read(upToCount: 64 * 1024), !data.isEmpty {
+                    try drainPipe(output.fileHandleForReading) { data in
                         do { try writer.write(data) } catch { log("core log write failed: \(error.localizedDescription)") }
                     }
                 } catch { log("core output read failed: \(error.localizedDescription)") }
