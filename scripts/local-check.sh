@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-names=(cargo-test clippy swift-build swift-test configs convert imports routes ca diag app dmg smoke)
+names=(cargo-test clippy swift-build swift-test a11y configs convert imports routes ca diag app dmg smoke)
 only=,; skip=,
 usage() {
     echo "Usage: $0 [--only name1,name2] [--skip name[,name...]]"
@@ -96,6 +96,7 @@ check_cargo_test() { need cargo; prepare_cargo; cargo test --release --offline -
 check_clippy() { need cargo; prepare_cargo; cargo clippy --offline --locked --all-targets -- -D warnings; }
 check_swift_build() { swift_ready; (cd apps/macos && swift build); }
 check_swift_test() { swift_ready; (cd apps/macos && swift test); }
+check_a11y() { need python3; python3 -I scripts/ci/icon_buttons.py; }
 check_configs() {
     core
     # Check each example before trying Swift, so a blocked Swift build doesn't hide it.
