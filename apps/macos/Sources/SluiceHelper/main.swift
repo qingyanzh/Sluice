@@ -439,13 +439,18 @@ final class CoreRunner: NSObject {
         killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var last: String?
+            let started = Date()
             while p.isRunning {
                 let found = TunnelOwner.utun(of: pid)
                 if found != last, let self {
                     last = found
                     self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(tunnel: found) } }
                 }
-                Thread.sleep(forTimeInterval: last == nil ? 0.2 : 5)
+                // Often while the core starts (its utun appears within seconds), then every 2 s
+                // whether or not it has one: a core in system-proxy mode never has a utun, and
+                // reading all of a busy core's descriptors five times a second for hours costs
+                // real CPU. 2 s also bounds how long a replaced utun stays let through.
+                Thread.sleep(forTimeInterval: Date().timeIntervalSince(started) < 10 && last == nil ? 0.2 : 2)
             }
         }
     }
