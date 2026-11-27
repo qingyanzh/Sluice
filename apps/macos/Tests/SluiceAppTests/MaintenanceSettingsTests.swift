@@ -127,8 +127,9 @@ final class MaintenanceSettingsTests: XCTestCase {
     func testTheAppReportListsEventsWithDetailsAndTheLogTail() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let events = [
-            AppEvent(id: UUID(), key: "old", date: now.addingTimeInterval(-60), level: .info, title: "Old"),
-            AppEvent(id: UUID(), key: "helper", date: now, level: .error, title: "辅助程序没有响应", hint: "重新安装", detail: "line 1\nline 2", count: 3),
+            AppEvent(id: UUID(), key: "old", date: now.addingTimeInterval(-60), notice: AppNotice(code: .updateReady, level: .info, title: "Old")),
+            AppEvent(id: UUID(), key: "helper", date: now, notice: AppNotice(code: .helperRepairFailed, level: .error, title: "辅助程序没有响应", reason: "重新安装",
+                                                                             raw: "line 1\nline 2"), count: 3),
         ]
         let logs = (0..<(AppDiagnosticsReport.logLimit + 5)).map { LogLine(id: $0, time: "00:00:\($0)", level: "INFO", message: "m\($0)") }
         let text = AppDiagnosticsReport.text(events: events, logs: logs, header: "state: running", now: now)
@@ -137,7 +138,7 @@ final class MaintenanceSettingsTests: XCTestCase {
         let old = text.range(of: "[info] Old")
         XCTAssertNotNil(helper); XCTAssertNotNil(old)
         XCTAssertLessThan(helper!.lowerBound, old!.lowerBound, "newest first")
-        XCTAssertTrue(text.contains("    hint: 重新安装\n    | line 1\n    | line 2\n"))
+        XCTAssertTrue(text.contains("    hint: 重新安装\n    | 原始错误：line 1\n    | line 2\n"))
         XCTAssertTrue(text.contains("--- log (last \(AppDiagnosticsReport.logLimit) of \(AppDiagnosticsReport.logLimit + 5)) ---"))
         XCTAssertFalse(text.contains(" m4\n"))
         XCTAssertTrue(text.contains(" m5\n"))
@@ -231,7 +232,7 @@ extension MaintenanceSettingsTests {
             SettingsGroup(title: "网络接管") { HelperSettingsCard() }
             SettingsGroup(title: "通用") { UpdateSettingsCard() }
             SettingsGroup(title: "诊断") { DiagnosticsSettingsCard(exporter: exporter) }
-        }.environmentObject(core).padding(DS.gutter).background(DS.page)
+        }.environment(core).padding(DS.gutter).background(DS.page)
         let controller = NSHostingController(rootView: content)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false

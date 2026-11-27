@@ -28,7 +28,7 @@ final class HelperPromptTests: XCTestCase {
         XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序"])
         XCTAssertEqual(shown.first?.action, "安装")
         XCTAssertFalse(retried, "declined: nothing installed or retried")
-        XCTAssertEqual(AppEvents.shared.items.first?.action?.title, "安装", "the fix stays in the event history")
+        XCTAssertEqual(AppEvents.shared.items.first.flatMap(AppEvents.shared.action(of:))?.title, "安装", "the fix stays in the event history")
         XCTAssertEqual(AppEvents.shared.unreadCount, 0, "a dialog, not also a notice")
         HelperPrompt.ask(.needsApproval) { retried = true }
         XCTAssertEqual(shown.last?.action, "打开系统设置")
@@ -38,7 +38,7 @@ final class HelperPromptTests: XCTestCase {
         XCTAssertFalse(retried)
         HelperPrompt.ask(.needsUpdate) {}
         HelperPrompt.ask(.failed("Requestor lacks required entitlement")) {}
-        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序", "请允许 Sluice 在后台运行"],
+        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序", "Sluice 需要在后台运行"],
                        "one helper question per episode, whether it is called an install, update or repair")
     }
 

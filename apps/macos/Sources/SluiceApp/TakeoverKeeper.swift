@@ -215,7 +215,7 @@ extension Core {
         let name = who.isEmpty ? (status.otherAddresses.isEmpty ? L("其他程序") : status.otherAddresses.joined(separator: L("、"))) : who.joined(separator: L("、"))
         let wait = proxyReclaimPacer.delay(now: Date())
         if wait > 0 {
-            appendLog(level: "WARN", message: "system proxy taken again by \(name); taking it back in \(Int(wait)) s", recordEvent: false)
+            appendLog(level: "WARN", message: "system proxy taken again by \(name); taking it back in \(Int(wait)) s")
             try? await Task.sleep(for: .seconds(wait))
             guard keepsProxy else { return true }
             let again = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: true)
@@ -224,16 +224,13 @@ extension Core {
         proxyReclaimPacer.noteReclaim(now: Date())
         do {
             try await writeSystemProxy(true, using: .live)
-            appendLog(level: "WARN", message: "system proxy had been changed by \(name); pointed it back at Sluice", recordEvent: false)
+            appendLog(level: "WARN", message: "system proxy had been changed by \(name); pointed it back at Sluice")
             let repeated = proxyReclaimPacer.repeated(now: Date())
-            events.post(.warning, title: repeated ? L("\(name) 反复改写系统代理，Sluice 持续改回") : L("系统代理被 \(name) 改走，已改回"),
-                        hint: repeated ? L("两个代理软件同时运行会互相争抢，建议退出 \(name)") : L("流量继续经过 Sluice"),
-                        key: "takeover.proxy")
+            events.post(NoticeCatalog.proxyReclaimed(by: name, repeated: repeated))
             return true
         } catch {
-            appendLog(level: reportFailure ? "ERROR" : "WARN", message: "could not take the system proxy back from \(name): \(error.localizedDescription)", recordEvent: false)
-            if reportFailure { events.post(.critical, title: L("系统代理被 \(name) 改走，未能改回"), hint: L("读取系统代理的应用会经 \(name) 联网"),
-                        detail: error.localizedDescription, key: "takeover.proxy") }
+            appendLog(level: reportFailure ? "ERROR" : "WARN", message: "could not take the system proxy back from \(name): \(error.localizedDescription)")
+            if reportFailure { events.post(NoticeCatalog.proxyReclaimFailed(by: name, raw: error.localizedDescription)) }
             return false
         }
     }
@@ -242,7 +239,7 @@ extension Core {
     func receiveRouteTakeover(_ data: Data) {
         guard let event = try? JSONDecoder().decode(RouteTakeoverEvent.self, from: data), event.kind == "routes", !event.items.isEmpty else { return }
         let notice = event.notice(name: { ProxyIntruder.name(path: $0) }, killSwitchOn: EgressGuardState.shared.killSwitchOn)
-        appendLog(level: "WARN", message: "enhanced mode routes taken: " + event.items.map { "\($0.net) on \($0.interface)\($0.restored ? " (restored)" : "")" }.joined(separator: ", "), recordEvent: false)
-        events.post(notice.critical ? .critical : .warning, title: notice.title, hint: notice.hint, key: "takeover.routes")
+        appendLog(level: "WARN", message: "enhanced mode routes taken: " + event.items.map { "\($0.net) on \($0.interface)\($0.restored ? " (restored)" : "")" }.joined(separator: ", "))
+        events.post(NoticeCatalog.routesTaken(title: notice.title, reason: notice.hint, critical: notice.critical))
     }
 }

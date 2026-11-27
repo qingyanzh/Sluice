@@ -8,7 +8,8 @@ use std::fmt;
 use std::io::{self, IoSliceMut};
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -89,7 +90,7 @@ impl UdpHop {
 
     /// The socket and server address to send to now, hopping first if it is time.
     fn sender(&self) -> (Arc<dyn AsyncUdpSocket>, SocketAddr) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock();
         let now = Instant::now();
         if now >= st.next_hop {
             st.next_hop = now + self.interval;
@@ -151,7 +152,7 @@ impl fmt::Debug for HopPoller {
 impl UdpPoller for HopPoller {
     fn poll_writable(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
         let (generation, current) = {
-            let st = self.hop.state.lock().unwrap();
+            let st = self.hop.state.lock();
             (st.generation, st.current.clone())
         };
         if self.inner.as_ref().is_none_or(|(g, _)| *g != generation) {
@@ -176,7 +177,7 @@ impl AsyncUdpSocket for UdpHop {
 
     fn poll_recv(&self, cx: &mut Context, bufs: &mut [IoSliceMut<'_>], meta: &mut [RecvMeta]) -> Poll<io::Result<usize>> {
         let (prev, current) = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock();
             st.recv_waker = Some(cx.waker().clone());
             (st.prev.clone(), st.current.clone())
         };
@@ -193,11 +194,11 @@ impl AsyncUdpSocket for UdpHop {
     }
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.state.lock().unwrap().current.local_addr()
+        self.state.lock().current.local_addr()
     }
 
     fn may_fragment(&self) -> bool {
-        self.state.lock().unwrap().current.may_fragment()
+        self.state.lock().current.may_fragment()
     }
 
     fn max_transmit_segments(&self) -> usize {

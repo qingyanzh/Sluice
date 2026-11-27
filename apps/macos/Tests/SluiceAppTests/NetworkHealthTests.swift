@@ -88,13 +88,13 @@ final class NetworkHealthTests: XCTestCase {
             core.physicalNetworkAvailabilityChanged(true)
             let original = core.readConfig()
             for _ in 0..<6 { await core.checkNetworkHealth { _ in false } }
-            let notices = core.events.items.filter { $0.key == "network.connectivity" }
+            let notices = core.events.items.filter { $0.notice.subject == "connectivity" }
             XCTAssertEqual(notices.count, 1)
             XCTAssertEqual(notices.first?.count, 1, "retries do not update the notification or its count")
             XCTAssertEqual(notices.first?.title, L("已连接网络，但暂时无法联网"))
             await core.checkNetworkHealth { _ in true }
             await core.checkNetworkHealth { _ in true }
-            let recovery = core.events.items.filter { $0.key == "network.connectivity" }
+            let recovery = core.events.items.filter { $0.notice.subject == "connectivity" }
             XCTAssertEqual(recovery.count, 1)
             XCTAssertEqual(recovery.first?.count, 1)
             XCTAssertEqual(recovery.first?.title, L("网络已恢复"))

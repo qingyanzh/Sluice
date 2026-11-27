@@ -69,7 +69,7 @@ pub(crate) fn replace_general(lines: &mut Vec<String>, key: &str, value: &str) -
 }
 
 #[cfg(test)]
-fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>, lines: &mut Vec<String>, dns_rules: &mut Vec<crate::dns::RuleConfig>, fallback: &mut Option<crate::dns::FallbackConfig>, issues: &mut Vec<String>) -> Result<Vec<String>> {
+fn portable_settings(body: &str, source: &str, yaml: Option<&serde_norway::Value>, lines: &mut Vec<String>, dns_rules: &mut Vec<crate::dns::RuleConfig>, fallback: &mut Option<crate::dns::FallbackConfig>, issues: &mut Vec<String>) -> Result<Vec<String>> {
     let mut hosts = Vec::new();
     if let Some(yaml) = yaml {
         let map = yaml.as_mapping().ok_or_else(|| anyhow!("YAML profile must be a mapping"))?;
@@ -91,22 +91,22 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
             }
         }
         if yaml.get("udp").is_some_and(|udp| udp.as_bool() != Some(true)) { issues.push("setting:udp".into()); }
-        if yaml.get("mode").and_then(serde_yaml::Value::as_str).is_some_and(|mode| mode != "rule") { issues.push("setting:mode".into()); }
-        if let Some(sniffer) = yaml.get("sniffer").filter(|s| s.get("enable").and_then(serde_yaml::Value::as_bool) == Some(true)) {
-            if sniffer.get("override-destination").and_then(serde_yaml::Value::as_bool) == Some(true) {
+        if yaml.get("mode").and_then(serde_norway::Value::as_str).is_some_and(|mode| mode != "rule") { issues.push("setting:mode".into()); }
+        if let Some(sniffer) = yaml.get("sniffer").filter(|s| s.get("enable").and_then(serde_norway::Value::as_bool) == Some(true)) {
+            if sniffer.get("override-destination").and_then(serde_norway::Value::as_bool) == Some(true) {
                 issues.push("sniffer:override-destination".into());
             }
-            if let Some(protocols) = sniffer.get("sniff").and_then(serde_yaml::Value::as_mapping) {
+            if let Some(protocols) = sniffer.get("sniff").and_then(serde_norway::Value::as_mapping) {
                 for (protocol, options) in protocols {
                     let key = match protocol.as_str() {
                         Some("TLS") => "sniff-tls", Some("HTTP") => "sniff-http", Some("QUIC") => "sniff-quic",
                         _ => { issues.push("sniffer:protocol".into()); continue; },
                     };
-                    if options.get("override-destination").and_then(serde_yaml::Value::as_bool) == Some(true) {
+                    if options.get("override-destination").and_then(serde_norway::Value::as_bool) == Some(true) {
                         issues.push("sniffer:override-destination".into());
                         continue;
                     }
-                    let Some(ports) = options.get("ports").and_then(serde_yaml::Value::as_sequence) else {
+                    let Some(ports) = options.get("ports").and_then(serde_norway::Value::as_sequence) else {
                         issues.push("sniffer:ports".into());
                         continue;
                     };
@@ -117,12 +117,12 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
             }
         }
         if let Some(geox) = yaml.get("geox-url") {
-            if let Some(url) = geox.get("geosite").and_then(serde_yaml::Value::as_str) {
+            if let Some(url) = geox.get("geosite").and_then(serde_norway::Value::as_str) {
                 replace_general(lines, "geosite-db", &absolute_reference(source, url)?)?;
             }
         }
         if let Some(ipv6) = yaml.get("ipv6") { replace_general(lines, "ipv6", if ipv6.as_bool().ok_or_else(|| anyhow!("ipv6 must be true or false"))? { "true" } else { "false" })?; }
-        if let Some(level) = yaml.get("log-level").and_then(serde_yaml::Value::as_str) { replace_general(lines, "loglevel", match level { "warning" => "warn", "silent" => "off", _ => level })?; }
+        if let Some(level) = yaml.get("log-level").and_then(serde_norway::Value::as_str) { replace_general(lines, "loglevel", match level { "warning" => "warn", "silent" => "off", _ => level })?; }
         if let Some(dns) = yaml.get("dns") {
             let dns_map = dns.as_mapping().ok_or_else(|| anyhow!("YAML dns must be a mapping"))?;
             for key in dns_map.keys() {
@@ -135,8 +135,8 @@ fn portable_settings(body: &str, source: &str, yaml: Option<&serde_yaml::Value>,
             }
             if dns.get("use-hosts").is_some_and(|value| value.as_bool() != Some(true)) { issues.push("dns:use-hosts".into()); }
             if dns.get("fake-ip-filter-mode").is_some_and(|value| value.as_str() != Some("blacklist")) { issues.push("dns:fake-ip-filter-mode".into()); }
-            if dns.get("enable").and_then(serde_yaml::Value::as_bool) == Some(false) { issues.push("dns:enable".into()); }
-            let yaml_servers = |value: &serde_yaml::Value| -> Result<Vec<String>> {
+            if dns.get("enable").and_then(serde_norway::Value::as_bool) == Some(false) { issues.push("dns:enable".into()); }
+            let yaml_servers = |value: &serde_norway::Value| -> Result<Vec<String>> {
                 let values = value.as_sequence().map_or_else(|| vec![value], |items| items.iter().collect());
                 let mut servers = Vec::new();
                 for value in values {
@@ -457,8 +457,8 @@ fn subscription_name(raw: &str, taken: &mut HashSet<String>) -> String {
 /// `proxy-providers` of a Clash profile as subscriptions named after them.
 /// Providers that would change their nodes in ways Sluice cannot repeat are left out.
 /// `skipped` gets `(provider name, issue key)` for each provider that cannot be used.
-pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, source_name: &str, issues: &mut Vec<String>, skipped: &mut Vec<(String, String)>) -> Vec<ProviderSubscription> {
-    let Some(map) = yaml.get("proxy-providers").and_then(serde_yaml::Value::as_mapping) else { return Vec::new() };
+pub(crate) fn provider_subscriptions(yaml: &serde_norway::Value, source: &str, source_name: &str, issues: &mut Vec<String>, skipped: &mut Vec<(String, String)>) -> Vec<ProviderSubscription> {
+    let Some(map) = yaml.get("proxy-providers").and_then(serde_norway::Value::as_mapping) else { return Vec::new() };
     let mut taken: HashSet<String> = [source_name.to_string(), "默认出口".into()].into_iter().collect();
     let mut out = Vec::new();
     for (clash, provider) in map {
@@ -467,7 +467,7 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
             skipped.push(("proxy-providers".into(), "provider:invalid".into()));
             continue
         };
-        let text = |key: &str| provider.get(key).and_then(serde_yaml::Value::as_str);
+        let text = |key: &str| provider.get(key).and_then(serde_norway::Value::as_str);
         let mut skip = None;
         let mut user_agent = None;
         for (key, value) in provider.as_mapping().map(|m| m.iter()).into_iter().flatten() {
@@ -478,7 +478,7 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
                 "exclude-filter" => {}
                 "override" if value.as_mapping().is_none_or(|m| m.is_empty()) => {}
                 "header" => for (name, values) in value.as_mapping().map(|m| m.iter()).into_iter().flatten() {
-                    let first = values.as_sequence().and_then(|v| v.first()).or(Some(values)).and_then(serde_yaml::Value::as_str);
+                    let first = values.as_sequence().and_then(|v| v.first()).or(Some(values)).and_then(serde_norway::Value::as_str);
                     match (name.as_str(), first) {
                         (Some(name), Some(agent)) if name.eq_ignore_ascii_case("user-agent") && !agent.contains(['"', '\r', '\n']) => user_agent = Some(agent.to_string()),
                         _ => skip = Some("provider-option:header".to_string()),
@@ -508,7 +508,7 @@ pub(crate) fn provider_subscriptions(yaml: &serde_yaml::Value, source: &str, sou
         }
         let name = subscription_name(clash, &mut taken);
         let mut line = format!("{name} = policy-path=\"{}\"", location.unwrap_or_default());
-        if let Some(interval) = provider.get("interval").and_then(serde_yaml::Value::as_u64) { line.push_str(&format!(", update-interval={}", interval.max(60))); }
+        if let Some(interval) = provider.get("interval").and_then(serde_norway::Value::as_u64) { line.push_str(&format!(", update-interval={}", interval.max(60))); }
         if let Some(filter) = filter { line.push_str(&format!(", policy-regex-filter=\"{filter}\"")); }
         if let Some(exclude) = exclude { line.push_str(&format!(", policy-regex-exclude=\"{exclude}\"")); }
         if let Some(agent) = user_agent { line.push_str(&format!(", user-agent=\"{agent}\"")); }
@@ -525,10 +525,10 @@ fn rule_policy(policy: &str) -> &str {
 /// Mihomo `SUB-RULE,(condition),name`: the rules under `sub-rules: name`, each
 /// combined with the condition. When none of them matches, matching goes on with
 /// the next rule, as in mihomo.
-fn expand_sub_rule(fields: &[String], yaml: Option<&serde_yaml::Value>, depth: usize) -> std::result::Result<Vec<String>, String> {
+fn expand_sub_rule(fields: &[String], yaml: Option<&serde_norway::Value>, depth: usize) -> std::result::Result<Vec<String>, String> {
     let condition = fields.get(1).and_then(|c| c.strip_prefix('(')?.strip_suffix(')')).ok_or("rule:invalid")?;
     let name = fields.get(2).ok_or("rule:invalid")?;
-    let lines = yaml.and_then(|y| y.get("sub-rules")).and_then(|s| s.get(name.as_str())).and_then(serde_yaml::Value::as_sequence)
+    let lines = yaml.and_then(|y| y.get("sub-rules")).and_then(|s| s.get(name.as_str())).and_then(serde_norway::Value::as_sequence)
         .ok_or("rule:missing-sub-rules")?;
     if depth > 4 { return Err("rule:sub-rule-depth".into()); }
     let mut out = Vec::new();
@@ -553,8 +553,8 @@ fn expand_sub_rule(fields: &[String], yaml: Option<&serde_yaml::Value>, depth: u
 }
 
 /// Rule lines for an inline provider's `payload`, each sent to `policy`.
-fn inline_rules(provider: &serde_yaml::Value, behavior: &str, policy: &str, options: &[String]) -> std::result::Result<Vec<String>, String> {
-    let payload = provider.get("payload").and_then(serde_yaml::Value::as_sequence).ok_or("rule-provider:payload")?;
+fn inline_rules(provider: &serde_norway::Value, behavior: &str, policy: &str, options: &[String]) -> std::result::Result<Vec<String>, String> {
+    let payload = provider.get("payload").and_then(serde_norway::Value::as_sequence).ok_or("rule-provider:payload")?;
     let suffix = if options.is_empty() { String::new() } else { format!(",{}", options.join(",")) };
     payload.iter().map(|entry| {
         let entry = entry.as_str().ok_or("rule-provider:payload")?.trim();
@@ -575,15 +575,15 @@ fn inline_rules(provider: &serde_yaml::Value, behavior: &str, policy: &str, opti
 }
 
 /// The native set rule for a remote or file rule provider: its type and source.
-fn provider_set(provider: &serde_yaml::Value, source: &str) -> std::result::Result<(String, String), String> {
-    let kind = match provider.get("behavior").and_then(serde_yaml::Value::as_str).unwrap_or("classical") {
+fn provider_set(provider: &serde_norway::Value, source: &str) -> std::result::Result<(String, String), String> {
+    let kind = match provider.get("behavior").and_then(serde_norway::Value::as_str).unwrap_or("classical") {
         "domain" => "DOMAIN-SET", "ipcidr" => "CIDR-SET", "classical" => "RULE-SET", _ => return Err("rule-provider:behavior".into()),
     };
-    let Some(reference) = provider.get("url").or_else(|| provider.get("path")).and_then(serde_yaml::Value::as_str) else {
-        return Err(issue_key("rule-provider-type", provider.get("type").and_then(serde_yaml::Value::as_str).unwrap_or_default()));
+    let Some(reference) = provider.get("url").or_else(|| provider.get("path")).and_then(serde_norway::Value::as_str) else {
+        return Err(issue_key("rule-provider-type", provider.get("type").and_then(serde_norway::Value::as_str).unwrap_or_default()));
     };
     let reference = absolute_reference(source, reference).map_err(|_| "rule-provider:reference".to_string())?;
-    match provider.get("format").and_then(serde_yaml::Value::as_str) {
+    match provider.get("format").and_then(serde_norway::Value::as_str) {
         None | Some("yaml" | "text") => Ok((kind.into(), reference)),
         Some("mrs") => Ok(("MRS-SET".into(), reference)),
         Some(format) => Err(issue_key("rule-provider-format", format)),
@@ -591,7 +591,7 @@ fn provider_set(provider: &serde_yaml::Value, source: &str) -> std::result::Resu
 }
 
 /// `((RULE-SET,name),(DST-PORT,443))`: providers named inside AND/OR/NOT become their sets.
-fn logical_sets(value: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> std::result::Result<String, String> {
+fn logical_sets(value: &str, yaml: Option<&serde_norway::Value>, source: &str) -> std::result::Result<String, String> {
     let inner = value.strip_prefix('(').and_then(|v| v.strip_suffix(')')).ok_or("rule:invalid")?;
     let mut parts = Vec::new();
     for sub in crate::rule::split_top(inner) {
@@ -600,7 +600,7 @@ fn logical_sets(value: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> 
         match fields[0].to_ascii_uppercase().as_str() {
             "RULE-SET" if fields.len() > 1 => {
                 let provider = yaml.and_then(|v| v.get("rule-providers")).and_then(|v| v.get(&fields[1])).ok_or("rule:missing-provider")?;
-                if provider.get("type").and_then(serde_yaml::Value::as_str) == Some("inline") { return Err("rule-provider:inline-nested".into()); }
+                if provider.get("type").and_then(serde_norway::Value::as_str) == Some("inline") { return Err("rule-provider:inline-nested".into()); }
                 let (kind, set) = provider_set(provider, source)?;
                 fields[0] = kind;
                 fields[1] = set;
@@ -617,7 +617,7 @@ fn logical_sets(value: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> 
 /// Converts the rules of a YAML or INI source. `resolve` maps a source policy name
 /// to a local policy, or `None` when it is unavailable. Used both when a profile is
 /// imported and, for managed profiles, each time the source is loaded.
-pub(crate) fn convert_rules(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<String>> {
+pub(crate) fn convert_rules(body: &str, yaml: Option<&serde_norway::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<String>> {
     Ok(convert_rules_with_ids(body, yaml, source, resolve, issues)?.into_iter().map(|(_, line)| line).collect())
 }
 
@@ -630,11 +630,11 @@ pub(crate) fn rule_id(source_line: &str) -> String {
 }
 
 /// [`convert_rules`], each converted rule with the ID of the source rule it came from.
-pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<(String, String)>> {
-    let rules: Vec<String> = if yaml.and_then(|value| value.get("mode")).and_then(serde_yaml::Value::as_str).is_some_and(|mode| mode != "rule") {
+pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_norway::Value>, source: &str, resolve: &dyn Fn(&str) -> Option<String>, issues: &mut Vec<String>) -> Result<Vec<(String, String)>> {
+    let rules: Vec<String> = if yaml.and_then(|value| value.get("mode")).and_then(serde_norway::Value::as_str).is_some_and(|mode| mode != "rule") {
         Vec::new()
     } else if let Some(yaml) = yaml {
-        yaml.get("rules").and_then(serde_yaml::Value::as_sequence).map(|items| items.iter().filter_map(|value| {
+        yaml.get("rules").and_then(serde_norway::Value::as_sequence).map(|items| items.iter().filter_map(|value| {
             match value.as_str() {
                 Some(rule) => Some(rule.to_string()),
                 None => { issues.push("rule:invalid-entry".into()); None }
@@ -677,14 +677,14 @@ pub(crate) fn convert_rules_with_ids(body: &str, yaml: Option<&serde_yaml::Value
             },
         };
         if fields[0].eq_ignore_ascii_case("GEOIP") {
-            if let Some(db) = yaml.and_then(|yaml| yaml.get("geox-url")).and_then(|geo| geo.get("geoip")).and_then(serde_yaml::Value::as_str) {
+            if let Some(db) = yaml.and_then(|yaml| yaml.get("geox-url")).and_then(|geo| geo.get("geoip")).and_then(serde_norway::Value::as_str) {
                 fields[0] = "GEOIP-DAT".into();
                 fields[1] = format!("{}|{}", absolute_reference(source, db)?, fields[1]);
             }
         }
         if let Some(provider) = provider {
-            if provider.get("type").and_then(serde_yaml::Value::as_str) == Some("inline") {
-                let behavior = provider.get("behavior").and_then(serde_yaml::Value::as_str).unwrap_or("classical");
+            if provider.get("type").and_then(serde_norway::Value::as_str) == Some("inline") {
+                let behavior = provider.get("behavior").and_then(serde_norway::Value::as_str).unwrap_or("classical");
                 match inline_rules(provider, behavior, &fields[2], &fields[3..]) {
                     Ok(rules) => converted.extend(rules.into_iter().map(|rule| (id.clone(), rule))),
                     Err(key) => issues.push(key),
@@ -739,7 +739,7 @@ fn source_format(body: &str) -> &'static str {
 
 #[cfg(test)]
 /// The policy of the source's own FINAL rule, as written there.
-fn source_final(body: &str, yaml: Option<&serde_yaml::Value>, source: &str) -> Option<String> {
+fn source_final(body: &str, yaml: Option<&serde_norway::Value>, source: &str) -> Option<String> {
     let rules = convert_rules(body, yaml, source, &|name| Some(name.to_string()), &mut Vec::new()).ok()?;
     rules.last()?.strip_prefix("FINAL,").map(|rest| rest.split(',').next().unwrap_or_default().to_string())
 }
@@ -782,10 +782,10 @@ pub fn convert_profile(body: &str, source: &str, local: &str, source_name: &str,
 
     let (parsed_nodes, skipped, notices) = crate::subscription::parse_with_metadata(&body, source);
     let notice_names: HashSet<_> = notices.iter().map(String::as_str).collect();
-    match yaml.as_ref().and_then(|yaml| yaml.get("proxies")).and_then(serde_yaml::Value::as_sequence) {
+    match yaml.as_ref().and_then(|yaml| yaml.get("proxies")).and_then(serde_norway::Value::as_sequence) {
         Some(items) => for item in items {
             if crate::yaml_nodes::proxy(item).is_err() {
-                if item.get("name").and_then(serde_yaml::Value::as_str).is_some_and(|name| notice_names.contains(name)) { continue; }
+                if item.get("name").and_then(serde_norway::Value::as_str).is_some_and(|name| notice_names.contains(name)) { continue; }
                 let (family, key) = crate::yaml_nodes::issue_key(item);
                 issues.push(issue_key(family, &key));
             } else {
@@ -940,7 +940,7 @@ struct Copied {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn copied_topology(body: &str, yaml: Option<&serde_yaml::Value>, source: &str, source_name: &str, node_names: &HashSet<&str>,
+fn copied_topology(body: &str, yaml: Option<&serde_norway::Value>, source: &str, source_name: &str, node_names: &HashSet<&str>,
     notice_names: &HashSet<&str>, group_defs: Vec<GroupDef>, source_final: Option<&str>, options: &CopyOptions, issues: &mut Vec<String>) -> Result<Copied> {
     let mut usable_groups: HashSet<String> = group_defs.iter().map(|group| group.name.clone()).collect();
     loop {
@@ -1309,7 +1309,7 @@ mod tests {
     fn malformed_rules_and_escapes_are_reported_not_panicked_on() {
         assert_eq!(unescape("%中"), "%中");
         assert_eq!(unescape("a%2Fb%"), "a/b%");
-        let yaml: serde_yaml::Value = serde_yaml::from_str("rule-providers: {}\nrules: [\"RULE-SET\", \"RULE-SET,x\", \"MATCH,DIRECT\"]\n").unwrap();
+        let yaml: serde_norway::Value = serde_norway::from_str("rule-providers: {}\nrules: [\"RULE-SET\", \"RULE-SET,x\", \"MATCH,DIRECT\"]\n").unwrap();
         let mut issues = Vec::new();
         let rules = convert_rules("", Some(&yaml), "https://example.org/c.yaml", &|p| Some(p.to_string()), &mut issues).unwrap();
         assert_eq!(rules, ["FINAL,DIRECT"], "issues: {issues:?}");
@@ -1829,9 +1829,10 @@ rule-providers:
         let info = |name: &str| cfg.subscriptions.iter().find(|s| s.group == name).unwrap().clone();
         let airport = info("机场");
         assert_eq!(airport.node_count, 1);
-        let entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
-        assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku"), ("🇯🇵 日本 smux", "node:invalid"),
-                             ("🇺🇸 美国 mieru", "node:invalid"), ("🇸🇬 新加坡 坏", "node:invalid")],
+        let mut entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str(), n.kept)).collect();
+        entries.sort();
+        assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku", false), ("🇯🇵 日本 smux", "node-option:smux.protocol", false),
+                             ("🇸🇬 新加坡 坏", "node:invalid", false), ("🇺🇸 美国 mieru", "node-option:transport", false)],
                    "a filtered-out entry is not listed");
         let links = info("链接");
         assert_eq!(links.node_count, 1);
@@ -1992,7 +1993,7 @@ rule-providers:
         assert_eq!(cfg.rules.len(),1); assert_eq!(cfg.rules[0].policy,"默认出口");
         assert!(!imported.contains("Unknown")); assert!(!imported.contains("nameserver-policy"));
         assert!(has_lost(&convert(source,"https://subscription.example/anytls",BASE).unwrap()));
-        assert!(convert_nodes_named(&source.replace("password: secret","password: secret, multiplex: true"),"https://subscription.example/anytls",BASE,Path::new("."),"测试订阅").is_err());
+        assert!(convert_nodes_named(&source.replace("password: secret","password: secret, shadow-tls-opts: {password: x}"),"https://subscription.example/anytls",BASE,Path::new("."),"测试订阅").is_err());
     }
 
     #[test]

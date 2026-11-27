@@ -214,7 +214,7 @@ enum RulesPage: String {
 }
 
 struct ModulesView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var entries: [ModuleEntry] = []
     @State private var adding = false
     @State private var editing: ModuleEntry?
@@ -228,7 +228,7 @@ struct ModulesView: View {
             VStack(alignment: .leading, spacing: DS.gap) {
                 if let error { ErrorText(raw: error) }
                 if entries.isEmpty {
-                    EmptyState(icon: "puzzlepiece.extension", title: L("没有模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
+                    EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
                                action: (L("添加模块"), { adding = true }))
                         .frame(height: 220).glass()
                 }
@@ -383,7 +383,7 @@ private struct ModuleCard: View {
         .glass(highlighted: hovering)
         .animation(DS.spring, value: hovering)
         .onHover { hovering = $0 }
-        .confirmationDialog(String(format: L("移除模块「%@」？"), entry.name), isPresented: $confirmingRemoval) {
+        .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
             Button("取消", role: .cancel) {}
         } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
@@ -391,7 +391,7 @@ private struct ModuleCard: View {
 }
 
 struct AddModuleSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let existing: [ModuleEntry]
     let add: (ModuleEntry) -> Void
@@ -427,7 +427,7 @@ struct AddModuleSheet: View {
                 if preview == nil { read() } else { finish() }
             }
         }
-        .padding(28).fittedSheet(width: 600).disabled(busy)
+        .fittedSheet(width: 600).disabled(busy)
         .onChange(of: location) { preview = nil; error = nil }
     }
 
@@ -498,7 +498,7 @@ struct ModuleArgumentsSheet: View {
                 dismiss()
             }
         }
-        .padding(28).fittedSheet(width: 540)
+        .fittedSheet(width: 540)
         .onAppear {
             values = Dictionary(entry.arguments, uniquingKeysWith: { first, _ in first })
             hours = max(1, entry.updateInterval / 3600)

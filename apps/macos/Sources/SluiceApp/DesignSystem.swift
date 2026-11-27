@@ -479,12 +479,12 @@ struct ErrorText: View {
     var example: String?
     @State private var open = false
     var body: some View {
-        let error = FriendlyError.explain(raw)
+        let error = NoticeCatalog.explain(raw)
         VStack(alignment: .leading, spacing: 6) {
-            Label(error.headline, systemImage: "exclamationmark.triangle.fill")
+            Label(error.title, systemImage: "exclamationmark.triangle.fill")
                 .font(DS.smallStrong).foregroundStyle(DS.fail)
                 .fixedSize(horizontal: false, vertical: true)
-            if let hint = error.hint {
+            if let hint = error.reason {
                 Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 22)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -502,7 +502,7 @@ struct ErrorText: View {
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
-            if let detail = error.detail, detail != error.headline {
+            if let detail = error.raw, detail != error.title {
                 DisclosureGroup("详细信息", isExpanded: $open) {
                     Text(detail).font(DS.code).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)

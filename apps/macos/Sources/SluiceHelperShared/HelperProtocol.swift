@@ -39,6 +39,21 @@ public struct SystemProxyPreferencesBusy: LocalizedError {
     public var errorDescription: String? { Self.reply }
 }
 
+/// Endings of helper replies that leave the Mac's network changed. The string RPC carries
+/// them; the helper writes them only through these constants and the app reads them only
+/// through `leavesNetworkChanged`, so the two sides cannot drift apart.
+public enum HelperReply {
+    public static let restoreFailed = "；恢复原网络设置失败，已保留代理备份，请检查系统网络设置"
+    /// The helper refused to turn the system proxy on without a port (it changed nothing).
+    public static let noProxyPort = "没有可用的代理监听端口"
+    public static func coreNotExited(_ pid: Int32) -> String { "core \(pid) did not exit after SIGKILL" }
+    private static let coreNotExitedEnding = "did not exit after SIGKILL"
+
+    public static func leavesNetworkChanged(_ reply: String) -> Bool {
+        reply.hasSuffix(restoreFailed) || reply.hasSuffix(coreNotExitedEnding)
+    }
+}
+
 public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"

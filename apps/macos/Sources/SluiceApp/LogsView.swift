@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct LogsView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     var compact = false
     @State private var filter = ""
     @State private var follow = true
@@ -53,7 +53,7 @@ struct LogsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {
-                        EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "还没有日志" : "没有匹配的日志",
+                        EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "暂无日志" : "没有匹配的日志",
                                    detail: core.logs.isEmpty ? "内核输出和应用操作会显示在这里" : "调整搜索或关闭问题筛选查看其他日志",
                                    action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; kind = .all }))
                     }
@@ -74,7 +74,7 @@ struct LogsView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try lines.map { "[\($0.time)] \($0.level) \($0.message)" }.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-        } catch { core.lastActionError = "日志导出失败：\(error.localizedDescription)" }
+        } catch { core.fail(L("导出日志"), error) }
     }
 
 

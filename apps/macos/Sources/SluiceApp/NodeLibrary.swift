@@ -544,6 +544,12 @@ extension Core {
         NodeLibrary.contents(of: nodeLibrary.read()).subscriptions.first { URL(string: $0.url)?.isFileURL == true && URL(string: $0.url)?.path == path }
     }
 
+    /// The local file a library subscription reads, by the subscription's name.
+    func librarySubscriptionFile(named name: String) -> String? {
+        NodeLibrary.contents(of: nodeLibrary.read()).subscriptions.first { $0.name == name }
+            .flatMap { URL(string: $0.url) }.flatMap { $0.isFileURL ? $0.path : nil }
+    }
+
     /// For a subscription whose file the core cannot read: copies it into Sluice's folder and
     /// points the subscription there. Reading the file may make macOS ask the user once.
     func copySubscriptionFileIntoSluice(path: String) async -> String? {
@@ -554,8 +560,7 @@ extension Core {
         guard let updated = NodeLibrary.replacingPath(of: source.name, with: copied, in: text) else { return String(format: L("节点库里没有「%@」"), source.name) }
         if let error = await writeLibrary(updated, expected: text) { return error }
         libraryChanged()
-        events.post(.info, title: String(format: L("已把「%@」复制到配置文件夹"), (path as NSString).lastPathComponent),
-                    hint: String(format: L("订阅「%@」改用这份副本；以后修改请改配置文件夹里的文件"), source.name))
+        events.post(NoticeCatalog.fileCopied((path as NSString).lastPathComponent, subscription: source.name))
         return nil
     }
 

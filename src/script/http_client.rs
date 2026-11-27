@@ -1,4 +1,5 @@
-use std::{net::IpAddr, sync::{Arc, Mutex, Weak}, time::Duration};
+use std::{net::IpAddr, sync::{Arc, Weak}, time::Duration};
+use parking_lot::Mutex;
 use anyhow::{anyhow, bail, ensure, Result};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
@@ -58,11 +59,11 @@ async fn exchange(router: Weak<Router>, method: &str, options: Value, cookies: A
         let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
         let mut request = http::Request::builder().method(method.as_str()).uri(if path.is_empty() {"/"} else {path}).header("Host", authority);
         for (key, value) in &headers { if let Some(value) = value.as_str() { if !matches!(key.to_ascii_lowercase().as_str(), "host" | "content-length" | "connection" | "transfer-encoding") { request = request.header(key, value); } } }
-        if options["auto-cookie"].as_bool().unwrap_or(true) && !headers.keys().any(|k|k.eq_ignore_ascii_case("cookie")) { let cookie=cookies.lock().unwrap().header(&url); if !cookie.is_empty() {request=request.header("Cookie",cookie);} }
+        if options["auto-cookie"].as_bool().unwrap_or(true) && !headers.keys().any(|k|k.eq_ignore_ascii_case("cookie")) { let cookie=cookies.lock().header(&url); if !cookie.is_empty() {request=request.header("Cookie",cookie);} }
         let response = sender.send_request(request.body(Full::new(Bytes::from(body.clone())))?).await?;
         let status = response.status();
         let response_headers = response.headers().clone();
-        if options["auto-cookie"].as_bool().unwrap_or(true) {for cookie in response_headers.get_all("set-cookie").iter().filter_map(|v|v.to_str().ok()) {cookies.lock().unwrap().receive(&url,cookie);}}
+        if options["auto-cookie"].as_bool().unwrap_or(true) {for cookie in response_headers.get_all("set-cookie").iter().filter_map(|v|v.to_str().ok()) {cookies.lock().receive(&url,cookie);}}
         let bytes = Limited::new(response.into_body(), 16*1024*1024).collect().await.map_err(|e| anyhow!("HTTP body: {e}"))?.to_bytes();
         if options["auto-redirect"].as_bool().unwrap_or(true) && matches!(status.as_u16(),301|302|303|307|308) {
             if let Some(location) = response_headers.get("location").and_then(|v| v.to_str().ok()) {
@@ -126,7 +127,7 @@ mod tests {
         let router=Arc::new(Router::new(&cfg).unwrap());router.scripts.bind(&router);
         let mut streams=std::collections::VecDeque::new();let mut servers=Vec::new();
         for _ in 0..2 {let (client,server)=tokio::io::duplex(16384);streams.push_back(("DIRECT".into(),Box::new(client) as BoxStream));servers.push(server);}
-        *router.test_streams.lock().unwrap()=Some(streams);
+        *router.test_streams.lock()=Some(streams);
         let peers:Vec<_>=servers.into_iter().map(|server|tokio::spawn(async move {
             let service=hyper::service::service_fn(|request:http::Request<hyper::body::Incoming>|async move {
                 let path=request.uri().path().to_string();if path=="/policy" {assert_eq!(request.headers()["cookie"],"session=one");}let body=request.into_body().collect().await.unwrap().to_bytes();

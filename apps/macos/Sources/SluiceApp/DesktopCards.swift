@@ -180,7 +180,7 @@ enum SystemWidgets {
     private func show(_ kind: DesktopCardKind, core: Core) {
         let panel = DesktopCardPanel()
         panel.setFloating(defaults.bool(forKey: kind.floatingKey))
-        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environmentObject(core))
+        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environment(core))
         controller.sizingOptions = [.preferredContentSize]
         panel.contentViewController = controller
         panel.setContentSize(controller.view.fittingSize)
@@ -350,7 +350,7 @@ struct DesktopCardSurface: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     let kind: DesktopCardKind
     let size: DesktopCardSize
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     func body(content: Content) -> some View {
         // The same card in both looks: dark mode changes colours, not layout.
@@ -401,7 +401,7 @@ private struct OpensRow<Content: View>: View {
 /// chip, and the newest refusal. Large: the full state line, a row per service and the last
 /// three refusals. Refusals open in the dashboard.
 struct GuardDesktopCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
     let size: DesktopCardSize
 
@@ -829,7 +829,7 @@ struct AccountList: View {
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
             if summary.choices.isEmpty {
-                Text("还没有保存账号").font(DS.small).heroSecondary(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
+                Text("暂无已保存账号").font(DS.small).heroSecondary(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
             } else {
                 ScrollView {
                     VStack(spacing: 2) { ForEach(summary.choices) { row($0) } }.padding(.horizontal, 8)
@@ -894,7 +894,7 @@ struct AccountsDesktopCard: View {
     @ObservedObject private var refresher = AccountUsageRefresh.shared
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
-    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账户"
+    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账号"
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
     /// The Claude account open now ("default" or a profile id), nil when Claude isn't running.
     @State private var claudeCurrent: String?
@@ -1061,7 +1061,7 @@ struct AccountsDesktopCard: View {
             if entry?.usesCodeLogin != true, let email = entry?.email, !email.isEmpty { return email }
             if entry?.authentication == "apiKey" { return "API Key" }
             if entry?.authentication == "console" { return "Claude API" }
-            if key == "default" { return defaultLabel.isEmpty ? L("默认账户") : L(defaultLabel) }
+            if key == "default" { return defaultLabel.isEmpty ? L("默认账号") : L(defaultLabel) }
             return profiles.first { $0.id.uuidString == key }?.label ?? L("待获取邮箱")
         }
         func quotas(_ key: String) -> [SavedAccountQuota] {
@@ -1079,7 +1079,7 @@ struct AccountsDesktopCard: View {
             ?? (claudeCurrent == nil && shown != nil ? (L("Claude 未运行，显示上次打开的账号"), DS.ink3) : nil)
         return AccountSummary(
             tool: .claude, name: "Claude",
-            account: shown.map(label) ?? L(keys.isEmpty ? "还没有保存账号" : "Claude 未运行"),
+            account: shown.map(label) ?? L(keys.isEmpty ? "暂无已保存账号" : "Claude 未运行"),
             detail: shown.flatMap { usage[$0]?.plan }, quotas: shown.map(quotas) ?? [], status: status, busy: busy,
             choices: keys.map { key in
                 .init(id: key, label: label(key), enabled: key != claudeCurrent && !busy,
@@ -1109,7 +1109,7 @@ struct AccountsDesktopCard: View {
                 try await ClaudeDesktopSwitch.shared.open(key, replacingCurrent: running)
                 claudeCurrent = key
             } catch {
-                claudeError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账户目录，请检查权限"
+                claudeError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限"
                 await detectClaude()
             }
         }

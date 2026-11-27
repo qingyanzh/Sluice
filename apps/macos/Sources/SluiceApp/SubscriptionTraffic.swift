@@ -113,7 +113,7 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 
 /// Today's traffic per subscription, with a seven-day bar for each.
 struct SubscriptionTrafficCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @State private var confirmReset = false
 
     var body: some View {
@@ -139,10 +139,10 @@ struct SubscriptionTrafficCard: View {
                 }) { core.requestedPane = .subscriptions }
             }
         }
-        .confirmationDialog("重置订阅流量统计？", isPresented: $confirmReset, titleVisibility: .visible) {
+        .confirmationDialog("重置订阅流量统计", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("重置", role: .destructive) {
                 Task {
-                    if let error = await core.resetSubscriptionTraffic() { core.lastActionError = "订阅流量没有重置：\(error)" }
+                    if let error = await core.resetSubscriptionTraffic() { core.fail(L("重置订阅流量"), message: error) }
                 }
             }
             Button("取消", role: .cancel) {}

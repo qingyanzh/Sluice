@@ -51,7 +51,7 @@ public enum ClaudeUsage {
         public static let expired = Failure(message: "Claude Code 登录已过期，请重新登录")
         public static let changed = Failure(message: "Claude Code 账号已更换，请重新关联")
         public static let invalidResponse = Failure(message: "未能读取 Claude 额度")
-        public static let desktopLoginPending = Failure(message: "未找到这个 Claude 桌面账户的登录，请在 Claude 登录后重试")
+        public static let desktopLoginPending = Failure(message: "未找到这个 Claude 桌面账号的登录，请在 Claude 登录后重试")
         public static let desktopNotRunning = Failure(message: "请先打开此 Claude 账号")
         public static let desktopExpired = Failure(message: "Claude 桌面登录已过期，请重新登录")
         public static let desktopAPIExpired = Failure(message: "Claude API 登录已过期，请在桌面端重新登录")

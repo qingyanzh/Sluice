@@ -266,7 +266,7 @@ enum HelperClient {
                              socksHost: socks?.0 ?? "", socksPort: socks?.1 ?? 0, reply: done)
         }
         if error == SystemProxyPreferencesBusy.reply { throw SystemProxyPreferencesBusy() }
-        if let error { throw APIError(message: error) }
+        if let error { throw APIError(helperReply: error) }
     }
 
     /// Command-line entry used by tests and CI (`Sluice --helper <cmd>`); returns the exit status.
@@ -420,13 +420,13 @@ enum HelperClient {
         let (pid, log, error): (Int32, String, String?) = try await call { p, done in
             p.start(config: config, appPID: getpid()) { done(($0, $1, $2)) }
         }
-        if let error { throw APIError(message: error) }
+        if let error { throw APIError(helperReply: error) }
         return (pid, log)
     }
 
     static func stop() async throws {
         let error: String? = try await call { p, done in p.stop { done($0) } }
-        if let error { throw APIError(message: error) }
+        if let error { throw APIError(helperReply: error) }
     }
 
     /// Where the helper's core writes its output.
@@ -477,20 +477,20 @@ enum HelperPrompt {
         let action: String
         switch state {
         case .needsApproval:
-            title = L("请允许 Sluice 在后台运行")
-            hint = L("在「系统设置 › 通用 › 登录项与扩展」中打开 Sluice 的开关，然后回到 Sluice 再试一次")
+            title = L("Sluice 需要在后台运行")
+            hint = L("在「登录项与扩展」中打开 Sluice 的开关后重试")
             action = L("打开系统设置")
         case .needsUpdate:
             title = L("代理辅助程序需要更新")
-            hint = L("本次更新需要重新授权一次辅助程序，之后切换代理不再需要输入密码")
+            hint = L("更新时授权一次，之后切换代理无需密码")
             action = L("更新")
         case .failed:
             title = L("代理辅助程序需要修复")
-            hint = L("辅助程序已安装，但现在无法响应，常见原因是更新 Sluice 后旧的辅助程序仍在运行，点「修复」重新安装，macOS 会请求一次管理员授权")
+            hint = L("已安装但无法响应，通常是旧版仍在运行，修复时授权一次")
             action = L("修复")
         default:
             title = L("需要安装代理辅助程序")
-            hint = L("系统代理和增强模式通过辅助程序切换网络设置，安装时 macOS 会请求一次管理员授权，之后切换不再需要输入密码")
+            hint = L("切换系统代理和增强模式需要它，安装时授权一次")
             action = L("安装")
         }
         let failureDetail: String?
@@ -501,8 +501,8 @@ enum HelperPrompt {
             install(state, retry: retry)
         }
         // Kept in the event history (read, so it is not also a notice), with the same fix.
-        AppEvents.shared.post(.warning, title: title, hint: hint, detail: failureDetail,
-                              action: .init(title: action, perform: fix), key: "helper.readiness", unread: false)
+        AppEvents.shared.post(NoticeCatalog.helperNeeded(title: title, reason: hint, raw: failureDetail),
+                              action: .init(title: action, perform: fix), unread: false)
         // Only the user can fix it, and nothing works until then: ask now, in a dialog — once per
         // episode: an automatic restart, or the repair after an update, must not bring another
         // helper question a moment later (approval is the one follow-up only the user can do).
@@ -574,10 +574,8 @@ enum HelperPrompt {
                 }
                 installing = false
                 // Already asked once: keep the fix in the notice strip instead of another dialog.
-                AppEvents.shared.post(.error, title: L("代理辅助程序修复失败"), hint: L("可以在「设置 › 代理辅助程序」中重试，或卸载后重新安装"),
-                                      detail: error.localizedDescription,
-                                      action: .init(title: L("重试"), perform: { install(.failed(error.localizedDescription), retry: retry) }),
-                                      key: "helper.readiness")
+                AppEvents.shared.post(NoticeCatalog.helperRepairFailed(raw: error.localizedDescription),
+                                      action: .init(title: L("重试"), perform: { install(.failed(error.localizedDescription), retry: retry) }))
             }
         }
     }

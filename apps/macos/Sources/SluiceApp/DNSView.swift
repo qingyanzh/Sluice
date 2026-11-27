@@ -11,7 +11,7 @@ struct DNSView: View {
 }
 
 private struct DNSCacheView: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     var compact = false
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []
@@ -98,10 +98,10 @@ private struct DNSCacheView: View {
                 } else if rows.isEmpty {
                     if let loadError {
                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取 DNS 缓存",
-                                   detail: FriendlyError.explain(loadError).hint ?? "请稍后重试", action: ("重试", { requestID = UUID() }))
+                                   detail: NoticeCatalog.explain(loadError).reason ?? L("稍后重试"), action: ("重试", { requestID = UUID() }))
                     } else if !query.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "没有匹配的缓存",
-                                   detail: "试试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))
+                                   detail: "尝试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))
                     } else {
                         EmptyState(icon: "network", title: "暂无 DNS 缓存",
                                    detail: "域名解析后，缓存记录会自动显示在这里",

@@ -194,7 +194,6 @@ final class MenuBarTests: XCTestCase {
         let subscription = model.$value.dropFirst().sink { _ in updates += 1 }
         defer { subscription.cancel() }
         core.lastActionError = "An error shown in the main window"
-        core.objectWillChange.send()
         await drainMainQueue()
         XCTAssertEqual(updates, 0)
         core.updateGroups([group(selected: "HK")])

@@ -9,7 +9,8 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -67,12 +68,12 @@ impl BoundDirect {
 
     /// The binding for new connections; `None` falls back to the normal egress.
     pub(crate) async fn binding(&self) -> Result<Option<Binding>> {
-        if let Some((at, b)) = self.cache.lock().unwrap().as_ref() {
+        if let Some((at, b)) = self.cache.lock().as_ref() {
             if at.elapsed() < REFRESH { return Ok(b.clone()); }
         }
         let config = self.config.clone();
         let binding = tokio::task::spawn_blocking(move || lookup(&config)).await??;
-        *self.cache.lock().unwrap() = Some((Instant::now(), binding.clone()));
+        *self.cache.lock() = Some((Instant::now(), binding.clone()));
         Ok(binding)
     }
 

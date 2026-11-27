@@ -102,7 +102,7 @@ import Foundation
         guard error == nil, !added.isEmpty else { return [:] }
         let names = added.flatMap { title, ids in ids.map { "\(title)：\(Self.displayName(ofBundle: $0))" } }.sorted()
         core.appendLog(level: "APP", message: "egress guard found unguarded apps: " + added.map { "\($0.key) +\($0.value.joined(separator: ","))" }.joined(separator: "; "))
-        AppEvents.shared.post(.warning, title: L("出口守护发现未守护的应用，已加入"), hint: names.joined(separator: " · "), key: "guard.appScan")
+        AppEvents.shared.post(NoticeCatalog.guardAppsAdded(names))
         return added
     }
 

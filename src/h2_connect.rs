@@ -112,7 +112,7 @@ mod tests {
         struct Gate {
             wire: tokio::io::DuplexStream,
             blocked: Arc<AtomicBool>,
-            wake: Arc<std::sync::Mutex<Option<std::task::Waker>>>,
+            wake: Arc<parking_lot::Mutex<Option<std::task::Waker>>>,
         }
         impl AsyncRead for Gate {
             fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
@@ -121,7 +121,7 @@ mod tests {
         }
         impl AsyncWrite for Gate {
             fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-                *self.wake.lock().unwrap() = Some(cx.waker().clone());
+                *self.wake.lock() = Some(cx.waker().clone());
                 if self.blocked.load(Ordering::SeqCst) { return Poll::Pending; }
                 Pin::new(&mut self.wire).poll_write(cx, buf)
             }
@@ -129,7 +129,7 @@ mod tests {
             fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.wire).poll_shutdown(cx) }
         }
         let blocked = Arc::new(AtomicBool::new(false));
-        let wake = Arc::new(std::sync::Mutex::new(None));
+        let wake = Arc::new(parking_lot::Mutex::new(None));
         let (wire, peer) = tokio::io::duplex(1024);
         let server = tokio::spawn(async move {
             let mut connection = h2::server::handshake(peer).await.unwrap();
@@ -156,7 +156,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         assert!(!server.is_finished(), "the blocked upload has not drained yet");
         blocked.store(false, Ordering::SeqCst);
-        if let Some(waker) = wake.lock().unwrap().take() { waker.wake(); }
+        if let Some(waker) = wake.lock().take() { waker.wake(); }
         tokio::time::timeout(std::time::Duration::from_secs(1), server).await.unwrap().unwrap();
     }
 

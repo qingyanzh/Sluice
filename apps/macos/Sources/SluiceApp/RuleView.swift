@@ -17,7 +17,7 @@ struct RuleRow: Identifiable, Sendable, Equatable {
 }
 
 struct RuleView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var rules: [RuleRow] = []
     @State private var rulesLoaded = false
@@ -67,8 +67,8 @@ struct RuleView: View {
                             if !rulesLoaded && rulesLoadError == nil {
                                 ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
                             } else if rulesLoaded && rows.isEmpty {
-                                EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "没有规则" : "没有匹配的规则",
-                                           detail: rules.isEmpty ? "规则决定流量交给哪个策略组，在配置中添加第一条规则" : "试试其他关键词，或清除搜索查看全部规则",
+                                EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "暂无规则" : "没有匹配的规则",
+                                           detail: rules.isEmpty ? "规则决定流量交给哪个策略组，在配置中添加第一条规则" : "尝试其他关键词，或清除搜索查看全部规则",
                                            action: rules.isEmpty ? ("添加规则", { editingRules = true }) : ("清除搜索", { filter = "" }))
                                     .frame(height: 180)
                             }
@@ -138,9 +138,9 @@ struct RuleView: View {
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
                 Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
-                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本机规则").disabled(!core.canChangeProfile)
+                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本地规则").disabled(!core.canChangeProfile)
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
-                    .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本机规则，放在最终规则之前").disabled(!core.canChangeProfile)
+                    .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
             }
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
@@ -240,7 +240,7 @@ struct RuleView: View {
                                 .foregroundStyle(hit ? Color.white : DS.ink)
                         }.appHelp(rule.value)
                     } else if rule.value.isEmpty {
-                        Text("其余所有请求").font(DS.small).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
+                        Text("最终规则").font(DS.small).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
                     } else {
                         Text(verbatim: rule.value).font(hit ? DS.codeStrong : DS.code)
                             .foregroundStyle(hit ? Color.white : DS.ink).lineLimit(1).truncationMode(.middle).appHelp(rule.value)
@@ -518,7 +518,7 @@ struct InlineRuleEdit: Identifiable {
 }
 
 struct LocalRulesSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var original = ""
     @State private var text = ""
@@ -529,11 +529,12 @@ struct LocalRulesSheet: View {
         let managed = ProfileKind.of(original) != .custom
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "编辑规则",
-                        detail: managed ? L("来自来源的规则在原来的位置载入，这里编辑本机规则：写在它之前的优先匹配，之后的在来源规则都没命中时匹配") : L("规则自上而下匹配，命中即停止"))
-            StructuredConfigEditors(text: $text, section: "Rule").frame(minHeight: 420)
-            SheetFooter(error: error, primary: saving ? "保存中…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
+                        detail: managed ? L("来源规则在原位置载入。这里编辑本地规则：写在它之前的先匹配，之后的在来源规则都未命中时匹配") : L("自上而下匹配，命中即停止"),
+                        trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
+            StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)
+            SheetFooter(error: error, primary: saving ? "正在保存…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
         }
-        .padding(28).fittedSheet(width: 900).interactiveDismissDisabled(saving)
+        .resizableSheet(width: 900, minWidth: 720, minHeight: 520, idealHeight: 660).interactiveDismissDisabled(saving)
         .onAppear { original = core.readConfig(); text = original }
     }
 

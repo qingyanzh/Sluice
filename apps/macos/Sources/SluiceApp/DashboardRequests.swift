@@ -33,8 +33,12 @@ struct DashboardRequest: Identifiable, Equatable {
     var notes: [ConnectionNote] = []
     var open = false
 
-    var application: String { ApplicationRequestFilter.key(clientIdentity) }
-    var host: String { URLComponents(string: "tcp://" + target)?.host ?? target }
+    /// The sidebar's grouping keys, worked out once per row: filtering, grouping and the
+    /// sidebar read them for every row on every redraw.
+    private(set) var application = ""
+    private(set) var host = ""
+    /// The searchable fields joined by a separator no query contains, so one search covers them all.
+    private var searchText = ""
     var processPath: String?
     var clientIdentity: String? { AppNames.identity(process, path: processPath) }
     static func clientAddress(_ source: String?) -> String {
@@ -51,6 +55,7 @@ struct DashboardRequest: Identifiable, Equatable {
         httpID = request.hasHTTP ? request.id : nil; remote = request.remote; country = request.country; asn = request.asn
         open = request.endMs == nil && request.outbound != "REJECT"
         peakUp = request.peakUp; peakDown = request.peakDown; ruleMs = request.ruleMs; connectMs = request.connectMs; notes = request.notes
+        keys()
     }
     init(_ request: ActiveConnection) {
         id = "active:\(request.id)"; number = request.id
@@ -60,11 +65,16 @@ struct DashboardRequest: Identifiable, Equatable {
         up = request.up; down = request.down
         startMs = Int64(request.startMs); pid = request.pid; rateUp = request.rateUp; rateDown = request.rateDown; open = true
         peakUp = request.peakUp; peakDown = request.peakDown
+        keys()
+    }
+    private mutating func keys() {
+        application = ApplicationRequestFilter.key(clientIdentity)
+        host = URLComponents(string: "tcp://" + target)?.host ?? target
+        searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? ""].joined(separator: "\u{0}")
     }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || [target, application, process ?? "", policy, rule, outbound, source, url ?? ""]
-            .contains { $0.localizedCaseInsensitiveContains(query) }
+        query.isEmpty || (!query.contains("\u{0}") && searchText.localizedCaseInsensitiveContains(query))
     }
 
     /// "DOMAIN-SUFFIX" and "apple.com" from "DOMAIN-SUFFIX,apple.com".
@@ -210,7 +220,7 @@ struct DashboardDetailPanel: View {
         var needsHTTP: Bool { self != .general && self != .timing }
     }
 
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     let row: DashboardRequest
     let active: Bool
     var filter: ((RequestIntent) -> Void)?
@@ -353,7 +363,7 @@ struct DashboardDetailPanel: View {
                 .fixedSize()
             if !rules.isEmpty {
                 Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建一条规则，放在规则列表最前面"))
+                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
             }
             if let filter {
                 Menu {

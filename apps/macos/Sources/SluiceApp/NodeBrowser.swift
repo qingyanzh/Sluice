@@ -87,7 +87,7 @@ struct NodeRecord: Identifiable {
 }
 
 struct NodesView: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var intent: NodesIntent?
     @State private var showAddNode = false
     @State private var showAddSub = false
@@ -129,7 +129,7 @@ struct NodesView: View {
             }
         }
         .glassButton()
-        .confirmationDialog("确认出口地区？", isPresented: $confirmingRegions) {
+        .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
             Button("取消", role: .cancel) {}
         } message: {
@@ -225,7 +225,7 @@ struct NodesView: View {
                     EmptyState(icon: "globe.asia.australia", title: "尚未添加代理节点", detail: "添加订阅批量导入节点，或粘贴单个分享链接",
                                action: ("添加订阅", { showAddSub = true }), secondary: ("添加节点", { showAddNode = true }))
                 } else if visible.isEmpty && !core.loadingCatalog {
-                    EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "试试其他名称、协议或服务器地址",
+                    EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "尝试其他名称、协议或服务器地址",
                                action: ("清除筛选", { search = ""; sourceKey = "all" }))
                 }
             }
@@ -238,7 +238,7 @@ struct NodesView: View {
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
-        .confirmationDialog("恢复到升级前？", isPresented: $confirmRestore, titleVisibility: .visible) {
+        .confirmationDialog("恢复到升级前", isPresented: $confirmRestore, titleVisibility: .visible) {
             Button("恢复", role: .destructive) {
                 Task { if let error = await core.restoreNodeLibraryBackup() { loadError = error }; refresh() }
             }
@@ -413,7 +413,7 @@ struct NodeBrowserRow: View {
 }
 
 struct NodeDetailSheet: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let node: NodeRecord
     let latency: Int?
@@ -494,7 +494,7 @@ struct NodeDetailSheet: View {
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).glassButton(prominent: true)
             }
         }
-        .padding(24).fittedSheet(width: 480)
+        .fittedSheet(width: 480)
         .libraryRemoval($impact) { changed(); dismiss() }
         .sheet(isPresented: $renaming) {
             if let item = node.libraryItem { LibraryRenameItemSheet(item: item) { changed(); dismiss() } }
@@ -598,7 +598,7 @@ enum NodeSource: Equatable {
 /// The sources beside the node list, as a sidebar inside the page: every node, each
 /// subscription with how much of its plan is used, manual nodes and chains.
 struct NodeSourceList: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @Binding var selection: String
     let records: [NodeRecord]
 
@@ -619,7 +619,7 @@ struct NodeSourceList: View {
             row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
             header("订阅")
             if subscriptions.isEmpty {
-                Text("还没有订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
+                Text("暂无订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
             }
             ForEach(subscriptions, id: \.self) { name in
                 let status = core.subscriptions.first { $0.group == name }

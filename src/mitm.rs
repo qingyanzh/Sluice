@@ -22,7 +22,8 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::task::{Context as TaskCx, Poll};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -371,7 +372,7 @@ impl Mitm {
 
     /// TLS server config presenting a leaf for `host`, cached per host.
     pub fn server_config(&self, host: &str) -> Result<Arc<ServerConfig>> {
-        if let Some(c) = self.certs.lock().unwrap().get(host) {
+        if let Some(c) = self.certs.lock().get(host) {
             return Ok(c.clone());
         }
         let leaf = self.ca.leaf(host, &self.leaf_key)?;
@@ -382,7 +383,7 @@ impl Mitm {
             .with_single_cert(vec![leaf, self.ca.cert_der.clone()], key)?;
         cfg.alpn_protocols = if self.h2 { vec![b"h2".to_vec(), b"http/1.1".to_vec()] } else { vec![b"http/1.1".to_vec()] };
         let cfg = Arc::new(cfg);
-        let mut certs = self.certs.lock().unwrap();
+        let mut certs = self.certs.lock();
         if certs.len() > 1024 {
             certs.clear();
         }
@@ -819,7 +820,7 @@ impl Session {
         let response_body = exchange.response_body.clone();
         crate::conns::attach_http(d.record, exchange.clone());
         if !upgrade {
-            self.pool.lock().unwrap().entry(key).or_default().push(sender);
+            self.pool.lock().entry(key).or_default().push(sender);
         }
 
         if resp.status() == StatusCode::SWITCHING_PROTOCOLS {
@@ -863,7 +864,7 @@ impl Session {
 
     /// A pooled upstream for `key` that can take a request now.
     fn take(&self, key: &str) -> Option<Sender> {
-        let mut pool = self.pool.lock().unwrap();
+        let mut pool = self.pool.lock();
         let list = pool.get_mut(key)?;
         list.retain(|s| match s {
             Sender::H1(s) => !s.is_closed(),

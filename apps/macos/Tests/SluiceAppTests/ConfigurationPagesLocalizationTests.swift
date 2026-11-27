@@ -27,11 +27,10 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             "例如 User-Agent",
             "例如 ^https://example\\.com/",
             "例如 example.com 或 *.example.com",
-            "全部域名（FINAL）",
+            "最终规则（FINAL）",
             "内容包含无法保存的换行或引号组合，请调整后重试",
             "内部改写 URL",
             "出站（可选）",
-            "删除这条配置？",
             "加密 DNS 服务器",
             "加密 DNS 被规则拒绝时可能无法解析。DoQ 仅支持直连，需经代理时请使用 DoH 或 DoT",
             "加密 DNS 跟随出站规则",
@@ -98,7 +97,6 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             "重写",
             "内部改写",
             "替换",
-            "还没有主机",
             "HTTPS 解密",
             "只解密列表中的主机，客户端需要信任证书",
             "例如 example.com, *.example.com, -skip.example.com",
@@ -110,5 +108,13 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             XCTAssertFalse(translation.isEmpty)
             XCTAssertNotEqual(translation, key)
         }
+    }
+
+    func testNoGlassSliderStringsRemain() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Localization/en.lproj/Localizable.strings")
+        let strings = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(strings.contains("\"玻璃效果\" ="), "the removed glass slider's strings should be gone")
     }
 }

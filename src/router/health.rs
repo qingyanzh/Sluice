@@ -68,8 +68,9 @@ impl Router {
         };
         let health = HealthCheck::from_result(r.as_ref().map(|t| t.latency_ms).map_err(|e| anyhow!("{e:#}")));
         if let Some(error) = &health.error { warn!("health check {name}: {error}"); }
-        if self.smart_node(name) { self.quality.lock().unwrap().record(name, None, health.latency_ms); }
-        self.latency.write().unwrap().insert(name.to_string(), health);
+        if self.smart_node(name) { self.quality.lock().record(name, None, health.latency_ms); }
+        self.latency.write().insert(name.to_string(), health);
+        crate::live::policies_changed();
         r
     }
 
@@ -140,12 +141,13 @@ impl Router {
             if let Some(error) = &r.error { warn!("health check {name}: {option}: {error}"); }
         }
         {
-            let mut latency = self.latency.write().unwrap();
+            let mut latency = self.latency.write();
             for (o, r) in g.options.iter().zip(&results) {
                 latency.insert(o.clone(), r.clone());
             }
         }
-        let current = self.selected.read().unwrap()[name].clone();
+        crate::live::policies_changed();
+        let current = self.selected.read()[name].clone();
         let pick = match g.kind {
             GroupKind::UrlTest { tolerance_ms } => {
                 let best = g.options.iter().zip(&results).filter_map(|(o, r)| r.latency_ms.map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
@@ -156,7 +158,7 @@ impl Router {
                     _ => None,
                 }
             }
-            GroupKind::Smart { ref priorities } => self.quality.lock().unwrap().candidates(&g.options, &current, None, priorities).first().cloned(),
+            GroupKind::Smart { ref priorities } => self.quality.lock().candidates(&g.options, &current, None, priorities).first().cloned(),
             GroupKind::Fallback => g.options.iter().zip(&results).find(|(_, r)| r.latency_ms.is_some()).map(|(o, _)| o.clone()),
             _ => None,
         };
@@ -169,7 +171,7 @@ impl Router {
         info!("health check {name}: {}", summary.join(", "));
         if let Some(p) = pick.filter(|p| *p != current) {
             info!("group {name}: {current} -> {p}");
-            self.selected.write().unwrap().insert(name.to_string(), p);
+            self.selected.write().insert(name.to_string(), p);
             self.reroute_guarded("an automatic group switched nodes");
         }
         Some(g.options.into_iter().zip(results).collect())
@@ -183,13 +185,13 @@ impl Router {
             Mode::Global => vec![self.global_policy()],
             Mode::Rule => self.rules.iter().map(|r| r.policy.clone()).collect(),
         };
-        let selected = self.selected.read().unwrap();
+        let selected = self.selected.read();
         let mut required = std::collections::HashSet::new();
         while let Some(name) = pending.pop() {
             let Some(group) = self.group(&name) else { continue };
             if !required.insert(name.clone()) { continue; }
             if let GroupKind::Subnet { default, entries } = &group.kind {
-                let network = self.network.read().unwrap();
+                let network = self.network.read();
                 pending.push(entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone());
             } else if group.kind == GroupKind::Select {
                 if let Some(option) = selected.get(&name) { pending.push(option.clone()); }

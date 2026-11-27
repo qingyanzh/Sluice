@@ -150,7 +150,7 @@ final class CodexExtensionManager: ObservableObject {
         if existed {
             guard (try target.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true,
                   try fm.contentsOfDirectory(atPath: target.path).isEmpty else {
-                throw CodexFailure("目标目录非空，请换个位置")
+                throw CodexFailure("目标目录非空，请选择其他位置")
             }
         }
         let record = installed ? try receipt() : nil
@@ -333,7 +333,7 @@ final class CodexExtensionManager: ObservableObject {
                    target == systemAlias || "/" + target == systemAlias {
                     path.deleteLastPathComponent(); continue
                 }
-                throw CodexFailure("安装路径含符号链接，请换个位置")
+                throw CodexFailure("安装路径含符号链接，请选择其他位置")
             }
             path.deleteLastPathComponent()
         }

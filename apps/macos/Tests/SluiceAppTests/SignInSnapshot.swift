@@ -68,7 +68,7 @@ final class SignInSnapshot: XCTestCase {
         guard let out = ProcessInfo.processInfo.environment["SNAPSHOT_OUT"] else { throw XCTSkip("set SNAPSHOT_OUT") }
         Updater.shared.availableVersion = "0.1.5"
         let events = AppEvents()
-        events.post(.info, title: "有新版本 0.1.5 可用", action: .init(title: "查看更新") {})
+        events.post(NoticeCatalog.updateAvailable("0.1.5", notes: nil), action: .init(title: "查看更新") {})
         let view = VStack(spacing: 12) {
             AppEventsView(events: events, showLogs: {})
             UpdateSettingsCard().glass()

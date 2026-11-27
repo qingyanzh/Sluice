@@ -14,7 +14,8 @@ tokio::task_local! {
     static WRITES: RefCell<Vec<Pending>>;
 }
 
-fn home(uid: u32) -> io::Result<PathBuf> {
+/// The home folder of `uid` from the password database (`getpwuid_r`: safe from any thread).
+pub(crate) fn home(uid: u32) -> io::Result<PathBuf> {
     let mut user = std::mem::MaybeUninit::<libc::passwd>::uninit();
     let mut found = std::ptr::null_mut();
     let mut buffer = vec![0u8; 16384];
@@ -24,6 +25,7 @@ fn home(uid: u32) -> io::Result<PathBuf> {
         if code != 0 { return Err(io::Error::from_raw_os_error(code)); }
         if found.is_null() { return Err(io::Error::new(io::ErrorKind::NotFound, "profile owner has no home directory")); }
         let user = unsafe { user.assume_init() };
+        if user.pw_dir.is_null() { return Err(io::Error::new(io::ErrorKind::NotFound, "profile owner has no home directory")); }
         return Ok(PathBuf::from(unsafe { CStr::from_ptr(user.pw_dir) }.to_string_lossy().into_owned()));
     }
 }

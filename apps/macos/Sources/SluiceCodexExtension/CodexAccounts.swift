@@ -69,7 +69,7 @@ struct CodexKeychainVault: CodexCredentialVault {
         var q = query(id); q[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
-            throw CodexFailure("无法读取账号凭据，请允许钥匙串访问或重新添加账号。")
+            throw CodexFailure("无法读取账号凭据，请允许钥匙串访问或重新添加账号")
         }
         return data
     }
@@ -77,16 +77,16 @@ struct CodexKeychainVault: CodexCredentialVault {
         let attributes = [kSecValueData as String: data]
         let updated = SecItemUpdate(query(id) as CFDictionary, attributes as CFDictionary)
         if updated == errSecSuccess { return }
-        guard updated == errSecItemNotFound else { throw CodexFailure("无法保存账号凭据，原登录信息未被替换。") }
+        guard updated == errSecItemNotFound else { throw CodexFailure("无法保存账号凭据，原登录信息未被替换") }
         var q = query(id); q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(q as CFDictionary, nil) == errSecSuccess else {
-            throw CodexFailure("无法保存账号凭据，原登录信息未被替换。")
+            throw CodexFailure("无法保存账号凭据，原登录信息未被替换")
         }
     }
     func delete(_ id: String) throws {
         let result = SecItemDelete(query(id) as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { throw CodexFailure("无法删除钥匙串中的账号凭据，请稍后重试。") }
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw CodexFailure("无法删除钥匙串中的账号凭据，请稍后重试") }
     }
 }
 
@@ -109,9 +109,9 @@ final class CodexAccountStore {
     func withLock<T>(_ body: () throws -> T) throws -> T {
         let lockURL = directory.appendingPathComponent("accounts.lock")
         let fd = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw CodexFailure("无法锁定账号存储。") }
+        guard fd >= 0 else { throw CodexFailure("无法锁定账号存储") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CodexFailure("另一个账号操作正在进行，请稍后重试。") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CodexFailure("另一个账号操作正在进行，请稍后重试") }
         defer { flock(fd, LOCK_UN) }
         try load()
         return try body()
@@ -126,7 +126,7 @@ final class CodexAccountStore {
         guard let data = try? Data(contentsOf: index), data.count <= 4_194_304,
               let saved = try? JSONDecoder().decode([CodexAccount].self, from: data),
               saved.allSatisfy({ $0.id.count == 64 && $0.id.allSatisfy(\.isHexDigit) }),
-              Set(saved.map(\.id)).count == saved.count else { throw CodexFailure("账号列表损坏，已停止操作以保护现有凭据。") }
+              Set(saved.map(\.id)).count == saved.count else { throw CodexFailure("账号列表损坏，已停止操作以保护现有凭据") }
         accounts = saved
     }
 
@@ -140,7 +140,7 @@ final class CodexAccountStore {
 
     func credentialWarning() -> String? {
         do { try validateFileMode(); return nil } catch let error as CodexFailure { return error.message }
-        catch { return "无法读取 Codex 配置，请检查文件权限。" }
+        catch { return "无法读取 Codex 配置，请检查文件权限" }
     }
 
     func validateFileMode() throws {
@@ -148,7 +148,7 @@ final class CodexAccountStore {
         try Self.rejectSymlinks(config)
         let text = fm.fileExists(atPath: config.path) ? try String(contentsOf: config, encoding: .utf8) : ""
         if let store = Self.rootString("cli_auth_credentials_store", in: text), store != "file" {
-            throw CodexFailure("请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据。")
+            throw CodexFailure("请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据")
         }
         // System/MDM policies are still enforced by Codex on launch; never rewrite them.
     }
@@ -196,10 +196,10 @@ final class CodexAccountStore {
 
     func activate(_ id: String) throws {
         try validateFileMode()
-        guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号。") }
-        guard accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号。") }
+        guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号") }
+        guard accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号") }
         let target = try CodexCredential(vault.read(id))
-        guard target.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换。") }
+        guard target.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换") }
         let configURL = codexHome.appendingPathComponent("config.toml")
         let config = fm.fileExists(atPath: configURL.path) ? try String(contentsOf: configURL, encoding: .utf8) : ""
         if let method = Self.rootString("forced_login_method", in: config),
@@ -207,17 +207,17 @@ final class CodexAccountStore {
             throw CodexFailure("目标登录方式与 Codex 配置限制不符，已取消切换")
         }
         if !target.usesAPIKey, let workspace = Self.rootString("forced_chatgpt_workspace_id", in: config), workspace != target.accountID {
-            throw CodexFailure("目标账号不属于 Codex 配置指定的工作区，已取消切换。")
+            throw CodexFailure("目标账号不属于 Codex 配置指定的工作区，已取消切换")
         }
         // Capture the latest tokens written by the desktop, not an old saved copy.
         let original = try currentCredential()
         if let original { try capture(original) }
-        guard !running() else { throw CodexFailure("Codex 已重新启动，已取消切换。") }
+        guard !running() else { throw CodexFailure("Codex 已重新启动，已取消切换") }
         let latest = try currentCredential()
-        guard latest?.data == original?.data else { throw CodexFailure("登录信息刚刚发生变化，请刷新后重试。") }
+        guard latest?.data == original?.data else { throw CodexFailure("登录信息刚刚发生变化，请刷新后重试") }
         // Same-account activation must not overwrite refreshed tokens with a stale snapshot.
         if original?.id == id { return }
-        guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，请先启动并登录 Codex。") }
+        guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，请先启动并登录 Codex") }
         try Self.privateWrite(target.data, to: authFile)
     }
 
@@ -236,7 +236,7 @@ final class CodexAccountStore {
 
     func rename(_ id: String, label: String) throws {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, let i = accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("请输入账号备注。") }
+        guard !label.isEmpty, let i = accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("请输入账号备注") }
         accounts[i].label = String(label.prefix(80)); try save()
     }
 
@@ -262,7 +262,7 @@ final class CodexAccountStore {
                    target == systemAlias || "/" + target == systemAlias {
                     path.deleteLastPathComponent(); continue
                 }
-                throw CodexFailure("账号路径包含符号链接，已停止操作以保护原文件。")
+                throw CodexFailure("账号路径包含符号链接，已停止操作以保护原文件")
             }
             path.deleteLastPathComponent()
         }
@@ -273,17 +273,17 @@ final class CodexAccountStore {
         try rejectSymlinks(url)
         let temp = url.deletingLastPathComponent().appendingPathComponent(".sluice-" + UUID().uuidString)
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变。") }
+        guard fd >= 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变") }
         defer { close(fd); unlink(temp.path) }
         try data.withUnsafeBytes { bytes in
             var offset = 0
             while offset < data.count {
                 let count = write(fd, bytes.baseAddress!.advanced(by: offset), data.count - offset)
                 if count < 0 && errno == EINTR { continue }
-                guard count > 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变。") }
+                guard count > 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变") }
                 offset += count
             }
         }
-        guard fsync(fd) == 0, Darwin.rename(temp.path, url.path) == 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变。") }
+        guard fsync(fd) == 0, Darwin.rename(temp.path, url.path) == 0 else { throw CodexFailure("无法写入账号文件，原文件保持不变") }
     }
 }

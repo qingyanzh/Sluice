@@ -37,7 +37,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertFalse(core.windowVisible)
         core.setWindowVisible(true)
         XCTAssertTrue(core.windowVisible)
-        let controller = NSHostingController(rootView: DashboardView().environmentObject(core))
+        let controller = NSHostingController(rootView: DashboardView().environment(core))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }

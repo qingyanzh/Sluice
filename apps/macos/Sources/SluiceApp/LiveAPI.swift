@@ -65,7 +65,7 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
     }
 }
 
-struct NodeTestResult: Decodable {
+struct NodeTestResult: Decodable, Equatable {
     let node: String
     let outbound: String?
     let ok: Bool

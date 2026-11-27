@@ -92,7 +92,7 @@ import XCTest
             ("app-picker", AnyView(AppPicker(title: "选择要守护的应用", multiple: true, taken: ["com.apple.safari"], done: { _ in })), NSSize(width: 420, height: 540)),
         ]
         for (name, view, size) in screens {
-            let hosting = NSHostingView(rootView: view.environmentObject(core).background(Backdrop()))
+            let hosting = NSHostingView(rootView: view.environment(core).background(Backdrop()))
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             window.contentView = hosting
             try await Task.sleep(for: .milliseconds(400))

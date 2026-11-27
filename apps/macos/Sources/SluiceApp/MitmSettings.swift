@@ -207,7 +207,7 @@ extension Core {
 
 /// The dashboard's MITM controls: on/off, the certificate, the hosts, and HTTP capture.
 struct MitmPopover: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     /// The selected request's host, offered for one-click decryption.
     let suggestedHost: String?
     // Start from the profile itself: a default first value would show its switch flipping
@@ -240,7 +240,7 @@ struct MitmPopover: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("解密的主机")).font(DS.smallStrong).foregroundStyle(DS.ink2)
                 if settings.hostnames.isEmpty {
-                    Text(L("还没有主机，添加后，访问它的 HTTPS 请求会被解密")).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
                     let apis = settings.listedAPIExclusions
                     FlowChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
@@ -284,7 +284,7 @@ struct MitmPopover: View {
         case (true, _): ("checkmark.seal", DS.ok, L("使用配置中指定的证书"))
         case (_, .trusted): ("checkmark.seal.fill", DS.ok, L("证书已生成并受信任"))
         case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, L("证书尚未受信任，HTTPS 应用会报证书错误"))
-        case (_, .missing): ("seal", DS.ink3, L("还没有证书"))
+        case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
         }
         HStack(spacing: 10) {
             Image(systemName: icon).foregroundStyle(tone)

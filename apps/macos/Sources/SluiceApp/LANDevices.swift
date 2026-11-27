@@ -123,7 +123,7 @@ struct LANDevice: Identifiable, Equatable {
 
 /// The “局域网设备” group on the proxy-service page.
 struct LANDevicesSection: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     @ObservedObject private var names = LANDeviceNames.shared
     @State private var error: String?
     @State private var busy = false
@@ -134,7 +134,7 @@ struct LANDevicesSection: View {
         let devices = LANDevice.summarize(recent: core.live.connections, open: core.live.activeConnections)
         return SettingsGroup(title: L("局域网设备")) {
             if devices.isEmpty {
-                SettingsRow(icon: "iphone.and.arrow.forward", title: L("还没有其他设备的请求"),
+                SettingsRow(icon: "iphone.and.arrow.forward", title: L("暂无其他设备的请求"),
                             detail: L("其他设备经本机代理或网关上网后，会按地址列在这里")) { EmptyView() }
             }
             if let error { ErrorText(raw: error).padding(.leading, 44) }
@@ -144,7 +144,7 @@ struct LANDevicesSection: View {
                         if device.open > 0 { StatusBadge(text: String(format: L("%lld 条连接"), device.open), tone: DS.ok) }
                         Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
                         Menu {
-                            Section(L("这台设备的连接都走")) {
+                            Section(L("这台设备的连接使用")) {
                                 ForEach(core.policyGroups.map(\.group), id: \.self) { group in
                                     Button(group) { route(device.address, to: group) }
                                 }
@@ -155,7 +155,7 @@ struct LANDevicesSection: View {
                             Button(L("复制地址")) { copy(device.address) }
                         } label: { Image(systemName: "arrow.triangle.branch") }
                             .glassMenu().disabled(busy || !core.canChangeProfile)
-                            .actionHelp("设备分流", detail: "为这台设备单独分流：在规则最前面加一条 SRC-IP 规则")
+                            .actionHelp("设备分流", detail: "为这台设备单独分流：在规则开头添加一条 SRC-IP 规则")
                     }
                 }
             }

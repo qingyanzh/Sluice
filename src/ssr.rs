@@ -10,7 +10,8 @@
 //! over the stream cipher, without the TCP obfuscation layer.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
@@ -104,6 +105,18 @@ pub fn parse_link(link: &str) -> Result<(Option<String>, Config)> {
     let server = server.trim_start_matches('[').trim_end_matches(']').to_string();
     let config = Config::new(server, port, method, &password, protocol, &get("protoparam"), obfs, &get("obfsparam"))?;
     Ok((q.get("remarks").cloned().filter(|r| !r.is_empty()), config))
+}
+
+/// The options of an `ssr://` link that `parse_link` does not read (`group` only names the
+/// provider), for reporting.
+pub fn unread_link_options(link: &str) -> Vec<String> {
+    let Some(text) = link.strip_prefix("ssr://").and_then(|body| b64(body.trim()).ok()).and_then(|b| String::from_utf8(b).ok()) else { return Vec::new() };
+    let query = text.split_once("/?").or_else(|| text.split_once('?')).map_or("", |(_, q)| q);
+    let mut keys: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('='))
+        .filter(|(k, v)| !v.is_empty() && !matches!(*k, "protoparam" | "obfsparam" | "remarks" | "group"))
+        .map(|(k, _)| k.to_string()).collect();
+    keys.sort();
+    keys
 }
 
 /// SSR links use URL-safe or standard base64, usually without padding.
@@ -946,7 +959,7 @@ impl SsrServer {
         let iv_len = iv_len(&c.method);
         let iv = random_bytes(iv_len);
         let obfs_overhead = Obfs::overhead(&c.obfs);
-        let ids = self.ids.lock().unwrap().next();
+        let ids = self.ids.lock().next();
         let mut protocol: Box<dyn Protocol> = match c.protocol.as_str() {
             "auth_aes128_md5" => Box::new(AuthAes128::new(false, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
             "auth_aes128_sha1" => Box::new(AuthAes128::new(true, &self.key, &iv, &c.protocol_param, ids, obfs_overhead)),
@@ -992,9 +1005,9 @@ impl SsrServer {
                 loop {
                     let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
                     let mut out = Vec::with_capacity(n + 64);
-                    protocol.lock().unwrap().encode(&buf[..n], &mut out);
+                    protocol.lock().encode(&buf[..n], &mut out);
                     encrypt(&mut out);
-                    let wire = obfs.lock().unwrap().encode(&out);
+                    let wire = obfs.lock().encode(&out);
                     if wr.write_all(&wire).await.is_err() { return; }
                 }
                 let _ = wr.shutdown().await;
@@ -1024,7 +1037,7 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
         let n = rd.read(&mut buf).await?;
         if n == 0 { return Ok(()); }
         raw.extend_from_slice(&buf[..n]);
-        let mut payload = obfs.lock().unwrap().decode(&mut raw)?;
+        let mut payload = obfs.lock().decode(&mut raw)?;
         if decrypt.is_none() {
             let need = iv_len - server_iv.len();
             let take = need.min(payload.len());
@@ -1035,7 +1048,7 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
         (decrypt.as_mut().unwrap())(&mut payload);
         framed.extend(payload);
         let mut plain = Vec::new();
-        protocol.lock().unwrap().decode(&mut framed, &mut plain)?;
+        protocol.lock().decode(&mut framed, &mut plain)?;
         if !plain.is_empty() { out.write_all(&plain).await?; }
     }
 }

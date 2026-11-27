@@ -328,6 +328,6 @@ import Foundation
         UserDefaults.standard.set(done, forKey: Self.retiredAppliedKey)
         guard !changes.isEmpty else { return }
         core.appendLog(level: "APP", message: "egress guard presets applied: " + changes.joined(separator: "; "))
-        AppEvents.shared.post(.info, title: L("出口守护已更新"), hint: changes.joined(separator: " · "), key: "guard.presetFeed")
+        AppEvents.shared.post(NoticeCatalog.guardPresetsUpdated(changes))
     }
 }

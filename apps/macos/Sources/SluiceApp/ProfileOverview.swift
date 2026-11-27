@@ -14,7 +14,7 @@ extension SmartTemplate {
 /// where its rules come from (Sluice's template, kept up to date, or its own), and which
 /// nodes it draws on — with the actions each one allows.
 struct ProfileOverviewCard: View {
-    @EnvironmentObject var core: Core
+    @Environment(Core.self) var core
     let text: String
     let scope: () -> Void
     let detach: () -> Void
@@ -48,7 +48,7 @@ struct ProfileOverviewCard: View {
                 switch kind {
                 case .smart:
                     Button(core.updatingSubscriptions ? "正在检查…" : "检查模板更新") {
-                        Task { if let error = await core.updateSubscriptions() { core.lastActionError = error } }
+                        Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
                     }
                     .glassButton().disabled(core.updatingSubscriptions)
                     .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
@@ -64,9 +64,9 @@ struct ProfileOverviewCard: View {
 
     private var headline: String {
         switch kind {
-        case .smart: L("智能配置：策略组和规则由 Sluice 托管，模板更新后自动生效，你只需选择节点")
+        case .smart: L("智能配置：策略组和规则由 Sluice 托管，随模板自动更新，只需选择节点")
         case .managed: L("完整导入：策略组和规则跟随来源更新")
-        case .custom: L("自定义配置：策略组、规则、DNS 等都由这份配置自己决定")
+        case .custom: L("自定义配置：策略组、规则与 DNS 由这份配置定义")
         }
     }
 
@@ -83,7 +83,7 @@ struct ProfileOverviewCard: View {
         case .managed(let sources): return String(format: L("跟随 %@"), sources.joined(separator: "、"))
         case .custom:
             let config = StructuredConfig(text)
-            return String(format: L("本配置自己编写 · %lld 个策略组 · %lld 条规则"), config.groups.count, config.rules.count)
+            return String(format: L("自定义 · %lld 个策略组 · %lld 条规则"), config.groups.count, config.rules.count)
         }
     }
 

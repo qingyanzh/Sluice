@@ -268,7 +268,7 @@ extension ProfileBundle {
             let bundle = try await open(url)
             defer { try? FileManager.default.removeItem(at: bundle.folder) }
             let alert = NSAlert()
-            alert.messageText = L("用配置包替换现在的全部配置？")
+            alert.messageText = L("用配置包替换全部配置")
             alert.informativeText = String(format: L("配置包有 %lld 份配置（%@），创建于 %@。现在的全部配置和节点库会先备份到配置文件夹的 .backup 文件夹，再被替换。"),
                                            bundle.manifest.profiles.count, bundle.manifest.profiles.joined(separator: L("，")),
                                            bundle.manifest.created.formatted(date: .abbreviated, time: .shortened))

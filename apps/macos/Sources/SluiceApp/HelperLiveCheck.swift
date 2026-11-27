@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SluiceHelperShared
 
 /// Opt-in local diagnostic. Exercises the installed privileged helper and the
 /// real core without changing system proxy settings, DNS or TUN routes.
@@ -29,7 +30,7 @@ enum HelperLiveCheck {
             try await SystemProxy.set(enabled: true, http: nil, socks: nil)
             throw APIError(message: "helper accepted invalid proxy settings")
         } catch {
-            guard error.localizedDescription.contains("没有可用的代理监听端口") else { throw error }
+            guard error.localizedDescription.contains(HelperReply.noProxyPort) else { throw error }
         }
         print("PASS production proxy RPC reached helper validation without registration or network changes")
 

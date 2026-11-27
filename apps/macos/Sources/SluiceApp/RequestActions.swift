@@ -187,7 +187,7 @@ enum RequestMenu {
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
         if !facts.rule.isEmpty {
             out.append(.separator)
-            out.append(.action("在规则中查看", enabled: true, .showRule(facts.rule)))
+            out.append(.action("在规则页查看", enabled: true, .showRule(facts.rule)))
         }
         out.append(.action("路由追踪…", enabled: canEditRules, .trace(RouteTraceQuery(facts))))
         if !rules.isEmpty {
@@ -332,12 +332,12 @@ extension Core {
             requestedPane = .rule
         case .decrypt(let host):
             Task {
-                if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { lastActionError = L("没有加入解密列表：\(error)") }
-                else if MitmCertificate.state() != .trusted && !mitmSettings.customCA { lastActionError = L("已加入解密列表，还需要在面板的 MITM 设置里生成并信任证书，解密才会生效") }
+                if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { fail(L("加入解密列表"), message: error) }
+                else if MitmCertificate.state() != .trusted && !mitmSettings.customCA { events.post(NoticeCatalog.mitmNeedsCertificate(host)) }
             }
         case .addRule(let type, let value, let policy):
             Task {
-                if let error = await addRequestRule(type: type, value: value, policy: policy) { lastActionError = L("新建规则失败：") + error }
+                if let error = await addRequestRule(type: type, value: value, policy: policy) { fail(L("新建规则"), message: error) }
             }
         case .trace(let query): RouteTraceWindow.show(query, core: self)
         }

@@ -3,15 +3,11 @@ import XCTest
 @testable import SluiceApp
 
 final class StoppedProbeTests: XCTestCase {
-    private var binary: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("target/release/sluice")
-    }
+    private var binary: URL { Core.developmentCore ?? URL(fileURLWithPath: "/nonexistent/sluice") }
 
     @MainActor
     func testStoppedGroupAndAllButtonsExecuteAndShareResultsWithNodeAliases() async throws {
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the release core first") }
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -82,7 +78,7 @@ final class StoppedProbeTests: XCTestCase {
 
     @MainActor
     func testGroupClickDuringNodeProbeIsQueuedAndRepeatedClicksMakeFreshRequests() async throws {
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the release core first") }
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -147,7 +143,7 @@ final class StoppedProbeTests: XCTestCase {
     }
 
     @MainActor func testFailedGroupProbeKeepsFailureInLogWithoutProblemPopup() async throws {
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the release core first") }
+        guard FileManager.default.isExecutableFile(atPath: binary.path) else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

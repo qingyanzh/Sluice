@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// Hosts every page in a real window (AppKit controls included) and, when
-/// SLUICE_ACTION_SNAPSHOTS names a folder, writes what each looks like there.
+/// Hosts every page in a real window (AppKit controls included) and compares each with its
+/// baseline (`SnapshotBaseline`); SLUICE_ACTION_SNAPSHOTS also writes them to a folder.
 final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
-        guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
+        guard SnapshotBaseline.active else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -33,16 +33,19 @@ final class PageSnapshotTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        core.appendLog(level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
-        core.appendLog(level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
-        core.appendLog(level: "INFO", message: "TCP 17.253.144.10:443 (com.apple.WebKit) -> DIRECT [GEOIP,PRIVATE] via DIRECT")
-        core.appendLog(level: "ERROR", message: "proxy HK: connection refused")
-        core.appendLog(level: "APP", message: "system proxy set to 127.0.0.1:7890")
-        core.appendLog(level: "DEBUG", message: "rule set refreshed: 25 rules")
+        // Fixed times, so the log page draws the same on every run.
+        core.appendLog(time: "09:41:00", level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
+        core.appendLog(time: "09:41:01", level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
+        core.appendLog(time: "09:41:02", level: "INFO", message: "TCP 17.253.144.10:443 (com.apple.WebKit) -> DIRECT [GEOIP,PRIVATE] via DIRECT")
+        core.appendLog(time: "09:41:03", level: "ERROR", message: "proxy HK: connection refused")
+        core.appendLog(time: "09:41:04", level: "APP", message: "system proxy set to 127.0.0.1:7890")
+        core.appendLog(time: "09:41:05", level: "DEBUG", message: "rule set refreshed: 25 rules")
         let draft = ConfigDraft()
         // Two earlier versions for the history window (the first is selected when it opens).
-        _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-90))
-        _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: Date().addingTimeInterval(-30))
+        // At fixed times of today, so the list draws the same on every run.
+        let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9.5 * 3600)
+        _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: morning)
+        _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: morning.addingTimeInterval(60))
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
         func included(_ name: String) -> Bool {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
@@ -90,7 +93,7 @@ final class PageSnapshotTests: XCTestCase {
                 }
                 HStack(spacing: 10) {
                     TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: true) {}
-                    Button("保存当前账户") {}.glassButton()
+                    Button("保存当前账号") {}.glassButton()
                     Button("刷新状态") {}.glassButton()
                 }
                 HStack(spacing: 10) {
@@ -111,6 +114,16 @@ final class PageSnapshotTests: XCTestCase {
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("profile-history", AnyView(ProfileHistorySheet())),
+            ("new-profile", AnyView(NewProfileSheet())),
+            ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
+            ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), notice: NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed", raw: "networksetup exited 1"))), dismiss: {}, showLogs: {}))),
+            ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil))),
+            ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
+            ("dns-general", AnyView(DNSGeneralSheet(request: ProfilePageEdit(section: "General", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
+            ("rewrite-mitm", AnyView(RewriteMitmSheet(request: ProfilePageEdit(section: "MITM", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
+            ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
+            ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
+            ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
@@ -122,30 +135,28 @@ final class PageSnapshotTests: XCTestCase {
         ]
         for dark in [false, true] {
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environmentObject(core).foregroundStyle(DS.ink).background(DS.sheet))
+            let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("sheet-\(name)\(dark ? "-dark" : "").png"))
+            try SnapshotBaseline.check(bitmap, name: "sheet-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }
         for dark in [false, true] {
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environmentObject(core).foregroundStyle(DS.ink).background(DS.page))
+            let host = NSHostingView(rootView: page.environment(core).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("page-\(name)\(dark ? "-dark" : "").png"))
+            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }

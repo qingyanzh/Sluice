@@ -1,5 +1,6 @@
 //! Adaptive policy quality and a read-only snapshot of the outgoing network.
-use std::{collections::HashMap, io, net::IpAddr, pin::Pin, sync::{Arc, Mutex}, task::{Context, Poll}, time::{Duration, Instant}};
+use std::{collections::HashMap, io, net::IpAddr, pin::Pin, sync::Arc, task::{Context, Poll}, time::{Duration, Instant}};
+use parking_lot::Mutex;
 use anyhow::{bail, Result};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use crate::util::{BoxStream, Target};
@@ -46,12 +47,18 @@ fn wildcard(pattern: &str, value: &str) -> bool {
 
 /// Validation prewarms this cache while loading config, outside the quality lock.
 /// Runtime selections clone an Arc instead of recompiling each expression per node.
+/// Bounded: every reload with edited expressions would otherwise keep the old ones forever
+/// (found by fuzzing `Config::parse`). When full it starts over; the profile's own few
+/// expressions come straight back. Each expression may compile to at most 1 MB.
 pub(crate) fn priority_regex(pattern: &str) -> Result<Arc<regex::Regex>> {
-    static CACHE: std::sync::OnceLock<std::sync::RwLock<HashMap<String, Arc<regex::Regex>>>> = std::sync::OnceLock::new();
+    const MAX_PATTERNS: usize = 64;
+    static CACHE: std::sync::OnceLock<parking_lot::RwLock<HashMap<String, Arc<regex::Regex>>>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(compiled) = cache.read().unwrap().get(pattern) { return Ok(compiled.clone()); }
-    let compiled = Arc::new(regex::Regex::new(pattern)?);
-    cache.write().unwrap().insert(pattern.to_string(), compiled.clone());
+    if let Some(compiled) = cache.read().get(pattern) { return Ok(compiled.clone()); }
+    let compiled = Arc::new(regex::RegexBuilder::new(pattern).size_limit(1 << 20).build()?);
+    let mut cache = cache.write();
+    if cache.len() >= MAX_PATTERNS { cache.clear(); }
+    cache.insert(pattern.to_string(), compiled.clone());
     Ok(compiled)
 }
 
@@ -285,7 +292,7 @@ pub fn observed_stream(inner: BoxStream, history: SharedHistory, node: &str, tar
 }
 struct ObservedStream { inner: BoxStream, history: SharedHistory, node: String, host: String, start: Instant, wrote: bool, finished: bool }
 impl ObservedStream {
-    fn finish(&mut self, success: bool) { if !self.finished { self.finished = true; self.history.lock().unwrap().record(&self.node, Some(&self.host), success.then(|| self.start.elapsed().as_millis() as u64)); } }
+    fn finish(&mut self, success: bool) { if !self.finished { self.finished = true; self.history.lock().record(&self.node, Some(&self.host), success.then(|| self.start.elapsed().as_millis() as u64)); } }
 }
 impl AsyncRead for ObservedStream {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
@@ -318,10 +325,10 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
                 let host = packet.addr.host_str();
                 let permit = match inner.tx.reserve().await {
                     Ok(permit) => permit,
-                    Err(_) => { up_history.lock().unwrap().record(&up_node, Some(&host), None); break; }
+                    Err(_) => { up_history.lock().record(&up_node, Some(&host), None); break; }
                 };
                 {
-                    let mut waiting = up_waiting.lock().unwrap();
+                    let mut waiting = up_waiting.lock();
                     if waiting.len() >= 4096 { if let Some(oldest) = waiting.iter().min_by_key(|(_, start)| *start).map(|(host, _)| host.clone()) { waiting.remove(&oldest); } }
                     waiting.entry(host.clone()).or_insert_with(Instant::now);
                 }
@@ -336,12 +343,12 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
                 let Some(packet) = packet else { break };
                 let host = packet.addr.host_str();
                 let response = {
-                    let mut waiting = down_waiting.lock().unwrap();
+                    let mut waiting = down_waiting.lock();
                     // Some protocols return a resolved IP instead of the original host.
                     let key = if waiting.contains_key(&host) { Some(host) } else if waiting.len() == 1 { waiting.keys().next().cloned() } else { None };
                     key.and_then(|host| waiting.remove(&host).map(|start| (host, start)))
                 };
-                if let Some((host, start)) = response { down_history.lock().unwrap().record(&down_node, Some(&host), Some(start.elapsed().as_millis() as u64)); }
+                if let Some((host, start)) = response { down_history.lock().record(&down_node, Some(&host), Some(start.elapsed().as_millis() as u64)); }
                 if observer.tx.send(packet).await.is_err() { break; }
             }
         };
@@ -350,12 +357,12 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
             loop {
                 tick.tick().await;
                 let expired = {
-                    let mut waiting = waiting.lock().unwrap();
+                    let mut waiting = waiting.lock();
                     let expired: Vec<_> = waiting.iter().filter(|(_, start)| start.elapsed() >= Duration::from_secs(3)).map(|(host, _)| host.clone()).collect();
                     for host in &expired { waiting.remove(host); }
                     expired
                 };
-                for host in expired { history.lock().unwrap().record(&node, Some(&host), None); }
+                for host in expired { history.lock().record(&node, Some(&host), None); }
             }
         };
         tokio::select! { _ = upload => {}, _ = download => {}, _ = timeout => {} }
@@ -366,6 +373,16 @@ pub fn observed_udp(mut inner: crate::udp::UdpPipe, history: SharedHistory, node
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Expressions are cached and reused, a huge one is refused, and many distinct ones
+    /// (reload after reload) still compile and match: the cache starts over instead of growing.
+    #[test]
+    fn priority_expressions_are_cached_within_a_bound() {
+        let a = priority_regex("^HK").unwrap();
+        assert!(Arc::ptr_eq(&a, &priority_regex("^HK").unwrap()));
+        assert!(priority_regex("(a{1000}){1000}").is_err(), "compiles past the size limit");
+        for i in 0..500 { assert!(priority_regex(&format!("^node{i}$")).unwrap().is_match(&format!("node{i}"))); }
+        assert!(priority_regex("^HK").unwrap().is_match("HK 01"));
+    }
     #[test]
     fn roaming_and_ipv6_rotation_are_the_same_network() {
         let home = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Home".into()), bssid: Some("aa:bb".into()),
@@ -456,16 +473,16 @@ mod tests {
         let mut data = [0; 5]; server.read_exact(&mut data).await.unwrap();
         server.write_all(b"ok").await.unwrap();
         let mut reply = [0; 2]; stream.read_exact(&mut reply).await.unwrap();
-        assert!(history.lock().unwrap().sites[&("first.test".into(), "Good".into())].success);
+        assert!(history.lock().sites[&("first.test".into(), "Good".into())].success);
         let (client, server) = tokio::io::duplex(64);
         let mut stream = observed_stream(Box::new(client), history.clone(), "Bad", &target, Instant::now());
         stream.write_all(b"hello").await.unwrap(); drop(server);
         assert_eq!(stream.read(&mut reply).await.unwrap(), 0);
-        assert!(!history.lock().unwrap().sites[&("first.test".into(), "Bad".into())].success);
+        assert!(!history.lock().sites[&("first.test".into(), "Bad".into())].success);
         let (client, _server) = tokio::io::duplex(64);
         let mut stream = observed_stream(Box::new(client), history.clone(), "Cancelled", &target, Instant::now());
         stream.write_all(b"hello").await.unwrap(); drop(stream);
-        assert!(!history.lock().unwrap().nodes.contains_key("Cancelled"), "client cancellation is not evidence of proxy failure");
+        assert!(!history.lock().nodes.contains_key("Cancelled"), "client cancellation is not evidence of proxy failure");
     }
     #[tokio::test]
     async fn udp_observer_keeps_each_direction_moving_when_the_other_is_saturated() {
@@ -498,7 +515,7 @@ mod tests {
         let observed = observed_udp(inner, history.clone(), "Blocked");
         observed.tx.send(crate::udp::Packet { addr: Target::new("not-sent.test", 443), data: vec![2] }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(4100)).await;
-        assert!(!history.lock().unwrap().nodes.contains_key("Blocked"), "outbound queue backpressure must not count as missing remote replies");
+        assert!(!history.lock().nodes.contains_key("Blocked"), "outbound queue backpressure must not count as missing remote replies");
     }
 
     #[tokio::test]
@@ -510,9 +527,9 @@ mod tests {
         let packet = remote.rx.recv().await.unwrap();
         remote.tx.send(packet).await.unwrap();
         assert_eq!(observed.rx.recv().await.unwrap().data, vec![1]);
-        assert!(history.lock().unwrap().sites[&("one.test".into(), "UDP".into())].success);
+        assert!(history.lock().sites[&("one.test".into(), "UDP".into())].success);
         observed.tx.send(crate::udp::Packet { addr: Target::new("silent.test", 53), data: vec![2] }).await.unwrap();
         remote.rx.recv().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async { loop { if history.lock().unwrap().sites.get(&("silent.test".into(), "UDP".into())).is_some_and(|site| !site.success) { break; } tokio::time::sleep(Duration::from_millis(25)).await; } }).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async { loop { if history.lock().sites.get(&("silent.test".into(), "UDP".into())).is_some_and(|site| !site.success) { break; } tokio::time::sleep(Duration::from_millis(25)).await; } }).await.unwrap();
     }
 }

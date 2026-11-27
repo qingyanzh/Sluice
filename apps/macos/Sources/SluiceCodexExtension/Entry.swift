@@ -13,9 +13,9 @@ enum CodexExtensionMain {
         guard getpgrp() == getpid() || setpgid(0, 0) == 0 else { return }
         do {
             let input = FileHandle.standardInput.readDataToEndOfFile()
-            guard input.count <= 65_536 else { throw CodexFailure("扩展请求过大。") }
+            guard input.count <= 65_536 else { throw CodexFailure("扩展请求过大") }
             let request = try JSONDecoder().decode(CodexExtensionRequest.self, from: input)
-            guard request.protocolVersion == 1 else { throw CodexFailure("扩展协议不兼容，请更新扩展。") }
+            guard request.protocolVersion == 1 else { throw CodexFailure("扩展协议不兼容，请更新扩展") }
             let userHome = FileManager.default.homeDirectoryForCurrentUser
             let root = userHome.appendingPathComponent("Library/Application Support/Sluice/ExtensionData/codex-desktop")
             let store = try CodexAccountStore(directory: root, codexHome: userHome.appendingPathComponent(".codex"),
@@ -44,7 +44,7 @@ enum CodexExtensionMain {
                     }
                 case .capture:
                     try store.validateFileMode()
-                    guard let credential = try store.currentCredential() else { throw CodexFailure("请先在 Codex 桌面应用中登录，再保存当前账号。") }
+                    guard let credential = try store.currentCredential() else { throw CodexFailure("请先在 Codex 桌面应用中登录，再保存当前账号") }
                     if let expected = request.accountID, credential.id != expected {
                         throw CodexFailure("登录信息刚刚发生变化，请刷新后重试")
                     }
@@ -67,7 +67,7 @@ enum CodexExtensionMain {
                     try store.capture(credential, label: request.label)
                 case .refresh:
                     let id = try accountID(request)
-                    guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号。") }
+                    guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号") }
                     try refresh(store, indices: [index]) { _ in }
                 }
                 return CodexExtensionReply(snapshot: store.snapshot())
@@ -75,7 +75,7 @@ enum CodexExtensionMain {
             try emit(reply)
         } catch {
             // Never expose system error strings, paths, child stderr, or RPC payloads.
-            try? emit(CodexExtensionReply(error: (error as? CodexFailure)?.message ?? "账号操作失败，请检查文件权限、钥匙串授权或重新安装扩展。"))
+            try? emit(CodexExtensionReply(error: (error as? CodexFailure)?.message ?? "账号操作失败，请检查文件权限、钥匙串授权或重新安装扩展"))
         }
     }
 
@@ -96,7 +96,7 @@ enum CodexExtensionMain {
     }
 
     static func accountID(_ request: CodexExtensionRequest) throws -> String {
-        guard let id = request.accountID, id.count == 64, id.allSatisfy({ $0.isHexDigit }) else { throw CodexFailure("无效的账号标识。") }
+        guard let id = request.accountID, id.count == 64, id.allSatisfy({ $0.isHexDigit }) else { throw CodexFailure("无效的账号标识") }
         return id
     }
 

@@ -79,7 +79,11 @@ enum KillSwitch {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnel: tunnel))
         guard loaded == 0 else { throw Failure(message: "pfctl refused the kill switch rules: \(loadOutput)") }
-        // `-E` counts a reference so other pf users keep pf enabled when we release ours.
+        // `-E` counts a reference so other pf users keep pf enabled when we release ours. The
+        // stored token is trusted only while pf is actually on: after a reboot, or when another
+        // tool ran `pfctl -d`, the anchor would otherwise load into a pf that enforces nothing.
+        let pfOn = run(["-s", "info"], nil).1.contains("Status: Enabled")
+        if !pfOn { try? FileManager.default.removeItem(atPath: tokenFile) }
         if (try? String(contentsOfFile: tokenFile, encoding: .utf8)) == nil {
             let (enabled, output) = run(["-E"], nil)
             guard enabled == 0 else {
@@ -142,10 +146,14 @@ enum KillSwitch {
         return "\(value.tv_sec):\(value.tv_usec)"
     }
 
+    /// Drops a token from an earlier boot. A plain-text token from a helper before the boot was
+    /// recorded cannot be placed in time, so it is dropped too: kept across a reboot it would
+    /// make `engage` skip enabling pf, and `release` fail on a reference pf no longer knows.
     static func discardStaleToken(_ file: String, boot: String) throws {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)),
-              let reference = try? JSONDecoder().decode(Reference.self, from: data),
-              reference.boot != boot, reference.boot != "unknown", boot != "unknown" else { return }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: file)) else { return }
+        if let reference = try? JSONDecoder().decode(Reference.self, from: data) {
+            guard reference.boot != boot, reference.boot != "unknown", boot != "unknown" else { return }
+        }
         try FileManager.default.removeItem(atPath: file)
     }
 

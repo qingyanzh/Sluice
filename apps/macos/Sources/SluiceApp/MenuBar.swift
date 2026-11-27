@@ -45,6 +45,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     private let fallback = MenuBarFallback()
     private var layout: MenuBarLayout
     private var subscriptions = Set<AnyCancellable>()
+    private var coreWatch: ObservationWatch?
     private var showsMode = true
     private var dimWhenNotProxying = true
     private var imageCache = MenuBarImageCache()
@@ -75,9 +76,14 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.autoenablesItems = false
         refreshSettings()
         core.enableAutomaticLatencyTesting()
-        // objectWillChange fires before @Published values are assigned. Deliver on
-        // the next main-queue turn so the image uses the new rates and state.
-        core.objectWillChange.merge(with: core.live.objectWillChange).sink { [weak self] _ in
+        // The icon shows the core's state, mode and rates: redraw when one of them changes.
+        // objectWillChange fires before @Published values are assigned; the redraw waits
+        // for the next main-queue turn so the image uses the new rates.
+        coreWatch = ObservationWatch(read: { [weak self] in
+            guard let core = self?.core else { return }
+            _ = (core.displayedSystemProxyOn, core.displayedEnhancedModeOn, core.displayedCoreState, core.mode, core.preferences)
+        }, changed: { [weak self] in self?.scheduleRefresh() })
+        core.live.objectWillChange.sink { [weak self] _ in
             self?.scheduleRefresh()
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
@@ -386,7 +392,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             let expiry = status.expiryDate.map { "到期 " + $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) }
             subscriptions.addItem(.sectionHeader(title: status.group))
             subscriptions.addItem(readableInfo([traffic, expiry, "\(status.nodeCount) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            if status.lastError != nil { subscriptions.addItem(readableInfo("上次更新失败：" + FriendlyError.explain(status.lastError ?? "").headline, color: MenuPalette.attention)) }
+            if let raw = status.lastError {
+                let notice = core.problem(forSubscription: status.group) ?? NoticeCatalog.explain(raw)
+                subscriptions.addItem(readableInfo([notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，")), color: MenuPalette.attention))
+            }
         }
         for notice in core.subscriptionNotices.prefix(3) {
             subscriptions.addItem(info("「\(notice.source)」\(notice.summary)"))
@@ -394,7 +403,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         subscriptions.addItem(.separator())
         add(to: subscriptions, core.updatingSubscriptions ? "正在更新…" : "全部更新", symbol: "arrow.triangle.2.circlepath",
             enabled: !core.subscriptions.isEmpty && !core.updatingSubscriptions) { [core] in
-            Task { if let error = await core.updateSubscriptions() { core.noteSubscriptionUpdateFailure(error) } }
+            Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
         }
         add(to: subscriptions, "管理订阅…", symbol: "link") { [showWindow] in showWindow(.subscriptions) }
 
@@ -462,7 +471,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                                          binary: core.coreBinary, configPath: core.configPath,
                                          report: AppDiagnosticsReport.text(core: core))
                 if case .failed(let message) = diagnostics.state {
-                    core.lastActionError = "导出诊断信息失败：\(message)"
+                    core.fail(L("导出诊断信息"), message: message)
                     showWindow(.overview)
                 }
             }
@@ -481,7 +490,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                     do { try await core.switchProfile(to: name) }
                     catch {
                         if HelperPrompt.handle(error, retry: { Task { try? await core.switchProfile(to: name) } }) { return }
-                        core.lastActionError = "配置没有切换\n\(error.localizedDescription)"
+                        core.fail(L("切换配置"), error)
                     }
                 }
             }

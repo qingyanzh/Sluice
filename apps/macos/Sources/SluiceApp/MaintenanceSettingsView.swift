@@ -21,7 +21,7 @@ struct UpdateSettingsCard: View {
             }
             Divider().padding(.leading, 64).opacity(0.6)
             SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
-                        detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，由你决定何时安装") {
+                        detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
                 Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
                     .disabled(!updater.isAvailable)
             }
@@ -50,7 +50,7 @@ struct UpdateSettingsCard: View {
 }
 
 struct HelperSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @StateObject private var helper = HelperSettings()
 
     var body: some View {
@@ -88,7 +88,7 @@ struct HelperSettingsCard: View {
 }
 
 struct DiagnosticsSettingsCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @ObservedObject private var exporter: DiagnosticsExporter
 
     init(exporter: DiagnosticsExporter? = nil) {
@@ -180,7 +180,7 @@ struct DiagnosticsSettingsCard: View {
 /// The core's own account of what it ended up doing (`capabilities` in `/v1/status`): whether
 /// scripts run sandboxed, gateway forwarding, the MITM CA, where upstream DNS comes from.
 struct CoreCapabilitiesCard: View {
-    @EnvironmentObject private var core: Core
+    @Environment(Core.self) private var core
     @State private var capabilities: [String: CoreCapability] = [:]
 
     var body: some View {
