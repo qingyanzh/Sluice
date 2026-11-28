@@ -54,7 +54,7 @@ public struct MenuLatencyBadge {
     }
     public func draw(in rect: NSRect) {
         fill.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
+        NSBezierPath(roundedRect: rect, xRadius: 4.5, yRadius: 4.5).fill()
         let value = NSAttributedString(string: text, attributes: [.font: Self.font, .foregroundColor: ink])
         value.draw(at: NSPoint(x: floor(rect.midX - value.size().width / 2), y: floor(rect.midY - value.size().height / 2)))
     }

@@ -3345,3 +3345,14 @@
 "外部程序节点「%@」只在本机监听，只能作为链路的第一跳" = "External program node “%@” listens on this Mac only and can only be a chain’s first hop";
 "SOCKS5 端口" = "SOCKS5 Port";
 "参数" = "Arguments";
+"没有匹配的连接" = "No matching connections";
+"换个关键词，或清除筛选查看全部" = "Try other words, or clear the filters to see everything";
+"内核运行后，经过 Sluice 的请求会显示在这里" = "Requests through Sluice appear here once the core is running";
+"内核运行后，经过 Sluice 的连接会显示在这里" = "Connections through Sluice appear here once the core is running";
+"当前没有经过 Sluice 的连接" = "No connections are going through Sluice right now";
+"经过 Sluice 的请求会显示在这里，可按应用或主机筛选" = "Requests through Sluice appear here; filter them by app or host";
+"此来源暂无节点" = "No nodes in this source";
+"选择左侧的其他来源，或查看全部节点" = "Choose another source on the left, or view every node";
+"查看全部节点" = "View All Nodes";
+"启动内核后可切换出站模式" = "Start the core to change the outbound mode";
+"内核未运行" = "Core not running";

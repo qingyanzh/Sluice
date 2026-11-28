@@ -249,8 +249,14 @@ struct NodesView: View {
                     EmptyState(icon: "globe.asia.australia", title: "尚未添加代理节点", detail: "添加订阅批量导入节点，或粘贴单个分享链接",
                                action: ("添加订阅", { showAddSub = true }), secondary: ("添加节点", { showAddNode = true }))
                 } else if visible.isEmpty && !core.loadingCatalog {
-                    EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "尝试其他名称、协议或服务器地址",
-                               action: ("清除筛选", { search = ""; sourceKey = "all"; region = nil }))
+                    if search.isEmpty && region == nil {
+                        // Nothing is filtered: the chosen source simply has no nodes.
+                        EmptyState(icon: "tray", title: "此来源暂无节点", detail: "选择左侧的其他来源，或查看全部节点",
+                                   action: sourceKey == "all" ? nil : ("查看全部节点", { sourceKey = "all" }))
+                    } else {
+                        EmptyState(icon: "magnifyingglass", title: "没有匹配的节点", detail: "尝试其他名称、协议或服务器地址",
+                                   action: ("清除筛选", { search = ""; sourceKey = "all"; region = nil }))
+                    }
                 }
             }
             }
@@ -802,7 +808,15 @@ struct NodeSourceList: View {
         ScrollView { list(subscriptions) }.scrollIndicators(.never)
             .frame(maxHeight: .infinity, alignment: .top)
             .glass()
-        .onAppear { if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" } }
+        .onAppear { settle(subscriptions) }
+        .onChange(of: subscriptions) { _, names in settle(names) }
+    }
+
+    /// "Subscriptions" opens on the first one; a remembered subscription that has since been
+    /// removed or renamed falls back to every node, so the list is never empty with nothing chosen.
+    private func settle(_ subscriptions: [String]) {
+        if selection == "subs" { selection = subscriptions.first.map { "sub:" + $0 } ?? "all" }
+        else if case .subscription(let name) = NodeSource(key: selection), !subscriptions.contains(name) { selection = "all" }
     }
 
     private func list(_ subscriptions: [String]) -> some View {

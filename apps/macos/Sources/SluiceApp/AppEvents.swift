@@ -339,7 +339,7 @@ struct NoticeStrip: View {
                 if !hovering && !events.listShown { withAnimation(.easeInOut(duration: 0.3)) { turn += 1 } }
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: top.id)
+        .animation(.easeOut(duration: 0.2), value: top.id)
     }
 
     private func strip(_ top: Item, position: String?) -> some View {

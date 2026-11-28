@@ -283,8 +283,8 @@ struct RuleView: View {
                 Button(testing ? "测试中…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
-                Text(core.state == .running ? "内核判定" : "离线匹配")
-                    .font(DS.caption).foregroundStyle(DS.ink2)
+                // How the answer is reached, as a status chip rather than a loose caption.
+                StatusBadge(text: L(core.state == .running ? "内核判定" : "离线匹配"), tone: core.state == .running ? DS.ok : .secondary)
                     .appHelp(core.state == .running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准")
             }
                 if let result {

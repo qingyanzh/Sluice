@@ -218,7 +218,7 @@ struct ProxyChainEditor: View {
                                 })
                         }
                     }.padding(.vertical, 6)
-                        .animation(.easeInOut(duration: 0.16), value: hops.map(\.id))
+                        .animation(DS.spring, value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))

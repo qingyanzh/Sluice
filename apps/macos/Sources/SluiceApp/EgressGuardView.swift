@@ -392,18 +392,18 @@ struct EgressGuardView: View {
     private func presetButton(_ preset: EgressGuardPreset) -> some View {
         Button { startAdding(preset) } label: {
             presetTile(icon: AnyView(presetIcon(preset, size: 28)), title: L(preset.title), detail: presetDetail(preset))
-        }.buttonStyle(.plain)
+        }.buttonStyle(TileButtonStyle())
     }
 
     @ViewBuilder private var otherTiles: some View {
             Button { pickingFromTile = true } label: {
                 presetTile(icon: AnyView(symbolTile("app.badge")), title: L("其他应用"), detail: L("从正在运行或已安装的应用中选择"))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TileButtonStyle())
             .solidPopover(isPresented: $pickingFromTile, arrowEdge: .bottom) { guardAppPicker(core.guardSettings) { pickingFromTile = false } }
             Button { startAdding(nil) } label: {
                 presetTile(icon: AnyView(symbolTile("square.and.pencil")), title: L("自定义"), detail: L("自定义应用与域名"))
-            }.buttonStyle(.plain)
+            }.buttonStyle(TileButtonStyle())
     }
 
     private func presetDetail(_ preset: EgressGuardPreset) -> String {

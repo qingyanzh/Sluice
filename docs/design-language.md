@@ -469,6 +469,8 @@ Controls, from strongest to quietest:
 
 1. **Primary** — `glassButton(prominent: true)`: the one action that moves the page or
    sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
+   Its fill is one sapphire lit from above (`DS.accentGradient`, lighter at the top, never
+   drifting into indigo) with a tight contact shadow, not a glow.
 2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
    An icon-only button (remove a row, copy) is the round glass icon button
    (`RoundIconStyle`) and carries `actionHelp` or `appHelp`; a row's "…" menu is the same round button
@@ -482,13 +484,21 @@ Controls, from strongest to quietest:
    Never leave a bare `.menuStyle(.button)` next to glass buttons. A choice list that redraws with live data or nests
    groups (such as “添加守护” with “更多服务”) is a `solidPopover` list instead of a system menu:
    a system menu is rebuilt on every redraw (its submenus close) and is always frosted.
-5. **Inline link** — `inlineLink()`: plain text in `DS.caption` and `DS.accent` (Expand,
+5. **Inline link** — `inlineLink()` (`InlineLinkStyle`; under the pointer the accent deepens,
+   the faint one comes up to ink, and the pointer becomes a hand): plain text in `DS.caption` and `DS.accent` (Expand,
    Fill from these nodes); `inlineLink(faint: true)` in `DS.ink3` for destructive or
    dismissive inline actions (Clear all, Skip this version). Never `.buttonStyle(.link)`,
    whose system link blue is not the accent. The small `xmark` that removes a chip or
    dismisses a hint is plain `DS.ink3` too.
-6. **Row affordance** — a plain button covering the whole row, with a faint chevron when it
-   opens details (popover or sheet).
+6. **Row affordance** — a button covering the whole row, with a faint chevron when it
+   opens details (popover or sheet): `RowButtonStyle` (the row highlight under the pointer,
+   a slight sink when pressed). A whole card or tile that opens something (a guard preset)
+   is `TileButtonStyle`: under the pointer it lifts 1 pt, its shadow deepens and it takes a
+   faint accent rim. Static and tappable cards look the same until the pointer arrives.
+Segmented choices (`GlassSegmented`) answer the pointer on unchosen segments with a faint well;
+when disabled the words fade and the chosen one loses its accent, and the reason is given in its
+help (“启动内核后可切换出站模式”). A control that cannot be used never looks like one that ignores
+the click.
 7. **Switch** — `Toggle` with `.switch`, `.controlSize(.small)`, `.tint(DS.accent)`; it
    shows the new position at once and saves in the background (optimistic), reverting only
    on failure.
@@ -498,10 +508,26 @@ Icons, by role:
 - `IconTile` is the only icon container for options, presets and sidebar rows: a neutral
   well at rest, a soft wash of its tone with the symbol in that tone when on. It never takes
   a category hue and is never a solid fill.
-- `StateOrb` (and `StatusOrb` for the core) is the tier-1 state mark of a hero card: a
-  symbol on a wash of the state colour, with a still ring while working. Nothing loops forever:
-  a view that animates every frame makes its window lay itself out every frame (in Sluice it
-  cost a whole CPU core while idle), so live states are still marks, not pulses.
+- `StateOrb` (and `StatusOrb` for the core) is the tier-1 state mark of a hero card, drawn as
+  a Liquid Glass button on `GlassLens`: a glass disc with a rim of light along its top-leading
+  and bottom-trailing edges and light gathered at its bottom edge.
+  - Lit (a state colour): tinted glass. Light appearance: the colour as a solid lens under a
+    white symbol (amber takes `DS.warnFill`, the text amber is too muddy as a fill). Dark: a
+    deep translucent lens of the colour with the symbol in the colour, no glow (dark cards are
+    matte).
+  - Off (`DS.off` / `DS.ink3`): clear glass, the symbol in `DS.ink3`. Off is unlit, not grey.
+  - The core: the same power symbol lit green when running and clear when stopped, as a power
+    button; an ellipsis on amber while starting; an exclamation mark on red when it failed and
+    on amber when the system proxy still points at a stopped core (`attention`).
+  - Working (`pulsing`): a still ring of the colour 5 pt outside the lens. When it starts
+    working, one sweep of light crosses the lens (0.9 s, skipped under Reduce Motion) and stops.
+  Nothing loops forever: a view that animates every frame makes its window lay itself out
+  every frame (in Sluice it cost a whole CPU core while idle), so live states are still marks,
+  not pulses; motion marks a change, once.
+- `EmptyState` sets its symbol on a 56 pt clear `GlassLens`, the same glass as the state marks.
+  Its words say why the list is empty: nothing yet (and, when it matters, that the core is not
+  running) reads differently from a filter that hides everything, and only the latter offers
+  “清除筛选”.
 - App icons (from the bundle) stand for apps; `app.dashed` in `DS.ink3` when unknown.
 
 Colour by role, never by taste:
@@ -513,6 +539,14 @@ Colour by role, never by taste:
   accent is never a state.
 - Accent: selection, the primary action, switches and inline links only.
 - Category: `DS.Hue` washes behind symbols (see above), never on text.
+
+Hover, by control: every control answers the pointer visibly in both appearances. Secondary,
+round and menu buttons lift (a stronger edge and a soft shadow in light; the stronger well and
+a faint light edge on dark matte cards, where a shadow does not show); the primary brightens and
+its glow grows. Check hover in the `interaction-states` snapshot (`previewHover` draws every style
+as if the pointer were over it), never by eye on a 1x image.
+
+Groups inside a hero card (the getting-started checklist) are hairline panels, never cards.
 
 Motion:
 

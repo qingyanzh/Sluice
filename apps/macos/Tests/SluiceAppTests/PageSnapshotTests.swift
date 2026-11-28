@@ -8,6 +8,8 @@ import XCTest
 final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
         guard SnapshotBaseline.active else { return }
+        let appearance = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = appearance }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -70,7 +72,12 @@ final class PageSnapshotTests: XCTestCase {
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
-        ]
+            ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620))),
+        ] + (SnapshotBaseline.retinaFolder == nil ? [] : [
+            // The whole window, for review only (it shows this Mac's own network, so it is never
+            // recorded or compared): the sidebar, the page and how they sit together.
+            ("window", AnyView(MainView().frame(width: 1180, height: 760))),
+        ])
         var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
         var ruleSet = StructuredConfig.Rule(); ruleSet.type = "RULE-SET"; ruleSet.policy = "Proxy"
         ruleSet.value = PublicRuleSet.all.first { $0.name == "OpenAI" }!.url
@@ -109,6 +116,8 @@ final class PageSnapshotTests: XCTestCase {
                     StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
                 }
             }.padding(24).frame(width: 760, alignment: .leading))),
+            ("status-orbs", AnyView(Self.statusOrbs())),
+            ("interaction-states", AnyView(Self.interactionStates())),
             ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
             ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
@@ -142,6 +151,9 @@ final class PageSnapshotTests: XCTestCase {
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
         ]
         for dark in [false, true] {
+        // The app's own appearance too, not only the window's: dark cards and controls take
+        // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
+        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, sheet) in sheets where included(name) {
             let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
@@ -155,8 +167,11 @@ final class PageSnapshotTests: XCTestCase {
         }
         }
         for dark in [false, true] {
+        // The app's own appearance too, not only the window's: dark cards and controls take
+        // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
+        NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environment(core).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
+            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -168,6 +183,101 @@ final class PageSnapshotTests: XCTestCase {
             window.contentView = nil
         }
         }
+    }
+
+    /// The activity hero's state mark in every state, each in a hero card beside its title, and the
+    /// egress guard's mark: one image shows whether the states tell apart in both appearances.
+    static func statusOrbs() -> some View {
+        let states: [(Core.State, String, HeroTone)] = [(.running, "运行中", .violet), (.starting, "正在启动", .graphite),
+                                                        (.stopped, "已停止", .graphite), (.failed("内核退出"), "启动失败", .red)]
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                ForEach(states.indices, id: \.self) { index in
+                    HStack(spacing: 14) {
+                        StatusOrb(state: states[index].0)
+                        Text(states[index].1).font(DS.display)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .heroCard(states[index].2)
+                }
+                HStack(spacing: 14) {
+                    StatusOrb(state: .stopped, attention: true)
+                    Text("代理未运行").font(DS.display)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
+            }
+            HStack(spacing: 14) {
+                HStack(spacing: 14) {
+                    StateOrb(symbol: "lock.shield.fill", tone: DS.ok, pulsing: true)
+                    Text("守护中").font(DS.display)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
+                HStack(spacing: 14) {
+                    StateOrb(symbol: "exclamationmark.shield.fill", tone: DS.fail)
+                    Text("出口异常").font(DS.display)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
+                HStack(spacing: 14) {
+                    StateOrb(symbol: "lock.shield", tone: DS.ink3)
+                    Text("未守护").font(DS.display)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
+            }
+        }
+        .padding(24).frame(width: 1180, alignment: .leading)
+    }
+
+    /// Every control and tappable surface at rest and under the pointer, side by side: hover is
+    /// the feedback a still image of a page never shows.
+    static func interactionStates() -> some View {
+        func set(_ hover: Bool) -> some View {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(hover ? "悬停" : "静止").font(DS.smallStrong).foregroundStyle(DS.ink3)
+                HStack(spacing: 10) {
+                    Button("添加订阅") {}.glassButton(prominent: true)
+                    Button("编辑") {}.glassButton()
+                    Button {} label: { Image(systemName: "arrow.triangle.2.circlepath") }.buttonStyle(RoundIconStyle())
+                    Menu("排序") { Button("默认") {} }.glassMenu()
+                }
+                HStack(spacing: 16) {
+                    Button("查看规则") {}.inlineLink()
+                    Button("全部清除") {}.inlineLink(faint: true)
+                    Button {} label: { Image(systemName: "ellipsis") }.buttonStyle(MoreIconStyle())
+                }
+                Button {} label: {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: "square.and.pencil", size: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("自定义").font(DS.label)
+                            Text("自定义应用与域名").font(DS.caption).foregroundStyle(DS.ink3)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
+                }
+                .buttonStyle(TileButtonStyle())
+                VStack(spacing: 0) {
+                    Button {} label: {
+                        HStack(spacing: 12) {
+                            ThemedGlyph(symbol: "globe.asia.australia", tint: DS.teal, size: 24)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("默认出口").font(DS.caption).foregroundStyle(DS.ink2)
+                                Text("HK").font(DS.labelStrong)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
+                    }
+                    .buttonStyle(RowButtonStyle())
+                }
+                .padding(8).glass()
+            }
+            .environment(\.previewHover, hover)
+            .frame(width: 360, alignment: .leading)
+        }
+        return HStack(alignment: .top, spacing: 32) { set(false); set(true) }.padding(24)
     }
 
     /// The token charts' "now": a fixed day, so their dates and columns are the same every day.

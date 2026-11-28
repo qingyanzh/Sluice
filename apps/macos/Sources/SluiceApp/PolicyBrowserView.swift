@@ -306,6 +306,7 @@ struct PolicyView: View {
                        selection: Binding(get: { OutboundMode(rawValue: core.mode) ?? .rule }, set: { core.setMode($0.rawValue) }))
             .disabled(core.state != .running || !core.canChangeRouting)
             .frame(maxWidth: 360)
+            .appHelp(core.state != .running ? "启动内核后可切换出站模式" : "")
     }
 
     private func executionCard(_ organization: PolicyOrganization) -> some View {

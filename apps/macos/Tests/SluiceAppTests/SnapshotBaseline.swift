@@ -13,6 +13,8 @@ import XCTest
 ///
 /// - `SLUICE_RECORD_SNAPSHOTS=1`: (re)records this release's baselines.
 /// - `SLUICE_ACTION_SNAPSHOTS=<folder>`: also writes every image there, as before.
+/// - `SLUICE_RETINA_SNAPSHOTS=<folder>`: also writes them at the display's full resolution (`@2x`),
+///   to review finish that one pixel per point flattens.
 enum SnapshotBaseline {
     /// Share of pixels allowed to differ. The sample data is fixed, so two runs differ only
     /// where AppKit draws a text field's focus differently (up to about 0.04%); one changed
@@ -29,9 +31,13 @@ enum SnapshotBaseline {
     static var exportFolder: URL? {
         ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"].map { URL(fileURLWithPath: $0) }
     }
+    /// `SLUICE_RETINA_SNAPSHOTS=<folder>`: also writes every image at full resolution, for review.
+    static var retinaFolder: URL? {
+        ProcessInfo.processInfo.environment["SLUICE_RETINA_SNAPSHOTS"].map { URL(fileURLWithPath: $0) }
+    }
     /// Whether the snapshot tests should render at all.
     static var active: Bool {
-        recording || exportFolder != nil || FileManager.default.fileExists(atPath: directory.path)
+        recording || exportFolder != nil || retinaFolder != nil || FileManager.default.fileExists(atPath: directory.path)
     }
 
     /// No animations: an image taken halfway through a fade or a move differs on every run.
@@ -62,6 +68,12 @@ enum SnapshotBaseline {
         let bitmap = try XCTUnwrap(pointSized(rendered), file: file, line: line)
         let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]), file: file, line: line)
         if let folder = exportFolder { try png.write(to: folder.appendingPathComponent("\(name).png")) }
+        // For reviewing finish (rims, sheens, shadows, glass), which one pixel per point flattens:
+        // the image as rendered, at the display's full resolution. Never compared or recorded.
+        if let folder = retinaFolder, let full = rendered.representation(using: .png, properties: [:]) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try full.write(to: folder.appendingPathComponent("\(name)@2x.png"))
+        }
         let baseline = directory.appendingPathComponent("\(name).png")
         if recording {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

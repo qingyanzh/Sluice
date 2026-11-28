@@ -30,58 +30,126 @@ extension Core.State {
     }
 }
 
-/// The hero status mark: a soft tinted disc holding a symbol, with a breathing
-/// ring while running.
+/// The activity hero's state mark: the core as a glass power button. Running lights it green,
+/// stopped leaves it clear; starting, failing and a system proxy left pointing at a stopped core
+/// (`attention`) each have their own colour and symbol.
 struct StatusOrb: View {
     let state: Core.State
-    private var color: Color { state.tone }
+    /// Stopped, but something is wrong (the system proxy still points at Sluice).
+    var attention = false
+    private var color: Color { attention ? DS.warn : state.tone }
     private var symbol: String {
+        if attention { return "exclamationmark" }
         switch state {
-        case .running: "bolt.fill"
-        case .starting: "ellipsis"
-        case .stopped: "power"
-        case .failed: "exclamationmark"
+        case .running, .stopped: return "power"
+        case .starting: return "ellipsis"
+        case .failed: return "exclamationmark"
         }
     }
-    var body: some View { StateOrb(symbol: symbol, tone: color, pulsing: state == .running) }
+    var body: some View { StateOrb(symbol: symbol, tone: color, pulsing: state == .running && !attention) }
 }
 
-/// The tier-1 state mark of a page's hero card (activity, egress guard): a solid seal in the
-/// state colour — a soft top-lit gradient, a white glyph and a shadow of its own hue — with a
-/// still halo while the thing it stands for is working. Solid rather than a pale wash, so the
-/// state reads as the card's emblem and not as a form's check mark.
+/// The tier-1 state mark of a page's hero card (activity, egress guard, the desktop guard card),
+/// drawn as a Liquid Glass button: a disc of glass with a rim of light along its top-leading and
+/// bottom-trailing edges and a little light gathered at the bottom, as glass refracts it.
+///
+/// - Lit (a state colour): tinted glass. Light: the colour as a solid lens under a white symbol.
+///   Dark: a deep translucent lens with the symbol in the colour, so it never turns pastel-on-white.
+/// - Off (`DS.off` / `DS.ink3`): clear glass with the symbol in quiet ink — nothing lit.
+/// - Working (`pulsing`): a still ring of the colour around the lens; when it starts working, one
+///   sweep of light crosses the lens and stops. Nothing loops (see `StatusDot`).
 struct StateOrb: View {
     let symbol: String
     let tone: Color
     var pulsing = false
     var size: CGFloat = 44
-    @Environment(\.onHero) private var onHero
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Bumped when the mark starts working: plays the one sweep of light.
+    @State private var sweeps = 0
+
+    private var dark: Bool { colorScheme == .dark }
+    private var lit: Bool { tone != DS.off && tone != DS.ink3 }
+    /// The lens colour. Amber text is deepened for contrast and goes muddy as a fill; the fill
+    /// takes its brighter step.
+    private var lens: Color { tone == DS.warn ? DS.warnFill : tone }
+
     var body: some View {
         ZStack {
             if pulsing {
-                // Working shows as a still halo, never a looping pulse (see StatusDot).
-                Circle().fill((onHero ? Color.white : tone).opacity(onHero ? 0.14 : 0.12)).padding(-6)
-                Circle().strokeBorder((onHero ? Color.white : tone).opacity(onHero ? 0.28 : 0.22), lineWidth: 1).padding(-6)
+                Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-5)
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
-            if onHero {
-                // On an Aurora hero card the seal is white glass, so it reads on any gradient.
-                Circle().fill(Color.white.opacity(0.22))
-                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.75)
-            } else {
-                Circle().fill(LinearGradient(colors: [tone.opacity(0.82), tone], startPoint: .top, endPoint: .bottom))
-                    .shadow(color: tone.opacity(colorScheme == .dark ? 0.45 : 0.32), radius: 7, y: 3)
-                // A thin highlight along the top edge gives the seal its depth.
-                Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0)],
-                                                     startPoint: .top, endPoint: .center), lineWidth: 1)
-            }
-            Image(systemName: symbol).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
-                .symbolRenderingMode(.hierarchical)
+            GlassLens(tint: lit ? lens : nil, size: size, sweeps: sweeps)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .foregroundStyle(lit ? (dark ? lens : Color.white) : DS.ink3)
+                .shadow(color: lit && !dark ? Color.black.opacity(0.18) : .clear, radius: 0.5, y: 0.5)
                 .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: size, height: size)
         .animation(DS.spring, value: symbol)
         .animation(DS.spring, value: pulsing)
+        .animation(.easeOut(duration: 0.25), value: lit)
+        .onChange(of: pulsing) { _, working in if working && !reduceMotion { sweeps += 1 } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A disc of Liquid Glass, the body of `StateOrb` and of the empty-state mark: a rim of light
+/// along the top-leading and bottom-trailing edges and a little light gathered at the bottom, as
+/// glass refracts it. With a `tint` it is a lit lens of that colour (solid in light, a deep
+/// translucent lens in dark); without one it is clear glass. `sweeps` plays one sweep of light
+/// across it each time it changes, and nothing else moves.
+struct GlassLens: View {
+    var tint: Color?
+    var size: CGFloat
+    var sweeps = 0
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let circle = Circle()
+        return ZStack {
+            if let tint {
+                circle.fill(tint.opacity(dark ? 0.20 : 1))
+                circle.fill(LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.06 : 0.24), location: 0),
+                                                   .init(color: .white.opacity(0), location: 0.5),
+                                                   .init(color: .black.opacity(dark ? 0 : 0.10), location: 1)],
+                                           startPoint: .top, endPoint: .bottom))
+            } else {
+                circle.fill(dark ? AnyShapeStyle(Color.white.opacity(0.07))
+                                 : AnyShapeStyle(LinearGradient(colors: [.white, Color(white: 0.94)], startPoint: .top, endPoint: .bottom)))
+            }
+            // Light gathered at the bottom of the lens: white through a light lens, the lens
+            // colour itself through a dark one.
+            let gathered: Color = tint.map { dark ? $0.opacity(0.32) : .white.opacity(0.22) } ?? .white.opacity(dark ? 0.05 : 0.6)
+            circle.fill(RadialGradient(colors: [gathered, gathered.opacity(0)],
+                                       center: UnitPoint(x: 0.5, y: 1.0), startRadius: 0, endRadius: size * 0.55))
+            circle.fill(.clear).overlay {
+                LinearGradient(colors: [.white.opacity(0), .white.opacity(dark ? 0.22 : 0.42), .white.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: size * 0.45, height: size * 1.6).rotationEffect(.degrees(22))
+                    .keyframeAnimator(initialValue: -1.2, trigger: sweeps) { content, x in
+                        content.offset(x: x * size)
+                    } keyframes: { _ in
+                        CubicKeyframe(1.2, duration: 0.9)
+                    }
+            }
+            .clipShape(circle)
+            // The rim: bright along the top-leading edge, a softer return along the bottom-trailing.
+            let lit = tint != nil
+            circle.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(lit ? (dark ? 0.34 : 0.62) : (dark ? 0.20 : 1)), location: 0),
+                                                       .init(color: .white.opacity(dark ? 0.03 : 0.06), location: 0.5),
+                                                       .init(color: .white.opacity(lit ? (dark ? 0.16 : 0.30) : (dark ? 0.08 : 0.5)), location: 1)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            // The edge against the card: a hairline that holds clear glass on a white card.
+            circle.strokeBorder(tint.map { dark ? DS.hairline : $0.opacity(0.5) } ?? DS.hairline, lineWidth: 0.5)
+        }
+        .frame(width: size, height: size)
+        .compositingGroup()
+        // Lift: a soft shadow of the lens colour in light; dark cards stay matte (no glow).
+        .shadow(color: dark ? .black.opacity(0.35) : (tint.map { $0.opacity(0.24) } ?? .black.opacity(0.10)),
+                radius: dark ? 3 : (tint == nil ? 4 : 5), y: dark ? 1.5 : (tint == nil ? 1.5 : 3))
         .accessibilityHidden(true)
     }
 }
@@ -452,12 +520,17 @@ struct GlassSegmented<T: Hashable>: View {
     @Binding var selection: T
     @Environment(\.onCard) private var onCard
     @Environment(\.onHero) private var onHero
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered: T?
     var body: some View {
         let index = options.firstIndex { $0.0 == selection } ?? 0
         let thumbShape = RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous)
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title, icon in
                 let on = value == selection
+                // An unchosen segment answers the pointer with a faint well, so it reads as one
+                // that can be picked; the chosen one already sits on the thumb.
+                let pointed = enabled && !on && hovered == value
                 Button { withAnimation(DS.slide) { selection = value } } label: {
                     HStack(spacing: 5) {
                         if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
@@ -467,11 +540,17 @@ struct GlassSegmented<T: Hashable>: View {
                     // On a hero card: white words, the chosen one dark on a white thumb.
                     .foregroundStyle(onHero ? (on ? Color(red: 0.30, green: 0.20, blue: 0.75) : Color.white) : (on ? DS.accent : DS.ink))
                     .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
+                    .background(Color.primary.opacity(pointed ? 0.05 : 0), in: thumbShape)
                     .contentShape(thumbShape)
                 }
                 .buttonStyle(PressableStyle())
+                .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? value : (hovered == value ? nil : hovered) } }
             }
         }
+        // Disabled reads as disabled: the words fade and the chosen one loses its accent, so a
+        // control that cannot be used right now never looks like one that ignores the click.
+        .saturation(enabled ? 1 : 0)
+        .opacity(enabled ? 1 : 0.5)
         // One thumb under every segment, moved by its offset: it slides the same way in both
         // directions, at the same pace, whichever segment is picked (or set from outside).
         .background(alignment: .leading) {
@@ -569,7 +648,7 @@ extension View {
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
     /// faint ink for a destructive or dismissive one (Clear all, Skip this version).
     func inlineLink(faint: Bool = false) -> some View {
-        buttonStyle(.plain).font(DS.caption).foregroundStyle(faint ? DS.ink3 : DS.accent)
+        buttonStyle(InlineLinkStyle(faint: faint)).font(DS.caption)
     }
 
     /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).

@@ -112,6 +112,8 @@ struct HeroCard: ViewModifier {
                     shape.strokeBorder(DS.hairline, lineWidth: 0.5)
                     shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)), lineWidth: 0.75)
                 }
+                // The tone follows the state (starting, running, failed) as a crossfade, not a jump.
+                .animation(.easeOut(duration: 0.3), value: tone)
         } else {
             content.padding(padding).frame(maxWidth: .infinity, alignment: .topLeading).glass()
         }

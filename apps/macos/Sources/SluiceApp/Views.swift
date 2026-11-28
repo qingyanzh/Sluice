@@ -441,14 +441,17 @@ struct MainView: View {
                         Spacer()
                     }.padding(.horizontal, DS.gutter).padding(.top, 8)
                 }
-                if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting {
+                if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting && (pane ?? .activity) != .activity {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
+                    // Not on the activity page, whose hero already says so with the same actions:
+                    // one warning, said once.
                     Notice(tone: DS.warn, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
                            detail: "代理服务未就绪，重新开启系统代理，或关闭代理恢复直接上网") {
                         Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                         Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
                     }
                     .padding(.horizontal, DS.gutter).padding(.top, 8)
+                    .transition(.opacity)
                 }
                 // The heaviest, most visited pages stay alive once opened and are only shown or
                 // hidden: rebuilding them took most of a page switch. Hidden ones pause their live

@@ -170,6 +170,7 @@
 - 用真实内核的应用测试（`NodeLibraryCoreTests` 等）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：在 `apps/macos` 里 `SLUICE_CORE=$PWD/../../target/debug/sluice swift test --filter NodeLibrary`（内核先 `cargo build`）。
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，再 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。结果与基线的说明见 `docs/test-matrix.md`。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
+- 看质感：`SLUICE_RETINA_SNAPSHOTS=<目录> swift test --filter PageSnapshotTests` 导出原始分辨率截图；悬停看 `sheet-interaction-states`。
 - E2E 启动：`GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
 
 ### 本机约束（用户 2026-11-25 要求）
@@ -278,6 +279,28 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-28 界面质感：活动页状态图标改为玻璃按钮；空状态与节点来源
+
+- **状态图标**（`Components.swift`）：`StateOrb` 原是实色圆片加白色符号，深色下浅绿底白符号对比不足、显得平。改为 Liquid Glass 按钮，玻璃本体抽成 `GlassLens`：顶部左侧与底部右侧的边缘高光、底部聚光；点亮的状态浅色是实色镜片加白色符号，深色是半透明深色镜片、符号用状态色，深色不加光晕；关闭是无色玻璃、符号 `DS.ink3`。核心状态按电源按钮的隐喻：运行和停止同一个电源符号（亮绿/无色），启动为琥珀省略号，失败为红色感叹号；系统代理仍指向已停止的内核时（`StatusOrb(attention:)`）为琥珀感叹号，原来这种情况图标还是灰色停止。工作中只有一圈静止的细环；进入工作状态时一道高光扫过一次（0.9 秒，“减少动态效果”时不播），不循环。出口守护页和桌面卡片共用，同时生效。
+- **空状态**：`EmptyState` 的符号放在无色 `GlassLens` 上。请求页按原因区分：内核未运行、暂无请求/活动连接、筛选后为空（只有这时才给“清除筛选”）；原来不论原因都写“没有匹配的请求”。节点页来源下没有节点但没有搜索或地区筛选时显示“此来源暂无节点”。
+- **节点来源失效**：记住的来源（`nodes.source`）是已删除或改名的订阅时，节点页显示空列表、左侧也没有选中项。`NodeSourceList.settle` 在出现和订阅列表变化时把它退回“全部节点”。
+- 菜单栏延迟标记的圆角与模式标记统一（4.5）。其余菜单行沿用系统绘制，逐项核对后未改。
+- **快照**：新增 `sheet-status-orbs`（五种核心状态与三种守护状态，浅色与深色）；页面快照改用测试自己的 `defaultAppStorage`，不再受其他测试写进标准偏好的 `nodes.source` 影响。更新了 activity、dashboard、guard、nodes、requests、subscriptions 的基准。改动前后的对比图在会话便签目录。
+- **第二轮（用户指出质感没有做、截图看不出来）**：
+  - 截图看不出质感的原因有三个，都已解决：基准图按每点一像素保存，边缘高光和阴影被压平；悬停是静态图拍不到的；深色截图走的是浅色的玻璃路径（深色卡片与控件的“哑光”由应用级外观 `InterfaceTheme.current` 决定，测试只设了窗口外观），与真实深色界面不同。现在 `SLUICE_RETINA_SNAPSHOTS=<目录>` 额外导出原始分辨率的 `@2x` 图（不参与比较）；`previewHover` 环境值让所有按钮样式按悬停绘制，新快照 `sheet-interaction-states` 把每种控件的静止与悬停并排；页面快照同时设置应用外观，深色基准图因此全部更新为真实的哑光样子。
+  - 用 2x 图逐页看出并修掉的问题：悬停在次要按钮、圆形按钮、菜单上几乎看不出，深色下完全没有变化（哑光加亮边，浅色加深边框和阴影，主按钮提亮更明显）；可点的卡片和首页事实行没有悬停反馈（新增 `TileButtonStyle`、`RowButtonStyle`）；行内链接没有悬停（`InlineLinkStyle`，手形指针）；活动卡片里“全部请求”等跳转改为行内链接；“开始使用”是卡片套卡片（改为细线面板，加三段进度）；规则页“离线匹配/内核判定”是一行孤立的说明字（改为状态标记）。
+  - 主卡底色改动（浅色顶部加色调、告警时橙色）用户否决，已撤回；只改颜色不是质感。
+  - 试过把浅色卡片改成纯白以增强对比，但 `#FAFAF9`（不刺眼、卡片上的按钮和输入框为纯白）是此前定下的，已撤回。
+  - 2x 图里胶囊（出站路径、“本机 IP”、“更多”悬停）两端像被切平，是快照用的 `cacheDisplay` 绘制胶囊描边的问题：同样的形状经 SwiftUI 的 `ImageRenderer` 绘制正常，应用里也正常。看 2x 图时不要把它当成界面缺陷。
+- **第三轮（清晰与流畅）**：
+  - 共用分段控件 `GlassSegmented` 不可用时原来和可用时一样（策略页内核未运行时点了没反应），现在文字褪色、选中项去掉强调色，策略页出站模式另有提示“启动内核后可切换出站模式”；未选中的分段悬停时有淡底。
+  - 首页“接管方式”在系统代理指向已停止的内核时显示为“系统代理…核未运行”（截断）：值只写“系统代理”，“内核未运行”放到标签旁。
+  - 首页同一条警告出现两次（顶部通知条“系统代理已开启，但内核未运行”和主卡，各带一个“关闭系统代理”）：活动页不再显示通知条，其他页照旧。
+  - 主按钮（`DS.accentGradient`）原是从宝石蓝斜向过渡到靛紫的三段渐变，下面一圈蓝紫光晕；改为同一个宝石蓝自上而下由浅到深（如光照在玻璃按钮上），阴影收成贴近按钮的一道，悬停时略长。深色仍是平涂。
+  - 新增快照 `page-sidebar`；`SLUICE_RETINA_SNAPSHOTS` 时另导出整个主窗口 `page-window`（含本机网络信息，只供查看，不录基准）。
+  - 深色主卡的色调随状态切换时淡入（0.3 秒），不再突变；通知条和链路节点重排的动画改用统一的节奏（`easeOut 0.2`、`DS.spring`）。
+- 验证：`swift build`；`swift test` 842 项通过、11 项跳过；全部页面快照基准已重录。
 
 ### 2026-11-28 隧道连接语义根治；管理后台重新设计
 
