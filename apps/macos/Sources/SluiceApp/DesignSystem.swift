@@ -86,11 +86,13 @@ enum DS {
     static let accent = dynamic(light: hex(0x3464C1), dark: hex(0x84ACF5), vivid: (hex(0x5A48F5), hex(0x7DA2FF)))
     /// Identity: accounts, plans, the licence, process rules (a category hue, never a state).
     static let violet = dynamic(light: hex(0x6E55B8), dark: hex(0xAE9FEF), vivid: (hex(0x7B57F0), hex(0xB3A6FF)))
-    /// Filled primary controls: three close steps from a lighter sapphire into deep indigo.
+    /// Filled primary controls: one sapphire lit from above, a lighter top falling to a deeper
+    /// base, as light falls on a glass button. One hue (no drift into indigo), so it reads as a
+    /// material rather than a decoration. Dark Cards keep their flat sapphire.
     static let accentGradient = LinearGradient(
-        colors: [dynamic(light: hex(0x3275CC), dark: hex(0x3879CC), vivid: (hex(0x6A5BFF), hex(0x4A72DE))), dynamic(light: hex(0x3660C2), dark: hex(0x3C66C4), vivid: (hex(0x5B49F0), hex(0x4A72DE))),
-                 dynamic(light: hex(0x434EB0), dark: hex(0x4753B2), vivid: (hex(0x8048E8), hex(0x4A72DE)))],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
+        colors: [dynamic(light: hex(0x3B7AD3), dark: hex(0x3F7CD2), vivid: (hex(0x6A5BFF), hex(0x4A72DE))),
+                 dynamic(light: hex(0x2F5DBF), dark: hex(0x3561C2), vivid: (hex(0x5544EE), hex(0x4A72DE)))],
+        startPoint: .top, endPoint: .bottom)
     /// The accent as a solid fill under white text (primary buttons, badges): the dark-mode
     /// accent is bright for text on black, too light to carry white text.
     static let accentSolid = dynamic(light: hex(0x3262BF), dark: hex(0x3B6AC5), vivid: (hex(0x5544EE), hex(0x4A72DE)))
@@ -323,6 +325,15 @@ enum DS {
 /// than on the window's page. Secondary buttons and selection thumbs read it: on a card they
 /// are plain glass with no fill; on the page they carry the secondary fill (`DS.control`).
 private struct OnCardKey: EnvironmentKey { static let defaultValue = false }
+private struct PreviewHoverKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Draws the button styles as if the pointer were over them, so snapshot images can show
+    /// hover, which a still image otherwise never catches. Never set in the app.
+    var previewHover: Bool {
+        get { self[PreviewHoverKey.self] }
+        set { self[PreviewHoverKey.self] = newValue }
+    }
+}
 extension EnvironmentValues {
     var onCard: Bool {
         get { self[OnCardKey.self] }
@@ -526,11 +537,12 @@ struct EmptyState: View {
     var secondary: (String, () -> Void)?
     var body: some View {
         VStack(spacing: 8) {
+            // The symbol on a disc of clear glass, the same lens as the state marks (`GlassLens`).
             ZStack {
-                Image(systemName: icon).font(.system(size: 26, weight: .regular)).foregroundStyle(DS.iconRest)
-                    .frame(width: 56, height: 56)
+                GlassLens(size: 56)
+                Image(systemName: icon).font(.system(size: 22, weight: .medium)).foregroundStyle(DS.iconRest)
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
             .accessibilityHidden(true)
             Text(title).font(DS.heading).foregroundStyle(DS.ink)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -566,7 +578,9 @@ struct RoundIconStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
         var body: some View {
             configuration.label
                 .font(.system(size: 12, weight: .medium))
@@ -580,7 +594,7 @@ struct RoundIconStyle: ButtonStyle {
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
                 .animation(DS.spring, value: hovering)
-                .onHover { hovering = $0 }
+                .onHover { pointer = $0 }
         }
     }
 }
@@ -593,7 +607,9 @@ struct MoreIconStyle: ButtonStyle {
     private struct Look: View {
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
         var body: some View {
             configuration.label
                 .font(.system(size: 13, weight: .semibold))
@@ -608,7 +624,7 @@ struct MoreIconStyle: ButtonStyle {
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
                 .animation(DS.spring, value: hovering)
-                .onHover { hovering = $0 }
+                .onHover { pointer = $0 }
         }
     }
 }
@@ -620,6 +636,102 @@ struct PressableStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(DS.spring, value: configuration.isPressed)
+    }
+}
+
+/// A whole card or tile that opens something (a preset, a fact on a hero card): under the
+/// pointer it lifts a point, its shadow deepens and its edge takes a faint accent rim; pressed,
+/// it settles back and sinks a little. The card keeps its own surface (`glass()`); this only adds
+/// the response, so a tappable card and a static one look alike until the pointer says otherwise.
+struct TileButtonStyle: ButtonStyle {
+    var radius: CGFloat = DS.radius
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, radius: radius) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let radius: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
+        var body: some View {
+            // Dark cards draw their corners 2 pt larger (`CardSurface`); the rim follows.
+            let shape = RoundedRectangle(cornerRadius: radius + (InterfaceTheme.matte(scheme) ? 2 : 0), style: .continuous)
+            let lifted = hovering && enabled && !configuration.isPressed
+            configuration.label
+                .contentShape(shape)
+                .overlay(shape.strokeBorder(DS.accent.opacity(lifted ? (scheme == .dark ? 0.40 : 0.28) : 0), lineWidth: 1))
+                .background {
+                    // A deeper shadow cast by a shape behind the tile, never by its text.
+                    shape.fill(DS.surface)
+                        .shadow(color: .black.opacity(lifted ? (scheme == .dark ? 0.35 : 0.10) : 0), radius: 10, y: 5)
+                }
+                .offset(y: lifted && !reduceMotion ? -1 : 0)
+                .scaleEffect(configuration.isPressed ? 0.985 : 1)
+                .opacity(enabled ? 1 : 0.55)
+                .animation(.easeOut(duration: 0.16), value: lifted)
+                .animation(DS.spring, value: configuration.isPressed)
+                .onHover { pointer = $0 }
+        }
+    }
+}
+
+/// A row inside a card that opens something: the row highlight under the pointer, and the
+/// faint chevron after it brightens. Pressed, it sinks slightly, as `PressableStyle`.
+struct RowButtonStyle: ButtonStyle {
+    var radius: CGFloat = DS.smallRadius
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, radius: radius) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let radius: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
+        var body: some View {
+            configuration.label
+                .rowHighlight(selected: false, hovering: hovering && enabled, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .scaleEffect(configuration.isPressed ? 0.985 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(.easeOut(duration: 0.14), value: hovering)
+                .animation(DS.spring, value: configuration.isPressed)
+                .onHover { pointer = $0 }
+        }
+    }
+}
+
+/// `inlineLink()`: words that act. Under the pointer the words deepen (accent) or come up to
+/// ink (faint) and the pointer becomes a hand; pressed, they fade a little.
+struct InlineLinkStyle: ButtonStyle {
+    var faint = false
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, faint: faint) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        let faint: Bool
+        @Environment(\.isEnabled) private var enabled
+        @State private var pushed = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { (pointer || previewHover) && enabled }
+        var body: some View {
+            configuration.label
+                .foregroundStyle(faint ? (hovering ? DS.ink : DS.ink3) : DS.accent)
+                .brightness(!faint && hovering ? -0.12 : 0)
+                .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
+                .contentShape(Rectangle())
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .onHover { inside in
+                    pointer = inside
+                    // Pop only the cursor this link pushed.
+                    if inside && enabled && !pushed { NSCursor.pointingHand.push(); pushed = true }
+                    else if !inside && pushed { NSCursor.pop(); pushed = false }
+                }
+                .onDisappear { if pushed { NSCursor.pop(); pushed = false } }
+        }
     }
 }
 
@@ -641,7 +753,9 @@ struct PrimaryCapsuleStyle: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
         @Environment(\.onHero) private var onHero
         @Environment(\.colorScheme) private var scheme
-        @State private var hovering = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
         var body: some View {
             HStack(spacing: 5) {
                 configuration.label
@@ -663,14 +777,16 @@ struct PrimaryCapsuleStyle: ButtonStyle {
                         .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.04)],
                                                                    startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
                         .opacity(enabled ? 1 : 0.4)
-                        .shadow(color: DS.accentSolid.opacity(enabled && !InterfaceTheme.matte(scheme) ? (hovering ? 0.42 : 0.26) : 0), radius: hovering ? 9 : 6, y: 3)
+                        // A tight contact shadow under the lens, not a glow around it; it lengthens a
+                        // little under the pointer.
+                        .shadow(color: DS.accentSolid.opacity(enabled && !InterfaceTheme.matte(scheme) ? (hovering ? 0.30 : 0.20) : 0), radius: hovering ? 5 : 2.5, y: hovering ? 2.5 : 1.5)
                 }
                 // The same look under clear Liquid Glass: its rim light and press response.
                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
-                .brightness(hovering && enabled ? 0.04 : 0)
+                .brightness(hovering && enabled ? 0.07 : 0)
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(.easeOut(duration: 0.16), value: hovering)
-                .onHover { hovering = $0 }
+                .onHover { pointer = $0 }
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
         }
@@ -696,7 +812,9 @@ struct SecondaryCapsuleStyle: ButtonStyle {
         let fill: Bool
         let chevron: Bool
         @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             HStack(spacing: 5) {
@@ -716,14 +834,14 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 // Keep the glass and hover shadow behind the label so its colour stays crisp.
                 .background {
                     Color.clear.controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
-                        .shadow(color: .black.opacity(hovering && enabled ? 0.08 : 0), radius: 4, y: 1.5)
+                        .shadow(color: .black.opacity(hovering && enabled ? 0.11 : 0), radius: 6, y: 2)
                 }
                 .contentShape(shape)
                 .animation(.easeOut(duration: 0.15), value: hovering)
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
-                .onHover { hovering = $0 }
+                .onHover { pointer = $0 }
         }
     }
 }
@@ -739,7 +857,9 @@ struct TintedCapsuleStyle: ButtonStyle {
         let configuration: ButtonStyleConfiguration
         let compact: Bool
         @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
+        @State private var pointer = false
+        @Environment(\.previewHover) private var previewHover
+        private var hovering: Bool { pointer || previewHover }
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             configuration.label
@@ -755,7 +875,7 @@ struct TintedCapsuleStyle: ButtonStyle {
                 .opacity(configuration.isPressed ? 0.85 : 1)
                 .animation(DS.spring, value: configuration.isPressed)
                 .animation(.easeOut(duration: 0.15), value: hovering)
-                .onHover { hovering = $0 }
+                .onHover { pointer = $0 }
         }
     }
 }
@@ -858,7 +978,10 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
     @ViewBuilder private func plain(_ content: Content) -> some View {
         if InterfaceTheme.matte(scheme) {
             // Aurora dark: a matte fill, no rim and no glass, as controls on iOS dark cards.
+            // Lifted under the pointer: the stronger well and a faint light edge, which on a dark
+            // card is what the eye reads as "raised" (a shadow does not show on near-black).
             content.background(lifted ? DS.wellStrong : DS.controlFill(onCard: onCard), in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(lifted ? 0.13 : 0), lineWidth: 1))
         } else {
             glassy(content)
         }
@@ -869,7 +992,7 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
         // same 1 pt edge and the same glass, so every glass control on one background matches.
         content
             .solidSurface(shape, tint: lifted ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: interactive)
-            .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.2) : DS.stroke, lineWidth: 1))
+            .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.26) : DS.stroke, lineWidth: 1))
             .glassSurface(shape, interactive: interactive, clear: true)
     }
 }

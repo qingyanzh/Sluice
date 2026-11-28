@@ -47,16 +47,26 @@ struct GettingStartedCard: View {
                     Text("开始使用").font(DS.labelStrong).foregroundStyle(DS.ink)
                     Text(String(format: L("已完成 %lld/%lld"), steps.filter(\.done).count, steps.count))
                         .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    // Progress at a glance: one short segment per step, filled when done.
+                    HStack(spacing: 3) {
+                        ForEach(steps) { step in
+                            Capsule().fill(step.done ? DS.ok : DS.quotaTrack).frame(width: 14, height: 4)
+                        }
+                    }
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                    .animation(DS.spring, value: steps.map(\.done))
+                    .accessibilityHidden(true)
                     Spacer()
                     Button("不再显示") { hidden = true }.inlineLink()
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
                 ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                    if index > 0 { Divider().padding(.leading, 54) }
+                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 54).padding(.trailing, 16) }
                     row(step, number: index + 1)
                 }
             }
-            .glass()
+            // A group inside the hero card: a hairline panel, never a card inside a card.
+            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
         }
     }

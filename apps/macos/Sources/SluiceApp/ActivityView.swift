@@ -102,7 +102,7 @@ struct ActivityView: View {
         }()
         return VStack(alignment: .leading, spacing: 0) {
             AdaptiveToolbar(spacing: 14) {
-                StatusOrb(state: core.state)
+                StatusOrb(state: core.state, attention: proxyWithoutCore)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(proxyWithoutCore ? L("代理未运行") : core.state.label).font(DS.display).tracking(-0.2)
                         .contentTransition(.opacity).animation(DS.spring, value: core.state.label)
@@ -130,7 +130,8 @@ struct ActivityView: View {
                 // Where traffic no rule claims goes (the final rule's policy, as it resolves now).
                 fact("默认出口", currentNode, icon: "globe.asia.australia", hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
                 Rectangle().fill(DS.hairline).frame(width: 1, height: 32)
-                fact("接管方式", takeoverText, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
+                // The warning goes beside the label, so the value stays whole instead of truncating.
+                fact("接管方式", proxyWithoutCore ? L("系统代理") : takeoverText, note: proxyWithoutCore ? L("内核未运行") : nil, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
                      tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { pane = .overview }
             }
             .padding(.horizontal, -16)
@@ -209,7 +210,8 @@ struct ActivityView: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressableStyle())
+        .buttonStyle(RowButtonStyle())
+        .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -310,7 +312,7 @@ struct ActivityView: View {
                         Text("全部请求")
                         Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
                     }
-                }.buttonStyle(.plain).font(DS.small).foregroundStyle(DS.ink2).appHelp("查看全部请求")
+                }.inlineLink().appHelp("查看全部请求")
             }
             if rows.isEmpty {
                 VStack(spacing: 6) {
@@ -398,7 +400,7 @@ struct DashboardCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true) }
                 if let action {
                     Button(L(action.title), systemImage: action.icon, action: action.perform)
-                        .buttonStyle(.plain).font(DS.caption).foregroundStyle(DS.ink2)
+                        .inlineLink()
                         .disabled(!actionEnabled).fixedSize().appHelp(action.title)
                 }
             }

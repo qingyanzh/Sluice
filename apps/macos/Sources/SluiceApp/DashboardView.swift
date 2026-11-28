@@ -375,7 +375,23 @@ struct DashboardRequestsView: View {
             }
         }
         .overlay {
-            if rows.isEmpty { EmptyState(icon: "network", title: "没有匹配的请求", detail: "请求建立后会显示在这里，可按应用或主机筛选") }
+            if rows.isEmpty { emptyState.transition(.opacity) }
+        }
+    }
+
+    /// Why the table is empty: nothing filtered out (the core is stopped, or nothing has passed
+    /// through yet) reads differently from a filter that hides every row, which offers to clear it.
+    @ViewBuilder private var emptyState: some View {
+        if !source.isEmpty {
+            EmptyState(icon: "magnifyingglass", title: L("没有匹配的\(active ? "连接" : "请求")"), detail: L("换个关键词，或清除筛选查看全部"),
+                       action: (L("清除筛选"), { filters.reveal() }))
+        } else if core.state != .running && !paused {
+            EmptyState(icon: "power", title: core.state == .starting ? L("Sluice 启动中") : L("Sluice 未运行"),
+                       detail: L("内核运行后，经过 Sluice 的\(active ? "连接" : "请求")会显示在这里"))
+        } else if active {
+            EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("暂无活动连接"), detail: L("当前没有经过 Sluice 的连接"))
+        } else {
+            EmptyState(icon: "network", title: L("暂无请求"), detail: L("经过 Sluice 的请求会显示在这里，可按应用或主机筛选"))
         }
     }
     /// Filters asked for from a row's menu or the inspector.
