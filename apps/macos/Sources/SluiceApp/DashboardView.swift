@@ -75,6 +75,7 @@ struct DashboardView: View {
         .onDisappear {
             core.setWindowVisible(false, source: "dashboard")
             core.observeActiveConnections(false, source: "dashboard")
+            core.observeRecentRates(false, source: "dashboard")
         }
     }
 }
@@ -121,6 +122,7 @@ struct DashboardRequestsView: View {
     /// Each window watches open connections under its own name, so closing one keeps the other live.
     private var observer: String { mode == nil ? "dashboard" : "requests" }
     @State private var selection: DashboardRequest.ID?
+    @State private var pageVisible = false
     @State private var scrollTarget: DashboardRequest.ID?
     @State private var paused = false
     @State private var frozen: [DashboardRequest] = []
@@ -188,7 +190,15 @@ struct DashboardRequestsView: View {
             .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         }
         .onAppear { applyFocus(core.dashboardFocus) }
-        .onPageVisibility { visible in core.observeActiveConnections(visible && active, source: observer) }
+        .onPageVisibility { visible in
+            pageVisible = visible
+            core.observeActiveConnections(visible && active, source: observer)
+            core.observeRecentRates(visible && !active, source: observer)
+        }
+        .onChange(of: active) { _, active in
+            core.observeActiveConnections(pageVisible && active, source: observer)
+            core.observeRecentRates(pageVisible && !active, source: observer)
+        }
         .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
@@ -346,9 +356,14 @@ struct DashboardRequestsView: View {
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: 110, ideal: 165)
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 90)
             TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
-            TableColumn("上传", value: \.up) { FigureText(text: formatBytes(Double($0.up))) }.width(min: 50, ideal: 58)
-            TableColumn("下载", value: \.down) { FigureText(text: formatBytes(Double($0.down))) }.width(min: 50, ideal: 58)
-            TableColumn("时长", value: \.durationSort) { FigureText(text: DashboardRequest.durationText($0.duration())) }.width(min: 46, ideal: 52)
+            // Each figure is followed by its current rate (open connections only).
+            Group {
+                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: formatBytes(Double(row.up))) }.width(min: 50, ideal: 58)
+                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }.width(min: 58, ideal: 68)
+                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: formatBytes(Double(row.down))) }.width(min: 50, ideal: 58)
+                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }.width(min: 58, ideal: 68)
+                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }.width(min: 46, ideal: 52)
+            }
         }
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .contextMenu(forSelectionType: String.self) { ids in

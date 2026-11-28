@@ -75,12 +75,14 @@
 "「%@」已更新：%@" = "\"%@\" updated: %@";
 "「%@」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则" = "\"%@\" was not deleted and the config is unchanged. If rules use it directly, change those rules in the config first.";
 "上传" = "Upload";
+"上传速率" = "Upload Rate";
 "上次 " = "Last";
 "上次更新失败：" = "Last update failed:";
 "上次检查：%@" = "Last checked: %@";
 "上移" = "Move Up";
 "下移" = "Move Down";
 "下载" = "Download";
+"下载速率" = "Download Rate";
 "下载每秒 %@，上传每秒 %@" = "Download %@/s, upload %@/s";
 "不能删除当前使用的配置，请先切换到其他配置" = "The profile in use cannot be deleted; switch to another profile first";
 "不过滤" = "No filter";

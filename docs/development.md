@@ -289,6 +289,17 @@
 
 ## 开发记录
 
+### 2026-11-28 请求表加上传速率、下载速率两列
+
+- 用户要求（分开两列，紧跟上传、下载；“最近”和“活动”都有；已结束显示“—”）。内核：实时速率从 `live::LiveConn` 移到两边共用的 `conns::Traffic`（`rate_up`/`rate_down`，`stats` 的采样器每秒写入，`Traffic::end` 清零，`Traffic::rates` 结束后为空），`GET /v1/connections` 加 `rate_up`/`rate_down`（结束后为 `null`）。应用：`Connection` 解码速率，`DashboardRequest.rateText`/`rateUpSort`/`rateDownSort`（结束的排在进行中之后），`DashboardView` 的表格加两列（列数超过 10 用 `Group`），详情面板的“当前”速率“最近”页也显示；“最近”页可见且有进行中的请求时随每秒的 `traffic` 事件重读最近列表（`Core.observeRecentRates`），没有进行中的请求时不多读。英文列名加在 `Localizable.strings`。
+- 测试：`api::tests` 的字节计数用例加速率（进行中两边一致，结束后为 null），`DashboardRequestTests.testRecentRowsShowTheirRateOnlyWhileOpen`，`DashboardTests` 的列顺序。`cargo test` 与 clippy 通过；Swift 相关测试通过，截图比对只有账号页因真实 Token 日志而变（已知，见规划 E）。面板截图确认 1640 宽时两列在“上传”“下载”之后；960 宽时表格本来就要横向滚动，现在多出两列。
+
+### 2026-11-28 最近请求里长时间的下载流量不再停住
+
+- 现象：Tart 下载 27 GB 镜像时，“最近”列表那一行停在 2.3 GB，时长却一直增长；`nettop` 显示那条连接实际已收 6.1 GB。原因：内核的最近列表（`conns::RECENT`）满 500 条就挤掉最老的一条，不管它是否还开着；还开着的下载被几百条新请求挤出后，应用按设计保留该行但再也拿不到新数据，结束时的流量和结束时间也到不了。
+- 改法（`src/conns.rs` 的 `make_room`、`settled`）：满 500 条时只挤掉最老的“不会再变”的记录——已结束，或流量计数只剩这张表在引用（被拒绝、没连上的请求从未打开）；仍在进行的连接保留到结束。同时进行的连接极多时总数以 `CEILING`（4000）为上限，再挤最老的。应用不用改。
+- 测试：`conns::tests::an_open_connection_is_kept_until_it_ends`、`open_connections_are_bounded_by_the_ceiling`。`cargo test` 755 项通过/1 忽略，clippy 通过。`user-guide.md` 的请求保留说明同步。
+
 ### 2026-11-28 本机虚拟机测试脚本：T-86
 
 - 用户没有专用测试机，同意用本机虚拟机。新增 `scripts/vm/common.sh`、`prepare.sh`（Tart、镜像、20 GB 内存/10 核、SSH 公钥、干净副本）、`t86.sh`（虚拟机内执行）、`run-t86.sh`（宿主机一键构建、复制、运行、取回日志）。

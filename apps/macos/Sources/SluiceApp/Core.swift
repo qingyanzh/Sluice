@@ -525,6 +525,9 @@ final class Core {
     var systemProxyRefreshID = UUID()
     private var activeConnectionObservers: Set<String> = []
     private var observingActiveConnections: Bool { !activeConnectionObservers.isEmpty }
+    /// Request tables showing recent requests: while one is visible and a request in it is
+    /// still open, the recent list is read with every traffic tick so its rates stay current.
+    private var recentRateObservers: Set<String> = []
     private var visibleWindows: Set<String> = ["main"]
     private(set) var windowVisible = true
     var runningSummary: ConfigSummary?
@@ -1464,6 +1467,9 @@ final class Core {
                         traffic: Traffic(up: event.totalUp, down: event.totalDown, active: event.active),
                         at: time, statsSample: TrafficStatsSample(timeMs: event.timeMs, up: event.up,
                                                                 down: event.down, policies: event.policies))
+            if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && $0.outbound != "REJECT" }) {
+                requestsDirty = true
+            }
             refreshEventSnapshots(api)
         case "conn_open":
             let connection = try decoder.decode(ActiveConnection.self, from: data)
@@ -1519,6 +1525,10 @@ final class Core {
             if observingActiveConnections { await refreshActiveConnections(api) }
             if refreshRequests { await refreshConnections(api) }
         }
+    }
+
+    func observeRecentRates(_ observing: Bool, source: String) {
+        if observing { recentRateObservers.insert(source) } else { recentRateObservers.remove(source) }
     }
 
     func observeActiveConnections(_ observing: Bool, source: String = "main") {

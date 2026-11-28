@@ -30,7 +30,8 @@
 //!   GET  /v1/traffic                        total bytes up/down and open connections
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
-//!   GET  /v1/connections                    recent routing decisions, newest last
+//!   GET  /v1/connections                    recent routing decisions, newest last (`rate_up`/`rate_down`
+//!                                           in bytes per second while open, `null` once ended)
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
 //!   GET  /v1/connections/<id>/http          method, URL, headers and the first 32 KiB of each body of a decrypted
 //!                                           or plain HTTP request (needs the API token: they carry cookies and tokens)
@@ -918,7 +919,7 @@ fn recent_connections_json() -> String {
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -943,6 +944,9 @@ fn recent_connections_json() -> String {
                 c.remote.asn.map_or("null".to_string(), |a| a.to_string()),
                 c.traffic.peak_up.load(std::sync::atomic::Ordering::Relaxed),
                 c.traffic.peak_down.load(std::sync::atomic::Ordering::Relaxed),
+                // Only while open: a finished request has no current speed (`null`).
+                c.traffic.rates().map_or("null".to_string(), |(up, _)| up.to_string()),
+                c.traffic.rates().map_or("null".to_string(), |(_, down)| down.to_string()),
                 c.timing.rule_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.timing.connect_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.notes.iter().map(note_json).collect::<Vec<_>>().join(","),
@@ -1007,9 +1011,21 @@ mod tests {
             assert!(record.get("time_ms").is_some());
         };
         check_recent();
+        // The sampler's rates reach both lists while it is open, and neither once it ended.
+        live.meta.traffic.rate_down.store(2_100_000, std::sync::atomic::Ordering::Relaxed);
+        live.meta.traffic.rate_up.store(12_000, std::sync::atomic::Ordering::Relaxed);
+        let rates = |json: &serde_json::Value| (json["rate_up"].as_u64(), json["rate_down"].as_u64());
+        let record = || -> serde_json::Value {
+            let recent: serde_json::Value = serde_json::from_str(&recent_connections_json()).unwrap();
+            recent.as_array().unwrap().iter().find(|c| c["target"] == target.to_string()).unwrap().clone()
+        };
+        assert_eq!(rates(&record()), (Some(12_000), Some(2_100_000)));
+        let active: serde_json::Value = serde_json::from_str(&crate::live::conn_json(&live)).unwrap();
+        assert_eq!(rates(&active), (Some(12_000), Some(2_100_000)));
         drop(stream);
         assert!(!crate::live::active().iter().any(|c| c.id == live.id));
         check_recent();
+        assert!(record()["rate_up"].is_null() && record()["rate_down"].is_null(), "an ended request has no speed");
     }
 
     #[tokio::test]
