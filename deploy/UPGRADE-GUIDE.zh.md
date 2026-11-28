@@ -2,6 +2,22 @@
 
 > 本文档写给执行部署的人或 AI 助手（例如 ChatGPT）。请**逐步执行、每步核对输出**，遇到与预期不符的情况就停下来报告，不要猜测或跳过。
 
+## 官网访问统计与后台运营数据（迁移 14）
+
+账户服务启动时应用第 14 号迁移（新表 `site_stats`，不改已有数据）；网关新增访问计数。部署步骤同下文：先备份数据库，再同步网站和服务二进制，然后重启两个服务。
+
+1. 生成一个共享密钥（`openssl rand -base64 32`），只写进服务器配置，不要打印到聊天或日志：
+   - Docker：`deploy/.env` 加 `STATS_SECRET=...`（`compose.yaml` 会同时传给 account 和 gateway）。
+   - systemd：新建 `/etc/sluice/stats.env`，内容 `STATS_SECRET=...`，权限 `600`、属主同 `sluice.env`；两个服务的单元文件已改为读取它，更新单元文件后 `systemctl daemon-reload`。
+   - 两边的值必须相同；不设则不统计，其余功能不受影响。
+2. 可选：`GEOIP_DB` 指向一个 MaxMind 格式的国家数据库（如 GeoLite2-Country.mmdb）。不设时用内置数据库，只区分中国大陆与其他地区。Docker 构建现在会复制 `resources/geoip-cn.mmdb`，从仓库根目录构建即可。
+3. 验证：
+   - 打开几个官网页面，约 1 分钟后后台“官网访问”出现今日访客；网关日志没有 `site stats rejected` / `not delivered`。
+   - `curl -s -o /dev/null -w '%{http_code}' -X POST https://域名/api/v1/internal/site-stats` 应为 `400`（网关拒绝外部访问内部接口）。
+   - `sqlite3 accounts.db 'pragma user_version'` 为 `14`。
+4. 隐私政策已同步更新（`website/privacy.html`）。上线前的访问没有记录，统计从部署时开始。
+5. 回滚：旧版账户服务不认识第 14 号迁移但不受影响（`site_stats` 只是多出的表）；去掉 `STATS_SECRET` 即停止统计。
+
 ## 2.0.3 配套模板与签名 GeoSite（2026-11-26）
 
 所有者已于 2026-11-26 要求发布 2.0.3；本节模板与签名 GeoSite 随安装包、官网和更新源一起部署。服务端源码没有变化，沿用现有服务二进制与数据库，不重启服务。完整应用发布步骤见 `docs/release.md` 第 0 节；本节保留配套数据的校验值、上传顺序与回滚方法。设计与发布流程见 `docs/release.md`“只更新智能配置模板”和 `docs/development.md` 规划 H。

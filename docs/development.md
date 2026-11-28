@@ -6,6 +6,7 @@
 
 ## 当前状态（2026-11-27）
 
+- **未部署、未提交（分支 `admin-analytics`，工作树 `../Sluice-admin`）**：后台官网访问统计、运营指标、账户排序与设备导出（2026-11-28，见开发记录）。服务端 70 项测试、clippy、`cargo deny` 通过；网站测试 10 项通过；本机预览已核对。部署要设 `STATS_SECRET`（`deploy/UPGRADE-GUIDE.zh.md` 首节）。
 - **已发布**：正式版 2.0.6（2026-11-27，发布提交 `8d069b3`，基于主线 `448df78`）。三架构 DMG 共用构建号 `20261127183404`，官网、三个签名更新源及配套数据已上线；Linux 服务已更新并重启，schema 13 与已有业务数据保持兼容。各版本提交、构建号和回滚备份见“发布历史”。
 - **2.0.6 所含主线改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
 - **安装包**：`dist/Sluice-2.0.6-{apple-silicon,intel,universal}.dmg`，均已发布、未在本机安装；ad-hoc 签名、hardened runtime，未公证。
@@ -279,6 +280,15 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-28 后台：官网访问统计、运营指标、账户排序与设备导出
+
+- **起因**：用户想看官网每天有多少人访问。此前没有任何访问记录（网关日志只有路径和状态码），统计从上线后开始。
+- **访问统计**（`server/src/visits.rs`）：网关的 `count` 中间件对成功的 GET 计数：公开页面（`/` 与 `*.html`，不含 `admin.html`）、DMG 下载（断点续传只算从 0 开始的请求）、更新源（版本取自 Sparkle UA）。访客 id = SHA-256(盐 + 地址 + UA)，盐随机、只在网关内存、北京时间零点更换，不能跨天关联或还原地址；按（访客，指标，键）每天去重，内存上限 30 万条。地区当场查库后丢弃：`GEOIP_DB` 可指定完整国家库，默认嵌入 `resources/geoip-cn.mmdb`（只分 `CN` / `XX`）。爬虫按 UA 单独计为 `bot`。网关约每分钟把计数 POST 到账户服务的 `/v1/internal/site-stats`（`X-Sluice-Stats` 共享密钥 `STATS_SECRET`，不设即关闭；网关拒绝外部访问 `/api/v1/internal/*`），失败的留到下次。迁移 14 新表 `site_stats(day, metric, key, hits, visitors)`，保留 400 天。后台新页“官网访问”（`/v1/admin/site`、`site.csv`）：今日/7 天/30 天访客与浏览、四张日趋势、页面排行、来源、地区、设备类型、系统、浏览器、下载（版本·架构）、检查更新的版本、爬虫。多日访客是各日之和（设计如此，页面有说明）。
+- **运营指标**：`/v1/admin/stats` 加客单价、待付款金额、需人工复核（`manual_review`）笔数与金额、席位总数与已用、守护上报 30 天条数/安装数/待审主机；概览“运营指标”一行，点按进入相应列表。只读，不碰授权流水。
+- **管理操作**：账户列表 `sort=created|active|devices|expires` 与排序下拉（导出跟随）；设备页加 CSV 导出。
+- **文档与隐私**：`privacy.html` 中英文加“官网访问统计”并改生效日期；`website/AUTH.md` 新增 Website visits 一节；`deploy/`：`.env.example`、`compose.yaml`、systemd 单元（`EnvironmentFile=-/etc/sluice/stats.env`）、Dockerfile 复制 GeoIP 库、README、升级指南首节。全部页面的资源版本号改为 `20261128200000`，让后台拿到新脚本。
+- **验证**：`(cd server && cargo test && cargo clippy --all-targets -- -D warnings)` 通过（新测试：分类与去重、存储合并、内部接口密钥与校验、网关拒绝外部访问）；`cargo deny check` 通过；`node --test website/tests` 10 项通过。本机在工作树里另起 account（8091）与 gateway（8090）实测：页面、下载、断点续传、更新检查、爬虫计数正确，后台中英文界面、概览运营指标、账户排序截图核对。没在服务器部署。
 
 ### 2026-11-27 发布 2.0.6
 

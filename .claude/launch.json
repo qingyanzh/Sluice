@@ -10,13 +10,13 @@
     {
       "name": "account",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "cd server && COOKIE_SECURE=0 ADMIN_EMAILS=admin@sluice.test DATABASE_PATH=target/dev-accounts.db cargo run --bin sluice-account"],
+      "runtimeArgs": ["-c", "cd server && COOKIE_SECURE=0 STATS_SECRET=dev-stats-secret ADMIN_EMAILS=admin@sluice.test DATABASE_PATH=target/dev-accounts.db cargo run --bin sluice-account"],
       "port": 8081
     },
     {
       "name": "gateway",
       "runtimeExecutable": "sh",
-      "runtimeArgs": ["-c", "cd server && GATEWAY_LISTEN=127.0.0.1:8080 cargo run --bin sluice-gateway"],
+      "runtimeArgs": ["-c", "cd server && GATEWAY_LISTEN=127.0.0.1:8080 STATS_SECRET=dev-stats-secret cargo run --bin sluice-gateway"],
       "port": 8080
     }
   ]

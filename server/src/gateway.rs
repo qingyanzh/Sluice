@@ -18,6 +18,7 @@ use serde_json::json;
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::limit::Limiter;
+use crate::visits::Recorder;
 
 pub const MAX_BODY: usize = 16 * 1024;
 /// The app's version, which the account service records with daily activity.
@@ -35,6 +36,10 @@ pub struct Config {
     pub https: bool,
     pub auth_per_minute: usize,
     pub api_per_minute: usize,
+    /// Shared with the account service; empty turns visit counting off (`visits.rs`).
+    pub stats_secret: String,
+    /// A full country database; empty uses the bundled one, which only knows mainland China.
+    pub geoip_db: String,
 }
 
 impl Config {
@@ -47,6 +52,8 @@ impl Config {
             https: !crate::env("TLS_CERT", "").is_empty() || crate::env("HTTPS", "0") == "1",
             auth_per_minute: crate::env("AUTH_PER_MINUTE", "20").parse().unwrap_or(20),
             api_per_minute: crate::env("API_PER_MINUTE", "120").parse().unwrap_or(120),
+            stats_secret: crate::env("STATS_SECRET", ""),
+            geoip_db: crate::env("GEOIP_DB", ""),
         }
     }
 }
@@ -63,6 +70,12 @@ pub fn router(config: Config) -> Router {
         .not_found_service(ServeFile::new(config.site_dir.join("index.html")));
     let downloads = ServeDir::new(&config.downloads_dir);
     let https = config.https;
+    let visits = (!config.stats_secret.is_empty()).then(|| {
+        let recorder = Arc::new(Recorder::new(&config.upstream, &config.stats_secret, &config.geoip_db));
+        recorder.clone().spawn_flush();
+        recorder
+    });
+    let trust_forwarded = config.trust_forwarded;
     let gateway = Arc::new(Gateway {
         client: reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
@@ -79,7 +92,22 @@ pub fn router(config: Config) -> Router {
         .nest_service("/downloads", downloads)
         .fallback_service(site)
         .with_state(gateway)
+        .layer(middleware::from_fn(move |req, next| count(req, next, visits.clone(), trust_forwarded)))
         .layer(middleware::from_fn(move |req, next| headers(req, next, https)))
+}
+
+/// Counts pages, downloads and update checks that succeeded (`visits.rs`).
+async fn count(req: Request, next: Next, visits: Option<Arc<Recorder>>, trust_forwarded: bool) -> Response {
+    let Some(visits) = visits.filter(|_| req.method() == Method::GET) else { return next.run(req).await };
+    let path = req.uri().path().to_string();
+    let headers = req.headers().clone();
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let response = next.run(req).await;
+    let status = response.status();
+    if let (Some(peer), true) = (peer, status == StatusCode::OK || status == StatusCode::PARTIAL_CONTENT || status == StatusCode::NOT_MODIFIED) {
+        visits.record(crate::now(), client_ip(&headers, peer, trust_forwarded), &headers, &path);
+    }
+    response
 }
 
 /// Request IDs, security headers and caching for every response.
@@ -153,7 +181,7 @@ async fn proxy(
     if !matches!(method, Method::GET | Method::POST | Method::DELETE) {
         return gateway_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed");
     }
-    if path.contains("..") || path.contains("//") {
+    if path.contains("..") || path.contains("//") || path.starts_with("v1/internal/") {
         return gateway_error(StatusCode::BAD_REQUEST, "bad_request", "Bad path");
     }
     let ip = client_ip(&headers, peer, g.config.trust_forwarded);

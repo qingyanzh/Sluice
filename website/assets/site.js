@@ -893,7 +893,15 @@
         card(T("admin.stat.rev30"), money(st.revenue_30d), T("admin.stat.byPaidAt"), "orders", "paid"),
         card(T("admin.stat.revAll"), money(st.revenue_total), T("admin.stat.allOrders"), "orders", "paid"),
       ].join("");
-      $$("[data-stats] [data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
+      // Declared here: refreshStats runs before the overview helpers below are initialised.
+      const share = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
+      $("[data-ops]", root).innerHTML = [
+        card(T("admin.ops.conversion"), share(st.paid_active, st.accounts), T("admin.ops.avgOrder", { v: money(st.paid_orders ? Math.round(st.revenue_total / st.paid_orders) : 0), n: num(st.paid_orders) }), "orders", "paid"),
+        card(T("admin.ops.seats"), `${num(st.seats_used)} / ${num(st.seats_total)}`, T("admin.ops.seatsSub", { r: share(st.seats_used, st.seats_total) }), "devices", ""),
+        card(T("admin.ops.pending"), money(st.pending_amount), T("admin.ops.review", { n: num(st.manual_review), v: money(st.manual_review_amount) }), "orders", "pending"),
+        card(T("admin.ops.guard"), num(st.guard_reports_30d), T("admin.ops.guardSub", { d: num(st.guard_installs_30d), h: num(st.guard_pending) }), "guard", ""),
+      ].join("");
+      $$("[data-stats] [data-go], [data-ops] [data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
       const badge = $("[data-pending-count]", root);
       badge.hidden = !pendingCount; badge.textContent = pendingCount;
       $("[data-updated]", root).textContent = T("admin.updated", { t: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN", { hour: "2-digit", minute: "2-digit" }) });
@@ -906,7 +914,7 @@
     $("[data-admin]", root).hidden = false;
 
     // ----- tabs and chips -----
-    const loaders = { guard: () => loadGuard(), overview: () => loadOverview(), system: () => loadSystem(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
+    const loaders = { site: () => loadSite(), guard: () => loadGuard(), overview: () => loadOverview(), system: () => loadSystem(), summary: () => loadSummary(), orders: () => loadOrders(), accounts: () => loadAccounts(), devices: () => loadDevices(), reports: () => loadReports(), audit: () => loadAudit() };
     let currentTab = "overview";
     function go(tab, filter) {
       currentTab = tab;
@@ -929,7 +937,7 @@
     const chipValue = (sel) => $(`${sel} .chip[aria-pressed="true"]`, root)?.dataset.value ?? "";
     for (const [sel, load] of [["[data-order-chips]", () => loadOrders()], ["[data-account-chips]", () => loadAccounts()], ["[data-range-chips]", () => loadOverview()],
                                ["[data-report-kind]", () => loadReports()], ["[data-report-status]", () => loadReports()],
-                               ["[data-summary-by]", () => loadSummary()], ["[data-order-period]", () => { setPeriod(chipValue("[data-order-period]")); loadOrders(); }]]) {
+                               ["[data-summary-by]", () => loadSummary()], ["[data-site-range]", () => loadSite()], ["[data-order-period]", () => { setPeriod(chipValue("[data-order-period]")); loadOrders(); }]]) {
       $$(`${sel} .chip`, root).forEach((c) => (c.onclick = () => {
         $$(`${sel} .chip`, root).forEach((x) => x.setAttribute("aria-pressed", String(x === c))); load();
       }));
@@ -1047,6 +1055,54 @@
         ].join("");
       } catch (err) { fail(err); }
     }
+    // ----- website visits -----
+    const regionName = (() => { try { return new Intl.DisplayNames([lang === "en" ? "en" : "zh-CN"], { type: "region" }); } catch { return null; } })();
+    const siteLabel = (kind, k) => {
+      if (kind === "referrer") return k || T("admin.site.direct");
+      if (k === "?" || k === "") return T("admin.unknown");
+      if (kind === "country") return k === "XX" ? T("admin.site.otherRegions") : (regionName?.of(k) || k);
+      if (kind === "device") return label("admin.site.device.", k);
+      if (kind === "update") return T("admin.site.version", { v: k });
+      if (kind === "bot") return k.startsWith("download ") ? T("admin.site.botDownload", { v: k.slice(9) }) : k;
+      return k;
+    };
+    async function loadSite() {
+      const days = chipValue("[data-site-range]") || "30";
+      try {
+        const o = await A("GET", `/site?days=${days}`);
+        const kpi = (k, v, sub = "") => `<div class="kpi"><small>${esc(T("admin.site.kpi." + k, { n: o.days }))}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div>`;
+        $("[data-site-kpis]", root).innerHTML = [
+          kpi("today", num(o.today.visitors), T("admin.site.views", { n: num(o.today.views) })),
+          kpi("week", num(o.week.visitors), T("admin.site.views", { n: num(o.week.views) })),
+          kpi("month", num(o.month.visitors), T("admin.site.views", { n: num(o.month.views) })),
+          kpi("downloads", num(o.period.downloads), T("admin.site.downloadsSub", { t: num(o.downloads_today), u: num(o.period.update_macs) })),
+        ].join("");
+        const chart = (k, key) => `<div class="chart"><h3>${esc(T("admin.site.chart." + k))}<b>${esc(num(o.series.reduce((a, p) => a + p[key], 0)))}</b></h3>${barChart(o.series, key)}</div>`;
+        $("[data-site-charts]", root).innerHTML = chart("visitors", "visitors") + chart("views", "views") + chart("downloads", "downloads") + chart("updates", "updates");
+        const pageTotal = o.pages.reduce((a, b) => a + b.count, 0);
+        $("[data-site-pages]", root).innerHTML = head("admin.site.page", "admin.site.viewsCol", "admin.site.visitorsCol", "admin.site.share") + (o.pages.length ? o.pages.map((p) =>
+          `<tr><td class="mono">${esc(p.label)}</td><td>${esc(num(p.count))}</td><td>${esc(num(p.visitors))}</td><td class="muted">${esc(pct(p.count, pageTotal))}</td></tr>`).join("") : empty(4));
+        const bd = (kind, list, note = "") => breakdown(T("admin.site.bd." + kind), list, (k) => siteLabel(kind, k), note);
+        $("[data-site-breakdowns]", root).innerHTML = [bd("referrer", o.referrers), bd("country", o.countries), bd("device", o.devices), bd("os", o.os), bd("browser", o.browsers)].join("");
+        $("[data-site-app]", root).innerHTML = [bd("download", o.downloads, T("admin.site.downloadNote")), bd("update", o.updates, T("admin.site.updateNote")),
+          bd("bot", o.bots, T("admin.site.botNote", { n: num(o.period.bots) }))].join("");
+      } catch (err) { fail(err); }
+    }
+    $("[data-site-refresh]", root).onclick = () => loadSite();
+    $("[data-site-export]", root).onclick = async (e) => {
+      await busy(e.target, async () => {
+        try {
+          const res = await fetch(`${API_BASE}/v1/admin/site.csv?days=${chipValue("[data-site-range]") || "30"}`,
+            { headers: { Authorization: `Bearer ${tok()}` }, credentials: "include" });
+          if (!res.ok) throw new Error(T("err.server"));
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await res.blob());
+          a.download = `sluice-site-${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        } catch (err) { fail(err); }
+      });
+    };
     $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
 
     // ----- the app shell: who is signed in, sidebar, global search, auto refresh -----
@@ -1357,6 +1413,26 @@
     deviceSearch.oninput = debounce(() => loadDevices());
     deviceVersion.oninput = debounce(() => loadDevices());
     $("[data-more-devices]", root).onclick = () => loadDevices(true);
+    $("[data-export-devices]", root).onclick = async (e) => {
+      await busy(e.target, async () => {
+        try {
+          const all = [];
+          for (let offset = 0; offset < 100000;) {
+            const page = await A("GET", `/devices?q=${encodeURIComponent(deviceSearch.value.trim())}&version=${encodeURIComponent(deviceVersion.value.trim())}&offset=${offset}`);
+            all.push(...page.devices); offset += page.devices.length;
+            if (!page.more || !page.devices.length) break;
+          }
+          const cols = ["email", "id", "name", "model", "os", "app_version", "created", "last", "disabled"];
+          const csv = [cols.join(",")].concat(all.map((d) => cols.map((c) => csvCell(d[c])).join(","))).join("\n");
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+          link.download = `sluice-devices-${new Date().toISOString().slice(0, 10)}.csv`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+          ok(T("admin.exported", { n: all.length }));
+        } catch (err) { fail(err); }
+      });
+    };
     const deviceList = pagedList(() => `q=${encodeURIComponent(deviceSearch.value.trim())}&version=${encodeURIComponent(deviceVersion.value.trim())}`, (q, offset) => A("GET", `/devices?${q}&offset=${offset}`), "devices");
     async function loadDevices(append = false) {
       const table = $("[data-devices]", root);
@@ -1624,14 +1700,16 @@
     // ----- accounts -----
     const accountSearch = $("[data-search]", root);
     let accountRows = [];
+    const accountSort = $("[data-account-sort]", root);
     accountSearch.oninput = debounce(() => loadAccounts());
+    accountSort.onchange = () => loadAccounts();
     $("[data-more-accounts]", root).onclick = () => loadAccounts(true);
     $("[data-export-accounts]", root).onclick = async (e) => {
       await busy(e.target, async () => {
         try {
           const all = [];
           for (let offset = 0; offset < 100000;) {
-            const page = await A("GET", `/accounts?q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}&offset=${offset}`);
+            const page = await A("GET", `/accounts?q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}&sort=${accountSort.value}&offset=${offset}`);
             all.push(...page.accounts); offset += page.accounts.length;
             if (!page.more || !page.accounts.length) break;
           }
@@ -1646,7 +1724,7 @@
         } catch (err) { fail(err); }
       });
     };
-    const accountList = pagedList(() => `q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}`, (q, offset) => A("GET", `/accounts?${q}&offset=${offset}`), "accounts");
+    const accountList = pagedList(() => `q=${encodeURIComponent(accountSearch.value.trim())}&status=${encodeURIComponent(chipValue("[data-account-chips]"))}&sort=${accountSort.value}`, (q, offset) => A("GET", `/accounts?${q}&offset=${offset}`), "accounts");
     async function loadAccounts(append = false) {
       const table = $("[data-accounts]", root);
       try {

@@ -171,6 +171,12 @@ account. The pages detect the API by themselves; no demo banner should appear.
 ## Notes
 
 - Run one account service: rate limits are kept in memory.
+- Website visit counts (console › Website visits) need the same `STATS_SECRET` on the gateway
+  and the account service (compose: `deploy/.env`; systemd: `/etc/sluice/stats.env`). The
+  gateway keeps a daily random salt in memory only, so visitor ids cannot be linked across
+  days or reversed; only per-day counters reach the database. `GEOIP_DB` can name a full
+  country database; without it regions are mainland China or elsewhere. The gateway refuses
+  `/api/v1/internal/*` from outside.
 - Changing `SERVER_SECRET` ends every session and invalidates pending codes; account keys
   keep working.
 - The gateway trusts `X-Forwarded-For` only with `TRUST_FORWARDED=1`, and then only its

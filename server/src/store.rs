@@ -227,6 +227,17 @@ const MIGRATIONS: &[&str] = &[
         UNION ALL SELECT COALESCE(MAX(account_id), 0) FROM trial_devices
     );
     "#,
+    // 14: website visits per day (`visits.rs`): counters only, no addresses or visitor ids.
+    r#"
+    CREATE TABLE site_stats (
+        day       INTEGER NOT NULL,
+        metric    TEXT NOT NULL,
+        key       TEXT NOT NULL,
+        hits      INTEGER NOT NULL DEFAULT 0,
+        visitors  INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, metric, key)
+    );
+    "#,
 ];
 
 #[derive(Debug, Clone)]
@@ -336,6 +347,20 @@ pub struct Stats {
     pub revenue_total: i64,
     pub new_7d: i64,
     pub expiring_7d: i64,
+    /// Paid orders ever (with `revenue_total`, the average order value).
+    pub paid_orders: i64,
+    /// Total of unpaid orders still within their quoted price window.
+    pub pending_amount: i64,
+    /// Orders migrated from before the entitlement ledger that need a person to decide.
+    pub manual_review: i64,
+    pub manual_review_amount: i64,
+    /// Seats of every license in force (trial, yearly and lifetime) and Macs using them.
+    pub seats_total: i64,
+    pub seats_used: i64,
+    /// Egress-guard reports in the last 30 days: items, installations and hosts awaiting review.
+    pub guard_reports_30d: i64,
+    pub guard_installs_30d: i64,
+    pub guard_pending: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -850,7 +875,14 @@ impl Store {
 
     /// Accounts matching `query` (part of the email), newest first.
     /// `filter`: "" (all), "trial", "paid", "expired" or "disabled".
-    pub fn list_accounts(&self, query: &str, filter: &str, now: i64, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+    /// `sort`: "created" (default), "active" (last seen), "devices" or "expires", newest or most first.
+    pub fn list_accounts(&self, query: &str, filter: &str, sort: &str, now: i64, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+        let order = match sort {
+            "active" => "8 DESC, a.created DESC",
+            "devices" => "7 DESC, a.created DESC",
+            "expires" => "CASE WHEN l.expires IS NULL THEN 1 ELSE 0 END, 6 ASC, a.created DESC",
+            _ => "a.created DESC",
+        };
         let condition = match filter {
             "trial" => "l.lifetime_seats = 0 AND l.kind = 'trial' AND l.expires >= ?4 AND a.disabled = 0",
             "paid" => "(l.lifetime_seats > 0 OR (l.kind = 'paid' AND l.expires >= ?4)) AND a.disabled = 0",
@@ -870,7 +902,7 @@ impl Store {
                         COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.account_id = a.id), 0)),
                     (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1)
              FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
-             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
+             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY {order} LIMIT ?2 OFFSET ?3",
         ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
@@ -893,6 +925,17 @@ impl Store {
             revenue_total: one("SELECT SUM(amount) FROM orders WHERE status = 'paid'", &[])?,
             new_7d: one("SELECT COUNT(*) FROM accounts WHERE created >= ?1", &[&(now - 7 * 86400)])?,
             expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.lifetime_seats = 0 AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
+            paid_orders: one("SELECT COUNT(*) FROM orders WHERE status = 'paid'", &[])?,
+            pending_amount: one("SELECT SUM(amount) FROM orders WHERE status = 'pending'", &[])?,
+            manual_review: one("SELECT COUNT(*) FROM orders WHERE manual_review = 1 AND status = 'paid'", &[])?,
+            manual_review_amount: one("SELECT SUM(amount) FROM orders WHERE manual_review = 1 AND status = 'paid'", &[])?,
+            seats_total: one(&format!("SELECT SUM({SEATS_NOW}) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0"), &[&now])?,
+            seats_used: one(&format!("SELECT COUNT(*) FROM devices d JOIN licenses l ON l.account_id = d.account_id JOIN accounts a ON a.id = d.account_id
+                WHERE a.disabled = 0 AND {SEATS_NOW} > 0"), &[&now])?,
+            guard_reports_30d: one("SELECT COUNT(*) FROM guard_reports WHERE last_seen >= ?1", &[&(now - 30 * 86400)])?,
+            guard_installs_30d: one("SELECT COUNT(DISTINCT device) FROM guard_reports WHERE last_seen >= ?1", &[&(now - 30 * 86400)])?,
+            guard_pending: one("SELECT COUNT(*) FROM (SELECT DISTINCT preset, value FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
+                AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion')))", &[&(now - 30 * 86400)])?,
         })
     }
 
@@ -903,10 +946,15 @@ impl Store {
         db.execute("DELETE FROM sessions WHERE expires < ?1", [now])?;
         drop(db);
         self.sweep_reports(now)?;
+        self.sweep_site_stats(now)?;
         Ok(())
     }
 }
 
+
+/// Seats a license (`l`) gives at `?1`: lifetime seats, plus the term's while it lasts
+/// (a trial term only when there are no lifetime seats), as in `License::seats_now`.
+const SEATS_NOW: &str = "(l.lifetime_seats + CASE WHEN l.expires >= ?1 AND (l.kind = 'paid' OR l.lifetime_seats = 0) THEN l.seats ELSE 0 END)";
 
 /// Called while the caller holds the database lock (or a transaction).
 fn entitlement_revision(db: &Connection, account_id: i64) -> Result<i64> {

@@ -52,6 +52,7 @@ fn log(s: &Service, admin: &str, action: &str, target: &str, detail: &str, lang:
 struct ListQuery {
     #[serde(default)] q: String,
     #[serde(default)] status: Option<String>,
+    #[serde(default)] sort: String,
     #[serde(default)] offset: i64,
 }
 
@@ -66,7 +67,7 @@ async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let filter = q.status.as_deref().unwrap_or("");
-    let rows = s.store.list_accounts(q.q.trim(), filter, crate::now(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let rows = s.store.list_accounts(q.q.trim(), filter, &q.sort, crate::now(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
     let more = rows.len() > 50;
     let rows: Vec<Value> = rows.into_iter().map(|r| json!({
         "email": r.email, "created": iso(r.created), "disabled": r.disabled, "kind": r.kind, "seats": r.seats,

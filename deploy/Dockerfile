@@ -4,6 +4,8 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY server/ server/
+# The gateway embeds the mainland-China country database for visit regions (visits.rs).
+COPY resources/geoip-cn.mmdb resources/geoip-cn.mmdb
 RUN cd server && cargo build --release --locked
 
 FROM debian:bookworm-slim

@@ -4,6 +4,8 @@ After=network-online.target sluice-account.service
 Wants=network-online.target
 
 [Service]
+# STATS_SECRET (and for the gateway, optionally GEOIP_DB): website visit counts.
+EnvironmentFile=-/etc/sluice/stats.env
 Environment=GATEWAY_LISTEN=127.0.0.1:8080
 Environment=ACCOUNT_UPSTREAM=http://127.0.0.1:8081
 Environment=SITE_DIR=/srv/sluice/website

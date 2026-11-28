@@ -25,6 +25,7 @@ services:
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
       CODES_PER_IP_HOUR: ${CODES_PER_IP_HOUR:-10}
       TRIAL_DAYS: ${TRIAL_DAYS:-14}
+      STATS_SECRET: ${STATS_SECRET:-}
     volumes:
       - accounts:/data
     healthcheck:
@@ -44,6 +45,8 @@ services:
       ACCOUNT_UPSTREAM: http://account:8081
       HTTPS: "1"
       TRUST_FORWARDED: "1"
+      STATS_SECRET: ${STATS_SECRET:-}
+      GEOIP_DB: ${GEOIP_DB:-}
     volumes:
       # DMGs and SHA256SUMS, filled by scripts/site-release.sh.
       - ./downloads:/srv/downloads:ro

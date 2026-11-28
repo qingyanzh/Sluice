@@ -232,6 +232,8 @@ fn gateway_config(upstream: String, site: &std::path::Path, auth_per_minute: usi
         https: true,
         auth_per_minute,
         api_per_minute: 120,
+        stats_secret: String::new(),
+        geoip_db: String::new(),
     }
 }
 
@@ -1230,4 +1232,45 @@ async fn stale_upgrade_settlement_is_a_conflict_and_preserves_purchased_seats() 
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.json);
     assert_eq!(s.store.license(account.id).unwrap().unwrap().lifetime_seats, 4);
     assert_eq!(s.store.order(id).unwrap().unwrap().0.status, "pending");
+}
+
+#[tokio::test]
+async fn site_counts_need_the_gateway_secret_and_reach_the_admin() {
+    let s = service();
+    let admin_key = sign_up(&s, "admin@example.com").await;
+    let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
+    let day = sluice_server::visits::day_of(sluice_server::now());
+    let rows = json!({ "rows": [
+        { "day": day, "metric": "views", "key": "", "hits": 5, "visitors": 3 },
+        { "day": day, "metric": "page", "key": "/", "hits": 5, "visitors": 3 },
+        { "day": day, "metric": "download", "key": "2.0.6 · apple-silicon", "hits": 2, "visitors": 2 },
+        { "day": day, "metric": "update", "key": "2.0.5", "hits": 9, "visitors": 4 },
+    ]});
+    let send = |secret: &'static str| {
+        let s = s.clone();
+        let rows = rows.to_string();
+        async move { call_raw(&s, "POST", "/v1/internal/site-stats", rows.into_bytes(), None, &[("x-sluice-stats", secret), ("content-type", "application/json")]).await.0 }
+    };
+    assert_eq!(send("wrong").await, StatusCode::FORBIDDEN);
+    assert_eq!(send("test-stats-secret").await, StatusCode::NO_CONTENT);
+    let bad = json!({ "rows": [{ "day": day, "metric": "ip", "key": "1.2.3.4", "hits": 1, "visitors": 1 }] }).to_string();
+    assert_eq!(call_raw(&s, "POST", "/v1/internal/site-stats", bad.into_bytes(), None, &[("x-sluice-stats", "test-stats-secret")]).await.0, StatusCode::BAD_REQUEST);
+
+    let site = get(&s, "/v1/admin/site?days=7", &admin).await;
+    assert_eq!(site.status, StatusCode::OK);
+    assert_eq!((site.json["today"]["views"].as_i64(), site.json["today"]["visitors"].as_i64()), (Some(5), Some(3)));
+    assert_eq!(site.json["period"]["downloads"], 2);
+    assert_eq!(site.json["updates"][0]["label"], "2.0.5");
+    assert_eq!(site.json["series"].as_array().unwrap().len(), 7);
+    let key = sign_up(&s, "mo@example.com").await;
+    let user = sign_in(&s, "mo@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    assert_eq!(get(&s, "/v1/admin/site", &user).await.status, StatusCode::FORBIDDEN);
+
+    // The gateway never forwards the internal endpoint from outside.
+    let upstream = spawn(account::router(s.clone())).await;
+    let dir = site_dir();
+    let gw = spawn(sluice_server::gateway::router(gateway_config(format!("http://{upstream}"), &dir, 20))).await;
+    let r = reqwest::Client::new().post(format!("http://{gw}/api/v1/internal/site-stats")).header("x-sluice-stats", "test-stats-secret")
+        .header("content-type", "application/json").body(rows.to_string()).send().await.unwrap();
+    assert_eq!(r.status(), 400);
 }

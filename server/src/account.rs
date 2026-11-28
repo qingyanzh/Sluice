@@ -40,6 +40,9 @@ pub struct Config {
     pub turnstile: Option<Turnstile>,
     /// Shown with a new order: how to pay.
     pub payment_note: String,
+    /// Shared with the gateway, which sends site-visit counts with it (`STATS_SECRET`).
+    /// Empty: the account service accepts no counts.
+    pub stats_secret: String,
 }
 
 #[derive(Clone)]
@@ -64,6 +67,7 @@ impl Config {
             admin_emails: vec!["admin@example.com".into()],
             turnstile: None,
             payment_note: String::new(),
+            stats_secret: "test-stats-secret".into(),
         }
     }
 }
@@ -109,6 +113,7 @@ impl Config {
             admin_emails: crate::env("ADMIN_EMAILS", "").split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect(),
             turnstile,
             payment_note: crate::env("PAYMENT_INSTRUCTIONS", ""),
+            stats_secret: crate::env("STATS_SECRET", ""),
         })
     }
 }
@@ -139,6 +144,7 @@ pub fn router(service: AppState) -> Router {
         .merge(crate::reports::routes())
         .merge(crate::manage::routes())
         .merge(crate::guard::routes())
+        .merge(crate::visits::routes())
         .fallback(|headers: HeaderMap| async move { ApiError::new(StatusCode::NOT_FOUND, "not_found", lang(&headers)) })
         .with_state(service)
 }
