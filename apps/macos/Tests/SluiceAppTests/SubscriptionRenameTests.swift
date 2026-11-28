@@ -49,18 +49,6 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertEqual(SubscriptionNotice(source: "Air", change: plain).summary, "移除 1 个节点")
     }
 
-    func testLegacySourceRenamingIncludesTheGroupIdentity() throws {
-        let text = "[Proxy Group]\nOld = select, policy-path=nodes.txt, future=yes\nMain = select, Old, @Old/HK, use=Old\n[Rule]\nFINAL,Old\n"
-        let changed = try SubscriptionChanges.rename("Old", to: "New", in: text)
-        let doc = StructuredConfig(changed)
-        XCTAssertEqual(doc.groups[0].value.name, "New")
-        XCTAssertEqual(doc.groups[0].value.parameter("policy-path"), "nodes.txt")
-        XCTAssertEqual(doc.groups[0].value.parameter("future"), "yes")
-        XCTAssertEqual(doc.groups[1].value.members, ["New", "@New/HK"])
-        XCTAssertEqual(doc.groups[1].value.sources, ["New"])
-        XCTAssertEqual(doc.rules[0].value.policy, "New")
-    }
-
     @MainActor func testStoppedRenamePreservesSelectionsAndSourceSettings() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

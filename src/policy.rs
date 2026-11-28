@@ -17,17 +17,15 @@ pub struct NetworkEnvironment {
 
 pub fn validate_condition(condition: &str) -> Result<()> {
     if condition.is_empty() { bail!("empty subnet condition"); }
-    if let Some((prefix, value)) = condition.split_once(':') {
-        if value.is_empty() { bail!("empty subnet condition value"); }
-        match prefix.to_ascii_uppercase().as_str() {
-            "SSID" | "BSSID" => {},
-            "ROUTER" => { value.parse::<IpAddr>().map_err(|_| anyhow::anyhow!("ROUTER requires an IP address"))?; },
-            "IP-CIDR" => { value.parse::<ipnet::IpNet>().map_err(|_| anyhow::anyhow!("IP-CIDR requires a network range"))?; },
-            "TYPE" if matches!(value.to_ascii_uppercase().as_str(), "WIFI" | "WIRED" | "CELLULAR") => {},
-            _ => bail!("unsupported subnet condition {prefix:?}; use SSID, BSSID, ROUTER, TYPE or IP-CIDR"),
-        }
-    } else if condition.contains('=') || matches!(condition.to_ascii_lowercase().as_str(), "url" | "interval" | "use" | "policy-path" | "cellular" | "policy-priority" | "tolerance" | "persistent" | "update-interval" | "node-filter" | "policy-regex-filter" | "user-agent" | "import-groups") {
-        bail!("unsupported subnet condition");
+    let (prefix, value) = condition.split_once(':')
+        .ok_or_else(|| anyhow::anyhow!("subnet condition {condition:?} needs a type: SSID, BSSID, ROUTER, TYPE or IP-CIDR"))?;
+    if value.is_empty() { bail!("empty subnet condition value"); }
+    match prefix.to_ascii_uppercase().as_str() {
+        "SSID" | "BSSID" => {},
+        "ROUTER" => { value.parse::<IpAddr>().map_err(|_| anyhow::anyhow!("ROUTER requires an IP address"))?; },
+        "IP-CIDR" => { value.parse::<ipnet::IpNet>().map_err(|_| anyhow::anyhow!("IP-CIDR requires a network range"))?; },
+        "TYPE" if matches!(value.to_ascii_uppercase().as_str(), "WIFI" | "WIRED" | "CELLULAR") => {},
+        _ => bail!("unsupported subnet condition {prefix:?}; use SSID, BSSID, ROUTER, TYPE or IP-CIDR"),
     }
     Ok(())
 }
@@ -81,14 +79,13 @@ impl NetworkEnvironment {
     }
 
     pub fn matches(&self, condition: &str) -> bool {
-        let (prefix, value) = condition.split_once(':').unwrap_or(("LEGACY", condition));
+        let Some((prefix, value)) = condition.split_once(':') else { return false };
         match prefix.to_ascii_uppercase().as_str() {
             "SSID" => self.ssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(value, s)),
             "BSSID" => self.bssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(&value.to_lowercase(), &s.to_lowercase())),
             "ROUTER" => value.parse::<IpAddr>().ok().is_some_and(|ip| Some(ip) == self.router),
             "TYPE" => self.kind.eq_ignore_ascii_case(value),
             "IP-CIDR" => value.parse::<ipnet::IpNet>().ok().is_some_and(|net| self.addresses.iter().any(|ip| net.contains(ip))),
-            "LEGACY" => self.ssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| wildcard(value, s)) || self.bssid.as_deref().filter(|s| visible_wifi(s)).is_some_and(|s| s.eq_ignore_ascii_case(value)) || self.router.is_some_and(|ip| ip.to_string() == value),
             _ => false,
         }
     }
@@ -518,7 +515,7 @@ mod tests {
     #[test]
     fn network_conditions_match_the_outgoing_environment_and_preserve_case() {
         let env = NetworkEnvironment { interface: "en0".into(), kind: "WIFI".into(), ssid: Some("Office-East".into()), bssid: Some("AA:BB:CC:00:11:22".into()), router: Some("192.168.7.1".parse().unwrap()), addresses: vec!["192.168.7.10".parse().unwrap(), "fd00::8".parse().unwrap()] };
-        for condition in ["SSID:Office-*", "BSSID:aa:bb:cc:*", "ROUTER:192.168.7.1", "TYPE:wifi", "IP-CIDR:192.168.7.0/24", "IP-CIDR:fd00::/64", "Office-East"] { assert!(env.matches(condition), "{condition}"); }
+        for condition in ["SSID:Office-*", "BSSID:aa:bb:cc:*", "ROUTER:192.168.7.1", "TYPE:wifi", "IP-CIDR:192.168.7.0/24", "IP-CIDR:fd00::/64"] { assert!(env.matches(condition), "{condition}"); }
         for condition in ["SSID:office-*", "ROUTER:192.168.8.1", "TYPE:WIRED", "IP-CIDR:10.0.0.0/8"] { assert!(!env.matches(condition), "{condition}"); }
         assert!(!NetworkEnvironment::default().matches("SSID:*"));
         for value in ["<redacted>", "", "(null)", "unknown"] { assert!(!visible_wifi(value)); }

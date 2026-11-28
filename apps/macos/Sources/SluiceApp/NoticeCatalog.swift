@@ -31,7 +31,6 @@ enum NoticeCode: String, CaseIterable {
     case mitmNeedsCertificate = "app.mitm_needs_certificate"
     case ruleExists = "app.rule_exists", regionsRechecked = "app.regions_rechecked"
     case scriptUpdated = "app.script_updated", scriptNotification = "app.script_notification"
-    case nodesMigrated = "app.nodes_migrated", nodesMigrationFailed = "app.nodes_migration_failed"
     case guardPresetsUpdated = "app.guard_presets_updated", guardAppsAdded = "app.guard_apps_added"
     case guardViolation = "app.guard_violation", guardLeak = "app.guard_leak", guardSuspect = "app.guard_suspect"
     case guardSuspectConfirmed = "app.guard_suspect_confirmed"
@@ -44,7 +43,7 @@ enum NoticeCode: String, CaseIterable {
     case updateCheckFailed = "app.update_check_failed", crashReported = "app.crash_reported"
     case claudeFolderKept = "app.claude_folder_kept", claudeRestoreFailed = "app.claude_restore_failed"
     case claudeSwitchFailed = "app.claude_switch_failed", claudeQuota = "app.claude_quota"
-    case claudeSessionsShared = "app.claude_sessions_shared", claudeSessionsShareFailed = "app.claude_sessions_share_failed"
+    case claudeSessionsShareFailed = "app.claude_sessions_share_failed"
     case claudeSessionsSetAside = "app.claude_sessions_set_aside", claudeSessionsUnsaved = "app.claude_sessions_unsaved"
 
     /// The codes the core reports; must equal `resources/problem-codes.txt`.
@@ -354,14 +353,6 @@ enum NoticeCatalog {
         AppNotice(code: .scriptNotification, subject: id, level: .info, title: title, reason: subtitle,
                fields: body.map { [.init(label: L("内容"), value: $0)] } ?? [])
     }
-    static func nodesMigrated(subscriptions: Int, nodes: Int, chains: Int, attention: Int) -> AppNotice {
-        AppNotice(code: .nodesMigrated, level: .info, title: L("节点已移入节点库"), reason: L("现由所有配置共用，30 天内可在节点页恢复"),
-               fields: [.init(label: L("订阅"), value: "\(subscriptions)"), .init(label: L("节点"), value: "\(nodes)"),
-                        .init(label: L("链路"), value: "\(chains)"), .init(label: L("需处理的配置"), value: "\(attention)")])
-    }
-    static func nodesMigrationFailed(_ reason: String) -> AppNotice {
-        AppNotice(code: .nodesMigrationFailed, level: .error, title: L("节点库迁移未进行"), reason: L("原配置保持不变"), action: .showLogs, raw: reason)
-    }
 
     // MARK: egress guard
 
@@ -437,8 +428,6 @@ enum NoticeCatalog {
     static func claudeSwitchFailed(_ reason: String?) -> AppNotice {
         AppNotice(code: .claudeSwitchFailed, level: .error, title: L("Claude 账号未切换"), reason: reason, action: .showAccounts)
     }
-    static let claudeSessionsShared = AppNotice(code: .claudeSessionsShared, level: .info, title: L("Claude 各账号已共用 Code 会话"),
-                                                reason: L("会话列表已随当前账号移动，切换账号后可继续原会话"))
     static func claudeSessionsSetAside(_ count: Int) -> AppNotice {
         AppNotice(code: .claudeSessionsSetAside, level: .warning, title: String(format: L("合并 Code 会话时有 %lld 项移到一旁"), count),
                   reason: L("同名项保留了较新的一份，另一份未删除"),

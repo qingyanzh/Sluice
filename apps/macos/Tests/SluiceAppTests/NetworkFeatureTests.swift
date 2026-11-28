@@ -58,7 +58,7 @@ final class NetworkFeatureTests: XCTestCase {
         let group = PolicyGroup(group: "Chain", type: "relay", selected: "Entry", options: [
             GroupOption(name: "Entry", latencyMs: 12), GroupOption(name: "Exit", latencyMs: 34)])
         let lookup = PolicyLatencyLookup(groups: [group], measurements: ["Chain": 287, "Entry": 12, "Exit": 34])
-        XCTAssertEqual(PolicyOrganization(document: StructuredConfig(""), groups: [group], nodes: []).chain(from: "Chain"), ["Chain", "Entry", "Exit"])
+        XCTAssertEqual(PolicyOrganization(document: StructuredConfig(""), groups: [group]).chain(from: "Chain"), ["Chain", "Entry", "Exit"])
         XCTAssertEqual(lookup.leaf("Chain"), "Chain")
         XCTAssertEqual(lookup.latency("Chain"), 287)
         XCTAssertEqual(MenuPolicyPresentation.selectionLabel(group, lookup: lookup), "Entry → Exit")

@@ -8,7 +8,6 @@ struct SubscriptionNode: Decodable, Identifiable, Hashable {
     var kind: String? = nil
     var server: String? = nil
     var port: UInt16? = nil
-    var aliases: [String]? = nil
     var title: String { "\(source) / \(name)" }
 }
 

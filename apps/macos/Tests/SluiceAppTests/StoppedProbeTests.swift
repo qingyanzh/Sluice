@@ -38,9 +38,11 @@ final class StoppedProbeTests: XCTestCase {
         try """
         [General]
         api-listen = 127.0.0.1:0
+        [Subscription]
+        Legacy = policy-path=\(source.absoluteString)
         [Proxy Group]
         Proxy = select, DIRECT, REJECT, url=http://127.0.0.1:\(port)/check
-        Legacy = select, policy-path=\(source.absoluteString), url=http://127.0.0.1:\(port)/check
+        Nodes = select, use=Legacy, url=http://127.0.0.1:\(port)/check
         [Rule]
         FINAL,Proxy
         """.write(to: file, atomically: true, encoding: .utf8)
@@ -64,10 +66,8 @@ final class StoppedProbeTests: XCTestCase {
         XCTAssertEqual(core.nodeLatencies["REJECT"], -1)
         XCTAssertFalse(core.isActive, "A test must never start the proxy service")
         XCTAssertEqual(core.state, .stopped)
-        XCTAssertEqual(core.measurementKeys(for: "@Legacy/HK"), ["@Legacy/HK", "HK"])
         core.recordMeasurement(NodeTestResult(node: "@Legacy/HK", outbound: "@Legacy/HK", ok: true,
                                              connectMs: 1, latencyMs: 123, status: 204, error: nil), for: "@Legacy/HK")
-        XCTAssertEqual(core.nodeLatencies["HK"], 123)
         XCTAssertEqual(core.nodeLatencies["@Legacy/HK"], 123)
         core.testAll()
         XCTAssertTrue(core.isMeasuringLatency)

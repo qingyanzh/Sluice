@@ -513,10 +513,6 @@ final class Core {
     private var pollNap: Task<Void, Never>?
     /// How long the poll loop waits between rounds while events carry the live state.
     static let eventPollInterval: Duration = .seconds(5)
-    /// While events flow, policies are still read this often, for a core that does not send
-    /// `policies` events (one the helper kept running from an older version).
-    static let eventPolicyFallback: TimeInterval = 30
-    private var lastPolicyRead = Date.distantPast
     var monitoringID = UUID()
     var controlGeneration: UUID { monitoringID }
     func acceptsControlReply(path: String, generation: UUID) -> Bool {
@@ -608,7 +604,7 @@ final class Core {
         ensureConfigExists()
         do {
             let store = try ProfileStore(baseDirectory: attachment?.config.deletingLastPathComponent() ?? profilesDirectory ?? Self.profilesDirectory, defaults: defaults,
-                                         migratingFrom: URL(fileURLWithPath: configPath))
+                                         seed: URL(fileURLWithPath: configPath))
             profileStore = store
             profileNames = try store.names()
             profileKinds = Dictionary(uniqueKeysWithValues: profileNames.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
@@ -1600,8 +1596,7 @@ final class Core {
                 }
             }
             // Policies and the mode come with `policies` events while events flow.
-            if let api, state == .running, maintenanceDue,
-               eventsConnected ? Date().timeIntervalSince(lastPolicyRead) >= Self.eventPolicyFallback : tick % 2 == 0 {
+            if let api, state == .running, maintenanceDue, !eventsConnected, tick % 2 == 0 {
                 await refreshRouting(api)
             }
             guard !Task.isCancelled else { return }
@@ -1654,7 +1649,6 @@ final class Core {
 
     /// Reads the policy groups and the outbound mode.
     private func refreshRouting(_ api: APIClient) async {
-        lastPolicyRead = Date()
         _ = await refreshPolicies(api)
         if !changingMode, let m = try? await api.mode(), !changingMode, mode != m { mode = m }
     }
@@ -1793,8 +1787,8 @@ final class Core {
                     guard self.configPath == path, self.groupTestTokens[group] == token else { return }
                     defer { self.finishGroupTest(group, token: token) }
                     self.latencyRevision += 1
-                    // Legacy responses have no progress frames. Do not re-apply
-                    // already published options over a newer individual retest.
+                    // Options a progress frame has not published yet; never over a newer
+                    // individual retest of an option already published.
                     for option in result.results where self.groupPendingOptions[group]?.contains(option.name) == true {
                         self.recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
                                                              connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
@@ -1849,9 +1843,8 @@ final class Core {
     }
 
     func isTesting(node: String) -> Bool {
-        let keys = measurementKeys(for: node)
-        return testingNodes.contains(where: { keys.contains($0) }) || policyGroups.contains { group in
-            group.options.contains { keys.contains($0.name) && isTesting(group: group.group, option: $0.name) }
+        testingNodes.contains(node) || policyGroups.contains { group in
+            group.options.contains { $0.name == node && isTesting(group: group.group, option: $0.name) }
         }
     }
 
@@ -1939,7 +1932,7 @@ final class Core {
         guard !names.isEmpty else { return }
         let liveAPI = state == .running ? api : nil
         let binary = coreBinary
-        let urls = MenuPolicyPresentation.probeURLs(groups: policyGroups, nodes: catalogNodes)
+        let urls = MenuPolicyPresentation.probeURLs(groups: policyGroups)
         automaticLatencyTotal = names.count; automaticLatencyRemaining = names.count
         let generation = UUID()
         automaticLatencyGeneration = generation
@@ -1982,20 +1975,10 @@ final class Core {
         }
     }
 
-    func measurementKeys(for reference: String) -> Set<String> {
-        var keys: Set<String> = [reference]
-        let matching = catalogNodes.filter { $0.id == reference || ($0.aliases ?? []).contains(reference) }
-        for node in matching { keys.insert(node.id); keys.formUnion(node.aliases ?? []) }
-        for node in catalogNodes where !(Set(node.aliases ?? []).isDisjoint(with: keys)) { keys.insert(node.id) }
-        return keys
-    }
-
     func recordMeasurement(_ result: NodeTestResult, for reference: String, at date: Date = Date()) {
-        for key in measurementKeys(for: reference) {
-            nodeTests[key] = result
-            automaticMeasuredAt[key] = date
-            nodeLatencies[key] = result.ok ? (result.latencyMs ?? -1) : -1
-        }
+        nodeTests[reference] = result
+        automaticMeasuredAt[reference] = date
+        nodeLatencies[reference] = result.ok ? (result.latencyMs ?? -1) : -1
     }
 
     private func measuredOption(_ option: GroupOption) -> GroupOption {
@@ -2092,11 +2075,9 @@ final class Core {
             guard let result = entry.result else { continue }
             measured = true
             if entry.warning == nil { succeeded = true }
-            for key in measurementKeys(for: entry.node) {
-                tests[key] = result
-                measuredAt[key] = entry.date
-                latencies[key] = result.ok ? (result.latencyMs ?? -1) : -1
-            }
+            tests[entry.node] = result
+            measuredAt[entry.node] = entry.date
+            latencies[entry.node] = result.ok ? (result.latencyMs ?? -1) : -1
         }
         if measured {
             latencyRevision += 1

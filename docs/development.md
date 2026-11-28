@@ -8,7 +8,7 @@
 
 - **未发布、未提交**：内核降权第 4 步与出站套接字改由 netops 建立（2026-11-28，见“关键设计 → 内核降权”）。内核全部测试 756 项通过/1 忽略，clippy 通过；Swift 的 `SluiceHelperTests` 57 项通过。本机虚拟机里 T-86 全部通过；换网、休眠、旧 Helper 搭配新内核和网关模式还没验证。
 
-- **未发布、未提交**：Claude 各账号共用 Code 会话改为“列表随账号移动”（2026-11-28，见开发记录）。已发布的 2.0.6 把会话目录换成符号链接，Claude 拒绝通过链接保存，**新会话不进列表**；修复要随新版本发布，已安装 2.0.6 的机器在此之前可用 `defaults write dev.sluice.Sluice claudeDesktop.shareCodeSessions -bool false` 让它下次 Claude 关闭时改回真实目录（本机已于 11-28 这样设置）；新版本的开关改名为 `carryCodeSessions`，不受这项设置影响，装上即生效。
+- **未发布**：Claude 各账号共用 Code 会话改为“列表随账号移动”（2026-11-28，本机已装新版验证正常）。2.0.6 的链接方案只有本机用过，迁移代码已删除。
 
 - **已发布**：正式版 2.0.6（2026-11-27，发布提交 `8d069b3`，基于主线 `448df78`）。三架构 DMG 共用构建号 `20261127183404`，官网、三个签名更新源及配套数据已上线；Linux 服务已更新并重启，schema 13 与已有业务数据保持兼容。各版本提交、构建号和回滚备份见“发布历史”。
 - **2.0.6 所含主线改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
@@ -134,22 +134,6 @@
 - 应用数据层：`NodeLibrary.swift`。纯函数部分：`contents`、`takenNames` / `nameProblem`（名称对节点库和所有配置的策略组、配置自带的节点和订阅都唯一）、`addingSubscription`（地址加 User-Agent 相同就用已有的）、`addingNodes`（重名加编号，链路跟着改跳）、`editing`（配置里的组成员、`use=`、subnet 的网络策略、规则、`[Node Scope]`）、`editingLibrary`（定义和链路的跳）、`impact`（受影响的组、会变空的组，以及挡住删除的规则和网络策略）、`chains(through:)`。`Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
 - 删除时，规则、subnet 组的网络策略直接用到它就拒绝，不会替用户删规则或改路由；组里的成员和 `use=` 会被去掉，变空的组在确认时单独列出。
 
-**升级迁移**（一次性，升级后首次启动时自动进行）
-
-- 实现：`NodeLibraryMigration.swift`。纯函数 `NodeLibraryMigration.migrate(profiles:library:legacyLibrary:reserved:)` 算出新节点库、每份配置的新文本、改名映射（迁移已选节点用）、给用户的说明和要内核解析的范围请求；`Core.migrateToNodeLibraryIfNeeded`（`MainView` 启动时、自动启动之前调用，E2E 不跑）做备份、对跟随型完整导入跑 `detach-profile`、调用纯函数、用 `sluice check --structure` 检查每份配置（含没迁移的那些，不通过的也不迁移并重新计算）、用 `sluice nodes` 把智能配置的过滤结果钉进节点范围、写文件、迁移选择、删除旧的 `subscriptions.library`，结果存为 `NodeLibraryMigrationReport`（偏好设置 `nodeLibrary.migration.v1`）。`restoreNodeLibraryBackup` 30 天内从备份恢复；`convertKeepingLocalRules` 把“需要处理”的配置去掉来源的组和规则后迁移。
-- 名称规则补充：迁移时没动的配置，它自己的订阅、节点和组的名字都保留（`ownNames` 进 `reserved`），节点库不占用，否则它会因为重名载不进来。
-- 内核补充：节点库里的订阅下载失败，只记为这条订阅的错误（`last_error`），即使是严格检查也不让配置载入失败（`Config::library_subscriptions`）；配置自己写的订阅仍然严格。否则一个坏订阅会让所有配置都保存不了。
-
-1. 触发：任何配置里还有订阅、手动节点、链路、旧式 `policy-path` 组或跟随型完整导入，或存在 `subscriptions.library`。
-2. 备份：全部配置、选择文件、出口地区文件、旧订阅库复制到 `<配置目录>/.backup-<时间>/`。
-3. 跟随型完整导入：用缓存里最后一次下载的来源停止跟随，转成自定义配置，来源留作订阅。转不了的（没下载过、sing-box、解析失败）文件不动，标“需要处理”并写明原因，可选“只保留本地组和规则转为自定义”或删除。
-4. 订阅进节点库，地址加 User-Agent 相同的合并；名称取第一次出现的，冲突加编号，各配置的引用、节点范围和选择跟着改。同一地址在不同配置的过滤不同时，节点库不放过滤，自定义配置里 `use=` 它的组加等价 `node-filter`，智能配置把过滤结果写成单节点范围。
-5. 手动节点进节点库，定义相同的合并，同名不同定义的改为“名称（配置名）”。每跳都是节点的链路进节点库，含策略组的留在原配置作策略组。
-6. 旧式 `组 = select, policy-path=…` 拆成一条订阅（“组名 订阅”，冲突加编号）和 `use=` 它的组，组名和参数不变。
-7. 智能配置：节点库全部内容正好是它原来用的，设为全部节点；否则把原来用的整条订阅写进节点范围。
-8. 校验：每份迁移后的配置经内核检查，并对一组目标域名比较迁移前后的路由判断；不一致或检查失败的，那份从备份恢复并标“需要处理”。
-9. 完成后发一条通知，列出合并、改名和需要处理的配置；节点页菜单 30 天内可“恢复到升级前”。
-
 **已删除**（2026-11-21）：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（`singbox_profile.rs` 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 `import_compat.py`、基线和每周工作流（改为节点级对照）。
 
 **会被用户察觉的行为变化**：完整导入不再跟随来源更新组和规则；所有订阅都在后台更新。写进迁移通知和发布说明。
@@ -181,7 +165,7 @@
 ### 测试命令
 
 - 提交前跑与改动相关的测试，常用命令见 `AGENTS.md`“构建与测试”。性能对比 `python3 -I scripts/perf-check.py`（基线在 `scripts/perf-baseline.json`），长时间运行 `cargo bench --bench soak -- --minutes <分钟>`（只用 127.0.0.1；跑长的时候把 `soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）。
-- 导入与节点库相关的内核测试：`cargo test --lib -- profile_import singbox subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`；应用 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote'`。
+- 导入与节点库相关的内核测试：`cargo test --lib -- profile_import subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`；应用 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote'`。
 - 用真实内核的应用测试（`NodeLibraryCoreTests` 等）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：在 `apps/macos` 里 `SLUICE_CORE=$PWD/../../target/debug/sluice swift test --filter NodeLibrary`（内核先 `cargo build`）。
 - mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，再 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。结果与基线的说明见 `docs/test-matrix.md`。
 - 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
@@ -292,6 +276,23 @@
 
 ## 开发记录
 
+### 2026-11-28 删除整份配置转换与旧配置写法
+
+- **范围**：产品只从订阅取节点，策略组和规则只来自 Sluice 模板。用户要求删掉为旧写法和整份配置导入留下的代码，只保留现行逻辑。
+- **内核**：删除整份配置转换（`profile_import::convert`/`convert_named`/`convert_profile`/`convert_nodes_named`、`portable_settings` 等）与 sing-box 整份转换 `singbox_profile.rs`，它们只剩测试在用；`[Proxy Group]` 里的 `policy-path` 旧式订阅组（`expand` 里的整段展开、`subscription::import_groups`、`allow_followed_sources`、`reload`/`diag`/`relay` 里的分支）；`ssid` 组类型与不带前缀的网络条件；`Name = library` 的报错；节点别名 `SubscriptionNode.aliases`（只由旧式组赋值）；`yaml_nodes` 里只供已删测试用的三个函数。`import-groups`、`import-rules`、`template=true` 只能一起写，只用于 Sluice 模板（地址必须是 `sluice:template/…`），内核只看 `SubscriptionDef.template`；取消托管（`detach_reserving`）只处理模板，去掉了跟随外部来源的分支。
+- **应用**：删除旧式订阅（`SubscriptionSource.isLegacy`、`PolicyOrganization` 的 `legacySources` 与复制分支、`SubscriptionChanges` 的 legacy 改名、节点页读 `[Proxy Group]` 订阅、`subscriptionNames`/配置摘要/删除/链路/编辑器里的 `policy-path` 组判断、`subscriptionSourceLabel`）、不带前缀的网络条件（`legacySSID`）、`importsGroups`、节点别名（测速只按节点引用记录，`measurementKeys` 删除，`probeURLs` 不再需要节点，`PolicyOrganization` 去掉 `nodes`）。
+- **测试**：删去只覆盖已删功能的内核测试（整份导入 40 项、旧式组 4 项）；仍覆盖现行逻辑的改写或补回：订阅展开类测试改用 `[Subscription]` + `use=`，模板规则转换补为 `template_rules_expand_sub_rules_inline_providers_and_mrs_sets`，模板策略组解析的三项在测试里用本地辅助函数。应用测试相应改写（网络条件、策略组织、订阅组、停止时测速）。
+- **验证**：内核 712 项通过/1 忽略，clippy 通过；应用全量 832 项、11 跳过、0 失败。内核源码净删约 1500 行，另删 `singbox_profile.rs`（811 行）。未打包。
+- **注意**：已有配置里若还写着 `[Proxy Group]` 的 `policy-path` 组或不带前缀的网络条件，载入会报错，需改写为 `[Subscription]` / `SSID:…`（用户确认没有这样的配置）。
+
+### 2026-11-28 删除升级迁移与过渡代码（只保留现行逻辑）
+
+- **范围**：用户确认没有旧版本用户，要求全面核查，只保留最新的代码和逻辑。按“为从旧版本升级而存在”判断；配置语法与协议兼容（Surge 的 `policy-path` 组与无前缀 SSID 条件、Clash 的 `ws-path`/`ws-headers`、SS 旧式链接、TLS 1.2 的 SHA-1 签名、Claude 自己的旧凭据键）是现有功能，保留。
+- **应用**：删除节点库升级迁移（`NodeLibraryMigration.swift`、订阅库第一版 `SubscriptionLibrary.swift`、迁移报告与 30 天“恢复到升级前”、配置列表的“需要处理/迁移后请检查”和“只保留本地组和规则…”、提示 `app.nodes_migrated`/`app.nodes_migration_failed`、`Name = library` 行的跳过）；Claude 账号的旧位置 `Sluice/ClaudeDesktop/`（`adoptLegacy`、`legacyRoot`）；“默认账户”改名；旧“应用分流”页的标记注释清理；事件流连着时每 30 秒为旧内核兜底读策略组（现在只靠 `policies` 事件，断开时每 2 秒一轮）。`ProfileStore(migratingFrom:)` 改名 `seed:`（没有配置时由 `sluice.conf` 生成第一份，是首次启动逻辑）。18 条无引用的英文文案删去。
+- **内核**：删除 `reload::migrate_app_config`（旧监听端口 6152/6153 改为 6252/6253 并补默认直连规则）及其测试。
+- **本机**：之前已删除 2.0.6 的 Code 会话链接迁移与 `separate`。
+- **验证**：内核 755 项通过/1 忽略，clippy 通过（剩余警告来自 vendor 的 h3，原本就有）；应用全量 833 项、11 跳过、0 失败。未打包。
+
 ### 2026-11-28 Claude Code 会话不再用符号链接：列表随账号移动
 
 - **现象**：Claude 里新开的 Code 会话重启后从列表消失。Claude 的 `main.log` 每次保存都报 `Failed to save session … ENOTDIR … open '…/claude-code-sessions/<账号>/<组织>'`；本机 11-27 12:15 之后再没有写入任何 `local_*.json`，对话记录（`~/.claude/projects/*.jsonl`）完好。
@@ -299,7 +300,8 @@
 - **做法**（`ClaudeCodeSessions.swift`，原 `ClaudeCodeSessionShare.swift`）：Claude 数据目录里只有真实文件夹。同一时间只开一个账号，所以只保留一份列表、随账号移动：`ClaudeDesktopSession.open` 在文件夹对调之后（用参数打开时对那个文件夹）、`makeDefault` 在对调之后，`gather` 把全部账号文件夹里的会话目录改名集中到即将打开的文件夹的 `home`（`config.json` 的账号；组织取已有目录，否则唯一的 `dxt:allowlistEnabled:<组织>`；判断不了暂放 `Claude Accounts/.code-sessions`）。目标为空时整个改名，否则沿用原合并规则；首次集中前完整复制到 `before-gathering`；旧版链接删除后内容照常集中，别处链接不碰。删去链接专用的 `share`、`isStale`、`expectedPlaces`、`unshare`，关闭开关时 `separate` 只把旧链接换回普通目录。内容完全相同的同名文件只留一份、不算移到一旁（2.0.6 关闭共用后每个账号都有同一份副本，否则每个账号约 200 项会被移到一旁并报警）。开关改名为 `claudeDesktop.carryCodeSessions`：2.0.6 的 `shareCodeSessions` 是为撤掉链接而关的，新版本自己会撤，不沿用。
 - **监测**：`ClaudeSessionSaveLog` 在 Claude 打开 60 秒后和退出时读 `main.log`，有 `Failed to save session` 就发警告 `app.claude_sessions_unsaved`（Claude 自己不提示）。
 - **验证**：`ClaudeCodeSessionsTests` 16 项，断言都用 Claude 写入前的同一检查（`O_DIRECTORY|O_NOFOLLOW` 打开、逐级无链接）：整份移入并可写、随 `ClaudeDataLayout.activate` 往返切换、同名合并与移到一旁、2.0.6 的链接改回真实目录（含指向别的主目录的）、无 `home` 时暂放后再集中、在 Claude 里换登录也收拢、运行中或在用时一步不动、首次副本只做一次、外来链接不碰、`home` 是外来链接时不动、关闭开关、相同副本合为一份、定时任务合并、日志解析。全量 `swift test` 844 项、12 跳过、0 失败。未打包，未在真机切换验证。
-- **本机数据**：已安装的仍是 2.0.6，每次 Claude 关闭都会重新建链接；本机已用上面的 `defaults` 命令关闭共用（Claude 下次退出时改回真实目录），装上新版本后自动集中，无需再改设置。11-27 12:15 以来没进列表的会话，记录都在 `~/.claude/projects`，用 `claude --resume` 续接；没有自动重建条目（字段要猜，风险大）。
+- **本机数据**：新版本（构建 `20261128111946`）已装上，会话目录为真实文件夹，Claude 日志无保存失败。之后清理了过渡产物（移到废纸篓）：`.code-sessions-set-aside`（合并前副本与移到一旁的项）、另一会话恢复时留下的 `<组织>.before-restore-*`（与现有目录只差一个更新过的条目）、不属于任何已保存账号的空文件夹 `Claude Accounts/836645DF…`，并删除 2.0.6 的 `claudeDesktop.shareCodeSessions` 设置。代码里对 2.0.6 链接的迁移保留：已发布的 2.0.6 用户升级时要靠它。
+- **删除过渡代码**（用户确认没有其他 2.0.6 用户）：去掉 2.0.6 链接的迁移（`isOurLink`、删链接、`Result.unlinked`）、关闭开关时的 `separate`、提示 `app.claude_sessions_shared` 及其英文；链接一律不算会话目录，`home` 是链接时不动。对应测试删去两项，现 14 项。
 
 ### 2026-11-28 页面快照不再读本机数据和当天日期
 

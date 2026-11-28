@@ -178,11 +178,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
         MainActor.assumeIsolated { applyVisibility(preferences: preferences) }
-        // The default Claude label was renamed with the app's wording (账户 is the Sluice account,
-        // 账号 an AI account); a stored old default would otherwise stay untranslated.
-        if preferences.string(forKey: "claudeDesktop.defaultLabel") == "默认账户" {
-            preferences.set("默认账号", forKey: "claudeDesktop.defaultLabel")
-        }
         if let iconURL = Bundle.main.url(forResource: "Sluice", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon

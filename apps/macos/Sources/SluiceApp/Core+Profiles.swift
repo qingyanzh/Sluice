@@ -870,15 +870,12 @@ extension Core {
         guard state == .running else { throw APIError(message: lastActionError ?? "内核未能启动：\(state.label)") }
     }
 
-    /// Removes a node (`[Proxy]`) or a subscription group (`[Proxy Group]`) and every
-    /// reference to it in other groups. Rules that still use it make the check fail,
-    /// and then nothing is changed.
+    /// Removes a node (`[Proxy]`) or a subscription (`[Subscription]`) and every reference
+    /// to it in other groups. Rules that still use it make the check fail, and then nothing
+    /// is changed.
     func removeEntry(_ name: String, isSubscription: Bool) async -> String? {
         let text = readConfig()
-        let independent = StructuredConfig(text).subscriptionNames.contains(name) && ConfigText.lines(of: "Subscription", in: text).contains {
-            $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == name
-        }
-        let updated = ConfigText.remove(name, from: isSubscription ? (independent ? "Subscription" : "Proxy Group") : "Proxy", of: text)
+        let updated = ConfigText.remove(name, from: isSubscription ? "Subscription" : "Proxy", of: text)
         guard updated != text else { return "配置里找不到「\(name)」" }
         let error = Core.explain(await saveConfig(updated, expected: text),
                                  as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")

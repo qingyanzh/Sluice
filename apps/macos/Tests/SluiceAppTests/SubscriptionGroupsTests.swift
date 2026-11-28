@@ -11,7 +11,6 @@ final class SubscriptionGroupsTests: XCTestCase {
     Proxy = select, DIRECT, use=A|B
     Pinned = select, @A/HK, @B/HK
     OnlyA = select, @A/HK
-    Legacy = select, policy-path=legacy.txt
     [Rule]
     FINAL,Proxy
     """
@@ -29,25 +28,26 @@ final class SubscriptionGroupsTests: XCTestCase {
         XCTAssertEqual(subscriptionNodeLabel("@A/group/Auto%20Test"), "A / Auto Test · 策略组")
     }
 
-    func testIndependentSourcesAreNotPoliciesAndLegacySourcesRemainAvailable() {
+    func testSubscriptionsAreNotPolicies() {
         let document = StructuredConfig(text)
-        XCTAssertEqual(document.subscriptionNames, ["A", "B", "Legacy"])
+        XCTAssertEqual(document.subscriptionNames, ["A", "B"])
         XCTAssertFalse(document.policies.contains("A"))
         XCTAssertFalse(document.policies.contains("B"))
-        XCTAssertTrue(document.policies.contains("Legacy"))
-        XCTAssertEqual(ConfigSummary(text: text).subscriptionCount, 3)
+        XCTAssertEqual(ConfigSummary(text: text).subscriptionCount, 2)
+        XCTAssertNil(SubscriptionSource.all(in: "[Proxy Group]\nOld = select, policy-path=legacy.txt\n", statuses: []).first,
+                     "a subscription is only a [Subscription] line")
     }
 
     func testSourceAndFilterEditsRoundtripWithoutChangingUnrelatedContent() throws {
         var document = StructuredConfig(text)
         let entry = try XCTUnwrap(document.groups.first { $0.value.name == "Proxy" })
         var group = entry.value
-        group.sources = ["B", "Legacy"]
+        group.sources = ["B"]
         group.nodeFilter = "^(香港|JP),01$"
         document.setGroup(group, at: entry.id)
         let saved = document.serialise()
         let parsed = try XCTUnwrap(StructuredConfig(saved).groups.first { $0.value.name == "Proxy" }?.value)
-        XCTAssertEqual(parsed.sources, ["B", "Legacy"])
+        XCTAssertEqual(parsed.sources, ["B"])
         XCTAssertEqual(parsed.nodeFilter, "^(香港|JP),01$")
         XCTAssertEqual(saved, text.replacingOccurrences(of: "Proxy = select, DIRECT, use=A|B", with: group.serialised))
     }
@@ -55,7 +55,7 @@ final class SubscriptionGroupsTests: XCTestCase {
     func testDeletingSourcePrunesDynamicAndPinnedReferencesAndLeavesOtherSourcesUntouched() throws {
         let saved = ConfigText.remove("A", from: "Subscription", of: text)
         let document = StructuredConfig(saved)
-        XCTAssertEqual(document.subscriptionNames, ["B", "Legacy"])
+        XCTAssertEqual(document.subscriptionNames, ["B"])
         XCTAssertEqual(document.groups.first { $0.value.name == "Proxy" }?.value.sources, ["B"])
         XCTAssertEqual(document.groups.first { $0.value.name == "Pinned" }?.value.members, ["@B/HK"])
         XCTAssertEqual(document.groups.first { $0.value.name == "OnlyA" }?.value.members, ["REJECT"])

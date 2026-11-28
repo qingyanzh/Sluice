@@ -32,73 +32,7 @@ fn read_config_snapshot(path: &str) -> Result<(Config, String)> {
         _ => anyhow::Error::new(e).context(format!("read {path}")),
     })?;
     let cfg = Config::parse(&text)?;
-    if let Some(migrated) = migrate_app_config(&text, &cfg) {
-        let cfg = Config::parse(&migrated)?;
-        std::fs::write(path, &migrated).with_context(|| format!("migrate {path}"))?;
-        info!("migrated app config {path}: listener ports 6152/6153 -> 6252/6253 and default direct rules");
-        return Ok((cfg, migrated));
-    }
     Ok((cfg, text))
-}
-
-const APP_DIRECT_RULES: &[&str] = &[
-    "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
-    "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
-    "IP-CIDR,169.254.0.0/16,DIRECT,no-resolve",
-    "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
-    "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
-    "GEOIP,CN,DIRECT",
-];
-
-/// Only the app's old port pair identifies this migration; custom profiles stay intact.
-fn migrate_app_config(text: &str, cfg: &Config) -> Option<String> {
-    let old_port = |value: &Option<String>, port: u16| {
-        value.as_deref().is_some_and(|v| v.parse::<std::net::SocketAddr>().is_ok_and(|a| a.port() == port))
-    };
-    if !text.lines().any(|l| l.trim().starts_with("# Sluice config created by the app"))
-        || !old_port(&cfg.general.http_listen, 6152) || !old_port(&cfg.general.socks5_listen, 6153) {
-        return None;
-    }
-    let mut section = String::new();
-    let mut out = String::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed.to_ascii_lowercase();
-        }
-        if section == "[general]" {
-            if let Some((key, _)) = line.split_once('=') {
-                let port = match key.trim().to_ascii_lowercase().as_str() {
-                    "http-listen" => Some(6252),
-                    "socks5-listen" => Some(6253),
-                    _ => None,
-                };
-                if let Some(port) = port {
-                    let current = if port == 6252 { &cfg.general.http_listen } else { &cfg.general.socks5_listen };
-                    let mut addr: std::net::SocketAddr = current.as_deref()?.parse().ok()?;
-                    addr.set_port(port);
-                    out.push_str(&format!("{key}= {addr}\n"));
-                    continue;
-                }
-            }
-        }
-        if section == "[rule]" && trimmed.split(',').next().is_some_and(|v| v.trim().eq_ignore_ascii_case("FINAL")) {
-            for rule in APP_DIRECT_RULES {
-                if !cfg.rules.iter().any(|r| format!("{r},{}", r.policy).eq_ignore_ascii_case(rule.trim_end_matches(",no-resolve"))) {
-                    out.push_str(rule);
-                    out.push('\n');
-                }
-            }
-        }
-        out.push_str(line);
-        out.push('\n');
-        if trimmed.eq_ignore_ascii_case("[General]") && cfg.general.geoip_db.is_none() {
-            out.push_str("geoip-db = builtin:cn\n");
-        }
-    }
-    Some(out)
 }
 
 fn config_dir(path: &str) -> &Path {
@@ -109,10 +43,9 @@ fn rule_set_interval(cfg: &Config) -> Duration {
     Duration::from_secs(cfg.general.rule_set_update_interval.unwrap_or(86400).max(60))
 }
 
-/// Shortest `update-interval` among subscription groups, if there are any.
+/// Shortest `update-interval` among subscriptions, modules and scripts, if there are any.
 fn subscription_interval(cfg: &Config) -> Option<Duration> {
-    cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| g.update_interval_secs)
-        .chain(cfg.providers.iter().map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs }))
+    cfg.providers.iter().map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs })
         .chain(cfg.modules.iter().filter(|m| m.enabled && m.location.starts_with("http")).map(|m| m.update_interval))
         .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60))).min().map(Duration::from_secs)
 }
@@ -1227,34 +1160,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn app_config_migration_is_persisted_and_scoped() {
-        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-migrate-{}", std::process::id())));
-        std::fs::create_dir_all(&dir).unwrap();
-        let body = "[General]\nhttp-listen = 6152\nsocks5-listen = 127.0.0.1:6153\napi-listen = 127.0.0.1:6170\n[Proxy Group]\nProxy = select, DIRECT\n[Rule]\nDOMAIN-SUFFIX,local,DIRECT\nIP-CIDR,10.0.0.0/8,DIRECT,no-resolve\nFINAL,Proxy\n";
-        let app = format!("# Sluice config created by the app. Edit it, then press Reload.\n{body}");
-        let path = write(&dir, "app.conf", &app);
-        let cfg = read_config(&path).unwrap();
-        assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:6252"));
-        assert_eq!(cfg.general.socks5_listen.as_deref(), Some("127.0.0.1:6253"));
-        assert_eq!(cfg.general.api_listen.as_deref(), Some("127.0.0.1:6170"));
-        assert_eq!(cfg.general.geoip_db.as_deref(), Some("builtin:cn"));
-        let migrated = std::fs::read_to_string(&path).unwrap();
-        for rule in APP_DIRECT_RULES {
-            assert_eq!(migrated.matches(rule).count(), 1, "{rule}: {migrated}");
-            assert!(migrated.find(rule).unwrap() < migrated.find("FINAL,Proxy").unwrap());
-        }
-        let router = Router::new(&cfg).unwrap();
-        assert!(router.groups().iter().any(|g| g.name == "Proxy"));
-        read_config(&path).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), migrated);
-        for (i, text) in [body.to_string(), app.replace("6153", "7000"), app.replace("6152", "6252").replace("6153", "6253")].into_iter().enumerate() {
-            let path = write(&dir, &format!("custom{i}.conf"), &text);
-            read_config(&path).unwrap();
-            assert_eq!(std::fs::read_to_string(path).unwrap(), text);
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     #[tokio::test]
     async fn starter_config_has_working_private_and_cn_rules() {
@@ -1352,42 +1257,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn profile_switch_expands_imported_groups_nodes_and_dynamic_sources_before_validation() {
-        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-import-switch-{}", rand::random::<u64>())));
-        std::fs::create_dir_all(&dir).unwrap();
-        let a = write(&dir, "a.conf", "[Rule]\nFINAL,DIRECT\n");
-        let source = "[Proxy]\nHK = trojan, hk.example, 443, password=fixture\n[Proxy Group]\n节点选择 = select, 自动选择, DIRECT\n自动选择 = select, HK\n[Rule]\nDOMAIN-KEYWORD,mojie,自动选择\nFINAL,节点选择\n";
-        let source_path = write(&dir, "source.txt", source);
-        let source_url = url::Url::from_file_path(&source_path).unwrap();
-        let imported = crate::profile_import::convert(source, source_url.as_str(), "").unwrap();
-        // Match the device settings of the currently running fixture.
-        let imported = imported.lines().filter(|line| !line.contains("-listen =")).collect::<Vec<_>>().join("\n");
-        let b = write(&dir, "b.conf", &imported);
-        let cfg = read_config(&a).unwrap();
-        let core = Reloader::start(Router::new(&cfg).unwrap(), &cfg, &a);
-        core.switch_profile(&b).await.unwrap();
-        assert_eq!(core.path(), b);
-        let router = core.handle.current();
-        assert_eq!(router.resolve("节点选择").unwrap(), "@导入来源/HK");
-        let decision = router.decide(&crate::util::Target::parse_authority("mojie.example:443", 443).unwrap()).await.unwrap();
-        assert_eq!(decision.policy, "自动选择");
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), imported);
-        for (name, group) in [("dynamic", "Own = select, use=Airport"), ("pinned", "Own = select, @Airport/HK")] {
-            let text = format!("[Subscription]\nAirport = policy-path=\"{source_url}\", import-groups=false\n[Proxy Group]\n{group}\n[Rule]\nFINAL,Own\n");
-            let path = write(&dir, &format!("{name}.conf"), &text);
-            core.switch_profile(&path).await.unwrap();
-            assert_eq!(core.handle.current().resolve("Own").unwrap(), "@Airport/HK");
-        }
-        let invalid = write(&dir, "invalid.conf", &imported.replace("mojie,自动选择", "mojie,Missing"));
-        let previous_path = core.path();
-        let previous = core.handle.current();
-        assert!(core.switch_profile(&invalid).await.is_err());
-        assert_eq!(core.path(), previous_path);
-        assert!(Arc::ptr_eq(&core.handle.current(), &previous));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
     async fn profile_switch_validates_and_keeps_old_on_error() {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-profile-test-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1408,9 +1277,9 @@ mod tests {
         r.switch_profile(&b).await.unwrap();
         assert_eq!(r.path(), b);
         assert_eq!(r.handle.current().groups()[0].name, "G");
-        // A subscription group with no inline members is validated after expansion.
+        // A group of an empty subscription is validated after expansion.
         write(&dir, "empty.txt", "");
-        let sub = write(&dir, "sub.conf", "[Proxy Group]\nS = select, policy-path=empty.txt\n[Rule]\nFINAL,S\n");
+        let sub = write(&dir, "sub.conf", "[Subscription]\nE = policy-path=empty.txt\n[Proxy Group]\nS = select, use=E\n[Rule]\nFINAL,S\n");
         r.switch_profile(&sub).await.unwrap();
         assert_eq!(r.handle.current().resolve("S").unwrap(), "REJECT");
         std::fs::remove_dir_all(&dir).ok();

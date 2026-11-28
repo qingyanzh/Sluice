@@ -15,7 +15,7 @@ enum ProxyChainChanges {
     }
     static func validate(_ group: StructuredConfig.Group) throws {
         guard group.isRelay, (2...16).contains(group.members.count), group.sources.isEmpty,
-              group.parameter("policy-path") == nil, !group.members.contains(where: { $0.isEmpty || ["DIRECT", "REJECT"].contains($0) }),
+              !group.members.contains(where: { $0.isEmpty || ["DIRECT", "REJECT"].contains($0) }),
               Set(group.members).count == group.members.count else { throw APIError(message: "请选择 2–16 个不同的代理节点") }
     }
     static func uniqueName(in text: String) -> String {

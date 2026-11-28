@@ -13,7 +13,6 @@ struct NodeRecord: Identifiable {
     let isSubscription: Bool
     let section: String
     let reference: String
-    let importsGroups: Bool
     /// From the node library (every profile's), as opposed to one profile's own text.
     var inLibrary = false
     var displayName: String { subscriptionShortLabel(reference) }
@@ -44,8 +43,7 @@ struct NodeRecord: Identifiable {
             if kv.count == 2 { parameters[kv[0].lowercased()] = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
         }
         isSubscription = parameters["policy-path"] != nil
-        importsGroups = parameters["import-groups"].map { $0 == "true" } ?? (section == "Subscription")
-        self.section = section ?? (isSubscription ? "Proxy Group" : "Proxy")
+        self.section = section ?? (isSubscription ? "Subscription" : "Proxy")
         kind = isSubscription ? "订阅" : (parts.first ?? "未知").uppercased()
         if let source = parameters["policy-path"] {
             endpoint = URL(string: source)?.host ?? "本地订阅文件"
@@ -67,7 +65,7 @@ struct NodeRecord: Identifiable {
     init(chain: StructuredConfig.Group) {
         id = "Chain:" + chain.name; reference = chain.name; name = chain.name
         kind = "链路节点"; endpoint = chain.members.map(subscriptionNodeLabel).joined(separator: " → ")
-        transport = "TCP / UDP"; filter = ""; interval = ""; isSubscription = false; section = "Chain"; importsGroups = false
+        transport = "TCP / UDP"; filter = ""; interval = ""; isSubscription = false; section = "Chain"
     }
 
     init(subscription node: SubscriptionNode) {
@@ -78,7 +76,6 @@ struct NodeRecord: Identifiable {
         } else { endpoint = node.source }
         transport = node.source; filter = ""; interval = ""
         isSubscription = false; section = "Imported"
-        importsGroups = false
     }
 
     func matches(_ query: String) -> Bool {
@@ -105,7 +102,6 @@ struct NodesView: View {
     @State private var selected: NodeRecord?
     @State private var chainEdit: ChainEditorRequest?
     @State private var scopeProfile: String?
-    @State private var confirmRestore = false
 
     /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
@@ -177,12 +173,6 @@ struct NodesView: View {
                 actions(allRecords)
             }
             .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
-            if let report = core.migrationReport, report.canRestore {
-                GuideStrip(icon: "shippingbox", text: String(format: L("升级时节点已移入节点库：订阅 %lld 个、节点 %lld 个、链路 %lld 条，所有配置共用"), report.moved[0], report.moved[1], report.moved[2])
-                           + (report.needsAttention.isEmpty ? "" : String(format: L("；%lld 份配置需要处理"), report.needsAttention.count)),
-                           action: ("恢复到升级前…", { confirmRestore = true }))
-                    .padding(.horizontal, DS.gutter).padding(.bottom, 12)
-            }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
                            action: ("调整范围", { scopeProfile = profile }))
@@ -264,14 +254,6 @@ struct NodesView: View {
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
-        .confirmationDialog("恢复到升级前", isPresented: $confirmRestore, titleVisibility: .visible) {
-            Button("恢复", role: .destructive) {
-                Task { if let error = await core.restoreNodeLibraryBackup() { loadError = error }; refresh() }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("所有配置、节点选择和节点库将恢复到升级前的状态，升级后所做的修改会丢失")
-        }
         .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
             if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
         }
@@ -305,8 +287,7 @@ struct NodesView: View {
         guard grouped else { return nodes.isEmpty ? [] : [NodeSection(title: "", local: false, nodes: nodes)] }
         let local = nodes.filter { $0.canDelete && !$0.isChain && $0.inLibrary }
         let chains = nodes.filter { $0.isChain && $0.inLibrary }
-        // Nodes and chains a profile still carries itself (from before the node library);
-        // the upgrade moves them into the library.
+        // Nodes and chains a profile carries itself.
         let own = nodes.filter { $0.canDelete && !$0.inLibrary }
         var order: [String] = []
         var bySource: [String: [NodeRecord]] = [:]
@@ -384,7 +365,7 @@ struct NodesView: View {
         }
         loaded = true
         loadError = nil
-        records = ["Subscription", "Proxy Group", "Proxy"].flatMap { section in
+        records = ["Subscription", "Proxy"].flatMap { section in
             ConfigText.lines(of: section, in: text).compactMap { line in
                 let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
                 let node = NodeRecord(line: line, id: "\(section):\(name)", section: section)

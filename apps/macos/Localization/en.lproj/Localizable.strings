@@ -1793,7 +1793,6 @@
 "已安装" = "Installed";
 "添加 %lld 个应用" = "Add %lld Apps";
 "从正在运行或已安装的应用中选择" = "Pick from running or installed apps";
-"应用分流" = "App Routing";
 "添加应用" = "Add App";
 "直连 %@" = "Send %@ direct";
 "未安装 · %@" = "Not installed · %@";
@@ -2239,24 +2238,10 @@
 "这是这份配置自带的订阅，它的节点会从这份配置的所有策略组中移除，并立即保存配置" = "This is this profile's own subscription; its nodes are removed from every policy group of this profile and the profile is saved at once";
 "这份配置自带的订阅，升级迁移时会移进节点库，之后所有配置共用" = "This profile's own subscription; the upgrade moves it into the node library, shared by every profile";
 "节点库里的订阅，修改对所有配置生效，保存后重新下载" = "A node library subscription: changes apply to every profile, and it downloads again after saving";
-"需要处理" = "Needs Attention";
-"迁移后请检查" = "Check After the Move";
-"只保留本地组和规则…" = "Keep Only Local Groups and Rules…";
-"将「%@」转为自定义配置" = "Turn “%@” into a custom profile?";
-"只保留本地组和规则" = "Keep Only Local Groups and Rules";
-"来源中的策略组和规则不再使用，仅保留这份配置已有的策略组和规则，节点移入节点库。可改用智能配置，或在策略页补全规则" = "The source's policy groups and rules are no longer used; only the groups and rules written in this profile stay, and its nodes move to the node library. Use a smart profile instead, or fill in the rules on the Policy page";
-"升级时节点已移入节点库：订阅 %lld 个、节点 %lld 个、链路 %lld 条，所有配置共用" = "On upgrade, nodes moved to the node library: %1$lld subscriptions, %2$lld nodes and %3$lld chains, now shared by every profile";
-"；%lld 份配置需要处理" = "; %lld profiles need attention";
-"恢复到升级前…" = "Restore to Before the Upgrade…";
-"恢复到升级前" = "Restore to before the upgrade?";
 "恢复" = "Restore";
-"所有配置、节点选择和节点库将恢复到升级前的状态，升级后所做的修改会丢失" = "Every profile and node choice goes back to how it was before the upgrade, and so does the node library; changes made since are lost";
 "策略组「%@」除了订阅「%@」还用了其他订阅，这个订阅原来的节点过滤没有搬过去，请检查" = "Policy group “%1$@” uses other subscriptions besides “%2$@”, so that subscription's own node filter was not carried over; please check it";
 "这份完整导入的配置无法从来源转换（" = "This fully imported profile could not be converted from its source (";
 "），没有改动" = "); it was left unchanged";
-"迁移后这份配置无法载入（" = "After the move this profile would not load (";
-"节点已移入节点库" = "Nodes moved to the node library";
-"订阅 %lld 个、节点 %lld 个、链路 %lld 条，现由所有配置共用，需处理的配置 %lld 份。30 天内可在节点页恢复到升级前" = "%1$lld subscriptions, %2$lld nodes and %3$lld chains are now shared by every profile; %4$lld profiles need attention. You can restore to before the upgrade from the Nodes page within 30 days";
 "没有可以恢复的备份" = "There is no backup to restore";
 "没有完全恢复：" = "Not everything was restored: ";
 
@@ -3240,8 +3225,6 @@
 "生成并信任 MITM 证书后解密才会生效" = "Decryption works once the MITM certificate is generated and trusted";
 "这条规则已存在" = "This rule already exists";
 "脚本「%@」内容已更新" = "Script “%@” changed";
-"现由所有配置共用，30 天内可在节点页恢复" = "Shared by every profile; restore from Nodes within 30 days";
-"节点库迁移未进行" = "Node library move not done";
 "原配置保持不变" = "The profiles are unchanged";
 "出口守护已加入未守护的应用" = "Egress guard added unguarded apps";
 "已断开不符合「%@」守护的连接" = "Closed connections that broke the “%@” guard";
@@ -3291,7 +3274,6 @@
 "更新订阅" = "Update subscriptions";
 "运行脚本" = "Run script";
 "修改配置" = "Edit profile";
-"转换配置" = "Convert profile";
 "导出日志" = "Export log";
 "改为仅 %@" = "Switch to %@ only";
 "加入解密列表" = "Add to decryption list";
@@ -3301,8 +3283,6 @@
 "读取脚本" = "Read scripts";
 "复制订阅文件" = "Copy subscription file";
 "稍后重试" = "Retry later";
-"Claude 各账号已共用 Code 会话" = "Claude accounts now share Code sessions";
-"会话列表已随当前账号移动，切换账号后可继续原会话" = "The session list moved to the current account; sessions continue after switching";
 "Claude 有 %lld 次未能保存 Code 会话" = "Claude failed to save Code sessions %lld times";
 "Claude 写入会话列表失败，重启后这些会话可能不在列表中" = "Claude could not write its session list; these sessions may be missing after a restart";
 "Code 会话未能共用" = "Code sessions not shared";

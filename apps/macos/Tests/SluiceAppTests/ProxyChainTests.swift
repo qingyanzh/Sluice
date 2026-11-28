@@ -73,7 +73,7 @@ final class ProxyChainTests: XCTestCase {
         let groups = [chain, proxy]
         let lookup = PolicyLatencyLookup(groups: groups, measurements: ["Chain": 320, "Entry": 10])
         XCTAssertEqual(lookup.leaf("Proxy"), "Chain"); XCTAssertEqual(lookup.latency("Proxy"), 320)
-        let org = PolicyOrganization(document: StructuredConfig(""), groups: groups, nodes: [])
+        let org = PolicyOrganization(document: StructuredConfig(""), groups: groups)
         XCTAssertEqual(org.sections().flatMap(\.groups).map(\.group), ["Proxy"])
         XCTAssertTrue(MenuPolicyPresentation.testCandidates(groups: [chain], nodes: [], preferred: []).contains("Chain"))
     }

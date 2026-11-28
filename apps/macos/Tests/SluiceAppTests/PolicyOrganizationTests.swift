@@ -9,7 +9,6 @@ final class PolicyOrganizationTests: XCTestCase {
     [Proxy Group]
     Proxy = select, Auto, DIRECT
     Auto = url-test, use=A, node-filter=HK, interval=123, tolerance=17
-    Legacy = select, policy-path=legacy.txt
     [Rule]
     DOMAIN-SUFFIX,work.test,Auto
     FINAL,Proxy
@@ -17,7 +16,6 @@ final class PolicyOrganizationTests: XCTestCase {
     private var groups: [PolicyGroup] {
         [PolicyGroup(group: "Proxy", type: "select", selected: "Auto", options: [.init(name: "Auto", latencyMs: nil), .init(name: "DIRECT", latencyMs: nil)]),
          PolicyGroup(group: "Auto", type: "url-test", selected: "@A/HK", options: [.init(name: "@A/HK", latencyMs: nil)], url: "https://example.test/", interval: 123, tolerance: 17),
-         PolicyGroup(group: "Legacy", type: "select", selected: "HK", options: [.init(name: "HK", latencyMs: nil)]),
          PolicyGroup(group: "@A/group/Main", type: "select", selected: "@A/HK", options: [.init(name: "@A/HK", latencyMs: nil)]),
          PolicyGroup(group: "Unused", type: "select", selected: "DIRECT", options: [.init(name: "DIRECT", latencyMs: nil)])]
     }
@@ -34,7 +32,7 @@ final class PolicyOrganizationTests: XCTestCase {
             return PolicyGroup(group: "R\(level)", type: "relay", selected: next,
                                options: [.init(name: next, latencyMs: nil), .init(name: next, latencyMs: nil)])
         }
-        let model = PolicyOrganization(document: StructuredConfig(""), groups: groups, nodes: [])
+        let model = PolicyOrganization(document: StructuredConfig(""), groups: groups)
         let path = model.chain(from: "R0")
         XCTAssertEqual(path.first, "R0")
         XCTAssertTrue(path.contains("…"))
@@ -42,8 +40,8 @@ final class PolicyOrganizationTests: XCTestCase {
     }
 
     func testSectionsSeparateLocalGroupsFromEachSourceAndSearchDoesNotChangeOwnership() {
-        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups, nodes: [])
-        XCTAssertEqual(model.sections().map(\.id), ["mine", "source:A", "source:Legacy"])
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups)
+        XCTAssertEqual(model.sections().map(\.id), ["mine", "source:A"])
         XCTAssertEqual(model.sections().first?.groups.map(\.group), ["Proxy", "Auto", "Unused"])
         XCTAssertEqual(model.sections(filter: "A / Main").first?.id, "source:A")
         XCTAssertEqual(model.usage(of: "Proxy"), "默认出口")
@@ -55,7 +53,7 @@ final class PolicyOrganizationTests: XCTestCase {
     func testOutboundPathUsesTheModeAndKeepsRelayHopsAndLoadBalanceSemantics() {
         let relay = PolicyGroup(group: "Chain", type: "relay", selected: "Entry", options: [.init(name: "Entry", latencyMs: nil), .init(name: "Exit", latencyMs: nil)])
         let balanced = PolicyGroup(group: "Balance", type: "load-balance", selected: "Entry", options: relay.options)
-        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups + [relay, balanced], nodes: [])
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups + [relay, balanced])
         XCTAssertEqual(model.outboundPath(mode: .rule, globalSelection: "Chain"), ["Proxy", "Auto", "@A/HK"])
         XCTAssertEqual(model.outboundPath(mode: .global, globalSelection: "Chain"), ["Chain", "Entry", "Exit"])
         XCTAssertEqual(model.outboundPath(mode: .global, globalSelection: "Balance"), ["Balance", "按连接分配"])
@@ -65,16 +63,13 @@ final class PolicyOrganizationTests: XCTestCase {
     }
 
     func testCopyKeepsDynamicSourcesAndProbeParametersWithoutCopyingSourceSecrets() throws {
-        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups, nodes: [])
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: groups)
         let auto = model.ownedCopy(of: groups[1], named: "MyAuto")
         XCTAssertEqual(auto.sources, ["A"])
         XCTAssertEqual(auto.nodeFilter, "HK")
         XCTAssertEqual(auto.parameter("tolerance"), "17")
         XCTAssertTrue(auto.members.isEmpty)
-        let legacy = model.ownedCopy(of: groups[2], named: "MyLegacy")
-        XCTAssertEqual(legacy.sources, ["Legacy"])
-        XCTAssertNil(legacy.parameter("policy-path"))
-        let imported = model.ownedCopy(of: groups[3], named: "MyMain")
+        let imported = model.ownedCopy(of: groups[2], named: "MyMain")
         XCTAssertEqual(imported.members, ["@A/HK"])
     }
 
@@ -138,7 +133,7 @@ final class PolicyOrganizationTests: XCTestCase {
 
     func testALocalVersionUnderASourceGroupsNameIsTheUsersOwn() {
         let text = "[Subscription]\nAir = policy-path=\"https://a.example\", import-groups=true, import-rules=true\n[Proxy Group]\n@Air/group/Main = select, DIRECT\n[Rule]\nSUBSCRIPTION-RULES,Air\nFINAL,DIRECT\n"
-        let model = PolicyOrganization(document: StructuredConfig(text), groups: [], nodes: [])
+        let model = PolicyOrganization(document: StructuredConfig(text), groups: [])
         XCTAssertTrue(model.isOverride("@Air/group/Main"))
         XCTAssertNil(model.source(of: "@Air/group/Main"))
         XCTAssertEqual(model.source(of: "@Air/group/Other"), "Air")

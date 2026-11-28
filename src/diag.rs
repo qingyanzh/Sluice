@@ -401,8 +401,7 @@ fn bundle_servers(config: Option<&str>) -> Vec<String> {
         let text = String::from_utf8_lossy(&bytes);
         servers.extend(proxy_servers(&text));
         let Ok(cfg) = crate::config::Config::parse(&text) else { continue };
-        let locations = cfg.groups.iter().filter_map(|g| g.policy_path.as_deref().map(|s| (s, g.user_agent.as_deref())))
-            .chain(cfg.providers.iter().map(|p| (p.path.as_str(), p.user_agent.as_deref())));
+        let locations = cfg.providers.iter().map(|p| (p.path.as_str(), p.user_agent.as_deref()));
         for (source, user_agent) in locations {
             let source_path = if source.starts_with("https://") || source.starts_with("http://") {
                 if let Ok(url) = url::Url::parse(source) {
@@ -730,7 +729,7 @@ mod tests {
         fs::create_dir_all(dir.join("bundle/logs")).unwrap();
         let subscription = "trojan://secret@edge.private.example:443#HK\nvless://test@203.0.113.19:443#JP\ntrojan://p@[2001:db8::19]:443#SG\n";
         fs::write(dir.join("nodes.txt"), subscription).unwrap();
-        let config = "[Proxy]\nNode = trojan, inline.private.example, 443, password=secret\n[Proxy Group]\nSub = select, policy-path=nodes.txt\nRemote = select, policy-path=https://subscriptions.private.example/link/token\n[Rule]\nFINAL,Sub\n";
+        let config = "[Proxy]\nNode = trojan, inline.private.example, 443, password=secret\n[Subscription]\nSub = policy-path=nodes.txt\nRemote = policy-path=https://subscriptions.private.example/link/token\n[Proxy Group]\nG = select, use=Sub\n[Rule]\nFINAL,G\n";
         let path = dir.join("profile.conf");
         fs::write(&path, config).unwrap();
         let log = "connect to edge.private.example:443 failed; server 203.0.113.19; [2001:db8::19]:443; resolving inline.private.example; subscriptions.private.example\n";
