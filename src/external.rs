@@ -30,6 +30,12 @@ pub struct Program {
     pub port: u16,
 }
 
+/// Set by the command-line core (`main`): only a process of its own may start programs. The
+/// Network Extension's sandbox may not, and says so instead of failing obscurely.
+static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn enable() { ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed); }
+
 /// How long a started program has to open its port.
 const READY: Duration = Duration::from_secs(10);
 /// A program that exits sooner than this after starting is not started again right away.
@@ -58,6 +64,9 @@ impl Program {
 
     /// Starts the program unless it runs already, then waits for its port.
     pub async fn ensure(&self) -> Result<()> {
+        if !ALLOWED.load(std::sync::atomic::Ordering::Relaxed) {
+            bail!("external program nodes need the helper backend; the system extension cannot start programs");
+        }
         let started = start(self)?;
         let deadline = Instant::now() + if started { READY } else { Duration::from_millis(200) };
         loop {
@@ -214,6 +223,10 @@ mod tests {
         let (_, again) = crate::config::parse_proxy(&def.to_line(&name)).unwrap();
         assert!(matches!(again, crate::config::ProxyDef::External(p) if &p == program));
         assert!(crate::config::parse_subscription_proxy(line).is_err(), "nothing fetched may run a program");
+        // Pasted into 添加节点: left out, under its own reason (the app points to its form).
+        let pasted = crate::subscription::manual_nodes(line);
+        assert!(pasted.nodes.is_empty());
+        assert_eq!(pasted.skipped.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["node-type:external"]);
         assert!(crate::config::parse_proxy("T = external, exec=/bin/t, socks-port=1, extra=1").is_err());
         let (_, no_udp) = crate::config::parse_proxy("T = external, exec=/bin/t, socks-port=1, udp=false").unwrap();
         assert!(!no_udp.udp_enabled());
@@ -232,8 +245,17 @@ mod tests {
         assert_eq!(other.outbound, "Tool");
     }
 
+    #[test]
+    fn a_program_is_only_ever_a_chains_first_hop() {
+        let base = "[Proxy]\nTool = external, exec=/bin/sh, socks-port=7890\nHK = socks5, hk.example, 1080\n[Proxy Group]\n";
+        assert!(crate::router::Router::new(&crate::config::Config::parse(&format!("{base}C = relay, Tool, HK\n[Rule]\nFINAL,C\n")).unwrap()).is_ok());
+        let error = crate::router::Router::new(&crate::config::Config::parse(&format!("{base}C = relay, HK, Tool\n[Rule]\nFINAL,C\n")).unwrap()).err().expect("refused");
+        assert!(format!("{error:#}").contains("first hop"), "{error:#}");
+    }
+
     #[tokio::test]
     async fn the_program_starts_on_first_use_and_stops_with_the_profile() {
+        enable();
         // A stand-in program: a tiny listener on a free port (python3 is on every Mac with the CLT).
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let program = Program { exec: "/usr/bin/python3".into(), args: vec!["-I".into(), "-c".into(),

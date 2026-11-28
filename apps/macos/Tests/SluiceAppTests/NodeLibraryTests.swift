@@ -220,6 +220,35 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertFalse(core.nodeLibrary.read().contains("机场"))
     }
 
+    @MainActor func testExternalNodesAreSavedEditedAndRenamedThroughTheCoresCheck() async throws {
+        let (core, dir, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\nMain = select, DIRECT, 工具\n[Rule]\nFINAL,Main\n"], library: library)
+        defer { cleanup() }
+        let missing = await core.saveExternalNode(ExternalNode(name: "工具", exec: "/no/such", port: 7890), originalName: nil)
+        XCTAssertNotNil(missing)
+        let node = ExternalNode(name: "工具", exec: "/bin/sh", args: #"-c "sleep 60""#, port: 7890)
+        let added = await core.saveExternalNode(node, originalName: nil)
+        XCTAssertNil(added)
+        XCTAssertTrue(core.nodeLibrary.read().contains(node.line), core.nodeLibrary.read())
+        var edited = node
+        edited.port = 7891; edited.udp = false; edited.name = "本机工具"
+        let saved = await core.saveExternalNode(edited, originalName: "工具")
+        XCTAssertNil(saved)
+        let library = core.nodeLibrary.read()
+        XCTAssertTrue(library.contains("本机工具 = external, exec=/bin/sh, args=\"-c \\\"sleep 60\\\"\", socks-port=7891, udp=false"), library)
+        XCTAssertFalse(library.contains("工具 = external, exec=/bin/sh, args=\"-c \\\"sleep 60\\\"\", socks-port=7890"))
+        XCTAssertTrue(try String(contentsOf: dir.appendingPathComponent("工作.conf"), encoding: .utf8).contains("Main = select, DIRECT, 本机工具"), "the rename reaches profiles")
+        var chain = StructuredConfig.Group()
+        chain.name = "经香港到工具"; chain.type = "relay"; chain.members = ["@机场/HK", "本机工具"]
+        let refused = await core.saveLibraryChain(chain, originalName: nil)
+        XCTAssertNotNil(refused, "a program on this Mac is no later hop")
+        chain.members = ["本机工具", "@机场/HK"]
+        let first = await core.saveLibraryChain(chain, originalName: nil)
+        XCTAssertNil(first)
+        let pasted = await core.addManualNodes(from: "别的 = external, exec=/bin/sh, socks-port=7000")
+        XCTAssertEqual(pasted.skipped.map(\.key), [SkippedNode.externalKey], "pasted text never brings a program in")
+        XCTAssertFalse(core.nodeLibrary.read().contains("别的"))
+    }
+
     @MainActor func testChainsAreNodesOnlyAndABrokenLibraryNeverReachesTheFile() async throws {
         let (core, _, cleanup) = try core(["工作": "[General]\napi-listen=127.0.0.1:0\n[Proxy Group]\nMain = select, DIRECT, use=*\n[Rule]\nFINAL,Main\n"], library: library)
         defer { cleanup() }

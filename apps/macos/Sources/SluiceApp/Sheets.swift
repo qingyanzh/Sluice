@@ -280,11 +280,28 @@ struct AddNodeSheet: View {
     @State private var error: String?
     @State private var busy = false
     @State private var result: (added: [String], skipped: [SkippedNode])?
+    /// Pasted nodes, or a program of the user's (`ExternalNode`).
+    enum Way: Hashable { case paste, external }
+    @State private var way = Way.paste
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SheetHeader(icon: "server.rack", title: "添加节点",
-                        detail: "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用")
+                        detail: way == .paste ? "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用"
+                                              : "运行自己的代理程序作为节点。节点存入节点库，由所有配置共用")
+            GlassSegmented(options: [(Way.paste, "粘贴节点", nil), (.external, "外部程序", nil)], selection: $way)
+                .frame(width: 240).accessibilityLabel("添加方式").disabled(busy)
+            if way == .external {
+                ExternalNodeForm(original: nil, done: { dismiss() }, cancel: { dismiss() })
+            } else {
+                pasteForm
+            }
+        }
+        .fittedSheet(width: 600).disabled(busy)
+    }
+
+    private var pasteForm: some View {
+        VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .bottom) {
                 SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                            text: $input, multiline: true)
@@ -299,6 +316,9 @@ struct AddNodeSheet: View {
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
                         Label { Text("\(node.name)：\(node.explanation)").font(DS.small).foregroundStyle(DS.ink2) }
                             icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : DS.warn) }
+                    }
+                    if result.skipped.contains(where: { $0.key == SkippedNode.externalKey }) {
+                        Button("改用“外部程序”添加") { way = .external }.inlineLink()
                     }
                     if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
                 }
@@ -318,7 +338,6 @@ struct AddNodeSheet: View {
                 }
             }
         }
-        .fittedSheet(width: 600).disabled(busy)
     }
 
     private func chooseFile() {

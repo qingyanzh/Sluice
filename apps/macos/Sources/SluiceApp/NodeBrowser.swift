@@ -15,6 +15,8 @@ struct NodeRecord: Identifiable {
     let reference: String
     /// From the node library (every profile's), as opposed to one profile's own text.
     var inLibrary = false
+    /// A program of the user's carries this node (`ExternalNode`).
+    var external: ExternalNode?
     var displayName: String { subscriptionShortLabel(reference) }
     /// The library item this record is, for renames and removals that reach every profile.
     var libraryItem: NodeLibrary.Item? {
@@ -24,9 +26,16 @@ struct NodeRecord: Identifiable {
     var canDelete: Bool { section != "Imported" }
 
     var isChain: Bool { section == "Chain" }
-    var copyableEndpoint: String? { isSubscription || isChain ? nil : endpoint }
+    var copyableEndpoint: String? { isSubscription || isChain || external != nil ? nil : endpoint }
 
     init(line: String, id: String, section: String? = nil) {
+        if let program = ExternalNode(line: line) {
+            self.id = id; name = program.name; reference = program.name; external = program
+            kind = L("外部程序"); endpoint = "\(program.programName) · 127.0.0.1:\(program.port)"
+            transport = program.udp ? "SOCKS5 · TCP / UDP" : "SOCKS5 · TCP"
+            filter = ""; interval = ""; isSubscription = false; self.section = section ?? "Proxy"
+            return
+        }
         self.id = id
         let pair = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
         name = pair.first ?? line
@@ -586,14 +595,21 @@ struct NodeDetailSheet: View {
     @State private var error: String?
     @State private var impact: LibraryRemoval?
     @State private var renaming = false
+    @State private var editingExternal = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SheetHeader(icon: node.isSubscription ? "link" : "server.rack", title: node.displayName,
+            SheetHeader(icon: node.isSubscription ? "link" : node.external != nil ? "terminal" : "server.rack", title: node.displayName,
                         detail: node.isSubscription ? "订阅信息" : "节点连接信息")
             VStack(spacing: 12) {
                 row("类型", node.kind)
-                row("服务器", node.endpoint)
+                if let program = node.external {
+                    row("程序", program.exec)
+                    if !program.args.isEmpty { row("参数", program.args) }
+                    row("SOCKS5 端口", "127.0.0.1:\(program.port)")
+                } else {
+                    row("服务器", node.endpoint)
+                }
                 if node.isSubscription {
                     row("名称过滤", node.filter)
                     row("更新间隔", node.interval)
@@ -628,6 +644,11 @@ struct NodeDetailSheet: View {
                 }
             }
             .padding(DS.cardPadding).glass()
+            if node.external != nil {
+                Text(core.networkExtensionUsed ? L("当前用系统扩展接管网络，系统扩展不能启动程序；外部程序节点需要辅助程序方式")
+                     : L("用到这个节点时 Sluice 启动程序，删除节点或 Sluice 退出时结束它；程序的输出在日志里"))
+                    .font(DS.small).foregroundStyle(core.networkExtensionUsed ? DS.warn : DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
             Text(node.inLibrary ? L("节点库中的节点由所有配置共用，改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
                 .font(DS.small).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
@@ -635,7 +656,11 @@ struct NodeDetailSheet: View {
                 if let item = node.libraryItem {
                     Button(role: .destructive) { impact = LibraryRemoval(item: item, core: core) } label: { Label("删除", systemImage: "trash") }
                         .glassButton().disabled(working)
-                    Button("修改名称…") { renaming = true }.glassButton().disabled(working || !core.canChangeProfile)
+                    if node.external != nil {
+                        Button("编辑…") { editingExternal = true }.glassButton().disabled(working || !core.canChangeProfile)
+                    } else {
+                        Button("修改名称…") { renaming = true }.glassButton().disabled(working || !core.canChangeProfile)
+                    }
                 } else if node.canDelete {
                     Button(role: .destructive) { deleteOwn() } label: { Label("删除", systemImage: "trash") }
                         .glassButton().disabled(working)
@@ -662,6 +687,9 @@ struct NodeDetailSheet: View {
         .libraryRemoval($impact) { changed(); dismiss() }
         .sheet(isPresented: $renaming) {
             if let item = node.libraryItem { LibraryRenameItemSheet(item: item) { changed(); dismiss() } }
+        }
+        .sheet(isPresented: $editingExternal) {
+            if let program = node.external { ExternalNodeSheet(node: program) { changed(); dismiss() } }
         }
     }
 

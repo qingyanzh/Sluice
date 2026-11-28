@@ -717,7 +717,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
     };
     if parts[0].eq_ignore_ascii_case("external") {
         // A program to run: only a profile's own lines may name one, never a subscription.
-        if lenient { bail!("a subscription may not name an external program"); }
+        if lenient { bail!("unsupported proxy type \"external\" here: a program to run is added in Sluice itself, never from a subscription or pasted text"); }
         let mut params = HashMap::new();
         for p in &parts[1..] {
             let (k, v) = split_kv(p)?;

@@ -175,12 +175,16 @@ struct SkippedNode: Decodable, Hashable {
         kept = try c.decodeIfPresent(Bool.self, forKey: .kept) ?? false
     }
 
+    /// An external program node in pasted text or a subscription: added only by its own form.
+    static let externalKey = "node-type:external"
+
     /// Why, in words, for the subscription card.
     var explanation: String { Self.explain(key) }
 
     static func explain(_ key: String) -> String {
         let (family, value) = key.split(separator: ":", maxSplits: 1).map(String.init).splitPair
         switch family {
+        case "node-type" where key == externalKey: return L("外部程序节点只能在“添加节点 → 外部程序”里添加")
         case "node-type": return String(format: L("暂不支持 %@ 协议，可用其客户端作外部程序节点"), protocolName(value))
         case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
         case "node-ignored": return String(format: L("已忽略参数 %@"), value)

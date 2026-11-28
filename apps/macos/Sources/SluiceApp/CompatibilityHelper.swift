@@ -161,7 +161,7 @@ enum CompatibilityHelper {
         defer { try? FileManager.default.removeItem(at: temp) }
         try await HelperClient.unregisterManagedService()
         _ = try await Privileged.run(command)
-        try await HelperClient.checkReady()
+        try await HelperClient.waitUntilReady()
     }
 
     @MainActor static func uninstall() async throws {
