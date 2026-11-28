@@ -22,6 +22,22 @@ final class DashboardRequestTests: XCTestCase {
         }
     }
 
+    /// The rate columns: the current speed while a request is open, "—" once it ended, and
+    /// finished requests sort below every open one.
+    func testRecentRowsShowTheirRateOnlyWhileOpen() throws {
+        let open = DashboardRequest(try connection(#","rate_up":12000,"rate_down":2100000"#))
+        XCTAssertTrue(open.open)
+        XCTAssertEqual(DashboardRequest.rateText(open.rateDown, open: open.open), "\(formatBytes(2_100_000))/s")
+        XCTAssertEqual(open.rateUpSort, 12_000)
+        let ended = DashboardRequest(try connection(#","end_ms":1763000004200,"rate_up":null,"rate_down":null"#))
+        XCTAssertFalse(ended.open)
+        XCTAssertEqual(DashboardRequest.rateText(ended.rateDown, open: ended.open), "—")
+        XCTAssertLessThan(ended.rateDownSort, DashboardRequest(try connection(#","rate_down":0"#)).rateDownSort,
+                          "an open request at 0 B/s still sorts above a finished one")
+        // A core before rates were in the recent list: open, speed unknown, shown as 0.
+        XCTAssertEqual(DashboardRequest(try connection("")).rateDownSort, 0)
+    }
+
     func testRowsCarryClientRemoteAndTiming() throws {
         let c = try connection(#","end_ms":1763000004200,"pid":88452,"process_path":"/System/Applications/Calculator.app/Contents/MacOS/Calculator","internal":false,"remote":"179.255.120.43:443","country":"US","asn":13335"#)
         let row = DashboardRequest(c)

@@ -24,6 +24,7 @@ struct DashboardRequest: Identifiable, Equatable {
     var remote: String?
     var country: String?
     var asn: Int?
+    /// Current rates in bytes per second; shown only while `open`.
     var rateUp: UInt64 = 0
     var rateDown: UInt64 = 0
     var peakUp: UInt64 = 0
@@ -54,6 +55,7 @@ struct DashboardRequest: Identifiable, Equatable {
         startMs = request.startMs; endMs = request.endMs; pid = request.pid; url = request.url
         httpID = request.hasHTTP ? request.id : nil; remote = request.remote; country = request.country; asn = request.asn
         open = request.endMs == nil && request.outbound != "REJECT"
+        rateUp = open ? request.rateUp ?? 0 : 0; rateDown = open ? request.rateDown ?? 0 : 0
         peakUp = request.peakUp; peakDown = request.peakDown; ruleMs = request.ruleMs; connectMs = request.connectMs; notes = request.notes
         keys()
     }
@@ -88,6 +90,14 @@ struct DashboardRequest: Identifiable, Equatable {
         return max(0, end - startMs)
     }
     var durationSort: Int64 { duration() ?? -1 }
+    /// Rates sort below every open connection once it ended (a finished request has none).
+    var rateUpSort: Int64 { open ? Int64(rateUp) : -1 }
+    var rateDownSort: Int64 { open ? Int64(rateDown) : -1 }
+
+    /// "2.1 MB/s" while open, "—" once it ended.
+    static func rateText(_ bytesPerSecond: UInt64, open: Bool) -> String {
+        open ? "\(formatBytes(Double(bytesPerSecond)))/s" : "—"
+    }
 
     static func durationText(_ ms: Int64?) -> String {
         guard let ms else { return "—" }
@@ -465,7 +475,7 @@ struct DashboardDetailPanel: View {
                 field("上传") { Text(formatBytes(Double(row.up))).monospacedDigit() }
                 field("下载") { Text(formatBytes(Double(row.down))).monospacedDigit() }
                 field("峰值") { Text(peakText).monospacedDigit() }
-                if row.open && active {
+                if row.open {
                     field("当前") { Text("↑ \(formatBytes(Double(row.rateUp)))/s   ↓ \(formatBytes(Double(row.rateDown)))/s").monospacedDigit() }
                 }
                 field("开始") { Text(startText).monospacedDigit() }

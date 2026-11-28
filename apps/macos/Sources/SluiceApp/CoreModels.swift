@@ -199,6 +199,9 @@ struct Connection: Decodable, Identifiable, Equatable {
     /// Highest one-second rates, bytes per second.
     var peakUp: UInt64 = 0
     var peakDown: UInt64 = 0
+    /// Current rates in bytes per second while it is open; nil once it ended.
+    var rateUp: UInt64? = nil
+    var rateDown: UInt64? = nil
     /// Rule matching (with DNS for IP rules) and opening the outbound, in milliseconds.
     var ruleMs: Int? = nil
     var connectMs: Int? = nil
@@ -207,6 +210,7 @@ struct Connection: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal", hiddenOwner = "hidden_owner"
         case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
+        case rateUp = "rate_up", rateDown = "rate_down"
         case timeMs = "time_ms"
     }
 
@@ -255,6 +259,8 @@ extension Connection {
         asn = try fields.decodeIfPresent(Int.self, forKey: .asn)
         peakUp = try fields.decodeIfPresent(UInt64.self, forKey: .peakUp) ?? 0
         peakDown = try fields.decodeIfPresent(UInt64.self, forKey: .peakDown) ?? 0
+        rateUp = try fields.decodeIfPresent(UInt64.self, forKey: .rateUp)
+        rateDown = try fields.decodeIfPresent(UInt64.self, forKey: .rateDown)
         ruleMs = try fields.decodeIfPresent(Int.self, forKey: .ruleMs)
         connectMs = try fields.decodeIfPresent(Int.self, forKey: .connectMs)
         notes = try fields.decodeIfPresent([ConnectionNote].self, forKey: .notes) ?? []

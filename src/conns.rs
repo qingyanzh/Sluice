@@ -6,7 +6,11 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Finished decisions kept for `/v1/connections`. Ones still open are kept on top of these
+/// until they finish, so a long download keeps reporting its bytes and its end; `CEILING`
+/// bounds the whole list should thousands stay open at once.
 const KEEP: usize = 500;
+const CEILING: usize = 8 * KEEP;
 
 /// Shared with the live stream so totals remain available after it closes.
 #[derive(Debug, Default)]
@@ -18,12 +22,23 @@ pub struct Traffic {
     /// Highest one-second rates seen, in bytes per second.
     pub peak_up: AtomicU64,
     pub peak_down: AtomicU64,
+    /// Bytes per second over the last sampler tick (`stats`), while open; 0 once it ended.
+    pub rate_up: AtomicU64,
+    pub rate_down: AtomicU64,
 }
 
 impl Traffic {
     pub fn end(&self) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.ended_ms.compare_exchange(0, now.max(1), Ordering::Relaxed, Ordering::Relaxed);
+        self.rate_up.store(0, Ordering::Relaxed);
+        self.rate_down.store(0, Ordering::Relaxed);
+    }
+
+    /// The current rates, or none once it ended (a finished request has no speed).
+    pub fn rates(&self) -> Option<(u64, u64)> {
+        (self.ended_ms.load(Ordering::Relaxed) == 0)
+            .then(|| (self.rate_up.load(Ordering::Relaxed), self.rate_down.load(Ordering::Relaxed)))
     }
 }
 
@@ -200,11 +215,26 @@ pub fn record(mut r: ConnRecord) -> u64 {
     let id = r.id;
     r.time_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let mut q = RECENT.lock();
-    if q.len() >= KEEP {
-        q.pop_front();
-    }
+    make_room(&mut q);
     q.push_back(r);
     id
+}
+
+/// Whether a record will not change any more: its connection ended, or nothing but this list
+/// holds its counters (a rejected or failed decision, whose traffic never opened).
+fn settled(r: &ConnRecord) -> bool {
+    r.traffic.ended_ms.load(Ordering::Relaxed) != 0 || Arc::strong_count(&r.traffic) == 1
+}
+
+/// Frees a place for one more record: the oldest settled one goes first, an open connection
+/// only when the list is at `CEILING`.
+fn make_room(q: &mut VecDeque<ConnRecord>) {
+    if q.len() < KEEP { return; }
+    if let Some(i) = q.iter().position(settled) {
+        q.remove(i);
+    } else if q.len() >= CEILING {
+        q.pop_front();
+    }
 }
 
 /// A client found after its connection was recorded (`live::identify_open`): the record with
@@ -226,6 +256,52 @@ pub fn recent() -> Vec<ConnRecord> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn decision(traffic: Arc<Traffic>) -> ConnRecord {
+        ConnRecord { id: 0, time_ms: 0, network: "TCP", target: "example.com:443".into(), src: None, rule: "FINAL".into(),
+            policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, url: None, mitm: false, traffic,
+            client: Client::default(), remote: Remote::default(), timing: Timing::default(), notes: Vec::new() }
+    }
+
+    /// 2026-11-28: a 27 GB download stayed at 2.3 GB in the app because 500 newer requests
+    /// pushed its still-open record out. Open connections stay until they end; finished and
+    /// never-opened ones make room first.
+    #[test]
+    fn an_open_connection_is_kept_until_it_ends() {
+        let mut q = VecDeque::new();
+        let download = Arc::new(Traffic::default());
+        q.push_back(decision(download.clone()));
+        for _ in 0..KEEP * 2 {
+            make_room(&mut q);
+            let ended = Arc::new(Traffic::default());
+            ended.end();
+            q.push_back(decision(ended));
+            make_room(&mut q);
+            // Rejected: nothing else holds its traffic.
+            q.push_back(decision(Arc::new(Traffic::default())));
+        }
+        assert!(q.len() <= KEEP);
+        assert!(q.iter().any(|r| Arc::ptr_eq(&r.traffic, &download)), "the open download is still listed");
+        download.down.store(27_000_000_000, Ordering::Relaxed);
+        download.end();
+        assert_eq!(q.iter().find(|r| Arc::ptr_eq(&r.traffic, &download)).map(|r| r.traffic.down.load(Ordering::Relaxed)), Some(27_000_000_000));
+        // Once it ended it is the oldest settled record and goes next.
+        make_room(&mut q);
+        assert!(!q.iter().any(|r| Arc::ptr_eq(&r.traffic, &download)));
+    }
+
+    #[test]
+    fn open_connections_are_bounded_by_the_ceiling() {
+        let mut q = VecDeque::new();
+        let open: Vec<Arc<Traffic>> = (0..CEILING + 10).map(|_| Arc::new(Traffic::default())).collect();
+        for traffic in &open {
+            make_room(&mut q);
+            q.push_back(decision(traffic.clone()));
+        }
+        assert_eq!(q.len(), CEILING);
+        assert!(Arc::ptr_eq(&q[0].traffic, &open[10]), "the oldest open ones went first");
+    }
     #[test]
     fn a_panic_while_holding_a_table_leaves_it_usable() {
         // With std locks this poisoned the table and every later request failed.
@@ -237,8 +313,6 @@ mod tests {
         attach_http(id, HttpExchange { method: "GET".into(), ..Default::default() });
         assert_eq!(http(id).map(|e| e.method), Some("GET".to_string()));
     }
-
-    use super::*;
 
     #[test]
     fn http_details_are_replaced_per_connection_bounded_and_truncate_huge_values() {

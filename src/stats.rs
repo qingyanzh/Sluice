@@ -163,8 +163,10 @@ pub fn spawn_sampler() {
                     let (u, d) = (c.up.load(Ordering::Relaxed), c.down.load(Ordering::Relaxed));
                     let (pu, pd) = std::mem::replace(&mut *c.seen.lock(), (u, d));
                     let (ru, rd) = (((u - pu) as f64 / secs) as u64, ((d - pd) as f64 / secs) as u64);
-                    c.rate_up.store(ru, Ordering::Relaxed);
-                    c.rate_down.store(rd, Ordering::Relaxed);
+                    if c.meta.traffic.ended_ms.load(Ordering::Relaxed) == 0 {
+                        c.meta.traffic.rate_up.store(ru, Ordering::Relaxed);
+                        c.meta.traffic.rate_down.store(rd, Ordering::Relaxed);
+                    }
                     c.meta.traffic.peak_up.fetch_max(ru, Ordering::Relaxed);
                     c.meta.traffic.peak_down.fetch_max(rd, Ordering::Relaxed);
                 }

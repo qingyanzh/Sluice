@@ -49,10 +49,8 @@ pub struct LiveConn {
     pub meta: ConnMeta,
     pub up: Arc<AtomicU64>,
     pub down: Arc<AtomicU64>,
-    /// Bytes per second over the last sampler tick.
-    pub rate_up: AtomicU64,
-    pub rate_down: AtomicU64,
-    /// Totals at the last tick, for the rates.
+    /// Totals at the last tick, for the rates (kept on `meta.traffic`, shared with the
+    /// recent-requests record).
     pub(crate) seen: Mutex<(u64, u64)>,
     pub(crate) buckets: [Arc<Bucket>; 2],
     closed: AtomicBool,
@@ -123,8 +121,6 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         up: meta.traffic.up.clone(),
         down: meta.traffic.down.clone(),
         meta,
-        rate_up: AtomicU64::new(0),
-        rate_down: AtomicU64::new(0),
         seen: Mutex::new((0, 0)),
         buckets,
         closed: AtomicBool::new(false),
@@ -288,8 +284,8 @@ pub fn conn_json(c: &LiveConn) -> String {
         m.traffic.peak_down.load(Ordering::Relaxed),
         c.up.load(Ordering::Relaxed),
         c.down.load(Ordering::Relaxed),
-        c.rate_up.load(Ordering::Relaxed),
-        c.rate_down.load(Ordering::Relaxed),
+        m.traffic.rate_up.load(Ordering::Relaxed),
+        m.traffic.rate_down.load(Ordering::Relaxed),
     )
 }
 
