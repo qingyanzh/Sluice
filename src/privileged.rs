@@ -454,6 +454,11 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
 
 /// netops's answer to `egress_socket`: an unbound, unconnected TCP or UDP socket, nothing
 /// else (no address, no option), until the core closes the channel.
+///
+/// netops runs with the effective group [`CORE_GID`] (its user stays root, see `split`), and a
+/// socket keeps its creating process's credentials, so the kill switch, which refuses every
+/// account but passes that group, lets the core's connections through and no other root
+/// process's. Root as the user keeps the exemption from Local Network privacy.
 pub fn serve_sockets(stream: UnixStream) {
     use socket2::{Domain, Socket, Type};
     while let Ok((request, _)) = receive::<SocketRequest>(&stream) {
@@ -618,7 +623,12 @@ pub fn prepare(args: &[String]) {
                 Ok(metadata) => metadata.uid(),
                 Err(e) => { report(format_args!("read {profile}: {e}")); std::process::exit(1) }
             };
-            if owner == 0 { return; }
+            if owner == 0 {
+                // A root-owned profile: the core stays root in this process, in the core's
+                // group like a split core, which the kill switch lets through.
+                if unsafe { libc::setegid(CORE_GID) } != 0 { report(format_args!("setegid: {}", std::io::Error::last_os_error())); }
+                return;
+            }
             std::process::exit(match split(profile, owner) {
                 Ok(code) => code,
                 Err(e) => { report(format_args!("could not start the core as uid {owner}: {e:#}")); 1 }
@@ -678,6 +688,10 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
         });
     }
     let mut core = command.spawn().context("start the core")?;
+    // From here netops itself acts in the core's group (still as root): the egress sockets it
+    // makes for the core carry the group the kill switch lets through (`serve_sockets`).
+    // macOS records a socket's credentials from its process, not the creating thread.
+    ensure!(unsafe { libc::setegid(CORE_GID) } == 0, "setegid: {}", std::io::Error::last_os_error());
     drop(channel);
     drop(life_read);
     drop(sockets);

@@ -15,6 +15,8 @@ import XCTest
 
         var snapshot = CommandPaletteModel.Snapshot()
         snapshot.guardCardShown = true
+        XCTAssertNil(CommandPaletteModel.commands(snapshot).first { $0.id == "card.accounts" }, "the accounts card belongs to account switching")
+        snapshot.accountsFeature = true
         let commands = CommandPaletteModel.commands(snapshot)
         XCTAssertEqual(commands.first { $0.id == "card.guard" }?.action, .desktopCard(.guardStatus, false))
         XCTAssertEqual(commands.first { $0.id == "card.accounts" }?.action, .desktopCard(.accounts, true))

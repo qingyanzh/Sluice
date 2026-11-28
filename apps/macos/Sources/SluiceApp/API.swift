@@ -181,7 +181,7 @@ struct SkippedNode: Decodable, Hashable {
     static func explain(_ key: String) -> String {
         let (family, value) = key.split(separator: ":", maxSplits: 1).map(String.init).splitPair
         switch family {
-        case "node-type": return String(format: L("暂不支持 %@ 协议"), protocolName(value))
+        case "node-type": return String(format: L("暂不支持 %@ 协议，可用其客户端作外部程序节点"), protocolName(value))
         case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
         case "node-ignored": return String(format: L("已忽略参数 %@"), value)
         default: return L("节点参数无效")

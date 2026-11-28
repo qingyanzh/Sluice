@@ -186,7 +186,7 @@ except socket.timeout: print("none")
 if [ "$ts" = reply ]; then pass "ICMP Timestamp query answered"; else info "ICMP Timestamp query to $ts_target: $ts (many hosts do not answer Timestamp)"; fi
 check "netops refused nothing the core needed" "! log_since $mark | grep -q 'sluice netops: refused'" "$(log_since "$mark" | grep 'sluice netops: refused' | head -3)"
 
-section "kill switch: the core's group passes, nothing else of $me does"
+section "kill switch: the core's group passes, nothing else does (root and system accounts included)"
 iface=$(physical)
 direct_ip=$(dig +short +time=3 +tries=1 example.com A @"$upstream" | grep -E '^[0-9.]+$' | head -1)
 code=$(curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
@@ -202,6 +202,10 @@ iface=$(physical)
 # works (checked before it went on), with it only the core may leave by $iface.
 code=$(curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
 check "a process of $me bound to $iface is refused" "[ '$code' = 000 ]" "HTTP $code"
+code=$(sudo curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
+check "a root process bound to $iface is refused" "[ '$code' = 000 ]" "HTTP $code"
+code=$(sudo -u nobody curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
+check "a system account bound to $iface is refused" "[ '$code' = 000 ]" "HTTP $code"
 "$helper" client killswitch off
 
 section "normal stop"

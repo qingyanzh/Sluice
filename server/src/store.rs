@@ -227,6 +227,18 @@ const MIGRATIONS: &[&str] = &[
         UNION ALL SELECT COALESCE(MAX(account_id), 0) FROM trial_devices
     );
     "#,
+    // 14: which egress guard presets installations use (`guard.rs`, `record_usage`): one row
+    // per installation and preset, replaced by each daily report, kept 30 days.
+    r#"
+    CREATE TABLE guard_usage (
+        device      TEXT NOT NULL,
+        preset      TEXT NOT NULL,
+        route       INTEGER NOT NULL DEFAULT 0,
+        last_seen   INTEGER NOT NULL,
+        PRIMARY KEY (device, preset)
+    );
+    CREATE INDEX guard_usage_preset ON guard_usage(preset, last_seen);
+    "#,
 ];
 
 #[derive(Debug, Clone)]

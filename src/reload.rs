@@ -516,6 +516,9 @@ impl Reloader {
         old.retire();
         *self.handle.0.write() = router.clone();
         activate(&router, &cfg, path);
+        // Only once the new profile is live: programs of external nodes it no longer has end.
+        crate::external::retain(&cfg.proxies.iter().filter_map(|(_, p)| match p.underlying() {
+            crate::config::ProxyDef::External(program) => Some(program), _ => None }).collect());
         // Only when a guarded connection's path could differ now (guards, rules, groups or
         // nodes changed): toggling a guard's switches or other settings interrupts nothing, and
         // removing a guard leaves the connections it covered running.

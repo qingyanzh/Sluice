@@ -8,7 +8,6 @@ extension ProfileKind {
         switch self {
         case .custom: "slider.horizontal.3"
         case .smart: "sparkles"
-        case .managed: "arrow.triangle.2.circlepath"
         }
     }
 
@@ -17,7 +16,6 @@ extension ProfileKind {
         switch self {
         case .custom: L("自定义")
         case .smart: L("智能")
-        case .managed: L("完整导入")
         }
     }
 
@@ -25,7 +23,6 @@ extension ProfileKind {
         switch self {
         case .custom: L("自定义配置")
         case .smart: L("智能 · 自动更新")
-        case .managed: L("完整导入 · 跟随来源")
         }
     }
 }

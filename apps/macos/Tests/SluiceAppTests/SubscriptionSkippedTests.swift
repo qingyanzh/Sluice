@@ -18,8 +18,8 @@ final class SubscriptionSkippedTests: XCTestCase {
     }
 
     func testExplainsByKeyWithoutRelyingOnTheParserMessage() {
-        XCTAssertEqual(SkippedNode.explain("node-type:hysteria"), "暂不支持 Hysteria v1 协议")
-        XCTAssertEqual(SkippedNode.explain("node-type:something"), "暂不支持 something 协议")
+        XCTAssertEqual(SkippedNode.explain("node-type:hysteria"), "暂不支持 Hysteria v1 协议，可用其客户端作外部程序节点")
+        XCTAssertEqual(SkippedNode.explain("node-type:something"), "暂不支持 something 协议，可用其客户端作外部程序节点")
         XCTAssertEqual(SkippedNode.explain("node-option:smux"), "暂不支持 smux 多路复用")
         XCTAssertEqual(SkippedNode.explain("node-option:obfs"), "暂不支持 参数 obfs")
         XCTAssertEqual(SkippedNode.explain("node:invalid"), "节点参数无效")

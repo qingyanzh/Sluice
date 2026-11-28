@@ -89,6 +89,16 @@ pub enum Layer {
     Grpc { service: String },
     /// Xray XHTTP (SplitHTTP): the stream split over plain HTTP/2 requests.
     Xhttp(XhttpOpts),
+    /// V2Ray/mihomo `h2`: the stream is the body of one HTTP/2 `PUT` request and its response.
+    H2(H2Opts),
+}
+
+/// `h2-opts`: the request's path and the hosts its `:authority` is picked from.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct H2Opts {
+    pub path: String,
+    /// Picked at random for each connection, as V2Ray does; empty: the server name.
+    pub hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -196,7 +206,7 @@ impl Transport {
         let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
         let tls = tls && reality.is_none();
         // gRPC needs HTTP/2, which TLS servers only speak when the client offers ALPN h2.
-        let requires_http2 = matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_)));
+        let requires_http2 = matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_) | Layer::H2(_)));
         let alpn: &[&[u8]] = if requires_http2 { &[b"h2"] } else { &[] };
         let tls_verifier = tls.then(|| certificate_verifier(skip_cert_verify, false)).transpose()?;
         let tls = tls_verifier.as_ref().map(|verifier| {
@@ -311,6 +321,10 @@ impl Transport {
             Some(Layer::HttpUpgrade(o)) => http_upgrade(stream, o, o.host.as_deref().unwrap_or(&self.default_host)).await,
             Some(Layer::HttpHeader(o)) => http_header(stream, o, o.host.as_deref().unwrap_or(&self.default_host)).await,
             Some(Layer::Grpc { service }) => grpc(stream, service, &self.default_host, self.tls.is_some()).await,
+            Some(Layer::H2(h2)) => {
+                let host = if h2.hosts.is_empty() { self.default_host.as_str() } else { &h2.hosts[rand::random::<usize>() % h2.hosts.len()] };
+                http2_stream(stream, &h2.path, host, self.tls.is_some()).await
+            }
             Some(Layer::Xhttp(x)) => {
                 let secure = self.tls.is_some() || self.reality.is_some();
                 xhttp(stream, x, x.host.as_deref().unwrap_or(&self.default_host), secure, self.reality.is_some()).await
@@ -579,6 +593,46 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
         if let Err(e) = result {
             debug!("grpc stream ended: {e:#}");
         }
+        let _ = iwr.shutdown().await;
+    });
+    Ok(crate::util::keep_stream(Box::new(app), tasks))
+}
+
+/// V2Ray's HTTP/2 transport: one `PUT <path>` whose request body carries the client's bytes
+/// and whose response body the server's, with no framing of their own.
+async fn http2_stream(stream: BoxStream, path: &str, authority: &str, tls: bool) -> Result<BoxStream> {
+    let (client, conn) = h2::client::handshake(stream).await?;
+    let mut tasks = StreamTasks::default();
+    tasks.spawn(async move {
+        if let Err(e) = conn.await { debug!("h2 connection closed: {e}"); }
+    });
+    let scheme = if tls { "https" } else { "http" };
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    let request = http::Request::builder().method("PUT").uri(format!("{scheme}://{authority}{path}")).body(())?;
+    let (response, mut send) = client.ready().await?.send_request(request, false)?;
+    let (app, inner) = tokio::io::duplex(64 * 1024);
+    let (mut ird, mut iwr) = tokio::io::split(inner);
+    tasks.spawn(async move {
+        let mut buf = vec![0u8; MAX_FRAME];
+        loop {
+            let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
+            if !send_h2(&mut send, bytes::Bytes::copy_from_slice(&buf[..n]), false).await { return; }
+        }
+        let _ = send.send_data(bytes::Bytes::new(), true);
+    });
+    tasks.spawn(async move {
+        let result: Result<()> = async {
+            let response = response.await?;
+            if response.status() != 200 { bail!("h2 transport refused: HTTP {} (check h2-opts path and host)", response.status()); }
+            let mut body = response.into_body();
+            while let Some(chunk) = body.data().await {
+                let chunk = chunk?;
+                let _ = body.flow_control().release_capacity(chunk.len());
+                iwr.write_all(&chunk).await?;
+            }
+            Ok(())
+        }.await;
+        if let Err(e) = result { debug!("h2 stream ended: {e:#}"); }
         let _ = iwr.shutdown().await;
     });
     Ok(crate::util::keep_stream(Box::new(app), tasks))
@@ -1409,3 +1463,56 @@ pub async fn through<T, F: std::future::Future<Output = Result<T>>>(wire: BoxStr
         Ok(result)
     }).await
 }
+
+#[cfg(test)]
+mod h2_tests {
+    use super::*;
+
+    /// A V2Ray HTTP/2 transport endpoint: one PUT whose body it echoes back, upper-cased.
+    async fn v2ray_h2(wire: BoxStream, seen: tokio::sync::oneshot::Sender<(String, String, String)>) {
+        let mut conn = h2::server::handshake(wire).await.unwrap();
+        let (request, mut respond) = conn.accept().await.unwrap().unwrap();
+        tokio::spawn(async move { while conn.accept().await.is_some() {} });
+        let _ = seen.send((request.method().to_string(), request.uri().path().to_string(), request.uri().authority().unwrap().to_string()));
+        let mut send = respond.send_response(http::Response::builder().status(200).body(()).unwrap(), false).unwrap();
+        let mut body = request.into_body();
+        while let Some(chunk) = body.data().await {
+            let chunk = chunk.unwrap();
+            let _ = body.flow_control().release_capacity(chunk.len());
+            send.send_data(bytes::Bytes::from(chunk.to_ascii_uppercase()), false).unwrap();
+        }
+        send.send_data(bytes::Bytes::new(), true).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_stream_rides_one_put_request_to_a_listed_host() {
+        let (wires, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+        let layer = Layer::H2(H2Opts { path: "/tunnel".into(), hosts: vec!["a.example".into(), "b.example".into()] });
+        let transport = Transport::new("server.example".into(), 443, false, None, false, Some(layer)).unwrap().with_test_wire(wires);
+        let (seen_tx, seen) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move { v2ray_h2(incoming.recv().await.unwrap(), seen_tx).await });
+        let mut stream = transport.connect().await.unwrap();
+        stream.write_all(b"hello over h2").await.unwrap();
+        let mut reply = [0u8; 13];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"HELLO OVER H2");
+        let (method, path, authority) = seen.await.unwrap();
+        assert_eq!((method.as_str(), path.as_str()), ("PUT", "/tunnel"));
+        assert!(["a.example", "b.example"].contains(&authority.as_str()), "{authority}");
+    }
+
+    #[test]
+    fn every_way_of_writing_it_reads_the_same() {
+        let (_, line) = crate::config::parse_proxy("V = vmess, h.example, 443, username=11111111-1111-1111-1111-111111111111, tls=true, h2=true, h2-path=/p, h2-host=a.example|b.example").unwrap();
+        let (_, again) = crate::config::parse_proxy(&line.to_line("V")).unwrap();
+        assert_eq!(format!("{line:?}"), format!("{again:?}"));
+        let yaml = "proxies:\n  - {name: V, type: vmess, server: h.example, port: 443, uuid: 11111111-1111-1111-1111-111111111111, alterId: 0, cipher: auto, tls: true, network: h2, h2-opts: {host: [a.example, b.example], path: /p}}\n";
+        let (nodes, skipped) = crate::yaml_nodes::parse(yaml).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert!(format!("{:?}", nodes[0].1).contains("H2(H2Opts { path: \"/p\", hosts: [\"a.example\", \"b.example\"] })"), "{:?}", nodes[0].1);
+        let link = "vless://11111111-1111-1111-1111-111111111111@h.example:443?security=tls&type=http&path=%2Fp&host=a.example%2Cb.example#V";
+        let (_, def) = crate::subscription::parse_link(link).unwrap();
+        assert!(format!("{def:?}").contains("H2(H2Opts { path: \"/p\", hosts: [\"a.example\", \"b.example\"] })"), "{def:?}");
+    }
+}
+

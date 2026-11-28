@@ -469,7 +469,6 @@ private struct ConfigPageProfileList: View {
                                 case .custom: EmptyView()
                                 case .smart:
                                     Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
-                                case .managed: Button("停止跟随来源…") { detach(name) }.disabled(active && !core.canChangeProfile)
                                 }
                                 Divider()
                                 Button("删除…", role: .destructive) { delete(name) }.disabled(active)

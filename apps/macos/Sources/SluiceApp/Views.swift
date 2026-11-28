@@ -23,7 +23,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "日志"
         case .dns: "DNS"
         case .profile: "配置"
-        case .extensions: "账号切换"
+        case .extensions: OptionalFeature.pageTitle(accounts: OptionalFeature.accounts.isOn())
         case .egressGuard: "出口守护"
         case .service: "代理服务"
         }
@@ -68,7 +68,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "内核输出"
         case .dns: "DNS 服务器、静态域名与 DNS 规则"
         case .profile: ""
-        case .extensions: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
+        case .extensions: OptionalFeature.pageSubtitle(accounts: OptionalFeature.accounts.isOn(), tokens: OptionalFeature.tokenUsage.isOn())
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
         case .service: "本机与局域网设备怎样连到 Sluice"
         }
@@ -84,6 +84,10 @@ enum Pane: String, CaseIterable, Identifiable {
         ("代理", [.policy, .nodes, .rule, .egressGuard]),
         ("扩展", [.extensions]),
     ]
+    /// Whether the page exists now: the 扩展 page only while an optional feature is on.
+    var isAvailable: Bool { self != .extensions || OptionalFeature.anyOn() }
+    /// The sidebar order of the pages that exist now (⌘1…⌘9, the command palette).
+    static var available: [Pane] { ordered.filter(\.isAvailable) }
     /// Pages of the 高级配置 window, in its sidebar order.
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
@@ -122,6 +126,9 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 /// The sidebar sits on the page colour with no divider, so it reads as part of the
 /// window rather than a separate panel. Selection is a white pill that slides.
 struct Sidebar: View {
+    // Read so the list follows 设置 → 扩展.
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @Binding var pane: Pane?
@@ -140,7 +147,7 @@ struct Sidebar: View {
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
             // own rows: same icons, type, spacing and sliding selection pill as before.
             List {
-                ForEach(Pane.sections, id: \.1) { title, panes in
+                ForEach(Pane.sections.map { ($0.0, $0.1.filter(\.isAvailable)) }.filter { !$0.1.isEmpty }, id: \.1) { title, panes in
                     ForEach(panes) { p in
                         // A group's title sits on top of its first row rather than in a system
                         // section header: the list keeps a minimum height and a gap for those
@@ -278,7 +285,7 @@ struct Sidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .appHelp(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.ordered.firstIndex(of: p) ?? 0) + 1)")
+        .appHelp(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.available.firstIndex(of: p) ?? 0) + 1)")
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? p : (hovered == p ? nil : hovered) } }
     }
 }
@@ -339,6 +346,9 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
+    private var featuresOn: Bool { accountsFeature || tokenFeature }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
     @State private var pageWidth: CGFloat = .infinity
@@ -398,7 +408,7 @@ struct MainView: View {
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
-                case .extensions: ExtensionsView()
+                case .extensions: if featuresOn { ExtensionsView() } else { ActivityView(pane: $pane, nodesIntent: $nodesIntent) }
                 case .egressGuard: EgressGuardPage()
                 case .service: ProxyServicePage()
                 }
@@ -410,7 +420,7 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
                     // ⌘1…⌘9 jump to panes in sidebar order.
-                    ForEach(Array(Pane.ordered.prefix(9).enumerated()), id: \.element) { i, p in
+                    ForEach(Array(Pane.available.prefix(9).enumerated()), id: \.element) { i, p in
                         Button("") { withAnimation(DS.spring) { pane = p } }
                             .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)

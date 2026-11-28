@@ -6,7 +6,7 @@
 
 ## 当前状态（2026-11-28）
 
-- **未发布、未提交**：内核降权第 4 步与出站套接字改由 netops 建立（2026-11-28，见“关键设计 → 内核降权”）。内核全部测试 756 项通过/1 忽略，clippy 通过；Swift 的 `SluiceHelperTests` 57 项通过。本机虚拟机里 T-86 全部通过；换网、休眠、旧 Helper 搭配新内核和网关模式还没验证。
+- **未发布**（已在 main）：内核降权第 4 步与出站套接字改由 netops 建立；断网保护拦住全部账户、守护使用统计、可选扩展、新手引导（2026-11-28，后几项未提交）。本机虚拟机 T-86 通过；换网、休眠和网关模式还没在真机验证。服务端 schema 14（`guard_usage`）需随下次服务器升级部署。
 
 - **未发布**：Claude 各账号共用 Code 会话改为“列表随账号移动”（2026-11-28，本机已装新版验证正常）。2.0.6 的链接方案只有本机用过，迁移代码已删除。
 
@@ -153,6 +153,7 @@
   - 没有节点的模板组在 `prune_empty_template_groups` 去掉。
   - 地区组带 `sluice-region`：已确认出口的节点按 `<配置>.conf.node-regions.json` 归类（`Config::node_regions`），否则按名称。
 - **兼容策略**（2026-11-27 改）：订阅节点以 mihomo 为准，只有两种结果：和 mihomo 一样使用，或者“暂不支持”并说明原因，不悄悄降级。`resources/mihomo-node-options.json` 是 mihomo 各类节点读取的参数（由 `scripts/ci/mihomo_options.py` 从其源码生成，每周检查）。`yaml_nodes::import` 对每个键：Sluice 读取的交给 `proxy`；等价默认值不计；性能参数（`is_degradable_option`、`DEGRADABLE_NESTED`）不使用并报告；mihomo 不读的去掉并报告（`node-ignored:<键>`，`kept` 的 `SkippedNode`）；mihomo 读而 Sluice 不支持的、以及无效取值让节点跳过，`failure_key` 报错误最先点名的参数（选项表内的项写作 `表.键`）。选项表内同样按 `NESTED` 判断。分享链接由各解析器读取，`Query` 记录读过的参数，没读的报告（空值和 `none` 不算），不支持的取值报错；`[Proxy]` 行在订阅里经 `config::parse_subscription_proxy` 忽略并报告未知参数，配置文件自己的行仍严格检查；sing-box 出站保持严格（sing-box 本身拒绝未知字段）。策略组仍按 `subscription::GROUP_COSMETIC/GROUP_DEGRADABLE` 分级。
+- **原生与外部程序的分界**（2026-11-28 定）：订阅里常见、协议稳定可互通验证、需要和 Sluice 深度配合（UDP、测速、出口守护、链路、复用）或影响新手默认体验的协议和传输，原生实现并与真实服务端互通验证；小众或私有协议、完整组网系统（tailscale、zerotier、easytier）、变化快的对抗性混淆和用户自己的程序，不原生做，由外部程序节点（`src/external.rs`）接入，订阅卡片对“暂不支持”的协议提示可用其客户端作外部程序节点。是否从外部程序升级为原生，看“导入兼容”上报的数量，有相当用户在用才做；组网系统默认一直走外部程序。
 - **兼容上报**：`# sluice-import-issues:` 的键由 `subscription::issue_key` 生成，只含族名和字段名。应用上报为 `import-compat`，后台在“报告 → 导入兼容”按键汇总（`/v1/admin/import-compat`）。
 - **订阅库第一版**：已删除（第 6 步）。只留 `SubscriptionLibrary.swift` 里读旧文件的 `entries(in:)`、`isReference`，给升级迁移用；内核遇到 `名称 = library` 直接报错，提示打开 Sluice 迁移。
 - **模板组的说明**：`GroupDef::note`（只在载入时设置，不解析）。`prune_empty_template_groups` 发现一个原本按地区组选择的模板组（如 AI）的地区组全被去掉时，标记 `regions-unavailable`；经 `/v1/policies` 和 `sluice catalog` 的 `note` 字段到应用，`PolicyGroup.noteText` 在策略页组卡片上显示。
@@ -206,7 +207,7 @@
 1. **代码审查的其余部分**：`3ab1c6b..53b7b8d` 的高风险部分已审（5 条发现全部修复）；`53b7b8d` 之后的内核改动看过 `yaml_nodes`、`subscription`、`guard`（无新发现，节点导入的问题由 mihomo 对照找到并修复）。其余约 2.7 万行（其余内核、界面、脚本与网站）未审，按“验证 → 代码审查”的方法分块继续。
 2. **恢复 CI**：被 GitHub 账单挡住，见“当前状态”。
 3. **长时间运行**：24 小时长跑 2026-11-27 13:00 起在本机运行（合并后的代码，`nice` 运行，二进制与日志在 `~/Library/Logs/Sluice/soak/`，日志 `soak-20261127.log`）；跑完看末尾的泄漏判断并记入开发记录。72 小时的那次另找机器空闲时跑。
-4. **需用户决定**（涉及界面结构与产品取舍，按约定改界面前先征得同意）：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计（要上传使用数据）。
+4. **需用户决定**（涉及界面结构与产品取舍，按约定改界面前先征得同意）：窗口结构（规则集、DNS、MITM 是否回到主窗口）。新手引导、可选扩展、守护使用统计已于 2026-11-28 完成。
 5. 本机做不了：内核降权第 5 步（真机验证）、Developer ID 签名与公证（需专用测试机和开发者账号）；支付回调（需支付服务商账号）。
 
 **J. 节点兼容**（2026-11-27 定：保留自有内核，只导入节点，以 mihomo 为参照；规则见“关键设计 → 兼容策略”）：
@@ -219,7 +220,7 @@
 3. 邮件守护“异常/无数据”：原因未确认。已知邮件预设匹配 `com.apple.webkit.networking`（Safari、邮件和所有内嵌网页共用的网络进程），Safari 的流量也会被这个守护接管，需要新版运行后看真实状态再定。
 
 **G. 工程质量的剩余项**：
-1. **内核降权**（设计见“关键设计 → 内核降权”）：第 4 步已完成，T-86 在本机虚拟机通过（2026-11-28）；还要验证换网、休眠、网关模式和旧 Helper 搭配新内核（S 系列，需真机）。之后可以考虑让断网保护也拦住 root 与系统账户进程（只放行内核的组和 netops），ICMP 仍不在 pf `user`/`group` 条件的范围内。
+1. **内核降权**（设计见“关键设计 → 内核降权”）：第 4 步已完成，断网保护已拦住 root 与系统账户（2026-11-28），T-86 在本机虚拟机通过；还要验证换网、休眠、网关模式（S 系列，需真机）。ICMP 不在 pf `user`/`group` 条件的范围内，断网保护不拦。
 2. **商业闭环**（暂缓，用户 2026-11-25 决定）：支付回调，取代管理员在后台手动确认付款。
 
 **D. 真实环境与发布**：
@@ -230,7 +231,7 @@
 - Developer ID 签名与公证（方法见 `docs/release.md`）：ad-hoc 签名下，能改写 Sluice.app 本体的程序仍可冒充它，只有 Developer ID 能根除。
 
 **E. 待定与小问题**（不阻塞）：
-- 账号页的快照仍读本机真实 Token 日志，数字持续变化；需要固定样本/注入存储后恢复此页面的稳定截图比较，见 2.0.6 发布记录。
+- 规则编辑器截图（`sheet-rule-and`）在一次全量运行里出现过差异，之后连跑 4 次未复现，原因未查。
 - 模板特例：TikTok 拒绝香港地址却留在“流媒体”（默认出口常是香港）。同类“拒绝某些地区”的服务要统一想办法（例如按服务声明要避开的地区，由模板生成对应的组或默认选项），用户 2026-11-26 决定以后再定。
 - 很多界面改动没有截图确认（开发记录里逐条写了）。截图基准图（`SnapshotBaseline`）现在能发现意外的变化，但新界面仍要人看一遍。
 
@@ -275,6 +276,36 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-28 核查本轮改动（外部节点、断网保护、可选扩展、使用统计）
+
+- **范围**：用户要求小众协议等有反馈再做，先保证已有改动完备、能正常使用。逐项检查后修了四处。
+- **外部程序节点**：① 清理不再使用的程序原来放在配置构建阶段，构建失败或新配置因订阅失败被拒绝时会停掉旧配置仍在用的程序，改到 `Reloader::install` 新配置生效之后；② 增强模式下程序连自己的服务器会进隧道、可能又被分给自己而成环，开着断网保护时它直连也会被拦——现在按可执行文件识别它的连接，直接 `DIRECT`（规则名 `EXTERNAL-PROGRAM`，测试 `the_programs_own_connections_leave_directly`）。
+- **断网保护**：配置文件属于 root 时内核不拆分、以 root 单进程运行，新规则会拦下它的出站；现在它同样设有效组为内核组，Helper 按进程的有效组识别后放行。
+- **可选扩展**：账号切换关闭后，之前发出的额度通知被点开时不再触发切换。
+- **使用统计**：补服务端请求级测试（正常 204、非法安装编号 400）。
+- **验证**：内核 719 项/1 忽略，clippy 通过；服务端 69 项通过；应用全量连跑 4 次，第一次有 1 项偶发失败（没捕获到名字），后 3 次全部通过；虚拟机 T-86 通过（10 MB 下载与 STUN 在 root 基线同样失败，脚本不计）。
+- **未验证**：系统扩展后端能否启动外部程序；后台“守护使用情况”表只做了脚本语法检查，没在浏览器里登录后台看过。
+
+### 2026-11-28 节点兼容：外部程序节点、HTTP/2 传输、routing-mark
+
+- **依据**：线上“导入兼容”上报暂不读取（用户决定先开发、有反馈再调整），按公开配置对照基线里仍“暂不支持”的项挑能做的先做。
+- **外部程序节点**：`src/external.rs`，`Name = external, exec=…, args=…, socks-port=…`。首次使用时启动、等端口就绪、经它的 SOCKS5 转发（`Upstream::with_program`），重载时结束不再使用的程序，内核退出时全部结束；只在严格解析里接受，订阅与模块带不进来。踩坑：内核主线程屏蔽了 SIGINT/SIGTERM/SIGHUP，子进程继承后结束不了，`pre_exec` 里解除。单元测试覆盖解析、按需启动、重载结束、订阅拒绝；端到端用 Python SOCKS5 程序经内核访问本机网页，内核退出后程序结束。
+- **HTTP/2 传输**：`transport::Layer::H2`（一次 `PUT`，`:authority` 从 `h2-host` 随机取），配置行 `h2=true, h2-path, h2-host`，YAML `network: h2` + `h2-opts`，分享链接 `net=h2`、`type=h2|http`。与 v2fly v2ray 5.53（Homebrew 安装，Xray 新版已移除该传输）互通：VMess、VLESS、Trojan 经 TLS + HTTP/2 访问本机网页均为 200。内存测试验证方法、路径与主机。
+- **routing-mark**：只在 Linux 生效，mihomo 在 macOS 同样忽略，按默认值处理。
+- **对照基线**：`scripts/ci/node-compat-baseline.json` 去掉已支持的三项。
+- **仍暂不支持**（mihomo 示例配置）：shadow-tls v1/v2（ss 与 snell）、snell 的 restls/jls、ss 的 jls 与 gost-plugin、SSR `auth_sha1_v4`、TUIC v4 `token`、mkcp、mekya、MASQUE 的 `private-key`、TrustTunnel 的 `health-check`、sudoku、shadowquic、easytier、tailscale、zerotier、gost-relay、rematch、`dns` 类型。
+- **验证**：内核 718 项/1 忽略，clippy 通过。未打包。
+
+### 2026-11-28 断网保护拦住全部账户、守护使用统计、可选扩展、新手引导
+
+- **断网保护**：pf 规则由 `user >= 501` 改为拦住所有账户（`block return out quick proto { tcp, udp } all`），只放行回环、本地网络、内核组 `CORE_GID` 和 Helper 内核的 utun。内核的出站套接字由 netops（root）代建，原来按 root 放行；先试过按线程改组（`pthread_setugid_np`），虚拟机里内核连接全部超时——macOS 记录套接字身份用的是进程凭据，不看线程。改为 netops 起内核后 `setegid(CORE_GID)`（用户仍是 root，保持“本地网络”隐私豁免）。`scripts/vm/t86.sh` 加 root 与系统账户直连被拒两项，T-86 通过（10 MB 下载与 STUN 在 root 单进程基线同样失败，是虚拟机网络问题，脚本不计）。开着断网保护时，不经隧道的系统服务（时间同步等）连不上外网，用户指南已写明。
+- **守护使用统计**：服务端 schema 14 加 `guard_usage`（每个安装每个预设一行，新报告替换旧的，保留 30 天），`POST /v1/guard/usage`（每安装每天最多 6 次），`GET /v1/admin/guard` 加 `usage`、`installations`，后台“守护主机审核”页加“守护使用情况”表。应用 `GuardUsageReporter` 每天随守护扫描上报预设与是否接管路由，开关“共享使用统计”（`guard.shareUsage`，默认开），只报预设编号，不报自建守护、节点、地址和流量。隐私页、`website/AUTH.md` 已写。
+- **可选扩展**：`OptionalFeatures.swift`，“账号切换”“Token 用量”默认关闭，“设置 → 扩展”开启；关闭时侧栏没有该页（两者都关时没有“扩展”分组）、没有账号桌面卡片与相关命令、不运行 `AccountUsageRefresh`、`ClaudeDesktopRestore`、`TokenUsageStore` 记录。只开用量时页名为“Token 用量”。
+- **新手引导**：`GettingStarted.swift`，首页“开始使用”清单三步（添加节点、选择分流方式、开启系统代理），按状态自动打勾；“自己写规则”记为已选（`gettingStarted.customRules`），起始配置自带的规则不算选择。命令面板“显示新手引导”重开。
+- **顺带删除**：`ProfileKind.managed`（跟随来源）在上一轮后已不可达，连同“停止跟随来源”“完整导入”等文案删除。
+- **账号页截图**：早已改为固定数据（见下方 11-28 的记录），连跑 5 次稳定；规则编辑器截图偶发一次差异，未复现，记入规划 E。
+- **验证**：内核 712 项/1 忽略，clippy 通过；服务端 68 项与 clippy 通过；应用全量 834 项/11 跳过/0 失败；首页、设置、菜单栏与桌面三组截图基准按新界面重录（浅色、深色都看过）。未打包。
 
 ### 2026-11-28 删除整份配置转换与旧配置写法
 

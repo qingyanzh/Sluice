@@ -5,9 +5,10 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Hashable {
-    case account, network, general, appearance, entry, desktop, menuBar, diagnostics
+    case account, network, general, appearance, entry, desktop, menuBar, diagnostics, features
     var title: String {
         switch self {
+        case .features: "扩展"
         case .account: "账户"
         case .network: "网络接管"
         case .general: "通用"
@@ -20,6 +21,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
     }
     var icon: String {
         switch self {
+        case .features: "puzzlepiece.extension"
         case .account: "person.crop.circle"
         case .network: "network"
         case .general: "gearshape"
@@ -164,11 +166,14 @@ struct LanguageCard: View {
 
 /// The desktop cards, each with its own switch and size.
 struct DesktopCardsSettingsCard: View {
+    @AppStorage(OptionalFeature.accounts.key) private var accounts = false
     var body: some View {
         VStack(spacing: 0) {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
-            Divider().padding(.leading, 64)
-            row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
+            if accounts {
+                Divider().padding(.leading, 64)
+                row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
+            }
             Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
                 .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.bottom, 16)
@@ -322,6 +327,8 @@ struct SettingsSectionContent: View {
             SettingsGroup(title: "应用入口") {
                         ApplicationVisibilitySettingsCard()
                     }
+        case .features:
+            OptionalFeatureSettings()
         case .desktop:
             SettingsGroup(title: "桌面卡片") {
                         DesktopCardsSettingsCard()
@@ -465,10 +472,10 @@ struct SettingsWindow: View {
 /// The settings window's subjects: what Sluice takes over, how it starts and looks, where it
 /// shows up, the account, and help when something goes wrong.
 enum SettingsWindowPane: String, CaseIterable {
-    case general, network, appearance, places, account, diagnostics
+    case general, network, appearance, places, features, account, diagnostics
 
     /// Sidebar blocks, as System Settings separates its subjects.
-    static let groups: [[SettingsWindowPane]] = [[.general, .network], [.appearance, .places], [.account, .diagnostics]]
+    static let groups: [[SettingsWindowPane]] = [[.general, .network], [.appearance, .places, .features], [.account, .diagnostics]]
 
     var title: String {
         switch self {
@@ -476,6 +483,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "网络接管"
         case .appearance: "外观"
         case .places: "菜单栏与桌面"
+        case .features: "扩展"
         case .account: "账户"
         case .diagnostics: "诊断与反馈"
         }
@@ -486,6 +494,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
+        case .features: "账号切换、Token 用量等可选功能，需要时开启"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }
@@ -496,6 +505,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "network"
         case .appearance: "circle.lefthalf.filled"
         case .places: "menubar.rectangle"
+        case .features: "puzzlepiece.extension"
         case .account: "person.crop.circle"
         case .diagnostics: "stethoscope"
         }
@@ -507,6 +517,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: ["系统代理", "增强模式", "辅助程序", "Helper", "TUN", "端口", "局域网", "自动", "开启代理", "proxy"]
         case .appearance: ["深色", "浅色", "主题", "dark", "light", "theme"]
         case .places: ["菜单栏", "Dock", "桌面卡片", "图标", "menu"]
+        case .features: ["账号切换", "Token", "ChatGPT", "Claude", "Codex", "扩展", "额度"]
         case .account: ["授权", "许可证", "登录", "license"]
         case .diagnostics: ["日志", "崩溃", "反馈", "报告", "诊断", "crash"]
         }
@@ -520,6 +531,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: [.network]
         case .appearance: [.appearance]
         case .places: [.entry, .menuBar, .desktop]
+        case .features: [.features]
         case .account: [.account]
         case .diagnostics: [.diagnostics]
         }

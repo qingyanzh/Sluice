@@ -207,7 +207,7 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         if let target = response.notification.request.content.userInfo["claudeSwitch"] as? String,
-           response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier, OptionalFeature.accounts.isOn() {
             Task { @MainActor in ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target) }
         }
         if let text = response.notification.request.content.userInfo["url"] as? String, let url = URL(string: text), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {

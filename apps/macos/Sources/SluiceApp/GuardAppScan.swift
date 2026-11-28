@@ -23,6 +23,7 @@ import Foundation
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(40))
             while !Task.isCancelled {
+                if let core = self?.core { await GuardUsageReporter.shared.sendIfDue(core.guardSettings.entries) }
                 await self?.scan()
                 try? await Task.sleep(for: .seconds(Self.interval))
             }
@@ -204,5 +205,45 @@ import Foundation
            let published = reply["published"] as? [Any], !published.isEmpty {
             GuardPresetFeed.shared.refreshNow()
         }
+    }
+}
+
+/// Which guards this installation uses, once a day (`POST /api/v1/guard/usage`): the preset of
+/// each guard and whether it takes over the route, under the same random installation id as
+/// the findings and no account. Guards of one's own (not from a preset) are not named. Off
+/// when “共享使用统计” is turned off (`guard.shareUsage`).
+@MainActor final class GuardUsageReporter {
+    static let shared = GuardUsageReporter()
+    static let enabledKey = "guard.shareUsage"
+    private static let sentKey = "guard.usageSentAt"
+
+    struct Item: Equatable, Encodable { let preset: String; let route: Bool }
+
+    static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+
+    /// The presets in use, each once; a guard that takes over the route counts as one.
+    nonisolated static func items(_ entries: [EgressGuardSettings.Entry]) -> [Item] {
+        var seen: [String: Bool] = [:]
+        var order: [String] = []
+        for entry in entries {
+            guard let id = entry.preset?.id else { continue }
+            if seen[id] == nil { order.append(id) }
+            seen[id] = (seen[id] ?? false) || entry.route
+        }
+        return order.map { Item(preset: $0, route: seen[$0] ?? false) }
+    }
+
+    func sendIfDue(_ entries: [EgressGuardSettings.Entry], now: Date = .now) async {
+        let defaults = UserDefaults.standard
+        guard Self.enabled, now.timeIntervalSince1970 - defaults.double(forKey: Self.sentKey) >= 86400 else { return }
+        struct Body: Encodable { let device: String; let presets: [Item] }
+        var request = URLRequest(url: LicenseManager.shared.apiBase.appendingPathComponent("v1/guard/usage"), timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
+        request.httpBody = try? JSONEncoder().encode(Body(device: GuardReporter.installID, presets: Self.items(entries)))
+        guard let (_, response) = try? await URLSession.sluiceServers.data(for: request),
+              (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) else { return }
+        defaults.set(now.timeIntervalSince1970, forKey: Self.sentKey)
     }
 }

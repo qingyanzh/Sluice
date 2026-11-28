@@ -3,12 +3,12 @@ import Darwin
 import SluiceHelperShared
 
 /// The egress guard's kill switch: a pf anchor under `com.apple/`, which the stock
-/// `/etc/pf.conf` evaluates. While it is on, TCP and UDP of user processes (uid >= 501) may
-/// only leave through the utun of the core this helper launched, or go to local networks;
-/// anything else is refused at once. System daemons are below 501 and keep working. The
-/// core's own connections pass by its account: a core that runs as root (an older layout, a
-/// root-owned profile) is below 501; one that runs as the profile's owner (`run --as-owner`)
-/// has the effective group `SluiceHelperInfo.coreGroup`, which only root can give, and that
+/// `/etc/pf.conf` evaluates. While it is on, TCP and UDP of every process, root and the
+/// system's own accounts included, may only leave through the utun of the core this helper
+/// launched, or go to local networks; anything else is refused at once. The core's own
+/// connections pass by their group: the core runs as the profile's owner (`run --as-owner`)
+/// with the effective group `SluiceHelperInfo.coreGroup`, which only root can give, and netops
+/// creates the core's egress sockets under that group too (`privileged::serve_sockets`); the
 /// group passes while the helper has confirmed it on the core netops started. It stays on
 /// when the core exits or crashes and across reboots (the helper loads it again at launch)
 /// until it is turned off explicitly.
@@ -57,14 +57,14 @@ enum KillSwitch {
             pass += "pass out quick proto { tcp, udp } all group \(group) flags any no state\n"
         }
         return """
-        # Sluice egress guard kill switch: user processes send TCP and UDP only through
-        # Sluice's own utun or to local networks.
+        # Sluice egress guard kill switch: every process sends TCP and UDP only through
+        # Sluice's own utun, as Sluice's core, or to local networks.
         table <sluice_local> const { \(localNetworks.joined(separator: ", ")) }
         # Loopback traverses pf in both directions. Stateful SYN-only passes can
-        # miss the listener's SYN-ACK and let the user rule below block it.
+        # miss the listener's SYN-ACK and let the rule below block it.
         pass out quick on lo0 proto { tcp, udp } all flags any no state
         \(pass)pass out quick proto { tcp, udp } to <sluice_local>
-        block return out quick proto { tcp, udp } user >= 501
+        block return out quick proto { tcp, udp } all
 
         """
     }
@@ -207,11 +207,11 @@ enum TunnelOwner {
     /// The core behind `pid`, the process the helper started. A split core is netops (root)
     /// with one child that runs as a user in `SluiceHelperInfo.coreGroup`: its utun counts
     /// only when netops, which created it, holds the same one. Otherwise `pid` is the whole
-    /// core, running as root.
+    /// core, running as root (a root-owned profile), also in that group.
     static func core(launched pid: pid_t) -> Core {
         let own = utun(of: pid)
         guard let child = children(of: pid).first(where: { identity(of: $0)?.group == SluiceHelperInfo.coreGroup }) else {
-            return Core(tunnel: own, group: nil)
+            return Core(tunnel: own, group: identity(of: pid)?.group == SluiceHelperInfo.coreGroup ? SluiceHelperInfo.coreGroup : nil)
         }
         let held = utun(of: child)
         return Core(tunnel: held != nil && held == own ? held : nil, group: SluiceHelperInfo.coreGroup)

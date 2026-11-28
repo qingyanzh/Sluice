@@ -10,6 +10,11 @@ window.SLUICE_ZH = {
   "admin.guardSignal": "建议复核",
   "admin.guardApprove": "批准发布",
   "admin.guardReject": "拒绝",
+  "admin.sec.guardUsage": "守护使用情况",
+  "admin.guardUsageHint": "近 30 天内上报的安装 {n} 台。只含开启了“共享使用统计”的安装，按随机安装编号计数，不关联账号。",
+  "admin.guardInstalls": "使用的安装数",
+  "admin.guardShare": "占比",
+  "admin.guardRoute": "其中接管路由",
 
   "nav.account": "我的账户", "account.signout": "退出登录",
   "admin.sideLoading": "正在读取服务状态…", "admin.sideStatus": "服务 {v}", "admin.keys": "键盘快捷键", "admin.role": "管理员",
@@ -133,6 +138,11 @@ window.SLUICE_EN = {
   "admin.guardSignal": "Review signal",
   "admin.guardApprove": "Approve",
   "admin.guardReject": "Reject",
+  "admin.sec.guardUsage": "Guard usage",
+  "admin.guardUsageHint": "{n} installations reported in the last 30 days. Only installations with usage sharing on, counted by random installation id, never linked to an account.",
+  "admin.guardInstalls": "Installations",
+  "admin.guardShare": "Share",
+  "admin.guardRoute": "Of which route",
 
   "admin.sideLoading": "Reading service status…", "admin.sideStatus": "Service {v}", "admin.keys": "Keyboard shortcuts", "admin.role": "Administrator",
   "admin.k.search": "Search everything", "admin.k.refresh": "Refresh this page", "admin.k.side": "Fold or unfold the sidebar", "admin.k.close": "Close details or dialogs",

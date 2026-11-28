@@ -207,8 +207,6 @@ enum ProfileKind: Equatable {
     case custom
     /// From a Sluice template (`template=true`), with nodes from the other subscriptions.
     case smart(template: String)
-    /// Loaded from these subscriptions on every update (`import-rules=true`).
-    case managed(sources: [String])
 
     static func of(_ text: String) -> ProfileKind {
         let lines = ConfigText.lines(of: "Subscription", in: text)
@@ -216,11 +214,7 @@ enum ProfileKind: Equatable {
            let equal = template.firstIndex(of: "=") {
             return .smart(template: StructuredConfig.trim(String(template[..<equal])))
         }
-        let sources = ConfigText.lines(of: "Subscription", in: text).compactMap { line -> String? in
-            guard let equal = line.firstIndex(of: "="), line[equal...].replacingOccurrences(of: " ", with: "").contains("import-rules=true") else { return nil }
-            return StructuredConfig.trim(String(line[..<equal]))
-        }
-        return sources.isEmpty ? .custom : .managed(sources: sources)
+        return .custom
     }
 
     /// The subscriptions whose groups and rules the profile follows.
@@ -228,7 +222,6 @@ enum ProfileKind: Equatable {
         switch self {
         case .custom: []
         case .smart(let template): [template]
-        case .managed(let sources): sources
         }
     }
 
@@ -236,7 +229,6 @@ enum ProfileKind: Equatable {
         switch self {
         case .custom: "自定义"
         case .smart: "智能配置"
-        case .managed: "跟随来源"
         }
     }
 }

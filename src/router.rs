@@ -82,6 +82,9 @@ pub struct Router {
     pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
     pub(crate) script_ports: Vec<u16>,
+    /// The programs behind external nodes (canonical paths): their own connections leave
+    /// directly, never back through a node (`crate::external`).
+    external_programs: HashSet<String>,
     maintenance: Arc<Maintenance>,
     rules: Vec<Rule>,
     rule_index: crate::rule_index::RuleIndex,
@@ -312,6 +315,10 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
         ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
         ProxyDef::Ssh(config) => Outbound::Ssh(config),
+        ProxyDef::External(program) => {
+            let transport = Transport::new("127.0.0.1".into(), program.port, false, None, false, None)?;
+            Outbound::Upstream(crate::upstream::Upstream::new(transport, crate::upstream::Protocol::Socks5, None, None)?.with_program(program))
+        }
         ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
             Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::Socks5, username, password)?)
         }
@@ -440,6 +447,10 @@ impl Router {
             #[cfg(test)]
             test_streams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
+            external_programs: cfg.proxies.iter().filter_map(|(_, def)| match def.underlying() {
+                ProxyDef::External(program) => Some(std::fs::canonicalize(&program.exec).map_or_else(|_| program.exec.clone(), |p| p.to_string_lossy().into_owned())),
+                _ => None,
+            }).collect(),
             script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
             maintenance: Arc::new(Maintenance::default()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
@@ -687,6 +698,10 @@ impl Router {
         let target = &resolved;
         if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
         if let Some(decision) = self.encrypted_dns_decision(target, ctx) { return Ok(decision); }
+        if !self.external_programs.is_empty() && { ctx.process().await; ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(|path| self.external_programs.contains(path)) } {
+            // An external node's program reaching its own server: through a node would loop.
+            return Ok(Decision { rule: "EXTERNAL-PROGRAM".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()], guard: None });
+        }
         // The guarded path is boxed: every caller embeds this future, and the checks (probes
         // through a node) are large; the unguarded path stays inline.
         if self.guard.is_empty() { return self.decide_unguarded(target, ctx).await; }

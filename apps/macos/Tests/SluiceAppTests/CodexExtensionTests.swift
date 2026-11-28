@@ -154,6 +154,10 @@ final class CodexExtensionTests: XCTestCase {
     @MainActor func testTwoAccountsFitCommonPaneWidthsWithoutHorizontalOverflow() {
         let manager = twoAccountPreview()
         for width: CGFloat in [620, 820] {
+            // `content` is read outside a view hierarchy, where its settings come from the test
+            // process's own standard defaults (never Sluice's).
+            for feature in OptionalFeature.allCases { UserDefaults.standard.set(true, forKey: feature.key) }
+            defer { for feature in OptionalFeature.allCases { UserDefaults.standard.removeObject(forKey: feature.key) } }
             let controller = NSHostingController(rootView: ExtensionsView(manager: manager).content.frame(width: width))
             let size = controller.sizeThatFits(in: NSSize(width: width, height: 2000))
             // The token section sits below the accounts; only the accounts' part is limited.

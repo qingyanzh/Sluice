@@ -8,6 +8,7 @@ struct ActivityView: View {
     @Environment(Core.self) var core
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
+    @AppStorage(GettingStartedStep.hiddenKey) private var gettingStartedHidden = false
     @State private var topBy = 0
 
     var body: some View { LiveScope(core.live) { liveBody } }
@@ -112,7 +113,8 @@ struct ActivityView: View {
                 Spacer(minLength: 12)
                 heroActions
             }
-            if !core.hasNodes {
+            GettingStartedCard(pane: $pane, nodesIntent: $nodesIntent).padding(.top, 16)
+            if !core.hasNodes && gettingStartedHidden {
                 Notice(tone: DS.info, icon: "globe.asia.australia", title: "尚未添加代理节点",
                        detail: "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接") {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()

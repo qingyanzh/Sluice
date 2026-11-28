@@ -33,6 +33,7 @@ struct EgressGuardView: View {
     @State private var pickingFromTile = false
     @State private var showingMorePresets = false
     @AppStorage(GuardReporter.enabledKey) private var shareFindings = true
+    @AppStorage(GuardUsageReporter.enabledKey) private var shareUsage = true
     @State private var error: String?
     @State private var revealReal = false
     /// Cards showing every allowed exit.
@@ -242,6 +243,8 @@ struct EgressGuardView: View {
                 OptionSeparator()
                 shareTile
                 OptionSeparator()
+                usageTile
+                OptionSeparator()
                 monitorTile
             }
             .glass()
@@ -290,6 +293,22 @@ struct EgressGuardView: View {
             }
             Spacer(minLength: 6)
             Toggle("", isOn: $shareFindings).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    /// Whether the guards in use are counted on the server (`GuardUsageReporter`); kept on this Mac.
+    private var usageTile: some View {
+        HStack(alignment: .top, spacing: 12) {
+            IconTile(symbol: "chart.bar", on: shareUsage, size: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("共享使用统计").font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Text("每天匿名上报启用了哪些服务的守护，用于决定预设的维护优先级")
+                    .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: $shareUsage).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
         }
         .padding(.horizontal, 16).padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .topLeading)

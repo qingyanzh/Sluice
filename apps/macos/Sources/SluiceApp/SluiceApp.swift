@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func installMenuBar(core: Core, openWindow: OpenWindowAction) {
         self.core = core
         if E2ELaunch.current == nil { core.startProxyKeeper() }
-        if E2ELaunch.current == nil { AccountUsageRefresh.shared.start(); TokenUsageStore.shared.startRecording(); ClaudeDesktopRestore.shared.start() }
+        OptionalFeatures.apply()
         openMainWindow = { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
         if problemObserver == nil {
             problemObserver = .value(initial: core.problemNotice != nil, { [weak core] in core?.problemNotice?.id }) { [weak self] id in
