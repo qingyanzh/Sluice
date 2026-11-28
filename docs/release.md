@@ -1,6 +1,6 @@
 # 发布流程
 
-当前正式发布版本为 `2.1.1`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+当前正式发布版本为 `2.1.2`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
@@ -26,7 +26,7 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 
 一次发布依次是：**改版本号 → 本地验证 → 打包三条 DMG → 生成官网更新源 → 部署到网关**。
 
-### 0.1 改版本号并提交
+### 0.1 改版本号
 
 版本号以根目录 `Cargo.toml` 的 `version` 为准，以下两处必须一致：
 
@@ -35,24 +35,25 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 
 `scripts/build-app.sh` 会把发布版本（`VERSION` 环境变量，缺省取 `Cargo.toml`）通过
 `SLUICE_VERSION` 戳进 Rust 内核（`build.rs` 读取），因此内核的崩溃报告、`Sluice/<版本>` 请求头都会
-与应用一致，无需额外操作。随后提交并推送：
-
-```bash
-git add -A && git commit -m "Release 0.1.14" && git push origin main
-```
+与应用一致，无需额外操作。同步更新 `Cargo.lock` 中的 `sluice` 包版本及 README 当前版本；检查与官网文件生成完成后统一提交。
 
 ### 0.2 验证
 
-发布的提交必须让 GitHub 上的 `CI` 工作流（`build`、`server`）全部通过；Actions 不可用时在本机跑同样的检查，全部通过才继续：
+发布源码应通过 GitHub `CI` 的 `build`、`server`；Actions 不可用时，按以下分工各检查一次，复用同一份源码和构建缓存：
 
 ```bash
 cargo deny check
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo build --release
-(cd apps/macos && SLUICE_CORE="$PWD/../../target/release/sluice" swift test)   # 含启动真实内核的测试，只用 127.0.0.1
-(cd server && cargo deny check && cargo test && cargo clippy --all-targets -- -D warnings)
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests')
+(cd server && cargo deny check)
+# 以下只在目标 Linux 上执行，不再在 macOS 重复服务端测试：
+(cd server && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo build --locked --release)
 ```
+
+遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。
+
+打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。本次 2.1.2 含服务端迁移 15，需要重建、验证数据库副本并重启。
 
 ### 0.3 打包三条 DMG（约 20–40 分钟）
 
@@ -83,7 +84,7 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 这一步会：把三份 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
 `appcast.xml` / `appcast-arm64.xml` / `appcast-x86_64.xml`，同时更新
 `website/download.html`、`website/index.html`、`website/assets/i18n.js` 里的版本号和 `?v=` 缓存参数。
-改动后的网页文件要一并提交推送。
+改动后的网页文件要与版本文件、发布文档统一提交推送。只暂存本次相关文件，保留无关的未跟踪文件；以该提交生成服务器源码归档，避免重复提交和构建。
 
 ### 0.5 部署到网关服务器
 
