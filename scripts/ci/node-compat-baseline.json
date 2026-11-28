@@ -23,7 +23,6 @@
    "differences": [
     "skipped:dns-out:node-type:dns",
     "skipped:easytier:node-type:easytier",
-    "skipped:en1-direct:node-option:routing-mark",
     "skipped:gost-relay-hop:node-type:gost-relay",
     "skipped:masque-h2:node-option:private-key",
     "skipped:masque-h3-l4proxy:node-option:private-key",
@@ -41,7 +40,6 @@
     "skipped:tailscale:node-type:tailscale",
     "skipped:trusttunnel:node-option:health-check",
     "skipped:tuic:node-option:token",
-    "skipped:vmess-h2:node-option:h2-opts",
     "skipped:vmess-mekya:node-option:mekya-opts",
     "skipped:vmess-mkcp:node-option:mkcp-opts",
     "skipped:zerotier:node-type:zerotier"
@@ -60,14 +58,10 @@
    "differences": []
   },
   "node-compat-links": {
-   "differences": [
-    "skipped:VMess h2:node-option:network"
-   ]
+   "differences": []
   },
   "node-compat-links-base64": {
-   "differences": [
-    "skipped:VMess h2:node-option:network"
-   ]
+   "differences": []
   },
   "qichiyuhub_rule-config_mihomo_config_config": {
    "differences": []

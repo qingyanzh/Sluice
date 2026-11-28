@@ -295,4 +295,21 @@ final class GuardReconciliationTests: XCTestCase {
             XCTAssertFalse(preset.owns(app: "com.openaifake.client"))
         }
     }
+
+    func testUsageNamesEachPresetOnceAndLeavesOwnGuardsOut() {
+        var route = EgressGuardSettings.Entry(name: "claude"); route.route = true
+        let entries = [EgressGuardSettings.Entry(name: "claude"), route, EgressGuardSettings.Entry(name: "chatgpt"), EgressGuardSettings.Entry(name: "我的工具")]
+        XCTAssertEqual(GuardUsageReporter.items(entries), [.init(preset: "claude", route: true), .init(preset: "chatgpt", route: false)])
+    }
+}
+
+final class GettingStartedTests: XCTestCase {
+    func testEachStepIsReadFromTheState() {
+        let fresh = GettingStartedStep.all(hasNodes: false, smart: false, customChosen: false, proxyOn: false)
+        XCTAssertEqual(fresh.map(\.id), [.nodes, .routing, .proxy])
+        XCTAssertTrue(fresh.allSatisfy { !$0.done })
+        XCTAssertEqual(GettingStartedStep.all(hasNodes: true, smart: true, customChosen: false, proxyOn: false).map(\.done), [true, true, false])
+        XCTAssertEqual(GettingStartedStep.all(hasNodes: true, smart: false, customChosen: true, proxyOn: true).map(\.done), [true, true, true],
+                       "writing rules oneself is a choice too")
+    }
 }

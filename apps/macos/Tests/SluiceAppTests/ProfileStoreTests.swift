@@ -63,12 +63,9 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.nodes)), ["@Air/HK": "trojan|hk.example|443"])
     }
 
-    func testProfileKindComesFromSubscriptionsThatLoadRules() {
+    func testProfileKindIsSmartOnlyWithATemplate() {
         XCTAssertEqual(ProfileKind.of("[Subscription]\nAir = policy-path=\"https://a.example/sub\"\n[Rule]\nFINAL,DIRECT\n"), .custom)
-        let managed = "[Subscription]\nAir = policy-path=\"https://a.example/clash.yaml\", import-groups=true, import-rules=true\nNodes = policy-path=\"https://b.example/sub\"\n[Rule]\nSUBSCRIPTION-RULES,Air\nFINAL,默认出口\n"
-        XCTAssertEqual(ProfileKind.of(managed), .managed(sources: ["Air"]))
-        XCTAssertEqual(ProfileKind.of(managed).label, "跟随来源")
-        XCTAssertEqual(ProfileKind.of("# import-rules=true in a comment\n[Rule]\nFINAL,DIRECT\n"), .custom)
+        XCTAssertEqual(ProfileKind.of("# template=true in a comment\n[Rule]\nFINAL,DIRECT\n"), .custom)
     }
 
     func testSmartProfilesFollowTheirTemplateAndRulesCanBeSkipped() {

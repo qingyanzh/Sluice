@@ -175,6 +175,7 @@ fn main() {
                 std::thread::spawn(|| {
                     // Last resort for stuck tasks/cleanup; process exit also closes utun.
                     std::thread::sleep(std::time::Duration::from_secs(8));
+                    sluice::external::stop_all();
                     std::process::exit(1);
                 });
                 sysnet::request_shutdown();
@@ -192,6 +193,7 @@ fn main() {
         // Dropping run first drops SystemGuard, restoring routes/DNS before runtime shutdown.
     });
     runtime.shutdown_timeout(std::time::Duration::from_millis(500));
+    sluice::external::stop_all();
     if let Err(e) = result {
         // A closed stderr (the app already gone) must not turn an error exit into a panic.
         // The last line is the classified problem the app shows (`problem::fatal_line`).

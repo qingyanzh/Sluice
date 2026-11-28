@@ -160,7 +160,8 @@ enum SystemWidgets {
         guard let core else { return }
         for kind in DesktopCardKind.allCases {
             panels[kind]?.setFloating(defaults.bool(forKey: kind.floatingKey))
-            let on = Self.isEnabled(kind, defaults: defaults)
+            // The accounts card belongs to the accounts feature (设置 → 扩展).
+            let on = Self.isEnabled(kind, defaults: defaults) && (kind != .accounts || OptionalFeature.accounts.isOn(defaults))
             if on, panels[kind] == nil { show(kind, core: core) }
             else if !on, let panel = panels.removeValue(forKey: kind) {
                 tokens.removeValue(forKey: kind)?.forEach(NotificationCenter.default.removeObserver)

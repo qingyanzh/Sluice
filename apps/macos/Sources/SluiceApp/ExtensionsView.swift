@@ -49,6 +49,8 @@ struct ExtensionsView: View {
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
     @State private var page = ExtensionPage.chatGPT
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
 
     /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
     @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil) {
@@ -60,17 +62,18 @@ struct ExtensionsView: View {
         ScrollView { content }
         .paneHeader {
             // One row: which tool on the left, the desktop card on the right.
-            PaneHeader(title: Pane.extensions.title, subtitle: Pane.extensions.subtitle) {
+            PaneHeader(title: OptionalFeature.pageTitle(accounts: accountsFeature),
+                       subtitle: OptionalFeature.pageSubtitle(accounts: accountsFeature, tokens: tokenFeature)) {
                 GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
                                selection: $page)
                     .frame(width: 220).accessibilityLabel("账号工具")
-            } trailing: { DesktopCardToggle(kind: .accounts) }
+            } trailing: { if accountsFeature { DesktopCardToggle(kind: .accounts) } }
         }
         .task {
-            if page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
+            if accountsFeature && page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
         }
         // The token logs are read whichever tool is shown, and kept current while the page is open.
-        .task { await tokens.keepFresh() }
+        .task(id: tokenFeature) { if tokenFeature { await tokens.keepFresh() } }
         .alert(String(format: L("切换到 %@"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
@@ -109,21 +112,25 @@ struct ExtensionsView: View {
 
     private var codexContent: some View {
         VStack(alignment: .leading, spacing: DS.sectionGap) {
-            AccountExtensionCard(manager: manager, tool: .chatGPT)
-            if let error = manager.error {
-                Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
-                    Button("关闭") { manager.error = nil }.glassButton()
+            if accountsFeature {
+                AccountExtensionCard(manager: manager, tool: .chatGPT)
+                if let error = manager.error {
+                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
+                        Button("关闭") { manager.error = nil }.glassButton()
+                    }
                 }
-            }
-            if manager.waitingForDesktopLogin {
-                Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 ChatGPT 登录新账号"),
-                       detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
-                    Button("取消等待") { manager.cancel() }.glassButton()
+                if manager.waitingForDesktopLogin {
+                    Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 ChatGPT 登录新账号"),
+                           detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
+                        Button("取消等待") { manager.cancel() }.glassButton()
+                    }
                 }
+                if manager.installed && manager.enabled { accountsSection }
             }
-            if manager.installed && manager.enabled { accountsSection }
             // Read from Codex's own logs: shown with or without the extension.
-            TokenUsageSection(tool: .codex, report: codexTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
+            if tokenFeature {
+                TokenUsageSection(tool: .codex, report: codexTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
+            }
         }
     }
 
@@ -136,7 +143,7 @@ struct ExtensionsView: View {
 
     /// This account's tokens, when its sessions can be told from the other saved accounts'.
     private func codexTokenNote(_ account: CodexAccount) -> String? {
-        guard tokens.updatedAt != nil, !account.usesAPIKey else { return nil }
+        guard tokenFeature, tokens.updatedAt != nil, !account.usesAPIKey else { return nil }
         let accounts = savedAccounts
         return TokenReport.tokens(tokens.weekTotal(.codex) { TokenUsageStore.isCodexAccount($0, account, among: accounts) })
     }

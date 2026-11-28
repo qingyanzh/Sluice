@@ -1339,6 +1339,10 @@
         table.innerHTML = head("admin.guardPreset", "admin.guardHost", "admin.guardDevices", "admin.lastActive", "") + (page.reported_hosts.length ? page.reported_hosts.map((h, i) =>
           `<tr><td>${esc(h.preset)}</td><td class="mono">${esc(h.host)}</td><td>${esc(num(h.devices))}${h.devices >= page.quorum ? ` <span class="badge warn">${esc(T("admin.guardSignal"))}</span>` : ""}</td><td>${esc(ago(h.last_seen))}</td>
           <td class="actions"><button class="btn btn-primary" data-guard-review="${i}" data-status="active">${esc(T("admin.guardApprove"))}</button><button class="btn btn-secondary" data-guard-review="${i}" data-status="retired">${esc(T("admin.guardReject"))}</button></td></tr>`).join("") : empty(5));
+        const usage = page.usage || [], total = page.installations || 0;
+        $("[data-guard-usage-hint]", root).textContent = T("admin.guardUsageHint").replace("{n}", num(total));
+        $("[data-guard-usage]", root).innerHTML = head("admin.guardPreset", "admin.guardInstalls", "admin.guardShare", "admin.guardRoute") + (usage.length ? usage.map((u) =>
+          `<tr><td>${esc(u.preset)}</td><td>${esc(num(u.devices))}</td><td>${esc(total ? Math.round(u.devices * 100 / total) + "%" : "—")}</td><td>${esc(num(u.route))}</td></tr>`).join("") : empty(4));
         $$("[data-guard-review]", table).forEach((button) => { button.onclick = async () => {
           const host = page.reported_hosts[Number(button.dataset.guardReview)];
           await busy(button, async () => {

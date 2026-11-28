@@ -1931,6 +1931,8 @@
 "移除后按普通规则转发，可能直连" = "Its traffic then follows the rules and may go direct";
 "默认拦截 UDP，应用将回退至 TCP" = "UDP is blocked by default; apps fall back to TCP";
 "共享发现" = "Share Findings";
+"共享使用统计" = "Share Usage";
+"每天匿名上报启用了哪些服务的守护，用于决定预设的维护优先级" = "Reports anonymously once a day which services are guarded, to prioritise preset upkeep";
 "%@（系统服务）" = "%@ (system service)";
 "%@ 后台服务" = "%@ background service";
 
@@ -2106,7 +2108,6 @@
 "上传峰值" = "Peak upload";
 "合计" = "Total";
 "占比" = "Share";
-"停止跟随来源…" = "Stop Following Source…";
 "停止跟随" = "Stop Following";
 "「%@」停止跟随来源？" = "Stop “%@” following its source?";
 "策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销" = "Groups and rules become local entries you can edit freely, but no longer update with the source. Nodes still update with the subscription, and your node choices are kept. This cannot be undone";
@@ -2121,7 +2122,6 @@
 "切换配置" = "Switch Profile";
 "新建配置…" = "New Profile…";
 "管理配置…" = "Manage Profiles…";
-"完整导入 · 跟随来源" = "Imported · follows source";
 "切换配置会放弃「配置文件」中未保存的修改" = "Switching discards unsaved changes in Profile File";
 "放弃修改并切换" = "Discard and Switch";
 "编辑规则" = "Edit Rules";
@@ -2146,7 +2146,7 @@
 "无法保存出口地区：" = "Could not save exit regions: ";
 "已确认 %lld 个节点的出口地区" = "Confirmed the exit region of %lld nodes";
 "已确认 %lld 个节点的出口地区，%lld 个节点没有查到" = "Confirmed the exit region of %lld nodes; %lld could not be looked up";
-"暂不支持 %@ 协议" = "%@ protocol not supported yet";
+"暂不支持 %@ 协议，可用其客户端作外部程序节点" = "%@ protocol not supported yet; its own client can serve as an external program node";
 "暂不支持 %@" = "%@ not supported yet";
 "节点参数无效" = "invalid node settings";
 "smux 多路复用" = "smux multiplexing";
@@ -2557,7 +2557,6 @@
 "在 Finder 中显示配置文件" = "Show the profile file in Finder";
 "复制 Sluice 规则" = "Copy Sluice's rules";
 "复制为本地规则，不再随模板更新" = "A copy of your own, no longer updated with the template";
-"完整导入：策略组和规则跟随来源更新" = "Full import: groups and rules follow their source";
 "当前配置：%@，%@" = "Current profile: %@, %@";
 "把 Sluice 维护的策略组和规则复制成这份配置自己的内容，之后自由修改，不再自动更新" = "Copy Sluice's groups and rules into this profile to edit freely; they stop updating";
 "指定订阅" = "Chosen subscriptions";
@@ -2580,7 +2579,6 @@
 "订阅 %@" = "Subscriptions %@";
 "读缓存占全部输入的比例，越高越省" = "Share of input read from the cache; higher is cheaper";
 "调整节点…" = "Choose Nodes…";
-"跟随 %@" = "Follows %@";
 "这份配置的策略组、地区组和自动选择仅从这些节点中选择" = "This profile's groups, region groups and auto-selection choose only from these nodes";
 "配置决定流量如何分流，节点由所有配置共用" = "A profile decides how traffic is routed; nodes live in the library every profile shares";
 
@@ -2867,7 +2865,6 @@
 "概览" = "Overview";
 
 "智能" = "Smart";
-"完整导入" = "Full import";
 "查找页面、策略组、节点和操作  ⌘K" = "Find pages, policy groups, nodes and actions  ⌘K";
 "增强模式没有运行，断网保护保持开启" = "Enhanced mode is not running; the kill switch stays on";
 "受守护的应用不会直连。修复后重新开启增强模式；要恢复直连，关闭增强模式或在出口守护页关闭断网保护" = "Guarded apps will not connect directly. Fix the problem and turn enhanced mode on again; to connect directly, turn enhanced mode off or turn the kill switch off on the Egress Guard page";
@@ -3300,3 +3297,20 @@
 "HTTPS 解密、清除请求与重载配置" = "HTTPS decryption, clearing requests and reloading the profile";
 "点击节点切换" = "Click a node to switch";
 "启动代理后可切换" = "Start the proxy to switch";
+"账号切换、Token 用量等可选功能，需要时开启" = "Optional features such as account switching and token usage, on when you want them";
+"保存并切换 ChatGPT 与 Claude 桌面端的账号，显示额度、额度提醒与账号桌面卡片" = "Save and switch ChatGPT and Claude desktop accounts, with quotas, quota alerts and the accounts desktop card";
+"读取 Codex 与 Claude Code 的本机日志，按日、周、月统计 Token 用量" = "Reads Codex and Claude Code logs on this Mac and totals token usage by day, week and month";
+"ChatGPT 与 Claude 的账号与额度" = "ChatGPT and Claude accounts and quotas";
+"Codex 与 Claude Code 的 Token 用量" = "Token usage of Codex and Claude Code";
+"开始使用" = "Get Started";
+"已完成 %lld/%lld" = "%lld of %lld done";
+"不再显示" = "Don’t Show Again";
+"导入机场订阅，或粘贴单个节点的分享链接" = "Import a subscription, or paste a single node’s share link";
+"选择分流方式" = "Choose How to Route";
+"新手用智能配置，规则由 Sluice 维护；也可以自己写规则" = "New users take a smart profile, with rules kept by Sluice; or write rules yourself";
+"让浏览器和大多数应用经过 Sluice，第一次需要批准辅助程序" = "Sends browsers and most apps through Sluice; the helper needs approval the first time";
+"自己写规则" = "Write Rules";
+"新建智能配置" = "New Smart Profile";
+"未完成" = "Not done";
+"显示新手引导" = "Show Getting Started";
+"首页的开始使用清单：添加节点、选择分流方式、开启系统代理" = "The home page checklist: add nodes, choose routing, turn on the system proxy";

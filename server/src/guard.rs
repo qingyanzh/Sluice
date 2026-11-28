@@ -34,11 +34,14 @@ const REPORT_WINDOW: i64 = 30 * 86400;
 const MAX_ITEMS: usize = 50;
 const PER_IP_HOUR: usize = 30;
 const PER_DEVICE_DAY: usize = 48;
+/// Installations report usage once a day; a few more allow for restarts.
+const PER_DEVICE_USAGE_DAY: usize = 6;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/guard/presets", get(presets))
         .route("/v1/guard/reports", post(report))
+        .route("/v1/guard/usage", post(usage))
         .route("/v1/admin/guard", get(admin_list).post(admin_set))
 }
 
@@ -233,6 +236,40 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
     Ok(published)
 }
 
+#[derive(Deserialize)]
+pub struct UsageItem {
+    pub preset: String,
+    /// The guard takes over the route (`route=true`) rather than only watching.
+    #[serde(default)]
+    pub route: bool,
+}
+
+/// One installation's guards in use, replacing what it reported before. Rows older than the
+/// report window are dropped, so counts are installations seen within the last 30 days.
+pub fn record_usage(store: &Store, device: &str, presets: &[UsageItem], now: i64) -> anyhow::Result<()> {
+    let mut db = store.db();
+    let tx = db.transaction()?;
+    tx.execute("DELETE FROM guard_usage WHERE device = ?1", [device])?;
+    let mut seen = std::collections::HashSet::new();
+    for item in presets.iter().filter(|i| is_preset(&i.preset) && seen.insert(i.preset.as_str())) {
+        tx.execute("INSERT INTO guard_usage (device, preset, route, last_seen) VALUES (?1, ?2, ?3, ?4)",
+                   params![device, item.preset, item.route, now])?;
+    }
+    tx.execute("DELETE FROM guard_usage WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Installations seen within the window per preset, and how many of them take over the route.
+pub fn usage_counts(store: &Store, now: i64) -> anyhow::Result<Vec<Value>> {
+    let db = store.db();
+    let mut stmt = db.prepare("SELECT preset, COUNT(*), SUM(route) FROM guard_usage WHERE last_seen >= ?1 GROUP BY preset ORDER BY COUNT(*) DESC, preset")?;
+    let rows = stmt.query_map([now - REPORT_WINDOW], |r| Ok(json!({
+        "preset": r.get::<_, String>(0)?, "devices": r.get::<_, i64>(1)?, "route": r.get::<_, i64>(2)?,
+    })))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Merges the seed shipped with the site, when one is found.
 pub fn seed(store: &Store) {
     // Compose bakes the site into /srv/website; systemd installs it to /srv/sluice/website.
@@ -287,8 +324,7 @@ struct Reports {
 
 async fn report(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<Reports>) -> ApiResult {
     let lang = lang(&headers);
-    let device_ok = (8..=64).contains(&body.device.len()) && body.device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    if !device_ok || body.items.len() > MAX_ITEMS {
+    if !device_ok(&body.device) || body.items.len() > MAX_ITEMS {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
     }
     // Used only for the in-memory rate limit, never stored.
@@ -303,6 +339,29 @@ async fn report(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<
     let published = record_reports(&s.store, &body.device, &body.items, crate::now()).map_err(|e| ApiError::internal(lang, e))?;
     let revision = revision(&s.store).map_err(|e| ApiError::internal(lang, e))?;
     Ok(Json(json!({ "published": published, "revision": revision })).into_response())
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    /// The same random id as the reports; not linked to any account.
+    device: String,
+    presets: Vec<UsageItem>,
+}
+
+async fn usage(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<Usage>) -> ApiResult {
+    let lang = lang(&headers);
+    if !device_ok(&body.device) || body.presets.len() > MAX_ITEMS {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
+    }
+    if let Err(wait) = s.limits.check(&format!("guard-usage:{}", body.device), PER_DEVICE_USAGE_DAY, std::time::Duration::from_secs(86400)) {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", lang).retry(wait));
+    }
+    record_usage(&s.store, &body.device, &body.presets, crate::now()).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+fn device_ok(device: &str) -> bool {
+    (8..=64).contains(&device.len()) && device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -325,7 +384,12 @@ async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
         })))?.collect())
         .map_err(|e| ApiError::internal(lang, e))?;
     let revision: i64 = db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0)).map_err(|e| ApiError::internal(lang, e))?;
-    Ok(Json(json!({ "revision": revision, "items": items, "reported_hosts": pending, "quorum": HOST_QUORUM })).into_response())
+    let installations: i64 = db.query_row("SELECT COUNT(DISTINCT device) FROM guard_usage WHERE last_seen >= ?1", [crate::now() - REPORT_WINDOW], |r| r.get(0))
+        .map_err(|e| ApiError::internal(lang, e))?;
+    drop(db);
+    let usage = usage_counts(&s.store, crate::now()).map_err(|e| ApiError::internal(lang, e))?;
+    Ok(Json(json!({ "revision": revision, "items": items, "reported_hosts": pending, "quorum": HOST_QUORUM,
+                    "usage": usage, "installations": installations })).into_response())
 }
 
 #[derive(Deserialize)]
@@ -367,6 +431,20 @@ mod tests {
     use super::*;
 
     fn store() -> Store { Store::open(":memory:").unwrap() }
+
+    #[test]
+    fn usage_counts_installations_per_preset_and_a_new_report_replaces_the_old() {
+        let s = store();
+        let item = |preset: &str, route: bool| UsageItem { preset: preset.into(), route };
+        record_usage(&s, "device-aaaa", &[item("claude", true), item("chatgpt", false), item("claude", false), item("Bad!", false)], 1000).unwrap();
+        record_usage(&s, "device-bbbb", &[item("claude", false)], 1000).unwrap();
+        let counts = usage_counts(&s, 1000).unwrap();
+        assert_eq!(counts, vec![json!({"preset": "claude", "devices": 2, "route": 1}), json!({"preset": "chatgpt", "devices": 1, "route": 0})]);
+        record_usage(&s, "device-aaaa", &[item("gemini", false)], 2000).unwrap();
+        let counts = usage_counts(&s, 2000).unwrap();
+        assert_eq!(counts, vec![json!({"preset": "claude", "devices": 1, "route": 0}), json!({"preset": "gemini", "devices": 1, "route": 0})]);
+        assert!(usage_counts(&s, 2000 + REPORT_WINDOW + 1).unwrap().is_empty(), "only the last 30 days count");
+    }
 
     #[test]
     fn the_seed_is_served_in_the_feed_format_with_a_revision() {
@@ -438,6 +516,21 @@ mod tests {
         let app = |value: &str| ReportItem { preset: "chatgpt".into(), kind: "app".into(), value: value.into() };
         let published = record_reports(&s, "device-0001", &[app("com.openai.client"), app("com.openaifake.client")], 2).unwrap();
         assert_eq!(published, vec![json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.client"})]);
+    }
+
+    #[tokio::test]
+    async fn usage_reports_are_taken_and_bad_ones_refused() {
+        use tower::ServiceExt;
+        let service = std::sync::Arc::new(crate::account::Service {
+            store: store(), mailer: crate::mail::Mailer::Memory(Default::default()), limits: Default::default(), config: crate::account::Config::test(),
+        });
+        let post = |body: Value| axum::http::Request::post("/v1/guard/usage").header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string())).unwrap();
+        let ok = crate::account::router(service.clone()).oneshot(post(json!({"device": "install-0001", "presets": [{"preset": "claude", "route": true}]}))).await.unwrap();
+        assert_eq!(ok.status(), StatusCode::NO_CONTENT);
+        assert_eq!(usage_counts(&service.store, crate::now()).unwrap(), vec![json!({"preset": "claude", "devices": 1, "route": 1})]);
+        let bad = crate::account::router(service).oneshot(post(json!({"device": "x", "presets": []}))).await.unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

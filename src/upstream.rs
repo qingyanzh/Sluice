@@ -12,6 +12,8 @@ pub struct Upstream {
     protocol: Protocol,
     username: Option<String>,
     password: Option<String>,
+    /// The program behind an external node, started before the first connection.
+    program: Option<std::sync::Arc<crate::external::Program>>,
 }
 
 impl Upstream {
@@ -24,9 +26,18 @@ impl Upstream {
             }
             if matches!(protocol, Protocol::HttpConnect | Protocol::H2Connect) && user.contains(':') { bail!("HTTP proxy username cannot contain a colon"); }
         }
-        Ok(Self { transport, protocol, username, password })
+        Ok(Self { transport, protocol, username, password, program: None })
+    }
+    /// An external node: its program is started (and waited for) before each connection.
+    pub fn with_program(mut self, program: crate::external::Program) -> Self {
+        self.program = Some(std::sync::Arc::new(program));
+        self
+    }
+    async fn program_ready(&self) -> Result<()> {
+        match &self.program { Some(program) => program.ensure().await, None => Ok(()) }
     }
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
+        self.program_ready().await?;
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             let wire = self.transport.connect().await.context("connect to upstream proxy")?;
             match self.protocol {
@@ -62,6 +73,7 @@ impl Upstream {
     pub async fn open_udp<F, Fut>(&self, server: &Target, path: F) -> Result<crate::udp::UdpPipe>
     where F: FnOnce(Target) -> Fut, Fut: std::future::Future<Output = Result<crate::udp::UdpPipe>> {
         if !matches!(self.protocol, Protocol::Socks5) { bail!("HTTP CONNECT cannot carry UDP"); }
+        self.program_ready().await?;
         let mut control = self.transport.connect().await?;
         let mut relay = tokio::time::timeout(std::time::Duration::from_secs(10), self.socks_command(&mut control, 3, &Target::new("0.0.0.0", 0))).await??;
         if matches!(relay.host, crate::util::Host::Ip(ip) if ip.is_unspecified()) { relay.host = server.host.clone(); }

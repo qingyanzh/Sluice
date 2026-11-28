@@ -39,6 +39,8 @@ struct ClaudeAccountsView: View {
     @State private var label = ""
     @State private var pendingLogin: UUID?
     @ObservedObject private var tokens = TokenUsageStore.shared
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
 
     private var profiles: [Profile] {
         (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []
@@ -63,75 +65,79 @@ struct ClaudeAccountsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.sectionGap) {
-            AccountExtensionCard(manager: extensionManager, tool: .claude,
-                                 feedback: feedback, operationInProgress: opening)
-            if let error = extensionManager.error {
-                Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
-                    Button("关闭") { extensionManager.error = nil }.glassButton()
-                }
-            }
-
-            if let launchError {
-                Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(launchError)) {
-                    Button("关闭") { self.launchError = nil }.glassButton()
-                }
-            }
-            if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
-                let text = ClaudeQuotaWatch.text(advice) { displayLabel(destination(forKey: $0)) }
-                Notice(tone: advice.exhausted ? DS.fail : DS.warn, icon: "gauge.with.dots.needle.67percent",
-                       title: text.title, detail: text.hint) {
-                    if let target = advice.target {
-                        Button(String(format: L("切换到 %@"), displayLabel(destination(forKey: target)))) {
-                            switching = destination(forKey: target)
-                        }.glassButton(prominent: true)
+            if accountsFeature {
+                AccountExtensionCard(manager: extensionManager, tool: .claude,
+                                     feedback: feedback, operationInProgress: opening)
+                if let error = extensionManager.error {
+                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
+                        Button("关闭") { extensionManager.error = nil }.glassButton()
                     }
                 }
-            }
-            if pendingLogin != nil {
-                Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
-                       detail: L("登录后自动读取邮箱、套餐和额度")) {
-                    Button("取消等待") { pendingLogin = nil }.glassButton()
-                }
-            }
 
-            if enabled && extensionManager.installed {
-                VStack(alignment: .leading, spacing: DS.gap) {
-                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
-                                        refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
-                                        capture: { Task { await captureAccount() } },
-                                        add: { Task { await addAccount() } },
-                                        refresh: { try await refreshStatus() },
-                                        open: {
-                                            Task {
-                                                if ClaudeDesktopSession.focusRunningApplication() {
-                                                    if let active = await detectCurrent() {
-                                                        _ = try? await refresher.inspectClaude(active.storageKey, allowInteraction: true)
-                                                        current = active
+                if let launchError {
+                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(launchError)) {
+                        Button("关闭") { self.launchError = nil }.glassButton()
+                    }
+                }
+                if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
+                    let text = ClaudeQuotaWatch.text(advice) { displayLabel(destination(forKey: $0)) }
+                    Notice(tone: advice.exhausted ? DS.fail : DS.warn, icon: "gauge.with.dots.needle.67percent",
+                           title: text.title, detail: text.hint) {
+                        if let target = advice.target {
+                            Button(String(format: L("切换到 %@"), displayLabel(destination(forKey: target)))) {
+                                switching = destination(forKey: target)
+                            }.glassButton(prominent: true)
+                        }
+                    }
+                }
+                if pendingLogin != nil {
+                    Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
+                           detail: L("登录后自动读取邮箱、套餐和额度")) {
+                        Button("取消等待") { pendingLogin = nil }.glassButton()
+                    }
+                }
+
+                if enabled && extensionManager.installed {
+                    VStack(alignment: .leading, spacing: DS.gap) {
+                        SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
+                                            refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
+                                            capture: { Task { await captureAccount() } },
+                                            add: { Task { await addAccount() } },
+                                            refresh: { try await refreshStatus() },
+                                            open: {
+                                                Task {
+                                                    if ClaudeDesktopSession.focusRunningApplication() {
+                                                        if let active = await detectCurrent() {
+                                                            _ = try? await refresher.inspectClaude(active.storageKey, allowInteraction: true)
+                                                            current = active
+                                                        }
+                                                    } else {
+                                                        await openDesktop(lastDestination, replacingCurrent: false)
                                                     }
-                                                } else {
-                                                    await openDesktop(lastDestination, replacingCurrent: false)
                                                 }
-                                            }
-                                        },
-                                        extra: AnyView(quotaMenu))
-                    if defaultLabel.isEmpty && profiles.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("暂无已保存账号").font(DS.label)
-                            Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
-                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass()
-                    }
-                    SavedAccountsGrid {
-                        if !defaultLabel.isEmpty {
-                            accountCard(destination: .standard, profile: nil)
+                                            },
+                                            extra: AnyView(quotaMenu))
+                        if defaultLabel.isEmpty && profiles.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("暂无已保存账号").font(DS.label)
+                                Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
+                            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass()
                         }
-                        ForEach(profiles) { profile in
-                            accountCard(destination: .saved(profile.id), profile: profile)
+                        SavedAccountsGrid {
+                            if !defaultLabel.isEmpty {
+                                accountCard(destination: .standard, profile: nil)
+                            }
+                            ForEach(profiles) { profile in
+                                accountCard(destination: .saved(profile.id), profile: profile)
+                            }
                         }
-                    }
-                }.disabled(pendingLogin != nil || extensionManager.blocksInput)
+                    }.disabled(pendingLogin != nil || extensionManager.blocksInput)
+                }
             }
             // Read from Claude Code's own logs: shown with or without the extension.
-            TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
+            if tokenFeature {
+                TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
+            }
         }
         .disabled(opening)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
@@ -249,7 +255,7 @@ struct ClaudeAccountsView: View {
     /// The Claude app's Code tokens of the last 7 days while this account was the open one.
     private func claudeTokenNote(_ destination: Destination) -> String? {
         let timeline = ClaudeAccountTimeline.load()
-        guard tokens.updatedAt != nil else { return nil }
+        guard tokenFeature, tokens.updatedAt != nil else { return nil }
         let email = usage[destination.storageKey]?.email?.lowercased()
         return TokenReport.tokens(tokens.weekTotal(.claude) {
             let key = TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: soleAccountKey)

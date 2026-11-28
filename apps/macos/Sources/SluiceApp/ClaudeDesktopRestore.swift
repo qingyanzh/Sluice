@@ -22,6 +22,11 @@ final class ClaudeDesktopRestore {
     private var observers: [NSObjectProtocol] = []
     private var restoring = false
 
+    func stop() {
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        observers.removeAll()
+    }
+
     func start() {
         guard observers.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter

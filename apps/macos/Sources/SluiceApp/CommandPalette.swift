@@ -17,6 +17,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case desktopCard(DesktopCardKind, Bool)
         case newProfile
         case addNodes(NodesIntent)
+        case gettingStarted
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -60,6 +61,8 @@ enum CommandPaletteModel {
         var hasGuards = false
         var guardCardShown = false
         var accountCardShown = false
+        /// 设置 → 扩展 has account switching on (the accounts card belongs to it).
+        var accountsFeature = false
     }
 
     static func commands(_ s: Snapshot) -> [PaletteCommand] {
@@ -93,9 +96,13 @@ enum CommandPaletteModel {
         out.append(PaletteCommand(id: "card.guard", section: .action, title: s.guardCardShown ? "隐藏出口守护卡片" : "在桌面显示出口守护卡片",
                                   subtitle: "守护状态与最近一次拦截", icon: "lock.shield",
                                   keywords: "desktop card widget 桌面 卡片 出口守护", action: .desktopCard(.guardStatus, !s.guardCardShown)))
-        out.append(PaletteCommand(id: "card.accounts", section: .action, title: s.accountCardShown ? "隐藏账号卡片" : "在桌面显示账号卡片",
-                                  subtitle: "ChatGPT 与 Claude 的当前账号和额度", icon: "person.crop.rectangle.stack",
-                                  keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
+        if s.accountsFeature {
+            out.append(PaletteCommand(id: "card.accounts", section: .action, title: s.accountCardShown ? "隐藏账号卡片" : "在桌面显示账号卡片",
+                                      subtitle: "ChatGPT 与 Claude 的当前账号和额度", icon: "person.crop.rectangle.stack",
+                                      keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
+        }
+        out.append(PaletteCommand(id: "getting-started", section: .action, title: "显示新手引导", subtitle: "首页的开始使用清单：添加节点、选择分流方式、开启系统代理",
+                                  icon: "list.bullet.clipboard", keywords: "getting started onboarding guide 新手 引导 开始使用", action: .gettingStarted))
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
         if !s.busy {
@@ -107,7 +114,7 @@ enum CommandPaletteModel {
                                       icon: "server.rack", keywords: "add node share link paste 添加 节点 链接", action: .addNodes(.node)))
         }
         // The subscriptions view lives on the nodes page but is still worth finding by name.
-        for pane in Pane.ordered + [.subscriptions] {
+        for pane in Pane.available + [.subscriptions] {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
                                       icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
         }
@@ -177,7 +184,8 @@ struct CommandPalette: View {
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.subscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
-            guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts))
+            guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts),
+            accountsFeature: OptionalFeature.accounts.isOn())
     }
 
     var body: some View {
@@ -313,6 +321,9 @@ struct CommandPalette: View {
         switch command.action {
         case .pane(let target): withAnimation(DS.spring) { pane = NodesPage.open(target) }
         case .newProfile: core.requestedProfileSheet = .create
+        case .gettingStarted:
+            UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
+            withAnimation(DS.spring) { pane = .activity }
         case .addNodes(let intent): core.requestedNodesIntent = intent
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)

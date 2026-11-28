@@ -602,6 +602,13 @@ fn truthy(v: Option<&String>) -> bool {
 }
 
 /// `type=ws` plus `path`/`host` query parameters, shared by vless:// and trojan://.
+/// `h2` / `http` transport hosts: comma separated in share links, `|` inside Sluice.
+fn h2_layer(path: Option<String>, host: Option<String>) -> Result<Layer> {
+    let hosts: Vec<String> = host.map(|h| h.split(',').map(str::trim).filter(|h| !h.is_empty()).map(String::from).collect()).unwrap_or_default();
+    if hosts.iter().any(|h| h.contains(['|', '"'])) { bail!("h2 host contains | or \""); }
+    Ok(Layer::H2(crate::transport::H2Opts { path: path.filter(|p| !p.is_empty()).unwrap_or_else(|| "/".into()), hosts }))
+}
+
 fn layer_from_query(q: &Query) -> Result<Option<Layer>> {
     match q.get("type").map(String::as_str) {
         None | Some("tcp") if q.get("headertype").map(String::as_str) == Some("http") => Ok(Some(Layer::HttpHeader(WsOpts {
@@ -620,6 +627,7 @@ fn layer_from_query(q: &Query) -> Result<Option<Layer>> {
             host: q.get("host").cloned().filter(|h| !h.is_empty()),
             headers: Vec::new(),
         }))),
+        Some("h2" | "http") => Ok(Some(h2_layer(q.get("path").cloned(), q.get("host").cloned())?)),
         Some("grpc") => {
             // `mode=gun` is gRPC's ordinary mode, what Sluice speaks; only `multi` is left out.
             if q.map.get("mode").is_some_and(|m| m.eq_ignore_ascii_case("gun")) { q.get("mode"); }
@@ -698,6 +706,7 @@ fn parse_vmess(body: &str) -> Result<LinkNode> {
         Some("httpupgrade") => {
             Some(Layer::HttpUpgrade(WsOpts { path: field("path").unwrap_or_else(|| "/".into()), host: field("host"), headers: Vec::new() }))
         }
+        Some("h2" | "http") => Some(h2_layer(field("path"), field("host"))?),
         Some("grpc") => Some(Layer::Grpc { service: field("path").unwrap_or_default() }),
         Some("xhttp" | "splithttp") => {
             let mode = XhttpMode::parse(field("type").as_deref().filter(|t| *t != "none").unwrap_or(""))?;
@@ -1928,6 +1937,10 @@ mod tests {
         assert_eq!(key_from_error(&format!("{error:#}")), "node-option:security");
         let vmess = format!("vmess://{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD,
             format!(r#"{{"v":"2","ps":"H2","add":"v.example","port":"443","id":"{uuid}","net":"h2","tls":"tls"}}"#)));
+        let (_, def, ignored) = parse_link_reporting(&vmess).unwrap();
+        assert!(ignored.is_empty() && format!("{def:?}").contains("H2(H2Opts"), "{def:?} {ignored:?}");
+        let vmess = format!("vmess://{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD,
+            format!(r#"{{"v":"2","ps":"Q","add":"v.example","port":"443","id":"{uuid}","net":"quic","tls":"tls"}}"#)));
         let error = parse_link_reporting(&vmess).unwrap_err();
         assert_eq!(key_from_error(&format!("{error:#}")), "node-option:network");
     }

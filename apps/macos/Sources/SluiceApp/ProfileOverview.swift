@@ -54,7 +54,6 @@ struct ProfileOverviewCard: View {
                     .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
                     Button("取消托管…", action: detach).glassButton().disabled(!core.canChangeProfile)
                         .appHelp("把 Sluice 维护的策略组和规则复制成这份配置自己的内容，之后自由修改，不再自动更新")
-                case .managed: Button("停止跟随来源…", action: detach).glassButton().disabled(!core.canChangeProfile)
                 case .custom: Button("编辑规则") { core.requestedPane = .rule }.glassButton()
                 }
             }
@@ -65,7 +64,6 @@ struct ProfileOverviewCard: View {
     private var headline: String {
         switch kind {
         case .smart: L("智能配置：策略组和规则由 Sluice 托管，随模板自动更新，只需选择节点")
-        case .managed: L("完整导入：策略组和规则跟随来源更新")
         case .custom: L("自定义配置：策略组、规则与 DNS 由这份配置定义")
         }
     }
@@ -80,7 +78,6 @@ struct ProfileOverviewCard: View {
                     loaded.map { String(format: L("版本 %@"), $0.versionText) },
                     loaded.map(\.sourceText) ?? L("自动更新"),
                     groups > 0 ? String(format: L("%lld 个策略组"), groups) : nil].compactMap { $0 }.joined(separator: " · ")
-        case .managed(let sources): return String(format: L("跟随 %@"), sources.joined(separator: "、"))
         case .custom:
             let config = StructuredConfig(text)
             return String(format: L("自定义 · %lld 个策略组 · %lld 条规则"), config.groups.count, config.rules.count)

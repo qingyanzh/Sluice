@@ -52,6 +52,10 @@ final class TokenUsageStore: ObservableObject {
         recorder = Task { [weak self] in await self?.keepFresh(every: .seconds(300)) }
     }
 
+    func stopRecording() {
+        recorder?.cancel(); recorder = nil
+    }
+
     /// Tokens of the last 7 days (today included) that `matches` picks out.
     func weekTotal(_ tool: TokenTool, matching matches: (TokenEvent) -> Bool) -> Int {
         let now = now()

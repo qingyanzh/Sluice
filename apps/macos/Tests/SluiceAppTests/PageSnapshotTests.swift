@@ -65,7 +65,8 @@ final class PageSnapshotTests: XCTestCase {
             // Not the extension installed on this Mac, nor its token logs: no extension at a fixed
             // path (shown on the page; /var/empty holds nothing) and fixed usage at a fixed time.
             ("extensions", AnyView(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
-                                                  tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))),
+                                                  tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow))
+                                        .defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
@@ -172,6 +173,12 @@ final class PageSnapshotTests: XCTestCase {
     static let tokenNow = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15))!
 
     /// Thirty days of Codex usage up to `tokenNow`, four models a day.
+    /// Both optional features on, in the test's own defaults (设置 → 扩展).
+    static func featuresOn(_ defaults: UserDefaults) -> UserDefaults {
+        for feature in OptionalFeature.allCases { defaults.set(true, forKey: feature.key) }
+        return defaults
+    }
+
     static func tokenEvents() -> [TokenEvent] {
         (0..<30).flatMap { day -> [TokenEvent] in
             let date = Calendar.current.date(byAdding: .day, value: -day, to: tokenNow)!

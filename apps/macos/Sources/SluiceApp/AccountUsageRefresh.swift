@@ -139,6 +139,11 @@ final class AccountUsageRefresh: ObservableObject {
         }
     }
 
+    func stop() {
+        task?.cancel(); task = nil
+        codexTask?.cancel(); codexTask = nil
+    }
+
     /// The system or the display went to sleep (true) or woke (false).
     func setPaused(_ asleep: Bool) { paused = asleep }
 

@@ -47,7 +47,8 @@ fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
         "smux" => value.as_mapping().is_some()
             && value.get("enabled").is_none_or(explicitly_disabled),
         "interface-name" | "dialer-proxy" => value.as_str() == Some(""),
-        "routing-mark" => value.as_i64() == Some(0) || value.as_str() == Some("0"),
+        // SO_MARK exists only on Linux; mihomo on macOS sets nothing for it either.
+        "routing-mark" => true,
         "ip-version" => matches!(value.as_str(), Some("" | "dual")),
         "udp-over-tcp" if kind == "ss" => explicitly_disabled(value),
         "global-padding" | "authenticated-length" if kind == "vmess" => explicitly_disabled(value),
@@ -93,9 +94,9 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint", "smux"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint", "smux"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "http-opts", "alpn", "client-fingerprint", "smux"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "alpn", "client-fingerprint", "smux"],
+        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "alpn", "client-fingerprint", "smux"],
+        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "http-opts", "alpn", "client-fingerprint", "smux"],
+        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "alpn", "client-fingerprint", "smux"],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
         "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
@@ -212,6 +213,18 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                 }
             }
             Ok(Some(Layer::HttpHeader(opts_http)))
+        }
+        Some("h2") => {
+            let opts = v.get("h2-opts");
+            let hosts = match opts.and_then(|o| o.get("host")) {
+                None => Vec::new(),
+                Some(value) => match value.as_sequence() {
+                    Some(list) => list.iter().map(|h| h.as_str().map(str::to_string).ok_or_else(|| anyhow!("h2-opts host must be text"))).collect::<Result<_>>()?,
+                    None => vec![value.as_str().ok_or_else(|| anyhow!("h2-opts host must be text"))?.to_string()],
+                },
+            };
+            if hosts.iter().any(|h| h.contains(['|', ',', '"'])) { bail!("h2-opts host contains | , or \""); }
+            Ok(Some(Layer::H2(crate::transport::H2Opts { path: opts.and_then(|o| s(o, "path")).unwrap_or_else(|| "/".into()), hosts })))
         }
         Some("grpc") => Ok(Some(Layer::Grpc {
             service: v.get("grpc-opts").and_then(|o| s(o, "grpc-service-name")).unwrap_or_default(),
@@ -901,12 +914,12 @@ mod tests {
   - {name: Hysteria2, type: hysteria2, server: proxy.test, port: 443, password: private-fixture}
   - {name: InvalidObfs, type: hysteria2, server: proxy.test, port: 443, password: private-fixture, obfs: salamander}
   - {name: AnyTLS, type: anytls, server: proxy.test, port: 443, password: private-fixture}
-  - {name: UnknownActiveOption, type: socks5, server: proxy.test, port: 1080, routing-mark: 42}
+  - {name: UnknownActiveOption, type: socks5, server: proxy.test, port: 1080, ip-version: ipv6}
 "#;
         let (nodes, skipped) = parse(yaml).unwrap();
         assert_eq!(nodes.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["SS", "Trojan", "Hysteria2", "AnyTLS"]);
         assert_eq!(skipped.len(), 4, "{skipped:?}");
-        for reason in ["missing uuid", "transport", "missing obfs-password", "routing-mark"] {
+        for reason in ["missing uuid", "transport", "missing obfs-password", "ip-version"] {
             assert!(skipped.iter().any(|error| error.contains(reason)), "{reason}: {skipped:?}");
         }
         assert!(!skipped.iter().any(|n| n.contains("private-fixture")));
@@ -998,7 +1011,7 @@ mod tests {
             assert_eq!(keys, expected, "{extra}");
         }
         for (extra, key) in [
-            ("encryption: custom", "encryption"), ("packet-addr: true", "packet-addr"), ("routing-mark: 42", "routing-mark"),
+            ("encryption: custom", "encryption"), ("packet-addr: true", "packet-addr"),
             ("ip-version: ipv6", "ip-version"), ("ech-opts: {enable: true}", "ech-opts"), ("smux: {enabled: true, protocol: yamux}", "smux.protocol"),
             ("smux: {enabled: true, brutal-opts: {enabled: true}}", "smux.brutal-opts"), ("network: grpc, grpc-opts: {grpc-service-name: s, ping-interval: 5}", "grpc-opts.ping-interval"),
             ("network: kcp", "network"), ("tls: null", "tls"), ("skip_cert_verify: maybe", "skip-cert-verify"),

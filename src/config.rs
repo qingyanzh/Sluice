@@ -68,6 +68,8 @@ pub enum ProxyDef {
     TrustTunnel(crate::trust_tunnel::Config),
     Snell(crate::snell::Config),
     Ssh(crate::ssh::SshConfig),
+    /// A program the user runs, reached through its SOCKS5 port (`crate::external`).
+    External(crate::external::Program),
     Tuic(crate::tuic::Tuic),
     Juicity(crate::juicity::Juicity),
     Mieru(crate::mieru::Mieru),
@@ -226,6 +228,7 @@ impl ProxyDef {
             Self::Ssh(config) => (&config.server, &config.port),
             Self::Ssr(config) => (&config.server, &config.port),
             Self::Direct(_) => return crate::util::Target::new("0.0.0.0", 0),
+            Self::External(program) => return crate::util::Target::new("127.0.0.1", program.port),
             Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
             | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
             | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
@@ -259,6 +262,11 @@ impl ProxyDef {
                 parts.push("grpc=true".into());
                 parts.push(format!("grpc-service-name={service}"));
             }
+            if let Some(Layer::H2(h)) = layer {
+                parts.push("h2=true".into());
+                parts.push(format!("h2-path={}", h.path));
+                if !h.hosts.is_empty() { parts.push(format!("h2-host={}", h.hosts.join("|"))); }
+            }
             if let Some(Layer::Xhttp(x)) = layer {
                 parts.push("xhttp=true".into());
                 parts.push(format!("xhttp-path={}", x.path));
@@ -286,6 +294,7 @@ impl ProxyDef {
             ProxyDef::TrustTunnel(config) => parts.extend(config.parts()),
             ProxyDef::Snell(config) => parts.extend(config.parts()),
             ProxyDef::Ssh(config) => parts.extend(config.parts()),
+            ProxyDef::External(program) => parts.extend(program.parts()),
             ProxyDef::Tuic(config) => parts.extend(config.parts()),
             ProxyDef::Juicity(config) => parts.extend(config.parts()),
             ProxyDef::Mieru(config) => parts.extend(config.parts()),
@@ -706,6 +715,26 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         }
         else { Ok(s.to_string()) }
     };
+    if parts[0].eq_ignore_ascii_case("external") {
+        // A program to run: only a profile's own lines may name one, never a subscription.
+        if lenient { bail!("a subscription may not name an external program"); }
+        let mut params = HashMap::new();
+        for p in &parts[1..] {
+            let (k, v) = split_kv(p)?;
+            params.insert(k.to_ascii_lowercase(), value(v)?);
+        }
+        let udp_disabled = match params.remove("udp").as_deref() {
+            None | Some("true" | "1") => false,
+            Some("false" | "0") => true,
+            Some(_) => bail!("udp must be true or false"),
+        };
+        let def = ProxyDef::External(crate::external::Program::parse(&mut params)?);
+        let def = if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
+        let mut unknown: Vec<String> = params.into_keys().collect();
+        unknown.sort_unstable();
+        if !unknown.is_empty() { bail!("unsupported external parameter(s): {}", unknown.join(", ")); }
+        return Ok((name.to_string(), def, unknown));
+    }
     if parts[0].eq_ignore_ascii_case("direct") {
         let mut params = HashMap::new();
         for p in &parts[1..] {
@@ -755,7 +784,10 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         })
     } else { None };
     let mut take = |k: &str| params.remove(k);
-    let layer = if matches!(take("grpc").as_deref(), Some("true" | "1")) {
+    let layer = if matches!(take("h2").as_deref(), Some("true" | "1")) {
+        let hosts = take("h2-host").map(|h| h.split('|').map(str::trim).filter(|h| !h.is_empty()).map(String::from).collect()).unwrap_or_default();
+        Some(Layer::H2(crate::transport::H2Opts { path: take("h2-path").unwrap_or_else(|| "/".into()), hosts }))
+    } else if matches!(take("grpc").as_deref(), Some("true" | "1")) {
         Some(Layer::Grpc { service: take("grpc-service-name").ok_or_else(|| anyhow!("grpc=true needs grpc-service-name"))? })
     } else if matches!(take("xhttp").as_deref(), Some("true" | "1")) {
         let mut x = XhttpOpts { path: take("xhttp-path").unwrap_or_else(|| "/".into()), host: take("xhttp-host"), ..Default::default() };
