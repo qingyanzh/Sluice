@@ -3302,7 +3302,9 @@
 "复制订阅文件" = "Copy subscription file";
 "稍后重试" = "Retry later";
 "Claude 各账号已共用 Code 会话" = "Claude accounts now share Code sessions";
-"已合并为一份会话列表，切换账号后可继续原会话" = "Merged into one session list; continue a session after switching accounts";
+"会话列表已随当前账号移动，切换账号后可继续原会话" = "The session list moved to the current account; sessions continue after switching";
+"Claude 有 %lld 次未能保存 Code 会话" = "Claude failed to save Code sessions %lld times";
+"Claude 写入会话列表失败，重启后这些会话可能不在列表中" = "Claude could not write its session list; these sessions may be missing after a restart";
 "Code 会话未能共用" = "Code sessions not shared";
 "会话目录未完成合并，下次切换时继续" = "Session folders were not fully merged; the next switch continues";
 "合并 Code 会话时有 %lld 项移到一旁" = "%lld items set aside while merging Code sessions";

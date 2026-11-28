@@ -46,9 +46,16 @@ echo "== $VM at $(vm_ip)"
 vm_wait_ssh
 
 remote=sluice-t86
-vm_ssh "rm -rf ~/$remote && mkdir -p ~/$remote/logs"
+vm_ssh "rm -rf ~/$remote && mkdir -p ~/$remote/logs ~/$remote/ci"
 vm_scp "$core" "$helper" scripts/tun-check.sh scripts/record-core-cdhash.sh scripts/vm/t86.sh "$remote/"
 vm_scp examples/tun-test.conf "$remote/tun-test.conf"
+# tun-check.sh reads the API token through ci/api_auth.sh beside it.
+vm_scp scripts/ci/api_auth.sh "$remote/ci/"
+# The guest pings this Mac's LAN address through its tunnel: the host answers it itself, while
+# a proxy running here need not pass ICMP to the internet.
+host_iface=$(netstat -rn -f inet | awk '$1 == "default" && $NF !~ /^(utun|bridge|lo)/ { print $NF; exit }')
+host_ip=$(ipconfig getifaddr "$host_iface" 2>/dev/null || true)
+vm_ssh "echo '$host_ip' > ~/$remote/host-ip"
 
 echo "== running T-86 in the guest (about 3 minutes)"
 # Detached in the guest: the test changes the guest's routes and DNS while it runs, and an SSH

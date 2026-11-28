@@ -61,6 +61,11 @@ struct Request { id: u64, op: Op }
 #[derive(Debug, Serialize, Deserialize)]
 struct Reply { id: u64, result: std::result::Result<String, String>, fd: bool }
 
+/// A plain socket for one of the core's own connections (`egress_socket`), on its own
+/// channel so a route command or a process scan never holds up a connection.
+#[derive(Debug, Serialize, Deserialize)]
+struct SocketRequest { id: u64, v6: bool, udp: bool }
+
 // ------------------------------------------------------------------ classification
 
 /// Whether `program args` changes the system (and so needs root), as opposed to reading it.
@@ -447,6 +452,21 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
     Ok(())
 }
 
+/// netops's answer to `egress_socket`: an unbound, unconnected TCP or UDP socket, nothing
+/// else (no address, no option), until the core closes the channel.
+pub fn serve_sockets(stream: UnixStream) {
+    use socket2::{Domain, Socket, Type};
+    while let Ok((request, _)) = receive::<SocketRequest>(&stream) {
+        let socket = Socket::new(if request.v6 { Domain::IPV6 } else { Domain::IPV4 }, if request.udp { Type::DGRAM } else { Type::STREAM }, None);
+        let (result, fd) = match socket {
+            Ok(socket) => (Ok(String::new()), Some(OwnedFd::from(socket))),
+            Err(e) => { report(format_args!("could not create a socket: {e}")); (Err(e.to_string()), None) }
+        };
+        let reply = Reply { id: request.id, result, fd: fd.is_some() };
+        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() { break; }
+    }
+}
+
 fn open_utun_local(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(OwnedFd, String)> {
     use std::os::fd::IntoRawFd;
     let mut c = tun::Configuration::default();
@@ -463,6 +483,7 @@ fn open_utun_local(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(Owned
 struct Remote { stream: Mutex<UnixStream>, next: std::sync::atomic::AtomicU64 }
 
 static REMOTE: OnceLock<Remote> = OnceLock::new();
+static SOCKETS: OnceLock<Remote> = OnceLock::new();
 
 /// Sends privileged operations to netops over `fd` (a connected Unix socket) from now on.
 pub fn connect(fd: RawFd) -> Result<()> {
@@ -475,9 +496,14 @@ pub fn remote() -> bool { REMOTE.get().is_some() }
 
 fn call(op: Op) -> Result<(String, Option<OwnedFd>)> {
     let remote = REMOTE.get().ok_or_else(|| anyhow!("not connected to netops"))?;
+    exchange(remote, |id| Request { id, op })
+}
+
+/// One request and its reply on `remote`'s channel.
+fn exchange<R: Serialize>(remote: &Remote, request: impl FnOnce(u64) -> R) -> Result<(String, Option<OwnedFd>)> {
     let stream = remote.stream.lock();
     let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    send(&stream, &Request { id, op }, None)?;
+    send(&stream, &request(id), None)?;
     let (reply, fd): (Reply, Option<OwnedFd>) = receive(&stream)?;
     ensure!(reply.id == id, "netops answered another request");
     let output = reply.result.map_err(|e| anyhow!("netops: {e}"))?;
@@ -516,6 +542,23 @@ pub fn raw_icmp(v6: bool) -> Result<Option<OwnedFd>> {
     Ok(Some(fd.ok_or_else(|| anyhow!("netops sent no socket"))?))
 }
 
+/// A socket for one of the core's own connections: from netops when the core runs as a user,
+/// else `None` (the caller creates it itself).
+///
+/// While a tunnel is up, macOS refuses connections to the local network (the router's DNS, a
+/// NAS, a proxy server on the LAN) from sockets a user's process created: Local Network
+/// privacy charges them to SluiceHelper, which cannot ask for that permission, and fails
+/// them with EHOSTUNREACH. Sockets root created are exempt wherever they are used, as they
+/// were before the core gave up root. Accepting from and answering LAN clients is not
+/// affected, so listeners stay the core's. (Measured in the test VM on 2026-11-28; see
+/// `docs/development.md`.) Every egress socket comes from here rather than only those for
+/// "local" addresses: which addresses macOS counts as local is not something to guess.
+pub fn egress_socket(v6: bool, udp: bool) -> Result<Option<OwnedFd>> {
+    let Some(remote) = SOCKETS.get() else { return Ok(None) };
+    let (_, fd) = exchange(remote, |id| SocketRequest { id, v6, udp })?;
+    Ok(Some(fd.ok_or_else(|| anyhow!("netops sent no socket"))?))
+}
+
 /// A UDP socket on port 53 for gateway mode: from netops when not root, else `None`.
 pub fn bind_dns(addr: SocketAddr) -> Result<Option<std::net::UdpSocket>> {
     if !remote() { return Ok(None); }
@@ -525,11 +568,13 @@ pub fn bind_dns(addr: SocketAddr) -> Result<Option<std::net::UdpSocket>> {
 
 // ------------------------------------------------------------------ splitting a root core
 
-/// The descriptors a core's user half gets from its netops: the channel and a pipe whose
-/// other end only netops holds, so the core learns that netops is gone even when it is
-/// killed outright.
+/// The descriptors a core's user half gets from its netops: the channel, a pipe whose other
+/// end only netops holds, so the core learns that netops is gone even when it is killed
+/// outright, and the channel for its egress sockets.
 const CHANNEL_FD: RawFd = 3;
 const LIFE_FD: RawFd = 4;
+/// The channel for the core's egress sockets (`egress_socket`).
+const SOCKETS_FD: RawFd = 5;
 
 /// The process SluiceHelper started: netops for a split core, else this one. `/v1/status`
 /// reports it so the app's pid matches the one the helper gives it.
@@ -595,7 +640,7 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     account(uid)?;
     let (ours, theirs) = UnixStream::pair()?;
-    // Above the two target numbers, so placing one never overwrites the other.
+    // Above the target numbers, so placing one never overwrites another.
     let raised = |fd: RawFd| -> Result<OwnedFd> {
         let new = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10) };
         ensure!(new >= 0, "duplicate descriptor: {}", std::io::Error::last_os_error());
@@ -603,6 +648,9 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
     };
     let channel = raised(theirs.as_raw_fd())?;
     drop(theirs);
+    let (sockets_ours, sockets_theirs) = UnixStream::pair()?;
+    let sockets = raised(sockets_theirs.as_raw_fd())?;
+    drop(sockets_theirs);
     let mut pipe = [0; 2];
     ensure!(unsafe { libc::pipe(pipe.as_mut_ptr()) } == 0, "pipe: {}", std::io::Error::last_os_error());
     let (pipe_read, life_write) = unsafe { (OwnedFd::from_raw_fd(pipe[0]), OwnedFd::from_raw_fd(pipe[1])) };
@@ -617,13 +665,13 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
         ensure!(libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) == 0, "block signals");
         set
     };
-    let (channel_fd, life_fd) = (channel.as_raw_fd(), life_read.as_raw_fd());
+    let (channel_fd, life_fd, sockets_fd) = (channel.as_raw_fd(), life_read.as_raw_fd(), sockets.as_raw_fd());
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command.args(["run", "--netops-child", &uid.to_string(), profile]);
     unsafe {
         command.pre_exec(move || {
             // dup2 leaves the copies open across exec.
-            if libc::dup2(channel_fd, CHANNEL_FD) < 0 || libc::dup2(life_fd, LIFE_FD) < 0 {
+            if libc::dup2(channel_fd, CHANNEL_FD) < 0 || libc::dup2(life_fd, LIFE_FD) < 0 || libc::dup2(sockets_fd, SOCKETS_FD) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -632,6 +680,8 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
     let mut core = command.spawn().context("start the core")?;
     drop(channel);
     drop(life_read);
+    drop(sockets);
+    std::thread::spawn(move || serve_sockets(sockets_ours));
     let pid = core.id() as libc::pid_t;
     // A stop request for netops is one for the core: it restores the system through us.
     std::thread::spawn(move || loop {
@@ -670,11 +720,13 @@ fn become_user(uid: libc::uid_t) -> Result<()> {
 /// The user half of a split core: connects to netops on its descriptors and ends when netops
 /// does, since nothing it changed could be put back any more.
 pub fn connect_child() -> Result<()> {
-    for fd in [CHANNEL_FD, LIFE_FD] {
+    for fd in [CHANNEL_FD, LIFE_FD, SOCKETS_FD] {
         ensure!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0, "descriptor {fd} from netops is missing");
     }
     LAUNCHER.set(unsafe { libc::getppid() } as u32).map_err(|_| anyhow!("already connected to netops"))?;
     connect(CHANNEL_FD)?;
+    let sockets = unsafe { UnixStream::from_raw_fd(SOCKETS_FD) };
+    SOCKETS.set(Remote { stream: Mutex::new(sockets), next: 0.into() }).map_err(|_| anyhow!("already connected to netops"))?;
     let life = unsafe { std::fs::File::from_raw_fd(LIFE_FD) };
     std::thread::spawn(move || {
         let mut life = life;
@@ -802,6 +854,26 @@ mod tests {
     /// A core that ends without cleaning up: netops restores DNS from the journal it keeps,
     /// forwarding to its first value and the routes still added, and leaves alone what the
     /// core already put back.
+    /// The egress-socket channel gives the kind asked for, unbound, closed on exec, and nothing
+    /// else; the core binds and connects it itself.
+    #[test]
+    fn netops_hands_out_plain_unbound_sockets_of_the_kind_asked() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || serve_sockets(theirs));
+        let remote = Remote { stream: Mutex::new(ours), next: 0.into() };
+        for (v6, udp) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (_, fd) = exchange(&remote, |id| SocketRequest { id, v6, udp }).unwrap();
+            let fd = fd.expect("a socket");
+            assert_ne!(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
+            let socket = socket2::Socket::from(fd);
+            assert_eq!(socket.r#type().unwrap(), if udp { socket2::Type::DGRAM } else { socket2::Type::STREAM });
+            let local = socket.local_addr().unwrap().as_socket().unwrap();
+            assert_eq!((local.is_ipv6(), local.port()), (v6, 0), "{v6} {udp}");
+        }
+        drop(remote);
+        server.join().unwrap();
+    }
+
     #[test]
     fn netops_puts_back_what_a_vanished_core_left() {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-netops-undo-{:032x}", rand::random::<u128>())));

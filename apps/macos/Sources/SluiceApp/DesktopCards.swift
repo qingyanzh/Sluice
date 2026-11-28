@@ -655,7 +655,7 @@ struct TokenStrip: View {
 
     var body: some View {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
+        let today = calendar.startOfDay(for: store.now())
         let week = calendar.date(byAdding: .day, value: -6, to: today) ?? today
         let events = store.events[tool] ?? []
         let sum = { (from: Date) in events.filter { $0.date >= from }.reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v } }

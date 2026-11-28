@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Sluice Film</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;background:#06070B;overflow:hidden}
+body{font-family:-apple-system,"SF Pro Display","PingFang SC",sans-serif;color:#F2F4F8;-webkit-font-smoothing:antialiased}
+#stage{position:absolute;inset:0;overflow:hidden;background:#07080D}
+canvas{position:absolute;inset:0}
+.scene{position:absolute;inset:0;display:none;transform-origin:50% 50%}
+.abs{position:absolute}
+.center-col{position:absolute;left:0;right:0;text-align:center}
+.kicker{font:600 21px/1 -apple-system,"PingFang SC";letter-spacing:.34em;color:#8FB0FF;display:inline-block}
+.kicker .n{color:rgba(242,244,248,.35);margin-right:18px;letter-spacing:.12em}
+.h1{font-weight:650;font-size:78px;line-height:1.16;letter-spacing:-.005em;white-space:nowrap}
+.h2{font-weight:620;font-size:58px;line-height:1.2;white-space:nowrap}
+.sub{font-size:27px;line-height:1.6;color:#9AA2B2;font-weight:420}
+.ch{display:inline-block;will-change:transform,opacity,filter}
+.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+.card{position:absolute;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.025));border:1px solid rgba(255,255,255,.09);border-radius:24px;box-shadow:0 40px 90px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09)}
+.pill{display:inline-flex;align-items:center;gap:10px;padding:0 18px;height:44px;border-radius:22px;font-size:20px;font-weight:560;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.muted{color:#8E95A3}
+.faint{color:rgba(242,244,248,.38)}
+.bar{height:8px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+.tag{display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:8px;font:600 15px/1 "SF Mono",Menlo,monospace;letter-spacing:.02em}
+svg{position:absolute;overflow:visible}
+
+/* S1 */
+#s1host{position:absolute;right:120px;bottom:110px;text-align:right;font:500 17px/1.75 "SF Mono",Menlo,monospace;color:rgba(170,190,230,.55)}
+#s1count{position:absolute;left:120px;bottom:110px;font:500 17px/1 "SF Mono",Menlo,monospace;color:rgba(170,190,230,.55);letter-spacing:.08em}
+#s1count b{display:block;font:600 64px/1 "SF Pro Display",-apple-system;color:#F2F4F8;margin-top:14px;letter-spacing:0;font-variant-numeric:tabular-nums}
+
+/* logo */
+.tile{position:absolute;border-radius:22.5%;background:radial-gradient(120% 120% at 85% 10%,#5AA6F7 0%,#3C7BDB 38%,#2C5FC4 70%,#1E428F 100%);box-shadow:0 40px 120px rgba(40,90,220,.55),inset 0 2px 0 rgba(255,255,255,.18)}
+.word{font-weight:700;letter-spacing:-.02em}
+
+/* S3 journey */
+.jcard{width:375px;height:470px;top:390px;padding:34px 30px}
+.jnum{width:46px;height:46px;border-radius:14px;display:flex;align-items:center;justify-content:center;font:700 21px/1 -apple-system;background:rgba(108,155,255,.16);color:#9DBBFF;border:1px solid rgba(108,155,255,.3)}
+.jtitle{font-size:36px;font-weight:650;margin-top:26px}
+.jsub{font-size:20px;color:#8E95A3;margin-top:8px}
+.jbody{margin-top:28px;display:flex;flex-direction:column;gap:14px}
+.jrow{background:rgba(255,255,255,.045);border-radius:14px;padding:14px 16px;font-size:18px;border:1px solid rgba(255,255,255,.05)}
+.jrow .t{display:flex;justify-content:space-between;align-items:center}
+.jrow small{display:block;color:#8E95A3;font-size:15px;margin-top:6px}
+
+/* S4 rules */
+.rule{position:absolute;left:0;right:0;height:72px;display:flex;align-items:center;padding:0 28px;gap:18px;font-size:22px}
+.rule .k{font:600 17px/1 "SF Mono",Menlo,monospace;color:#9AA2B2;width:210px;letter-spacing:.02em}
+.rule .v{flex:1;font:500 21px/1 "SF Mono",Menlo,monospace;color:#E6E9F0}
+.target{position:absolute;left:0;width:330px;height:96px;border-radius:20px;display:flex;align-items:center;padding:0 26px;gap:16px;font-size:24px;font-weight:600}
+.target .c{margin-left:auto;font:700 38px/1 -apple-system;font-variant-numeric:tabular-nums}
+
+/* S5 policy */
+.node{position:absolute;left:36px;right:36px;height:104px;border-radius:18px;display:flex;align-items:center;padding:0 28px;gap:22px}
+.flag{width:54px;height:54px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 18px/1 -apple-system;color:#fff}
+.nname{font-size:28px;font-weight:600;width:190px}
+.lat{margin-left:auto;font:600 26px/1 "SF Mono",Menlo,monospace;width:120px;text-align:right}
+
+/* S6 chain */
+.station{position:absolute;width:250px;text-align:center;top:470px}
+.sicon{width:120px;height:120px;margin:0 auto;border-radius:34px;display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700}
+.slabel{font-size:28px;font-weight:620;margin-top:26px}
+.ssub{font-size:20px;color:#8E95A3;margin-top:8px}
+
+/* S7 window */
+.win{position:absolute;left:210px;top:250px;width:1500px;height:760px;border-radius:26px;background:linear-gradient(180deg,#1A1D25,#15171E);border:1px solid rgba(255,255,255,.09);box-shadow:0 60px 140px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.07);overflow:hidden}
+.wbar{height:64px;display:flex;align-items:center;padding:0 24px;gap:10px;border-bottom:1px solid rgba(255,255,255,.06)}
+.wbar i{width:14px;height:14px;border-radius:50%;display:inline-block}
+.side{position:absolute;left:0;top:64px;bottom:0;width:240px;border-right:1px solid rgba(255,255,255,.06);padding:22px 16px;font-size:18px;color:#C9CED9}
+.side small{display:block;font-size:13px;color:#6F7686;margin:16px 10px 8px;letter-spacing:.1em}
+.side div{padding:10px 14px;border-radius:10px}
+.side .on{background:rgba(108,155,255,.16);color:#fff}
+.reqhead{position:absolute;left:240px;right:0;top:64px;height:52px;display:flex;align-items:center;padding:0 28px;font-size:15px;color:#6F7686;letter-spacing:.06em;border-bottom:1px solid rgba(255,255,255,.05)}
+.req{position:absolute;left:240px;right:0;height:56px;display:flex;align-items:center;padding:0 28px;font-size:18px;border-bottom:1px solid rgba(255,255,255,.035)}
+.c-app{width:200px;display:flex;align-items:center;gap:12px}
+.appi{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;font:700 13px/1 -apple-system;color:#fff}
+.c-host{width:350px;font:500 17px/1 "SF Mono",Menlo,monospace;color:#E6E9F0}
+.c-rule{width:300px;font:500 15px/1 "SF Mono",Menlo,monospace;color:#9AA2B2}
+.c-pol{width:270px}
+.c-rate{margin-left:auto;font:500 16px/1 "SF Mono",Menlo,monospace;color:#8E95A3}
+.palette{position:absolute;left:560px;top:330px;width:800px;border-radius:22px;background:rgba(30,33,42,.96);border:1px solid rgba(255,255,255,.12);box-shadow:0 50px 120px rgba(0,0,0,.65);overflow:hidden}
+.pin{height:84px;display:flex;align-items:center;padding:0 28px;gap:18px;font-size:28px;border-bottom:1px solid rgba(255,255,255,.07)}
+.pres{height:62px;display:flex;align-items:center;padding:0 28px;gap:16px;font-size:21px;color:#C9CED9}
+.pres.sel{background:rgba(108,155,255,.2);color:#fff}
+.pres .hint{margin-left:auto;font-size:15px;color:#7D8494}
+.caret{display:inline-block;width:3px;height:34px;background:#6C9BFF;margin-left:2px;vertical-align:middle}
+
+/* S8 */
+.loc{position:absolute;top:0;text-align:center;width:160px;font-size:20px;color:#9AA2B2}
+.locdot{width:22px;height:22px;border-radius:50%;margin:0 auto 14px;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.2)}
+.nrow{position:absolute;left:44px;right:44px;height:92px;border-radius:18px;background:rgba(255,255,255,.04);display:flex;align-items:center;padding:0 28px;font-size:24px;border:1px solid rgba(255,255,255,.05)}
+.nrow .lbl{color:#8E95A3;width:120px}
+.swap{position:relative;flex:1;height:44px}
+.swap>span{position:absolute;left:0;top:0;height:44px;display:flex;align-items:center;gap:12px;font-weight:600;white-space:nowrap}
+
+/* S9 guard */
+.svc{position:absolute;width:300px;height:86px;border-radius:22px;display:flex;align-items:center;gap:18px;padding:0 24px;font-size:26px;font-weight:620}
+.svc .ic{width:48px;height:48px;border-radius:14px;display:flex;align-items:center;justify-content:center;font:700 17px/1 -apple-system;color:#fff}
+
+/* S10 */
+.prow{position:absolute;left:0;white-space:nowrap;display:flex;gap:22px}
+.pchip{height:74px;padding:0 34px;border-radius:37px;display:inline-flex;align-items:center;font-size:28px;font-weight:600;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.08);color:#C9CED9}
+
+#vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(130% 100% at 50% 50%,transparent 55%,rgba(0,0,0,.55) 100%)}
+#black{position:absolute;inset:0;background:#000;pointer-events:none}
+#bars{position:absolute;inset:0;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="bg" width="1920" height="1080"></canvas>
+  <canvas id="fx" width="1920" height="1080"></canvas>
+
+  <!-- S1 · cold open -->
+  <div class="scene" id="s1">
+    <div class="center-col" style="top:420px">
+      <div class="kicker" id="s1k">每 一 天</div>
+      <div style="height:34px"></div>
+      <div class="h1 split" id="s1a">你的 Mac 发出成千上万条连接</div>
+    </div>
+    <div id="s1count">本机连接<b id="s1n">0</b></div>
+    <div id="s1host"></div>
+  </div>
+
+  <!-- S2 · question + logo -->
+  <div class="scene" id="s2">
+    <div class="center-col" style="top:180px"><div class="h1 split" id="s2q">它们，该去哪里？</div></div>
+    <div class="tile" id="s2tile" style="left:781.5px;top:341.5px;width:357px;height:357px"></div>
+    <img id="s2img" src="icon.png" class="abs" style="left:738px;top:298px;width:444px;height:444px">
+    <svg id="s2glyph" style="left:0;top:0" width="1920" height="1080" viewBox="0 0 1920 1080">
+      <g stroke="#F4F7FF" stroke-width="22.5" stroke-linecap="round" fill="none">
+        <path id="g1" d="M866 520 L946 520"/>
+        <path id="g2" d="M974 520 L1052 456"/>
+        <path id="g3" d="M974 520 L1052 584"/>
+      </g>
+    </svg>
+    <div class="center-col" style="top:760px"><div class="word split" id="s2w" style="font-size:104px">Sluice</div></div>
+    <div class="center-col" style="top:908px"><div class="sub split" id="s2t" style="font-size:32px;color:#B8C0D0">每条连接，都去它该去的地方。</div></div>
+  </div>
+
+  <!-- S3 · journey -->
+  <div class="scene" id="s3">
+    <div class="center-col" style="top:112px"><div class="kicker" id="s3k"><span class="n">01</span>工作方式</div></div>
+    <div class="center-col" style="top:170px"><div class="h2 split" id="s3h">订阅给节点，策略组选出口，规则定去向</div></div>
+    <svg id="s3line" style="left:0;top:0" width="1920" height="1080">
+      <defs><linearGradient id="s3g" x1="0" x2="1"><stop offset="0" stop-color="#6C9BFF"/><stop offset="1" stop-color="#9C86F7"/></linearGradient></defs>
+      <path id="s3path" d="M150 605 L1770 605" stroke="rgba(255,255,255,.08)" stroke-width="2"/>
+    </svg>
+    <div id="s3pulse" class="abs" style="width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(130,170,255,.9) 0%,rgba(108,155,255,.35) 18%,transparent 60%);top:495px"></div>
+    <div id="s3cards"></div>
+  </div>
+
+  <!-- S4 · rules -->
+  <div class="scene" id="s4">
+    <div class="abs" style="left:140px;top:330px;width:620px">
+      <div class="kicker" id="s4k"><span class="n">02</span>规则引擎</div>
+      <div style="height:30px"></div>
+      <div class="h1 split" id="s4a" style="font-size:72px">每条连接</div>
+      <div class="h1 split" id="s4b" style="font-size:72px">在毫秒内找到去处</div>
+      <div style="height:28px"></div>
+      <div class="sub" id="s4s" style="width:560px;white-space:normal;font-size:25px">域名、IP、GEOIP、GEOSITE、进程、端口与逻辑组合。自上而下比对，命中即停。</div>
+    </div>
+    <div class="card" id="s4conn" style="left:840px;top:220px;width:940px;height:118px;padding:0 34px;display:flex;align-items:center;gap:22px">
+      <div style="font-size:15px;color:#7D8494;letter-spacing:.2em;width:80px">新连接</div>
+      <div class="appi" id="s4ci" style="width:50px;height:50px;border-radius:14px;font-size:19px"></div>
+      <div><div class="mono" id="s4ch" style="font-size:30px;font-weight:600"></div><div id="s4cs" style="font-size:18px;color:#8E95A3;margin-top:8px"></div></div>
+      <div id="s4ms" class="mono" style="margin-left:auto;font-size:20px;color:#5BC795"></div>
+    </div>
+    <div class="card" id="s4list" style="left:840px;top:370px;width:600px;height:476px;overflow:hidden">
+      <div id="s4hl" class="abs" style="left:10px;right:10px;height:64px;border-radius:14px"></div>
+      <div id="s4rules" class="abs" style="left:0;right:0;top:20px;bottom:0"></div>
+    </div>
+    <div id="s4targets" class="abs" style="left:1450px;top:370px;width:330px;height:476px"></div>
+    <svg id="s4arrow" style="left:0;top:0" width="1920" height="1080"><path id="s4ap" fill="none" stroke-width="3" stroke-linecap="round"/><circle id="s4ad" r="7"/></svg>
+    <div class="abs mono" id="s4foot" style="left:840px;top:882px;font-size:18px;color:#7D8494;letter-spacing:.04em"></div>
+  </div>
+
+  <!-- S5 · policy groups -->
+  <div class="scene" id="s5">
+    <div class="card" id="s5card" style="left:140px;top:200px;width:900px;height:680px">
+      <div class="abs" style="left:40px;top:38px;right:40px;display:flex;align-items:center;gap:16px">
+        <div style="font-size:32px;font-weight:650">Auto</div>
+        <div class="pill" style="height:36px;font-size:17px;color:#9DBBFF;background:rgba(108,155,255,.14);border-color:rgba(108,155,255,.3)">自动测速 · 每 10 分钟</div>
+        <div id="s5st" style="margin-left:auto;font-size:18px;color:#8E95A3"></div>
+      </div>
+      <div id="s5nodes"></div>
+    </div>
+    <div class="abs" style="left:1160px;top:300px;width:660px">
+      <div class="kicker" id="s5k"><span class="n">03</span>策略组</div>
+      <div style="height:30px"></div>
+      <div class="h1 split" id="s5a" style="font-size:72px">策略组</div>
+      <div class="h1 split" id="s5b" style="font-size:72px">由你亲手编写</div>
+      <div style="height:28px"></div>
+      <div class="sub" id="s5s" style="white-space:normal;width:600px;font-size:25px">手动选择、自动测速、故障转移、负载均衡。成员可以来自不同订阅，订阅更新绝不覆盖你写好的策略。</div>
+      <div style="height:44px"></div>
+      <div id="s5chain" style="display:flex;align-items:center;gap:14px;font-size:24px;font-weight:600">
+        <span class="pill">Proxy</span><span class="faint">›</span><span class="pill">Auto</span><span class="faint">›</span><span class="pill" style="background:rgba(91,199,149,.16);border-color:rgba(91,199,149,.45);color:#8FE3BB">🇯🇵 Tokyo 02</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- S6 · chain -->
+  <div class="scene" id="s6">
+    <div class="center-col" style="top:112px"><div class="kicker" id="s6k"><span class="n">04</span>链式节点</div></div>
+    <div class="center-col" style="top:170px"><div class="h2 split" id="s6h">一层一层，把连接送到该去的地方</div></div>
+    <svg id="s6svg" style="left:0;top:0" width="1920" height="1080">
+      <defs>
+        <linearGradient id="s6g" x1="0" x2="1"><stop offset="0" stop-color="#6C9BFF"/><stop offset=".6" stop-color="#9C86F7"/><stop offset="1" stop-color="#5BC795"/></linearGradient>
+      </defs>
+      <path id="s6base" d="M335 530 L1585 530" stroke="rgba(255,255,255,.08)" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round"/>
+      <path id="s6line" d="M335 530 L1585 530" stroke="url(#s6g)" stroke-width="4" stroke-linecap="round" fill="none"/>
+      <g id="s6pk">
+        <circle id="s6r2" r="46" fill="none" stroke="#6C9BFF" stroke-width="3"/>
+        <circle id="s6r1" r="32" fill="none" stroke="#9C86F7" stroke-width="3"/>
+        <circle r="14" fill="#fff"/>
+      </g>
+      <g id="s6burst"></g>
+    </svg>
+    <div id="s6st"></div>
+    <div class="center-col" style="top:800px;height:60px"><div id="s6cap" style="position:relative;height:60px"></div></div>
+    <div class="center-col" id="s6foot" style="top:900px;display:flex;justify-content:center;gap:18px"></div>
+  </div>
+
+  <!-- S7 · requests + palette -->
+  <div class="scene" id="s7">
+    <div class="center-col" style="top:96px;height:120px">
+      <div class="kicker" id="s7k"><span class="n">05</span>看得见的流量</div>
+      <div style="position:relative;height:90px;margin-top:22px">
+        <div class="h2 split" id="s7a" style="position:absolute;left:0;right:0">每个请求，命中哪条规则、走哪条链</div>
+        <div class="h2 split" id="s7b" style="position:absolute;left:0;right:0">按下 ⌘K，几个字母就够了</div>
+      </div>
+    </div>
+    <div class="win" id="s7win">
+      <div class="wbar"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i>
+        <div style="margin-left:220px;font-size:20px;font-weight:600">请求</div>
+        <div style="margin-left:22px;display:flex;background:rgba(255,255,255,.06);border-radius:9px;padding:3px;font-size:15px"><span style="padding:6px 14px;border-radius:7px;background:rgba(255,255,255,.12)">最近</span><span style="padding:6px 14px;color:#9AA2B2">活动</span></div>
+        <div style="margin-left:auto;display:flex;gap:10px"><span class="pill" style="height:34px;font-size:15px"><span class="dot" style="background:#5BC795"></span>系统代理</span><span class="pill" style="height:34px;font-size:15px"><span class="dot" style="background:#6C9BFF"></span>增强模式</span></div>
+      </div>
+      <div class="side"><small>概览</small><div>活动</div><div class="on">请求</div><div>日志</div><small>代理</small><div>策略</div><div>节点</div><div>规则</div><div>出口守护</div></div>
+      <div class="reqhead"><span style="width:200px">应用</span><span style="width:350px">主机</span><span style="width:300px">规则</span><span style="width:270px">策略链</span><span style="margin-left:auto">速率</span></div>
+      <div id="s7rows" class="abs" style="left:0;right:0;top:116px;bottom:0;overflow:hidden"></div>
+      <div id="s7dim" class="abs" style="inset:0;background:rgba(6,7,11,.55)"></div>
+    </div>
+    <div class="palette" id="s7pal">
+      <div class="pin"><span style="font-size:26px;color:#7D8494">⌘</span><span id="s7typed" style="font-weight:500"></span><span class="caret" id="s7caret"></span><span id="s7ph" style="color:#5F6676;font-size:24px">搜索页面、节点、配置或操作</span></div>
+      <div id="s7res"></div>
+      <div style="height:50px;display:flex;align-items:center;gap:26px;padding:0 28px;font-size:15px;color:#6F7686;border-top:1px solid rgba(255,255,255,.06)"><span>↑↓ 选择</span><span>↩ 执行</span><span>esc 关闭</span></div>
+    </div>
+    <div class="abs" id="s7toast" style="left:760px;top:930px;width:400px;height:62px;border-radius:31px;background:rgba(91,199,149,.16);border:1px solid rgba(91,199,149,.4);display:flex;align-items:center;justify-content:center;gap:12px;font-size:21px;font-weight:600;color:#A6EBC9">✓ 已切换到 Tokyo 02</div>
+  </div>
+
+  <!-- S8 · network -->
+  <div class="scene" id="s8">
+    <div class="abs" style="left:140px;top:320px;width:720px">
+      <div class="kicker" id="s8k"><span class="n">06</span>跟随网络</div>
+      <div style="height:30px"></div>
+      <div class="h1 split" id="s8a" style="font-size:72px">换个地方</div>
+      <div class="h1 split" id="s8b" style="font-size:72px">出口和 DNS 自动跟着换</div>
+      <div style="height:28px"></div>
+      <div class="sub" id="s8s" style="white-space:normal;width:660px;font-size:25px">按 Wi-Fi 名称、路由器、网络类型或地址段选择出口和 DNS。与公司 VPN 共存，换网络时自动清空 DNS 缓存。</div>
+    </div>
+    <div class="card" id="s8card" style="left:1000px;top:230px;width:780px;height:640px">
+      <div class="abs" style="left:110px;right:110px;top:64px;height:3px;background:rgba(255,255,255,.08);border-radius:2px"><i id="s8prog" class="abs" style="left:0;top:0;bottom:0;background:linear-gradient(90deg,#6C9BFF,#9C86F7);border-radius:2px"></i></div>
+      <div class="abs" style="left:30px;right:30px;top:54px;height:80px" id="s8locs"></div>
+      <div class="abs" style="left:44px;right:44px;top:180px;height:140px;border-radius:22px;background:rgba(108,155,255,.08);border:1px solid rgba(108,155,255,.2);display:flex;align-items:center;padding:0 34px;gap:26px">
+        <svg style="position:relative" width="64" height="52" viewBox="0 0 64 52"><g fill="none" stroke="#9DBBFF" stroke-width="5" stroke-linecap="round"><path d="M6 18 Q32 -6 58 18"/><path d="M15 28 Q32 12 49 28"/><path d="M24 38 Q32 31 40 38"/></g><circle cx="32" cy="46" r="4" fill="#9DBBFF"/></svg>
+        <div style="flex:1"><div style="font-size:17px;color:#8E95A3;letter-spacing:.1em">当前网络</div><div class="swap" id="s8ssid" style="height:54px;margin-top:6px"></div></div>
+      </div>
+      <div class="nrow" style="top:352px"><span class="lbl">出口</span><div class="swap" id="s8exit"></div></div>
+      <div class="nrow" style="top:462px"><span class="lbl">DNS</span><div class="swap" id="s8dns"></div></div>
+      <div class="abs mono" style="left:48px;top:580px;font-size:15px;color:#5F6676" id="s8code">[Network DNS]  SSID:Office-* = 10.0.0.53</div>
+    </div>
+  </div>
+
+  <!-- S9 · guard -->
+  <div class="scene" id="s9">
+    <div class="center-col" style="top:100px"><div class="kicker" id="s9k"><span class="n">07</span>出口守护</div></div>
+    <div class="center-col" style="top:158px"><div class="h2 split" id="s9h">对地区敏感的服务，始终从同一个出口出去</div></div>
+    <svg id="s9svg" style="left:0;top:0" width="1920" height="1080">
+      <defs>
+        <radialGradient id="s9glow"><stop offset="0" stop-color="rgba(108,155,255,.55)"/><stop offset="1" stop-color="rgba(108,155,255,0)"/></radialGradient>
+        <linearGradient id="s9sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5E8FF5"/><stop offset="1" stop-color="#4A3FC4"/></linearGradient>
+      </defs>
+      <g id="s9lines" fill="none" stroke-linecap="round"></g>
+      <circle id="s9halo" cx="960" cy="600" r="260" fill="url(#s9glow)"/>
+      <g id="s9shield" transform="translate(960 600)">
+        <path d="M0 -118 L96 -82 L96 4 C96 70 52 108 0 130 C-52 108 -96 70 -96 4 L-96 -82 Z" fill="url(#s9sh)" stroke="rgba(255,255,255,.35)" stroke-width="2"/>
+        <path id="s9check" d="M-38 4 L-10 32 L42 -24" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <g id="s9dots"></g>
+      <g id="s9block" transform="translate(1210 905)">
+        <circle r="34" fill="rgba(240,69,61,.18)" stroke="#F0453D" stroke-width="3"/>
+        <path d="M-13 -13 L13 13 M13 -13 L-13 13" stroke="#F0453D" stroke-width="6" stroke-linecap="round"/>
+      </g>
+    </svg>
+    <div id="s9svcs"></div>
+    <div class="svc" id="s9exit" style="left:1440px;top:557px;width:340px;background:rgba(91,199,149,.12);border:1px solid rgba(91,199,149,.4)"><div class="ic" style="background:#2E8A63">JP</div><div><div>东京出口</div><div style="font-size:16px;color:#8FE3BB;font-weight:500;margin-top:4px">203.0.113.24 · 已锁定</div></div></div>
+    <div class="svc" id="s9rogue" style="left:530px;top:862px;width:300px;background:rgba(255,177,74,.1);border:1px solid rgba(255,177,74,.4);font-size:22px"><div class="ic" style="background:#9B6A1E">?</div><div>未知程序<div style="font-size:15px;color:#FFCF8A;font-weight:500;margin-top:4px">试图绕过代理</div></div></div>
+    <div class="abs" id="s9tag" style="left:1262px;top:880px;font-size:22px;font-weight:650;color:#FF8A84">已拦截并记录</div>
+  </div>
+
+  <!-- S10 · protocols -->
+  <div class="scene" id="s10">
+    <div id="s10rows"></div>
+    <div class="abs" id="s10mask" style="inset:0;background:linear-gradient(90deg,#07080D 0%,transparent 18%,transparent 82%,#07080D 100%)"></div>
+    <div class="center-col" style="top:430px">
+      <div class="h1 split" id="s10a" style="font-size:96px">17 种出站协议与传输</div>
+      <div style="height:26px"></div>
+      <div class="sub split" id="s10b" style="font-size:30px;color:#B8C0D0">TCP 与 UDP · 递归代理链 · Rust 内核 · 原生 SwiftUI</div>
+    </div>
+  </div>
+
+  <!-- S11 · outro -->
+  <div class="scene" id="s11">
+    <img id="s11img" src="icon.png" class="abs" style="left:810px;top:220px;width:300px;height:300px">
+    <div class="center-col" style="top:540px"><div class="word split" id="s11w" style="font-size:120px">Sluice</div></div>
+    <div class="center-col" style="top:700px"><div class="sub split" id="s11t" style="font-size:36px;color:#C9CED9">每条连接，都去它该去的地方。</div></div>
+    <div class="center-col" style="top:800px" id="s11m"><div style="display:inline-flex;gap:16px">
+      <span class="pill" style="font-size:20px">14 天免费试用</span><span class="pill" style="font-size:20px">Apple 芯片与 Intel</span><span class="pill" style="font-size:20px">macOS 14 或更高</span></div></div>
+    <div class="center-col" style="top:910px"><div id="s11u" style="font:600 30px/1 -apple-system;letter-spacing:.14em;color:#9DBBFF">sluice.top</div></div>
+  </div>
+
+  <div id="vignette"></div>
+  <canvas id="grain" width="1920" height="1080" style="mix-blend-mode:overlay;opacity:.55"></canvas>
+  <div id="black"></div>
+</div>
+
+<script>
+// ---------- helpers ----------
+const W=1920,H=1080;
+const HD=+(new URLSearchParams(location.search).get('hd')||1);
+for(const id of ['bg','fx','grain']){const c=document.getElementById(id);c.width=W*HD;c.height=H*HD;c.style.width=W+'px';c.style.height=H+'px'}
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const P=(t,a,b)=>clamp((t-a)/(b-a));
+const eo=x=>1-Math.pow(1-x,3);
+const eo5=x=>1-Math.pow(1-x,5);
+const ei=x=>x*x*x;
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const back=x=>{const c=1.5;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const lerp=(a,b,k)=>a+(b-a)*k;
+const $=id=>document.getElementById(id);
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hash=(i,k=0)=>{let r=rng(i*9301+k*49297+7);return r()};
+const fmt=n=>n.toLocaleString('en-US');
+
+function split(el){
+  const txt=el.textContent;el.textContent='';
+  const grad=el.dataset.grad;
+  [...txt].forEach(c=>{const s=document.createElement('span');s.className='ch';s.textContent=c===' '?' ':c;el.appendChild(s)});
+  el._c=[...el.children];
+}
+document.querySelectorAll('.split').forEach(split);
+function gradChars(el,stops){const n=el._c.length;el._c.forEach((s,i)=>{const k=n>1?i/(n-1):0;const seg=k*(stops.length-1);const j=Math.min(stops.length-2,Math.floor(seg));const f=seg-j;const a=stops[j],b=stops[j+1];s.style.color=`rgb(${lerp(a[0],b[0],f)|0},${lerp(a[1],b[1],f)|0},${lerp(a[2],b[2],f)|0})`})}
+const GRAD=[[157,187,255],[124,140,255],[181,156,255]];
+['s4b','s5b','s8b','s2w','s11w','s10a'].forEach(id=>gradChars($(id),GRAD));
+
+// text reveal per character
+function chars(el,t,start,o={}){
+  const st=o.stagger??0.03,d=o.dur??0.8,out=o.out??1e9,od=o.outDur??0.5,dy=o.dy??36;
+  const n=el._c.length;
+  el._c.forEach((s,i)=>{
+    const k=eo(P(t,start+i*st,start+i*st+d));
+    const ko=eio(P(t,out+i*st*.4,out+i*st*.4+od));
+    const a=k*(1-ko);
+    s.style.opacity=a.toFixed(3);
+    s.style.transform=`translateY(${((1-k)*dy-ko*dy*.5).toFixed(2)}px)`;
+    const b=(1-k)*14+ko*10;
+    s.style.filter=b>.05?`blur(${b.toFixed(2)}px)`:'none';
+  });
+}
+// whole element fade
+function fade(el,t,a,b=1e9,o={}){
+  const d=o.dur??0.8,dy=o.dy??30,od=o.outDur??0.5,sc=o.scale??0;
+  const k=eo(P(t,a,a+d)),ko=eio(P(t,b,b+od));
+  const v=k*(1-ko);
+  el.style.opacity=v.toFixed(3);
+  el.style.transform=`translateY(${((1-k)*dy).toFixed(2)}px) scale(${(1-(1-k)*sc+ko*0.02).toFixed(4)})`;
+  const bl=(1-k)*(o.blur??10)+ko*8;
+  el.style.filter=bl>.05?`blur(${bl.toFixed(2)}px)`:'none';
+  return v;
+}
+
+// ---------- scene table ----------
+const SC=[
+  ['s1',0,7.6],['s2',7,15.2],['s3',14.6,25],['s4',24.4,35.6],['s5',35,43.6],['s6',43,53.6],
+  ['s7',53,64.6],['s8',64,72.6],['s9',72,81.6],['s10',81,88.6],['s11',88,97]
+];
+const DUR=97;
+
+// ---------- background ----------
+const bg=$('bg').getContext('2d');
+function drawBG(t){
+  bg.setTransform(HD,0,0,HD,0,0);
+  bg.fillStyle='#07080D';bg.fillRect(0,0,W,H);
+  const blobs=[
+    [960+420*Math.sin(t*.11),420+180*Math.cos(t*.09),900,'rgba(53,96,208,0.20)'],
+    [520+300*Math.cos(t*.07),760+120*Math.sin(t*.13),760,'rgba(106,79,224,0.15)'],
+    [1500+200*Math.sin(t*.08+2),300+160*Math.cos(t*.1),700,'rgba(40,120,200,0.12)'],
+  ];
+  // intensity: dimmer in cold open
+  const I=0.45+0.55*eo(P(t,6,11));
+  for(const [x,y,r,c] of blobs){const g=bg.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,c);g.addColorStop(1,'rgba(0,0,0,0)');bg.globalAlpha=I;bg.fillStyle=g;bg.fillRect(0,0,W,H)}
+  bg.globalAlpha=1;
+  // fine grid
+  bg.strokeStyle='rgba(255,255,255,0.022)';bg.lineWidth=1;
+  const off=(t*6)%80;
+  bg.beginPath();for(let x=-80+off;x<W;x+=80){bg.moveTo(x,0);bg.lineTo(x,H)}for(let y=0;y<H;y+=80){bg.moveTo(0,y);bg.lineTo(W,y)}bg.stroke();
+}
+
+// ---------- grain ----------
+const gr=$('grain').getContext('2d');
+const noise=document.createElement('canvas');noise.width=noise.height=512;
+{const c=noise.getContext('2d');const im=c.createImageData(512,512);const r=rng(42);for(let i=0;i<im.data.length;i+=4){const v=r()*255;im.data[i]=im.data[i+1]=im.data[i+2]=v;im.data[i+3]=40}c.putImageData(im,0,0)}
+function drawGrain(f){gr.setTransform(HD,0,0,HD,0,0);gr.clearRect(0,0,W,H);const ox=-(hash(f,1)*512)|0,oy=-(hash(f,2)*512)|0;for(let x=ox;x<W;x+=512)for(let y=oy;y<H;y+=512)gr.drawImage(noise,x,y)}
+
+// ---------- particle streams ----------
+const fx=$('fx').getContext('2d');
+const NP=520;
+const parts=[];
+{const r=rng(7);for(let i=0;i<NP;i++)parts.push({x0:r()*W,y0:r()*H,a:(r()-.5)*1.3,sp:260+r()*700,ph:r(),y1:r()*H,lane:r()<.5?-1:1,lsp:.09+r()*.12,w:r(),hue:r(),jit:(r()-.5)})}
+// glyph geometry (logo centred at 960,520)
+const SL=64/78;let GX0=866,GX1=974,GY=520;
+function lanePos(p,t){
+  const o=eio(P(t,86.5,88.6));GX0=lerp(866,897,o);GX1=lerp(974,969,o);GY=lerp(520,370,o);
+  const u=(p.ph+t*p.lsp)%1;
+  const x=-120+u*(W+240);
+  let y;
+  if(x<GX0){const s=eio(clamp((x-60)/(GX0-60)));y=lerp(p.y1,GY,s)+p.jit*10*(1-s)}
+  else if(x<GX1){y=GY+p.jit*3}
+  else{const d=(x-GX1);y=GY+p.lane*(240*Math.tanh(d*SL/240)+p.jit*30*clamp(d/400))}
+  return [x,y,x<GX1?0:1];
+}
+function chaosPos(p,t){
+  const d=(p.ph*3000+t*p.sp);
+  let x=(p.x0+Math.cos(p.a)*d)%(W+400);if(x<0)x+=W+400;x-=200;
+  let y=(p.y0+Math.sin(p.a)*d+40*Math.sin(t*1.3+p.ph*9))%(H+300);if(y<0)y+=H+300;y-=150;
+  return [x,y,0];
+}
+function drawFX(t){
+  fx.setTransform(HD,0,0,HD,0,0);
+  fx.clearRect(0,0,W,H);
+  // alpha envelope
+  let A=0.25+0.75*eo(P(t,0.2,2.2));
+  A*=1-0.82*eio(P(t,14.2,15.6));
+  A=Math.max(A,0.18*eio(P(t,14.2,15.6)));
+  A*=1-0.6*eio(P(t,80.5,82));          // quiet under protocol wall
+  A=lerp(A,0.75,eio(P(t,87.6,89.6)));   // outro swell
+  A*=1-eio(P(t,95.6,97));
+  const m=eio(P(t,7.2,10.6));
+  fx.globalCompositeOperation='lighter';
+  fx.lineCap='round';
+  for(let i=0;i<NP;i++){
+    const p=parts[i];
+    const q=(tt)=>{const c=chaosPos(p,tt),l=lanePos(p,tt);return [lerp(c[0],l[0],m),lerp(c[1],l[1],m),l[2]]};
+    const a=q(t),b=q(t-0.06);
+    const dx=a[0]-b[0],dy=a[1]-b[1];
+    if(dx*dx+dy*dy>200*200)continue; // wrap
+    let col;
+    if(m>.5&&a[2]){col=p.lane<0?(p.hue<.75?[120,165,255]:[100,210,160]):(p.hue<.75?[170,140,255]:[120,165,255])}
+    else col=[190,205,255];
+    const al=A*(0.25+0.75*p.w)*(m>.5&&a[2]?1:0.75);
+    const g=fx.createLinearGradient(b[0],b[1],a[0],a[1]);
+    g.addColorStop(0,`rgba(${col},0)`);g.addColorStop(1,`rgba(${col},${al.toFixed(3)})`);
+    fx.strokeStyle=g;fx.lineWidth=1+p.w*1.8;
+    fx.beginPath();fx.moveTo(b[0],b[1]);fx.lineTo(a[0],a[1]);fx.stroke();
+    if(p.w>.82){fx.fillStyle=`rgba(${col},${(al*.9).toFixed(3)})`;fx.beginPath();fx.arc(a[0],a[1],2.2,0,7);fx.fill()}
+  }
+  fx.globalCompositeOperation='source-over';
+}
+
+// ---------- scene transitions ----------
+function sceneEnv(el,t,a,b){
+  const vis=t>=a&&t<=b;
+  el.style.display=vis?'block':'none';
+  if(!vis)return false;
+  const ki=eo(P(t,a,a+0.9)),ko=eio(P(t,b-0.7,b));
+  const op=Math.min(ki,1-ko);
+  const s=1+0.035*(1-ki)+0.018*P(t,a,b)-0.03*ko;
+  el.style.opacity=op.toFixed(3);
+  el.style.transform=`scale(${s.toFixed(4)})`;
+  const bl=(1-ki)*10+ko*14;
+  el.style.filter=bl>.05?`blur(${bl.toFixed(2)}px)`:'none';
+  return true;
+}
+
+// ================= S1 =================
+const HOSTS=['api.github.com:443','gateway.icloud.com:443','www.youtube.com:443','api.openai.com:443','clients4.google.com:443','edge.microsoft.com:443','api.telegram.org:443','cdn.jsdelivr.net:443','registry.npmjs.org:443','claude.ai:443','www.bilibili.com:443','slack-edge.com:443','mesu.apple.com:80','raw.githubusercontent.com:443','api.anthropic.com:443','fonts.gstatic.com:443','time.apple.com:123','dns.google:853','discord.com:443','www.figma.com:443','oauth2.googleapis.com:443','weixin.qq.com:443','p48-contacts.icloud.com:443','update.code.visualstudio.com:443'];
+function S1(t){
+  fade($('s1k'),t,1.0,6.4,{dy:10});
+  chars($('s1a'),t,1.3,{stagger:.045,out:6.3});
+  const n=Math.floor(Math.pow(clamp(t/7),1.7)*12486+t*37);
+  $('s1n').textContent=fmt(n);
+  fade($('s1count'),t,2.0,6.5,{dy:12});
+  const step=Math.floor(t/0.11);
+  let h='';for(let i=0;i<8;i++){const j=Math.floor(hash(step-i,3)*HOSTS.length);h+=`<div style="opacity:${(1-i/8).toFixed(2)}">${HOSTS[j]}</div>`}
+  $('s1host').innerHTML=h;
+  fade($('s1host'),t,2.0,6.5,{dy:12});
+}
+
+// ================= S2 =================
+const glen={g1:80,g2:101,g3:101};
+for(const id in glen){$(id).style.strokeDasharray=glen[id];}
+function S2(t){
+  chars($('s2q'),t,7.7,{stagger:.06,out:10.2});
+  // glyph draw
+  const a=eo(P(t,10.3,11.0)),b=eo(P(t,10.85,11.6));
+  $('g1').style.strokeDashoffset=glen.g1*(1-a);
+  $('g2').style.strokeDashoffset=glen.g2*(1-b);
+  $('g3').style.strokeDashoffset=glen.g3*(1-b);
+  // tile grows behind
+  const k=back(P(t,11.3,12.3));
+  const tile=$('s2tile');tile.style.opacity=clamp(P(t,11.3,11.6));
+  tile.style.transform=`scale(${(0.2+0.8*k).toFixed(4)})`;
+  // real icon cross-fade
+  const ri=P(t,12.2,12.9);
+  $('s2img').style.opacity=ri;
+  $('s2glyph').style.opacity=1-ri*0.98;
+  tile.style.opacity=Math.min(+tile.style.opacity,1-ri);
+  $('s2img').style.transform=`scale(${(1+0.02*Math.sin(t))})`;
+  chars($('s2w'),t,12.4,{stagger:.06,dy:40});
+  chars($('s2t'),t,13.1,{stagger:.035,dy:20});
+}
+
+// ================= S3 =================
+const JC=[
+  {n:1,t:'订阅',s:'只提供节点',b:`<div class="jrow"><div class="t"><b>Harbor</b><span class="muted" style="font-size:15px">已更新</span></div><small>86 个节点 · 到期 2027-03-01</small><div class="bar" style="margin-top:10px"><i style="width:64%;background:#6C9BFF"></i></div></div><div class="jrow"><div class="t"><b>Meridian</b><span style="font-size:15px;color:#FFB14A">新增 3 个</span></div><small>24 个节点 · 每 12 小时更新</small><div class="bar" style="margin-top:10px"><i style="width:22%;background:#9C86F7"></i></div></div>`},
+  {n:2,t:'策略组',s:'决定用哪个节点',b:`<div class="jrow"><div class="t"><b>Proxy</b><span class="muted" style="font-size:15px">手动选择</span></div><small>HK 01 · Auto · US 03 · DIRECT</small></div><div class="jrow"><div class="t"><b>Auto</b><span class="muted" style="font-size:15px">自动测速</span></div><small style="color:#8FE3BB">✓ Tokyo 02 · 31 ms</small></div>`},
+  {n:3,t:'规则',s:'决定交给谁',b:`<div class="jrow mono" style="font-size:15px;display:flex;justify-content:space-between"><span>GEOSITE openai</span><b style="color:#B9A8FF">AI</b></div><div class="jrow mono" style="font-size:15px;display:flex;justify-content:space-between"><span>RULE-SET ads.list</span><b style="color:#FF8A84">REJECT</b></div><div class="jrow mono" style="font-size:15px;display:flex;justify-content:space-between"><span>GEOIP CN</span><b style="color:#8FE3BB">DIRECT</b></div><div class="jrow mono" style="font-size:15px;display:flex;justify-content:space-between"><span>FINAL</span><b style="color:#9DBBFF">Proxy</b></div>`},
+  {n:4,t:'出站',s:'从选中的出口出去',b:`<div class="jrow"><small style="margin:0 0 8px">策略链</small><b style="font-size:17px">Proxy › Auto › Tokyo 02</b></div><div class="jrow" style="display:flex;gap:14px;align-items:center"><div class="flag" style="width:44px;height:44px;background:#C2414B;font-size:15px">JP</div><div><b class="mono" style="font-size:17px">203.0.113.24</b><small style="margin-top:4px">东京 · 日本 · 出口地址</small></div></div>`},
+];
+{let h='';JC.forEach((c,i)=>{h+=`<div class="card jcard" id="jc${i}" style="left:${150+i*415}px"><div class="jnum">${c.n}</div><div class="jtitle">${c.t}</div><div class="jsub">${c.s}</div><div class="jbody">${c.b}</div></div>`});$('s3cards').innerHTML=h}
+function S3(t){
+  fade($('s3k'),t,15.0,1e9,{dy:10});
+  chars($('s3h'),t,15.2,{stagger:.03});
+  for(let i=0;i<4;i++){
+    const el=$('jc'+i);fade(el,t,15.6+i*.18,1e9,{dy:60,blur:12});
+    // glow when pulse passes
+    const hit=18.2+i*1.35;const g=Math.max(0,1-Math.abs(t-hit)/0.9)*(t<hit?1:0)+eo(P(t,hit,hit+.3))*(1-0.55*P(t,hit+.3,hit+1.6));
+    el.style.borderColor=`rgba(130,170,255,${(.09+.5*g).toFixed(3)})`;
+    el.style.boxShadow=`0 40px 90px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.09),0 0 ${(60*g).toFixed(1)}px rgba(108,155,255,${(.35*g).toFixed(3)})`;
+  }
+  // pulse travelling across (behind cards visible between them)
+  const k=eio(P(t,17.6,22.8));
+  const x=150+k*1620;
+  const pe=$('s3pulse');pe.style.left=(x-110)+'px';pe.style.opacity=(P(t,17.6,17.9)*(1-P(t,22.8,23.4))).toFixed(3);
+  const path=$('s3path');path.setAttribute('stroke',`url(#s3g)`);path.style.strokeDasharray='1620';path.style.strokeDashoffset=1620*(1-k);path.style.opacity=.7;
+}
+
+// ================= S4 =================
+const RULES=[['DOMAIN-SUFFIX','apple.com','DIRECT'],['PROCESS-NAME','Telegram','Proxy'],['DOMAIN-KEYWORD','ads','REJECT'],['GEOSITE','openai','AI'],['GEOIP','CN','DIRECT'],['FINAL','','Proxy']];
+const TG={DIRECT:{c:'#5BC795',l:'直连',rgb:'91,199,149'},Proxy:{c:'#6C9BFF',l:'Proxy',rgb:'108,155,255'},AI:{c:'#9C86F7',l:'AI',rgb:'156,134,247'},REJECT:{c:'#F0453D',l:'拒绝',rgb:'240,69,61'}};
+const TORDER=['DIRECT','Proxy','AI','REJECT'];
+{let h='';RULES.forEach((r,i)=>{h+=`<div class="rule" id="r${i}" style="top:${i*72}px"><span class="k">${r[0]}</span><span class="v">${r[1]}</span><span class="tag" style="background:rgba(${TG[r[2]].rgb},.14);color:${TG[r[2]].c}">${r[2]}</span></div>`});$('s4rules').innerHTML=h;
+ h='';TORDER.forEach((k,i)=>{h+=`<div class="target" id="tg${k}" style="top:${i*120}px;background:rgba(${TG[k].rgb},.08);border:1px solid rgba(${TG[k].rgb},.25)"><span class="dot" style="background:${TG[k].c};width:14px;height:14px"></span>${TG[k].l}<span class="c" id="tc${k}">0</span></div>`});$('s4targets').innerHTML=h}
+const CONNS=[
+  {h:'api.openai.com:443',s:'ChatGPT · TCP',ic:'#10A37F',il:'G',r:3,t0:27.0,dt:.42,ms:'0.04 ms'},
+  {h:'www.apple.com:443',s:'Safari · TCP',ic:'#2F7CF6',il:'S',r:0,t0:30.0,dt:.2,ms:'0.02 ms'},
+  {h:'ads.tracker.example:443',s:'Chrome · TCP',ic:'#E8A317',il:'C',r:2,t0:31.4,dt:.16,ms:'0.03 ms'},
+  {h:'github.com:22',s:'Terminal · TCP',ic:'#3A3F4B',il:'>_',r:5,t0:32.8,dt:.11,ms:'0.05 ms'},
+];
+function S4(t){
+  fade($('s4k'),t,25.0,1e9,{dy:10});
+  chars($('s4a'),t,25.2,{stagger:.05});
+  chars($('s4b'),t,25.6,{stagger:.05});
+  fade($('s4s'),t,26.3,1e9,{dy:16});
+  fade($('s4conn'),t,25.4,1e9,{dy:40});
+  fade($('s4list'),t,25.6,1e9,{dy:40});
+  fade($('s4targets'),t,25.8,1e9,{dy:40});
+  // current connection
+  let ci=0;for(let i=0;i<CONNS.length;i++)if(t>=CONNS[i].t0-0.3)ci=i;
+  const c=CONNS[ci];
+  $('s4ch').textContent=c.h;$('s4cs').textContent=c.s;$('s4ci').textContent=c.il;$('s4ci').style.background=c.ic;
+  const sw=eo(P(t,c.t0-0.3,c.t0));
+  const inner=$('s4ch').parentElement;inner.style.opacity=sw;inner.style.transform=`translateX(${(1-sw)*-30}px)`;
+  $('s4ci').style.opacity=sw;
+  // scanning
+  const lt=t-c.t0;const steps=c.r;
+  const pos=clamp(lt/c.dt,0,steps);   // continuous row position
+  const hitT=c.t0+steps*c.dt+0.05;
+  const hit=t>=hitT;
+  const hl=$('s4hl');hl.style.top=(20+pos*72+4)+'px';
+  const tg=TG[RULES[c.r][2]];
+  hl.style.background=hit?`rgba(${tg.rgb},.18)`:'rgba(255,255,255,.07)';
+  hl.style.border=hit?`1px solid rgba(${tg.rgb},.55)`:'1px solid rgba(255,255,255,.12)';
+  hl.style.boxShadow=hit?`0 0 ${30*eo(P(t,hitT,hitT+.3))}px rgba(${tg.rgb},.45)`:'none';
+  hl.style.opacity=lt<-0.25?0:1;
+  for(let i=0;i<RULES.length;i++){const r=$('r'+i);const passed=lt>=0&&i<Math.floor(pos+1e-6)&&i<c.r;r.style.opacity=passed?0.32:1}
+  $('s4ms').textContent=hit?'命中 · '+c.ms:'';
+  $('s4ms').style.opacity=eo(P(t,hitT,hitT+.25));
+  // counts
+  const cnt={DIRECT:0,Proxy:0,AI:0,REJECT:0};
+  CONNS.forEach(cc=>{const ht=cc.t0+cc.r*cc.dt+0.05;if(t>=ht+0.35)cnt[RULES[cc.r][2]]++});
+  for(const k of TORDER){$('tc'+k).textContent=cnt[k];}
+  // target pop
+  for(const k of TORDER){const el=$('tg'+k);let pop=0;CONNS.forEach(cc=>{if(RULES[cc.r][2]===k){const ht=cc.t0+cc.r*cc.dt+0.05+0.35;pop=Math.max(pop,Math.max(0,1-Math.abs(t-ht)/0.35))}});el.style.transform=`scale(${1+0.05*pop})`;el.style.boxShadow=`0 0 ${50*pop}px rgba(${TG[k].rgb},${.5*pop})`}
+  // arrow
+  const ap=$('s4ap'),ad=$('s4ad');
+  const ti=TORDER.indexOf(RULES[c.r][2]);
+  const y1=370+20+c.r*72+36,y2=370+ti*120+48;
+  const d=`M1418 ${y1} C1440 ${y1}, 1428 ${y2}, 1452 ${y2}`;
+  ap.setAttribute('d',d);ap.setAttribute('stroke',tg.c);
+  const ak=eo(P(t,hitT,hitT+.35));
+  ap.style.strokeDasharray='120';ap.style.strokeDashoffset=120*(1-ak);ap.style.opacity=hit?1-P(t,hitT+1.0,hitT+1.3)*0.6:0;
+  ad.setAttribute('fill',tg.c);ad.setAttribute('cx',1418);ad.setAttribute('cy',y1);ad.style.opacity=hit?1:0;
+  // footer
+  $('s4foot').textContent=t>33.6?'规则集远程更新 · 测试规则 · 从请求一键新建规则':'';
+  $('s4foot').style.opacity=eo(P(t,33.6,34.1));
+}
+
+// ================= S5 =================
+const NODES=[{f:'HK',c:'#C8463E',n:'HK 01',l:48,at:37.3},{f:'JP',c:'#C2414B',n:'Tokyo 02',l:31,at:37.0},{f:'SG',c:'#B8434C',n:'SG 03',l:72,at:37.7},{f:'US',c:'#2E4C9C',n:'US 04',l:-1,at:38.4}];
+{let h='';NODES.forEach((d,i)=>{h+=`<div class="node" id="nd${i}" style="top:${130+i*128}px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)"><div class="flag" style="background:${d.c}">${d.f}</div><div class="nname">${d.n}</div><div class="bar" style="flex:1;height:10px;border-radius:5px"><i id="nb${i}"></i></div><div class="lat" id="nl${i}"></div><div id="nk${i}" style="width:40px;font-size:30px;color:#5BC795;text-align:center">✓</div></div>`});$('s5nodes').innerHTML=h}
+function S5(t){
+  fade($('s5card'),t,35.6,1e9,{dy:50});
+  fade($('s5k'),t,35.9,1e9,{dy:10});
+  chars($('s5a'),t,36.0,{stagger:.06});chars($('s5b'),t,36.3,{stagger:.05});
+  fade($('s5s'),t,36.9,1e9,{dy:16});
+  NODES.forEach((d,i)=>{
+    const row=$('nd'+i);fade(row,t,36.0+i*.1,1e9,{dy:24,blur:6});
+    const testing=t>=36.5&&t<d.at;
+    const done=t>=d.at;
+    const nb=$('nb'+i);
+    if(testing){const ph=((t-36.5)*1.6+i*.2)%1;nb.style.left=(ph*80-20)+'%';nb.style.width='20%';nb.style.background='rgba(157,187,255,.6)'}
+    else if(done){const k=eo(P(t,d.at,d.at+.5));nb.style.left='0';const w=d.l<0?100:Math.min(100,d.l/80*100);nb.style.width=(w*k)+'%';nb.style.background=d.l<0?'#F0453D':d.l<40?'#5BC795':d.l<60?'#9DBBFF':'#FFB14A'}
+    else{nb.style.width='0'}
+    const nl=$('nl'+i);nl.textContent=done?(d.l<0?'超时':Math.round(d.l*eo(P(t,d.at,d.at+.5)))+' ms'):(testing?'···':'');
+    nl.style.color=d.l<0?'#F0453D':d.l<40?'#8FE3BB':'#C9CED9';
+    const win=i===1?eo(P(t,38.9,39.3)):0;
+    row.style.background=`rgba(${win?'91,199,149':'255,255,255'},${(.035+.09*win).toFixed(3)})`;
+    row.style.borderColor=win?`rgba(91,199,149,${.5*win})`:'rgba(255,255,255,.06)';
+    $('nk'+i).style.opacity=win;$('nk'+i).style.transform=`scale(${.4+.6*back(clamp(win))})`;
+  });
+  $('s5st').textContent=t<36.5?'':t<38.9?'正在测试 4 个节点…':'已选出最快节点';
+  fade($('s5chain'),t,39.4,1e9,{dy:20});
+}
+
+// ================= S6 =================
+const ST=[{x:335,t:'你的 Mac',s:'规则 · 策略组',c:'rgba(255,255,255,.08)',ic:'⌘',col:'#E6E9F0'},{x:752,t:'入口节点',s:'香港 · Trojan',c:'rgba(108,155,255,.16)',ic:'HK',col:'#9DBBFF'},{x:1168,t:'出口节点',s:'东京 · WireGuard',c:'rgba(156,134,247,.18)',ic:'JP',col:'#C2B4FF'},{x:1585,t:'目标网站',s:'只看到出口地址',c:'rgba(91,199,149,.16)',ic:'◎',col:'#8FE3BB'}];
+{let h='';ST.forEach((s,i)=>{h+=`<div class="station" id="st${i}" style="left:${s.x-125}px"><div class="sicon" style="background:${s.c};border:1px solid rgba(255,255,255,.12);color:${s.col}">${s.ic}</div><div class="slabel">${s.t}</div><div class="ssub">${s.s}</div></div>`});$('s6st').innerHTML=h}
+const CAPS=[[45.6,'数据裹着两层加密出发'],[47.6,'入口节点解开外层，只知道下一站'],[49.5,'出口节点解开内层，才去访问网站'],[51.2,'网站看到的，只是出口节点的地址']];
+{let h='';CAPS.forEach((c,i)=>{h+=`<div class="sub" id="cap${i}" style="position:absolute;left:0;right:0;font-size:30px;color:#D5DAE4">${c[1]}</div>`});$('s6cap').innerHTML=h;
+ $('s6foot').innerHTML=['最多 16 跳','协议可以混用','任何一跳不通都会说明是哪一跳'].map(x=>`<span class="pill" style="font-size:19px;color:#C9CED9">${x}</span>`).join('')}
+function S6(t){
+  fade($('s6k'),t,43.5,1e9,{dy:10});chars($('s6h'),t,43.7,{stagger:.03});
+  ST.forEach((s,i)=>fade($('st'+i),t,44.0+i*.15,1e9,{dy:40}));
+  // packet path: 335 -> 1585 with pauses at stations
+  const seg=[[45.4,47.0,335,752],[47.6,49.0,752,1168],[49.5,50.9,1168,1585]];
+  let x=335;for(const [a,b,x0,x1] of seg){if(t>=a)x=lerp(x0,x1,eio(P(t,a,b)))}
+  const pk=$('s6pk');
+  const vis=P(t,45.0,45.4)*(1-P(t,52.4,52.9));
+  const bob=Math.sin(t*6)*2;
+  pk.setAttribute('transform',`translate(${x} ${530+bob})`);pk.style.opacity=vis;
+  // line progress
+  const ln=$('s6line');ln.style.strokeDasharray='1250';ln.style.strokeDashoffset=1250-(x-335);
+  // rings peel
+  const r2=P(t,47.0,47.5),r1=P(t,49.0,49.5);
+  const R2=$('s6r2'),R1=$('s6r1');
+  R2.setAttribute('r',46+60*eo(r2));R2.style.opacity=1-r2;R2.style.strokeWidth=3+4*(1-r2);
+  R1.setAttribute('r',32+60*eo(r1));R1.style.opacity=1-r1;
+  // station glow
+  [[1,47.0],[2,49.0],[3,50.9]].forEach(([i,at])=>{const g=Math.max(0,1-Math.abs(t-at)/0.7);const ic=$('st'+i).firstChild;ic.style.boxShadow=`0 0 ${70*g}px rgba(${i==1?'108,155,255':i==2?'156,134,247':'91,199,149'},${.6*g})`;ic.style.transform=`scale(${1+.08*g})`});
+  CAPS.forEach((c,i)=>{const nx=CAPS[i+1]?CAPS[i+1][0]:1e9;fade($('cap'+i),t,c[0],nx-0.35,{dy:16,outDur:.35})});
+  fade($('s6foot'),t,51.8,1e9,{dy:20});
+}
+
+// ================= S7 =================
+const APPS={Safari:['#2F7CF6','S'],ChatGPT:['#10A37F','G'],Terminal:['#3A3F4B','>_'],Telegram:['#2AA3E0','T'],Chrome:['#E8A317','C'],Music:['#FA4059','♪'],Claude:['#D97757','C'],Xcode:['#3F8CF0','X'],Slack:['#4A154B','#'],'微信':['#2DC100','微'],Code:['#2479C9','{}'],npm:['#C53635','n'],'哔哩哔哩':['#FB7299','B'],Arc:['#E0405E','A']};
+const REQ=[
+ ['Safari','www.apple.com','DOMAIN-SUFFIX apple.com','DIRECT','1.2 MB/s'],
+ ['ChatGPT','api.openai.com','GEOSITE openai','AI','86 KB/s'],
+ ['Terminal','github.com','FINAL','Proxy','4.8 MB/s'],
+ ['Telegram','api.telegram.org','PROCESS-NAME Telegram','Proxy','12 KB/s'],
+ ['Chrome','ads.tracker.example','DOMAIN-KEYWORD ads','REJECT','—'],
+ ['Music','amp-api.music.apple.com','DOMAIN-SUFFIX apple.com','DIRECT','320 KB/s'],
+ ['Claude','claude.ai','GEOSITE anthropic','AI','54 KB/s'],
+ ['微信','weixin.qq.com','GEOIP CN','DIRECT','18 KB/s'],
+ ['Code','marketplace.visualstudio.com','FINAL','Proxy','2.1 MB/s'],
+ ['Slack','edgeapi.slack.com','FINAL','Proxy','9 KB/s'],
+ ['哔哩哔哩','www.bilibili.com','GEOIP CN','DIRECT','6.4 MB/s'],
+ ['npm','registry.npmjs.org','FINAL','Proxy','3.3 MB/s'],
+ ['Xcode','developer.apple.com','DOMAIN-SUFFIX apple.com','DIRECT','740 KB/s'],
+ ['Arc','www.youtube.com','RULE-SET streaming','Proxy','8.9 MB/s'],
+];
+const CHAIN={DIRECT:'DIRECT',Proxy:'Proxy › Auto › Tokyo 02',AI:'AI › US 03',REJECT:'REJECT'};
+{let h='';REQ.forEach((r,i)=>{const a=APPS[r[0]];const tg=TG[r[3]];h+=`<div class="req" id="rq${i}" style="left:240px"><span class="c-app"><span class="appi" style="background:${a[0]}">${a[1]}</span>${r[0]}</span><span class="c-host">${r[1]}</span><span class="c-rule">${r[2]}</span><span class="c-pol"><span class="tag" style="background:rgba(${tg.rgb},.14);color:${tg.c};font-size:14px">${CHAIN[r[3]]}</span></span><span class="c-rate">${r[4]}</span></div>`});$('s7rows').innerHTML=h}
+const RQT=REQ.map((_,i)=>54.0+i*0.24);
+const CMDS=[['切换到节点 Tokyo 02','Auto · 31 ms','节点'],['测试全部节点','','操作'],['出站模式：规则','','模式'],['打开 请求','','页面'],['更新全部订阅','','操作']];
+const TYPED='tokyo';
+function S7(t){
+  fade($('s7k'),t,53.5,1e9,{dy:10});
+  chars($('s7a'),t,53.7,{stagger:.025,out:58.0});
+  chars($('s7b'),t,58.4,{stagger:.035});
+  fade($('s7win'),t,53.4,1e9,{dy:70,scale:.03});
+  // rows insertion (newest on top)
+  REQ.forEach((r,i)=>{
+    const el=$('rq'+i);
+    let pos=0;for(let j=i+1;j<REQ.length;j++)pos+=eo(P(t,RQT[j],RQT[j]+.35));
+    const k=eo(P(t,RQT[i],RQT[i]+.35));
+    el.style.top=(pos*56)+'px';
+    el.style.opacity=k;
+    const fresh=Math.max(0,1-(t-RQT[i])/1.2)*(t>=RQT[i]?1:0);
+    el.style.background=`rgba(108,155,255,${(.12*fresh).toFixed(3)})`;
+    el.style.transform=`translateX(${(1-k)*-20}px)`;
+  });
+  // palette
+  const po=eo(P(t,58.2,58.55))*(1-eio(P(t,61.3,61.6)));
+  const pal=$('s7pal');pal.style.opacity=po;pal.style.transform=`translateY(${(1-eo(P(t,58.2,58.55)))*-20}px) scale(${.96+.04*eo(P(t,58.2,58.55))-0.03*P(t,61.3,61.6)})`;
+  $('s7dim').style.opacity=po;
+  const nTyped=clamp(Math.floor((t-58.9)/0.13),0,TYPED.length);
+  $('s7typed').textContent=TYPED.slice(0,nTyped);
+  $('s7ph').style.display=nTyped?'none':'inline';
+  $('s7caret').style.opacity=(Math.floor(t*2.4)%2===0||nTyped<TYPED.length)?1:0;
+  const filtered=nTyped>=2;
+  const list=filtered?[CMDS[0],['Tokyo 01','Auto · 44 ms','节点'],['Tokyo 03','Proxy · 58 ms','节点']]:CMDS;
+  const enter=t>=60.9;
+  $('s7res').innerHTML=list.map((c,i)=>`<div class="pres${i===0?' sel':''}" style="${i===0&&enter?'background:rgba(108,155,255,.42)':''}"><span style="font-size:14px;color:#7D8494;width:44px">${c[2]}</span><span>${c[0]}</span><span class="hint">${c[1]}</span></div>`).join('');
+  const to=eo(P(t,61.5,61.9))*(1-eio(P(t,63.6,64)));
+  $('s7toast').style.opacity=to;$('s7toast').style.transform=`translateY(${(1-eo(P(t,61.5,61.9)))*20}px)`;
+}
+
+// ================= S8 =================
+const LOCS=[['家','Home-5G','DIRECT','直接连接','91,199,149','自动 · 系统 DNS'],['公司','Office-Wi-Fi','Office','公司 VPN','255,177,74','10.0.0.53 · 内网'],['咖啡店','Café-Guest','Proxy','Tokyo 02','108,155,255','加密 DNS · DoH']];
+const LT=[64.0,66.6,69.0];
+{let h='';LOCS.forEach((l,i)=>{h+=`<div class="loc" id="lc${i}" style="left:${80+i*280-80+30}px"><div class="locdot" id="ld${i}"></div>${l[0]}</div>`});$('s8locs').innerHTML=h;
+ const mk=(id,f)=>{$(id).innerHTML=LOCS.map((l,i)=>`<span id="${id}${i}">${f(l)}</span>`).join('')};
+ mk('s8ssid',l=>`<span style="font-size:40px;font-weight:650">${l[1]}</span>`);
+ mk('s8exit',l=>`<span class="tag" style="height:40px;font-size:18px;background:rgba(${l[4]},.16);color:rgb(${l[4]})">${l[2]}</span><span>${l[3]}</span>`);
+ mk('s8dns',l=>`<span class="mono" style="font-size:22px">${l[5]}</span>`);}
+function S8(t){
+  fade($('s8k'),t,64.5,1e9,{dy:10});chars($('s8a'),t,64.6,{stagger:.06});chars($('s8b'),t,64.9,{stagger:.045});
+  fade($('s8s'),t,65.6,1e9,{dy:16});
+  fade($('s8card'),t,64.4,1e9,{dy:50});
+  let cur=0;LT.forEach((a,i)=>{if(t>=a)cur=i});
+  // progress rail
+  const prog=[0,.5,1];const pk=cur===0?0:lerp(prog[cur-1],prog[cur],eio(P(t,LT[cur],LT[cur]+.8)));
+  $('s8prog').style.width=(pk*100)+'%';
+  LOCS.forEach((l,i)=>{
+    const on=i===cur?eo(P(t,LT[i],LT[i]+.5)):0;
+    const d=$('ld'+i);d.style.background=i<=cur?`rgb(${LOCS[i][4]})`:'rgba(255,255,255,.12)';d.style.boxShadow=`0 0 ${30*on}px rgba(${l[4]},.8)`;d.style.transform=`scale(${1+.25*on})`;
+    $('lc'+i).style.color=i===cur?'#fff':'#7D8494';
+    ['s8ssid','s8exit','s8dns'].forEach((id,j)=>{
+      const el=$(id+i);const a=LT[i]+j*.08,b=(LT[i+1]??1e9)-0.05+j*.08;
+      const k=eo(P(t,a,a+.5)),ko=eio(P(t,b-.3,b));
+      el.style.opacity=(k*(1-ko)).toFixed(3);el.style.transform=`translateY(${((1-k)*26-ko*26).toFixed(1)}px)`;el.style.filter=`blur(${((1-k)*6+ko*6).toFixed(1)}px)`;
+    });
+  });
+  $('s8code').textContent=['[Proxy Group]  Network = subnet, default=Proxy, SSID:Home-*=DIRECT','[Network DNS]  SSID:Office-* = 10.0.0.53','[Proxy Group]  SSID:Office-*=Office  ·  其他网络 → Proxy'][cur];
+}
+
+// ================= S9 =================
+const SVC=[['ChatGPT','#10A37F','G',470],['Claude','#D97757','C',600],['Gemini','#4B7BEA','✦',730]];
+{let h='';SVC.forEach((s,i)=>{h+=`<div class="svc" id="sv${i}" style="left:240px;top:${s[3]-43}px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)"><div class="ic" style="background:${s[1]}">${s[2]}</div>${s[0]}</div>`});$('s9svcs').innerHTML=h;
+ let l='';SVC.forEach((s,i)=>{l+=`<path id="sl${i}" d="M540 ${s[3]} C720 ${s[3]}, 760 600, 860 600" stroke="rgba(108,155,255,.5)" stroke-width="3"/>`});
+ l+=`<path id="slx" d="M1060 600 L1440 600" stroke="rgba(91,199,149,.7)" stroke-width="4"/>`;
+ l+=`<path id="slr" d="M830 905 L1176 905" stroke="#FFB14A" stroke-width="3" stroke-dasharray="10 10"/>`;
+ $('s9lines').innerHTML=l}
+function S9(t){
+  fade($('s9k'),t,72.5,1e9,{dy:10});chars($('s9h'),t,72.7,{stagger:.03});
+  const sk=back(P(t,73.0,73.9));
+  $('s9shield').setAttribute('transform',`translate(960 600) scale(${(0.3+0.7*sk).toFixed(4)})`);
+  $('s9shield').style.opacity=P(t,73,73.3);
+  $('s9halo').style.opacity=(P(t,73.2,74)*(0.75+0.25*Math.sin(t*2.4))).toFixed(3);
+  const ck=eo(P(t,73.7,74.3));const cpe=$('s9check');cpe.style.strokeDasharray=120;cpe.style.strokeDashoffset=120*(1-ck);
+  SVC.forEach((s,i)=>{fade($('sv'+i),t,73.6+i*.15,1e9,{dy:0,blur:8});const pl=$('sl'+i);pl.style.strokeDasharray=420;pl.style.strokeDashoffset=420*(1-eo(P(t,74+i*.12,74.8+i*.12)))});
+  fade($('s9exit'),t,74.6,1e9,{dy:0});const lx=$('slx');lx.style.strokeDasharray=380;lx.style.strokeDashoffset=380*(1-eo(P(t,74.6,75.3)));
+  // flowing dots
+  let g='';
+  if(t>75){for(let i=0;i<3;i++){for(let k=0;k<3;k++){const u=((t-75)*0.55+k/3+i*.11)%1;// along bezier then to exit
+        const y0=SVC[i][3];let x,y;
+        if(u<.6){const s=u/.6;const bx=(1-s)**3*540+3*(1-s)**2*s*720+3*(1-s)*s*s*760+s**3*860;const by=(1-s)**3*y0+3*(1-s)**2*s*y0+3*(1-s)*s*s*600+s**3*600;x=bx;y=by}
+        else{const s=(u-.6)/.4;x=1060+s*380;y=600}
+        if(u>.6&&u<.62)continue;
+        const col=u<.6?'157,187,255':'143,227,187';
+        g+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6" fill="rgb(${col})" opacity="${(.9*P(t,75,75.5)).toFixed(2)}"/>`}}}
+  // rogue packet
+  const rs=P(t,77.0,78.1);
+  fade($('s9rogue'),t,76.4,1e9,{dy:20});
+  const rl=$('slr');rl.style.opacity=P(t,76.8,77.0);rl.style.strokeDashoffset=-t*40;
+  const blocked=t>=78.1;
+  rl.setAttribute('stroke',blocked?'#F0453D':'#FFB14A');
+  if(t>=77&&!blocked){const x=830+rs*346;g+=`<circle cx="${x}" cy="905" r="8" fill="#FFB14A"/>`}
+  $('s9dots').innerHTML=g;
+  const bk=back(P(t,78.1,78.5));
+  const shake=blocked?Math.sin((t-78.1)*60)*6*Math.max(0,1-(t-78.1)/0.4):0;
+  $('s9block').setAttribute('transform',`translate(${1210+shake} 905) scale(${bk.toFixed(3)})`);
+  $('s9block').style.opacity=blocked?1:0;
+  fade($('s9tag'),t,78.3,1e9,{dy:0});
+}
+
+// ================= S10 =================
+const PROTO=[['Shadowsocks 2022','ShadowTLS v3','VLESS · REALITY','Vision','Trojan','Hysteria2','TUIC v5','AnyTLS','WireGuard'],['VMess','Snell v5','MASQUE','TrustTunnel','SSH','SOCKS5','HTTP/2 CONNECT','ShadowsocksR','juicity','mieru'],['WebSocket','gRPC','XHTTP','HTTP Upgrade','sing-mux','UDP over QUIC','Salamander','端口跳跃','XUDP'],['GEOIP','GEOSITE','RULE-SET','PROCESS-NAME','AND / OR / NOT','MITM','重写','脚本','DNS']];
+{let h='';PROTO.forEach((row,i)=>{const items=[...row,...row,...row];h+=`<div class="prow" id="pr${i}" style="top:${[150,290,700,840][i]}px">${items.map(x=>`<span class="pchip">${x}</span>`).join('')}</div>`});$('s10rows').innerHTML=h}
+function S10(t){
+  PROTO.forEach((_,i)=>{const el=$('pr'+i);const dir=i%2?1:-1;const sp=[70,55,62,48][i];el.style.transform=`translateX(${(dir>0?-1400:0)+dir*(t-81)*sp}px)`;fade(el,t,81.2+i*.12,1e9,{dy:0,blur:6})});
+  chars($('s10a'),t,81.6,{stagger:.05,dy:50});
+  chars($('s10b'),t,82.6,{stagger:.02,dy:16});
+}
+
+// ================= S11 =================
+function S11(t){
+  const k=eo5(P(t,88.6,90.0));
+  const img=$('s11img');img.style.opacity=k;img.style.transform=`translateY(${(1-k)*40}px) scale(${.85+.15*k})`;img.style.filter=`drop-shadow(0 30px 80px rgba(60,110,230,${.55*k}))`;
+  chars($('s11w'),t,89.4,{stagger:.07,dy:50});
+  chars($('s11t'),t,90.3,{stagger:.04,dy:20});
+  fade($('s11m'),t,91.3,1e9,{dy:20});
+  fade($('s11u'),t,91.9,1e9,{dy:10});
+}
+
+const FN={s1:S1,s2:S2,s3:S3,s4:S4,s5:S5,s6:S6,s7:S7,s8:S8,s9:S9,s10:S10,s11:S11};
+window.render=function(t,frame=0){
+  drawBG(t);drawFX(t);drawGrain(frame);
+  for(const [id,a,b] of SC){const el=$(id);if(sceneEnv(el,t,a,b))FN[id](t)}
+  $('black').style.opacity=(Math.max(1-P(t,0,0.8),P(t,95.8,97))).toFixed(3);
+};
+window.DUR=DUR;
+const q=new URLSearchParams(location.search);
+if(q.has('t'))render(+q.get('t'));
+else if(q.has('play')){const t0=performance.now();(function loop(){const t=(performance.now()-t0)/1000;render(t%DUR,Math.floor(t*60));requestAnimationFrame(loop)})()}
+else render(0);
+</script>
+</body>
+</html>

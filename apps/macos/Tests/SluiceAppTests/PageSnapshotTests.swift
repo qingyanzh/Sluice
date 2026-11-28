@@ -62,7 +62,10 @@ final class PageSnapshotTests: XCTestCase {
             ("dns", AnyView(DNSView())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
-            ("extensions", AnyView(ExtensionsView())),
+            // Not the extension installed on this Mac, nor its token logs: no extension at a fixed
+            // path (shown on the page; /var/empty holds nothing) and fixed usage at a fixed time.
+            ("extensions", AnyView(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
+                                                  tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
@@ -165,16 +168,22 @@ final class PageSnapshotTests: XCTestCase {
         }
     }
 
-    static func tokenReport() -> TokenReport {
-        let now = Date()
-        let events = (0..<30).flatMap { day -> [TokenEvent] in
-            let date = Calendar.current.date(byAdding: .day, value: -day, to: now)!
+    /// The token charts' "now": a fixed day, so their dates and columns are the same every day.
+    static let tokenNow = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15))!
+
+    /// Thirty days of Codex usage up to `tokenNow`, four models a day.
+    static func tokenEvents() -> [TokenEvent] {
+        (0..<30).flatMap { day -> [TokenEvent] in
+            let date = Calendar.current.date(byAdding: .day, value: -day, to: tokenNow)!
             return ["gpt-6.1-sol", "gpt-5.8-sol", "gpt-6-astra", "gpt-5.5"].enumerated().map { index, model in
                 TokenEvent(date: date, source: "Codex Desktop", model: model, account: nil, id: nil,
                            counts: TokenCounts(input: 100_000 * (index + 1), cacheRead: 2_000_000 * ((day % 5) + 1), cacheWrite: 0, output: 50_000))
             }
         }
-        return TokenReport.make(events, tool: .codex, now: now, calendar: .current) { _ in nil }
+    }
+
+    static func tokenReport() -> TokenReport {
+        TokenReport.make(tokenEvents(), tool: .codex, now: tokenNow, calendar: .current) { _ in nil }
     }
 
     /// The subscription traffic card's content for `count` subscriptions, at the card's size.

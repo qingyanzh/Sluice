@@ -42,13 +42,19 @@ enum AccountTool: Hashable {
 enum ExtensionPage: Hashable { case chatGPT, claude }
 
 struct ExtensionsView: View {
-    @ObservedObject var manager: CodexExtensionManager = .shared
-    @ObservedObject private var tokens = TokenUsageStore.shared
+    @ObservedObject var manager: CodexExtensionManager
+    @ObservedObject private var tokens: TokenUsageStore
     @State private var switching: CodexAccount?
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
     @State private var page = ExtensionPage.chatGPT
+
+    /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
+    @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil) {
+        _manager = ObservedObject(wrappedValue: manager ?? .shared)
+        _tokens = ObservedObject(wrappedValue: tokens ?? .shared)
+    }
 
     var body: some View {
         ScrollView { content }
@@ -125,7 +131,7 @@ struct ExtensionsView: View {
 
     private var codexTokens: TokenReport {
         let accounts = savedAccounts
-        return TokenReport.make(tokens.events[.codex] ?? [], tool: .codex) { TokenUsageStore.codexAccount($0, accounts: accounts) }
+        return TokenReport.make(tokens.events[.codex] ?? [], tool: .codex, now: tokens.now()) { TokenUsageStore.codexAccount($0, accounts: accounts) }
     }
 
     /// This account's tokens, when its sessions can be told from the other saved accounts'.
