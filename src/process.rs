@@ -4,7 +4,8 @@
 //! (`proc_listallpids` / `proc_pidinfo(PROC_PIDLISTFDS)` / `proc_pidfdinfo`). One walk
 //! snapshots all sockets, and lookups share that snapshot for a short while, so a burst of
 //! new connections can share one walk (misses and wildcard matches rescan).
-//! Other users' processes are only visible as root.
+//! Other users' processes are only visible as root: a core that runs as a user reads them
+//! through netops (`Query`).
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -197,10 +198,61 @@ pub fn early_owner(udp: bool, client: SocketAddr, remote_port: u16) -> Option<Ow
 /// proxy mode), another user's process — a system service such as `apsd`, running as root —
 /// is invisible to libproc, and macOS gives an app that is not Apple-signed (and anything it
 /// starts, such as `netstat`) an empty socket list; only the root core of enhanced mode sees all.
-pub fn sees_all_processes() -> bool { unsafe { libc::geteuid() == 0 } }
+pub fn sees_all_processes() -> bool { crate::privileged::remote() || unsafe { libc::geteuid() == 0 } }
+
+/// What a core that runs as a user asks netops about other processes. The answers carry
+/// socket addresses, pids, names and paths only.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Query { Scan, ScanPid { pid: i32 }, Flows, UtunHolders, Path { pid: i32 }, Name { pid: i32 } }
+
+/// Sockets as (udp, local port, local address, remote port, pid).
+type WireSockets = Vec<(bool, u16, IpAddr, u16, i32)>;
+
+fn to_wire(sockets: Sockets) -> WireSockets {
+    sockets.into_iter().flat_map(|((udp, port), owners)| owners.into_iter().map(move |o| (udp, port, o.local_ip, o.remote_port, o.pid))).collect()
+}
+
+fn from_wire(wire: WireSockets) -> Sockets {
+    let mut sockets = Sockets::new();
+    for (udp, port, local_ip, remote_port, pid) in wire {
+        sockets.entry((udp, port)).or_default().push(SocketOwner { local_ip, remote_port, pid });
+    }
+    sockets
+}
+
+/// netops's answer to `query`, read as root.
+pub(crate) fn answer(query: Query) -> anyhow::Result<String> {
+    Ok(match query {
+        Query::Scan => serde_json::to_string(&to_wire(local::scan()))?,
+        Query::ScanPid { pid } => serde_json::to_string(&to_wire(local::scan_pid(pid)))?,
+        Query::Flows => serde_json::to_string(&local::flows())?,
+        Query::UtunHolders => serde_json::to_string(&local::utun_holders())?,
+        Query::Path { pid } => serde_json::to_string(&local::path(pid))?,
+        Query::Name { pid } => serde_json::to_string(&local::name(pid))?,
+    })
+}
+
+/// Sockets and processes as this core sees them: read here when root, through netops for a
+/// core that runs as a user (netops sees every process). If netops cannot answer, this
+/// user's own processes are read here.
+mod sys {
+    use super::{from_wire, local, Flow, Query, Sockets};
+
+    fn remote<T: serde::de::DeserializeOwned>(query: Query) -> Option<T> {
+        if !crate::privileged::remote() { return None; }
+        crate::privileged::processes(query).ok().and_then(|text| serde_json::from_str(&text).ok())
+    }
+
+    pub fn scan() -> Sockets { remote(Query::Scan).map(from_wire).unwrap_or_else(local::scan) }
+    pub fn scan_pid(pid: i32) -> Sockets { remote(Query::ScanPid { pid }).map(from_wire).unwrap_or_else(|| local::scan_pid(pid)) }
+    pub fn flows() -> Vec<Flow> { remote(Query::Flows).unwrap_or_else(local::flows) }
+    pub fn utun_holders() -> Vec<(i32, u32)> { remote(Query::UtunHolders).unwrap_or_else(local::utun_holders) }
+    pub fn path(pid: i32) -> Option<String> { remote(Query::Path { pid }).unwrap_or_else(|| local::path(pid)) }
+    pub fn name(pid: i32) -> Option<String> { remote(Query::Name { pid }).unwrap_or_else(|| local::name(pid)) }
+}
 
 /// A connected socket of some process on this Mac: TCP with a peer, or UDP connected to one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Flow {
     pub udp: bool,
     pub local: SocketAddr,
@@ -233,7 +285,7 @@ fn utun_unit(kind: i32, name: &[u8], unit: u32) -> Option<u32> {
 }
 
 #[cfg(target_os = "macos")]
-mod sys {
+mod local {
     use super::{canonical, SocketOwner, Sockets};
     use std::ffi::c_void;
     use std::mem::size_of;
@@ -467,7 +519,7 @@ mod sys {
 }
 
 #[cfg(not(target_os = "macos"))]
-mod sys {
+mod local {
     pub fn flows() -> Vec<super::Flow> { Vec::new() }
 
     pub fn utun_holders() -> Vec<(i32, u32)> { Vec::new() }
@@ -492,6 +544,24 @@ mod sys {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    /// What netops answers for a core that runs as a user reads back as the same sockets.
+    #[test]
+    fn netops_answers_read_back_as_the_same_view() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let own = std::process::id() as i32;
+        let sockets: Sockets = from_wire(serde_json::from_str(&answer(Query::ScanPid { pid: own }).unwrap()).unwrap());
+        assert!(sockets.get(&(false, port)).is_some_and(|v| v.iter().any(|s| s.pid == own)), "this process's listener");
+        let path: Option<String> = serde_json::from_str(&answer(Query::Path { pid: own }).unwrap()).unwrap();
+        assert_eq!(path, local::path(own));
+        let wire: WireSockets = vec![(true, 53, "0.0.0.0".parse().unwrap(), 0, 7), (true, 53, "127.0.0.1".parse().unwrap(), 9, 8)];
+        let back = from_wire(wire.clone());
+        assert_eq!(back[&(true, 53)].len(), 2);
+        let mut again = to_wire(back);
+        again.sort_by_key(|w| w.4);
+        assert_eq!(again, wire);
+    }
 
     #[test]
     fn utun_sockets_are_recognised_by_control_name_and_unit() {

@@ -3,7 +3,7 @@
 # loads it as a system launchd daemon (what SMAppService does after approval, which CI can't
 # click), then drives it over XPC with `SluiceHelper client`:
 #   1. handshake runs as root; a different executable is rejected
-#   2. start/stop the core without TUN
+#   2. start/stop the core without TUN (netops as root, the core as the profile's owner)
 #      and reject a substituted core
 #   3. enhanced mode through the helper, then "crash" the app: the helper must stop the core
 #      and routes/DNS must be restored
@@ -61,7 +61,9 @@ printf '[General]\napi-listen = 127.0.0.1:6170\n[Rule]\nFINAL,DIRECT\n' > "$work
 "$helper" client start "$work/plain.conf"
 for _ in $(seq 30); do curl -s -m 2 -o /dev/null http://127.0.0.1:6170/v1/policies && break; sleep 0.5; done
 check "core API up" "curl -s -m 2 -o /dev/null http://127.0.0.1:6170/v1/policies"
-check "core runs as root" "[ \"\$(ps -o user= -p \$(pgrep -x sluice))\" = root ]"
+# The profile belongs to the runner: the core splits into a root netops and itself as that user.
+check "netops runs as root" "[ \"\$(ps -o user= -p \$(pgrep -f 'sluice run --as-owner' | head -1) | tr -d ' ')\" = root ]"
+check "core runs as the profile owner in the core group" "[ \"\$(ps -o user=,gid= -p \$(pgrep -f 'sluice run --netops-child' | head -1) | awk '{print \$1, \$2}')\" = '$(id -un) 1397506885' ]"
 "$helper" client stop
 check "core stopped" "! pgrep -x sluice > /dev/null"
 

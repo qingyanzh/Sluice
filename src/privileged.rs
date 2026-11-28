@@ -5,7 +5,8 @@
 //! (`route add|delete|change`, `ifconfig <utun> inet6 …`, `networksetup -setdnsservers`,
 //! `sysctl -w net.inet{,6}.ip{,6}.forwarding`), creating the utun device, or binding a
 //! privileged UDP port (gateway mode's DNS on 53). `sysnet::sh` sends the changing commands
-//! here; reads stay where they are.
+//! here; reads stay where they are. Two things only root may read also come from here: the
+//! DNS journal in /var/tmp (which must belong to root) and other processes' sockets.
 //!
 //! As root (today's helper core, the CLI under sudo) [`exec`] and friends run the operation
 //! directly. With [`connect`] (a core started with `--privileged-fd`), they go to
@@ -32,6 +33,26 @@ pub enum Op {
     OpenUtun { address: Ipv4Addr, peer: Ipv4Addr, mtu: u16 },
     /// Bind a UDP socket on a privileged port; the reply carries its fd.
     BindUdp { addr: SocketAddr },
+    /// The DNS journal, which must belong to root (`sysnet::DnsJournal`).
+    Journal(JournalOp),
+    /// Other processes' sockets, pids and paths, which only root sees (`process::Query`).
+    Processes(crate::process::Query),
+    /// A raw ICMP (or ICMPv6) socket for DIRECT queries other than Echo; the reply carries its
+    /// fd. The core already holds the utun, so this gives it nothing it could not send anyway.
+    RawIcmp { v6: bool },
+}
+
+/// What a core that runs as a user asks of the DNS journal netops keeps for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JournalOp {
+    /// Take the journal lock; netops keeps it until it exits.
+    Lock,
+    /// The journal's text, as JSON (`null` when there is none).
+    Read,
+    /// Write a new journal; there must be none.
+    Write { text: String },
+    /// Remove the journal if it is still `generation`.
+    Clear { generation: String },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -225,6 +246,7 @@ pub struct Host {
     pub exec: ExecFn,
     pub open_utun: OpenUtunFn,
     pub bind_udp: BindUdpFn,
+    pub journal: crate::sysnet::DnsJournal,
 }
 
 impl Host {
@@ -240,25 +262,165 @@ impl Host {
                 let socket = std::net::UdpSocket::bind(addr).with_context(|| format!("bind {addr}"))?;
                 Ok(OwnedFd::from(socket))
             }),
+            journal: crate::sysnet::DnsJournal::system(),
         }
     }
+}
+
+/// Written to stderr, which SluiceHelper keeps in the core log: netops has no logger.
+fn report(message: std::fmt::Arguments) {
+    let _ = writeln!(std::io::stderr(), "sluice netops: {message}");
+}
+
+/// A route netops added for its core, by what `route delete` needs to remove it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RouteKey { inet6: bool, scope: Option<String>, dest: String }
+
+impl RouteKey {
+    /// The verb and route of an already checked `route` command.
+    fn parse(args: &[String]) -> Option<(&str, RouteKey)> {
+        let mut rest = args.get(1..)?;
+        let verb = rest.first()?.as_str();
+        rest = &rest[1..];
+        let mut inet6 = false;
+        if let Some(family) = rest.first().filter(|a| matches!(a.as_str(), "-inet" | "-inet6")) {
+            inet6 = family == "-inet6";
+            rest = &rest[1..];
+        }
+        let mut scope = None;
+        if rest.first().map(String::as_str) == Some("-ifscope") {
+            scope = Some(rest.get(1)?.clone());
+            rest = &rest[2..];
+        }
+        (rest.first().map(String::as_str) == Some("-net")).then_some(())?;
+        Some((verb, RouteKey { inet6, scope, dest: rest.get(1)?.clone() }))
+    }
+
+    fn delete(&self) -> Vec<String> {
+        let mut args = vec!["-n".to_string(), "delete".into()];
+        if self.inet6 { args.push("-inet6".into()); }
+        if let Some(scope) = &self.scope { args.extend(["-ifscope".to_string(), scope.clone()]); }
+        args.extend(["-net".to_string(), self.dest.clone()]);
+        args
+    }
+}
+
+/// What netops changed for its core and the core has not put back yet. A core that ends
+/// without cleaning up (a crash, the 8 s exit deadline) leaves this for netops to undo.
+#[derive(Default)]
+struct Ledger {
+    routes: Vec<RouteKey>,
+    /// Forwarding keys with the value each had before the core first changed it.
+    forwarding: Vec<(String, String)>,
+}
+
+impl Ledger {
+    fn route_done(&mut self, args: &[String]) {
+        let Some((verb, key)) = RouteKey::parse(args) else { return };
+        match verb {
+            "add" if !self.routes.contains(&key) => self.routes.push(key),
+            "delete" => self.routes.retain(|k| *k != key),
+            _ => {}
+        }
+    }
+
+    /// Runs `sysctl -w key=value`, remembering the value the key had before the first change.
+    fn set_forwarding(&mut self, host: &Host, args: &[String]) -> Result<String> {
+        let (key, value) = args[1].split_once('=').ok_or_else(|| anyhow!("bad sysctl setting"))?;
+        let previous = match self.forwarding.iter().find(|(k, _)| k == key) {
+            Some((_, previous)) => previous.clone(),
+            None => (host.exec)("/usr/sbin/sysctl", &["-n".into(), key.into()])?.trim().to_string(),
+        };
+        let output = (host.exec)("/usr/sbin/sysctl", args)?;
+        self.forwarding.retain(|(k, _)| k != key);
+        if value != previous { self.forwarding.push((key.to_string(), previous)); }
+        Ok(output)
+    }
+
+    /// Puts back what the core left: DNS first (nothing resolves while it points at the
+    /// stopped fake-IP listener), then forwarding, then routes, newest first.
+    fn undo(&mut self, host: &Host, journal_held: bool) {
+        if journal_held {
+            if let Ok(Some(text)) = host.journal.read() {
+                report(format_args!("the core ended without restoring DNS; restoring it"));
+                let mut all = true;
+                for (service, servers) in crate::sysnet::parse_dns_journal(&text) {
+                    let mut args = vec!["-setdnsservers".to_string(), service.clone()];
+                    if servers.is_empty() { args.push("Empty".into()); } else { args.extend(servers); }
+                    let result = (host.exec)("networksetup", &args).or_else(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        (host.exec)("networksetup", &args)
+                    });
+                    if let Err(e) = result { all = false; report(format_args!("restore DNS for {service}: {e:#}; journal kept")); }
+                }
+                if all { host.journal.clear(&text); }
+            }
+        }
+        for (key, previous) in self.forwarding.drain(..).rev() {
+            if let Err(e) = (host.exec)("/usr/sbin/sysctl", &["-w".into(), format!("{key}={previous}")]) {
+                report(format_args!("restore {key}: {e:#}"));
+            }
+        }
+        if !self.routes.is_empty() { report(format_args!("removing {} routes the core left", self.routes.len())); }
+        for route in self.routes.drain(..).rev() {
+            if let Err(e) = (host.exec)("route", &route.delete()) { report(format_args!("remove route {}: {e:#}", route.dest)); }
+        }
+    }
+}
+
+/// A journal netops writes for a core: one line per service, a name without control
+/// characters and only addresses after it, as recovery will pass them to `networksetup`.
+fn check_journal(text: &str) -> Result<()> {
+    for line in text.lines() {
+        let mut parts = line.split('\t');
+        let service = parts.next().unwrap_or_default();
+        ensure!(!service.is_empty() && !service.chars().any(char::is_control), "bad service name in the DNS journal");
+        ensure!(parts.filter(|s| !s.is_empty()).all(address), "the DNS journal holds something other than addresses");
+    }
+    Ok(())
 }
 
 /// Serves one core until it closes the channel. The utun it opened stays open here as well,
 /// so it lasts until netops exits (and the routes on it with it).
 pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
     let mut own_utun: Option<(String, OwnedFd)> = None;
+    let mut journal_lock: Option<std::fs::File> = None;
+    let mut ledger = Ledger::default();
     loop {
         let request: Request = match receive(&stream) {
             Ok((request, _)) => request,
-            Err(_) => return Ok(()),
+            Err(_) => break,
         };
         let mut fd: Option<OwnedFd> = None;
         let result = (|| -> Result<String> {
             match request.op {
                 Op::Exec { program, args } => {
                     check(&program, &args, own_utun.as_ref().map(|(name, _)| name.as_str()))?;
-                    (host.exec)(&program, &args)
+                    if program.ends_with("sysctl") { return ledger.set_forwarding(&host, &args); }
+                    let output = (host.exec)(&program, &args)?;
+                    if program == "route" { ledger.route_done(&args); }
+                    Ok(output)
+                }
+                Op::Processes(query) => crate::process::answer(query),
+                Op::RawIcmp { v6 } => {
+                    use socket2::{Domain, Protocol, Socket, Type};
+                    let socket = if v6 { Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6)) }
+                        else { Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4)) }.context("open a raw ICMP socket")?;
+                    fd = Some(OwnedFd::from(socket));
+                    Ok(String::new())
+                }
+                Op::Journal(op) => {
+                    if op == JournalOp::Lock {
+                        if journal_lock.is_none() { journal_lock = Some(host.journal.lock()?); }
+                        return Ok(String::new());
+                    }
+                    ensure!(journal_lock.is_some(), "the DNS journal is not locked");
+                    match op {
+                        JournalOp::Lock => unreachable!(),
+                        JournalOp::Read => Ok(serde_json::to_string(&host.journal.read()?)?),
+                        JournalOp::Write { text } => { check_journal(&text)?; host.journal.write(&text).map(|_| String::new()) }
+                        JournalOp::Clear { generation } => Ok(host.journal.clear(&generation).to_string()),
+                    }
                 }
                 Op::OpenUtun { address, peer, mtu } => {
                     ensure!(own_utun.is_none(), "this core already has its tunnel");
@@ -274,10 +436,15 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
                 }
             }
         })();
-        if let Err(e) = &result { log::warn!("netops refused or failed: {e:#}"); }
+        if let Err(e) = &result { report(format_args!("refused or failed: {e:#}")); }
         let reply = Reply { id: request.id, result: result.map_err(|e| format!("{e:#}")), fd: fd.is_some() };
-        send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd))?;
+        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() { break; }
     }
+    // The core is gone. Whatever it did not put back, netops does, before the utun closes.
+    ledger.undo(&host, journal_lock.is_some());
+    drop(own_utun);
+    drop(journal_lock);
+    Ok(())
 }
 
 fn open_utun_local(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(OwnedFd, String)> {
@@ -332,11 +499,192 @@ pub fn open_utun(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<Option<(
     Ok(Some((fd.ok_or_else(|| anyhow!("netops sent no tunnel"))?, name)))
 }
 
+/// A DNS journal operation in netops; only for a core connected to it.
+pub fn journal(op: JournalOp) -> Result<String> {
+    call(Op::Journal(op)).map(|(out, _)| out)
+}
+
+/// Other processes as root sees them; only for a core connected to netops.
+pub fn processes(query: crate::process::Query) -> Result<String> {
+    call(Op::Processes(query)).map(|(out, _)| out)
+}
+
+/// A raw ICMP socket from netops when not root, else `None` (the caller opens it itself).
+pub fn raw_icmp(v6: bool) -> Result<Option<OwnedFd>> {
+    if !remote() { return Ok(None); }
+    let (_, fd) = call(Op::RawIcmp { v6 })?;
+    Ok(Some(fd.ok_or_else(|| anyhow!("netops sent no socket"))?))
+}
+
 /// A UDP socket on port 53 for gateway mode: from netops when not root, else `None`.
 pub fn bind_dns(addr: SocketAddr) -> Result<Option<std::net::UdpSocket>> {
     if !remote() { return Ok(None); }
     let (_, fd) = call(Op::BindUdp { addr })?;
     Ok(Some(std::net::UdpSocket::from(fd.ok_or_else(|| anyhow!("netops sent no socket"))?)))
+}
+
+// ------------------------------------------------------------------ splitting a root core
+
+/// The descriptors a core's user half gets from its netops: the channel and a pipe whose
+/// other end only netops holds, so the core learns that netops is gone even when it is
+/// killed outright.
+const CHANNEL_FD: RawFd = 3;
+const LIFE_FD: RawFd = 4;
+
+/// The process SluiceHelper started: netops for a split core, else this one. `/v1/status`
+/// reports it so the app's pid matches the one the helper gives it.
+static LAUNCHER: OnceLock<u32> = OnceLock::new();
+
+pub fn launcher_pid() -> u32 { LAUNCHER.get().copied().unwrap_or_else(std::process::id) }
+
+/// The effective group of a core that runs as a user (`SluiceHelperInfo.coreGroup`). No group
+/// record has it, so only root can give it to a process: SluiceHelper reads it from the core
+/// netops started and lets that group's connections through the kill switch, which blocks
+/// every other process of the same account.
+pub const CORE_GID: libc::gid_t = 1_397_506_885;
+
+/// The account a split core runs as: the owner of its profile.
+struct Account { uid: libc::uid_t, gid: libc::gid_t, name: std::ffi::CString, home: std::ffi::OsString }
+
+fn account(uid: libc::uid_t) -> Result<Account> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe {
+        let pw = libc::getpwuid(uid);
+        ensure!(!pw.is_null(), "no account for uid {uid}");
+        let name = std::ffi::CStr::from_ptr((*pw).pw_name).to_owned();
+        let home = std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr((*pw).pw_dir).to_bytes()).to_owned();
+        Ok(Account { uid, gid: (*pw).pw_gid, name, home })
+    }
+}
+
+/// Called first in `main`, before any thread or runtime exists.
+///
+/// - `run --as-owner <profile>` as root, for a profile a user owns: this process becomes
+///   netops and starts the core again as `run --netops-child <uid> <profile>`; it never returns.
+///   For a root-owned profile (or not root) the core simply runs in this process.
+/// - `run --netops-child <uid> <profile>`: gives up root for that account here, before
+///   anything else runs; `run` then connects to netops (`connect_child`).
+pub fn prepare(args: &[String]) {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["run", "--as-owner", profile] if unsafe { libc::geteuid() } == 0 => {
+            use std::os::unix::fs::MetadataExt;
+            let owner = match std::fs::metadata(profile) {
+                Ok(metadata) => metadata.uid(),
+                Err(e) => { report(format_args!("read {profile}: {e}")); std::process::exit(1) }
+            };
+            if owner == 0 { return; }
+            std::process::exit(match split(profile, owner) {
+                Ok(code) => code,
+                Err(e) => { report(format_args!("could not start the core as uid {owner}: {e:#}")); 1 }
+            });
+        }
+        ["run", "--netops-child", uid, _] => {
+            if let Err(e) = uid.parse::<libc::uid_t>().map_err(anyhow::Error::from).and_then(become_user) {
+                let _ = writeln!(std::io::stderr(), "error: could not give up root: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// netops for a core that runs as `uid`: starts it, forwards stop signals to it, serves it,
+/// and once it is gone puts back what it left. The exit status is the core's.
+fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    account(uid)?;
+    let (ours, theirs) = UnixStream::pair()?;
+    // Above the two target numbers, so placing one never overwrites the other.
+    let raised = |fd: RawFd| -> Result<OwnedFd> {
+        let new = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10) };
+        ensure!(new >= 0, "duplicate descriptor: {}", std::io::Error::last_os_error());
+        Ok(unsafe { OwnedFd::from_raw_fd(new) })
+    };
+    let channel = raised(theirs.as_raw_fd())?;
+    drop(theirs);
+    let mut pipe = [0; 2];
+    ensure!(unsafe { libc::pipe(pipe.as_mut_ptr()) } == 0, "pipe: {}", std::io::Error::last_os_error());
+    let (pipe_read, life_write) = unsafe { (OwnedFd::from_raw_fd(pipe[0]), OwnedFd::from_raw_fd(pipe[1])) };
+    unsafe { libc::fcntl(life_write.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+    let life_read = raised(pipe_read.as_raw_fd())?;
+    drop(pipe_read);
+    // Blocked before the core exists, so no stop request is lost; the core sets up its own.
+    let signals = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { libc::sigaddset(&mut set, signal); }
+        ensure!(libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) == 0, "block signals");
+        set
+    };
+    let (channel_fd, life_fd) = (channel.as_raw_fd(), life_read.as_raw_fd());
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.args(["run", "--netops-child", &uid.to_string(), profile]);
+    unsafe {
+        command.pre_exec(move || {
+            // dup2 leaves the copies open across exec.
+            if libc::dup2(channel_fd, CHANNEL_FD) < 0 || libc::dup2(life_fd, LIFE_FD) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut core = command.spawn().context("start the core")?;
+    drop(channel);
+    drop(life_read);
+    let pid = core.id() as libc::pid_t;
+    // A stop request for netops is one for the core: it restores the system through us.
+    std::thread::spawn(move || loop {
+        let mut signal = 0;
+        if unsafe { libc::sigwait(&signals, &mut signal) } == 0 { unsafe { libc::kill(pid, signal) }; }
+    });
+    report(format_args!("core {pid} runs as uid {uid}"));
+    serve(ours, Host::system())?;
+    let status = core.wait()?;
+    drop(life_write);
+    Ok(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+}
+
+/// Gives up root for `uid`, with its groups and home, or fails without running anything.
+/// The effective group is [`CORE_GID`]; the account's own groups stay as supplementary ones,
+/// so its files are reached as before (and new files take their folder's group).
+fn become_user(uid: libc::uid_t) -> Result<()> {
+    ensure!(uid != 0, "a split core does not run as root");
+    ensure!(unsafe { libc::geteuid() } == 0, "only root starts a split core");
+    let account = account(uid)?;
+    unsafe {
+        ensure!(libc::getgrgid(CORE_GID).is_null(), "group {CORE_GID} exists; the kill switch could not tell the core apart");
+        ensure!(libc::initgroups(account.name.as_ptr(), account.gid as libc::c_int) == 0, "initgroups: {}", std::io::Error::last_os_error());
+        ensure!(libc::setgid(CORE_GID) == 0, "setgid: {}", std::io::Error::last_os_error());
+        ensure!(libc::setuid(account.uid) == 0, "setuid: {}", std::io::Error::last_os_error());
+        ensure!(libc::geteuid() == uid && libc::getegid() == CORE_GID && libc::setuid(0) != 0, "root was not given up");
+    }
+    std::env::set_var("HOME", &account.home);
+    let name = account.name.to_string_lossy().into_owned();
+    std::env::set_var("USER", &name);
+    std::env::set_var("LOGNAME", &name);
+    std::env::remove_var("SUDO_USER");
+    Ok(())
+}
+
+/// The user half of a split core: connects to netops on its descriptors and ends when netops
+/// does, since nothing it changed could be put back any more.
+pub fn connect_child() -> Result<()> {
+    for fd in [CHANNEL_FD, LIFE_FD] {
+        ensure!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0, "descriptor {fd} from netops is missing");
+    }
+    LAUNCHER.set(unsafe { libc::getppid() } as u32).map_err(|_| anyhow!("already connected to netops"))?;
+    connect(CHANNEL_FD)?;
+    let life = unsafe { std::fs::File::from_raw_fd(LIFE_FD) };
+    std::thread::spawn(move || {
+        let mut life = life;
+        let mut byte = [0u8; 1];
+        // Only end of file arrives: netops never writes.
+        while matches!(life.read(&mut byte), Ok(n) if n > 0) {}
+        let _ = writeln!(std::io::stderr(), "error: netops ended; the core stops");
+        std::process::exit(1);
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -417,6 +765,7 @@ mod tests {
             exec: Box::new(move |program, args| { log.lock().push(format!("{program} {}", args.join(" "))); Ok("done".into()) }),
             open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
             bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
+            journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
         }));
         let remote = Remote { stream: Mutex::new(core), next: 0.into() };
         let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
@@ -448,5 +797,77 @@ mod tests {
         assert_eq!(*ran.lock(), ["route -n add -net 0.0.0.0/1 -interface utun7"], "refused commands never ran");
         drop(remote);
         server.join().unwrap().unwrap();
+    }
+
+    /// A core that ends without cleaning up: netops restores DNS from the journal it keeps,
+    /// forwarding to its first value and the routes still added, and leaves alone what the
+    /// core already put back.
+    #[test]
+    fn netops_puts_back_what_a_vanished_core_left() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-netops-undo-{:032x}", rand::random::<u128>())));
+        std::fs::create_dir(&*dir).unwrap();
+        let journal = dir.join("backup").to_string_lossy().into_owned();
+        let (core, ops) = UnixStream::pair().unwrap();
+        let ran = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = ran.clone();
+        let (tunnel_end, _test_end) = UnixStream::pair().unwrap();
+        let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
+        let at = journal.clone();
+        let server = std::thread::spawn(move || serve(ops, Host {
+            exec: Box::new(move |program, args| {
+                log.lock().push(format!("{program} {}", args.join(" ")));
+                Ok(if args.first().map(String::as_str) == Some("-n") && program.ends_with("sysctl") { "0\n".into() } else { String::new() })
+            }),
+            open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
+            bind_udp: Box::new(|_| bail!("unused")),
+            journal: crate::sysnet::DnsJournal::at(at),
+        }));
+        let remote = Remote { stream: Mutex::new(core), next: 0.into() };
+        let call = |op: Op| -> Result<String> {
+            let stream = remote.stream.lock();
+            let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            send(&stream, &Request { id, op }, None)?;
+            let (reply, _): (Reply, Option<OwnedFd>) = receive(&stream)?;
+            reply.result.map_err(|e| anyhow!(e))
+        };
+        let exec = |program: &str, args: &[&str]| Op::Exec { program: program.into(), args: s(args) };
+        assert!(call(Op::Journal(JournalOp::Read)).is_err(), "the journal is reached only under its lock");
+        call(Op::Journal(JournalOp::Lock)).unwrap();
+        call(Op::Journal(JournalOp::Lock)).unwrap();
+        assert_eq!(call(Op::Journal(JournalOp::Read)).unwrap(), "null");
+        assert!(call(Op::Journal(JournalOp::Write { text: "Wi-Fi\tdns.example\n".into() })).is_err(), "only addresses");
+        assert!(call(Op::Journal(JournalOp::Write { text: "Wi\u{1}Fi\t192.0.2.53\n".into() })).is_err(), "no control characters");
+        call(Op::Journal(JournalOp::Write { text: "Wi-Fi\t192.0.2.53\nUSB LAN\t\n".into() })).unwrap();
+        assert_eq!(call(Op::Journal(JournalOp::Read)).unwrap(), serde_json::to_string(&Some("Wi-Fi\t192.0.2.53\nUSB LAN\t\n")).unwrap());
+        assert_eq!(call(Op::Journal(JournalOp::Clear { generation: "another".into() })).unwrap(), "false");
+        call(Op::OpenUtun { address: Ipv4Addr::new(198, 18, 0, 1), peer: Ipv4Addr::new(198, 18, 0, 2), mtu: 1500 }).unwrap();
+        call(exec("route", &["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun7"])).unwrap();
+        call(exec("route", &["-n", "add", "-ifscope", "en0", "-net", "default", "192.168.1.1"])).unwrap();
+        call(exec("route", &["-n", "add", "-inet6", "-net", "::/1", "-interface", "utun7"])).unwrap();
+        call(exec("route", &["-n", "delete", "-inet6", "-net", "::/1", "-interface", "utun7"])).unwrap();
+        call(exec("/usr/sbin/sysctl", &["-w", "net.inet.ip.forwarding=1"])).unwrap();
+        call(exec("/usr/sbin/sysctl", &["-w", "net.inet6.ip6.forwarding=1"])).unwrap();
+        call(exec("/usr/sbin/sysctl", &["-w", "net.inet6.ip6.forwarding=0"])).unwrap();
+        ran.lock().clear();
+        drop(remote);
+        server.join().unwrap().unwrap();
+        assert_eq!(*ran.lock(), [
+            "networksetup -setdnsservers Wi-Fi 192.0.2.53",
+            "networksetup -setdnsservers USB LAN Empty",
+            "/usr/sbin/sysctl -w net.inet.ip.forwarding=0",
+            "route -n delete -ifscope en0 -net default",
+            "route -n delete -net 0.0.0.0/1",
+        ]);
+        assert!(!std::path::Path::new(&journal).exists(), "a restored journal is removed");
+    }
+
+    #[test]
+    fn routes_are_keyed_by_family_scope_and_destination() {
+        let added = s(&["-n", "add", "-inet", "-ifscope", "en0", "-net", "default", "10.0.0.1"]);
+        let (verb, key) = RouteKey::parse(&added).unwrap();
+        assert_eq!(verb, "add");
+        assert_eq!(key.delete(), s(&["-n", "delete", "-ifscope", "en0", "-net", "default"]));
+        let (_, plain) = RouteKey::parse(&s(&["-n", "delete", "-ifscope", "en0", "-net", "default"])).unwrap();
+        assert_eq!(key, plain, "-inet is the default family");
     }
 }

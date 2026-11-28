@@ -88,6 +88,69 @@ fn owns_dns_journal(path: &str, generation: &str) -> bool {
     read_dns_journal(path).is_ok_and(|text| text.as_deref() == Some(generation))
 }
 
+/// The DNS journal file and its lock. Whoever holds the lock owns tunnel DNS: the core for
+/// its lifetime, netops for a core that runs as a user, or SluiceHelper's recovery.
+pub struct DnsJournal { path: String }
+
+impl DnsJournal {
+    pub fn system() -> Self { DnsJournal { path: DNS_BACKUP.to_string() } }
+    pub fn at(path: impl Into<String>) -> Self { DnsJournal { path: path.into() } }
+    pub(crate) fn lock(&self) -> Result<std::fs::File> { dns_journal_lock(&format!("{}.lock", self.path)) }
+    pub(crate) fn read(&self) -> Result<Option<String>> { read_dns_journal(&self.path) }
+    pub(crate) fn write(&self, text: &str) -> Result<()> { write_dns_journal(&self.path, text) }
+    /// Removes the journal if it is still `generation`; whether it is gone.
+    pub(crate) fn clear(&self, generation: &str) -> bool {
+        if !owns_dns_journal(&self.path, generation) { return false; }
+        std::fs::remove_file(&self.path).is_ok()
+    }
+}
+
+/// One journal line per network service: its name, then its manual DNS servers (none means
+/// automatic).
+pub(crate) fn parse_dns_journal(text: &str) -> Vec<(String, Vec<String>)> {
+    text.lines()
+        .filter_map(|l| {
+            let mut parts = l.split('\t');
+            Some((parts.next()?.to_string(), parts.filter(|s| !s.is_empty()).map(String::from).collect()))
+        })
+        .collect()
+}
+
+/// The journal as this core reaches it: the file itself when root, else netops, so the file
+/// always belongs to root, the one owner SluiceHelper's recovery trusts.
+mod journal {
+    use super::*;
+    use crate::privileged::{self, JournalOp};
+
+    /// The lock, held by the caller (root) or by netops until it exits (`None`).
+    pub(super) fn lock() -> Result<Option<std::fs::File>> {
+        if privileged::remote() { privileged::journal(JournalOp::Lock)?; return Ok(None); }
+        DnsJournal::system().lock().map(Some)
+    }
+
+    pub(super) fn read() -> Result<Option<String>> {
+        if privileged::remote() { return Ok(serde_json::from_str(&privileged::journal(JournalOp::Read)?)?); }
+        DnsJournal::system().read()
+    }
+
+    pub(super) fn write(text: &str) -> Result<()> {
+        if privileged::remote() { return privileged::journal(JournalOp::Write { text: text.to_string() }).map(|_| ()); }
+        DnsJournal::system().write(text)
+    }
+
+    pub(super) fn owns(generation: &str) -> bool {
+        read().is_ok_and(|text| text.as_deref() == Some(generation))
+    }
+
+    pub(super) fn clear(generation: &str) {
+        if privileged::remote() {
+            let _ = privileged::journal(JournalOp::Clear { generation: generation.to_string() });
+        } else {
+            DnsJournal::system().clear(generation);
+        }
+    }
+}
+
 /// Runs a network tool. Ones that change the system go through `privileged` (to netops when
 /// this core is not root); reads run here.
 fn sh(cmd: &str, args: &[&str]) -> Result<String> {
@@ -231,12 +294,11 @@ fn set_dns(service: &str, servers: &[String]) -> Result<()> {
 /// Restores DNS, retrying briefly; the backup file is kept unless every service was
 /// restored, so the next start can finish the job.
 fn restore_dns(backup: &[(String, Vec<String>)], generation: &str) {
-    if !owns_dns_journal(DNS_BACKUP, generation) { return; }
+    if !journal::owns(generation) { return; }
     // Restore services together before the shutdown watchdog can terminate us.
     // Each command is bounded to 2 s; one retry stays within the 8 s exit budget.
-    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300))
-        && owns_dns_journal(DNS_BACKUP, generation) {
-        let _ = std::fs::remove_file(DNS_BACKUP);
+    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300)) {
+        journal::clear(generation);
     }
 }
 
@@ -286,19 +348,13 @@ pub fn raise_fd_limit() {
 
 /// Puts DNS back if a previous run died without cleaning up.
 pub fn restore_stale_backup() {
-    let Ok(_lock) = dns_journal_lock(&format!("{DNS_BACKUP}.lock")) else { return };
+    let Ok(_lock) = journal::lock() else { return };
     restore_stale_backup_locked();
 }
 
 fn restore_stale_backup_locked() {
-    let Ok(Some(text)) = read_dns_journal(DNS_BACKUP) else { return };
-    let backup: Vec<(String, Vec<String>)> = text
-        .lines()
-        .filter_map(|l| {
-            let mut parts = l.split('\t');
-            Some((parts.next()?.to_string(), parts.filter(|s| !s.is_empty()).map(String::from).collect()))
-        })
-        .collect();
+    let Ok(Some(text)) = journal::read() else { return };
+    let backup = parse_dns_journal(&text);
     warn!("restoring DNS settings left over from a previous run");
     restore_dns(&backup, &text);
 }
@@ -309,7 +365,8 @@ pub struct SystemGuard {
     tun: String,
     dns_backup: Vec<(String, Vec<String>)>,
     dns_journal: Option<String>,
-    _dns_lock: std::fs::File,
+    /// `None` when netops holds it for this core.
+    _dns_lock: Option<std::fs::File>,
     /// Interface we added an interface-scoped default route for, to remove on exit.
     scoped_default: Option<String>,
     /// IPv6 counterparts, set when the machine has IPv6 and we capture it too.
@@ -760,7 +817,7 @@ impl SystemGuard {
             tun: tun.to_string(),
             dns_backup: Vec::new(),
             dns_journal: None,
-            _dns_lock: dns_journal_lock(&format!("{DNS_BACKUP}.lock"))?,
+            _dns_lock: journal::lock()?,
             scoped_default: None,
             routes6: Vec::new(),
             scoped_default6: None,
@@ -771,7 +828,7 @@ impl SystemGuard {
         // The startup recovery may have run before another core finished. Recheck
         // under our lifetime lock, and never overwrite a failed recovery journal.
         restore_stale_backup_locked();
-        if std::path::Path::new(DNS_BACKUP).exists() { bail!("DNS recovery is incomplete; backup kept"); }
+        if !matches!(journal::read(), Ok(None)) { bail!("DNS recovery is incomplete; backup kept"); }
         check_startup()?;
         let physical = crate::policy::physical_network();
         *PINNED.lock() = Some((egress.to_string(), (physical.interface == egress).then_some(physical.router).flatten()));
@@ -837,7 +894,7 @@ impl SystemGuard {
         let services = network_services()?;
         guard.dns_backup = services.iter().map(|s| Ok((s.clone(), get_dns(s)?))).collect::<Result<_>>()?;
         let text: String = guard.dns_backup.iter().map(|(s, d)| format!("{s}\t{}\n", d.join("\t"))).collect();
-        write_dns_journal(DNS_BACKUP, &text).context("write DNS backup")?;
+        journal::write(&text).context("write DNS backup")?;
         guard.dns_journal = Some(text);
         for s in &services {
             check_startup()?;

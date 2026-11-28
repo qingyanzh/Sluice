@@ -49,7 +49,7 @@ async fn start_tun(
     if g.enhanced_backend.as_deref() == Some("network-extension") {
         bail!("network-extension backend must be started by the macOS application");
     }
-    if !sysnet::is_root() {
+    if !sysnet::is_root() && !privileged::remote() {
         bail!("enhanced-mode needs root: run `sudo sluice run <config>`");
     }
     sysnet::restore_stale_backup();
@@ -155,6 +155,9 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("script-worker") && std::env::args().len() == 2 {
         sluice::script::worker_main();
     }
+    // A core SluiceHelper starts as root splits here, before any thread exists: root stays
+    // in netops, the core itself runs as the profile's owner (`privileged::prepare`).
+    privileged::prepare(&std::env::args().skip(1).collect::<Vec<_>>());
     diag::install_panic_hook();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     unsafe {
@@ -205,6 +208,15 @@ async fn run() -> Result<()> {
         let fd: i32 = args[2].parse().context("--privileged-fd needs a descriptor number")?;
         privileged::connect(fd)?;
         args.drain(1..3);
+    }
+    // `run --netops-child <uid> <config>`: the user half of a split core (root was given up
+    // in `main`); `run --as-owner <config>` that did not split runs here as it is.
+    if args.len() == 4 && args[0] == "run" && args[1] == "--netops-child" {
+        privileged::connect_child()?;
+        args.drain(1..3);
+    }
+    if args.len() == 3 && args[0] == "run" && args[1] == "--as-owner" {
+        args.remove(1);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {

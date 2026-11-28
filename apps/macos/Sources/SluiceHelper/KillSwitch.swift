@@ -1,26 +1,30 @@
 import Foundation
 import Darwin
+import SluiceHelperShared
 
 /// The egress guard's kill switch: a pf anchor under `com.apple/`, which the stock
 /// `/etc/pf.conf` evaluates. While it is on, TCP and UDP of user processes (uid >= 501) may
 /// only leave through the utun of the core this helper launched, or go to local networks;
-/// anything else is refused at once. The core runs as root and system daemons are below 501,
-/// so Sluice's own connections and the system keep working. It stays on when the core exits
-/// or crashes and across reboots (the helper loads it again at launch) until it is turned off
-/// explicitly.
+/// anything else is refused at once. System daemons are below 501 and keep working. The
+/// core's own connections pass by its account: a core that runs as root (an older layout, a
+/// root-owned profile) is below 501; one that runs as the profile's owner (`run --as-owner`)
+/// has the effective group `SluiceHelperInfo.coreGroup`, which only root can give, and that
+/// group passes while the helper has confirmed it on the core netops started. It stays on
+/// when the core exits or crashes and across reboots (the helper loads it again at launch)
+/// until it is turned off explicitly.
 ///
 /// The tunnel is named by interface, never by address: another app's tunnel may use the same
 /// fake-IP range (198.18.0.0/15 is common), and an address rule would let it through. Which
-/// utun is Sluice's comes from the core process's own control socket (`TunnelOwner`), is kept
-/// only in memory, and is dropped the moment that core exits, so a reboot or another app
+/// utun is Sluice's comes from the core processes' own control sockets (`TunnelOwner`), is
+/// kept only in memory, and is dropped the moment that core exits, so a reboot or another app
 /// taking the same utun number later never inherits the exemption.
 enum KillSwitch {
     static let anchor = "com.apple/250.SluiceGuard"
     static var directory: String { coreStageDirectory }
     static var stateFile: String { directory + "/kill-switch" }
-    /// The utun of the running helper core; nil while none runs (then nothing leaves).
-    /// Touched only on the helper's kill-switch queue.
-    nonisolated(unsafe) static var tunnel: String?
+    /// The running helper core as the kill switch sees it; nil while none runs (then
+    /// nothing leaves). Touched only on the helper's kill-switch queue.
+    nonisolated(unsafe) static var core: TunnelOwner.Core?
     static var tokenFile: String { directory + "/kill-switch.token" }
 
     /// Never blocked: loopback, private and link-local ranges, multicast and broadcast.
@@ -41,9 +45,17 @@ enum KillSwitch {
         return (1...5).contains(unit.count) && unit.allSatisfy(\.isASCII) && unit.allSatisfy(\.isNumber) && (unit == "0" || !unit.hasPrefix("0"))
     }
 
-    static func rules(tunnel: String?) -> String {
-        let pass = tunnel.flatMap { valid(interface: $0) ? "pass out quick on \($0) proto { tcp, udp } all flags any no state\n" : nil }
+    /// The core's group, as pf takes it after `group`: only the one no account has.
+    static func valid(group: gid_t) -> Bool {
+        group == SluiceHelperInfo.coreGroup && getgrgid(group) == nil
+    }
+
+    static func rules(tunnel: String?, group: gid_t? = nil) -> String {
+        var pass = tunnel.flatMap { valid(interface: $0) ? "pass out quick on \($0) proto { tcp, udp } all flags any no state\n" : nil }
             ?? "# No Sluice core runs: nothing leaves through any tunnel.\n"
+        if let group, valid(group: group) {
+            pass += "pass out quick proto { tcp, udp } all group \(group) flags any no state\n"
+        }
         return """
         # Sluice egress guard kill switch: user processes send TCP and UDP only through
         # Sluice's own utun or to local networks.
@@ -60,24 +72,26 @@ enum KillSwitch {
     static var engaged: Bool { FileManager.default.fileExists(atPath: stateFile) }
 
     static func engage() throws {
-        try engage(tunnel: tunnel, directory: directory, boot: bootIdentifier, run: pfctl)
+        try engage(tunnel: core?.tunnel, group: core?.group, directory: directory, boot: bootIdentifier, run: pfctl)
     }
 
-    /// The helper core's utun appeared or went away: reload the rules if the switch is on.
-    static func adopt(tunnel name: String?) {
-        guard tunnel != name else { return }
-        tunnel = name
-        log(name.map { "kill switch tunnel is \($0)" } ?? "kill switch tunnel gone; nothing leaves through a tunnel")
+    /// The helper core's utun or group appeared or went away: reload the rules if the switch
+    /// is on.
+    static func adopt(core found: TunnelOwner.Core?) {
+        guard core != found else { return }
+        core = found
+        log(found.map { "kill switch lets through tunnel \($0.tunnel ?? "none")\($0.group.map { ", group \($0)" } ?? "")" }
+            ?? "kill switch core gone; nothing leaves through a tunnel")
         guard engaged else { return }
         do { try engage() } catch { log("kill switch reload failed: \(error.localizedDescription)") }
     }
 
-    static func engage(tunnel: String?, directory: String, boot: String,
+    static func engage(tunnel: String?, group: gid_t? = nil, directory: String, boot: String,
                        run: ([String], String?) -> (Int32, String)) throws {
         let stateFile = directory + "/kill-switch", tokenFile = directory + "/kill-switch.token"
         try discardStaleToken(tokenFile, boot: boot)
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
-        let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnel: tunnel))
+        let (loaded, loadOutput) = run(["-a", anchor, "-f", "-"],  rules(tunnel: tunnel, group: group))
         guard loaded == 0 else { throw Failure(message: "pfctl refused the kill switch rules: \(loadOutput)") }
         // `-E` counts a reference so other pf users keep pf enabled when we release ours. The
         // stored token is trusted only while pf is actually on: after a reboot, or when another
@@ -134,7 +148,7 @@ enum KillSwitch {
     /// the fake-IP range here; any content means on.
     static func restoreAtLaunch() {
         guard engaged else { return }
-        tunnel = nil
+        core = nil
         do { try engage() } catch { log("kill switch restore failed: \(error.localizedDescription)") }
     }
 
@@ -182,6 +196,43 @@ enum KillSwitch {
 /// Proves ownership instead of trusting a name the core or the app reports.
 enum TunnelOwner {
     static let control = "com.apple.net.utun_control"
+
+    /// What the kill switch lets through for the core the helper launched.
+    struct Core: Equatable {
+        var tunnel: String?
+        /// The group of a core that runs as a user; nil for a core that runs as root.
+        var group: gid_t?
+    }
+
+    /// The core behind `pid`, the process the helper started. A split core is netops (root)
+    /// with one child that runs as a user in `SluiceHelperInfo.coreGroup`: its utun counts
+    /// only when netops, which created it, holds the same one. Otherwise `pid` is the whole
+    /// core, running as root.
+    static func core(launched pid: pid_t) -> Core {
+        let own = utun(of: pid)
+        guard let child = children(of: pid).first(where: { identity(of: $0)?.group == SluiceHelperInfo.coreGroup }) else {
+            return Core(tunnel: own, group: nil)
+        }
+        let held = utun(of: child)
+        return Core(tunnel: held != nil && held == own ? held : nil, group: SluiceHelperInfo.coreGroup)
+    }
+
+    static func children(of pid: pid_t) -> [pid_t] {
+        let bytes = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(pid), nil, 0)
+        guard bytes > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: Int(bytes) / MemoryLayout<pid_t>.stride + 8)
+        let got = proc_listpids(UInt32(PROC_PPID_ONLY), UInt32(pid), &pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard got > 0 else { return [] }
+        return pids.prefix(Int(got) / MemoryLayout<pid_t>.stride).filter { $0 > 0 }
+    }
+
+    /// The effective user and group of `pid`, as the kernel keeps them.
+    static func identity(of pid: pid_t) -> (user: uid_t, group: gid_t)? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return (info.pbi_uid, info.pbi_gid)
+    }
 
     static func utun(of pid: pid_t) -> String? {
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)

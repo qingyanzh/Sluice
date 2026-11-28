@@ -58,7 +58,12 @@ public enum SluiceHelperInfo {
     public static let machService = "dev.sluice.Sluice.helper"
     public static let plistName = "dev.sluice.Sluice.helper.plist"
     /// 8: starts at boot (`RunAtLoad`) and pins ad-hoc callers to a hardened build's cdhash.
-    public static let version = "8"
+    /// 9: starts the core as `run --as-owner`, so it runs as the profile's owner with root only
+    /// in its netops half, and lets that core's group through the kill switch.
+    public static let version = "9"
+    /// The effective group of a core that runs as a user (the kernel's `privileged::CORE_GID`).
+    /// No group record has it; only root can give it to a process.
+    public static let coreGroup: gid_t = 1_397_506_885
     public static let logPath = "/Library/Logs/Sluice/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {

@@ -1,0 +1,73 @@
+#!/bin/bash
+# Runs T-86 (docs/test-matrix.md) in the test VM from scripts/vm/prepare.sh: builds the core and
+# the helper here, copies them into the guest with the test files, runs scripts/vm/t86.sh
+# there and brings its logs back to ci-logs/vm-t86/. This Mac's network is never changed.
+#
+#   scripts/vm/run-t86.sh           reuse the VM as it is
+#   scripts/vm/run-t86.sh --fresh   start from the clean copy (no state from earlier runs)
+#   scripts/vm/run-t86.sh --no-build  use the binaries already in target/ and apps/macos/.build
+#
+# Exit status: the number of failed checks.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+. scripts/vm/common.sh
+
+fresh=0 build=1
+for arg in "$@"; do
+  case $arg in
+    --fresh) fresh=1 ;;
+    --no-build) build=0 ;;
+    *) echo "usage: $0 [--fresh] [--no-build]" >&2; exit 2 ;;
+  esac
+done
+
+command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
+vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
+
+if [[ $build == 1 ]]; then
+  echo "== building the core and the helper"
+  cargo build --release
+  (cd apps/macos && swift build -c release --product SluiceHelper)
+fi
+helper=apps/macos/.build/release/SluiceHelper
+core=target/release/sluice
+[[ -x $helper && -x $core ]] || { echo "missing $core or $helper" >&2; exit 2; }
+
+if [[ $fresh == 1 ]]; then
+  vm_exists "$VM_CLEAN" || { echo "no clean copy $VM_CLEAN: run scripts/vm/prepare.sh" >&2; exit 2; }
+  echo "== starting from $VM_CLEAN"
+  tart stop "$VM" 2>/dev/null || true
+  tart delete "$VM"
+  tart clone "$VM_CLEAN" "$VM"
+fi
+
+vm_start
+echo "== $VM at $(vm_ip)"
+vm_wait_ssh
+
+remote=sluice-t86
+vm_ssh "rm -rf ~/$remote && mkdir -p ~/$remote/logs"
+vm_scp "$core" "$helper" scripts/tun-check.sh scripts/record-core-cdhash.sh scripts/vm/t86.sh "$remote/"
+vm_scp examples/tun-test.conf "$remote/tun-test.conf"
+
+echo "== running T-86 in the guest (about 3 minutes)"
+# Detached in the guest: the test changes the guest's routes and DNS while it runs, and an SSH
+# session that drops must not stop it half way.
+vm_ssh "cd ~/$remote && nohup bash t86.sh > /dev/null 2>&1 < /dev/null &"
+deadline=$((SECONDS + 1200))
+until vm_ssh "test -e ~/$remote/logs/done" 2>/dev/null; do
+  if (( SECONDS > deadline )); then echo "T-86 did not finish within 20 minutes" >&2; break; fi
+  sleep 5
+done
+
+out=ci-logs/vm-t86
+rm -rf "$out"; mkdir -p "$out"
+ip=$(vm_ip)
+# shellcheck disable=SC2046
+scp -q -r $(vm_ssh_options) "$VM_USER@$ip:$remote/logs/." "$out/" || true
+# shellcheck disable=SC2046
+scp -q $(vm_ssh_options) "$VM_USER@$ip:/Library/Logs/Sluice/core.log" "$out/core.log" 2>/dev/null || true
+cat "$out/t86-output.txt" 2>/dev/null || echo "no output came back" >&2
+failed=$(cat "$out/done" 2>/dev/null || echo 1)
+echo "== logs in $out"
+exit "$failed"

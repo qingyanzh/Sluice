@@ -311,7 +311,7 @@ final class CoreRunner: NSObject {
     func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
         killSwitchQueue.async {
             do {
-                // `tunnelSource` is ignored: the helper finds its own core's utun (KillSwitch.tunnel).
+                // `tunnelSource` is ignored: the helper finds its own core's utun (KillSwitch.core).
                 if enabled { try KillSwitch.engage() } else { try KillSwitch.release() }
                 reply(nil)
             } catch { reply(error.localizedDescription) }
@@ -385,7 +385,9 @@ final class CoreRunner: NSObject {
             let drained = DispatchGroup()
             let p = Process()
             p.executableURL = stagedCore
-            p.arguments = ["run", config]
+            // The core gives up root for the profile's owner and keeps it only in its netops
+            // half (`privileged::prepare`); a root-owned profile runs as root as before.
+            p.arguments = ["run", "--as-owner", config]
             p.currentDirectoryURL = URL(fileURLWithPath: config).deletingLastPathComponent()
             p.standardInput = FileHandle.nullDevice
             p.standardOutput = output
@@ -407,7 +409,7 @@ final class CoreRunner: NSObject {
                 let reason = p.terminationReason == .uncaughtSignal ? "signal" : "exit"
                 try? writer.write(Data("\nSluiceHelper: core \(p.processIdentifier) ended: \(reason) \(p.terminationStatus)\n".utf8))
                 // Its utun is gone (or about to be reused by anyone): stop letting it through.
-                self.killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
+                self.killSwitchQueue.async { KillSwitch.adopt(core: nil) }
                 self.setCoreAlive(false)
                 // A proxy kept for this core after its app went away is restored now.
                 self.proxyQueue.async { self.proxyLease.coreEnded() }
@@ -433,24 +435,25 @@ final class CoreRunner: NSObject {
     }
 
     /// Hands the kill switch the utun this core creates while starting, as the core's own
-    /// control socket shows it, and follows it while the core runs.
+    /// control sockets show it (and, for a core that runs as a user, its group), and follows
+    /// them while the core runs.
     private func watchTunnel(of p: Process) {
         let pid = p.processIdentifier
-        killSwitchQueue.async { KillSwitch.adopt(tunnel: nil) }
+        killSwitchQueue.async { KillSwitch.adopt(core: nil) }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            var last: String?
+            var last: TunnelOwner.Core?
             let started = Date()
             while p.isRunning {
-                let found = TunnelOwner.utun(of: pid)
+                let found = TunnelOwner.core(launched: pid)
                 if found != last, let self {
                     last = found
-                    self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(tunnel: found) } }
+                    self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(core: found) } }
                 }
                 // Often while the core starts (its utun appears within seconds), then every 2 s
                 // whether or not it has one: a core in system-proxy mode never has a utun, and
                 // reading all of a busy core's descriptors five times a second for hours costs
                 // real CPU. 2 s also bounds how long a replaced utun stays let through.
-                Thread.sleep(forTimeInterval: Date().timeIntervalSince(started) < 10 && last == nil ? 0.2 : 2)
+                Thread.sleep(forTimeInterval: Date().timeIntervalSince(started) < 10 && last?.tunnel == nil ? 0.2 : 2)
             }
         }
     }
