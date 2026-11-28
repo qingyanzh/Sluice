@@ -22,8 +22,9 @@ final class ProfileStore {
         }
     }
 
-    /// By default, migrate the legacy `sluice.conf` beside the profiles directory.
-    init(baseDirectory: URL, defaults: UserDefaults = .standard, migratingFrom source: URL? = nil) throws {
+    /// With no profile yet, the first one (`Default`) is a copy of `seed`, by default the
+    /// `sluice.conf` beside the profiles directory.
+    init(baseDirectory: URL, defaults: UserDefaults = .standard, seed source: URL? = nil) throws {
         self.baseDirectory = baseDirectory
         self.defaults = defaults
         activeName = ""
@@ -31,8 +32,8 @@ final class ProfileStore {
         if try names().isEmpty {
             try validateAvailableName("Default")
             let source = source ?? baseDirectory.deletingLastPathComponent().appendingPathComponent("sluice.conf")
-            // Copy the bytes rather than the file entry, so even a legacy symlink
-            // becomes an independent profile. The original is never modified.
+            // Copy the bytes rather than the file entry, so even a symlink becomes an
+            // independent profile. The original is never modified.
             try Data(contentsOf: source).write(to: url(for: "Default"), options: .withoutOverwriting)
         }
         let available = try names()

@@ -46,7 +46,7 @@ struct NodeLibrary {
 
     static func contents(of text: String) -> Contents {
         Contents(
-            subscriptions: SubscriptionSource.all(in: text, statuses: []).filter { !$0.isLegacy },
+            subscriptions: SubscriptionSource.all(in: text, statuses: []),
             nodes: ConfigText.lines(of: "Proxy", in: text).compactMap { line in
                 line.split(separator: "=", maxSplits: 1).first.map { (StructuredConfig.trim(String($0)), line) }
             },
@@ -305,7 +305,7 @@ struct NodeLibrary {
             let after = StructuredConfig(editing(item, to: nil, inProfile: text))
             for (old, new) in zip(before.groups.map(\.value), after.groups.map(\.value)) where old != new {
                 impact.groups.append(old.name)
-                if new.members.isEmpty && new.sources.isEmpty && new.parameter("policy-path") == nil { impact.emptied.append(old.name) }
+                if new.members.isEmpty && new.sources.isEmpty { impact.emptied.append(old.name) }
             }
             impact.rules = before.rules.map(\.value).filter { reference($0.policy) == nil }.map(\.serialised)
             for group in before.groups.map(\.value) where group.isSubnet {
@@ -488,8 +488,8 @@ extension Core {
         var line = "\(name) = policy-path=\"\(url)\", update-interval=\(SubscriptionSource.intervalSeconds(hours: intervalHours))"
         if !exclude.isEmpty { line += ", policy-regex-exclude=\"\(exclude)\"" }
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
-        // What the form does not edit stays as it was: an inclusion filter written by the
-        // upgrade (`policy-regex-filter`) and any other parameter.
+        // What the form does not edit stays as it was: an inclusion filter
+        // (`policy-regex-filter`) and any other parameter.
         let edited: Set<String> = ["policy-path", "update-interval", "policy-regex-exclude", "user-agent"]
         if let current = ConfigText.lines(of: "Subscription", in: text).first(where: { StructuredConfig.trim(String($0.split(separator: "=", maxSplits: 1).first ?? "")) == name }),
            let value = current.split(separator: "=", maxSplits: 1).dropFirst().first {

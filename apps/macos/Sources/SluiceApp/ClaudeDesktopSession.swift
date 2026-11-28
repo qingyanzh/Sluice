@@ -84,29 +84,25 @@ enum ClaudeDesktopSession {
     }
 
     /// Moves the one list of Code sessions into the folder Claude opens next (see
-    /// `ClaudeCodeSessions`), or, turned off, only removes links an earlier version made. Only
+    /// `ClaudeCodeSessions`); nothing when turned off. Only
     /// while Claude is closed; a failure leaves the switch going and is retried next time. Checks
     /// the folders as moving them does (nothing runs from them), waiting up to 10 s for what
     /// Claude started to exit.
     private static func gatherCodeSessions(into folder: URL, in layout: ClaudeDataLayout) async {
-        guard applications.isEmpty else { return }
-        let enabled = ClaudeCodeSessions.enabled, folders = layout.accountFolders
+        guard applications.isEmpty, ClaudeCodeSessions.enabled else { return }
+        let folders = layout.accountFolders
         let sessions = ClaudeCodeSessions(support: layout.support)
         // Claude's helpers and the Claude Code it started may take a moment to exit after it quits.
         var outcome: Result<ClaudeCodeSessions.Result, Error> = .success(.init())
         for attempt in 0..<20 {
             outcome = await Task.detached(priority: .userInitiated) {
-                Result {
-                    enabled ? try sessions.gather(into: folder, from: folders)
-                        : ClaudeCodeSessions.Result(unlinked: try sessions.separate(folders))
-                }
+                Result { try sessions.gather(into: folder, from: folders) }
             }.value
             guard case .failure(ClaudeDataLayout.Failure.inUse) = outcome, attempt < 19, applications.isEmpty else { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
         switch outcome {
         case .success(let result):
-            if enabled, result.unlinked > 0 { AppEvents.shared.post(NoticeCatalog.claudeSessionsShared) }
             if result.setAside > 0 { AppEvents.shared.post(NoticeCatalog.claudeSessionsSetAside(result.setAside)) }
         case .failure(let error):
             AppEvents.shared.post(NoticeCatalog.claudeSessionsShareFailed(raw: error.localizedDescription))

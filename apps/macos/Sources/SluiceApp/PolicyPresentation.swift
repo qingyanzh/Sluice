@@ -64,14 +64,12 @@ enum MenuPolicyPresentation {
     static func dimsIcon(enabled: Bool, systemProxy: Bool, enhanced: Bool) -> Bool { enabled && !systemProxy && !enhanced }
     static func testCandidates(groups: [PolicyGroup], nodes: [SubscriptionNode], preferred: [String]) -> [String] {
         let groupNames = Set(groups.filter { $0.type != "relay" }.map(\.group))
-        var aliases: [String: String] = [:]
-        for node in nodes { aliases[node.id] = node.id; for alias in node.aliases ?? [] { aliases[alias] = node.id } }
-        let priority = preferred.compactMap { PolicyLatencyLookup(groups: groups, measurements: [:]).leaf($0) }.map { aliases[$0] ?? $0 }
+        let priority = preferred.compactMap { PolicyLatencyLookup(groups: groups, measurements: [:]).leaf($0) }
         let names = nodes.map(\.id) + groups.filter { $0.type == "relay" }.map(\.group) + groups.flatMap { $0.options.map(\.name) } + priority
         // DIRECT is no node: it is measured only as the current route (the menu's network
         // quality in direct mode). As one option among others it was probed every minute
         // through a test site that may be unreachable without a proxy, and always failed.
-        let candidates = Set(names.filter { $0 != "REJECT" && ($0 != "DIRECT" || priority.contains("DIRECT")) && !groupNames.contains($0) }.map { aliases[$0] ?? $0 })
+        let candidates = Set(names.filter { $0 != "REJECT" && ($0 != "DIRECT" || priority.contains("DIRECT")) && !groupNames.contains($0) })
         var seen = Set<String>()
         return (priority + candidates.sorted()).filter { candidates.contains($0) && seen.insert($0).inserted }
     }
@@ -79,17 +77,11 @@ enum MenuPolicyPresentation {
     /// default test site (Google's) cannot be reached directly from some networks.
     static let directProbeURL = "http://captive.apple.com/hotspot-detect.html"
 
-    static func probeURLs(groups: [PolicyGroup], nodes: [SubscriptionNode]) -> [String: String] {
+    static func probeURLs(groups: [PolicyGroup]) -> [String: String] {
         var urls: [String: String] = ["DIRECT": directProbeURL]
         for group in groups {
             guard let url = group.url, !url.isEmpty else { continue }
             for option in group.options where urls[option.name] == nil { urls[option.name] = url }
-        }
-        for node in nodes {
-            if let url = ([node.id] + (node.aliases ?? [])).compactMap({ urls[$0] }).first {
-                urls[node.id] = url
-                for alias in node.aliases ?? [] { urls[alias] = url }
-            }
         }
         return urls
     }

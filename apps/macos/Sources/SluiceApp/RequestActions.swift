@@ -132,15 +132,9 @@ enum RequestRules {
             if type.hasPrefix("IP-CIDR") { rule.options = "no-resolve" }
             document.prependRule(rule)
         }
-        return dropLegacyMarkers(document.serialise())
+        return document.serialise()
     }
 
-    /// The marker comments of the former app routing page; its rules stay as ordinary rules.
-    static let legacyMarkers = ["# >>> Sluice 应用分流（由 Sluice 管理，在“应用分流”页修改）", "# <<< Sluice 应用分流"]
-    static func dropLegacyMarkers(_ text: String) -> String {
-        guard legacyMarkers.contains(where: text.contains) else { return text }
-        return text.components(separatedBy: "\n").filter { !legacyMarkers.contains($0.trimmingCharacters(in: .whitespaces)) }.joined(separator: "\n")
-    }
 }
 
 /// One thing a request's menu can do.

@@ -300,7 +300,7 @@ async fn run() -> Result<()> {
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
             // The last download is what the profile shows now; fetch only when there is none.
             let mut sources = std::collections::HashMap::new();
-            for provider in cfg.providers.iter().filter(|p| p.import_groups || p.import_rules) {
+            for provider in cfg.providers.iter().filter(|p| p.template) {
                 let fetched = sluice::resource_cache::with_profile(path, ruleset::fetch_validated(&provider.path, base,
                     std::time::Duration::from_secs(10 * 365 * 86400), provider.user_agent.as_deref(), |_| Ok(()))).await
                     .with_context(|| format!("subscription {:?}", provider.name))?;

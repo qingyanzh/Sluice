@@ -262,7 +262,7 @@ struct ClaudeAccountsView: View {
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
         let remark = profile?.label ?? defaultLabel
-        let detail = remark == "默认账号" || remark == "默认账户" || remark == "Default Account" || remark == email ? "" : remark
+        let detail = remark == "默认账号" || remark == "Default Account" || remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("套餐未获取"),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "本地登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [

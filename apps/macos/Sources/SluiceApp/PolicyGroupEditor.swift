@@ -244,7 +244,7 @@ struct GroupConfigSheet: View {
         if type == "subnet" {
             if group.defaultPolicy.isEmpty { group.defaultPolicy = group.members.first ?? "DIRECT" }
             group.members = []
-            for key in ["url", "interval", "tolerance", "policy-priority", "policy-path", "use", "use-by-name", "node-filter", "import-groups", "update-interval", "policy-regex-filter", "policy-regex-exclude", "user-agent"] {
+            for key in ["url", "interval", "tolerance", "policy-priority", "use", "use-by-name", "node-filter"] {
                 group.setParameter(key, to: "")
             }
         } else if wasSubnet {
@@ -255,7 +255,6 @@ struct GroupConfigSheet: View {
         }
         if type == "smart" {
             group.members.removeAll { ["DIRECT", "REJECT"].contains($0) || localGroups.contains($0) || chains.contains($0) }
-            group.importsGroups = false
         }
     }
 
@@ -509,7 +508,7 @@ struct GroupConfigSheet: View {
         guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else {
             error = "请选择有效的策略组类型，链路节点请在首页或节点页管理"; return
         }
-        guard group.isSubnet || !group.members.isEmpty || !group.sources.isEmpty || group.parameter("policy-path") != nil else {
+        guard group.isSubnet || !group.members.isEmpty || !group.sources.isEmpty else {
             error = "至少添加一个成员或订阅"; return
         }
         guard !group.serialised.contains("\r"), !group.serialised.contains("\n"), !group.url.contains(","),

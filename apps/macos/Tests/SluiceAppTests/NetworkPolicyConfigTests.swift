@@ -40,7 +40,7 @@ final class NetworkPolicyConfigTests: XCTestCase {
     func testImportedNetworkCopyRetainsItsActualConditionsInsteadOfPlainMembers() throws {
         let json = #"{"group":"@Air/group/Network","type":"subnet","selected":"DIRECT","options":[{"name":"DIRECT"},{"name":"@Air/HK"}],"parameters":["default=@Air/HK","SSID:Home-*=DIRECT","BSSID:aa:bb:*= @Air/HK"]}"#
         let imported = try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8))
-        let organization = PolicyOrganization(document: StructuredConfig(""), groups: [imported], nodes: [])
+        let organization = PolicyOrganization(document: StructuredConfig(""), groups: [imported])
         let copy = organization.ownedCopy(of: imported, named: "MyNetwork")
         XCTAssertTrue(copy.members.isEmpty)
         XCTAssertEqual(copy.defaultPolicy, "@Air/HK")
@@ -65,17 +65,17 @@ final class NetworkPolicyConfigTests: XCTestCase {
         XCTAssertNil(oldCore.parameters)
         XCTAssertFalse(oldCore.isSelectable)
         XCTAssertTrue(oldCore.selectionDescription.contains("按站点"))
-        let organization = PolicyOrganization(document: StructuredConfig(""), groups: [oldCore], nodes: [])
+        let organization = PolicyOrganization(document: StructuredConfig(""), groups: [oldCore])
         XCTAssertEqual(organization.chain(from: "Smart"), ["Smart", "按目标站点智能选择"])
     }
 
-    func testDefaultOnlyNetworkAndLegacySSIDCanBeEditedWhileInvalidTypesAreRejected() throws {
+    func testDefaultOnlyNetworkCanBeEditedWhileUntypedConditionsAndInvalidTypesAreRejected() throws {
         var group = try XCTUnwrap(StructuredConfig.Group(line: "Network = subnet, default=DIRECT"))
         XCTAssertNil(group.strategyValidationError)
-        group = try XCTUnwrap(StructuredConfig.Group(line: "Network = ssid, default=DIRECT, Office=REJECT"))
-        XCTAssertTrue(group.isSubnet)
-        XCTAssertEqual(group.networkMappings.first?.pattern, "Office")
-        XCTAssertEqual(group.networkMappings.first?.serialised, "Office=REJECT")
+        group = try XCTUnwrap(StructuredConfig.Group(line: "Network = subnet, default=DIRECT, Office=REJECT"))
+        XCTAssertTrue(group.networkMappings.isEmpty, "a condition names its type")
+        group = try XCTUnwrap(StructuredConfig.Group(line: "Network = subnet, default=DIRECT, SSID:Office=REJECT"))
+        XCTAssertEqual(group.networkMappings.first?.serialised, "SSID:Office=REJECT")
         group = try XCTUnwrap(StructuredConfig.Group(line: "Network = subnet, default=DIRECT, TYPE:OTHER=REJECT"))
         XCTAssertNotNil(group.strategyValidationError)
         group = try XCTUnwrap(StructuredConfig.Group(line: "Network = subnet, default=DIRECT, use=Air"))

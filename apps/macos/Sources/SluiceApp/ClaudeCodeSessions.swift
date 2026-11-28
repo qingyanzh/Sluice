@@ -28,11 +28,10 @@ import Foundation
 /// by item; an item already there under the same name is merged (`archived-sessions.idx`,
 /// `scheduled-tasks.json`), or the more recent kept and the other set aside in
 /// `Claude Accounts/.code-sessions-set-aside/`; an identical copy is the same item and dropped
-/// (as when an earlier version gave every account a copy of one list). Nothing else is removed. Before a place is first
+/// (two accounts kept a copy of the same entry). Nothing else is removed. Before a place is first
 /// gathered, a whole copy of it is kept in `.code-sessions-set-aside/before-gathering/`. Each
 /// step is a rename that leaves the list whole, so an interrupted gathering is finished by the
-/// next. Links an earlier version made (to a `Claude Accounts/.code-sessions`) are removed; what
-/// they pointed at is gathered like any place. Turned off, every place stays where it is.
+/// next. Turned off, every place stays where it is.
 struct ClaudeCodeSessions {
     struct Result: Equatable {
         /// Places whose list was gathered into the home.
@@ -45,13 +44,9 @@ struct ClaudeCodeSessions {
         var duplicates = 0
         /// Places copied to `before-gathering` before their first gathering.
         var backedUp = 0
-        /// Links from an earlier version removed.
-        var unlinked = 0
     }
 
     /// On by default; off with `defaults write dev.sluice.Sluice claudeDesktop.carryCodeSessions -bool false`.
-    /// A new name: 2.0.6's `claudeDesktop.shareCodeSessions` was turned off to undo its links,
-    /// which this version does by itself, so that setting is not carried over.
     static let enabledKey = "claudeDesktop.carryCodeSessions"
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
     static let archiveIndex = "archived-sessions.idx"
@@ -88,12 +83,13 @@ struct ClaudeCodeSessions {
         place.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    /// Every `claude-code-sessions/<account>/<organization>` in the folders, as folder or link.
+    /// Every `claude-code-sessions/<account>/<organization>` folder in the folders (a link is
+    /// never a place: Claude does not write through one).
     func places(in folders: [URL]) -> [URL] {
         folders.flatMap { folder -> [URL] in
             let root = folder.appendingPathComponent(Self.sessionsFolder, isDirectory: true)
             return children(root).filter { isFolder($0) && Self.isName($0.lastPathComponent) }.flatMap { account in
-                children(account).filter { Self.isName($0.lastPathComponent) && (isFolder($0) || isLink($0)) }
+                children(account).filter { Self.isName($0.lastPathComponent) && isFolder($0) }
             }
         }
     }
@@ -116,15 +112,6 @@ struct ClaudeCodeSessions {
         return organizations.count == 1 ? base.appendingPathComponent(organizations.first!, isDirectory: true) : nil
     }
 
-    /// A link an earlier version made: to a `Claude Accounts/.code-sessions`, here or under
-    /// another home folder.
-    func isOurLink(_ place: URL) -> Bool {
-        guard let target = try? fm.destinationOfSymbolicLink(atPath: place.path) else { return false }
-        let url = URL(fileURLWithPath: target).standardizedFileURL
-        return url.lastPathComponent == staging.lastPathComponent
-            && url.deletingLastPathComponent().lastPathComponent == accounts.lastPathComponent
-    }
-
     /// Refuses before anything changes when Claude, or anything run from these folders, is running.
     private func checkClosed(_ folders: [URL]) throws {
         guard !claudeRunning() else { throw ClaudeDataLayout.Failure.inUse(folders.first?.path ?? support.path) }
@@ -135,7 +122,7 @@ struct ClaudeCodeSessions {
     }
 
     /// Gathers every account's list into the place Claude will list for `folder` (the folder it
-    /// opens next), as real folders; removes links left by an earlier version.
+    /// opens next), as real folders.
     @discardableResult
     func gather(into folder: URL, from folders: [URL]) throws -> Result {
         var result = Result()
@@ -143,12 +130,11 @@ struct ClaudeCodeSessions {
         let home = home(in: folder) ?? staging
         let homePath = home.standardizedFileURL.path
         let found = places(in: all)
-        if isLink(home), !isOurLink(home) { throw ClaudeDataLayout.Failure.conflict(home.path) }
-        var links = found.filter(isOurLink)
-        if isOurLink(home), !links.contains(where: { $0.standardizedFileURL.path == homePath }) { links.append(home) }
+        // Someone else's link there is not written through.
+        if isLink(home) { throw ClaudeDataLayout.Failure.conflict(home.path) }
         var sources = found.filter { isFolder($0) && $0.standardizedFileURL.path != homePath }.sorted { $0.path < $1.path }
         if isFolder(staging), staging.standardizedFileURL.path != homePath { sources.insert(staging, at: 0) }
-        guard !(links.isEmpty && sources.isEmpty) else { return result }
+        guard !sources.isEmpty else { return result }
         try checkClosed((found + [home]).filter { $0.standardizedFileURL.path != staging.standardizedFileURL.path }.map(self.folder(of:)) + [folder])
 
         // A whole copy of each list before it is first gathered, the home's included.
@@ -157,11 +143,6 @@ struct ClaudeCodeSessions {
             try fm.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try fm.copyItem(at: place, to: copy)
             result.backedUp += 1
-        }
-        for link in links {
-            guard !claudeRunning() else { throw ClaudeDataLayout.Failure.inUse(link.path) }
-            try fm.removeItem(at: link)   // the link only; what it pointed at is gathered below
-            result.unlinked += 1
         }
         let batch = aside.appendingPathComponent(Self.stamp(now()), isDirectory: true)
         for source in sources {
@@ -184,24 +165,6 @@ struct ClaudeCodeSessions {
             result.gathered += 1
         }
         return result
-    }
-
-    /// Turned off: removes links an earlier version made, each place becoming an ordinary folder
-    /// holding a copy of the list they pointed at. Nothing is gathered.
-    @discardableResult
-    func separate(_ folders: [URL]) throws -> Int {
-        let linked = places(in: folders).filter(isOurLink)
-        guard !linked.isEmpty else { return 0 }
-        try checkClosed(linked.map(folder(of:)))
-        for place in linked {
-            guard !claudeRunning() else { throw ClaudeDataLayout.Failure.inUse(place.path) }
-            let copy = place.deletingLastPathComponent().appendingPathComponent(".sluice-\(UUID().uuidString)", isDirectory: true)
-            if isFolder(staging) { try fm.copyItem(at: staging, to: copy) }
-            else { try fm.createDirectory(at: copy, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
-            try fm.removeItem(at: place)   // the link only
-            try fm.moveItem(at: copy, to: place)
-        }
-        return linked.count
     }
 
     /// Moves `source`'s items into `destination`. On the same name: identical files are one item

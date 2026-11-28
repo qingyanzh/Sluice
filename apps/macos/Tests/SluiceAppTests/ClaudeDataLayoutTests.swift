@@ -59,22 +59,6 @@ final class ClaudeDataLayoutTests: XCTestCase {
         XCTAssertEqual(read("Claude"), "original", "activating the account in place does nothing")
     }
 
-    func testOldSavedAccountsMoveBesideClaudeOnce() throws {
-        let saved = UUID(), busy = UUID()
-        try folder("Claude", file: "original")
-        try folder("Sluice/ClaudeDesktop/\(saved.uuidString)", file: "saved")
-        try folder("Sluice/ClaudeDesktop/\(saved.uuidString)-3p", file: "saved-3p")
-        try folder("Sluice/ClaudeDesktop/\(busy.uuidString)", file: "busy")
-        let layout = layout(busy: [busy.uuidString])
-        XCTAssertEqual(layout.directory(saved), layout.legacyRoot.appendingPathComponent(saved.uuidString), "found where it is before moving")
-
-        try layout.activate(saved)
-        XCTAssertEqual(read("Claude"), "saved")
-        XCTAssertEqual(read("Claude-3p"), "saved-3p")
-        XCTAssertEqual(read("Claude Accounts/Default"), "original")
-        XCTAssertEqual(read("Sluice/ClaudeDesktop/\(busy.uuidString)"), "busy", "a folder still in use is left where it is")
-    }
-
     func testRefusesWhileInUseOrOnConflictWithoutMovingAnything() throws {
         let saved = UUID()
         try folder("Claude", file: "original")

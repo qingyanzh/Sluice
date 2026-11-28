@@ -285,7 +285,7 @@ struct ConfigSummary {
     var allowLan = false
     var gatewayMode = false
     private var tunSettings: [String: String] = [:]
-    /// Nodes in [Proxy] and subscription groups (policy-path) in [Proxy Group].
+    /// Nodes in [Proxy] and subscriptions in [Subscription].
     var proxyCount = 0
     var subscriptionCount = 0
     var hasNodes: Bool { proxyCount + subscriptionCount > 0 }
@@ -305,7 +305,6 @@ struct ConfigSummary {
             }
             if section == "Proxy", line.contains("=") { proxyCount += 1; continue }
             if section == "Subscription", line.contains("=") { subscriptionCount += 1; continue }
-            if section == "Proxy Group", StructuredConfig.Group(line: line)?.parameter("policy-path") != nil { subscriptionCount += 1; continue }
             guard section == "General", let eq = line.firstIndex(of: "=") else { continue }
             let key = line[..<eq].trimmingCharacters(in: .whitespaces)
             let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)

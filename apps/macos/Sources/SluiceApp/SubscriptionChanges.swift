@@ -3,8 +3,7 @@ import Foundation
 /// Rename the source identity and its references together, leaving addresses and
 /// unrelated text alone. Node/group names after the source prefix stay unchanged.
 enum SubscriptionChanges {
-    static func reference(_ value: String, from old: String, to new: String, legacy: Bool = false) -> String {
-        if legacy && value == old { return new }
+    static func reference(_ value: String, from old: String, to new: String) -> String {
         let prefix = subscriptionNodeReference(source: old, name: "")
         guard value.hasPrefix(prefix) else { return value }
         return subscriptionNodeReference(source: new, name: "") + value.dropFirst(prefix.count)
@@ -19,11 +18,11 @@ enum SubscriptionChanges {
     static func rename(_ old: String, to new: String, in text: String) throws -> String {
         try validateName(new)
         guard old != new else { return text }
-        guard let source = SubscriptionSource.all(in: text, statuses: []).first(where: { $0.name == old }) else {
+        guard SubscriptionSource.all(in: text, statuses: []).contains(where: { $0.name == old }) else {
             throw APIError(message: "订阅已被修改，请刷新后重试")
         }
         guard !ConfigText.names(in: text).contains(new) else { throw APIError(message: "名称「\(new)」已被使用") }
-        let section = source.isLegacy ? "Proxy Group" : "Subscription"
+        let section = "Subscription"
         guard let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == old }),
               let equal = line.firstIndex(of: "="),
               let renamed = ConfigText.replace(old, in: section, with: new + " " + line[equal...], of: text) else {
@@ -33,12 +32,12 @@ enum SubscriptionChanges {
         for entry in document.groups {
             var group = entry.value
             group.sources = group.sources.map { $0 == old ? new : $0 }
-            group.members = group.members.map { reference($0, from: old, to: new, legacy: source.isLegacy) }
+            group.members = group.members.map { reference($0, from: old, to: new) }
             document.setGroup(group, at: entry.id)
         }
         for entry in document.rules {
             var rule = entry.value
-            rule.policy = reference(rule.policy, from: old, to: new, legacy: source.isLegacy)
+            rule.policy = reference(rule.policy, from: old, to: new)
             document.setRule(rule, at: entry.id)
         }
         return renameRuleImports(old, to: new, in: document.serialise())

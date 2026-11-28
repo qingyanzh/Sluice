@@ -23,26 +23,6 @@ pub(crate) fn load(text: &str) -> Result<Value> {
     Ok(doc)
 }
 
-#[cfg(test)]
-/// Top-level keys that hold anchors for other entries (`base: &base {...}`, or a block
-/// of anchored items). Clash ignores unknown top-level keys, and these carry no
-/// settings of their own.
-pub(crate) fn anchor_holders(text: &str) -> std::collections::HashSet<String> {
-    let anchored = regex::Regex::new(r"(?:^\s*|[:\-\[,{]\s*)&[^\s,\]{}]+").expect("anchor pattern");
-    let mut holders = std::collections::HashSet::new();
-    let mut current: Option<&str> = None;
-    for line in text.lines() {
-        if line.trim_start().starts_with('#') || line.trim().is_empty() { continue; }
-        if !line.starts_with([' ', '\t', '-']) {
-            current = line.split_once(':').map(|(key, _)| key.trim());
-        }
-        if let Some(key) = current.filter(|_| anchored.is_match(line.split_once(':').map_or(line, |(_, rest)| rest))) {
-            holders.insert(key.to_string());
-        }
-    }
-    holders
-}
-
 fn s(v: &Value, key: &str) -> Option<String> {
     match v.get(key)? {
         Value::String(x) => Some(x.clone()).filter(|x| !x.is_empty()),
@@ -156,34 +136,6 @@ pub(crate) fn dialer_chains(doc: &Value) -> Vec<(String, String)> {
     doc.get("proxies").and_then(Value::as_sequence).map(|items| items.iter().filter_map(|item| {
         Some((s(item, "name")?, s(item, "dialer-proxy")?))
     }).collect()).unwrap_or_default()
-}
-
-#[cfg(test)]
-/// Performance-only options of a node that Sluice leaves out, as report keys.
-pub(crate) fn degraded_options(v: &Value) -> Vec<String> {
-    let Some(kind) = s(v, "type") else { return Vec::new() };
-    let Some(map) = v.as_mapping() else { return Vec::new() };
-    let specific = specific_options(&kind).unwrap_or(&[]);
-    let mut keys: Vec<String> = map.iter().filter_map(|(key, value)| {
-        let key = key.as_str()?;
-        (!specific.contains(&key) && !is_default_option(&kind, key, value) && is_degradable_option(&kind, key, value)).then(|| key.to_string())
-    }).collect();
-    for (parent, key) in DEGRADABLE_NESTED {
-        if v.get(*parent).and_then(|o| o.get(*key)).is_some() { keys.push(format!("{parent}-{key}")); }
-    }
-    keys
-}
-
-/// Why a node cannot be imported, as a report key holding only the protocol or
-/// option name (never a value): `node-type:hysteria`, `node-option:smux`.
-#[cfg(test)]
-pub(crate) fn issue_key(v: &Value) -> (&'static str, String) {
-    let Some(kind) = s(v, "type") else { return ("node", "invalid".into()) };
-    if specific_options(&kind).is_none() { return ("node-type", kind); }
-    match unsupported_options(&kind, v) {
-        Ok(keys) if !keys.is_empty() => ("node-option", keys.into_iter().min().unwrap_or_default()),
-        _ => ("node", "invalid".into()),
-    }
 }
 
 fn need(v: &Value, key: &str) -> Result<String> {

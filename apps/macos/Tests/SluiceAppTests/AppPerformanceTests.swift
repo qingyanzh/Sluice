@@ -54,7 +54,7 @@ final class AppPerformanceTests: XCTestCase {
         }
         let scanTime = Date().timeIntervalSince(start)
         let indexedStart = Date()
-        let organization = PolicyOrganization(document: document, groups: groups, nodes: [])
+        let organization = PolicyOrganization(document: document, groups: groups)
         for (i, group) in groups.enumerated() {
             XCTAssertEqual(organization.ruleReferences(to: group.group).count, expected[i].0)
             XCTAssertEqual(organization.parentReferences(to: group.group), expected[i].1)

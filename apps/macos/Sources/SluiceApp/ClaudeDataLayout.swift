@@ -8,7 +8,6 @@ import Foundation
 /// `Claude-3p` sibling, as ordinary folders. Every other account waits beside them in
 /// `Application Support/Claude Accounts/` (`Default` for the original login, a UUID for each
 /// saved one), outside Sluice's own data, so removing Sluice's files never takes an account.
-/// Saved accounts from older versions, in `Sluice/ClaudeDesktop/`, move there once.
 ///
 /// Switching, with Claude and everything running from these folders closed, moves the current
 /// account's folders out and the target's in. Only renames on one volume are used (instant,
@@ -41,18 +40,12 @@ struct ClaudeDataLayout {
     /// `Application Support/Claude`: the folder Claude opens without arguments.
     var claude: URL { support.appendingPathComponent("Claude", isDirectory: true) }
     var root: URL { support.appendingPathComponent("Claude Accounts", isDirectory: true) }
-    /// Where 2.0 and earlier kept saved accounts.
-    var legacyRoot: URL { support.appendingPathComponent("Sluice/ClaudeDesktop", isDirectory: true) }
     private var marker: URL { root.appendingPathComponent(".active") }
     static let tagName = ".sluice-account"
 
     /// Where an account waits while another is in use (nil: the original login).
     func slot(_ id: UUID?) -> URL {
         root.appendingPathComponent(id?.uuidString ?? Self.defaultSlot, isDirectory: true)
-    }
-
-    private func legacySlot(_ id: UUID) -> URL {
-        legacyRoot.appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     private func sibling(_ base: URL, _ suffix: String) -> URL {
@@ -84,40 +77,19 @@ struct ClaudeDataLayout {
         try? (id?.uuidString ?? Self.defaultSlot).write(to: folder.appendingPathComponent(Self.tagName), atomically: true, encoding: .utf8)
     }
 
-    /// An account's folder as it is now: Claude's own while in use, else where it waits (an
-    /// older version's place until it has moved).
+    /// An account's folder as it is now: Claude's own while in use, else where it waits.
     func directory(_ id: UUID?) -> URL {
         if id == current { return claude }
-        if let id, !exists(slot(id)), exists(legacySlot(id)) { return legacySlot(id) }
         return slot(id)
     }
 
-    /// Every account's folders as they are now: Claude's own, those waiting beside them, and
-    /// any an older version left in `Sluice/ClaudeDesktop/`.
+    /// Every account's folders as they are now: Claude's own and those waiting beside them.
     var accountFolders: [URL] {
-        let waiting = [root, legacyRoot].flatMap { folder in
-            ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
-                .map { folder.appendingPathComponent($0, isDirectory: true) }
-        }
+        let waiting = ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+            .map { root.appendingPathComponent($0, isDirectory: true) }
         return (Self.siblings.map { sibling(claude, $0) } + waiting).filter { url in
             var directory: ObjCBool = false
             return fm.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
-        }
-    }
-
-    /// Moves saved accounts left in `Sluice/ClaudeDesktop/` beside Claude's folder. Skips any
-    /// still in use or already present at the new place.
-    func adoptLegacy() throws {
-        guard let names = try? fm.contentsOfDirectory(atPath: legacyRoot.path) else { return }
-        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for name in names {
-            let id = name.hasSuffix("-3p") ? String(name.dropLast(3)) : name
-            guard UUID(uuidString: id) != nil else { continue }
-            let from = legacyRoot.appendingPathComponent(name, isDirectory: true)
-            let to = root.appendingPathComponent(name, isDirectory: true)
-            guard !exists(to), !inUse(from) else { continue }
-            try sameVolume(from, root)
-            try fm.moveItem(at: from, to: to)
         }
     }
 
@@ -125,7 +97,6 @@ struct ClaudeDataLayout {
     /// closed; refuses while anything runs from the folders involved. An account never opened
     /// has no folders: Claude creates them.
     func activate(_ id: UUID?) throws {
-        try adoptLegacy()
         let previous = current
         let incoming = Self.siblings.map { (sibling(slot(id), $0), sibling(claude, $0)) }.filter { exists($0.0) }
         // Already in place: nothing moves (the usual case each time Claude quits or Sluice starts).

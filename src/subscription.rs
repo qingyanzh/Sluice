@@ -1,5 +1,5 @@
-//! Independent subscription sources and legacy `policy-path` groups. Groups may
-//! flatten multiple sources or pin source-scoped nodes from their public catalog.
+//! Subscription sources (`[Subscription]`). Groups may flatten multiple sources or pin
+//! source-scoped nodes from their public catalog.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -208,7 +208,6 @@ pub struct SubscriptionNode {
     pub kind: String,
     pub server: String,
     pub port: u16,
-    pub aliases: Vec<String>,
     pub udp: bool,
 }
 
@@ -426,14 +425,6 @@ pub(crate) fn parse_group_defs_report(source: &str, text: &str, sources: &GroupS
         keep
     });
     Ok((groups, issues))
-}
-
-/// Import topology only: upstream listeners, DNS, MITM and rules never override
-/// the active profile. All node/group references stay inside the source namespace.
-/// Groups that cannot be converted are skipped so an upstream change never stops a reload.
-pub(crate) fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Result<()> {
-    let (groups, _) = parse_group_defs_report(source, text, &GroupSources::default())?;
-    import_group_defs(cfg, source, groups)
 }
 
 pub(crate) fn import_group_defs(cfg: &mut Config, source: &str, groups: Vec<GroupDef>) -> Result<()> {
@@ -1231,7 +1222,7 @@ pub(crate) fn node_library(text: &str) -> Result<Config> {
         }
     }
     let library = Config::parse(text)?;
-    if let Some(bad) = library.providers.iter().find(|p| p.import_groups || p.template) {
+    if let Some(bad) = library.providers.iter().find(|p| p.template) {
         bail!("{:?} in the node library must be a plain node subscription", bad.name);
     }
     let nodes: HashSet<&str> = library.proxies.iter().map(|(n, _)| n.as_str()).chain(library.groups.iter().map(|g| g.name.as_str())).collect();
@@ -1254,7 +1245,7 @@ fn describe(id: &str, name: &str, source: &str, def: &ProxyDef) -> Result<Subscr
         Some([server, port]) if !server.contains('=') => (server.to_string(), port.parse()?),
         _ => (String::new(), 0),
     };
-    Ok(SubscriptionNode { id: id.into(), name: name.into(), source: source.into(), kind: parts[0].into(), server, port, aliases: Vec::new(), udp: def.udp_enabled() })
+    Ok(SubscriptionNode { id: id.into(), name: name.into(), source: source.into(), kind: parts[0].into(), server, port, udp: def.udp_enabled() })
 }
 
 tokio::task_local! { static FORCE_REFRESH: bool; }
@@ -1318,7 +1309,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let refresh_now = FORCE_REFRESH.try_with(|force| *force).unwrap_or(false);
     let max_age = |secs: u64| if refresh_now { Duration::ZERO } else { Duration::from_secs(secs) };
     let mut source_names = HashSet::new();
-    for name in cfg.providers.iter().map(|p| &p.name).chain(cfg.groups.iter().filter(|g| g.policy_path.is_some()).map(|g| &g.name)) {
+    for name in cfg.providers.iter().map(|p| &p.name) {
         if !source_names.insert(name.clone()) { bail!("duplicate subscription source {name:?}"); }
     }
     // Manual nodes (the library's and the profile's own) are the proxies there are before
@@ -1327,77 +1318,14 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let mut taken: HashSet<String> = cfg.proxies.iter().map(|(n, _)| n.clone()).collect();
     taken.extend(cfg.groups.iter().map(|g| g.name.clone()));
     taken.extend(["DIRECT".to_string(), "REJECT".to_string()]);
-    // Keep old bare names for existing configurations. New references always use
-    // a source namespace, and never depend on another source's import order.
-    let mut imported = HashMap::new();
     let mut imported_rules: HashMap<String, Vec<(String, crate::rule::Rule)>> = HashMap::new();
     cfg.subscriptions.clear();
     cfg.template_renames.clear();
     cfg.subscription_nodes.clear();
-    for gi in 0..cfg.groups.len() {
-        let Some(source) = cfg.groups[gi].policy_path.clone() else { continue };
-        let user_agent = cfg.groups[gi].user_agent.clone();
-        let key = (source.clone(), user_agent.clone());
-        let mut note = String::new();
-        if !imported.contains_key(&key) {
-            let max_age = max_age(cfg.groups[gi].update_interval_secs);
-            let (text, metadata, last_error) = match fetch_validated(&source, base, max_age, user_agent.as_deref(), |text| validate_download(text, &source)).await {
-                Ok(result) => (result.text, result.metadata, result.last_error),
-                Err(e) if strict => return Err(e.context(format!("subscription for group {:?}", cfg.groups[gi].name))),
-                Err(e) => {
-                    warn!("{}", subscription_failure(&cfg.groups[gi].name, &format!("{e:#}")));
-                    (String::new(), Default::default(), Some(crate::problem::Failure::of(&e)))
-                }
-            };
-            let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &source);
-            resolve_source_paths(&mut nodes, &source, base)?;
-            let nodes = usable_nodes(&source, nodes, &mut skipped);
-            note = summarize(&skipped);
-            let mut names = Vec::new();
-            for (name, def) in nodes {
-                let mut unique = name.clone();
-                let mut i = 2;
-                while !taken.insert(unique.clone()) { unique = format!("{name} {i}"); i += 1; }
-                cfg.proxies.push((unique.clone(), def.clone()));
-                names.push((name, unique, def));
-            }
-            imported.insert(key.clone(), (names, metadata, last_error, notices, text, skipped));
-        }
-        let filter = cfg.groups[gi].policy_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let exclude = cfg.groups[gi].policy_exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let (names, metadata, last_error, notices, text, skipped) = &imported[&key];
-        let picked: Vec<_> = names.iter().filter(|(_, alias, _)| filter.as_ref().is_none_or(|re| re.is_match(alias))
-            && !exclude.as_ref().is_some_and(|re| re.is_match(alias))).collect();
-        let skipped: Vec<_> = skipped.iter().filter(|n| filter.as_ref().is_none_or(|re| re.is_match(&n.name))
-            && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))).cloned().collect();
-        let group_name = cfg.groups[gi].name.clone();
-        info!("{}", expansion_summary(&group_name, picked.len(), &source, &note));
-        cfg.subscriptions.push(SubscriptionInfo {
-            group: group_name.clone(), url: source, metadata: metadata.clone(), last_error: last_error.clone(), node_count: picked.len(), notices: notices.clone(), skipped,
-            nodes: picked.iter().map(|(name, _, _)| name.clone()).collect(), groups: Vec::new(), rules: None, change: None, template: None,
-        });
-        cfg.groups[gi].options.extend(picked.iter().map(|(_, alias, _)| alias.clone()));
-        // Legacy subscriptions can contain duplicate labels. Preserve their old
-        // behaviour, but do not expose ambiguous labels as stable references.
-        let mut counts = HashMap::new();
-        for (name, _, _) in &picked { *counts.entry(name.as_str()).or_insert(0) += 1; }
-        let stable: Vec<_> = picked.iter().filter(|(name, _, _)| counts[name.as_str()] == 1)
-            .map(|(name, _, def)| (name.clone(), def.clone())).collect();
-        register_nodes(cfg, &group_name, &stable)?;
-        for node in cfg.subscription_nodes.iter_mut().filter(|n| n.source == group_name) {
-            node.aliases = picked.iter().filter(|(name, _, _)| name == &node.name).map(|(_, alias, _)| alias.clone()).collect();
-        }
-        if cfg.groups[gi].import_groups {
-            if !cfg.allow_followed_sources {
-                bail!("group {group_name:?} imports a full config's policy groups, which Sluice no longer does: open Sluice once to turn the profile into a custom one");
-            }
-            import_groups(cfg, &group_name, text)?;
-        }
-    }
     for provider in cfg.providers.clone() {
-        // Sluice takes only nodes from a full config; its groups and rules are the profile's own.
-        if provider.import_groups && !provider.path.starts_with("sluice:") && !cfg.allow_followed_sources {
-            bail!("subscription {:?} follows a full config's policy groups and rules, which Sluice no longer imports: open Sluice once to turn the profile into a custom one", provider.name);
+        // Groups and rules come only from Sluice's own templates; any other source gives nodes.
+        if provider.template && !provider.path.starts_with("sluice:") {
+            bail!("subscription {:?}: a template must be a Sluice template (sluice:template/…)", provider.name);
         }
         let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
         let result = fetch_validated(&provider.path, base, max_age(interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
@@ -1434,7 +1362,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 cfg.template_renames.push((group_reference(&provider.name, &old), group_reference(&provider.name, &new)));
             }
         }
-        if !provider.import_groups && !provider.template && crate::yaml_nodes::looks_like(&text) {
+        if !provider.template && crate::yaml_nodes::looks_like(&text) {
             // A full config is still only nodes here: its providers' nodes count under this
             // subscription, and `dialer-proxy` becomes a chain inside it.
             let mut extra = provider_nodes(cfg, &provider, &text, base, &max_age).await?;
@@ -1450,7 +1378,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 info.node_count = info.nodes.len();
             }
         }
-        if provider.import_groups {
+        if provider.template {
             let before = cfg.groups.len();
             let local: HashSet<String> = cfg.groups.iter().map(|g| g.name.clone()).collect();
             import_source_groups(cfg, &provider, &text)?;
@@ -1466,7 +1394,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             }
             if let Some(info) = cfg.subscriptions.last_mut() { info.groups = names; }
         }
-        if provider.import_rules {
+        if provider.template {
             let rules = source_rules(cfg, &provider, &text);
             if let Some(info) = cfg.subscriptions.last_mut() { info.rules = Some(rules.len()); }
             imported_rules.insert(provider.name.clone(), rules);
@@ -1795,7 +1723,7 @@ impl AllNodes {
         let scope = cfg.node_scope.as_ref();
         let in_scope_sub = |n: &SubscriptionNode| scope.is_none_or(|s| s.takes_subscription(&n.source) || s.takes_server(&node_identity(n)));
         let mut nodes: Vec<(SubscriptionNode, String)> = Vec::new();
-        let plain: Vec<&str> = cfg.providers.iter().filter(|p| !p.template && !p.import_groups).map(|p| p.name.as_str()).collect();
+        let plain: Vec<&str> = cfg.providers.iter().filter(|p| !p.template).map(|p| p.name.as_str()).collect();
         for source in &plain {
             nodes.extend(cfg.subscription_nodes.iter().filter(|n| &n.source == source && in_scope_sub(n)).map(|n| (n.clone(), n.id.clone())));
         }
@@ -2002,6 +1930,60 @@ mod tests {
             format!(r#"{{"v":"2","ps":"H2","add":"v.example","port":"443","id":"{uuid}","net":"h2","tls":"tls"}}"#)));
         let error = parse_link_reporting(&vmess).unwrap_err();
         assert_eq!(key_from_error(&format!("{error:#}")), "node-option:network");
+    }
+
+    /// A template's groups as loading takes them (`expand` for a `template=true` source).
+    fn import_groups(cfg: &mut Config, source: &str, text: &str) -> Result<()> {
+        let (groups, _) = parse_group_defs_report(source, text, &GroupSources::default())?;
+        import_group_defs(cfg, source, groups)
+    }
+
+    #[test]
+    fn imports_smart_and_subnet_with_namespaced_mapping_targets_and_order() {
+        let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
+        register_nodes(&mut cfg, "Airport", &nodes).unwrap();
+        import_groups(&mut cfg, "Airport", "[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Home=Smart,TYPE:WIFI=JP,default=DIRECT\n").unwrap();
+        let crate::config::GroupKind::Subnet { default, entries } = &cfg.groups[1].kind else { panic!() };
+        assert_eq!(default, "DIRECT");
+        assert_eq!(entries, &[("SSID:Home".into(), "@Airport/group/Smart".into()), ("TYPE:WIFI".into(), "@Airport/JP".into())]);
+        let router = crate::router::Router::new(&cfg).unwrap();
+        router.set_network_environment(crate::policy::NetworkEnvironment { ssid: Some("Home".into()), ..Default::default() });
+        assert_eq!(router.resolve("@Airport/group/Network").unwrap(), "@Airport/HK");
+    }
+
+    #[test]
+    fn imports_upstream_group_topology_without_overwriting_profile_rules_or_settings() {
+        let mut cfg = Config::parse("[General]\nhttp-listen=127.0.0.1:12345\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
+        register_nodes(&mut cfg, "Airport", &nodes).unwrap();
+        let yaml = "proxies: []\nproxy-groups:\n  - {name: Auto, type: url-test, proxies: [HK, JP], url: 'https://example.test/check', interval: 120, tolerance: 25}\n  - {name: Main, type: select, proxies: [Auto, DIRECT]}\nrules: [MATCH,REJECT]\n";
+        import_groups(&mut cfg, "Airport", yaml).unwrap();
+        assert_eq!(cfg.groups[0].name, "@Airport/group/Auto");
+        assert_eq!(cfg.groups[0].options, ["@Airport/HK", "@Airport/JP"]);
+        assert_eq!(cfg.groups[0].interval_secs, 120);
+        assert_eq!(cfg.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25 });
+        assert_eq!(cfg.groups[1].options, ["@Airport/group/Auto", "DIRECT"]);
+        assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:12345"));
+        assert_eq!(cfg.rules[0].policy, "DIRECT");
+        crate::router::Router::new(&cfg).unwrap();
+        let ini = "[General]\nhttp-listen=0.0.0.0:9999\n[Proxy Group]\nAuto = fallback, HK, JP, url=http://127.0.0.1/\nMain = select, Auto, DIRECT\n[Rule]\nFINAL,REJECT\n";
+        register_nodes(&mut cfg, "Other", &nodes).unwrap();
+        import_groups(&mut cfg, "Other", &STANDARD.encode(ini)).unwrap();
+        assert_eq!(cfg.groups[3].name, "@Other/group/Main");
+        assert_eq!(cfg.groups[3].options, ["@Other/group/Auto", "DIRECT"]);
+        crate::router::Router::new(&cfg).unwrap();
+    }
+
+    #[test]
+    fn unknown_group_sources_are_skipped_instead_of_importing_an_empty_group() {
+        let mut cfg = Config::default();
+        let yaml = "proxy-groups:\n  - {name: Main, type: select, use: [External]}\n  - {name: Other, type: select, proxies: [DIRECT], icon: x}\n";
+        import_groups(&mut cfg, "A", yaml).unwrap();
+        assert_eq!(cfg.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [group_reference("A", "Other")]);
+        let (_, issues) = parse_group_defs_report("A", yaml, &GroupSources::default()).unwrap();
+        assert_eq!(issues, ["group-option:use"]);
+        assert_ne!(node_reference("A", "group/Main"), group_reference("A", "Main"));
     }
 
     #[test]
@@ -2253,20 +2235,6 @@ mod tests {
     }
 
     #[test]
-    fn imports_smart_and_subnet_with_namespaced_mapping_targets_and_order() {
-        let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
-        let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
-        register_nodes(&mut cfg, "Airport", &nodes).unwrap();
-        import_groups(&mut cfg, "Airport", "[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Home=Smart,TYPE:WIFI=JP,default=DIRECT\n").unwrap();
-        let crate::config::GroupKind::Subnet { default, entries } = &cfg.groups[1].kind else { panic!() };
-        assert_eq!(default, "DIRECT");
-        assert_eq!(entries, &[("SSID:Home".into(), "@Airport/group/Smart".into()), ("TYPE:WIFI".into(), "@Airport/JP".into())]);
-        let router = crate::router::Router::new(&cfg).unwrap();
-        router.set_network_environment(crate::policy::NetworkEnvironment { ssid: Some("Home".into()), ..Default::default() });
-        assert_eq!(router.resolve("@Airport/group/Network").unwrap(), "@Airport/HK");
-    }
-
-    #[test]
     fn standard_proxy_links_roundtrip_credentials_tls_and_default_ports() {
         for (link, kind, port) in [
             ("socks5://user:p%40ss%3Aword@[2001:db8::1]:1080#Socks", "socks5", 1080),
@@ -2286,29 +2254,6 @@ mod tests {
         assert!(parse_link("https://provider.example/subscription/token").is_err());
         let (_, proxy) = parse_link("socks5://u:p%2540@localhost:1080").unwrap();
         assert!(proxy.to_line("P").contains("p%40"), "Percent escapes must be decoded exactly once");
-    }
-
-    #[test]
-    fn imports_upstream_group_topology_without_overwriting_profile_rules_or_settings() {
-        let mut cfg = Config::parse("[General]\nhttp-listen=127.0.0.1:12345\n[Rule]\nFINAL,DIRECT\n").unwrap();
-        let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
-        register_nodes(&mut cfg, "Airport", &nodes).unwrap();
-        let yaml = "proxies: []\nproxy-groups:\n  - {name: Auto, type: url-test, proxies: [HK, JP], url: 'https://example.test/check', interval: 120, tolerance: 25}\n  - {name: Main, type: select, proxies: [Auto, DIRECT]}\nrules: [MATCH,REJECT]\n";
-        import_groups(&mut cfg, "Airport", yaml).unwrap();
-        assert_eq!(cfg.groups[0].name, "@Airport/group/Auto");
-        assert_eq!(cfg.groups[0].options, ["@Airport/HK", "@Airport/JP"]);
-        assert_eq!(cfg.groups[0].interval_secs, 120);
-        assert_eq!(cfg.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25 });
-        assert_eq!(cfg.groups[1].options, ["@Airport/group/Auto", "DIRECT"]);
-        assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:12345"));
-        assert_eq!(cfg.rules[0].policy, "DIRECT");
-        crate::router::Router::new(&cfg).unwrap();
-        let ini = "[General]\nhttp-listen=0.0.0.0:9999\n[Proxy Group]\nAuto = fallback, HK, JP, url=http://127.0.0.1/\nMain = select, Auto, DIRECT\n[Rule]\nFINAL,REJECT\n";
-        register_nodes(&mut cfg, "Other", &nodes).unwrap();
-        import_groups(&mut cfg, "Other", &STANDARD.encode(ini)).unwrap();
-        assert_eq!(cfg.groups[3].name, "@Other/group/Main");
-        assert_eq!(cfg.groups[3].options, ["@Other/group/Auto", "DIRECT"]);
-        crate::router::Router::new(&cfg).unwrap();
     }
 
     #[test]
@@ -2365,11 +2310,11 @@ mod tests {
             assert_eq!(cfg.subscription_nodes[0].server, "hk.example");
             crate::router::Router::new(&cfg).unwrap();
         }
-        // A source's own groups are no longer imported, for a subscription or a legacy group.
-        let mut cfg = Config::parse("[Subscription]\nA = policy-path=source, import-groups=true\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n").unwrap();
-        assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("no longer imports"));
-        let mut cfg = Config::parse("[Proxy Group]\nOld = select, policy-path=source, import-groups=true\nProxy = select, @Old/group/Main\n[Rule]\nFINAL,Proxy\n").unwrap();
-        assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("no longer does"));
+        // Groups and rules come only from a Sluice template.
+        let error = Config::parse("[Subscription]\nA = policy-path=source, import-groups=true\n").unwrap_err();
+        assert!(format!("{error:#}").contains("go together"), "{error:#}");
+        let mut cfg = Config::parse("[Subscription]\nA = policy-path=source, template=true, import-groups=true, import-rules=true\n").unwrap();
+        assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("Sluice template"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2382,17 +2327,6 @@ mod tests {
         expand(&mut cfg, &dir, true).await.unwrap();
         assert_eq!(cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["HK 01"]);
         assert!(Config::parse("[Subscription]\nA = policy-path=source, policy-regex-exclude=\"[\"\n[Rule]\nFINAL,DIRECT\n").is_err());
-    }
-
-    #[test]
-    fn unknown_group_sources_are_skipped_instead_of_importing_an_empty_group() {
-        let mut cfg = Config::default();
-        let yaml = "proxy-groups:\n  - {name: Main, type: select, use: [External]}\n  - {name: Other, type: select, proxies: [DIRECT], icon: x}\n";
-        import_groups(&mut cfg, "A", yaml).unwrap();
-        assert_eq!(cfg.groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), [group_reference("A", "Other")]);
-        let (_, issues) = parse_group_defs_report("A", yaml, &GroupSources::default()).unwrap();
-        assert_eq!(issues, ["group-option:use"]);
-        assert_ne!(node_reference("A", "group/Main"), group_reference("A", "Main"));
     }
 
     #[test]
@@ -2444,20 +2378,6 @@ mod tests {
             let mut cfg = Config::parse(&format!("[Subscription]\nA = policy-path=nodes\n[Proxy Group]\nG = select, {member}\n")).unwrap();
             assert!(expand(&mut cfg, &dir, true).await.unwrap_err().to_string().contains("unknown subscription"));
         }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn legacy_sources_can_be_flattened_without_changing_their_existing_options() {
-        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-source-legacy-{}", std::process::id())));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("nodes"), "HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").unwrap();
-        let mut cfg = Config::parse("[Proxy Group]\nOld = select, policy-path=nodes\nMix = url-test, use=Old, node-filter=HK\n[Rule]\nFINAL,Mix\n").unwrap();
-        expand(&mut cfg, &dir, true).await.unwrap();
-        assert_eq!(cfg.groups[0].options, ["HK", "JP"]);
-        assert_eq!(cfg.groups[1].options, ["@Old/HK"]);
-        assert_eq!(cfg.subscription_nodes.iter().find(|n| n.id == "@Old/HK").unwrap().aliases, ["HK"]);
-        crate::router::Router::new(&cfg).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2534,10 +2454,10 @@ mod tests {
         let path = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-loopback-sub-{}", std::process::id())));
         let source = url::Url::from_file_path(&path).unwrap();
         std::fs::write(&path, "proxies:\n- {name: AnyTLS-A, type: anytls, server: 127.0.0.1, port: 19460, password: p}\n").unwrap();
-        let mut cfg = Config::parse(&format!("[Proxy Group]\nLocal = select, policy-path={source}\n")).unwrap();
+        let mut cfg = Config::parse(&format!("[Subscription]\nLocal = policy-path={source}\n")).unwrap();
         expand(&mut cfg, Path::new("/unused"), true).await.unwrap();
         std::fs::remove_file(path).unwrap();
-        assert_eq!(cfg.groups[0].options, ["AnyTLS-A"]);
+        assert_eq!(cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["AnyTLS-A"]);
         assert_eq!(cfg.subscriptions[0].node_count, 1);
         assert!(cfg.subscriptions[0].notices.is_empty());
     }
@@ -2547,16 +2467,16 @@ mod tests {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-notices-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes"), "剩余流量：254.46 GB = trojan, node.example.com, 443, password=p\nHK = trojan, hk.example.com, 443, password=p\n").unwrap();
-        let mut cfg = Config::parse("[Proxy Group]\nS = select, policy-path=nodes\nT = url-test, policy-path=nodes\n[Rule]\nFINAL,S\n").unwrap();
+        let mut cfg = Config::parse("[Subscription]\nN = policy-path=nodes\n[Proxy Group]\nS = select, use=N\nT = url-test, use=N\n[Rule]\nFINAL,S\n").unwrap();
         expand(&mut cfg, &dir, true).await.unwrap();
         let router = crate::router::Router::new(&cfg).unwrap();
         for group in router.groups() {
-            assert_eq!(group.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["HK"]);
-            assert_eq!(group.selected, "HK");
+            assert_eq!(group.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["@N/HK"]);
+            assert_eq!(group.selected, "@N/HK");
         }
         for info in cfg.subscriptions { assert_eq!(info.notices, [NOTICES[0]]); }
         std::fs::write(dir.join("nodes"), "套餐到期：长期有效 = trojan, node.example.com, 443, password=p\n").unwrap();
-        let mut cfg = Config::parse("[Proxy Group]\nS = select, policy-path=nodes\n").unwrap();
+        let mut cfg = Config::parse("[Subscription]\nN = policy-path=nodes\n[Proxy Group]\nS = select, use=N\n").unwrap();
         expand(&mut cfg, &dir, true).await.unwrap();
         assert!(cfg.proxies.is_empty());
         assert_eq!(cfg.groups[0].options, ["REJECT"]);
@@ -2605,11 +2525,9 @@ mod tests {
             std::fs::write(&path, &body).unwrap();
             let expected: Vec<String> = parse(&body).0.into_iter().map(|(name, _)| name).collect();
             assert_eq!(expected.len(), count);
-            let mut cfg = Config::parse(&format!("[Proxy Group]\nLocal = select, policy-path={source}\n")).unwrap();
+            let mut cfg = Config::parse(&format!("[Subscription]\nLocal = policy-path={source}\n")).unwrap();
             expand(&mut cfg, Path::new("/unused"), true).await.unwrap();
-            assert_eq!(cfg.groups[0].options.len(), count);
-            assert_eq!(cfg.subscription_nodes.len(), count);
-            assert_eq!(cfg.groups[0].options, expected);
+            assert_eq!(cfg.subscription_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(), expected);
             assert_eq!(cfg.subscriptions[0].node_count, count);
             assert!(cfg.subscriptions[0].last_error.is_none());
         }
@@ -2637,15 +2555,13 @@ mod tests {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-sub-expand-{}", std::process::id())));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("nodes.txt"), "[Proxy]\nHK = trojan, h, 443, password=p\nJP = trojan, h, 443, password=p\n[Rule]\nFINAL,DIRECT\n").unwrap();
-        let mut cfg = Config::parse("[Proxy Group]\nAll = select, policy-path=nodes.txt\nHKOnly = select, policy-path=nodes.txt, policy-regex-filter=HK\nMissing = select, policy-path=missing.txt\n").unwrap();
+        let mut cfg = Config::parse("[Subscription]\nAll = policy-path=nodes.txt\nHKOnly = policy-path=nodes.txt, policy-regex-filter=HK\nMissing = policy-path=missing.txt\n").unwrap();
         expand(&mut cfg, &dir, false).await.unwrap();
         assert_eq!(cfg.subscription_nodes.len(), 3); // All has HK/JP; HKOnly exposes HK.
-        assert_eq!(cfg.proxies.iter().filter(|(name, _)| !name.starts_with('@')).count(), 2);
         assert_eq!(cfg.subscriptions.iter().map(|s| (s.group.as_str(), s.node_count)).collect::<Vec<_>>(), [("All", 2), ("HKOnly", 1), ("Missing", 0)]);
         assert_eq!(cfg.subscriptions[0].url, "nodes.txt");
         assert!(cfg.subscriptions[0].last_error.is_none());
         assert!(cfg.subscriptions[2].last_error.as_ref().unwrap().raw.contains("missing.txt"));
-        assert_eq!(cfg.groups[2].options, ["REJECT"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

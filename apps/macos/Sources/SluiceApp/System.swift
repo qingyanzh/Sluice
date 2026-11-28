@@ -278,9 +278,7 @@ enum ConfigText {
     /// Removes the `name = …` line from `[section]` and drops `name` from every group's
     /// member list, so nothing keeps pointing at the removed node or subscription.
     static func remove(_ name: String, from section: String, of text: String) -> String {
-        let source = section == "Subscription" || (section == "Proxy Group" && StructuredConfig(text).groups.contains {
-            $0.value.name == name && $0.value.parameter("policy-path") != nil
-        })
+        let source = section == "Subscription"
         var lines = text.components(separatedBy: "\n")
         var current = ""
         var out: [String] = []
@@ -297,7 +295,7 @@ enum ConfigText {
                         group.sources.removeAll { $0 == name }
                         group.members.removeAll { $0 == name || $0.hasPrefix(prefix) }
                         if group != before {
-                            if group.members.isEmpty && group.sources.isEmpty && group.parameter("policy-path") == nil { group.members = ["REJECT"] }
+                            if group.members.isEmpty && group.sources.isEmpty { group.members = ["REJECT"] }
                             out.append(group.serialised)
                             continue
                         }

@@ -12,11 +12,9 @@ final class AppRulesTests: XCTestCase {
                       "the whole app, helpers included, by its bundle")
     }
 
-    func testABundleRuleGoesFirstAndTheOldPageMarkersGo() throws {
-        let text = "[Rule]\n" + RequestRules.legacyMarkers[0] + "\nPROCESS-BUNDLE,com.tencent.qq,DIRECT\n" + RequestRules.legacyMarkers[1] + "\nFINAL,DIRECT"
+    func testABundleRuleGoesFirstAndTheOthersStay() throws {
+        let text = "[Rule]\nPROCESS-BUNDLE,com.tencent.qq,DIRECT\nFINAL,DIRECT"
         let updated = try RequestRules.adding(type: "PROCESS-BUNDLE", value: "com.tencent.meeting", policy: "DIRECT", to: text)
-        XCTAssertFalse(updated.contains("Sluice 应用分流"))
-        XCTAssertTrue(updated.contains("PROCESS-BUNDLE,com.tencent.meeting,DIRECT"))
-        XCTAssertTrue(updated.contains("PROCESS-BUNDLE,com.tencent.qq,DIRECT"), "the old page's rules stay, as ordinary rules")
+        XCTAssertTrue(updated.contains("[Rule]\nPROCESS-BUNDLE,com.tencent.meeting,DIRECT\nPROCESS-BUNDLE,com.tencent.qq,DIRECT"))
     }
 }

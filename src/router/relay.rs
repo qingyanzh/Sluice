@@ -6,7 +6,7 @@ impl Router {
         if visiting.len() >= 16 || visiting.iter().any(|n| n == name) { bail!("relay policy loop involving {name:?}"); }
         visiting.push(name.to_string());
         let result = if let Some(group) = self.group(name).filter(|g| g.kind == GroupKind::Relay) {
-            if group.options.len() < 2 || group.policy_path.is_some() || !group.sources.is_empty() {
+            if group.options.len() < 2 || !group.sources.is_empty() {
                 bail!("relay group {name:?} needs at least two explicitly ordered hops");
             }
             let mut nodes = Vec::new();

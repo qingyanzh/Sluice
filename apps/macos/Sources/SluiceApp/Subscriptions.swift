@@ -26,15 +26,13 @@ struct SubscriptionNotice: Identifiable, Hashable {
     }
 }
 
-/// A `[Subscription]` line (or a legacy `policy-path` group) joined with its fetch status.
+/// A `[Subscription]` line joined with its fetch status.
 struct SubscriptionSource: Identifiable {
     let name: String
     let url: String
     let filter: String
     let userAgent: String
     let intervalSeconds: Int
-    /// Legacy `Group = select, policy-path=…` sources are read-only here.
-    let isLegacy: Bool
     /// In the node library: every profile's, edited there.
     var inLibrary = false
     var status: SubscriptionStatus?
@@ -47,19 +45,14 @@ struct SubscriptionSource: Identifiable {
 
     /// Every source in the config, in file order.
     static func all(in text: String, statuses: [SubscriptionStatus]) -> [SubscriptionSource] {
-        let independent = ConfigText.lines(of: "Subscription", in: text).compactMap { line -> SubscriptionSource? in
-            // `Name = library` lines are the first subscription library's form; the upgrade moves them.
-            SubscriptionLibrary.isReference(line) ? nil : parse(line, legacy: false)
-        }
-        let legacy = ConfigText.lines(of: "Proxy Group", in: text).compactMap { parse($0, legacy: true) }
-        return (independent + legacy).map { source in
+        return ConfigText.lines(of: "Subscription", in: text).compactMap(parse).map { source in
             var source = source
             source.status = statuses.first { $0.group == source.name }
             return source
         }
     }
 
-    private static func parse(_ line: String, legacy: Bool) -> SubscriptionSource? {
+    private static func parse(_ line: String) -> SubscriptionSource? {
         guard let eq = line.firstIndex(of: "=") else { return nil }
         let name = StructuredConfig.trim(String(line[..<eq]))
         var quoted = false
@@ -76,7 +69,7 @@ struct SubscriptionSource: Identifiable {
         guard let url = values["policy-path"], !name.isEmpty else { return nil }
         return SubscriptionSource(name: name, url: url, filter: values["policy-regex-filter"] ?? "",
                                   userAgent: values["user-agent"] ?? "",
-                                  intervalSeconds: Int(values["update-interval"] ?? "") ?? 86400, isLegacy: legacy)
+                                  intervalSeconds: Int(values["update-interval"] ?? "") ?? 86400)
     }
 }
 
@@ -120,7 +113,7 @@ struct SubscriptionsView: View {
     @State private var error: String?
 
     /// The node library's subscriptions (every profile's), then any the current profile
-    /// still carries itself, which the upgrade moves into the library. Templates are rules,
+    /// carries itself. Templates are rules,
     /// not subscriptions, and are not listed.
     private var sources: [SubscriptionSource] {
         let library = NodeLibrary.contents(of: libraryText).subscriptions.map { entry -> SubscriptionSource in
@@ -314,8 +307,8 @@ private struct SubscriptionCard: View {
                     Text(source.host).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
-                Button("编辑", action: edit).glassButton().disabled(source.isLegacy)
-                    .appHelp(source.isLegacy ? "旧式订阅请在配置文本中修改" : "修改地址、过滤条件和更新间隔")
+                Button("编辑", action: edit).glassButton()
+                    .appHelp("修改地址、过滤条件和更新间隔")
                 menu
             }
             // Usage and the three facts read as one strip, so a card stays short and
@@ -351,7 +344,7 @@ private struct SubscriptionCard: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("修改名称…", action: rename)
-            Button("编辑…", action: edit).disabled(source.isLegacy)
+            Button("编辑…", action: edit)
             Button("复制订阅地址") { copyText(source.url) }
             Button("删除订阅", role: .destructive, action: delete)
         }
@@ -534,20 +527,20 @@ extension Core {
         let path = configPath
         let name = name ?? source.name
         do {
-            let section = source.isLegacy ? "Proxy Group" : "Subscription"
+            let section = "Subscription"
             guard let current = SubscriptionSource.all(in: text, statuses: []).first(where: { $0.name == source.name }),
                   current.url == source.url, current.filter == source.filter, current.userAgent == source.userAgent,
                   current.intervalSeconds == source.intervalSeconds,
                   let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == source.name }),
                   let equal = line.firstIndex(of: "="),
-                  var definition = StructuredConfig.Group(line: source.isLegacy ? line : "\(source.name) = select," + line[line.index(after: equal)...]) else {
+                  var definition = StructuredConfig.Group(line: "\(source.name) = select," + line[line.index(after: equal)...]) else {
                 return "订阅已被修改，请关闭表单并重新打开"
             }
             if url != source.url { definition.setParameter("policy-path", to: "\"\(url)\"") }
             if filter != source.filter { definition.setParameter("policy-regex-filter", to: filter.isEmpty ? "" : "\"\(filter)\"") }
             if userAgent != source.userAgent { definition.setParameter("user-agent", to: userAgent.isEmpty ? "" : "\"\(userAgent)\"") }
             if intervalHours != max(1, source.intervalSeconds / 3600) { definition.setParameter("update-interval", to: String(SubscriptionSource.intervalSeconds(hours: intervalHours))) }
-            let replacement = source.isLegacy ? definition.serialised : "\(source.name) = " + definition.parameters.joined(separator: ", ")
+            let replacement = "\(source.name) = " + definition.parameters.joined(separator: ", ")
             let settings = ConfigText.replace(source.name, in: section, with: replacement, of: text)!
             let updated = try SubscriptionChanges.rename(source.name, to: name, in: settings)
             let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
@@ -559,7 +552,7 @@ extension Core {
             guard configPath == path else { return "当前配置已切换，请检查订阅名称" }
             if name != source.name {
                 renameSubscriptionTraffic(from: source.name, to: name)
-                let map = { (value: String) in SubscriptionChanges.reference(value, from: source.name, to: name, legacy: source.isLegacy) }
+                let map = { (value: String) in SubscriptionChanges.reference(value, from: source.name, to: name) }
                 if state == .running, let api {
                     // Restore manually selected nodes after the namespace changed.
                     for (group, option) in selected where map(group) != group || map(option) != option {

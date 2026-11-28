@@ -8,7 +8,7 @@ struct ProfilePolicySnapshot {
     let path: String
     let text: String
     let catalog: SubscriptionCatalog
-    var organization: PolicyOrganization { PolicyOrganization(document: StructuredConfig(text), groups: catalog.groups, nodes: catalog.nodes) }
+    var organization: PolicyOrganization { PolicyOrganization(document: StructuredConfig(text), groups: catalog.groups) }
 }
 
 /// One fold on the policy page: the user's own groups, or the groups of one subscription source.
@@ -25,16 +25,14 @@ struct PolicySourceSection: Identifiable {
 struct PolicyOrganization {
     let document: StructuredConfig
     let groups: [PolicyGroup]
-    let nodes: [SubscriptionNode]
 
     let defaultPolicy: String?
     let byName: [String: PolicyGroup]
     private let rulesByPolicy: [String: [StructuredConfig.Rule]]
     private let parentsByPolicy: [String: [String]]
-    private let legacySources: Set<String>
 
-    init(document: StructuredConfig, groups: [PolicyGroup], nodes: [SubscriptionNode]) {
-        self.document = document; self.groups = groups; self.nodes = nodes
+    init(document: StructuredConfig, groups: [PolicyGroup]) {
+        self.document = document; self.groups = groups
         defaultPolicy = document.rules.first(where: { $0.value.isFinal })?.value.policy
         byName = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
         rulesByPolicy = Dictionary(grouping: document.rules.map(\.value), by: \.policy)
@@ -43,19 +41,16 @@ struct PolicyOrganization {
             for name in Set(group.options.map(\.name)) { parents[name, default: []].append(group.group) }
         }
         parentsByPolicy = parents
-        legacySources = Set(document.groups.filter { $0.value.parameter("policy-path") != nil }.map { $0.value.name })
     }
 
     // MARK: Source
 
     /// The subscription source a group belongs to, or nil for the user's own groups:
-    /// - `@Source/Name`: imported from an independent `[Subscription]` source;
-    /// - a group with `policy-path`: a legacy group that is its own source.
+    /// `@Source/Name`, imported from a `[Subscription]` source.
     func source(of name: String) -> String? {
         // A local definition under a source group's name overrides it and is the user's own.
         if isOverride(name) { return nil }
-        if let imported = Self.importedSource(of: name) { return imported }
-        return legacySources.contains(name) ? name : nil
+        return Self.importedSource(of: name)
     }
 
     /// A local group written under a source group's reference (`@Source/group/Name`).
@@ -160,7 +155,7 @@ struct PolicyOrganization {
         let original = document.groups.first(where: { $0.value.name == group.group })?.value
 
         // A local group: copy it verbatim under the new name.
-        if let original, original.parameter("policy-path") == nil {
+        if let original {
             var copy = original
             copy.name = name
             return copy
@@ -169,17 +164,8 @@ struct PolicyOrganization {
         var copy = StructuredConfig.Group()
         copy.name = name
         copy.type = group.type
-        if let original {
-            // A legacy `policy-path` group: keep its members and use it as a source.
-            copy.members = original.members
-            copy.sources = original.sources + (original.sources.contains(original.name) ? [] : [original.name])
-        } else {
-            // An imported group: pin each option to its node id within the same source.
-            let source = source(of: group.group)
-            copy.members = group.options.map { option in
-                nodes.first { ($0.aliases ?? []).contains(option.name) && (source == nil || $0.source == source) }?.id ?? option.name
-            }
-        }
+        // An imported group's options are already node ids within its source.
+        copy.members = group.options.map(\.name)
         copy.url = group.url ?? ""
         copy.interval = group.interval.map(String.init) ?? ""
         if let tolerance = group.tolerance { copy.parameters.append("tolerance=\(tolerance)") }

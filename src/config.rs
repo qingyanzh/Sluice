@@ -513,8 +513,8 @@ pub struct SubscriptionDef {
     pub filter: Option<String>,
     pub exclude: Option<String>,
     pub update_interval_secs: u64,
-    pub import_groups: bool,
-    pub import_rules: bool,
+    /// A Sluice template (`template=true, import-groups=true, import-rules=true`): groups and
+    /// rules, no nodes of its own. Every other subscription gives only nodes.
     pub template: bool,
 }
 
@@ -561,7 +561,6 @@ impl GroupDef {
         if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
         if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
         if let Some(region) = &self.node_region { parts.push(format!("node-region={region}")); }
-        if self.import_groups { parts.push("import-groups=true".into()); }
         format!("{} = {}", self.name, parts.join(", "))
     }
 }
@@ -614,9 +613,6 @@ pub struct Config {
     /// error of that subscription, never of the profile being loaded or checked: every
     /// profile loads them all, so one broken source must not stop every profile.
     pub library_subscriptions: Vec<String>,
-    /// Loads a profile that still follows a full config's groups and rules, which is
-    /// otherwise refused. Only for checks that compare such a profile with what it becomes.
-    pub(crate) allow_followed_sources: bool,
     /// Group references a Sluice template renamed (`# sluice-template-renames:`): old, new.
     pub template_renames: Vec<(String, String)>,
 }
@@ -989,7 +985,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         c == ',' && !quoted
     }).map(str::trim).filter(|p| !p.is_empty());
     let kind = parts.next().ok_or_else(|| anyhow!("empty group"))?.to_ascii_lowercase();
-    if matches!(kind.as_str(), "subnet" | "ssid") {
+    if kind == "subnet" {
         let mut default = None;
         let mut entries = Vec::new();
         for part in parts {
@@ -1215,7 +1211,9 @@ impl Config {
                 "Proxy" => cfg.proxies.push(parse_proxy(line).with_context(ctx)?),
                 "Proxy Group" => {
                     let group = parse_group(line).with_context(ctx)?;
-                    if group.import_rules || group.template { bail!("{}: import-rules and template are only available in [Subscription]", ctx()); }
+                    if group.policy_path.is_some() || group.import_groups || group.import_rules || group.template {
+                        bail!("{}: policy-path, import-groups, import-rules and template belong in [Subscription]", ctx());
+                    }
                     cfg.groups.push(group);
                 }
                 "Subscription" => {
@@ -1223,18 +1221,17 @@ impl Config {
                     if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
                         bail!("{}: invalid subscription name", ctx());
                     }
-                    if params == "library" || params.starts_with("library,") || params.starts_with("library ,") {
-                        bail!("{}: `{name} = library` is the first subscription library's form; open Sluice once to move it into the node library", ctx());
-                    }
                     let group = parse_group(&format!("{name} = select, {params}")).with_context(ctx)?;
                     let path = group.policy_path.ok_or_else(|| anyhow!("{}: subscription needs policy-path", ctx()))?;
                     if path.is_empty() || !group.options.is_empty() || !group.sources.is_empty() {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
                     cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, import_groups: group.import_groups, import_rules: group.import_rules, template: group.template });
-                    if group.import_rules && !group.import_groups { bail!("{}: import-rules needs import-groups=true", ctx()); }
-                    if group.template && !group.import_rules { bail!("{}: template needs import-groups=true and import-rules=true", ctx()); }
+                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, template: group.template });
+                    // Groups and rules come only from a Sluice template, and a template brings both.
+                    if (group.import_groups || group.import_rules || group.template) && !(group.import_groups && group.import_rules && group.template) {
+                        bail!("{}: template=true, import-groups=true and import-rules=true go together", ctx());
+                    }
                 }
                 "Host" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
@@ -1344,7 +1341,8 @@ mod tests {
         let GroupKind::Subnet { default, entries } = &group.kind else { panic!() };
         assert_eq!(default, "DIRECT"); assert_eq!(entries[0].0, "SSID:Office-*"); assert_eq!(entries[1].0, "TYPE:WIFI");
         assert_eq!(parse_group(&group.to_line()).unwrap().kind, group.kind);
-        assert!(matches!(parse_group("N = ssid, default=DIRECT").unwrap().kind, GroupKind::Subnet { .. }));
+        assert!(parse_group("N = ssid, default=DIRECT").is_err(), "only subnet");
+        assert!(parse_group("N = subnet, Office=DIRECT, default=DIRECT").is_err(), "a condition names its type");
         for line in ["N = subnet, TYPE:WIFI=DIRECT", "N = subnet, default=DIRECT, TYPE:INVALID=DIRECT", "N = subnet, default=DIRECT, ROUTER:wrong=DIRECT", "N = subnet, default=DIRECT, IP-CIDR:no=DIRECT", "S = smart, HK, policy-priority=\"HK:0\"", "S = smart, HK, policy-priority=\"HK:NaN\""] { assert!(parse_group(line).is_err(), "{line}"); }
     }
 
@@ -1634,8 +1632,8 @@ mod tests {
             assert_eq!((g.interval_secs, g.update_interval_secs), (600, 86400));
             assert!(g.policy_path.is_none() && g.policy_filter.is_none());
         }
-        let cfg = Config::parse("[Proxy Group]\nAuto = url-test, tolerance=25, url=\"https://test.example/check?a=b\", interval=1, policy-path=\"nodes.txt\", policy-regex-filter=\"^(JP|US)\", update-interval=2\n").unwrap();
-        let g = &cfg.groups[0];
+        let g = &parse_group("Auto = url-test, tolerance=25, url=\"https://test.example/check?a=b\", interval=1, policy-path=\"nodes.txt\", policy-regex-filter=\"^(JP|US)\", update-interval=2").unwrap();
+        assert!(Config::parse("[Proxy Group]\nG = select, policy-path=nodes.txt\n").is_err(), "subscriptions belong in [Subscription]");
         assert_eq!(g.kind, GroupKind::UrlTest { tolerance_ms: 25 });
         assert!(g.options.is_empty());
         assert_eq!(g.url, "https://test.example/check?a=b");

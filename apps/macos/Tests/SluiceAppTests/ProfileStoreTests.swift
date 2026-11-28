@@ -23,7 +23,7 @@ final class ProfileStoreTests: XCTestCase {
 
     private func makeStore() throws -> ProfileStore {
         try ProfileStore(baseDirectory: directory.appendingPathComponent("profiles"),
-                         defaults: defaults, migratingFrom: source)
+                         defaults: defaults, seed: source)
     }
 
     func testProfileStateFollowsCopyRenameAndDeletionWithoutSharingFiles() throws {
@@ -263,7 +263,7 @@ final class ProfileStoreTests: XCTestCase {
         let link = directory.appendingPathComponent("legacy.conf")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
         let store = try ProfileStore(baseDirectory: directory.appendingPathComponent("profiles"),
-                                     defaults: defaults, migratingFrom: link)
+                                     defaults: defaults, seed: link)
         XCTAssertEqual(try store.names(), ["Default"])
         let contents = try Data(contentsOf: source)
         try "external change".write(to: source, atomically: true, encoding: .utf8)

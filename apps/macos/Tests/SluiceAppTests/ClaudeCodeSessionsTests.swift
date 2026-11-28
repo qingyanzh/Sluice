@@ -131,7 +131,7 @@ final class ClaudeCodeSessionsTests: XCTestCase {
     }
 
     func testIdenticalCopiesInEveryAccountBecomeOneListWithNothingSetAside() throws {
-        // What turning sharing off in 2.0.6 leaves: every account a copy of the same list.
+        // Two accounts each kept a copy of the same entries.
         let sessions = sessions()
         for folder in [a, b] {
             try entry(folder, folder == a ? "acct-a/org-a" : "acct-b/org-b", "s1", activity: 1)
@@ -148,28 +148,6 @@ final class ClaudeCodeSessionsTests: XCTestCase {
         XCTAssertEqual(names(sessions.aside), ["before-gathering"], "nothing set aside")
         XCTAssertEqual(names(sessions.backup(of: place(b, "acct-b/org-b"))), ["local_s1.json", "local_s2.json", "deleted_x"],
                        "the dropped copies are still in the copy kept before gathering")
-    }
-
-    func testLinksFromTheEarlierVersionGiveWayToRealFoldersHoldingTheList() throws {
-        // As 2.0.6 left them: the list in `.code-sessions`, every place a link to it, one link
-        // made under another home folder.
-        let sessions = sessions()
-        try entry(sessions.staging, "s1", activity: 1)
-        for dir in [place(a, "acct-a/org-a"), place(b, "acct-b/org-b")] {
-            try fm.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }
-        try fm.createSymbolicLink(at: place(a, "acct-a/org-a"), withDestinationURL: sessions.staging)
-        try fm.createSymbolicLink(atPath: place(b, "acct-b/org-b").path,
-                                  withDestinationPath: "/Users/someone-else/Library/Application Support/Claude Accounts/.code-sessions")
-        XCTAssertFalse(claudeCanWrite(place(a, "acct-a/org-a"), in: a), "what Claude refused")
-
-        let result = try sessions.gather(into: a, from: [a, b])
-        XCTAssertEqual(result.unlinked, 2)
-        XCTAssertEqual(names(place(a, "acct-a/org-a")), ["local_s1.json"])
-        XCTAssertTrue(claudeCanWrite(place(a, "acct-a/org-a"), in: a))
-        XCTAssertFalse(isLink(place(b, "acct-b/org-b")) || fm.fileExists(atPath: place(b, "acct-b/org-b").path))
-        XCTAssertFalse(fm.fileExists(atPath: sessions.staging.path))
-        XCTAssertEqual(names(sessions.backup(of: sessions.staging)), ["local_s1.json"], "the list as it was is kept")
     }
 
     func testAFolderWithNoHomeYetLeavesTheListWaiting() throws {
@@ -252,7 +230,7 @@ final class ClaudeCodeSessionsTests: XCTestCase {
         try fm.createSymbolicLink(at: place(b, "acct-b/org-linked"), withDestinationURL: other)
         try fm.createDirectory(at: place(b, "acct-b/.sluice-tmp"), withIntermediateDirectories: true)
         let sessions = sessions()
-        XCTAssertEqual(sessions.places(in: [b]).map(\.lastPathComponent).sorted(), ["org-b", "org-linked"])
+        XCTAssertEqual(sessions.places(in: [b]).map(\.lastPathComponent), ["org-b"], "a link is never a place")
         XCTAssertEqual(try sessions.gather(into: a, from: [a, b]).gathered, 1)
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: place(b, "acct-b/org-linked").path), other.path)
 
@@ -263,20 +241,6 @@ final class ClaudeCodeSessionsTests: XCTestCase {
         XCTAssertThrowsError(try sessions.gather(into: a, from: [a, b])) {
             XCTAssertEqual($0 as? ClaudeDataLayout.Failure, .conflict(self.place(self.a, "acct-a/org-a").path))
         }
-    }
-
-    func testTurnedOffLinksBecomeOrdinaryFoldersAndNothingIsGathered() throws {
-        let sessions = sessions()
-        try entry(sessions.staging, "s1", activity: 1)
-        try fm.createDirectory(at: place(a, "acct-a"), withIntermediateDirectories: true)
-        try fm.createSymbolicLink(at: place(a, "acct-a/org-a"), withDestinationURL: sessions.staging)
-        try entry(b, "acct-b/org-b", "s2", activity: 2)
-
-        XCTAssertEqual(try sessions.separate([a, b]), 1)
-        XCTAssertTrue(claudeCanWrite(place(a, "acct-a/org-a"), in: a))
-        XCTAssertEqual(names(place(a, "acct-a/org-a")), ["local_s1.json"])
-        XCTAssertEqual(names(place(b, "acct-b/org-b")), ["local_s2.json"])
-        XCTAssertEqual(try sessions.separate([a, b]), 0)
     }
 
     func testScheduledTasksOfBothAccountsAreKept() throws {

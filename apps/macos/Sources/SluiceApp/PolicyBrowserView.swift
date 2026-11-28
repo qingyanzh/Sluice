@@ -206,7 +206,7 @@ struct PolicyView: View {
     @State private var reference: PolicyReferenceRequest?
 
     private var organization: PolicyOrganization {
-        PolicyOrganization(document: document, groups: core.policyGroups, nodes: core.catalogNodes)
+        PolicyOrganization(document: document, groups: core.policyGroups)
     }
     private var activeName: String { core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent }
 
@@ -369,13 +369,13 @@ struct PolicyView: View {
     /// doing so, and it survives updates of the source.
     private func override(_ group: PolicyGroup) {
         let snapshot = core.readConfig()
-        let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups, nodes: core.catalogNodes)
+        let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups)
         editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: org.ownedCopy(of: group, named: group.group), originalName: nil, knownGroups: core.policyGroups)
     }
 
     private func copy(_ group: PolicyGroup) {
         let snapshot = core.readConfig()
-        let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups, nodes: core.catalogNodes)
+        let org = PolicyOrganization(document: StructuredConfig(snapshot), groups: core.policyGroups)
         let base = subscriptionNodeLabel(group.group).replacingOccurrences(of: " · 策略组", with: "") + " 副本"
         let taken = ConfigText.names(in: snapshot).union(core.policyGroups.map(\.group))
         var name = base; var suffix = 2

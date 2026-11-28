@@ -122,12 +122,6 @@ struct StructuredConfigEditors: View {
                         var detail = group.isSubnet ? "默认：\(group.defaultPolicy) · \(group.networkMappings.count) 个有序条件" : Self.memberPreview(group.members)
                         if !group.sources.isEmpty { detail += (detail.isEmpty ? "" : "\n") + "订阅节点：" + group.sources.joined(separator: "、") }
                         if !group.nodeFilter.isEmpty { detail += "\n节点过滤：" + group.nodeFilter }
-                        // Subscription groups have no fixed members: say where their nodes come from.
-                        if let source = group.parameter("policy-path") {
-                            let from = "订阅 · \(subscriptionSourceLabel(source))"
-                            detail = detail.isEmpty ? from : from + "\n" + detail
-                            if let filter = group.parameter("policy-regex-filter") { detail += "\n过滤：" + filter }
-                        }
                         if !group.url.isEmpty { detail += "\n" + group.url }
                         if !group.interval.isEmpty { detail += "\n每 " + group.interval + " 秒测试" }
                         return (item.id, [group.name, group.type, detail])
@@ -630,12 +624,4 @@ extension RuleConfigSheet {
 
 private func choices(_ values: [String], including value: String) -> [String] {
     values.contains(value) ? values : [value] + values
-}
-
-/// Where a subscription's nodes come from, without its token: the host for URLs,
-/// the file name for file:// sources.
-func subscriptionSourceLabel(_ source: String) -> String {
-    guard let url = URL(string: source) else { return source }
-    if url.isFileURL { return url.lastPathComponent }
-    return url.host ?? source
 }
