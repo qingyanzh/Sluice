@@ -12,6 +12,10 @@ impl Router {
             let mut nodes = Vec::new();
             for option in &group.options { nodes.extend(self.relay_nodes(option, visiting)?); }
             if nodes.len() > 16 { bail!("relay group {name:?} exceeds 16 hops"); }
+            // A program's port is on this Mac: reached through another node it is not there.
+            if let Some(hop) = nodes.iter().skip(1).find(|n| matches!(self.outbounds.get(n.as_str()), Some(Outbound::Upstream(u)) if u.runs_program())) {
+                bail!("relay group {name:?}: external program node {hop:?} can only be the first hop");
+            }
             nodes
         } else if self.proxy_targets.contains_key(name) { vec![name.to_string()] }
         else if self.group(name).is_some() {

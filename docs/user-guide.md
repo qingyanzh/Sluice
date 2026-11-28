@@ -671,6 +671,7 @@ JP = ssr, jp.example, 8388, encrypt-method=aes-256-cfb, password=pw, protocol=au
 我的工具 = external, exec=/usr/local/bin/tool, args="-c '/Users/me/tool config.json'", socks-port=7890
 ```
 
+- 在应用里用“节点 → 添加节点 → 外部程序”添加（选择程序、填参数和端口），节点详情里可以编辑；粘贴导入和订阅里的外部程序节点会被拒绝。只能作为链路的第一跳；系统扩展方式下不能启动程序，需要辅助程序方式。
 - `exec` 是程序的绝对路径，`args` 按 shell 的方式分隔（空格分隔，引号保留空格，反斜杠转义，不展开变量），`socks-port` 是程序在 `127.0.0.1` 上开的 SOCKS5 端口；`udp=false` 可关闭 UDP。
 - 第一次用到这个节点时 Sluice 启动程序，等它的端口可连（最多 10 秒），之后经它转发；程序的输出写进 Sluice 日志。程序启动 5 秒内就退出的，不会立即重启，连接报错。
 - 配置里去掉这个节点（重新载入后）或 Sluice 内核退出时，程序和它启动的子进程一起结束。内核被强制结束时程序可能留下，下次启动会直接用占着这个端口的实例。

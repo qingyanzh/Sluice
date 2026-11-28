@@ -450,6 +450,10 @@ extension Core {
         let own = originalName ?? group.name
         let nodes = Set(contents.nodes.map(\.name) + contents.chains.map(\.name).filter { $0 != own })
         guard group.members.allSatisfy({ $0.hasPrefix("@") || nodes.contains($0) }) else { return L("链路的每一跳都必须是节点，不能是策略组") }
+        let programs = Set(contents.nodes.filter { ExternalNode(line: $0.line) != nil }.map(\.name))
+        if let hop = group.members.dropFirst().first(where: programs.contains) {
+            return String(format: L("外部程序节点「%@」只在本机监听，只能作为链路的第一跳"), hop)
+        }
         var chain = group
         chain.type = "relay"
         if let originalName {
@@ -504,7 +508,7 @@ extension Core {
         return nil
     }
 
-    private func libraryChanged() {
+    func libraryChanged() {
         if state == .running { reload() }
         Task { await loadNodeCatalog(force: true) }
     }

@@ -158,6 +158,8 @@ fn main() {
     // A core SluiceHelper starts as root splits here, before any thread exists: root stays
     // in netops, the core itself runs as the profile's owner (`privileged::prepare`).
     privileged::prepare(&std::env::args().skip(1).collect::<Vec<_>>());
+    // This process may start the programs of external nodes; the Network Extension may not.
+    sluice::external::enable();
     diag::install_panic_hook();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     unsafe {

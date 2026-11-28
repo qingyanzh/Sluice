@@ -217,11 +217,37 @@ enum HelperClient {
             return
         }
         try await requireReady()
-        try await HelperRecovery.ensure(check: checkReady, repair: repairRegistration)
+        try await HelperRecovery.ensure(check: checkFresh, repair: repairRegistration)
         recentlyReady = true
     }
 
+    /// A check on a new connection: one made before a re-registration may still lead to the
+    /// helper launchd ran before.
+    @MainActor static func checkFresh() async throws {
+        resetConnection()
+        try await checkReady()
+    }
+
+    /// After a registration or an install: waits until the helper answers as this build
+    /// (`HelperRecovery.settle`).
+    @MainActor static func waitUntilReady() async throws {
+        try await HelperRecovery.settle(check: checkFresh)
+        recentlyReady = true
+    }
+
+    /// The re-registration under way; a second caller (the launch check, the dialog, a
+    /// takeover) waits for it rather than unregistering what the first just registered.
+    @MainActor private static var repairing: Task<Void, Error>?
+
     @MainActor static func repairRegistration() async throws {
+        if let repairing { return try await repairing.value }
+        let task = Task { @MainActor in try await repairNow() }
+        repairing = task
+        defer { repairing = nil }
+        try await task.value
+    }
+
+    @MainActor private static func repairNow() async throws {
         guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 修复辅助程序") }
         guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序") }
         if CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
@@ -549,7 +575,7 @@ enum HelperPrompt {
                     else { try await HelperClient.repairRegistration() }
                 default: try await HelperClient.ensureReady()
                 }
-                if blockingState() == nil { try await HelperClient.checkReady(); HelperUpgrade.markCurrent() }
+                if blockingState() == nil { try await HelperClient.waitUntilReady(); HelperUpgrade.markCurrent() }
                 if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
                 guard blockingState() == nil else { throw APIError(message: "辅助程序安装后仍未就绪，请在设置中修复辅助程序") }
                 retry()
@@ -565,7 +591,6 @@ enum HelperPrompt {
                         // Same launchd label: drop the refused registration first, if macOS lets us.
                         try? await HelperClient.unregisterManagedService()
                         try await CompatibilityHelper.install()
-                        try await HelperClient.checkReady()
                         HelperUpgrade.markCurrent()
                         installing = false
                         retry()
@@ -595,16 +620,21 @@ enum HelperPrompt {
         guard HelperClient.bundled, !build.isEmpty, defaults.string(forKey: key) != build else { return }
         let compatibility = CompatibilityHelper.needed || CompatibilityHelper.installed
         guard compatibility || HelperClient.service.status == .enabled else { return }   // not installed yet: nothing to refresh
-        do { try await HelperClient.checkReady(); markCurrent(defaults); return } catch {}
         if compatibility {
-            // Reinstalling the compatibility helper needs an administrator once: ask.
+            // A helper still starting is given its moment; an older one needs reinstalling,
+            // which asks for an administrator once.
+            do {
+                try await HelperClient.checkFresh()
+                markCurrent(defaults); return
+            } catch where !(error is HelperClient.Outdated) {
+                if (try? await HelperRecovery.settle(check: HelperClient.checkFresh, within: HelperRecovery.firstWait)) != nil { markCurrent(defaults); return }
+            } catch {}
             HelperPrompt.ask(.needsUpdate) {}
             return
         }
         do {
-            // The managed daemon re-registers without a password.
-            try await HelperClient.repairRegistration()
-            try await HelperClient.checkReady()
+            // The managed daemon re-registers without a password, once, and is waited for.
+            try await HelperRecovery.ensure(check: HelperClient.checkFresh, repair: HelperClient.repairRegistration)
             markCurrent(defaults)
         } catch {
             HelperPrompt.ask(HelperPrompt.blockingState() ?? .failed(error.localizedDescription), detail: error.localizedDescription) {}
