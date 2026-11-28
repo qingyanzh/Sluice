@@ -13,6 +13,7 @@ pub mod mail;
 pub mod manage;
 pub mod reports;
 pub mod store;
+pub mod visits;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

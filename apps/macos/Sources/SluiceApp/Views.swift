@@ -127,8 +127,8 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 /// window rather than a separate panel. Selection is a white pill that slides.
 struct Sidebar: View {
     // Read so the list follows 设置 → 扩展.
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @Binding var pane: Pane?
@@ -346,8 +346,8 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
     private var featuresOn: Bool { accountsFeature || tokenFeature }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0

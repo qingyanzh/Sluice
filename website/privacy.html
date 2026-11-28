@@ -61,6 +61,7 @@
         <h2>我们不收集的信息</h2>
         <ul>
           <li>不使用第三方统计、广告或跟踪脚本，不设置除登录会话以外的 Cookie。</li>
+          <li>官网自己统计访问量：每次打开页面和点击下载各记一次，只保存每天的浏览数、访客数、各页面浏览数、来源网站（只记域名）和下载次数。区分访客用当天随机生成的密钥对地址和浏览器标识做摘要，次日连同密钥一并删除，之后无法追溯到任何人。不写 Cookie，不在浏览器里存任何东西。</li>
           <li>IP 地址只在内存中短暂用于限制请求频率，不写入数据库。</li>
           <li>服务器日志只记录请求路径、状态和耗时，不记录邮箱、密钥、验证码或会话令牌。</li>
         </ul>
@@ -113,6 +114,7 @@
         <h2>What we don't collect</h2>
         <ul>
           <li>No third-party analytics, advertising or tracking scripts, and no cookies other than the sign-in session.</li>
+          <li>The site counts its own visits: each page opened and each download click is counted once, and only daily totals are kept — page views, visitors, views per page, referring sites (domain only) and downloads. Visitors are told apart by a digest of address and browser under a random key for that day; the key and the digests are deleted the next day, after which nothing leads back to anyone. No cookies, and nothing is stored in your browser.</li>
           <li>IP addresses are held briefly in memory for rate limiting and never written to the database.</li>
           <li>Server logs record paths, status codes and timings, never email addresses, keys, codes or session tokens.</li>
         </ul>

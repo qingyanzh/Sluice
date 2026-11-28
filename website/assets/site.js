@@ -851,21 +851,11 @@
     }
 
     // ----- stats (click a card to jump to its list) -----
-    let pendingCount = 0, lastStats = null, openReports = 0;
-    /** The overview's first row: what is waiting on the admin, each opening its list. */
-    function paintTodo() {
-      const st = lastStats || {};
-      const item = (key, n, tab, filter, tone) => `<button type="button" class="todo-item${n ? " " + tone : ""}" data-todo-go="${tab}" data-filter="${filter}">
-        <b>${esc(num(n || 0))}</b><span><strong>${esc(T("admin.todo." + key))}</strong><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span><i aria-hidden="true">›</i></button>`;
-      $("[data-todo]", root).innerHTML = item("pending", st.orders_pending, "orders", "pending", "warn")
-        + item("reports", openReports, "reports", "open", "info") + item("expiring", st.expiring_7d, "accounts", "expiring", "warn");
-      $$("[data-todo-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.todoGo, b.dataset.filter)));
-      paintBell();
-    }
+    let pendingCount = 0, lastStats = null, openReports = 0, guardPending = 0;
     /** The top bar's bell: everything waiting on the admin, one click from its list. */
     function paintBell() {
       const st = lastStats || {};
-      const items = [["pending", st.orders_pending, "orders", "pending", "warn"], ["reports", openReports, "reports", "open", "info"], ["expiring", st.expiring_7d, "accounts", "expiring", "warn"]];
+      const items = [["pending", st.orders_pending, "orders", "pending", "warn"], ["reports", openReports, "reports", "open", "info"], ["expiring", st.expiring_7d, "accounts", "expiring", "warn"], ["guard", guardPending, "guard", "", "info"]];
       const total = items.reduce((n, item) => n + (item[1] || 0), 0);
       const badge = $("[data-bell-count]", root);
       badge.hidden = !total; badge.textContent = total > 99 ? "99+" : total;
@@ -886,14 +876,6 @@
         paintTodo();
       }).catch(() => {});
       paintTodo();
-      const card = (label, value, sub, tab, filter) => `<button type="button" class="kpi" data-go="${tab}" data-filter="${filter}"><small>${esc(label)}</small><b>${esc(value)}</b><span>${esc(sub)}</span></button>`;
-      $("[data-stats]", root).innerHTML = [
-        card(T("admin.stat.accounts"), num(st.accounts), T("admin.stat.new7Sub", { n: num(st.new_7d) }) + " · " + T("admin.stat.expiredSub", { n: num(st.expired) }), "accounts", ""),
-        card(T("admin.stat.paid"), num(st.paid_active), T("admin.stat.trialsSub", { n: num(st.trials_active) }), "accounts", "paid"),
-        card(T("admin.stat.rev30"), money(st.revenue_30d), T("admin.stat.byPaidAt"), "orders", "paid"),
-        card(T("admin.stat.revAll"), money(st.revenue_total), T("admin.stat.allOrders"), "orders", "paid"),
-      ].join("");
-      $$("[data-stats] [data-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.go, b.dataset.filter)));
       const badge = $("[data-pending-count]", root);
       badge.hidden = !pendingCount; badge.textContent = pendingCount;
       $("[data-updated]", root).textContent = T("admin.updated", { t: new Date().toLocaleTimeString(lang === "en" ? "en-US" : "zh-CN", { hour: "2-digit", minute: "2-digit" }) });
@@ -937,117 +919,219 @@
     const debounce = (fn) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, 280); }; };
 
     // ----- overview -----
+    // One screen that answers, in order: how the business is doing (metrics against the
+    // period before), how it moves (one trend chart, a metric at a time), what is waiting
+    // (the inbox), what just happened (recent orders, sign-ups, feedback) and what it is made
+    // of (breakdowns, a tab each). Every number opens the list behind it.
     const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
     const label = (prefix, key) => { const t = T(prefix + key); return t === prefix + key ? key : t; };
-    /** Daily bars as inline SVG; each bar carries its value in a tooltip. */
+    /** Daily bars as inline SVG (the revenue report); each bar carries its value in a tooltip. */
     function barChart(points, key, fmt = num) {
       const w = 600, h = 120, max = Math.max(1, ...points.map((p) => p[key]));
       const bw = w / points.length;
       const bars = points.map((p, i) => {
         const bh = Math.round((p[key] / max) * (h - 6));
-        return `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - bh}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(bh, p[key] ? 2 : 0)}" rx="1.5"><title>${esc(p.day)} · ${esc(fmt(p[key]))}</title></rect>`;
+        return `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - bh}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(bh, p[key] ? 2 : 0)}" rx="1.5"><title>${esc(p.label || p.day)} · ${esc(fmt(p[key]))}</title></rect>`;
       }).join("");
       return `<svg class="bars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img">${bars}<line x1="0" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}"/></svg>
-        <div class="axis"><span>${esc(points[0]?.day || "")}</span><span>${esc(points.at(-1)?.day || "")}</span></div>`;
+        <div class="axis"><span>${esc(points[0]?.label || points[0]?.day || "")}</span><span>${esc(points.at(-1)?.label || points.at(-1)?.day || "")}</span></div>`;
     }
-    /** Horizontal bars for a breakdown: label, share and count. */
+    /** Horizontal bars: label, share and count. */
     function breakdown(title, list, labelOf = (x) => x, note = "") {
       const total = list.reduce((a, b) => a + b.count, 0);
       const max = Math.max(1, ...list.map((b) => b.count));
-      return `<div class="breakdown"><h3>${esc(title)}</h3>${note ? `<p class="muted small">${esc(note)}</p>` : ""}${list.length ? `<ul class="hbars">${list.map((b) =>
+      return `<div class="breakdown">${title ? `<h3>${esc(title)}</h3>` : ""}${note ? `<p class="muted small">${esc(note)}</p>` : ""}${list.length ? `<ul class="hbars">${list.map((b) =>
         `<li><span class="name" title="${esc(labelOf(b.label))}">${esc(labelOf(b.label))}</span><span class="track"><span style="width:${(b.count / max) * 100}%"></span></span><b>${esc(num(b.count))}</b><small>${esc(pct(b.count, total))}</small></li>`).join("")}</ul>`
-        : `<p class="muted">${esc(T("admin.noData"))}</p>`}</div>`;
+        : `<p class="empty-note">${esc(T("admin.noData"))}</p>`}</div>`;
     }
-    /** The overview's working lists: what needs a decision now, each row opening its detail. */
-    async function loadDesk() {
-      const box = $("[data-desk]", root);
-      const [pending, expiring, recent, reports] = await Promise.all([
-        A("GET", "/orders?status=pending"), A("GET", "/accounts?status=expiring"),
-        A("GET", "/accounts"), A("GET", "/reports?status=open"),
-      ].map((p) => p.catch(() => null)));
-      const daysLeft = (iso) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
-      const panel = (key, tab, filter, rows, more) => `<section class="desk-panel">
-        <header><h3>${esc(T("admin.desk." + key))}</h3><button type="button" class="link-btn" data-desk-go="${tab}" data-filter="${filter}">${esc(T("admin.desk.all"))}${more ? " +" : ""}</button></header>
-        ${rows.length ? `<ul>${rows.join("")}</ul>` : `<p class="desk-empty">${esc(T("admin.desk." + key + "None"))}</p>`}</section>`;
-      const row = (attr, main, side, sub) => `<li><button type="button" ${attr}><span class="desk-main"><b>${esc(main)}</b><small>${esc(sub)}</small></span><span class="desk-side">${esc(side)}</span></button></li>`;
-      const take = (list) => (list || []).slice(0, 5);
-      const over = (r, key) => Boolean(r && ((r[key] || []).length > 5 || r.more));
-      box.innerHTML = [
-        panel("pending", "orders", "pending", take(pending?.orders).map((o) =>
-          row(`data-desk-order="${esc(o.id)}"`, o.email, money(o.amount), `${o.id} · ${ago(o.created)}`)), over(pending, "orders")),
-        panel("expiring", "accounts", "expiring", take((expiring?.accounts || []).slice().sort((x, y) => new Date(x.expires) - new Date(y.expires))).map((a) =>
-          row(`data-desk-account="${esc(a.email)}"`, a.email, T("admin.desk.daysLeft", { n: daysLeft(a.expires) }),
-              T(a.kind === "paid" ? "admin.desk.paid" : "admin.desk.trial") + (a.last_seen ? " · " + ago(a.last_seen) : ""))), over(expiring, "accounts")),
-        panel("signups", "accounts", "", take(recent?.accounts).map((a) =>
-          row(`data-desk-account="${esc(a.email)}"`, a.email, ago(a.created), a.mac || T("admin.desk.noDevice"))), over(recent, "accounts")),
-        panel("reports", "reports", "open", take(reports?.reports).map((r) =>
-          row(`data-desk-report="${esc(r.id)}"`, r.summary || label("report.", r.kind), ago(r.created),
-              [label("report.", r.kind), r.email, r.app_version].filter(Boolean).join(" · "))), over(reports, "reports")),
-      ].join("");
-      $$("[data-desk-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.deskGo, b.dataset.filter)));
-      $$("[data-desk-order]", box).forEach((b) => (b.onclick = () => openOrder(b.dataset.deskOrder)));
-      $$("[data-desk-account]", box).forEach((b) => (b.onclick = () => openAccount(b.dataset.deskAccount)));
-      $$("[data-desk-report]", box).forEach((b) => (b.onclick = () => openReport(b.dataset.deskReport)));
+    /** A rounded scale for an axis: 0 and four steps up to at least `max`. */
+    function scale(max) {
+      if (max <= 0) return [0, 1, 2, 3, 4];
+      const raw = max / 4, mag = 10 ** Math.floor(Math.log10(raw));
+      const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+      return [0, 1, 2, 3, 4].map((i) => i * step);
     }
-    /** The overview's last row: what admins did lately, and how the service is set up. */
-    async function loadOverviewSide() {
-      const [audit, sys] = await Promise.all([A("GET", "/audit?q=&offset=0").catch(() => null), systemInfo().catch(() => null)]);
-      const label = (action) => (T("audit." + action) === "audit." + action ? action : T("audit." + action));
-      $("[data-ov-audit-list]", root).innerHTML = audit?.entries?.length ? `<ul class="ov-list">${audit.entries.slice(0, 6).map((e) =>
-        `<li><span class="badge">${esc(label(e.action))}</span><button type="button" class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button><small>${esc(e.admin)} · ${esc(ago(e.at))}</small></li>`).join("")}</ul>
-        <button type="button" class="link-btn more" data-ov-go="audit">${esc(T("admin.desk.all"))}</button>` : `<p class="desk-empty">${esc(T("admin.ov.noAudit"))}</p>`;
-      wireCommon($("[data-ov-audit-list]", root));
-      $$("[data-ov-go]", root).forEach((b) => (b.onclick = () => go(b.dataset.ovGo)));
-      if (!sys) { $("[data-ov-sys-list]", root).innerHTML = `<p class="desk-empty">${esc(T("admin.none"))}</p>`; return; }
-      const bytes = (n) => n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`;
-      const row = (k, v, tone = "") => `<div class="ov-kv"><span>${esc(T("admin.sys." + k))}</span><b class="${tone}">${v}</b></div>`;
-      const mail = { smtp: T("admin.sys.mailSmtp"), log: T("admin.sys.mailLog"), memory: T("admin.sys.mailMemory") }[sys.mail] || sys.mail;
-      $("[data-ov-sys-list]", root).innerHTML = row("version", `<span class="mono">${esc(sys.version)}</span>`)
-        + row("mail", esc(mail), sys.mail === "smtp" ? "ok" : "warn")
-        + row("captcha", esc(T(sys.captcha ? "admin.sys.on" : "admin.sys.off")), sys.captcha ? "ok" : "")
-        + row("trial", esc(T("admin.sys.days", { n: sys.trial_days })))
-        + row("database", esc(bytes(sys.database_bytes)))
-        + row("reports", esc(`${num(sys.counts.reports)} · ${bytes(sys.counts.report_bytes)}`))
-        + `<button type="button" class="link-btn more" data-ov-go2="system">${esc(T("admin.ov.sysAll"))}</button>`;
-      $$("[data-ov-go2]", root).forEach((b) => (b.onclick = () => go(b.dataset.ovGo2)));
+    const shortDay = (day) => { const [, m, d] = day.split("-"); return lang === "en" ? `${Number(m)}/${Number(d)}` : `${Number(m)}月${Number(d)}日`; };
+    /** The main trend: an area line with a y scale, dates and the value under the pointer. */
+    function trendChart(points, key, fmt) {
+      const w = 760, h = 240, left = 48, right = 12, top = 12, bottom = 26;
+      // An empty period still gets a readable axis: up to ¥100, or to 4.
+      const ticks = scale(Math.max(key === "revenue" ? 10000 : 4, ...points.map((p) => p[key] || 0)));
+      const top_ = ticks.at(-1) || 1, iw = w - left - right, ih = h - top - bottom;
+      const x = (i) => left + (points.length > 1 ? (i / (points.length - 1)) * iw : iw / 2);
+      const y = (v) => top + ih - (v / top_) * ih;
+      const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[key] || 0).toFixed(1)}`).join("");
+      const area = `${line}L${x(points.length - 1).toFixed(1)},${top + ih}L${x(0).toFixed(1)},${top + ih}Z`;
+      const grid = ticks.map((t) => `<line class="grid" x1="${left}" x2="${w - right}" y1="${y(t)}" y2="${y(t)}"/><text class="ylab" x="${left - 8}" y="${y(t) + 4}">${esc(fmt(t))}</text>`).join("");
+      const every = Math.max(1, Math.ceil(points.length / 7));
+      const xlabs = points.map((p, i) => (i % every === 0 || i === points.length - 1) && (i === points.length - 1 || points.length - 1 - i >= every / 2)
+        ? `<text class="xlab" x="${x(i)}" y="${h - 6}">${esc(shortDay(p.day))}</text>` : "").join("");
+      return `<svg class="trend" viewBox="0 0 ${w} ${h}" role="img" data-w="${w}" data-left="${left}" data-iw="${iw}">${grid}${xlabs}
+        <path class="area" d="${area}"/><path class="line" d="${line}"/><line class="cursor" x1="0" x2="0" y1="${top}" y2="${top + ih}" hidden/><circle class="dot" r="4" hidden/></svg>
+        <div class="tip" hidden></div>`;
     }
+    /** A sparkline for a metric card. */
+    function spark(points, key) {
+      const w = 120, h = 32, max = Math.max(1, ...points.map((p) => p[key] || 0));
+      const d = points.map((p, i) => `${i ? "L" : "M"}${((i / Math.max(1, points.length - 1)) * w).toFixed(1)},${(h - 2 - ((p[key] || 0) / max) * (h - 4)).toFixed(1)}`).join("");
+      return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
+    }
+    /** The change against the period before, coloured by whether up is good. */
+    function delta(now, before, upIsGood = true) {
+      if (!before && !now) return `<span class="delta flat">${esc(T("admin.m.noChange"))}</span>`;
+      if (!before) return `<span class="delta up${upIsGood ? " good" : " bad"}">${esc(T("admin.m.new"))}</span>`;
+      const change = (now - before) / before, up = change >= 0;
+      const tone = Math.abs(change) < 0.005 ? "flat" : `${up ? "up" : "down"} ${up === upIsGood ? "good" : "bad"}`;
+      return `<span class="delta ${tone}">${up ? "↑" : "↓"} ${Math.abs(change * 100).toFixed(Math.abs(change) < 0.1 ? 1 : 0)}%</span>`;
+    }
+
     let systemCache = null;
     /** The service settings, fetched once per page and refreshed by the system page. */
     const systemInfo = (fresh = false) => (systemCache && !fresh ? systemCache : (systemCache = A("GET", "/system").catch((e) => { systemCache = null; throw e; })));
+    let overview = null, trendKey = "revenue";
+    const METRICS = [
+      { key: "revenue", fmt: (v) => money(v), go: ["orders", "paid"] },
+      { key: "signups", fmt: num, go: ["accounts", ""] },
+      { key: "active_devices", fmt: num, go: ["devices", ""], average: true },
+      { key: "visitors", fmt: num, go: null },
+      { key: "downloads", fmt: num, go: null },
+    ];
+    const TREND = ["revenue", "signups", "active_devices", "visitors", "views", "downloads", "crashes"];
+    const metricFmt = (key) => key === "revenue" ? (v) => money(v) : num;
+
+    function paintMetrics(o) {
+      const sum = (k) => o.series.reduce((a, p) => a + (p[k] || 0), 0);
+      const sub = {
+        revenue: T("admin.m.revenueSub", { n: num(o.period.orders) }),
+        signups: T("admin.m.signupsSub", { p: num(o.funnel.paying), a: num(o.funnel.accounts) }),
+        active_devices: T("admin.m.activeSub", { d: num(o.active.day.devices), w: num(o.active.week.devices), m: num(o.active.month.devices) }),
+        visitors: T("admin.m.visitorsSub", { n: num(sum("views")) }),
+        downloads: T("admin.site.downloadsSub"),
+      };
+      $("[data-metrics]", root).innerHTML = METRICS.map((m) => {
+        const days = o.series.length || 1;
+        const now = m.average ? sum(m.key) / days : sum(m.key), before = m.average ? (o.previous[m.key] || 0) / days : (o.previous[m.key] || 0);
+        const shown = m.average ? num(Math.round(now)) : m.fmt(now);
+        return `<button type="button" class="metric${trendKey === m.key ? " on" : ""}" data-metric="${m.key}">
+          <span class="metric-label">${esc(T("admin.m." + m.key, { n: o.days }))}</span>
+          <span class="metric-value">${esc(shown)}</span>
+          <span class="metric-foot">${delta(now, before)}<span class="metric-sub">${esc(sub[m.key])}</span></span>
+          ${spark(o.series, m.key)}</button>`;
+      }).join("");
+      $$("[data-metric]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.metric; paintTrend(); paintMetrics(o); }));
+    }
+
+    function paintTrend() {
+      const o = overview; if (!o) return;
+      const fmt = metricFmt(trendKey);
+      $("[data-trend-tabs]", root).innerHTML = TREND.map((k) => `<button type="button" role="tab" aria-selected="${k === trendKey}" data-trend="${k}">${esc(T("admin.t2." + k))}</button>`).join("");
+      $$("[data-trend]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.trend; paintTrend(); paintMetrics(o); }));
+      const total = o.series.reduce((a, p) => a + (p[trendKey] || 0), 0);
+      $("[data-trend-total]", root).innerHTML = `<b>${esc(trendKey === "active_devices" ? num(Math.round(total / (o.series.length || 1))) : fmt(total))}</b><small>${esc(T(trendKey === "active_devices" ? "admin.trend.avg" : "admin.trend.total", { n: o.days }))}</small>`;
+      const box = $("[data-trend-chart]", root);
+      box.innerHTML = trendChart(o.series, trendKey, fmt);
+      const svg = $("svg", box), tip = $(".tip", box), cursor = $(".cursor", svg), dot = $(".dot", svg);
+      const left = Number(svg.dataset.left), iw = Number(svg.dataset.iw), w = Number(svg.dataset.w);
+      svg.onmousemove = (e) => {
+        const r = svg.getBoundingClientRect(), vx = ((e.clientX - r.left) / r.width) * w;
+        const i = Math.max(0, Math.min(o.series.length - 1, Math.round(((vx - left) / iw) * (o.series.length - 1))));
+        const p = o.series[i], px = left + (o.series.length > 1 ? (i / (o.series.length - 1)) * iw : iw / 2);
+        const ys = $(".line", svg).getAttribute("d").split(/[ML]/).filter(Boolean)[i].split(",")[1];
+        cursor.setAttribute("x1", px); cursor.setAttribute("x2", px); cursor.hidden = false;
+        dot.setAttribute("cx", px); dot.setAttribute("cy", ys); dot.hidden = false;
+        tip.hidden = false;
+        tip.innerHTML = `<small>${esc(shortDay(p.day))}</small><b>${esc(fmt(p[trendKey] || 0))}</b>`;
+        const tx = (px / w) * r.width;
+        tip.style.left = `${Math.min(r.width - tip.offsetWidth - 4, Math.max(4, tx - tip.offsetWidth / 2))}px`;
+      };
+      svg.onmouseleave = () => { cursor.hidden = true; dot.hidden = true; tip.hidden = true; };
+    }
+
+    /** What waits on the admin; the same counts as the bell. */
+    function paintTodo() {
+      const st = lastStats || {};
+      const box = $("[data-inbox]", root);
+      if (box) {
+        const items = [["pending", st.orders_pending, "orders", "pending"], ["reports", openReports, "reports", "open"],
+                       ["expiring", st.expiring_7d, "accounts", "expiring"], ["guard", guardPending, "guard", ""]];
+        const waiting = items.filter((i) => i[1]);
+        box.innerHTML = (waiting.length ? "" : `<p class="inbox-clear">${esc(T("admin.inbox.clear"))}</p>`) + items.map(([key, n, tab, filter]) =>
+          `<button type="button" class="inbox-row${n ? " due" : ""}" data-todo-go="${tab}" data-filter="${filter}"><span class="inbox-n">${esc(num(n || 0))}</span>
+           <span class="inbox-text"><b>${esc(T("admin.todo." + key))}</b><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span><i aria-hidden="true">›</i></button>`).join("");
+        $$("[data-todo-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.todoGo, b.dataset.filter)));
+      }
+      paintBell();
+    }
+
+    /** Recent orders, sign-ups and open feedback, each row opening its detail. */
+    async function loadRecent() {
+      const [orders, accounts, reports] = await Promise.all([A("GET", "/orders"), A("GET", "/accounts"), A("GET", "/reports?status=open")].map((p) => p.catch(() => null)));
+      const panel = (sel, rows, empty) => { $(sel, root).innerHTML = rows.length ? rows.join("") : `<p class="empty-note">${esc(T(empty))}</p>`; };
+      const tone = { paid: "ok", pending: "warn", refunded: "fail", canceled: "" };
+      panel("[data-recent-orders]", (orders?.orders || []).slice(0, 6).map((x) =>
+        `<button type="button" class="row-link" data-desk-order="${esc(x.id)}"><span class="row-main"><b>${esc(x.email)}</b><small>${esc(x.id)} · ${esc(ago(x.created))}</small></span>
+         <span class="row-side"><b>${esc(money(x.amount))}</b><span class="badge ${tone[x.status] || ""}">${esc(label("order.", x.status))}</span></span></button>`), "admin.desk.pendingNone");
+      panel("[data-recent-signups]", (accounts?.accounts || []).slice(0, 6).map((a) =>
+        `<button type="button" class="row-link" data-desk-account="${esc(a.email)}"><span class="avatar sm">${esc((a.email[0] || "?").toUpperCase())}</span><span class="row-main"><b>${esc(a.email)}</b><small>${esc(a.mac || T("admin.desk.noDevice"))}</small></span>
+         <span class="row-side muted">${esc(ago(a.created))}</span></button>`), "admin.desk.signupsNone");
+      panel("[data-recent-reports]", (reports?.reports || []).slice(0, 6).map((r) =>
+        `<button type="button" class="row-link" data-desk-report="${esc(r.id)}"><span class="row-main"><b>${esc(r.summary || label("report.", r.kind))}</b><small>${esc([label("report.", r.kind), r.email, r.app_version].filter(Boolean).join(" · "))}</small></span>
+         <span class="row-side muted">${esc(ago(r.created))}</span></button>`), "admin.desk.reportsNone");
+      $$("[data-desk-order]", root).forEach((b) => (b.onclick = () => openOrder(b.dataset.deskOrder)));
+      $$("[data-desk-account]", root).forEach((b) => (b.onclick = () => openAccount(b.dataset.deskAccount)));
+      $$("[data-desk-report]", root).forEach((b) => (b.onclick = () => openReport(b.dataset.deskReport)));
+    }
+
+    /** A card whose tabs switch between breakdowns. */
+    function tabbedCard(sel, tabs) {
+      const box = $(sel, root);
+      const keep = box.dataset.tab && tabs.some((t) => t.key === box.dataset.tab) ? box.dataset.tab : tabs[0].key;
+      const paint = (key) => {
+        box.dataset.tab = key;
+        const tab = tabs.find((t) => t.key === key);
+        box.innerHTML = `<div class="seg small" role="tablist">${tabs.map((t) => `<button type="button" role="tab" aria-selected="${t.key === key}" data-tab-key="${t.key}">${esc(t.title)}</button>`).join("")}</div>${tab.body()}`;
+        $$("[data-tab-key]", box).forEach((b) => (b.onclick = () => paint(b.dataset.tabKey)));
+      };
+      paint(keep);
+    }
+
+    function paintMix(o) {
+      const site = o.site || { pages: [], sources: [] };
+      const sourceName = (x) => x === "direct" ? T("admin.site.direct") : x === "other" ? T("admin.site.other") : x;
+      const unknown = (f = (k) => k) => (k) => k === "?" ? T("admin.unknown") : f(k);
+      tabbedCard("[data-mix-site]", [
+        { key: "sources", title: T("admin.site.sources"), body: () => breakdown("", site.sources.map((x) => ({ label: x.source, count: x.visits })), sourceName) + `<p class="card-note">${esc(T("admin.site.note"))}</p>` },
+        { key: "pages", title: T("admin.site.pages"), body: () => breakdown("", site.pages.map((p) => ({ label: p.path, count: p.views }))) },
+      ]);
+      tabbedCard("[data-mix-licenses]", [
+        { key: "licenses", title: T("admin.bd.licenses"), body: () => breakdown("", o.licenses, (k) => label("admin.lic.", k)) },
+        { key: "seats", title: T("admin.bd.seats"), body: () => breakdown("", o.seats, (k) => T("lic.seatsPlan", { n: k })) },
+        { key: "orders", title: T("admin.bd.orders"), body: () => breakdown("", o.funnel.orders, (k) => label("order.", k)) },
+      ]);
+      tabbedCard("[data-mix-devices]", [
+        { key: "versions", title: T("admin.bd.versionsShort"), body: () => breakdown("", o.devices.versions, unknown()) + `<p class="card-note">${esc(T("admin.bd.last30"))}</p>` },
+        { key: "os", title: "macOS", body: () => breakdown("", o.devices.os, unknown()) },
+        { key: "models", title: T("admin.bd.modelsShort"), body: () => breakdown("", o.devices.models, unknown(macModel)) },
+        { key: "crashes", title: T("admin.bd.crashShort"), body: () => breakdown("", o.reports.by_version, unknown()) + `<p class="card-note">${esc(T("admin.bd.reports30"))}</p>` },
+      ]);
+    }
 
     async function loadOverview() {
       const days = chipValue("[data-range-chips]") || "30";
-      loadDesk().catch(() => {});
-      loadOverviewSide().catch(() => {});
+      loadRecent().catch(() => {});
       try {
         const o = await A("GET", `/overview?days=${days}`);
+        overview = o; guardPending = o.guard_pending || 0;
         const reportBadge = $("[data-report-count]", root);
         reportBadge.hidden = !o.reports.open; reportBadge.textContent = o.reports.open;
-        const kpi = (k, v, sub = "", go = "") => `<button type="button" class="kpi"${go ? ` data-kgo="${go}"` : ""}><small>${esc(T("admin.kpi." + k, { n: o.days }))}</small><b>${esc(v)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</button>`;
         openReports = o.reports.open; paintTodo();
-        $("[data-kpis]", root).innerHTML = [
-          kpi("signups", num(o.period.signups), T("admin.kpiPaying", { a: num(o.funnel.paying), b: num(o.funnel.accounts) }) + " · " + pct(o.funnel.paying, o.funnel.accounts), "accounts"),
-          kpi("revenue", money(o.period.revenue), T("admin.kpiOrders", { n: num(o.period.orders) }), "orders"),
-          kpi("dau", num(o.active.day.devices), T("admin.kpiActive", { w: num(o.active.week.devices), m: num(o.active.month.devices) }), "devices"),
-          kpi("crashes", num(o.reports.crashes_7d), T("admin.kpiCrashRate", { r: pct(o.reports.crashes_7d, o.active.week.devices) }), "reports"),
-        ].join("");
-        $$("[data-kgo]", root).forEach((b) => (b.onclick = () => go(b.dataset.kgo)));
-        const chart = (k, key, fmt) => `<div class="chart"><h3>${esc(T("admin.chart." + k))}<b>${esc((fmt || num)(o.series.reduce((a, p) => a + p[key], 0)))}</b></h3>${barChart(o.series, key, fmt)}</div>`;
-        $("[data-charts]", root).innerHTML = chart("signups", "signups") + chart("revenue", "revenue", money)
-          + `<div class="chart"><h3>${esc(T("admin.chart.active"))}<b>${esc(num(o.active.month.devices))}</b></h3>${barChart(o.series, "active_devices")}</div>`
-          + chart("crashes", "crashes");
-        $("[data-breakdowns]", root).innerHTML = [
-          breakdown(T("admin.bd.licenses"), o.licenses, (k) => label("admin.lic.", k)),
-          breakdown(T("admin.bd.seats"), o.seats, (k) => T("lic.seatsPlan", { n: k })),
-          breakdown(T("admin.bd.orders"), o.funnel.orders, (k) => label("order.", k)),
-          breakdown(T("admin.bd.versions"), o.devices.versions, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.last30")),
-          breakdown(T("admin.bd.os"), o.devices.os, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.last30")),
-          breakdown(T("admin.bd.models"), o.devices.models, (k) => k === "?" ? T("admin.unknown") : macModel(k), T("admin.bd.last30")),
-          breakdown(T("admin.bd.crashVersions"), o.reports.by_version, (k) => k === "?" ? T("admin.unknown") : k, T("admin.bd.reports30")),
-        ].join("");
+        paintMetrics(o);
+        paintTrend();
+        paintMix(o);
       } catch (err) { fail(err); }
     }
     $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
+    $$("[data-go-tab]", root).forEach((b) => (b.onclick = () => go(b.dataset.goTab, b.dataset.goFilter || "")));
 
     // ----- the app shell: who is signed in, sidebar, global search, auto refresh -----
     function shell() {
@@ -1336,9 +1420,24 @@
         const page = await A("GET", "/guard");
         if (mine !== guardGeneration) return;
         const table = $("[data-guard-hosts]", root);
-        table.innerHTML = head("admin.guardPreset", "admin.guardHost", "admin.guardDevices", "admin.lastActive", "") + (page.reported_hosts.length ? page.reported_hosts.map((h, i) =>
-          `<tr><td>${esc(h.preset)}</td><td class="mono">${esc(h.host)}</td><td>${esc(num(h.devices))}${h.devices >= page.quorum ? ` <span class="badge warn">${esc(T("admin.guardSignal"))}</span>` : ""}</td><td>${esc(ago(h.last_seen))}</td>
-          <td class="actions"><button class="btn btn-primary" data-guard-review="${i}" data-status="active">${esc(T("admin.guardApprove"))}</button><button class="btn btn-secondary" data-guard-review="${i}" data-status="retired">${esc(T("admin.guardReject"))}</button></td></tr>`).join("") : empty(5));
+        // Grouped by service, most reported first; each group can be rejected at once.
+        const groups = new Map();
+        page.reported_hosts.forEach((h, i) => { if (!groups.has(h.preset)) groups.set(h.preset, []); groups.get(h.preset).push(i); });
+        const hostRow = (h, i) => `<tr><td class="mono">${esc(h.host)}</td><td>${esc(num(h.devices))}${h.devices >= page.quorum ? ` <span class="badge warn">${esc(T("admin.guardSignal"))}</span>` : ""}</td><td class="nowrap muted">${esc(ago(h.last_seen))}</td>
+          <td class="actions"><button class="btn btn-primary" data-guard-review="${i}" data-status="active">${esc(T("admin.guardApprove"))}</button><button class="btn btn-secondary" data-guard-review="${i}" data-status="retired">${esc(T("admin.guardReject"))}</button></td></tr>`;
+        table.innerHTML = head("admin.guardHost", "admin.guardDevices", "admin.lastActive", "") + (groups.size ? [...groups].map(([preset, list]) =>
+          `<tr class="group"><th colspan="3">${esc(preset)} <span class="muted">${esc(T("admin.guardHosts", { n: list.length }))}</span></th><th class="actions"><button class="btn btn-secondary" data-guard-reject-all="${esc(preset)}">${esc(T("admin.guardRejectAll"))}</button></th></tr>`
+          + list.map((i) => hostRow(page.reported_hosts[i], i)).join("")).join("") : empty(4));
+        $$("[data-guard-reject-all]", table).forEach((button) => { button.onclick = async () => {
+          const preset = button.dataset.guardRejectAll, hosts = page.reported_hosts.filter((h) => h.preset === preset);
+          if (!confirm(T("admin.guardRejectAllConfirm", { p: preset, n: hosts.length }))) return;
+          await busy(button, async () => {
+            try {
+              for (const h of hosts) await A("POST", "/guard", { preset, kind: "companion", value: h.host, status: "retired" });
+              ok(T("admin.saved")); await loadGuard();
+            } catch (err) { fail(err); }
+          });
+        }; });
         const usage = page.usage || [], total = page.installations || 0;
         $("[data-guard-usage-hint]", root).textContent = T("admin.guardUsageHint").replace("{n}", num(total));
         $("[data-guard-usage]", root).innerHTML = head("admin.guardPreset", "admin.guardInstalls", "admin.guardShare", "admin.guardRoute") + (usage.length ? usage.map((u) =>
@@ -1974,6 +2073,21 @@
   }
 
   // ---------- boot ----------
+  /**
+   * One page view per page, and one per click on a download link (server `visits.rs`):
+   * first-party, no cookies or storage. The admin console and account pages are not counted.
+   */
+  function countVisit() {
+    if (location.protocol === "file:" || ["admin", "account"].includes(document.body.dataset.page)) return;
+    const send = (body) => fetch("/api/v1/visit", { method: "POST", keepalive: true, credentials: "omit",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+    send({ path: location.pathname, referrer: document.referrer });
+    document.addEventListener("click", (e) => {
+      const link = e.target.closest?.('a[href*="/downloads/"], a[href$=".dmg"]');
+      if (link) send({ path: location.pathname, event: "download" });
+    }, true);
+  }
+
   document.addEventListener("DOMContentLoaded", async () => {
     document.querySelectorAll("[data-theme-toggle]").forEach((b) => b.addEventListener("click", () => {
       const next = THEMES[(THEMES.indexOf(store.get("sluice.theme") || "system") + 1) % THEMES.length];
@@ -2034,6 +2148,7 @@
         btn.textContent = T(expand ? "help.collapseAll" : "help.expandAll");
       };
     });
+    countVisit();
     const page = document.body.dataset.page;
     const root = document.querySelector("main");
     ({ signup: signupPage, signin: signinPage, recover: recoverPage, account: accountPage, admin: adminPage })[page]?.(root);

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Parts of Sluice beside the proxy, each off until turned on in 设置 → 扩展. While one is off
-/// it has no page, no desktop card and no background work.
+/// Parts of Sluice beside the proxy, on unless turned off in 设置 → 扩展. While one is off it
+/// has no page, no desktop card and no background work.
 ///
 /// - `accounts`: saving and switching ChatGPT and Claude desktop accounts, their quotas, the
 ///   accounts desktop card, quota alerts and keeping Claude on the last chosen account.
@@ -32,7 +32,9 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
         }
     }
 
-    func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
+    /// Every feature is on until the person turns it off; `@AppStorage` defaults use this too.
+    static let onByDefault = true
+    func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: key) as? Bool ?? Self.onByDefault }
 
     /// The 扩展 page's title and subtitle for the features on.
     static func pageTitle(accounts: Bool) -> String { accounts ? "账号切换" : "Token 用量" }
@@ -66,8 +68,8 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
 
 /// 设置 → 扩展: one switch per optional feature.
 struct OptionalFeatureSettings: View {
-    @AppStorage(OptionalFeature.accounts.key) private var accounts = false
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenUsage = false
+    @AppStorage(OptionalFeature.accounts.key) private var accounts = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenUsage = OptionalFeature.onByDefault
 
     var body: some View {
         SettingsGroup(title: "") {

@@ -95,6 +95,10 @@ pub struct DayPoint {
     pub active_devices: i64,
     pub crashes: i64,
     pub diagnostics: i64,
+    /// Website page views, distinct visitors and download clicks (`visits.rs`).
+    pub views: i64,
+    pub visitors: i64,
+    pub downloads: i64,
 }
 
 impl Store {
@@ -189,6 +193,8 @@ impl Store {
         let orders = per_day("SELECT paid_at / 86400 AS d, COUNT(*), SUM(amount) FROM orders WHERE status = 'paid' AND paid_at / 86400 >= ?1 GROUP BY d")?;
         let active = per_day("SELECT day, COUNT(DISTINCT account_id), COUNT(*) FROM activity WHERE day >= ?1 GROUP BY day")?;
         let crashes = per_day("SELECT created / 86400 AS d, SUM(kind IN ('crash', 'core')), SUM(kind = 'diagnostics') FROM reports WHERE created / 86400 >= ?1 GROUP BY d")?;
+        drop(db);
+        let site = self.site_days(first)?;
         Ok((first..=today).map(|d| {
             let get = |m: &std::collections::HashMap<i64, (i64, i64)>| m.get(&d).copied().unwrap_or((0, 0));
             DayPoint {
@@ -200,6 +206,9 @@ impl Store {
                 active_devices: get(&active).1,
                 crashes: get(&crashes).0,
                 diagnostics: get(&crashes).1,
+                views: site.get(&d).map_or(0, |v| v.0),
+                visitors: site.get(&d).map_or(0, |v| v.1),
+                downloads: site.get(&d).map_or(0, |v| v.2),
             }
         }).collect())
     }
@@ -500,7 +509,9 @@ async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     let now = crate::now();
     let e = |err| ApiError::internal(lang, err);
     let days = q.days.clamp(7, 180);
-    let series = s.store.daily_series(days, now).map_err(e)?;
+    // The period and the one before it, for the change shown beside each figure.
+    let mut series = s.store.daily_series(days * 2, now).map_err(e)?;
+    let previous: Vec<DayPoint> = series.drain(..series.len().saturating_sub(days as usize)).collect();
     let (dau_a, dau_d) = s.store.active(1, now).map_err(e)?;
     let (wau_a, wau_d) = s.store.active(7, now).map_err(e)?;
     let (mau_a, mau_d) = s.store.active(30, now).map_err(e)?;
@@ -512,10 +523,19 @@ async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     Ok(Json(json!({
         "days": days,
         "series": series,
+        "previous": {
+            "signups": previous.iter().map(|p| p.signups).sum::<i64>(), "orders": previous.iter().map(|p| p.orders).sum::<i64>(),
+            "revenue": previous.iter().map(|p| p.revenue).sum::<i64>(), "views": previous.iter().map(|p| p.views).sum::<i64>(),
+            "visitors": previous.iter().map(|p| p.visitors).sum::<i64>(), "downloads": previous.iter().map(|p| p.downloads).sum::<i64>(),
+            "active_devices": previous.iter().map(|p| p.active_devices).sum::<i64>(),
+        },
+        "guard_pending": crate::guard::pending_hosts(&s.store, now).map_err(e)?,
         "period": {
             "signups": totals(|p| p.signups), "orders": totals(|p| p.orders), "revenue": totals(|p| p.revenue),
             "crashes": totals(|p| p.crashes), "diagnostics": totals(|p| p.diagnostics),
+            "views": totals(|p| p.views), "visitors": totals(|p| p.visitors), "downloads": totals(|p| p.downloads),
         },
+        "site": s.store.site_breakdown(now.div_euclid(86400) - days + 1).map_err(e)?,
         "active": { "day": { "accounts": dau_a, "devices": dau_d }, "week": { "accounts": wau_a, "devices": wau_d }, "month": { "accounts": mau_a, "devices": mau_d } },
         "licenses": licenses, "seats": seats,
         "funnel": { "accounts": accounts, "paying": paying, "orders": orders },

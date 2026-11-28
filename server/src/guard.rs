@@ -80,6 +80,29 @@ fn is_range(v: &str) -> bool {
     }
 }
 
+/// Infrastructure many services share: sign-in providers, code hosting, CDNs, crash reporting,
+/// operating-system services and Sluice itself. A guarded app reaching one of them says nothing
+/// about the service (ChatGPT signing in with Google, Codex reading GitHub), and guarding it
+/// would send every other user of it through that service's exit. Such reports are not kept
+/// or offered for review; a preset that truly owns a host there lists it explicitly.
+const SHARED_HOSTS: &[&str] = &[
+    "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "gvt1.com", "gvt2.com", "googlevideo.com",
+    "doubleclick.net", "google-analytics.com", "googletagmanager.com", "recaptcha.net",
+    "github.com", "githubusercontent.com", "githubassets.com", "github.io",
+    "apple.com", "icloud.com", "mzstatic.com", "apple-cloudkit.com", "cdn-apple.com",
+    "microsoft.com", "microsoftonline.com", "live.com", "office.com", "azureedge.net", "msftauth.net", "bing.com",
+    "cloudflare.com", "cloudflareinsights.com", "cloudflare-dns.com", "cloudfront.net", "amazonaws.com",
+    "akamai.net", "akamaihd.net", "akamaized.net", "fastly.net", "fastly-insights.com", "jsdelivr.net", "unpkg.com",
+    "auth0.com", "okta.com", "stripe.com", "stripe.network", "intercom.io", "intercomcdn.com",
+    "sentry.io", "datadoghq.com", "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "statsig.com", "launchdarkly.com",
+    "sluice.top",
+];
+
+/// Whether `host` is under one of the shared hosts (see `SHARED_HOSTS`).
+pub fn shared_host(host: &str) -> bool {
+    SHARED_HOSTS.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")))
+}
+
 fn is_preset(v: &str) -> bool { !v.is_empty() && v.len() <= 40 && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') }
 
 /// The value in its stored form, or None when it is not valid for the kind.
@@ -219,6 +242,7 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
             }
             "host" => {
                 let Some(host) = normalise("domain", &item.value) else { continue };
+                if shared_host(&host) { continue; }
                 let covered = |list: Vec<String>| list.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")));
                 if covered(active("domain")?) || covered(active("companion")?) || retired("companion", &host)? { continue; }
                 tx.execute(
@@ -364,6 +388,16 @@ fn device_ok(device: &str) -> bool {
     (8..=64).contains(&device.len()) && device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// Reported hosts waiting for an admin's decision (what the review page lists).
+pub fn pending_hosts(store: &Store, now: i64) -> anyhow::Result<i64> {
+    let db = store.db();
+    let mut stmt = db.prepare(
+        "SELECT DISTINCT preset, value FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
+         AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion'))")?;
+    let hosts = stmt.query_map([now - REPORT_WINDOW], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(hosts.iter().filter(|h| !shared_host(h)).count() as i64)
+}
+
 async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
@@ -377,12 +411,14 @@ async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
     let pending: Vec<Value> = db.prepare(
         "SELECT preset, value, COUNT(DISTINCT device), MAX(last_seen) FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
          AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion'))
-         GROUP BY preset, value ORDER BY COUNT(DISTINCT device) DESC LIMIT 200")
-        .and_then(|mut stmt| stmt.query_map([crate::now() - REPORT_WINDOW], |r| Ok(json!({
+         GROUP BY preset, value ORDER BY COUNT(DISTINCT device) DESC, MAX(last_seen) DESC")
+        .and_then(|mut stmt| stmt.query_map([crate::now() - REPORT_WINDOW], |r| Ok((r.get::<_, String>(1)?, json!({
             "preset": r.get::<_, String>(0)?, "host": r.get::<_, String>(1)?, "devices": r.get::<_, i64>(2)?,
             "last_seen": crate::account::iso(r.get(3)?),
-        })))?.collect())
-        .map_err(|e| ApiError::internal(lang, e))?;
+        }))))?.collect::<rusqlite::Result<Vec<_>>>())
+        .map_err(|e| ApiError::internal(lang, e))?
+        // Reports kept before the shared hosts were left out.
+        .into_iter().filter(|(host, _)| !shared_host(host)).map(|(_, v)| v).take(200).collect();
     let revision: i64 = db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0)).map_err(|e| ApiError::internal(lang, e))?;
     let installations: i64 = db.query_row("SELECT COUNT(DISTINCT device) FROM guard_usage WHERE last_seen >= ?1", [crate::now() - REPORT_WINDOW], |r| r.get(0))
         .map_err(|e| ApiError::internal(lang, e))?;
@@ -479,6 +515,11 @@ mod tests {
         let third = record_reports(&s, "device-0003", &[host("events.statsigapi.net")], 40).unwrap();
         assert!(third.is_empty());
         assert!(feed(&s).unwrap()["presets"]["chatgpt"]["companions"].is_null());
+        // Shared infrastructure is never kept for review.
+        record_reports(&s, "device-0001", &[host("accounts.google.com"), host("api.github.com"), host("o33249.ingest.us.sentry.io"), host("sluice.top")], 50).unwrap();
+        let kept: i64 = s.db().query_row("SELECT COUNT(*) FROM guard_reports WHERE value IN ('accounts.google.com', 'api.github.com', 'o33249.ingest.us.sentry.io', 'sluice.top')", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 0);
+        assert!(!shared_host("googlesource.example") && shared_host("www.google.com") && !shared_host("notgoogle.com"));
     }
 
     #[test]

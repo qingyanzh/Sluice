@@ -409,6 +409,11 @@ enum NoticeCatalog {
         AppNotice(code: .updateAvailable, subject: "update", level: .info, title: L("Sluice \(version) 可用"),
                fields: notes.map { [.init(label: L("更新说明"), value: $0)] } ?? [])
     }
+    static func updateDownloaded(_ version: String, notes: String?) -> AppNotice {
+        AppNotice(code: .updateReady, subject: "update", level: .info, title: L("Sluice \(version) 已下载"),
+                  reason: L("退出 Sluice 时自动安装，也可以立即安装并重新打开"),
+                  fields: notes.map { [.init(label: L("更新说明"), value: $0)] } ?? [])
+    }
     static let updateReady = AppNotice(code: .updateReady, subject: "update", level: .info, title: L("更新已准备好"))
     static let updateInstalled = AppNotice(code: .updateInstalled, level: .info, title: L("更新已安装"))
     static func updateCheckFailed(raw: String) -> AppNotice {

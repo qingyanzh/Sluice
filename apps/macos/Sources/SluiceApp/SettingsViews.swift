@@ -166,7 +166,7 @@ struct LanguageCard: View {
 
 /// The desktop cards, each with its own switch and size.
 struct DesktopCardsSettingsCard: View {
-    @AppStorage(OptionalFeature.accounts.key) private var accounts = false
+    @AppStorage(OptionalFeature.accounts.key) private var accounts = OptionalFeature.onByDefault
     var body: some View {
         VStack(spacing: 0) {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")

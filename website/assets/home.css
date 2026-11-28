@@ -96,8 +96,9 @@
 .ip b { font-family: var(--mono); font-size: 15px; } .ip small { display: block; color: var(--ink3); font-size: 12px; }
 .flag { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: color-mix(in srgb, var(--teal) 14%, transparent); color: var(--teal); font-weight: 700; }
 .journey-steps { list-style: none; margin: 0; padding: 0; }
-.journey-steps > li { min-height: 56vh; display: flex; flex-direction: column; justify-content: center; padding: 24px 0; opacity: .35; transition: opacity .4s ease; }
-.journey-steps > li:first-child { min-height: 50vh; }
+/* Tall enough for each step to take the stage in turn, short enough not to read as empty page. */
+.journey-steps > li { min-height: clamp(320px, 40vh, 440px); display: flex; flex-direction: column; justify-content: center; padding: 24px 0; opacity: .5; transition: opacity .4s ease; }
+.journey-steps > li:first-child { min-height: clamp(300px, 36vh, 400px); }
 [data-journey][data-step="1"] .journey-steps [data-step="1"], [data-journey][data-step="2"] .journey-steps [data-step="2"],
 [data-journey][data-step="3"] .journey-steps [data-step="3"], [data-journey][data-step="4"] .journey-steps [data-step="4"] { opacity: 1; }
 .journey-steps .n { font: 700 13px var(--mono); color: var(--accent); letter-spacing: .08em; }
