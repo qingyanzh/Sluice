@@ -37,7 +37,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - Profiles also support `load-balance` with `persistent=true`, `[Map Local]`, DNS `always-real-ip` glob exceptions, and `[Network DNS]` (upstream DNS chosen by SSID, router, interface type or local subnet).
 - Rules: DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, GEOSITE (e.g. `GEOSITE,category-ads-all,REJECT`, native geosite.dat with attributes and negation; downloads/caches the MetaCubeX database by default, or set `geosite-db` to a local file/URL), IP-CIDR / IP-CIDR6 (`no-resolve`), GEOIP (needs `geoip-db`), FINAL
 - Early process-owner results are scoped to transport, client address and peer port. New sockets invalidate old entries before lookup, obsolete completions are ignored, and the cache and background prefetch concurrency are bounded.
-- More rules: PROCESS-NAME (owning process of the client socket, via libproc; in TUN mode other users' processes need root), DST-PORT (`443`, `8000-9000`, `>1024`), IN-PORT, SRC-IP, PROTOCOL (TCP/UDP/HTTP/HTTPS/QUIC), URL-REGEX (full URL for plain HTTP through the HTTP inbound, `https://host/` for CONNECT), IP-ASN (needs `asn-db`, e.g. GeoLite2-ASN.mmdb), and logical `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy` / `OR` / `NOT`. All of these also work inside RULE-SET files
+- More rules: PROCESS-NAME (owning process of the client socket, via libproc; in TUN mode other users' processes are read through the helper's root `netops`), DST-PORT (`443`, `8000-9000`, `>1024`), IN-PORT, SRC-IP, PROTOCOL (TCP/UDP/HTTP/HTTPS/QUIC), URL-REGEX (full URL for plain HTTP through the HTTP inbound, `https://host/` for CONNECT), IP-ASN (needs `asn-db`, e.g. GeoLite2-ASN.mmdb), and logical `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy` / `OR` / `NOT`. All of these also work inside RULE-SET files
 - Input validation bounds logical rules to 64 nested levels, rejects overflowing Hysteria bandwidth settings and imported server names with configuration separators, and safely decodes Unicode module arguments. Reload comparisons include policies and matching flags. Malformed API paths return 404; API and event strings share JSON escaping.
 - Network recovery discards stale egress probes after a network change, inspects TLS hellos buffered with CONNECT, restores forwarding after failed gateway setup, and validates the fake-IP range at every tunnel entry point. DNS recovery checks file ownership/type/permissions, rejects symlinks and hard links, caps reads at 1 MiB, and publishes journals without overwriting public paths. Helper staging rejects cores over 512 MiB or files that change size while copied.
 - Embedded tunnel shutdown remains in a stopping state until the worker joins, so a replacement cannot overlap cleanup; concurrent stop calls wait and embedded shutdown requests do not signal the host process. QUIC relay pollers register wakeups under the close-state lock and invoke wakers after releasing it.
@@ -101,7 +101,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 `sluice mitm gen-ca` creates a CA in `~/Library/Application Support/Sluice` (`ca.crt`,
 `ca.key`). Sluice never installs it; trust it yourself with the
 `sudo security add-trusted-cert ...` command it prints. The core reads it from the
-profile owner's home, so the root core of enhanced mode finds the same file; `~/` in
+profile owner's home, so the enhanced-mode core finds the same file; `~/` in
 `ca-cert` / `ca-key` is that home and relative paths are the profile's folder. Then:
 
 ```ini
@@ -244,8 +244,10 @@ validation and reject stale profile snapshots; unknown lines are preserved.
   The guard page shows service exits before protection options. Checks expose progress and status-read failures, and manual watch-mode checks follow the current rule-selected nodes. Turning the kill switch off also removes its system rules and confirms they are gone. Exit selection counts distinct addresses when nodes share an exit, and the result popover sizes to its content. Rule-selected node notices wrap the full name and clear when the checklist changes; late lookups cannot overwrite a newer selection.
 - **Menu bar**: status, start and stop, group selection, and the system proxy toggle.
   A small helper, SluiceMenuBar inside Sluice.app, shows the icon so its menu opens over full-screen apps, and quits with Sluice. The app removes its own status item while the helper is connected, creating a fallback only when the helper is unavailable; reconnect checks require an authenticated reply and resend the current label. Both endpoints verify every Mach request and reply using its audit token: the executable must be inside the same app bundle, with the same signing team for team-signed builds. Appearance notifications retain the image cache, so assigning a status image cannot start a redraw loop.
-- **Enhanced mode**: the app runs the core as root through the approved helper and follows its
-  log in `~/Library/Logs/Sluice`. The optional Network Extension build embeds the Rust core
+- **Enhanced mode**: the app starts the core through the approved helper and follows its
+  log in `~/Library/Logs/Sluice`. The core runs as the profile's owner; only the utun, routes,
+  DNS, forwarding and reading other users' sockets go through a small root `netops` process,
+  which checks every command against a whitelist and restores routes and DNS if the core dies. The optional Network Extension build embeds the Rust core
   in a packet tunnel provider. See [Network Extension usage](docs/user-guide.md#network-extension-与-icmp) and [helper setup](docs/helper.md).
 
 The default config lives in `~/Library/Application Support/Sluice/sluice.conf`, and is created on

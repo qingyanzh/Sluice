@@ -1,4 +1,5 @@
 import XCTest
+import SluiceHelperShared
 @testable import SluiceHelper
 
 final class KillSwitchTests: XCTestCase {
@@ -24,6 +25,25 @@ final class KillSwitchTests: XCTestCase {
         XCTAssertFalse(lines.contains { $0.contains("utun") || $0.contains("198.18") })
         XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } user >= 501")
         XCTAssertEqual(KillSwitch.rules(tunnel: "utun7; pass out all"), KillSwitch.rules(tunnel: nil), "an invalid name is no tunnel")
+    }
+
+    /// A core that runs as the profile's owner passes by its group, which only root can give;
+    /// every other process of that account is still refused.
+    func testACoreThatRunsAsAUserPassesByItsGroupOnly() {
+        let group = SluiceHelperInfo.coreGroup
+        let lines = KillSwitch.rules(tunnel: "utun7", group: group).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
+        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } all group \(group) flags any no state")
+        XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } user >= 501", "the group passes before the block")
+        XCTAssertEqual(KillSwitch.rules(tunnel: "utun7", group: 20), KillSwitch.rules(tunnel: "utun7"), "only the core's own group")
+        XCTAssertEqual(KillSwitch.rules(tunnel: nil, group: 0), KillSwitch.rules(tunnel: nil))
+    }
+
+    func testAProcessThatIsNoSplitCoreIsTheWholeCore() {
+        // This test process has no child in the core group: it counts as a root-style core.
+        XCTAssertEqual(TunnelOwner.core(launched: getpid()), TunnelOwner.Core(tunnel: nil, group: nil))
+        XCTAssertEqual(TunnelOwner.identity(of: getpid())?.user, geteuid())
+        XCTAssertEqual(TunnelOwner.identity(of: getpid())?.group, getegid())
     }
 
     func testOnlyAUtunNameIsAcceptedAsTheTunnel() {

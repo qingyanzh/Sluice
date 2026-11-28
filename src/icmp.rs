@@ -161,21 +161,26 @@ pub async fn forward(
     }
     // Echo-only ping sockets are available without root; enhanced helper mode
     // uses raw sockets to also carry Timestamp/Information/Address-Mask queries
-    // and receive genuine router errors from a different source address.
-    let raw = crate::sysnet::is_root() || !matches!(payload[0], 8 | 128);
-    let socket = Socket::new(
-        if address.is_ipv4() {
-            Domain::IPV4
-        } else {
-            Domain::IPV6
-        },
-        if raw { Type::RAW } else { Type::DGRAM },
-        Some(if address.is_ipv4() {
-            Protocol::ICMPV4
-        } else {
-            Protocol::ICMPV6
-        }),
-    )?;
+    // and receive genuine router errors from a different source address. A core
+    // that runs as a user gets its raw sockets from netops.
+    let raw = crate::sysnet::is_root() || crate::privileged::remote() || !matches!(payload[0], 8 | 128);
+    let from_netops = if raw { crate::privileged::raw_icmp(address.is_ipv6())? } else { None };
+    let socket = match from_netops {
+        Some(fd) => Socket::from(fd),
+        None => Socket::new(
+            if address.is_ipv4() {
+                Domain::IPV4
+            } else {
+                Domain::IPV6
+            },
+            if raw { Type::RAW } else { Type::DGRAM },
+            Some(if address.is_ipv4() {
+                Protocol::ICMPV4
+            } else {
+                Protocol::ICMPV6
+            }),
+        )?,
+    };
     crate::util::bind_egress(SockRef::from(&socket), &address)?;
     socket.set_nonblocking(true)?;
     if !raw { socket.connect(&address.into())?; }

@@ -4,7 +4,9 @@
 
 用户可见的行为写在 `user-guide.md` 和 `README.md`，测试用例写在 `test-matrix.md`，代码分布写在 `AGENTS.md`；这里只写进度、规划和开发时需要知道的背景。各版本的提交、构建号和回滚备份记在“发布历史”。开发记录只详细保留最近两天，更早的按主题收成摘要，逐条全文在摘要标题下注明的提交里。
 
-## 当前状态（2026-11-27）
+## 当前状态（2026-11-28）
+
+- **未发布、未提交**：内核降权第 4 步（2026-11-28，见“关键设计 → 内核降权”）。内核全部测试 753 项通过/1 忽略，clippy 通过；Swift 的 `SluiceHelperTests` 57 项通过。第 5 步的真机验证没做。
 
 - **已发布**：正式版 2.0.6（2026-11-27，发布提交 `8d069b3`，基于主线 `448df78`）。三架构 DMG 共用构建号 `20261127183404`，官网、三个签名更新源及配套数据已上线；Linux 服务已更新并重启，schema 13 与已有业务数据保持兼容。各版本提交、构建号和回滚备份见“发布历史”。
 - **2.0.6 所含主线改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
@@ -61,7 +63,7 @@
   - 状态：`capability` 的 `fake-ip`（`persistent`/`memory`/`off`，应用显示为“虚拟地址表”，`memory` 标黄），`/v1/status` 的 `fake_ip`（条目、读回、按名字恢复、拒绝、最后检查拒绝、回收次数）。
 - **行为变化**：代理入口读名字的条件与隧道一致（守护的 443/80、配置的 `sniff-tls`/`sniff-http` 端口、MITM 可能匹配的端口、表里没有的 fake IP）；经代理连接真实 IP、握手名字属于守护或 MITM 的，改为连接那个名字（原来只有隧道这样做）。
 
-### 内核降权（第 1–3 步已实现，Helper 尚未使用）
+### 内核降权（第 1–4 步已实现，第 5 步真机验证未做）
 
 **现状**：Helper 以 root 运行整个 `sluice run`，协议解析、订阅与模块下载、MITM、规则全在 root 下。真正需要 root 的只有：创建 utun（`tun::create`）与 `ifconfig`；增删路由（`sysnet` 里的 `route`）；改系统 DNS（`scutil`/`networksetup` 与 DNS journal）；网关模式的 `sysctl` IP 转发和在局域网地址上监听 53 端口；看到其他用户进程的套接字（`process::sees_all_processes`，进程规则和守护的 `sweep`）。断网保护（pf）已经在 Helper 里。
 
@@ -73,11 +75,17 @@
 **分阶段**（每步都能单独发布，行为不变的先做）：
 1. ✅ `src/privileged.rs`：`sysnet::sh` 把改动系统的命令（`privileged::is_change`：`route add|delete|change`、`ifconfig <utun> …`、`networksetup -set…`、`sysctl -w`）交给 `privileged::exec`，读取照旧在本进程（`sysnet::run_local`）。没有连接 netops 时直接执行，行为不变。
 2. ✅ `sluice netops --fd <n>`（`privileged::serve`，长度前缀 JSON）逐条按 `privileged::check` 白名单校验后执行：路由只能指向它自己建的 utun 或带 `-ifscope` 的接口，不改未限定网卡的默认路由，必须 `-n`；`ifconfig` 只能给自己的 utun 加 IPv6 地址；DNS 只能设为地址或 `Empty`；`sysctl` 只能改两个转发键。`sluice run --privileged-fd <n> <配置>` 连接后全部特权操作走 netops。用真实二进制验证过拒绝路径（`/bin/sh`、未限定默认路由被拒，非 root 建 utun 失败），未在 root 下端到端跑过。
-3. ✅ 文件描述符传递（`SCM_RIGHTS`）：`OpenUtun` 由 netops 建好并配置 utun 后把描述符交给内核（`tun::create` 用 `raw_fd`），netops 自己也保留一份；`BindUdp` 只给 53 端口（网关模式 DNS）。`process` 看其他用户进程的套接字还没走 netops：非 root 时只看得到本用户进程，守护的 `sweep` 可由应用的 `GuardFlowFeed` 补充。
-4. 未做：Helper 改为启动 netops（root）+ run（降为配置所属用户），`capability` 的 `privileges` 报 `user`；断网保护的 `TunnelOwner` 改认持有 utun 的进程（netops 创建、run 持有，两者都要认）。
-5. 未做：真机验证：增强模式、换网、休眠、网关模式、断网保护、内核崩溃恢复，按测试矩阵 S 系列。
+3. ✅ 文件描述符传递（`SCM_RIGHTS`）：`OpenUtun` 由 netops 建好并配置 utun 后把描述符交给内核（`tun::create` 用 `raw_fd`），netops 自己也保留一份；`BindUdp` 只给 53 端口（网关模式 DNS）。
+4. ✅（2026-11-28，单元测试通过，未上真机）接入 Helper：
+   - **启动**：Helper（协议 9）运行 `run --as-owner <配置>`。`privileged::prepare` 在 `main` 一开始、任何线程之前判断：配置属于普通用户时本进程成为 netops（root），以 `run --netops-child <uid> <配置>` 启动内核本体（不能 fork 后直接继续：CoreFoundation 在 fork 后不能用，所以重新 exec）。暂存的内核是 root 的 0500，用户执行不了，所以子进程先以 root 起来，第一件事 `become_user`：`initgroups` 保留用户的组，有效组设为 `CORE_GID`（1397506885，系统里没有这个组），再 `setuid`，确认 `setuid(0)` 失败；设好 `HOME`/`USER`/`LOGNAME`。描述符 3 是通道，4 是只有 netops 持有写端的管道（netops 被 SIGKILL 时内核读到 EOF 立即退出）。netops 转发 SIGINT/SIGTERM/SIGHUP 给内核，等通道关闭后收尸，退出码与内核一致。配置属于 root、或旧 Helper 不带 `--as-owner` 时照旧整个以 root 运行。
+   - **DNS 恢复记录**：`/var/tmp/sluice-dns-backup` 必须属于 root（Helper 的恢复只信 root 的文件，放宽就能被普通用户伪造）。降权内核经 `sysnet::journal` → `JournalOp`（`Lock`/`Read`/`Write`/`Clear`）让 netops 读写，netops 持锁到退出，写入前检查每行都是服务名加地址。
+   - **崩溃恢复**：netops 的 `Ledger` 记下内核加过、还没删的路由（按协议族、`-ifscope`、目标）和改过的转发开关（第一次改之前的值）。通道关闭后 `Ledger::undo` 依次恢复 DNS（按恢复记录）、转发、路由，最后才关 utun。以前 root 内核崩溃时带 `-ifscope` 的默认路由和例外路由会留下，现在由 netops 删除。
+   - **只有 root 能读的**：其他进程的套接字、路径（`process::Query`，`process::sys` 在连着 netops 时经它读，失败时退回只读本用户）和 raw ICMP 套接字（`Op::RawIcmp`，非 Echo 的直连 ICMP 查询用）也经 netops，所以降权后进程识别、守护的 `sweep` 和 ICMP 行为不变。
+   - **断网保护**：pf 规则拦 uid ≥ 501，降权内核自己连代理服务器也会被拦，所以按组放行：`TunnelOwner.core(launched:)` 读出 netops 子进程的有效组，等于 `SluiceHelperInfo.coreGroup` 且系统里没有这个组才在规则里加 `pass … group <gid>`；utun 要 netops 和内核本体持有同一块才放行。
+   - **其他**：`/v1/status` 的 `pid` 改报 `privileged::launcher_pid()`（netops 的 PID），应用接管 Helper 内核时比对的 PID 仍一致；`start_tun` 在连着 netops 时不再要求 root；`capability` 的 `privileges` 自然报 `user`。
+5. 未做：真机验证（测试矩阵 T-86 与 S 系列）：两个进程的账户与组、增强模式、换网、休眠、网关模式、断网保护放行与拦截、kill -9 内核本体与 netops 后的恢复、旧 Helper 搭配新内核。
 
-**风险**：NE 后端不受影响（扩展本来就不是 root）。断网保护的 utun 归属判断要同时改；Helper 协议号要升；旧 Helper 搭配新内核时回退为 root 运行（`capability` 报 `root`，诊断里看得到）。
+**风险**：NE 后端不受影响（扩展本来就不是 root）。旧 Helper 搭配新内核时回退为 root 运行（`capability` 报 `root`，诊断里看得到）。没有真机跑过的地方：`initgroups` 在 Helper 的 launchd 环境里是否成功、pf 的 `group` 是否按套接字的有效组匹配、netops 的恢复是否在 Helper 10 秒的 SIGKILL 期限内完成（内核自己有 8 秒退出期限，netops 恢复只在内核没恢复时才做）。旧版 root 内核写进用户目录的缓存和配置按原有逻辑已归该用户所有（`resource_cache`、`reload` 的 `fchown`），降权内核应能照常读写，但没有在真机上逐一核对。
 
 ### JavaScript 脚本
 
@@ -184,6 +192,7 @@
 - 开发版（截图、测 CPU）可以启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称（例如出口守护是 `guard`，不是 `egressGuard`）。名称不对时开发版按普通实例启动，与已安装的应用共用 Helper，会停掉用户正在用的内核。
 - 只看性能时，可以对用户已在运行的进程做只读采样（`sample <pid>`、`top -pid`）。
 - 不为验收切断当前工作的网络；联网状态与守护提示的验收在专用测试网络按 T-79 做。
+- 本机的 macOS 虚拟机可以用（用户 2026-11-28 同意）：真实的 Helper、增强模式、断网保护测试在 `scripts/vm/` 的 Tart 虚拟机里做，改动只在虚拟机里。见 `docs/test-matrix.md` 第 2 节。
 
 ### 本机环境的坑
 
@@ -211,7 +220,7 @@
 2. **恢复 CI**：被 GitHub 账单挡住，见“当前状态”。
 3. **长时间运行**：24 小时长跑 2026-11-27 13:00 起在本机运行（合并后的代码，`nice` 运行，二进制与日志在 `~/Library/Logs/Sluice/soak/`，日志 `soak-20261127.log`）；跑完看末尾的泄漏判断并记入开发记录。72 小时的那次另找机器空闲时跑。
 4. **需用户决定**（涉及界面结构与产品取舍，按约定改界面前先征得同意）：窗口结构（规则集、DNS、MITM 是否回到主窗口）、新手首次引导、账号切换和 Token 用量是否拆成可选扩展、出口守护的使用率统计（要上传使用数据）。
-5. 本机做不了：内核降权第 4、5 步、Developer ID 签名与公证（需专用测试机和开发者账号）；支付回调（需支付服务商账号）。
+5. 本机做不了：内核降权第 5 步（真机验证）、Developer ID 签名与公证（需专用测试机和开发者账号）；支付回调（需支付服务商账号）。
 
 **J. 节点兼容**（2026-11-27 定：保留自有内核，只导入节点，以 mihomo 为参照；规则见“关键设计 → 兼容策略”）：
 1. 按后台“导入兼容”的上报数量逐个实现“暂不支持”的协议和参数，每项与真实服务端互通验证。
@@ -223,7 +232,7 @@
 3. 邮件守护“异常/无数据”：原因未确认。已知邮件预设匹配 `com.apple.webkit.networking`（Safari、邮件和所有内嵌网页共用的网络进程），Safari 的流量也会被这个守护接管，需要新版运行后看真实状态再定。
 
 **G. 工程质量的剩余项**：
-1. **内核降权第 4、5 步**（设计见“关键设计 → 内核降权”）：Helper 改为启动 netops（root）+ run（配置所属用户），`capability` 的 `privileges` 报 `user`，断网保护的 `TunnelOwner` 同时认 netops 和 run；Helper 协议号要升，旧 Helper 搭配新内核时回退为 root 运行。然后按测试矩阵 S 系列真机验证。完成后断网保护才能按账户放行 Sluice、拦住 root 与系统账户进程和 ICMP（pf 的 `user` 条件只对 TCP/UDP 生效）。
+1. **内核降权**（设计见“关键设计 → 内核降权”）：第 4 步已完成（2026-11-28，单元测试通过），按测试矩阵 T-86 与 S 系列真机验证。之后可以考虑让断网保护也拦住 root 与系统账户进程（只放行内核的组和 netops），ICMP 仍不在 pf `user`/`group` 条件的范围内。
 2. **商业闭环**（暂缓，用户 2026-11-25 决定）：支付回调，取代管理员在后台手动确认付款。
 
 **D. 真实环境与发布**：
@@ -279,6 +288,20 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-11-28 本机虚拟机测试脚本：T-86
+
+- 用户没有专用测试机，同意用本机虚拟机。新增 `scripts/vm/common.sh`、`prepare.sh`（Tart、镜像、20 GB 内存/10 核、SSH 公钥、干净副本）、`t86.sh`（虚拟机内执行）、`run-t86.sh`（宿主机一键构建、复制、运行、取回日志）。
+- `t86.sh` 覆盖：Helper 协议 9；两个进程的账户、有效组与父子关系；`/v1/status` 的 PID 与权限；令牌与 DNS 恢复记录的属主；`tun-check.sh` 全套；root 进程连接的识别、经 netops raw socket 的 ping 与 ICMP Timestamp（Timestamp 没有回应只记 INFO）；断网保护的组规则、隧道内可用、绑定物理网卡的同用户进程被拒；正常停止；`kill -9` 内核本体后 netops 恢复 DNS 与路由；`kill -9` netops 后内核随即退出、Helper 恢复 DNS；root 所有的配置以 root 单进程运行。没有覆盖：旧 Helper 搭配新内核、换网与休眠。
+- `scripts/ci/helper.sh` 原来检查“内核以 root 运行”，配置属于运行账户时已不成立，改为检查 netops 为 root、内核为该用户且有效组为 `1397506885`。
+- 验证：四个脚本 `bash -n` 通过（本机没有 shellcheck）；虚拟机还没建，脚本还没实际运行。
+
+### 2026-11-28 内核降权第 4 步：Helper 启动的内核以配置所属用户运行
+
+- 内容见“关键设计 → 内核降权”第 4 步。改动：`src/privileged.rs`（`prepare`/`split`/`become_user`/`connect_child`、`JournalOp`、`Ledger`、`Op::Processes`、`Op::RawIcmp`、`CORE_GID`）、`src/sysnet.rs`（`DnsJournal`、`journal`、`parse_dns_journal`）、`src/process.rs`（`local` 与经 netops 的 `sys`、`Query`、`answer`）、`src/icmp.rs`、`src/main.rs`、`src/api.rs`；Helper 的 `main.swift`（`run --as-owner`、`TunnelOwner.core`）、`KillSwitch.swift`（`rules(tunnel:group:)`、`adopt(core:)`）、`HelperProtocol.swift`（协议 9、`coreGroup`）。
+- 设计时发现的两处：DNS 恢复记录要求属于当前有效用户，内核降权后 Helper 的恢复会拒绝它，放宽又会让普通用户伪造，所以改由 netops 读写；pf 规则按 uid ≥ 501 拦截，降权内核自己的连接也会被拦，所以给内核一个只有 root 能给的有效组并按组放行。
+- 新增测试：`privileged::tests::netops_puts_back_what_a_vanished_core_left`、`routes_are_keyed_by_family_scope_and_destination`，`process::tests::netops_answers_read_back_as_the_same_view`，`KillSwitchTests` 的组放行与 `TunnelOwner.core`。测试矩阵加 T-86。
+- 验证：`cargo test` 753 项通过/1 忽略，`cargo clippy --all-targets -- -D warnings` 通过；`swift build`、`swift test --filter SluiceHelperTests`（57 项）通过。没有上真机，没有提交。
 
 ### 2026-11-27 发布 2.0.6
 
