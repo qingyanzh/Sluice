@@ -193,7 +193,7 @@ struct IPInfoContent: View {
                                     ForEach(items) { item in
                                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                                             Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
-                                            Text(item.address).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                            Text(item.address).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
                                 }

@@ -300,6 +300,7 @@ struct SluiceApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
+            CommandGroup(replacing: .appSettings) { SettingsWindowButton() }
             CommandGroup(after: .windowArrangement) { DashboardWindowButton() }
             CommandMenu("代理") { ProxyCommands(core: core) }
             if E2ELaunch.current != nil {
@@ -309,7 +310,10 @@ struct SluiceApp: App {
                 }
             }
         }
-        Settings {
+        // A window of its own rather than SwiftUI's `Settings` scene: that scene opens without
+        // `.resizable` (and resets it), so the window could not be resized; this one has the
+        // main window's split view, so its sidebar is the same material and colour.
+        Window("设置", id: "settings") {
             SettingsWindow()
                 .environment(core)
                 .defaultAppStorage(core.preferences)
@@ -362,6 +366,15 @@ struct ProxyCommands: View {
         Button("重载配置") { core.reload() }
             .keyboardShortcut("r", modifiers: .command)
             .disabled(core.state != .running || core.reloading)
+    }
+}
+
+/// “设置…” (⌘,) in the app menu: opens the settings window.
+struct SettingsWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("设置…") { openWindow(id: "settings"); NSApp.activate(ignoringOtherApps: true) }
+            .keyboardShortcut(",", modifiers: .command)
     }
 }
 

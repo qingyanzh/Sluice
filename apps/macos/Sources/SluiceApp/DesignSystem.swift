@@ -7,10 +7,10 @@ import SwiftUI
 /// Shared layout, colour, type and motion tokens for the macOS interface.
 /// See docs/design-language.md for the rules that use them.
 enum DS {
-    static let gutter: CGFloat = 28
-    static let gap: CGFloat = 16
-    static let cardPadding: CGFloat = 20
-    static let sectionGap: CGFloat = 24
+    static let gutter: CGFloat = 24
+    static let gap: CGFloat = 12
+    static let cardPadding: CGFloat = 16
+    static let sectionGap: CGFloat = 20
     static let sidebarWidth: CGFloat = 212
     /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
     static let sidebarMinWidth: CGFloat = 176
@@ -26,9 +26,9 @@ enum DS {
     static let tagRadius: CGFloat = 6
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
-    static let controlHeight: CGFloat = 34
+    static let controlHeight: CGFloat = 30
     static let compactControlHeight: CGFloat = 28
-    static let largeControlHeight: CGFloat = 36
+    static let largeControlHeight: CGFloat = 32
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
     /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
     static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
@@ -294,8 +294,12 @@ enum DS {
     static let micro = Font.system(size: 10, weight: .semibold)
     static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
     static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
-    /// Secondary code beside a value: rule numbers, options, examples.
-    static let codeSmall = Font.system(size: 11, weight: .regular, design: .monospaced)
+    /// Code in a secondary ink (ink2/ink3): medium, as regular monospaced glyphs in a grey read
+    /// as hairlines on a light card. The main value next to it stays `code`.
+    static let codeSecondary = Font.system(size: 12, weight: .medium, design: .monospaced)
+    /// Secondary code beside a value: rule numbers, options, examples. Always in a quiet ink, so
+    /// medium for the same reason as `codeSecondary`.
+    static let codeSmall = Font.system(size: 11, weight: .medium, design: .monospaced)
     /// A node's two-letter region code in its small badge (`NodeRegionMark`).
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
     /// Code typed into a field (a licence key, a pasted line).
@@ -521,7 +525,7 @@ struct ErrorText: View {
             }
             if let detail = error.raw, detail != error.title {
                 DisclosureGroup("详细信息", isExpanded: $open) {
-                    Text(detail).font(DS.code).foregroundStyle(DS.ink2)
+                    Text(detail).font(DS.codeSecondary).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .font(DS.caption).foregroundStyle(DS.ink2).padding(.leading, 22)

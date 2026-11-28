@@ -250,7 +250,7 @@ struct AppEventsView: View {
                                 }
                                 if let detail = event.detail {
                                     DisclosureGroup("详情") {
-                                        Text(detail).font(DS.code).foregroundStyle(DS.ink2)
+                                        Text(detail).font(DS.codeSecondary).foregroundStyle(DS.ink2)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .fixedSize(horizontal: false, vertical: true)

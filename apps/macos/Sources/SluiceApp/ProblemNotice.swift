@@ -79,7 +79,7 @@ struct ProblemNoticeView: View {
             }
             ScrollView {
                 Text(verbatim: detail)
-                    .font(DS.code).foregroundStyle(DS.ink2)
+                    .font(DS.codeSecondary).foregroundStyle(DS.ink2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)

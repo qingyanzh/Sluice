@@ -225,7 +225,7 @@ struct Sidebar: View {
                 .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略，关闭主窗口后仍在")
                 .accessibilityLabel("打开面板")
                 // Settings open in their own window, as in every Mac app (⌘,).
-                SettingsLink {
+                Button { openWindow(id: "settings") } label: {
                     HStack(spacing: 10) {
                         Image(systemName: Pane.pinned.icon).font(.system(size: 17, weight: .regular))
                             .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 24, height: 24)
@@ -342,7 +342,6 @@ enum NodesIntent: Equatable { case node, subscription }
 
 struct MainView: View {
     @Environment(Core.self) var core
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
@@ -379,9 +378,9 @@ struct MainView: View {
     private var modePills: some View {
         HStack(spacing: 8) {
             TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                       warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
+                       warning: core.proxyWithoutCore) { core.setSystemProxy(!core.displayedSystemProxyOn) }
                 .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                .actionHelp("系统代理", detail: core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                 .guideAnchor(.systemProxy)
             EnhancedModePill()
         }
@@ -442,7 +441,7 @@ struct MainView: View {
                         Spacer()
                     }.padding(.horizontal, DS.gutter).padding(.top, 8)
                 }
-                if core.systemProxyOn && !core.takeoverBusy && core.state != .running && core.state != .starting && (pane ?? .activity) != .activity {
+                if core.proxyWithoutCore && !core.takeoverBusy && (pane ?? .activity) != .activity {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
                     // Not on the activity page, whose hero already says so with the same actions:
                     // one warning, said once.
@@ -514,7 +513,7 @@ struct MainView: View {
         .onChange(of: pane) { old, new in
             guard let new, E2ELaunch.current == nil else { return }
             if new == .overview {
-                openSettings()
+                openWindow(id: "settings")
                 pane = old ?? .activity
             } else if Pane.advanced.contains(new) {
                 UserDefaults.standard.set(new.rawValue, forKey: AdvancedConfigWindow.paneKey)
@@ -524,7 +523,7 @@ struct MainView: View {
             }
         }
         .background(WindowGlass(vivid: false))
-        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openSettings() }
+        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openWindow(id: "settings") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenAdvanced)) { _ in openWindow(id: "advanced") }
         .onAppear {

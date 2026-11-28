@@ -468,7 +468,7 @@ struct DashboardDetailPanel: View {
                     }
                 }
                 field("进程") { Text((row.process?.split(separator: "/").last.map(String.init) ?? "—") + (row.pid.map { "  ·  PID \($0)" } ?? "")).monospacedDigit() }
-                if let path = row.processPath { field("路径") { Text(path).font(DS.code).foregroundStyle(DS.ink2) } }
+                if let path = row.processPath { field("路径") { Text(path).font(DS.codeSecondary).foregroundStyle(DS.ink2) } }
                 field("本机") { Text(row.source).font(DS.code) }
             }
             group("流量") {

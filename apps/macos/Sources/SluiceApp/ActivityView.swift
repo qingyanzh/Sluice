@@ -131,7 +131,7 @@ struct ActivityView: View {
                 fact("默认出口", currentNode, icon: "globe.asia.australia", hue: .teal) { pane = core.hasNodes ? .policy : .nodes }
                 Rectangle().fill(DS.hairline).frame(width: 1, height: 32)
                 // The warning goes beside the label, so the value stays whole instead of truncating.
-                fact("接管方式", proxyWithoutCore ? L("系统代理") : takeoverText, note: proxyWithoutCore ? L("内核未运行") : nil, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
+                fact("接管方式", core.takeoverDescription.title, note: core.takeoverDescription.problem, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
                      tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { SettingsWindowPane.network.select(); pane = .overview }
             }
             .padding(.horizontal, -16)
@@ -163,19 +163,8 @@ struct ActivityView: View {
         }
     }
 
-    private var takeoverText: String {
-        if proxyWithoutCore { return L("系统代理 · 内核未运行") }
-        switch (core.displayedSystemProxyOn, core.displayedEnhancedModeOn) {
-        // Enhanced mode sets the system proxy as part of itself; it is one takeover, not two.
-        case (true, true): return L("增强模式")
-        case (false, true): return L("增强模式")
-        case (true, false): return L("系统代理")
-        case (false, false): return L("未接管")
-        }
-    }
-
-    /// The system proxy points at Sluice while nothing is listening: the user's network is broken.
-    private var proxyWithoutCore: Bool { core.systemProxyOn && core.state != .running && core.state != .starting }
+    /// The system proxy points at Sluice while nothing is listening (`Core.proxyWithoutCore`).
+    private var proxyWithoutCore: Bool { core.proxyWithoutCore }
 
     private var currentNode: String {
         if core.mode == "direct" { return "直连" }
