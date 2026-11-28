@@ -64,8 +64,10 @@ lines or error wording.
   on top of its first row, `DS.sidebarGroupGap` (6 pt) below the previous group, instead of
   in a system section header, whose larger gap cannot be narrowed. Use a plain 17 pt symbol
   and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
-- Page gutters are 28 pt. Cards use 20 pt padding, an 18 pt corner radius,
-  and 16 pt between peers. Sections use 24 pt of separation.
+- Page gutters are 24 pt. Cards use 16 pt padding, an 18 pt corner radius,
+  and 12 pt between peers. Sections use 20 pt of separation. (Tightened on 2026-11-28 from
+  28 / 20 / 16 / 24: a desktop density, so the dense pages scroll less. The sidebar rows keep
+  their 32 pt: they are where the window is navigated, and the user wants them as they are.)
 - The activity page opens with one state card: the state, the one action that state calls for
   (a system proxy left pointing at a stopped core offers 关闭系统代理 and 启动内核; reload is a
   round icon button while running), and, under a hairline, the three route facts (出站模式, 当前节点,
@@ -192,8 +194,13 @@ use medium; descriptions and metadata stay regular. IPv4 and IPv6 address
 values share the same medium monospaced style. Native configuration-editor
 headings use semibold rather than bold; native menus keep macOS menu fonts.
 
-Regular controls are 34 pt high, compact controls 28 pt, and primary controls
-36 pt. Live dashboard values interpolate between samples with a fixed display
+Monospaced text is for what must line up character by character: addresses, ports, IPs, rule
+values. Names (an app, a policy, a node) are words and use the text face. Monospaced text in a
+quiet ink (ink2, ink3) is medium (`DS.codeSecondary`, `DS.codeSmall`): regular monospaced glyphs
+in grey read as hairlines; the main value beside it stays regular in ink (`DS.code`).
+
+Regular controls are 30 pt high, compact controls 28 pt, and primary controls
+32 pt. Live dashboard values interpolate between samples with a fixed display
 width; unit changes reset interpolation. Reduce Motion disables this animation.
 The sidebar has no status footer: whether Sluice is running is a small dot and word under the
 profile name (“运行中 · 智能”), and search is a toolbar button (⌘K), not a sidebar field.

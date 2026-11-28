@@ -459,7 +459,7 @@ struct RuleConfigSheet: View {
                 }
             }
             section("将写入配置") {
-                Text(verbatim: preview).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled)
+                Text(verbatim: preview).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled)
                     .lineLimit(3).truncationMode(.middle)
                     .padding(.horizontal, 12).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -361,7 +361,7 @@ struct ExitFinderResults: View {
         } label: {
             HStack(spacing: 8) {
                 Text(verbatim: label).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
-                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(ip)
+                Text(verbatim: ip).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(ip)
                 if actual { Text("实际出口").font(DS.caption).foregroundStyle(DS.ink3) }
                 Spacer(minLength: 8)
                 if known {

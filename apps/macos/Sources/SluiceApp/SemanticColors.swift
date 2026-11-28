@@ -171,9 +171,18 @@ struct RoutingLog: Equatable {
     func attributed(size: CGFloat = 12, plain: Bool = false) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        // Grey parts in medium: regular monospaced glyphs in ink2/ink3 read as hairlines.
+        let quiet = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
         let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
+        // Names (an app, a policy) are words, not code: the text face, which also carries Chinese
+        // at its proper weight instead of a thin fallback inside the monospaced face.
+        let name = NSFont.systemFont(ofSize: size, weight: .medium)
         func add(_ text: String, _ color: Color, bold: Bool = false) {
-            out.append(NSAttributedString(string: text, attributes: [.font: bold ? strong : regular, .foregroundColor: NSColor(color)]))
+            let font = bold ? strong : (color == DS.ink ? regular : quiet)
+            out.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(color)]))
+        }
+        func addName(_ text: String, _ color: Color) {
+            out.append(NSAttributedString(string: text, attributes: [.font: name, .foregroundColor: NSColor(color)]))
         }
         // A small dot (about half the text height) centred on the line, as `OutboundTag` draws
         // it; the monospaced "●" at full size reads as a blot beside the names.
@@ -184,19 +193,19 @@ struct RoutingLog: Equatable {
         }
         if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink3) }
         add(target, DS.ink, bold: true)
-        if let process { add("  " + AppNames.display(process), DS.ink3) }
+        if let process { add("  ", DS.ink3); addName(AppNames.display(process), DS.ink2) }
         add("   ", DS.ink3)
         let category = Semantic.ruleType(ruleType)
         if !plain && category != DS.ink2 { dot(category) }
         add(ruleType, DS.ink2)
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
-        if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { add(subscriptionNodeLabel(policy) + " › ", DS.ink2) }
+        if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink3) }
         // The outbound as everywhere else (`OutboundTag`): a dot in the route's colour, then the
         // name in regular ink. The dot stays coloured in the plain log too: it is the outbound's
         // one mark, not a category hue.
         dot(Semantic.outbound(outbound).opacity(0.85))
-        add(subscriptionNodeLabel(outbound), DS.ink)
+        addName(subscriptionNodeLabel(outbound), DS.ink)
         return out
     }
 }

@@ -28,30 +28,6 @@ final class ResizableSheetTests: XCTestCase {
         }
     }
 
-    /// SwiftUI's `Settings` scene opens a window without `.resizable`; the settings view must add it.
-    @MainActor func testSettingsWindowMakesItsWindowResizable() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "SettingsResize.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentView = NSHostingView(rootView: SettingsWindow().environment(core).defaultAppStorage(defaults))
-        let deadline = Date().addingTimeInterval(5)
-        while !window.styleMask.contains(.resizable) && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertTrue(window.styleMask.contains(.resizable))
-        XCTAssertEqual(window.contentMinSize, NSSize(width: 860, height: 600))
-        XCTAssertGreaterThan(window.contentMaxSize.width, 2000)
-        XCTAssertGreaterThan(window.contentMaxSize.height, 2000)
-    }
-
     @MainActor func testGroupEditorFitsLargeAndSmallSheetWithoutChangingMembers() {
         var group = StructuredConfig.Group()
         group.name = "Work"

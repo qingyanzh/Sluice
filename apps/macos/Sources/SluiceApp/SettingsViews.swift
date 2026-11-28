@@ -284,14 +284,9 @@ struct SettingsSectionContent: View {
     /// What takes over traffic now, in the toolbar's colours: blue when on, amber when the system
     /// proxy points at a core that is not running, grey when off.
     private var takeoverStatus: (text: String, tone: Color) {
-        let stale = core.pendingTakeover == nil && core.systemProxyOn && core.state != .running
-        if stale { return (L("系统代理已开启，内核未运行"), DS.warn) }
-        switch (core.displayedSystemProxyOn, core.displayedEnhancedModeOn) {
-        case (true, true): return (L("系统代理 + 增强模式"), DS.accent)
-        case (false, true): return (L("增强模式"), DS.accent)
-        case (true, false): return (L("系统代理"), DS.accent)
-        case (false, false): return (L("未接管"), .secondary)
-        }
+        let takeover = core.takeoverDescription
+        if let problem = takeover.problem { return (takeover.title + " · " + problem, DS.warn) }
+        return (takeover.title, takeover.on ? DS.accent : .secondary)
     }
 
     var body: some View {
@@ -412,9 +407,9 @@ struct SettingsWindow: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            // A fixed sidebar on the system's sidebar material (the settings window's split view
-            // would not keep a column width), holding the main window's search field and rows.
+        // The main window's split view: the same system sidebar, the same wash over it
+        // (`DS.sidebarWash`), so the two windows' sidebars are one colour; a fixed column width.
+        NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
@@ -449,26 +444,20 @@ struct SettingsWindow: View {
                 }
                 .scrollIndicators(.never)
             }
-            .padding(.top, 52)
-            .frame(width: 216)
+            .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background {
-                ZStack { SidebarMaterial(); DS.sidebarWash }.ignoresSafeArea()
-            }
-            Divider().opacity(0.4).ignoresSafeArea()
+            .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
+            .background(DS.sidebarWash.ignoresSafeArea())
+        } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
-                .padding(.top, 40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Backdrop().ignoresSafeArea())
         }
-        .ignoresSafeArea()
+        .navigationSplitViewStyle(.balanced)
         .background(WindowGlass(vivid: false))
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
-        // SwiftUI's `Settings` scene opens a window without `.resizable` in its style mask, so
-        // `windowResizability` alone leaves it fixed; add the bit (and drop the max size) here.
-        .background(SheetResizeObserver(minimum: NSSize(width: 860, height: 600)))
         .foregroundStyle(DS.ink)
     }
 }

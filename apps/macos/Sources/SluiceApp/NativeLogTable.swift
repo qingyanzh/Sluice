@@ -110,7 +110,8 @@ struct NativeLogTable: NSViewRepresentable {
             let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
             let level = LogLevel(line.level)
             return NSAttributedString(string: text, attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error ? .medium : .regular),
+                // Grey debug lines in medium, so they stay legible; errors in medium too.
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error || level == .debug ? .medium : .regular),
                 .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
         }
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
@@ -123,7 +124,7 @@ struct NativeLogTable: NSViewRepresentable {
             switch column.identifier.rawValue {
             case "time":
                 cell.setText(NSAttributedString(string: line.time, attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor(DS.ink3)]))
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(DS.ink3)]))
                 cell.textField?.alignment = .left
             case "level":
                 // Every line names its level. Information and debug read in a quiet regular weight
@@ -131,7 +132,7 @@ struct NativeLogTable: NSViewRepresentable {
                 // (warning amber, error red, Sluice's own messages sapphire).
                 let quiet = level == .info || level == .debug
                 cell.setText(NSAttributedString(string: level.label, attributes: [
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .regular : .semibold),
+                    .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .medium : .semibold),
                     .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)]))
                 cell.textField?.alignment = .left
                 cell.tone = quiet ? nil : NSColor(level.color)

@@ -31,7 +31,7 @@ struct ProxyServicePage: View {
                     listenRow(title: "SOCKS5 代理", icon: "arrow.left.arrow.right", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
                     SettingsRow(icon: "terminal", title: L("控制 API"), detail: L("Sluice 应用经它切换策略、读取流量，只监听本机")) {
-                        Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.code).foregroundStyle(DS.ink2)
+                        Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeSecondary).foregroundStyle(DS.ink2)
                             .textSelection(.enabled)
                     }
                 }
@@ -142,7 +142,7 @@ struct ProxyServicePage: View {
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
                         Image(systemName: "doc.on.doc")
                     }.glassButton().actionHelp("复制代理地址", detail: "")
-                    Text(host).font(DS.code).foregroundStyle(DS.ink3)
+                    Text(host).font(DS.codeSecondary).foregroundStyle(DS.ink3)
                     TextField(L("端口"), text: port).textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                         .onSubmit { if dirty { save() } }
                 } else {
