@@ -6,7 +6,9 @@
 
 ## 当前状态（2026-11-28）
 
-- **未发布、未提交**：内核降权第 4 步（2026-11-28，见“关键设计 → 内核降权”）。内核全部测试 753 项通过/1 忽略，clippy 通过；Swift 的 `SluiceHelperTests` 57 项通过。第 5 步的真机验证没做。
+- **未发布、未提交**：内核降权第 4 步与出站套接字改由 netops 建立（2026-11-28，见“关键设计 → 内核降权”）。内核全部测试 756 项通过/1 忽略，clippy 通过；Swift 的 `SluiceHelperTests` 57 项通过。本机虚拟机里 T-86 全部通过；换网、休眠、旧 Helper 搭配新内核和网关模式还没验证。
+
+- **未发布、未提交**：Claude 各账号共用 Code 会话改为“列表随账号移动”（2026-11-28，见开发记录）。已发布的 2.0.6 把会话目录换成符号链接，Claude 拒绝通过链接保存，**新会话不进列表**；修复要随新版本发布，已安装 2.0.6 的机器在此之前可用 `defaults write dev.sluice.Sluice claudeDesktop.shareCodeSessions -bool false` 让它下次 Claude 关闭时改回真实目录（本机已于 11-28 这样设置）；新版本的开关改名为 `carryCodeSessions`，不受这项设置影响，装上即生效。
 
 - **已发布**：正式版 2.0.6（2026-11-27，发布提交 `8d069b3`，基于主线 `448df78`）。三架构 DMG 共用构建号 `20261127183404`，官网、三个签名更新源及配套数据已上线；Linux 服务已更新并重启，schema 13 与已有业务数据保持兼容。各版本提交、构建号和回滚备份见“发布历史”。
 - **2.0.6 所含主线改动**（2026-11-27 由 `dialog-margins-terminology` 合并进来）：对话框边距与全量术语统一；问题与提示重构（内核按代码上报，应用只有一份文案目录，`53b7b8d`）；订阅节点以 mihomo 为准；Claude 各账号共用 Code 会话；全面优化（规划 I：`parking_lot` 锁与 thin LTO、依赖审计、`@Observable` Core、事件驱动的主循环、属性测试与模糊测试、截图基准、高风险部分代码审查）。
@@ -63,13 +65,13 @@
   - 状态：`capability` 的 `fake-ip`（`persistent`/`memory`/`off`，应用显示为“虚拟地址表”，`memory` 标黄），`/v1/status` 的 `fake_ip`（条目、读回、按名字恢复、拒绝、最后检查拒绝、回收次数）。
 - **行为变化**：代理入口读名字的条件与隧道一致（守护的 443/80、配置的 `sniff-tls`/`sniff-http` 端口、MITM 可能匹配的端口、表里没有的 fake IP）；经代理连接真实 IP、握手名字属于守护或 MITM 的，改为连接那个名字（原来只有隧道这样做）。
 
-### 内核降权（第 1–4 步已实现，第 5 步真机验证未做）
+### 内核降权（第 1–4 步已实现，第 5 步在本机虚拟机验证了 T-86）
 
 **现状**：Helper 以 root 运行整个 `sluice run`，协议解析、订阅与模块下载、MITM、规则全在 root 下。真正需要 root 的只有：创建 utun（`tun::create`）与 `ifconfig`；增删路由（`sysnet` 里的 `route`）；改系统 DNS（`scutil`/`networksetup` 与 DNS journal）；网关模式的 `sysctl` IP 转发和在局域网地址上监听 53 端口；看到其他用户进程的套接字（`process::sees_all_processes`，进程规则和守护的 `sweep`）。断网保护（pf）已经在 Helper 里。
 
 **目标**：把内核拆成两个进程，都由 Helper 启动。
 - `sluice netops`（root）：只含上面这些操作，经 socketpair 接收**白名单命令**并逐条校验：路由只能指向它自己建的 utun，或者是物理网卡上带 `-ifscope` 的默认路由；DNS 只能设为 fake-IP 段里的地址或恢复 journal；IP 转发只在配置开了网关模式时开；套接字清单只返回五元组和 pid/路径。它持有系统状态，内核崩溃时由它恢复路由和 DNS（比现在更稳：恢复不依赖崩溃的那个进程）。
-- `sluice run`（配置所属用户）：其余一切。utun 的文件描述符和 53 端口的监听套接字由 netops 创建后经 `SCM_RIGHTS` 传过来。
+- `sluice run`（配置所属用户）：其余一切。utun 的文件描述符、53 端口的监听套接字和内核自己出站用的 TCP/UDP 套接字由 netops 创建后经 `SCM_RIGHTS` 传过来。
 - 复用 Rust 现有代码：`sysnet` 的命令改经一个 `Privileged` 接口调用，root 时直接执行（今天的行为），降权时发给 netops。Swift Helper 基本不变，只是启动这一对进程。
 
 **分阶段**（每步都能单独发布，行为不变的先做）：
@@ -81,6 +83,7 @@
    - **DNS 恢复记录**：`/var/tmp/sluice-dns-backup` 必须属于 root（Helper 的恢复只信 root 的文件，放宽就能被普通用户伪造）。降权内核经 `sysnet::journal` → `JournalOp`（`Lock`/`Read`/`Write`/`Clear`）让 netops 读写，netops 持锁到退出，写入前检查每行都是服务名加地址。
    - **崩溃恢复**：netops 的 `Ledger` 记下内核加过、还没删的路由（按协议族、`-ifscope`、目标）和改过的转发开关（第一次改之前的值）。通道关闭后 `Ledger::undo` 依次恢复 DNS（按恢复记录）、转发、路由，最后才关 utun。以前 root 内核崩溃时带 `-ifscope` 的默认路由和例外路由会留下，现在由 netops 删除。
    - **只有 root 能读的**：其他进程的套接字、路径（`process::Query`，`process::sys` 在连着 netops 时经它读，失败时退回只读本用户）和 raw ICMP 套接字（`Op::RawIcmp`，非 Echo 的直连 ICMP 查询用）也经 netops，所以降权后进程识别、守护的 `sweep` 和 ICMP 行为不变。
+   - **出站套接字**（2026-11-28 在虚拟机里查明）：开着隧道时，macOS 的“本地网络”隐私拒绝普通用户进程自己建的套接字主动连接局域网地址（`EHOSTUNREACH`），并把它记在 SluiceHelper 名下，守护进程无法弹出授权；判定按建立套接字时的身份，root 建的套接字交给用户进程使用不受限。实验用 LaunchDaemon 下的小程序，开着隧道：501 自己建的套接字发往 192.168.64.1 失败；root 建好再降为 501，或传给 501 进程，都成功；`responsibility_spawnattrs_setdisclaim` 无效；不开隧道全部成功；发往外网、监听接入、回包给来访的局域网客户端都不受影响。所以内核的出站套接字一律由 netops 建（`privileged::egress_socket`、`serve_sockets`），走描述符 5 的单独通道和线程，不被路由命令、进程查询拖住；netops 只建空的 TCP/UDP 套接字，不接受地址或选项，绑网卡和连接由内核做。`util::egress_socket` 是唯一的建立处（`connect_tcp_addresses`、`udp_socket_std`）。不按“哪些地址算局域网”分流：苹果没有公开判定规则，猜错就会悄悄失败。监听套接字仍由内核建。新增出站连接必须经 `util::egress_socket`（或其上的 `connect_tcp`/`udp_socket`），不要直接 `TcpSocket::new`/`UdpSocket::bind`。
    - **断网保护**：pf 规则拦 uid ≥ 501，降权内核自己连代理服务器也会被拦，所以按组放行：`TunnelOwner.core(launched:)` 读出 netops 子进程的有效组，等于 `SluiceHelperInfo.coreGroup` 且系统里没有这个组才在规则里加 `pass … group <gid>`；utun 要 netops 和内核本体持有同一块才放行。
    - **其他**：`/v1/status` 的 `pid` 改报 `privileged::launcher_pid()`（netops 的 PID），应用接管 Helper 内核时比对的 PID 仍一致；`start_tun` 在连着 netops 时不再要求 root；`capability` 的 `privileges` 自然报 `user`。
 5. 未做：真机验证（测试矩阵 T-86 与 S 系列）：两个进程的账户与组、增强模式、换网、休眠、网关模式、断网保护放行与拦截、kill -9 内核本体与 netops 后的恢复、旧 Helper 搭配新内核。
@@ -232,7 +235,7 @@
 3. 邮件守护“异常/无数据”：原因未确认。已知邮件预设匹配 `com.apple.webkit.networking`（Safari、邮件和所有内嵌网页共用的网络进程），Safari 的流量也会被这个守护接管，需要新版运行后看真实状态再定。
 
 **G. 工程质量的剩余项**：
-1. **内核降权**（设计见“关键设计 → 内核降权”）：第 4 步已完成（2026-11-28，单元测试通过），按测试矩阵 T-86 与 S 系列真机验证。之后可以考虑让断网保护也拦住 root 与系统账户进程（只放行内核的组和 netops），ICMP 仍不在 pf `user`/`group` 条件的范围内。
+1. **内核降权**（设计见“关键设计 → 内核降权”）：第 4 步已完成，T-86 在本机虚拟机通过（2026-11-28）；还要验证换网、休眠、网关模式和旧 Helper 搭配新内核（S 系列，需真机）。之后可以考虑让断网保护也拦住 root 与系统账户进程（只放行内核的组和 netops），ICMP 仍不在 pf `user`/`group` 条件的范围内。
 2. **商业闭环**（暂缓，用户 2026-11-25 决定）：支付回调，取代管理员在后台手动确认付款。
 
 **D. 真实环境与发布**：
@@ -289,6 +292,30 @@
 
 ## 开发记录
 
+### 2026-11-28 Claude Code 会话不再用符号链接：列表随账号移动
+
+- **现象**：Claude 里新开的 Code 会话重启后从列表消失。Claude 的 `main.log` 每次保存都报 `Failed to save session … ENOTDIR … open '…/claude-code-sessions/<账号>/<组织>'`；本机 11-27 12:15 之后再没有写入任何 `local_*.json`，对话记录（`~/.claude/projects/*.jsonl`）完好。
+- **根因**（读 Claude 7.37095.0 的 `app.asar` 确认）：Claude 的 `privateFile` 模块把数据目录当作“可被它运行的代码写入”的边界，`mkdirPrivate` 建目录后用 `O_RDONLY|O_DIRECTORY|O_NOFOLLOW` 再打开、遇链接按“plant race”拒绝，边界以下每一层 `lstat` 遇链接拒绝；读取可以穿过链接、写入不行（日志原文 “writes there stay refused”），多硬链接的文件也拒绝，保存是 `.tmp` 再改名。所以 2.0.6 的链接方案列出、续接都正常（当时的真机验证只覆盖这两项），保存却全部失败且不提示。这是 Claude 有意的安全策略，任何链接或硬链接方案都不成立。
+- **做法**（`ClaudeCodeSessions.swift`，原 `ClaudeCodeSessionShare.swift`）：Claude 数据目录里只有真实文件夹。同一时间只开一个账号，所以只保留一份列表、随账号移动：`ClaudeDesktopSession.open` 在文件夹对调之后（用参数打开时对那个文件夹）、`makeDefault` 在对调之后，`gather` 把全部账号文件夹里的会话目录改名集中到即将打开的文件夹的 `home`（`config.json` 的账号；组织取已有目录，否则唯一的 `dxt:allowlistEnabled:<组织>`；判断不了暂放 `Claude Accounts/.code-sessions`）。目标为空时整个改名，否则沿用原合并规则；首次集中前完整复制到 `before-gathering`；旧版链接删除后内容照常集中，别处链接不碰。删去链接专用的 `share`、`isStale`、`expectedPlaces`、`unshare`，关闭开关时 `separate` 只把旧链接换回普通目录。内容完全相同的同名文件只留一份、不算移到一旁（2.0.6 关闭共用后每个账号都有同一份副本，否则每个账号约 200 项会被移到一旁并报警）。开关改名为 `claudeDesktop.carryCodeSessions`：2.0.6 的 `shareCodeSessions` 是为撤掉链接而关的，新版本自己会撤，不沿用。
+- **监测**：`ClaudeSessionSaveLog` 在 Claude 打开 60 秒后和退出时读 `main.log`，有 `Failed to save session` 就发警告 `app.claude_sessions_unsaved`（Claude 自己不提示）。
+- **验证**：`ClaudeCodeSessionsTests` 16 项，断言都用 Claude 写入前的同一检查（`O_DIRECTORY|O_NOFOLLOW` 打开、逐级无链接）：整份移入并可写、随 `ClaudeDataLayout.activate` 往返切换、同名合并与移到一旁、2.0.6 的链接改回真实目录（含指向别的主目录的）、无 `home` 时暂放后再集中、在 Claude 里换登录也收拢、运行中或在用时一步不动、首次副本只做一次、外来链接不碰、`home` 是外来链接时不动、关闭开关、相同副本合为一份、定时任务合并、日志解析。全量 `swift test` 844 项、12 跳过、0 失败。未打包，未在真机切换验证。
+- **本机数据**：已安装的仍是 2.0.6，每次 Claude 关闭都会重新建链接；本机已用上面的 `defaults` 命令关闭共用（Claude 下次退出时改回真实目录），装上新版本后自动集中，无需再改设置。11-27 12:15 以来没进列表的会话，记录都在 `~/.claude/projects`，用 `claude --resume` 续接；没有自动重建条目（字段要猜，风险大）。
+
+### 2026-11-28 页面快照不再读本机数据和当天日期
+
+- 问题：完整 `swift test` 里 `PageSnapshotTests` 有 6 处差异，都和本次内核改动无关。原因有两个。一是“账号切换”页（`ExtensionsView`）读本机真实的 Codex 会话记录、真实安装的扩展和当天日期，开发记录里早就记为“不适合作为固定基准”。二是 Token 图表的样例数据以 `Date()` 为“今天”，换一天日期和柱子位置就变了。
+- 修法：`TokenUsageStore` 加可注入的时钟 `now` 和数据来源（`init(scanner:now:)`；测试用的 `init(events:now:)` 不读本机任何文件），“今天”“近 7 天”和图表的最后一列一律取 `store.now()`（`ExtensionsView`、`ClaudeAccountsView` 的 `TokenReport.make`，`TokenStrip`，`weekTotal`）；正式运行时就是当前时间，行为不变。`ExtensionsView` 可以传入扩展管理器和用量存储。快照测试用固定的 `tokenNow`（2026-11-20 15:00）和固定用量，扩展目录指向 `/var/empty/Sluice/Extensions/codex-desktop`（页面会显示安装位置，临时目录带 UUID，每次都不同）。
+- 基线：只重录 `page-extensions`、`sheet-tokens-hover-early`、`sheet-tokens-hover-late` 三组（浅色与深色共 6 张），旧图备份在会话临时目录。阈值没改。
+- `sheet-rule-and` 在第一次完整运行里差 0.077%（阈值 0.06%），差异在两个输入框的文字上，是 `SnapshotBaseline` 注释里说的输入框焦点抖动。之后单独跑 3 次、整组跑 4 次、完整跑 1 次都没再出现，原因没有进一步查明；如果再出现，应当让截图前的焦点状态确定下来，而不是调大阈值。
+- 验证：整组快照测试修改后连续两次差异数值完全相同，重录后连续两次通过；完整 `swift test` 842 项、12 跳过、0 失败。
+
+### 2026-11-28 内核降权：出站套接字由 netops 建立
+
+- 根因：开着隧道时，macOS 的“本地网络”隐私按建立套接字时的身份，拒绝普通用户进程主动连接局域网；降权内核的流量记在 SluiceHelper 名下，且无法授权；root 建的套接字不受限。用虚拟机里的 LaunchDaemon 小程序逐项对照查明（见“关键设计 → 内核降权 → 出站套接字”）。
+- 修法：netops 增加描述符 5 的套接字通道（`privileged::serve_sockets`，单独线程，只建空 TCP/UDP 套接字）。内核的 `util::egress_socket` 在降权时从这条通道取套接字，`connect_tcp_addresses` 与 `udp_socket_std` 都经它；不按目标地址分流。
+- 测试：新增 `privileged::tests::netops_hands_out_plain_unbound_sockets_of_the_kind_asked`；`cargo test` 756 项通过，clippy 无告警。虚拟机里 `run-t86.sh` 全部通过：降权下按域名的 HTTPS、局域网 DNS 上游、`[Host]` 的 `server:`、DNS 缓存 API、断网保护下经隧道访问都恢复正常；10 MB 下载与 STUN 在 root 与降权下同样失败（宿主机代理所致），按对照规则只记 INFO。
+- 测试脚本：`tun-check.sh` 可按网络调整检查项（fake IP 段、跳过加密 DNS 与按 IP 访问、ping 目标）。T-86 生成虚拟机专用配置，每项隧道检查先在 root 单进程跑、再降权跑，ping 本机局域网地址；断网保护“绑定物理网卡被拒”一项，先在未开时确认能通。
+
 ### 2026-11-28 请求表加上传速率、下载速率两列
 
 - 用户要求（分开两列，紧跟上传、下载；“最近”和“活动”都有；已结束显示“—”）。内核：实时速率从 `live::LiveConn` 移到两边共用的 `conns::Traffic`（`rate_up`/`rate_down`，`stats` 的采样器每秒写入，`Traffic::end` 清零，`Traffic::rates` 结束后为空），`GET /v1/connections` 加 `rate_up`/`rate_down`（结束后为 `null`）。应用：`Connection` 解码速率，`DashboardRequest.rateText`/`rateUpSort`/`rateDownSort`（结束的排在进行中之后），`DashboardView` 的表格加两列（列数超过 10 用 `Group`），详情面板的“当前”速率“最近”页也显示；“最近”页可见且有进行中的请求时随每秒的 `traffic` 事件重读最近列表（`Core.observeRecentRates`），没有进行中的请求时不多读。英文列名加在 `Localizable.strings`。
@@ -305,7 +332,7 @@
 - 用户没有专用测试机，同意用本机虚拟机。新增 `scripts/vm/common.sh`、`prepare.sh`（Tart、镜像、20 GB 内存/10 核、SSH 公钥、干净副本）、`t86.sh`（虚拟机内执行）、`run-t86.sh`（宿主机一键构建、复制、运行、取回日志）。
 - `t86.sh` 覆盖：Helper 协议 9；两个进程的账户、有效组与父子关系；`/v1/status` 的 PID 与权限；令牌与 DNS 恢复记录的属主；`tun-check.sh` 全套；root 进程连接的识别、经 netops raw socket 的 ping 与 ICMP Timestamp（Timestamp 没有回应只记 INFO）；断网保护的组规则、隧道内可用、绑定物理网卡的同用户进程被拒；正常停止；`kill -9` 内核本体后 netops 恢复 DNS 与路由；`kill -9` netops 后内核随即退出、Helper 恢复 DNS；root 所有的配置以 root 单进程运行。没有覆盖：旧 Helper 搭配新内核、换网与休眠。
 - `scripts/ci/helper.sh` 原来检查“内核以 root 运行”，配置属于运行账户时已不成立，改为检查 netops 为 root、内核为该用户且有效组为 `1397506885`。
-- 验证：四个脚本 `bash -n` 通过（本机没有 shellcheck）；虚拟机还没建，脚本还没实际运行。
+- 验证：四个脚本 `bash -n` 通过（本机没有 shellcheck）；`prepare.sh` 已实际运行成功：`sluice-test` 与 `sluice-test-clean` 为 macOS 26.6.2、20 GB 内存、10 核、80 GB 磁盘，SSH 密钥登录、免密 sudo、禁止休眠、Command Line Tools 与 dig 齐全，无其他代理软件。第一次运行 `run-t86.sh`（2026-11-28）：降权相关的检查全部通过——netops 为 root、内核为 admin 且有效组 1397506885、父子关系、`/v1/status` 的 PID 与权限、令牌与 DNS 恢复记录属主、root 进程连接识别、netops 无拒绝、pf 组规则与 utun 规则、绑定物理网卡被拒、正常停止、`kill -9` 内核后 netops 恢复 DNS 并删除 6 条路由、`kill -9` netops 后内核随即退出、root 所有的配置以 root 单进程运行。经隧道访问外网的项（HTTPS、10 MB 下载、STUN、DoH、DoT、ping、断网保护下的 HTTPS）失败；在虚拟机里直接 `sudo sluice run`（root 单进程，不经降权）结果相同，原因是宿主机正在运行的代理接管了虚拟机的 NAT 流量（宿主机 0/1、128/1 走 utun6，`dig @1.1.1.1` 得到 198.18 的 fake IP，直连 1.1.1.1 不通），与降权无关。`run-t86.sh` 漏复制 `tun-check.sh` 要用的 `ci/api_auth.sh`，已补上。不要用 Tart 的桥接网络（`--net-bridged=en0`）：试过一次，虚拟机桥接期间本机断网，停掉虚拟机后恢复。改为 NAT 下的对照测试：T-86 生成虚拟机专用配置（DNS 上游取 DHCP 的 192.168.64.1，fake IP 段 100.100.0.0/16），`tun-check.sh` 新增 `SLUICE_CHECK_FAKE_RANGE`、`SLUICE_CHECK_ENCRYPTED_DNS`、`SLUICE_CHECK_IP=skip`、`SLUICE_CHECK_PING`，每个隧道检查先在 root 单进程跑、再降权跑，只在降权时失败的才算失败。**结果发现降权的设计问题**（已修，见上一条开发记录）：由 Helper 启动的降权内核发往局域网地址（这里是 DNS 上游 192.168.64.1）的 UDP 全部 `No route to host (os error 65)`，root 单进程正常；虚拟机系统日志在同一时刻有 `LocalNetwork: found bundle id SluiceHelper-… by PID`，即 macOS 的“本地网络”隐私把 uid 501 内核的流量记在 SluiceHelper 名下，而守护进程无法弹出授权，结果是拒绝。Helper 路径两次都复现；从 SSH 用 sudo 手动启动时时好时坏。经网关到外网的 TCP、经 netops raw socket 的 ICMP 不受影响。影响：路由器 DNS、局域网设备、局域网代理节点在降权后都可能不可用。
 
 ### 2026-11-28 内核降权第 4 步：Helper 启动的内核以配置所属用户运行
 

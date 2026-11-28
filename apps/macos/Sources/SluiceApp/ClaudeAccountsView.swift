@@ -235,7 +235,7 @@ struct ClaudeAccountsView: View {
 
     private var claudeTokens: TokenReport {
         let timeline = ClaudeAccountTimeline.load()
-        return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude) { event in
+        return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude, now: tokens.now()) { event in
             TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: soleAccountKey).map { key in
                 TokenLogins.email(key) ?? displayLabel(destination(forKey: key))
             }

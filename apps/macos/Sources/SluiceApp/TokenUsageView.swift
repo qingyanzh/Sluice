@@ -9,17 +9,30 @@ final class TokenUsageStore: ObservableObject {
     @Published private(set) var events: [TokenTool: [TokenEvent]] = [:]
     @Published private(set) var loading = false
     @Published private(set) var updatedAt: Date?
-    private let scanner: TokenLogScanner
+    /// What `refresh` reads: the logs and the ledger, or fixed events.
+    private let scan: () async -> [TokenTool: [TokenEvent]]
+    /// The time the numbers are reckoned from ("today", the last 7 days, the chart's last
+    /// column). Every view of this store takes it from here, so a fixed clock fixes them all.
+    let now: () -> Date
 
-    init(scanner: TokenLogScanner = .standard()) { self.scanner = scanner }
+    init(scanner: TokenLogScanner = .standard(), now: @escaping () -> Date = Date.init) {
+        scan = { await scanner.scan() }
+        self.now = now
+    }
+
+    /// Fixed usage at a fixed time, for snapshot tests: nothing on this Mac is read.
+    init(events: [TokenTool: [TokenEvent]], now: Date) {
+        scan = { events }
+        self.now = { now }
+    }
 
     func refresh() async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        let found = await scanner.scan()
+        let found = await scan()
         if found != events { events = found }
-        updatedAt = .now
+        updatedAt = now()
     }
 
     /// Re-reads every minute while a page shows the numbers (`every` longer for the
@@ -40,7 +53,8 @@ final class TokenUsageStore: ObservableObject {
     }
 
     /// Tokens of the last 7 days (today included) that `matches` picks out.
-    func weekTotal(_ tool: TokenTool, now: Date = .now, matching matches: (TokenEvent) -> Bool) -> Int {
+    func weekTotal(_ tool: TokenTool, matching matches: (TokenEvent) -> Bool) -> Int {
+        let now = now()
         let since = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? now
         return (events[tool] ?? []).filter { $0.date >= since && matches($0) }.reduce(0) { $0.addingReportingOverflow($1.counts.total).overflow ? Int.max : $0 + $1.counts.total }
     }

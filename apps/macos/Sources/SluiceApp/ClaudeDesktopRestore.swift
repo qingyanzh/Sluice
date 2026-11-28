@@ -28,12 +28,23 @@ final class ClaudeDesktopRestore {
         observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.bundleIdentifier == Self.bundleID else { return }
-            MainActor.assumeIsolated { ClaudeDesktopRestore.shared.launched(app) }
+            MainActor.assumeIsolated {
+                ClaudeDesktopRestore.shared.launched(app)
+                // Claude saves a new Code session within moments of opening it; a refused save
+                // shows in its log well before the session would go missing at a restart.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(60))
+                    await ClaudeSessionSaveLog.check()
+                }
+            }
         })
         observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.bundleIdentifier == Self.bundleID else { return }
-            MainActor.assumeIsolated { ClaudeDesktopRestore.shared.align() }
+            MainActor.assumeIsolated {
+                ClaudeDesktopRestore.shared.align()
+                Task { @MainActor in await ClaudeSessionSaveLog.check() }
+            }
         })
         align()
     }

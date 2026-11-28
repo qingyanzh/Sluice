@@ -343,7 +343,7 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
         for (index, address) in addrs.iter().copied().take(16).enumerate() {
             attempts.spawn(with_binding(binding(), async move {
                 tokio::time::sleep(Duration::from_millis(index as u64 * 200)).await;
-                let socket = if address.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+                let socket = egress_tcp(&address)?;
                 bind_egress(SockRef::from(&socket), &address)?;
                 tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address)).await
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
@@ -356,7 +356,7 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
     }
     let mut last = anyhow!("{host}: no addresses");
     for addr in addrs {
-        let sock = if addr.is_ipv4() { TcpSocket::new_v4()? } else { TcpSocket::new_v6()? };
+        let sock = egress_tcp(&addr)?;
         bind_egress(SockRef::from(&sock), &addr)?;
         match tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)).await {
             Ok(Ok(s)) => {
@@ -370,12 +370,32 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
     Err(last.context(format!("connect to {host}:{port}")))
 }
 
+/// A new socket for one of Sluice's own connections to `dest`: from netops when the core
+/// runs as a user (`privileged::egress_socket` says why), else created here.
+fn egress_socket(dest: &SocketAddr, udp: bool) -> std::io::Result<socket2::Socket> {
+    use socket2::{Domain, Type};
+    let from_netops = crate::privileged::egress_socket(dest.is_ipv6(), udp).map_err(std::io::Error::other)?;
+    match from_netops {
+        Some(fd) => Ok(socket2::Socket::from(fd)),
+        None => socket2::Socket::new(Domain::for_address(*dest), if udp { Type::DGRAM } else { Type::STREAM }, None),
+    }
+}
+
+/// An unconnected TCP socket for `dest` (`egress_socket`).
+fn egress_tcp(dest: &SocketAddr) -> std::io::Result<TcpSocket> {
+    let socket = egress_socket(dest, false)?;
+    socket.set_nonblocking(true)?;
+    Ok(TcpSocket::from_std_stream(std::net::TcpStream::from(std::os::fd::OwnedFd::from(socket))))
+}
+
 /// A non-blocking std UDP socket for talking to `dest`, on the egress interface (for QUIC endpoints).
 pub fn udp_socket_std(dest: &SocketAddr) -> std::io::Result<std::net::UdpSocket> {
-    let s = std::net::UdpSocket::bind(if dest.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" })?;
+    let s = egress_socket(dest, true)?;
+    let any: SocketAddr = if dest.is_ipv6() { "[::]:0".parse().unwrap() } else { "0.0.0.0:0".parse().unwrap() };
+    s.bind(&any.into())?;
     bind_egress(SockRef::from(&s), dest)?;
     s.set_nonblocking(true)?;
-    Ok(s)
+    Ok(s.into())
 }
 
 pub fn udp_socket(dest: &SocketAddr) -> std::io::Result<UdpSocket> {

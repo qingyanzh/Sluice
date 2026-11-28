@@ -45,7 +45,7 @@ enum NoticeCode: String, CaseIterable {
     case claudeFolderKept = "app.claude_folder_kept", claudeRestoreFailed = "app.claude_restore_failed"
     case claudeSwitchFailed = "app.claude_switch_failed", claudeQuota = "app.claude_quota"
     case claudeSessionsShared = "app.claude_sessions_shared", claudeSessionsShareFailed = "app.claude_sessions_share_failed"
-    case claudeSessionsSetAside = "app.claude_sessions_set_aside"
+    case claudeSessionsSetAside = "app.claude_sessions_set_aside", claudeSessionsUnsaved = "app.claude_sessions_unsaved"
 
     /// The codes the core reports; must equal `resources/problem-codes.txt`.
     static var core: [NoticeCode] { allCases.filter { !$0.rawValue.hasPrefix("app.") } }
@@ -438,7 +438,7 @@ enum NoticeCatalog {
         AppNotice(code: .claudeSwitchFailed, level: .error, title: L("Claude 账号未切换"), reason: reason, action: .showAccounts)
     }
     static let claudeSessionsShared = AppNotice(code: .claudeSessionsShared, level: .info, title: L("Claude 各账号已共用 Code 会话"),
-                                                reason: L("已合并为一份会话列表，切换账号后可继续原会话"))
+                                                reason: L("会话列表已随当前账号移动，切换账号后可继续原会话"))
     static func claudeSessionsSetAside(_ count: Int) -> AppNotice {
         AppNotice(code: .claudeSessionsSetAside, level: .warning, title: String(format: L("合并 Code 会话时有 %lld 项移到一旁"), count),
                   reason: L("同名项保留了较新的一份，另一份未删除"),
@@ -447,6 +447,10 @@ enum NoticeCatalog {
     static func claudeSessionsShareFailed(raw: String) -> AppNotice {
         AppNotice(code: .claudeSessionsShareFailed, level: .warning, title: L("Code 会话未能共用"),
                   reason: L("会话目录未完成合并，下次切换时继续"), raw: raw)
+    }
+    static func claudeSessionsUnsaved(_ count: Int, raw: String) -> AppNotice {
+        AppNotice(code: .claudeSessionsUnsaved, level: .warning, title: String(format: L("Claude 有 %lld 次未能保存 Code 会话"), count),
+                  reason: L("Claude 写入会话列表失败，重启后这些会话可能不在列表中"), raw: raw)
     }
     static func claudeQuota(title: String, reason: String?, exhausted: Bool, key: String) -> AppNotice {
         AppNotice(code: .claudeQuota, subject: key, level: exhausted ? .error : .warning, title: title, reason: reason)

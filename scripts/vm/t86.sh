@@ -4,8 +4,16 @@
 # admin account with passwordless sudo. It changes the guest's routes, DNS and pf; never run
 # it on a Mac in daily use.
 #
-# Files beside it: sluice, SluiceHelper, tun-check.sh, tun-test.conf, record-core-cdhash.sh.
-# Writes logs/t86-output.txt and logs/done (the number of failed checks).
+# Files beside it: sluice, SluiceHelper, tun-check.sh, ci/api_auth.sh, record-core-cdhash.sh and
+# host-ip (this Mac's LAN address, from run-t86.sh). Writes logs/t86-output.txt and logs/done
+# (the number of failed checks).
+#
+# The guest's NAT traffic goes through the host's routing table, and the host may run a proxy in
+# enhanced mode: it answers DNS with its own fake IPs (198.18.x) and need not pass connections to
+# 1.1.1.1 or 8.8.8.8. So the profile here asks the guest's DHCP DNS (the host), keeps its fake
+# IPs out of 198.18/15, skips the encrypted-DNS and by-IP checks, and pings the host's LAN
+# address, which the host answers itself. Every tunnel check runs first in one root process (no
+# split) and then split: only what fails split alone counts as a failure of the split.
 set -u
 cd "$(dirname "$0")"
 here=$PWD
@@ -64,8 +72,30 @@ trap 'cleanup; echo "$fails" > logs/done' EXIT
 
 section "install the helper"
 cleanup
-cp tun-test.conf t86.conf
+fake_range=100.100.0.0/16
+upstream=$(ipconfig getoption en0 domain_name_server 2>/dev/null)
+upstream=${upstream:-192.168.64.1}
+cat > t86.conf <<CONF
+[General]
+loglevel = info
+enhanced-mode = true
+api-listen = 127.0.0.1:$port
+fake-ip-range = $fake_range
+dns-server = $upstream
+
+[Host]
+sluice-static.test = 10.9.8.7
+example.net = server:$upstream
+
+[Rule]
+DOMAIN,example.org,REJECT
+FINAL,DIRECT
+CONF
 chmod 644 t86.conf
+export SLUICE_CHECK_FAKE_RANGE=$fake_range SLUICE_CHECK_ENCRYPTED_DNS=0 SLUICE_CHECK_IP=skip
+host_ip=$(cat host-ip 2>/dev/null)
+[ -n "$host_ip" ] && export SLUICE_CHECK_PING=$host_ip
+echo "profile: fake IPs $fake_range, upstream DNS $upstream; ping target ${host_ip:-none}"
 if ! ./record-core-cdhash.sh "$helper" "$core" || ! codesign -f -s - -o runtime "$helper"; then
   fail "embed core cdhashes and sign the helper"
   exit 1
@@ -88,6 +118,29 @@ sudo launchctl bootstrap system "$plist" || fail "launchctl bootstrap"
 hello=$("$helper" client hello); echo "$hello"
 check "helper protocol 9 answers as root" "[[ '$hello' == *'version 9'* && '$hello' == *'uid 0'* ]]"
 
+# Tunnel checks that fail in one root process too say nothing about the split.
+fails_of() { sed -n 's/^FAIL  //p' "$1" | sed 's/ ([^)]*)$//' | sort -u; }
+compare() {
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if fails_of logs/tun-root.txt | grep -qxF "$name"; then
+      info "fails without the split too: $name"
+    else
+      fail "fails only split: $name"
+    fi
+  done < <(fails_of logs/tun-split.txt)
+}
+
+section "baseline: the same profile in one root process"
+sudo "$core" run "$here/t86.conf" > logs/root-run.log 2>&1 &
+for _ in $(seq 60); do curl -s -m 2 "http://127.0.0.1:$port/v1/status" | grep -q '"ready":true' && break; sleep 0.5; done
+ps -o pid,user,command -p "$(pgrep -x sluice | head -1)"
+./tun-check.sh > logs/tun-root.txt 2>&1; cat logs/tun-root.txt
+sudo pkill -INT -x sluice
+check "the root process stops" "gone 30"
+./tun-check.sh after || fails=$((fails + 1))
+
 section "a profile the user owns: two processes"
 mark=$(log_mark)
 check "enhanced mode starts" "start '$here/t86.conf'"
@@ -104,7 +157,8 @@ check "the API token belongs to $me" "[ \"\$(stat -f %Su \"\$HOME/Library/Applic
 check "the DNS journal belongs to root" "[ \"\$(stat -f %Su /var/tmp/sluice-dns-backup 2>/dev/null)\" = root ]"
 
 section "enhanced mode through netops"
-./tun-check.sh || fails=$((fails + 1))
+./tun-check.sh > logs/tun-split.txt 2>&1; cat logs/tun-split.txt
+compare
 
 section "only root sees these"
 sudo curl -s -m 10 -o /dev/null https://www.iana.org/
@@ -112,26 +166,31 @@ sleep 1
 check "a root process's connection is identified" "api /v1/connections | python3 -I -c '
 import json, sys
 sys.exit(not any(\"iana.org\" in str(c.get(\"target\")) and str(c.get(\"process_path\") or \"\").endswith(\"/curl\") for c in json.load(sys.stdin)))'"
-check "ping (Echo) through netops's raw socket" "ping -c 2 -t 8 1.1.1.1 > /dev/null"
+ts_target=${host_ip:-1.1.1.1}
 ts=$(sudo python3 -I -c '
-import os, socket, struct, time
+import os, socket, struct, sys, time
 s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP); s.settimeout(4)
 body = struct.pack("!HHIII", os.getpid() & 0xffff, 1, int(time.time() % 86400 * 1000), 0, 0)
 def checksum(b):
     total = sum(struct.unpack("!%dH" % (len(b) // 2), b)); total = (total >> 16) + (total & 0xffff); return ~(total + (total >> 16)) & 0xffff
 packet = struct.pack("!BBH", 13, 0, 0) + body
 packet = struct.pack("!BBH", 13, 0, checksum(packet)) + body
-s.sendto(packet, ("1.1.1.1", 0))
+s.sendto(packet, (sys.argv[1], 0))
 try:
     while True:
         data, _ = s.recvfrom(1024)
         if data[(data[0] & 15) * 4] == 14: print("reply"); break
 except socket.timeout: print("none")
-' 2>&1)
-if [ "$ts" = reply ]; then pass "ICMP Timestamp query answered"; else info "ICMP Timestamp query: $ts (1.1.1.1 may not answer Timestamp)"; fi
+' "$ts_target" 2>&1)
+# macOS answers Timestamp only with net.inet.icmp.timestamp=1 (off by default).
+if [ "$ts" = reply ]; then pass "ICMP Timestamp query answered"; else info "ICMP Timestamp query to $ts_target: $ts (many hosts do not answer Timestamp)"; fi
 check "netops refused nothing the core needed" "! log_since $mark | grep -q 'sluice netops: refused'" "$(log_since "$mark" | grep 'sluice netops: refused' | head -3)"
 
 section "kill switch: the core's group passes, nothing else of $me does"
+iface=$(physical)
+direct_ip=$(dig +short +time=3 +tries=1 example.com A @"$upstream" | grep -E '^[0-9.]+$' | head -1)
+code=$(curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
+check "before the kill switch, $me reaches example.com bound to $iface" "[ '$code' = 200 ]" "HTTP $code, address '$direct_ip'"
 "$helper" client killswitch on
 sleep 3
 rules=$(sudo pfctl -a com.apple/250.SluiceGuard -s rules 2>/dev/null); echo "$rules"
@@ -139,7 +198,9 @@ check "pf passes the core's group" "grep -q '$core_gid' <<< \"\$rules\""
 check "pf passes the core's utun" "grep -q 'on utun' <<< \"\$rules\""
 check "HTTPS through the tunnel still works" "[ \"\$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://example.com/)\" = 200 ]"
 iface=$(physical)
-code=$(curl -s -m 6 --interface "$iface" -o /dev/null -w '%{http_code}' https://1.1.1.1/)
+# The host's own answer for example.com, reached past the tunnel: without the kill switch this
+# works (checked before it went on), with it only the core may leave by $iface.
+code=$(curl -s -m 6 --interface "$iface" --resolve "example.com:443:$direct_ip" -o /dev/null -w '%{http_code}' https://example.com/)
 check "a process of $me bound to $iface is refused" "[ '$code' = 000 ]" "HTTP $code"
 "$helper" client killswitch off
 
@@ -165,7 +226,7 @@ netops=$(netops_pid); child=$(child_pid)
 sudo kill -9 "${netops:-1}"
 check "the core exits within 5 s of netops" "(for _ in \$(seq 10); do kill -0 ${child:-1} 2>/dev/null || exit 0; sleep 0.5; done; exit 1)"
 sleep 2
-check "the helper restored DNS" "! scutil --dns | grep -q 'nameserver\[[0-9]*\] : 198.18.0.2'"
+check "the helper restored DNS" "! scutil --dns | grep -q 'nameserver\[[0-9]*\] : 100.100.0.2\$'"
 check "no split routes stay" "! netstat -rn -f inet | grep -E '^(0/1|128.0/1) ' | grep -q utun"
 leftover=$(netstat -rn -f inet | awk '$1 == "default" && $3 ~ /I/')
 [ -n "$leftover" ] && info "a scoped default route stays after SIGKILL of netops (nothing is left to remove it): $leftover"

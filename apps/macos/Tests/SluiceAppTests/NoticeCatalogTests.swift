@@ -114,7 +114,7 @@ final class NoticeCatalogTests: XCTestCase {
             C.killSwitchHeld, C.killSwitchOn, C.killSwitchOff, C.licenseStale, C.licenseExpired, C.licenseSignIn,
             C.updateAvailable("2.0.6", notes: nil), C.updateReady, C.updateInstalled, C.updateCheckFailed(raw: "x"), C.crashReported,
             C.claudeFolderKept("测试"), C.claudeRestoreFailed(nil), C.claudeSwitchFailed(nil),
-            C.claudeSessionsShared, C.claudeSessionsShareFailed(raw: "x"), C.claudeSessionsSetAside(2),
+            C.claudeSessionsShared, C.claudeSessionsShareFailed(raw: "x"), C.claudeSessionsSetAside(2), C.claudeSessionsUnsaved(3, raw: "x"),
             C.claudeQuota(title: "Claude 额度即将用尽", reason: nil, exhausted: false, key: "k"),
         ]
     }

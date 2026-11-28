@@ -44,12 +44,10 @@ enum ClaudeDesktopSession {
             _ = focusRunningApplication()
             return
         }
-        // With Claude closed, every account gets the same Code sessions, so a session left when
-        // one account ran out continues on this one.
-        await shareCodeSessions(in: layout)
-        // This account's folders then move into Claude's own place, so Claude opened any way
-        // later (Dock, Spotlight, at login) comes up on it too.
+        // This account's folders move into Claude's own place, so Claude opened any way later
+        // (Dock, Spotlight, at login) comes up on it too.
         var arguments: [String] = []
+        var opening = layout.claude
         do {
             try await activate(id, in: layout)
         } catch let failure as ClaudeDataLayout.Failure {
@@ -59,8 +57,12 @@ enum ClaudeDesktopSession {
             if directory != layout.claude {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 arguments = ["--user-data-dir=\(directory.resolvingSymlinksInPath().path)"]
+                opening = directory
             }
         }
+        // Every account's Code sessions then move into the folder Claude opens, so a session
+        // left when one account ran out continues on this one.
+        await gatherCodeSessions(into: opening, in: layout)
         let configuration = NSWorkspace.OpenConfiguration()
         if !arguments.isEmpty {
             configuration.arguments = arguments
@@ -81,26 +83,30 @@ enum ClaudeDesktopSession {
         _ = app.activate()
     }
 
-    /// Gives every saved account one list of Code sessions (see `ClaudeCodeSessionShare`), or,
-    /// turned off, separate lists again. Only while Claude is closed; a failure leaves the switch
-    /// going and is retried next time. Checks the folders as moving them does (nothing runs
-    /// from them), waiting up to 10 s for what Claude started to exit.
-    private static func shareCodeSessions(in layout: ClaudeDataLayout) async {
+    /// Moves the one list of Code sessions into the folder Claude opens next (see
+    /// `ClaudeCodeSessions`), or, turned off, only removes links an earlier version made. Only
+    /// while Claude is closed; a failure leaves the switch going and is retried next time. Checks
+    /// the folders as moving them does (nothing runs from them), waiting up to 10 s for what
+    /// Claude started to exit.
+    private static func gatherCodeSessions(into folder: URL, in layout: ClaudeDataLayout) async {
         guard applications.isEmpty else { return }
-        let enabled = ClaudeCodeSessionShare.enabled, folders = layout.accountFolders
-        let share = ClaudeCodeSessionShare(support: layout.support)
+        let enabled = ClaudeCodeSessions.enabled, folders = layout.accountFolders
+        let sessions = ClaudeCodeSessions(support: layout.support)
         // Claude's helpers and the Claude Code it started may take a moment to exit after it quits.
-        var outcome: Result<ClaudeCodeSessionShare.Result, Error> = .success(.init())
+        var outcome: Result<ClaudeCodeSessions.Result, Error> = .success(.init())
         for attempt in 0..<20 {
             outcome = await Task.detached(priority: .userInitiated) {
-                Result { enabled ? try share.share(folders) : ClaudeCodeSessionShare.Result(linked: 0, moved: try share.unshare(folders)) }
+                Result {
+                    enabled ? try sessions.gather(into: folder, from: folders)
+                        : ClaudeCodeSessions.Result(unlinked: try sessions.separate(folders))
+                }
             }.value
             guard case .failure(ClaudeDataLayout.Failure.inUse) = outcome, attempt < 19, applications.isEmpty else { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
         switch outcome {
         case .success(let result):
-            if enabled, result.linked + result.repaired > 0 { AppEvents.shared.post(NoticeCatalog.claudeSessionsShared) }
+            if enabled, result.unlinked > 0 { AppEvents.shared.post(NoticeCatalog.claudeSessionsShared) }
             if result.setAside > 0 { AppEvents.shared.post(NoticeCatalog.claudeSessionsSetAside(result.setAside)) }
         case .failure(let error):
             AppEvents.shared.post(NoticeCatalog.claudeSessionsShareFailed(raw: error.localizedDescription))
@@ -142,8 +148,10 @@ enum ClaudeDesktopSession {
     @discardableResult
     static func makeDefault(_ id: UUID?) async -> Bool {
         guard applications.isEmpty, let layout = try? layout() else { return false }
-        await shareCodeSessions(in: layout)
-        do { try await activate(id, in: layout); return true } catch { return false }
+        let moved: Bool
+        do { try await activate(id, in: layout); moved = true } catch { moved = false }
+        await gatherCodeSessions(into: layout.claude, in: layout)
+        return moved
     }
 
     /// Whether an ordinary launch opens `id` (its folders are in Claude's place).
