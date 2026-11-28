@@ -49,8 +49,8 @@ struct ExtensionsView: View {
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
     @State private var page = ExtensionPage.chatGPT
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
 
     /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
     @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil) {

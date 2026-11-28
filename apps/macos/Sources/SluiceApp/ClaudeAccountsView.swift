@@ -39,8 +39,8 @@ struct ClaudeAccountsView: View {
     @State private var label = ""
     @State private var pendingLogin: UUID?
     @ObservedObject private var tokens = TokenUsageStore.shared
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = false
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = false
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
 
     private var profiles: [Profile] {
         (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []

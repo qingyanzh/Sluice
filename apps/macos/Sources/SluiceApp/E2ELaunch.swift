@@ -60,8 +60,22 @@ struct E2ELaunch {
                     nodeTests: environment["SLUICE_E2E_NODE_TESTS"].map { URL(fileURLWithPath: $0) })
     }
 
+    /// Domains of earlier runs. A run cannot reliably remove its own: cfprefsd writes the
+    /// emptied domain back after the file is deleted (an empty 42-byte plist), and a run that
+    /// is killed never gets to try, so ~/Library/Preferences filled with thousands of them.
+    /// Each launch removes those older than ten minutes, leaving runs still going alone.
+    static func sweepEarlierRuns(in folder: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences"),
+                                 now: Date = Date()) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("dev.sluice.e2e.") && file.pathExtension == "plist" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? now
+            if now.timeIntervalSince(modified) > 600 { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
     /// No normal app preferences are read or written by a screenshot launch.
     func preferences() -> UserDefaults {
+        Self.sweepEarlierRuns()
         let defaults = UserDefaults(suiteName: preferenceDomain)!
         // Argument/registration volatile domains are shared across UserDefaults
         // instances. A unique suite keeps this fixture isolated even in unit tests.

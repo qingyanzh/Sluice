@@ -183,7 +183,7 @@ async fn proxy(
         None => format!("{}/{}", g.config.upstream, path),
     };
     let mut upstream = g.client.request(method, url).body(body);
-    for name in [header::CONTENT_TYPE, header::ACCEPT_LANGUAGE, header::AUTHORIZATION, header::COOKIE, header::IF_NONE_MATCH] {
+    for name in [header::CONTENT_TYPE, header::ACCEPT_LANGUAGE, header::AUTHORIZATION, header::COOKIE, header::IF_NONE_MATCH, header::USER_AGENT] {
         if let Some(v) = headers.get(&name) {
             upstream = upstream.header(name, v);
         }

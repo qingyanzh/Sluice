@@ -1477,9 +1477,14 @@ fn split_target(target: &str) -> (String, u16) {
 /// Whether a socket's peer is out on the internet: not this Mac, the local network, a
 /// multicast group, or Sluice's own fake addresses.
 /// Sluice's own range: the fake addresses and the tunnel's address (198.18.0.0/15 by default).
+/// The tunnel's own addresses: the fake-IP range and, for IPv6 routed into the tunnel, the
+/// utun's IPv6 network (`sysnet::TUN_ADDR6`). Missing the latter, every IPv6 connection the
+/// tunnel took but Sluice no longer carried (a dial that failed, a core restart) was reported
+/// as reaching a guarded service "without passing through Sluice".
 fn in_tunnel(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
     let ip = crate::process::canonical(ip);
     fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
+        || format!("{}/64", crate::sysnet::TUN_ADDR6).parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
 }
 
 fn leaves_for_internet(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
@@ -2251,6 +2256,7 @@ mod tests {
             flow(11, "127.0.0.1:50005", "127.0.0.1:6152"),        // to Sluice's proxy
             flow(10, "198.18.0.1:50006", "149.154.167.51:443"),   // carried through the tunnel
             flow(10, "198.18.0.1:50008", "149.154.167.51:443"),   // through the tunnel of a core before a restart
+            flow(10, "[fdfe:dcba:9876::1]:50009", "[2001:67c:4e8:f004::9]:443"), // IPv6 into the tunnel, not carried
             flow(99, "192.168.1.5:50007", "149.154.167.51:443"),  // Sluice itself
         ];
         let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();

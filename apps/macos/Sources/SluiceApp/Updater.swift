@@ -36,6 +36,18 @@ final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
               let url = URL(string: value) else { return nil }
         return UpdateFeed.selected(url, appleSilicon: UpdateFeed.appleSilicon).absoluteString
     }
+
+    /// With automatic updates on, Sparkle downloads in the background and talks to no user
+    /// driver: the update waited silently for the next quit, which for an app that stays in
+    /// the menu bar could be weeks, so a release looked as if it was never offered. Announce
+    /// it and let the person install it right away.
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        let version = item.displayVersionString
+        let notes = SluiceUpdateDriver.plainText(item.itemDescription)
+        MainActor.assumeIsolated { Updater.shared.downloaded(version: version, notes: notes, install: immediateInstallHandler) }
+        return true
+    }
 }
 
 struct UpdateInfo: Equatable {
@@ -78,6 +90,8 @@ final class Updater: ObservableObject {
     @Published var availableVersion: String?
     /// Whether that version is already downloaded and installs when Sluice quits.
     @Published var availableReady = false
+    /// Installs the downloaded version now and relaunches (set while one waits for quit).
+    private var installDownloaded: (() -> Void)?
     /// Download and install updates without asking (Sparkle's automatic updates).
     @Published var automaticUpdates = false {
         didSet { if updater?.automaticallyDownloadsUpdates != automaticUpdates { updater?.automaticallyDownloadsUpdates = automaticUpdates } }
@@ -112,9 +126,20 @@ final class Updater: ObservableObject {
     }
 
     func checkForUpdates() {
+        // A version already downloaded in the background installs now.
+        if let installDownloaded { installDownloaded(); return }
         // A version already found in the background opens straight away.
         if availableVersion != nil, driver.presentPending() { return }
         updater?.checkForUpdates()
+    }
+
+    /// An update automatic updates downloaded: shown in settings, the menu and the events.
+    func downloaded(version: String, notes: String, install: @escaping () -> Void) {
+        installDownloaded = install
+        availableVersion = version
+        availableReady = true
+        AppEvents.shared.post(NoticeCatalog.updateDownloaded(version, notes: notes.isEmpty ? nil : notes),
+                              action: .init(title: L("立即安装")) { install() })
     }
 
     /// Opens the waiting update found in the background.

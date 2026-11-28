@@ -174,6 +174,13 @@ fn preferred_udp_addr(addrs: &[SocketAddr]) -> Option<SocketAddr> {
     addrs.iter().copied().find(SocketAddr::is_ipv4).or_else(|| addrs.first().copied())
 }
 
+/// A send that cannot reach its destination from here at all (no route, no source address,
+/// a refusal reported back), as opposed to a datagram merely lost on the way.
+fn unreachable(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NetworkUnreachable | std::io::ErrorKind::HostUnreachable
+        | std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NetworkDown)
+}
+
 pub fn direct() -> UdpPipe {
     direct_bound(crate::util::binding())
 }
@@ -219,6 +226,9 @@ fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: boo
                     if slot.is_none() {
                         let sock = match udp_socket(&addr) {
                             Ok(s) => Arc::new(s),
+                            // Nothing came back yet and this host cannot be reached at all: end the
+                            // association, so the side that opened it can tell its client so.
+                            Err(e) if received == 0 && unreachable(&e) => { debug!("UDP direct {addr}: {e}; closing"); break }
                             Err(e) => { debug!("UDP direct {addr}: socket: {e}"); continue }
                         };
                         let (sock2, back) = (sock.clone(), back_tx.clone());
@@ -240,6 +250,7 @@ fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: boo
                     }
                     if let Err(e) = slot.as_ref().unwrap().send_to(&p.data, addr).await {
                         debug!("UDP direct {} via {addr}: send: {e}", p.addr);
+                        if received == 0 && unreachable(&e) { break }
                     }
                     sent += 1;
                 }

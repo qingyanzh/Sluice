@@ -74,6 +74,12 @@ async fn serve_tcp_dns(mut tcp: IpStackTcpStream, fake: Arc<FakeDns>) -> Result<
     }
 }
 
+/// One TCP connection from the tunnel. The client's SYN is answered only once the connection
+/// onward is open (`IpStackTcpStream::accept`, vendor/ipstack): when the destination cannot be
+/// reached (no route, a node down, a REJECT rule) the client gets an RST at once, as from the
+/// real network, and can try another address or family. Only a connection whose destination
+/// needs its first bytes read (a lost fake address, a name to sniff, MITM) completes the
+/// handshake first; if it then cannot be carried, dropping the stream resets it.
 async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<FakeDns>) {
     if tcp.peer_addr() == SocketAddr::new(IpAddr::V4(fake.addr(2)), 53) {
         let _ = tokio::time::timeout(Duration::from_secs(30), serve_tcp_dns(tcp, fake)).await;
@@ -106,8 +112,8 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         Ok(target) => target,
         Err(error) => { debug!("TUN {src} -> {raw}: {error:#}"); return; }
     };
-    let mut tcp = crate::mitm::Prefixed::new(prefix, tcp);
     if let Some(kind) = crate::mitm::intercept_for(&router, &target) {
+        let tcp = crate::mitm::Prefixed::new(prefix, tcp);
         let r = match kind {
             crate::mitm::Intercept::Tls => crate::mitm::serve_tls(tcp, router, target.clone(), ConnInfo::new(Proto::Https, Some(src), None, port)).await,
             crate::mitm::Intercept::PlainHttp => {
@@ -123,6 +129,8 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     ctx.sniffed_domain = sniffed_domain;
     match router.dispatch_with(&target, &ctx).await {
         Ok(Some(mut up)) => {
+            tcp.accept();
+            let mut tcp = crate::mitm::Prefixed::new(prefix, tcp);
             if let Err(e) = tokio::io::copy_bidirectional(&mut tcp, &mut up).await {
                 debug!("{target}: {e}");
             }
@@ -236,10 +244,16 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let mut ctx = ConnInfo::new(proto, Some(udp.local_addr()), None, dst.port());
     ctx.sniffed_domain = sniffed_domain;
     ctx.stun = initial.first().is_some_and(|data| crate::guard::is_stun_request(data));
+    // Not carried (a REJECT rule, an outbound that cannot open): say so, as a real host would,
+    // so the app stops sending rather than waiting for replies (`IpStackUdpStream::refuse`).
     let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
+        let _ = udp.refuse();
         return Ok(());
     };
-    let mut pipe = router.open_udp(&decision.outbound, &target).await?;
+    let mut pipe = match router.open_udp(&decision.outbound, &target).await {
+        Ok(pipe) => pipe,
+        Err(error) => { let _ = udp.refuse(); return Err(error); }
+    };
     let live = crate::live::UdpLive::new(router.udp_meta(&target, &ctx, &decision));
     debug!("TUN UDP {} -> {target}: flow open", udp.local_addr());
     let (mut sent, mut received) = (0u64, 0u64);
@@ -270,6 +284,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                     last_activity = tokio::time::Instant::now();
                     if pipe.tx.send(Packet { addr: target.clone(), data: buf[..n].to_vec() }).await.is_err() {
                         debug!("TUN UDP {target}: outbound stopped accepting packets");
+                        if received == 0 { let _ = udp.refuse(); }
                         break Ok(());
                     }
                     if sent == 0 { debug!("TUN UDP {target}: first packet queued ({n} bytes)"); }
@@ -286,7 +301,8 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                         crate::stats::add_down(p.data.len());
                         live.add(0, p.data.len());
                     }
-                    None => break Ok(()),
+                    // The outbound gave up before any reply: the destination is out of reach.
+                    None => { if received == 0 { let _ = udp.refuse(); } break Ok(()) }
                 },
             }
         }
@@ -345,6 +361,96 @@ pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An IPv4 SYN `src -> dst` with sequence number 1000.
+    fn syn(src: SocketAddr, dst: SocketAddr) -> Vec<u8> {
+        let (IpAddr::V4(s), IpAddr::V4(d)) = (src.ip(), dst.ip()) else { unreachable!() };
+        let mut tcp = vec![0u8; 20];
+        tcp[0..2].copy_from_slice(&src.port().to_be_bytes());
+        tcp[2..4].copy_from_slice(&dst.port().to_be_bytes());
+        tcp[4..8].copy_from_slice(&1000u32.to_be_bytes());
+        tcp[12] = 5 << 4;
+        tcp[13] = 0x02;
+        tcp[14..16].copy_from_slice(&65535u16.to_be_bytes());
+        let mut pseudo = [s.octets(), d.octets()].concat();
+        pseudo.extend_from_slice(&[0, 6, 0, 20]);
+        pseudo.extend_from_slice(&tcp);
+        tcp[16..18].copy_from_slice(&crate::icmp::checksum(&pseudo).to_be_bytes());
+        let mut ip = vec![0x45, 0, 0, 40, 0, 0, 0x40, 0, 64, 6, 0, 0];
+        ip.extend_from_slice(&s.octets());
+        ip.extend_from_slice(&d.octets());
+        let sum = crate::icmp::checksum(&ip);
+        ip[10..12].copy_from_slice(&sum.to_be_bytes());
+        ip.extend_from_slice(&tcp);
+        ip
+    }
+
+    /// The first TCP segment the stack writes back: (flags, acknowledgment number).
+    async fn answer(wire: &mut tokio::io::DuplexStream) -> (u8, u32) {
+        let mut buf = vec![0u8; 1500];
+        let n = tokio::time::timeout(Duration::from_secs(3), wire.read(&mut buf)).await.expect("an answer").unwrap();
+        let ihl = usize::from(buf[0] & 0x0f) * 4;
+        assert!(n >= ihl + 20 && buf[9] == 6, "a TCP segment");
+        (buf[ihl + 13], u32::from_be_bytes(buf[ihl + 8..ihl + 12].try_into().unwrap()))
+    }
+
+    async fn connect_through_tunnel(rules: &str, dst: SocketAddr) -> (u8, u32) {
+        let router = Arc::new(Router::new(&crate::config::Config::parse(rules).unwrap()).unwrap());
+        let fake = Arc::new(FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]));
+        let (device, mut wire) = tokio::io::duplex(65536);
+        let mut stack = IpStack::new(IpStackConfig::default(), device);
+        wire.write_all(&syn("10.0.0.5:40001".parse().unwrap(), dst)).await.unwrap();
+        let IpStackStream::Tcp(tcp) = stack.accept().await.unwrap() else { panic!("TCP") };
+        tokio::spawn(handle_tcp(tcp, router, fake));
+        answer(&mut wire).await
+    }
+
+    /// A destination the tunnel cannot reach is refused before the handshake, so the app's
+    /// connect fails at once (it used to complete and then hang: WeChat's IPv6 image servers
+    /// on a network without routable IPv6 never fell back to IPv4).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unreachable_destination_is_refused_before_the_handshake() {
+        let (flags, ack) = connect_through_tunnel("[Rule]\nFINAL,REJECT", "203.0.113.9:9".parse().unwrap()).await;
+        assert_eq!(flags & 0x16, 0x14, "RST|ACK, no SYN: {flags:#x}");
+        assert_eq!(ack, 1001, "acknowledges the SYN");
+        // Nothing listens on this port: DIRECT fails to connect, and the app hears so.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let (flags, _) = connect_through_tunnel("[Rule]\nFINAL,DIRECT", closed).await;
+        assert_eq!(flags & 0x16, 0x14, "refused: {flags:#x}");
+    }
+
+    /// A UDP flow that is not carried is answered with port unreachable quoting the flow.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn udp_that_is_not_carried_is_answered_with_unreachable() {
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,REJECT").unwrap()).unwrap());
+        let fake = Arc::new(FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]));
+        let (device, mut wire) = tokio::io::duplex(65536);
+        let mut stack = IpStack::new(IpStackConfig::default(), device);
+        let (src, dst): (SocketAddr, SocketAddr) = ("10.0.0.5:43300".parse().unwrap(), "203.0.113.9:5000".parse().unwrap());
+        wire.write_all(&query(src, dst)).await.unwrap();
+        let IpStackStream::Udp(flow) = stack.accept().await.unwrap() else { panic!("UDP") };
+        tokio::spawn(handle_udp(flow, router, fake, 1500));
+        let mut buf = vec![0u8; 1500];
+        let n = tokio::time::timeout(Duration::from_secs(3), wire.read(&mut buf)).await.expect("an answer").unwrap();
+        assert_eq!(buf[9], 1, "ICMP");
+        assert_eq!((buf[20], buf[21]), (3, 3), "port unreachable");
+        assert_eq!(crate::icmp::checksum(&buf[20..n]), 0);
+        assert_eq!(&buf[28 + 12..28 + 20], &[[10, 0, 0, 5], [203, 0, 113, 9]].concat()[..], "quotes the flow's addresses");
+        assert_eq!(&buf[48..52], &[&43300u16.to_be_bytes()[..], &5000u16.to_be_bytes()[..]].concat()[..], "and ports");
+    }
+
+    /// A reachable one is answered only once the connection onward is open.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_handshake_completes_once_the_destination_answers() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dst = listener.local_addr().unwrap();
+        let accepted = tokio::spawn(async move { listener.accept().await.map(|_| std::time::Instant::now()) });
+        let (flags, ack) = connect_through_tunnel("[Rule]\nFINAL,DIRECT", dst).await;
+        let answered = std::time::Instant::now();
+        assert_eq!(flags & 0x16, 0x12, "SYN|ACK: {flags:#x}");
+        assert_eq!(ack, 1001);
+        assert!(accepted.await.unwrap().unwrap() <= answered, "the destination first");
+    }
 
     fn query(src: SocketAddr, dst: SocketAddr) -> Vec<u8> {
         let (IpAddr::V4(src_ip), IpAddr::V4(dst_ip)) = (src.ip(), dst.ip()) else { unreachable!() };

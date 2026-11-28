@@ -103,6 +103,8 @@ proptest = "1"
 h3 = { path = "vendor/h3" }
 # h3-quinn 0.0.10 completes `finish` before the peer acknowledged the upload (see SLUICE-PATCH.md).
 h3-quinn = { path = "vendor/h3-quinn" }
+# ipstack 1.0.1 answers every SYN at once and abandons a dropped session silently (see SLUICE-PATCH.md).
+ipstack = { path = "vendor/ipstack" }
 
 [[bench]]
 name = "perf"

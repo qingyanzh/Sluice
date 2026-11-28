@@ -8,6 +8,20 @@ final class E2ELaunchTests: XCTestCase {
          "-SluiceE2EPane", pane, "-SluiceE2EReady", "/tmp/e2e/ready.json"]
     }
 
+    func testEarlierRunsPreferenceFilesAreSweptButRecentAndOtherOnesKept() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let now = Date()
+        for (name, age) in [("dev.sluice.e2e.OLD.plist", 3600.0), ("dev.sluice.e2e.RUNNING.plist", 60), ("dev.sluice.Sluice.plist", 3600)] {
+            let file = folder.appendingPathComponent(name)
+            try Data().write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: file.path)
+        }
+        E2ELaunch.sweepEarlierRuns(in: folder, now: now)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["dev.sluice.Sluice.plist", "dev.sluice.e2e.RUNNING.plist"])
+    }
+
     func testNormalLaunchIgnoresAllScreenshotArguments() {
         for env in [[:], ["SLUICE_E2E": "1"], ["GITHUB_ACTIONS": "true"]] {
             XCTAssertNil(E2ELaunch.parse(arguments: arguments(), environment: env))

@@ -239,6 +239,39 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX guard_usage_preset ON guard_usage(preset, last_seen);
     "#,
+    // 15: website visits (`visits.rs`): daily totals only. `site_salt` and `site_seen` hold
+    // the current day's random key and visitor digests and are emptied when the day ends.
+    r#"
+    CREATE TABLE site_days (
+        day         INTEGER PRIMARY KEY,
+        views       INTEGER NOT NULL DEFAULT 0,
+        visitors    INTEGER NOT NULL DEFAULT 0,
+        downloads   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE site_pages (
+        day         INTEGER NOT NULL,
+        path        TEXT NOT NULL,
+        views       INTEGER NOT NULL DEFAULT 0,
+        visitors    INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, path)
+    );
+    CREATE TABLE site_sources (
+        day         INTEGER NOT NULL,
+        source      TEXT NOT NULL,
+        visits      INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, source)
+    );
+    CREATE TABLE site_seen (
+        day         INTEGER NOT NULL,
+        scope       TEXT NOT NULL,
+        visitor     BLOB NOT NULL,
+        PRIMARY KEY (day, scope, visitor)
+    ) WITHOUT ROWID;
+    CREATE TABLE site_salt (
+        day         INTEGER PRIMARY KEY,
+        salt        BLOB NOT NULL
+    );
+    "#,
 ];
 
 #[derive(Debug, Clone)]
