@@ -546,7 +546,18 @@ a faint light edge on dark matte cards, where a shadow does not show); the prima
 its glow grows. Check hover in the `interaction-states` snapshot (`previewHover` draws every style
 as if the pointer were over it), never by eye on a 1x image.
 
-Groups inside a hero card (the getting-started checklist) are hairline panels, never cards.
+Groups inside a hero card (the getting-started row) are hairline panels, never cards.
+
+Notices (`Notice`): a label-weight title (`DS.labelStrong`), one line of why, actions on the
+page's control fill, so a secondary button keeps its edge on the tinted surface in both
+appearances. A notice about a measured quantity shows the quantity, not a sentence about it:
+the quota alert (`ClaudeQuotaNotice`) is the window and whose it is, a bar with what is left and
+when it resets, then the suggestion; its button says the act ("切换账号"), the line above names
+the target. Event times are to the minute.
+
+The getting-started guide is a window of its own (`GuideWindow`): each step says why and how,
+and "带我去" opens the page and rings the control to use (`guideAnchor`): an accent ring that
+settles in once and holds still until the control is used or the step is done.
 
 Motion:
 

@@ -260,6 +260,11 @@ struct PolicyView: View {
             }
         }
         .onPageVisibility { if $0 { refreshText() } }
+        .onChange(of: core.requestedGroupEdit, initial: true) { _, name in
+            guard let name else { return }
+            core.requestedGroupEdit = nil
+            editGroup(named: name)
+        }
         .task(id: "\(core.configPath)|\(core.state == .running)") {
             refreshText()
             if core.state != .running { await core.loadNodeCatalog() }
@@ -358,6 +363,15 @@ struct PolicyView: View {
         if text != fresh { text = fresh; document = StructuredConfig(fresh) }
         draft.refresh(path: core.configPath, disk: fresh)
     }
+    /// Opens the editor for a group named by a notice. A group this profile does not own (a
+    /// template's or an import's) has no editor of its own; the page is shown instead.
+    private func editGroup(named name: String) {
+        let snapshot = core.readConfig()
+        guard organization.source(of: name) == nil,
+              let original = StructuredConfig(snapshot).groups.first(where: { $0.value.name == name })?.value else { return }
+        editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: original, originalName: original.name, knownGroups: core.policyGroups)
+    }
+
     private func edit(_ group: PolicyGroup?) {
         let snapshot = core.readConfig()
         let original = group.flatMap { selected in StructuredConfig(snapshot).groups.first { $0.value.name == selected.group }?.value }

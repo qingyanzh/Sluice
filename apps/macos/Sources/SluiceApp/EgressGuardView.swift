@@ -51,8 +51,9 @@ struct EgressGuardView: View {
             }
             // The status card below already says what is missing; a separate call-out is only
             // worth its row when it carries the fix (turning on enhanced mode).
-            if let gap = core.strictModeGap, !core.summary.enhancedMode {
-                Notice(tone: DS.warn, icon: "exclamationmark.shield", title: L("严格模式尚未完全生效"), detail: gap) {
+            if let gap = core.guardCoverageGap, !core.summary.enhancedMode {
+                Notice(tone: DS.warn, icon: "exclamationmark.shield",
+                       title: core.strictModeGap != nil ? L("严格模式尚未完全生效") : L("出口守护部分生效"), detail: gap) {
                     Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)
                 }
             }
@@ -443,6 +444,7 @@ struct EgressGuardView: View {
         return Button { addingFromList = true } label: { Label("添加守护", systemImage: "plus") }
             .buttonStyle(PrimaryCapsuleStyle(chevron: true)).fixedSize()
             .disabled(!core.canChangeProfile)
+            .guideAnchor(.addGuard)
             .solidPopover(isPresented: $addingFromList, arrowEdge: .bottom) {
                 AddGuardList(common: open.filter(\.isCommon), more: open.filter { !$0.isCommon }, showsMore: $showingMoreInList,
                              choose: { preset in addingFromList = false; startAdding(preset) },

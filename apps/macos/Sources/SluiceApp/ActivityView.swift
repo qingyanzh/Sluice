@@ -132,7 +132,7 @@ struct ActivityView: View {
                 Rectangle().fill(DS.hairline).frame(width: 1, height: 32)
                 // The warning goes beside the label, so the value stays whole instead of truncating.
                 fact("接管方式", proxyWithoutCore ? L("系统代理") : takeoverText, note: proxyWithoutCore ? L("内核未运行") : nil, icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network",
-                     tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { pane = .overview }
+                     tone: proxyWithoutCore ? DS.warn : (core.displayedSystemProxyOn || core.displayedEnhancedModeOn) ? DS.accent : nil) { SettingsWindowPane.network.select(); pane = .overview }
             }
             .padding(.horizontal, -16)
         }
@@ -166,7 +166,8 @@ struct ActivityView: View {
     private var takeoverText: String {
         if proxyWithoutCore { return L("系统代理 · 内核未运行") }
         switch (core.displayedSystemProxyOn, core.displayedEnhancedModeOn) {
-        case (true, true): return L("系统代理 + 增强模式")
+        // Enhanced mode sets the system proxy as part of itself; it is one takeover, not two.
+        case (true, true): return L("增强模式")
         case (false, true): return L("增强模式")
         case (true, false): return L("系统代理")
         case (false, false): return L("未接管")

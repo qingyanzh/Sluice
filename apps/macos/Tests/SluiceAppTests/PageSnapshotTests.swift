@@ -35,6 +35,16 @@ final class PageSnapshotTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        // The IP card shows fixed answers, not this Mac's network: its addresses and the timing
+        // of a real lookup made the activity page differ from run to run.
+        core.ipLookup = { family in
+            guard family == .ipv4 else { throw URLError(.cannotConnectToHost) }
+            return PublicIPInfo(ip: "203.0.113.8", country: "美国", countryCode: "US", region: "加利福尼亚", regionCode: "CA", city: "圣何塞",
+                                isp: "Example Networks", policy: "DIRECT", provider: "test")
+        }
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        // Nor this Mac's system proxy: the pages draw a Mac with none set.
+        core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
         // Fixed times, so the log page draws the same on every run.
         core.appendLog(time: "09:41:00", level: "INFO", message: "HTTPS chatgpt.com:443 (ChatGPT) -> Proxy [DOMAIN-SUFFIX,chatgpt.com] via HK")
         core.appendLog(time: "09:41:01", level: "WARN", message: "dns: upstream 1.1.1.1 timed out, using 8.8.8.8")
@@ -117,6 +127,9 @@ final class PageSnapshotTests: XCTestCase {
                 }
             }.padding(24).frame(width: 760, alignment: .leading))),
             ("status-orbs", AnyView(Self.statusOrbs())),
+            ("notices", AnyView(Self.notices())),
+            ("events", AnyView(Self.eventList())),
+            ("guide", AnyView(GuideWindow().frame(width: 420, height: 640))),
             ("interaction-states", AnyView(Self.interactionStates())),
             ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
             ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
@@ -225,6 +238,46 @@ final class PageSnapshotTests: XCTestCase {
             }
         }
         .padding(24).frame(width: 1180, alignment: .leading)
+    }
+
+    /// The bell's event list with the kinds of events people meet: a quota alert, a leak, a core
+    /// that ended, an action that failed, a subscription update and a status line.
+    @MainActor static func eventList() -> some View {
+        let events = AppEvents()
+        let at = tokenNow
+        _ = events.post(NoticeCatalog.proxyListening(http: "127.0.0.1:6252", socks: "127.0.0.1:6253"), now: at.addingTimeInterval(-3_600))
+        _ = events.post(NoticeCatalog.subscriptionUpdated("RESIP", summary: "28 个节点", leftOut: false), now: at.addingTimeInterval(-1_800))
+        _ = events.post(NoticeCatalog.actionFailed("更新订阅", raw: "connect to sub.example.com:443: timed out"), now: at.addingTimeInterval(-900))
+        _ = events.post(NoticeCatalog.coreExited(status: 1), now: at.addingTimeInterval(-600))
+        _ = events.post(NoticeCatalog.guardLeak(app: "Codex", guard: "ChatGPT", remote: "103.252.115.53:443", enhanced: false, key: "chatgpt.codex"), now: at.addingTimeInterval(-300))
+        let advice = ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: at.addingTimeInterval(8_040), target: "b", targetRemaining: 64)
+        let text = ClaudeQuotaWatch.text(advice, label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, now: at)
+        _ = events.post(NoticeCatalog.claudeQuota(title: text.title, reason: text.hint, exhausted: false, key: advice.identity), now: at)
+        return AppEventsView(events: events, showLogs: {}).fixedSize(horizontal: true, vertical: false).padding(12).background(DS.sheet)
+    }
+
+    /// The in-page notices in their real uses: a quota near its line and used up (accounts page),
+    /// a partial guard (guard page), a failure with a close button and a sign-in wait.
+    static func notices() -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: tokenNow.addingTimeInterval(8_040),
+                                                        target: "b", targetRemaining: 64),
+                              label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, switchAccount: {}, now: tokenNow)
+            ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .week, used: 100, resetsAt: tokenNow.addingTimeInterval(200_000),
+                                                        target: nil, targetRemaining: nil),
+                              label: { _ in "alex@example.com" }, switchAccount: nil, now: tokenNow)
+            Notice(tone: DS.warn, icon: "exclamationmark.shield", title: "出口守护部分生效",
+                   detail: "未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现") {
+                Button("开启增强模式") {}.glassButton(prominent: true)
+            }
+            Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: "扩展操作未完成", detail: "无法写入扩展目录：权限不足") {
+                Button("关闭") {}.glassButton()
+            }
+            Notice(tone: DS.info, icon: "person.crop.circle", title: "请在 Claude 完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
+                Button("取消等待") {}.glassButton()
+            }
+        }
+        .padding(24).frame(width: 860, alignment: .leading)
     }
 
     /// Every control and tappable surface at rest and under the pointer, side by side: hover is

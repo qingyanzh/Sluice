@@ -471,14 +471,18 @@ struct Notice<Actions: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             AlertBadge(tone: tone, icon: icon.replacingOccurrences(of: ".triangle.fill", with: "").replacingOccurrences(of: ".fill", with: ""))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.heading).foregroundStyle(DS.ink)
+            // A notice sits among cards and must not outweigh them: the title is a label, not
+            // a heading; the detail says why in one line.
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(DS.labelStrong).foregroundStyle(DS.ink)
                 Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            HStack(spacing: 8) { actions }
+            // Buttons take the page's control fill, not the card's: on the tinted surface (and on
+            // dark matte cards) a card-filled button had no edge and read as plain words.
+            HStack(spacing: 8) { actions }.environment(\.onCard, false)
         }
-        .padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 14)
+        .padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
         .modifier(AlertSurface(tone: tone))
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -980,8 +984,10 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
             // Aurora dark: a matte fill, no rim and no glass, as controls on iOS dark cards.
             // Lifted under the pointer: the stronger well and a faint light edge, which on a dark
             // card is what the eye reads as "raised" (a shadow does not show on near-black).
+            // A faint light edge at rest too: on a tinted surface (a notice) the fill alone matched
+            // the background and the button read as plain words.
             content.background(lifted ? DS.wellStrong : DS.controlFill(onCard: onCard), in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(lifted ? 0.13 : 0), lineWidth: 1))
+                .overlay(shape.strokeBorder(Color.white.opacity(lifted ? 0.14 : 0.07), lineWidth: 1))
         } else {
             glassy(content)
         }

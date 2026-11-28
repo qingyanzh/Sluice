@@ -53,7 +53,16 @@ if route -n get -inet6 default 2>/dev/null | grep -q "gateway:"; then
     code6=$(curl -6 -s -m 10 -o /dev/null -w '%{http_code}' https://ipv6.google.com/)
     check "HTTPS over IPv6 through the TUN" "[ '$code6' != 000 ]" "HTTP $code6"
 else
-    echo "SKIP  IPv6 checks (no IPv6 default route here)"
+    # No IPv6 here: Sluice holds it back with blackhole routes on its tunnel, so apps get "no
+    # route to host" at once, as on this network without Sluice, and fall back to IPv4.
+    check "IPv6 held back: ::/1 and 8000::/1 blackholed on $utun" "[ \$(netstat -rn -f inet6 | grep -E '^(::/1|8000::/1) ' | grep '$utun' | awk '{print \$3}' | grep -c B) = 2 ]"
+    held=$(python3 -c 'import socket
+s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.settimeout(5)
+try:
+    s.connect(("2606:4700:4700::1111", 443)); print("connected")
+except OSError as e:
+    print(e.errno)' 2>&1)
+    check "IPv6 connect fails at once with no route to host (65)" "[ '$held' = 65 ]" "got '$held'"
 fi
 check "AAAA answered empty (IPv4 only)" "[ -z '$aaaa' ]" "got '$aaaa'"
 mx=$(dig +short +time=3 +tries=1 gmail.com MX | head -1)

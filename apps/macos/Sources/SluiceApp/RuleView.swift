@@ -141,6 +141,7 @@ struct RuleView: View {
                     .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本地规则").disabled(!core.canChangeProfile)
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
+                    .guideAnchor(.addRule)
             }
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }

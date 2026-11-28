@@ -86,12 +86,16 @@ struct SettingsRow<Controls: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(DS.labelStrong)
                 if let status {
-                    HStack(spacing: 5) {
+                    // The state, then why or what to do, wrapping to a second line rather than
+                    // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Circle().fill(status.tone).frame(width: 6, height: 6)
-                        Text(L(status.text)).foregroundStyle(status.tone)
-                        if !detail.isEmpty { Text("· " + L(detail)).foregroundStyle(DS.ink2) }
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                        (Text(L(status.text)).foregroundColor(status.tone)
+                         + Text(detail.isEmpty ? "" : " · " + L(detail)).foregroundColor(DS.ink2))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(DS.small).lineLimit(1)
+                    .font(DS.small)
                 } else if !detail.isEmpty {
                     Text(detail).font(DS.small).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -367,7 +371,7 @@ private struct LinkControlCard: View {
 /// rows are Sluice's own; everything around them is the platform's, so it looks like a Mac window.
 struct SettingsWindow: View {
     @Environment(Core.self) var core
-    @AppStorage("settings.pane") private var stored = SettingsWindowPane.general.rawValue
+    @AppStorage(SettingsWindowPane.storageKey) private var stored = SettingsWindowPane.general.rawValue
     @State private var query = ""
 
     private var pane: SettingsWindowPane { SettingsWindowPane(rawValue: stored) ?? .general }
@@ -473,6 +477,12 @@ struct SettingsWindow: View {
 /// shows up, the account, and help when something goes wrong.
 enum SettingsWindowPane: String, CaseIterable {
     case general, network, appearance, places, features, account, diagnostics
+
+    /// The settings window reopens on the section last viewed (`settings.pane`). A link that
+    /// opens settings for a reason names its section first, or it lands wherever the user last
+    /// was (the takeover fact once opened 扩展).
+    static let storageKey = "settings.pane"
+    func select() { UserDefaults.standard.set(rawValue, forKey: Self.storageKey) }
 
     /// Sidebar blocks, as System Settings separates its subjects.
     static let groups: [[SettingsWindowPane]] = [[.general, .network], [.appearance, .places, .features], [.account, .diagnostics]]

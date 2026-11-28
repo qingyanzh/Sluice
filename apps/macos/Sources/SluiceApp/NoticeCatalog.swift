@@ -257,7 +257,7 @@ enum NoticeCatalog {
     static let coreStartedPrivileged = AppNotice(code: .coreStarted, level: .status, title: L("增强模式内核已启动"))
     static let coreStopped = AppNotice(code: .coreStopped, level: .status, title: L("代理内核已停止"))
     static func coreExited(status: Int32?) -> AppNotice {
-        AppNotice(code: .coreExited, level: .status, title: L("代理内核意外退出"), reason: status.map { L("退出码 \($0)") }, action: .showLogs)
+        AppNotice(code: .coreExited, level: .error, title: L("代理内核意外退出"), reason: status.map { L("退出码 \($0)") }, action: .showLogs)
     }
     static let coreAttached = AppNotice(code: .coreAttached, level: .status, title: L("已连接到正在运行的内核"))
     static func proxyListening(http: String?, socks: String?) -> AppNotice {

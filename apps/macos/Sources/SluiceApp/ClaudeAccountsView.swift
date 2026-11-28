@@ -80,15 +80,8 @@ struct ClaudeAccountsView: View {
                     }
                 }
                 if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
-                    let text = ClaudeQuotaWatch.text(advice) { displayLabel(destination(forKey: $0)) }
-                    Notice(tone: advice.exhausted ? DS.fail : DS.warn, icon: "gauge.with.dots.needle.67percent",
-                           title: text.title, detail: text.hint) {
-                        if let target = advice.target {
-                            Button(String(format: L("切换到 %@"), displayLabel(destination(forKey: target)))) {
-                                switching = destination(forKey: target)
-                            }.glassButton(prominent: true)
-                        }
-                    }
+                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) },
+                                      switchAccount: advice.target.map { target in { switching = destination(forKey: target) } })
                 }
                 if pendingLogin != nil {
                     Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),

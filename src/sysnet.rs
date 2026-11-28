@@ -374,6 +374,8 @@ pub struct SystemGuard {
     scoped_default6: Option<String>,
     excluded_routes4: Vec<String>,
     excluded_routes6: Vec<String>,
+    /// IPv6 held back while the network has none (`hold_ipv6`): blackhole routes, removed on exit.
+    held6: Vec<String>,
     /// Gateway mode's IP forwarding, turned back off before routes are removed.
     pub forwarding: Option<ForwardingGuard>,
 }
@@ -427,9 +429,20 @@ impl RoutePlan {
 
 /// Address given to the TUN for IPv6 (unique local, never routed off the machine).
 pub const TUN_ADDR6: &str = "fdfe:dcba:9876::1";
+/// The tunnel's address while IPv6 is held back: link-local, so it claims no IPv6 network.
+pub const TUN_LINK6: &str = "fe80::1";
 
 fn default_gateway6() -> Option<String> {
     let out = sh("route", &["-n", "get", "-inet6", "default"]).ok()?;
+    gateway6_of(&out)
+}
+
+/// The IPv6 gateway in `route get -inet6 default` output. A blackhole or reject route answering
+/// for "default" (IPv6 held back by Sluice, or by another program) is no gateway: without this,
+/// a held-back network read as one with IPv6 via `::1`.
+fn gateway6_of(out: &str) -> Option<String> {
+    let flags = out.lines().find_map(|l| l.trim().strip_prefix("flags:")).unwrap_or("");
+    if flags.contains("BLACKHOLE") || flags.contains("REJECT") { return None; }
     out.lines().find_map(|l| l.trim().strip_prefix("gateway:").map(|s| s.trim().to_string()))
 }
 
@@ -532,6 +545,11 @@ fn delete_routes(commands: &[Vec<String>]) {
 static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = parking_lot::Mutex::new(None);
 /// IPv6 is routed into the tunnel.
 static CAPTURES_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// IPv6 is held back with blackhole routes because the network had none when enhanced mode
+/// started; once it has, enhanced mode restarts to capture it.
+static HOLDS_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The two halves of the IPv6 space, held back while the network has no IPv6.
+pub const HELD_IPV6: [&str; 2] = ["::/1", "8000::/1"];
 /// An IPv6 default route scoped to the egress interface added after startup (IPv6 arrived on a
 /// network that had none), removed with the other routes.
 static LATE_SCOPED6: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
@@ -632,6 +650,12 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
     let ipv4_verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
     let mut verdict = ipv4_verdict;
+    // IPv6 was held back because the network had none: now that it has, enhanced mode starts
+    // again and captures it into the tunnel.
+    if HOLDS_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.router6.is_some() {
+        info!("the network now has IPv6; restarting enhanced mode to capture it");
+        return Some(NetworkVerdict::Restart);
+    }
     // IPv6 was captured before this network had any: once it does, Sluice's own IPv6 (DIRECT to
     // an IPv6 address) needs the egress interface's scoped default, as at startup.
     if CAPTURES_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.interface == iface {
@@ -823,6 +847,7 @@ impl SystemGuard {
             scoped_default6: None,
             excluded_routes4: Vec::new(),
             excluded_routes6: Vec::new(),
+            held6: Vec::new(),
             forwarding: None,
         };
         // The startup recovery may have run before another core finished. Recheck
@@ -876,17 +901,28 @@ impl SystemGuard {
                 bail!("IPv6 TUN routes require an IPv6 default gateway");
             }
             None if plan.capture_ipv6 => {
-                // No IPv6 here yet. Without these routes, IPv6 that arrives later on the same
-                // interface (a router advertisement after wake, a dual-stack Wi-Fi) would leave
-                // directly, around the tunnel; with them it is captured from the start.
-                sh("ifconfig", &[tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
-                for net in ["::/1", "8000::/1"] {
+                // No IPv6 here yet. It is held back with blackhole routes on the tunnel rather
+                // than routed into it: routed in, the tunnel needed an IPv6 address of its own
+                // (macOS then counts the Mac as having IPv6) and could only refuse each
+                // connection (ECONNREFUSED), which apps read as "that server refused" and retry
+                // the next IPv6 address (WeChat cycled through ~20 image servers that way). A
+                // blackhole answers as a network without IPv6 does, "no route to host" at once,
+                // so apps fall back to IPv4 straight away. It is more specific than any default
+                // route, so IPv6 that arrives later (a router advertisement after wake) still
+                // cannot leave around the tunnel until `refresh_pinned` restarts enhanced mode to
+                // capture it. Bound to the tunnel, the routes go with it even when the core and
+                // netops are killed. The tunnel gets only a link-local address, which needs no
+                // network and makes no one think the Mac has IPv6. Measured in the test VM: no
+                // IPv6, EHOSTUNREACH in 0 ms; into the tunnel, ECONNREFUSED; held, EHOSTUNREACH
+                // in 0 ms for TCP and UDP, getaddrinfo still IPv4 only, routes gone after kill -9.
+                sh("ifconfig", &[tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
+                for net in HELD_IPV6 {
                     check_startup()?;
-                    sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun])?;
-                    guard.routes6.push(net.to_string());
+                    sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun, "-blackhole"])?;
+                    guard.held6.push(net.to_string());
                 }
-                CAPTURES_IPV6.store(true, std::sync::atomic::Ordering::Release);
-                info!("no IPv6 default route yet; IPv6 is routed into the tunnel anyway (block-ipv6-bypass)");
+                HOLDS_IPV6.store(true, std::sync::atomic::Ordering::Release);
+                info!("no IPv6 default route; IPv6 is held back until the network has it (block-ipv6-bypass)");
             }
             None => info!("no IPv6 default route; capturing IPv4 only"),
         }
@@ -940,7 +976,11 @@ impl Drop for SystemGuard {
         if let Some(iface) = LATE_SCOPED6.lock().take() {
             commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
         }
+        for net in &self.held6 {
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
+        }
         CAPTURES_IPV6.store(false, std::sync::atomic::Ordering::Release);
+        HOLDS_IPV6.store(false, std::sync::atomic::Ordering::Release);
         delete_routes(&commands);
         info!("system routes and DNS restored");
     }
@@ -970,6 +1010,14 @@ mod tests {
         assert_eq!(super::followed_dns(&store, &addrs(&["192.168.1.1"]), fake), Some(addrs(&["10.1.1.1"])));
         // Nothing readable yet (the lease is still coming): keep the current servers.
         assert_eq!(super::followed_dns(&["198.18.0.2".parse().unwrap()], &[], fake), None);
+    }
+
+    #[test]
+    fn a_held_back_ipv6_default_is_no_gateway() {
+        let held = "   route to: default\ndestination: ::\n       mask: 8000::\n  interface: utun4\n      flags: <UP,DONE,STATIC,BLACKHOLE,PRCLONING,GLOBAL>\n";
+        assert_eq!(gateway6_of(held), None);
+        let real = "   route to: default\ndestination: default\n    gateway: fe80::1%en0\n  interface: en0\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n";
+        assert_eq!(gateway6_of(real).as_deref(), Some("fe80::1%en0"));
     }
 
     #[test]
