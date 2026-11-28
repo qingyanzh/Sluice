@@ -25,6 +25,8 @@ struct DesktopCardToggle: View {
 @MainActor enum AppWindows {
     static var showDashboard: (() -> Void)?
     static var showPane: ((Pane?) -> Void)?
+    /// The getting-started guide window (`GuideWindow`).
+    static var showGuide: (() -> Void)?
 }
 
 /// The cards Sluice can pin to the desktop. Each has its own switch, size and place.

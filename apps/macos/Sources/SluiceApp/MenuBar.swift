@@ -472,6 +472,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                                          report: AppDiagnosticsReport.text(core: core))
                 if case .failed(let message) = diagnostics.state {
                     core.fail(L("导出诊断信息"), message: message)
+                    SettingsWindowPane.diagnostics.select()
                     showWindow(.overview)
                 }
             }

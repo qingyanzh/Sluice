@@ -286,7 +286,7 @@ struct IPInfoCard: View {
                 }
                 Spacer()
                 Button("刷新", systemImage: "arrow.clockwise") {
-                    local = LocalIPAddress.current()
+                    local = core.localAddresses()
                     Task { await core.refreshIPInfo(force: true) }
                 }.glassButton().disabled(core.loadingIPInfo)
             }
@@ -295,7 +295,7 @@ struct IPInfoCard: View {
         }.card()
         .task(id: "\(pageActive)|\(core.ipInfoRouteKey)") {
             guard pageActive else { return }
-            local = LocalIPAddress.current()
+            local = core.localAddresses()
             await core.refreshIPInfo()
         }
         .onChange(of: core.summary.ipv6Enabled) { _, _ in
@@ -306,7 +306,7 @@ struct IPInfoCard: View {
             guard pageActive else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                let next = LocalIPAddress.current()
+                let next = core.localAddresses()
                 let changed = next != local
                 local = next
                 await core.refreshIPInfo(force: changed)
@@ -314,7 +314,7 @@ struct IPInfoCard: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard pageActive else { return }
-            let next = LocalIPAddress.current(), changed = next != local
+            let next = core.localAddresses(), changed = next != local
             local = next
             Task { await core.refreshIPInfo(force: changed) }
         }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import SluiceClaudeShared
 
 /// The Claude account in use is close to a quota limit, and which saved account to move to.
@@ -16,6 +17,11 @@ struct ClaudeQuotaAdvice: Equatable {
     /// The smaller of the target's two windows, percent left.
     let targetRemaining: Double?
     var exhausted: Bool { used >= 100 }
+    /// The window as the account cards show it (what is left, when it resets).
+    var quota: SavedAccountQuota {
+        SavedAccountQuota(title: window == .session ? "五小时额度" : "周额度", remaining: max(0, 100 - used),
+                          resetsAt: resetsAt, windowMinutes: window == .session ? 300 : 10_080)
+    }
     /// One alert per account, window, window period and stage (near the line, then used up).
     var identity: String {
         "\(account)|\(window.rawValue)|\(resetsAt.map { Int($0.timeIntervalSince1970 / 60) } ?? 0)|\(exhausted ? "out" : "near")"
@@ -158,18 +164,22 @@ enum ClaudeAccountNames {
         }
     }
 
-    static func text(_ advice: ClaudeQuotaAdvice, label: (String) -> String) -> (title: String, hint: String) {
+    /// The words of a quota alert, the same in the system notification, the event list and the
+    /// accounts page: what (which window, near its end or used up), whose, how much is left and
+    /// when it resets, and where to go. Counted as what is left, as the account cards count it.
+    static func text(_ advice: ClaudeQuotaAdvice, label: (String) -> String, now: Date = .now) -> (title: String, hint: String) {
         let window = L(advice.window == .session ? "五小时额度" : "周额度")
-        let title = advice.exhausted
-            ? String(format: L("Claude %@ 的%@已用完"), label(advice.account), window)
-            : String(format: L("Claude %@ 的%@已用 %lld%%"), label(advice.account), window, Int(advice.used.rounded(.down)))
-        let hint: String
-        if let target = advice.target, let left = advice.targetRemaining {
-            hint = String(format: L("可切换到 %@（剩余 %lld%%）"), label(target), Int(left.rounded(.down)))
+        let title = String(format: L(advice.exhausted ? "Claude %@已用完" : "Claude %@即将用完"), window)
+        let left = Int(max(0, 100 - advice.used).rounded(.down))
+        var facts = [label(advice.account), String(format: L("剩余 %lld%%"), left)]
+        if let reset = advice.quota.resetText(at: now) { facts.append(reset) }
+        let suggestion: String
+        if let target = advice.target, let remaining = advice.targetRemaining {
+            suggestion = String(format: L("可切换到 %@（剩余 %lld%%）"), label(target), Int(remaining.rounded(.down)))
         } else {
-            hint = L("其他已保存账号的额度也不足")
+            suggestion = L("其他已保存账号的额度也不足")
         }
-        return (title, hint)
+        return (title, facts.joined(separator: " · ") + "\n" + suggestion)
     }
 
     func evaluate(active: String?, keys: [String], usage: [String: ClaudeAccountUsageEntry], now: Date = .now) {
@@ -188,10 +198,60 @@ enum ClaudeAccountNames {
         AppEvents.shared.remove([.claudeQuota])
         AppEvents.shared.post(NoticeCatalog.claudeQuota(title: text.title, reason: text.hint, exhausted: advice.exhausted, key: advice.identity),
                               action: advice.target.map { target in
-                                  AppEventAction(title: String(format: L("切换到 %@"), ClaudeAccountNames.label(target, defaults: defaults))) {
+                                  AppEventAction(title: L("切换账号")) {
                                       ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target)
                                   }
                               })
         deliver(text.title, text.hint, advice.target)
+    }
+}
+
+/// The quota alert on the accounts page: a measured quantity shown as one, not a sentence. The
+/// window and whose it is, a bar of what is left with the figure and the reset time, then where
+/// to go; one short action ("切换账号") whose target the line above names.
+struct ClaudeQuotaNotice: View {
+    let advice: ClaudeQuotaAdvice
+    let label: (String) -> String
+    var switchAccount: (() -> Void)?
+    var now = Date()
+
+    var body: some View {
+        let tone = advice.exhausted ? DS.fail : DS.warn
+        let quota = advice.quota
+        let left = quota.remaining ?? 0
+        HStack(alignment: .center, spacing: 12) {
+            AlertBadge(tone: tone, icon: "gauge.with.dots.needle.67percent")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(String(format: L(advice.exhausted ? "%@已用完" : "%@即将用完"), L(quota.title)))
+                        .font(DS.labelStrong).foregroundStyle(DS.ink)
+                    Text(label(advice.account)).font(DS.small).foregroundStyle(DS.ink3)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                HStack(spacing: 10) {
+                    QuotaBar(remaining: left, label: L(quota.title)).frame(width: 150)
+                    Text(String(format: L("剩余 %lld%%"), Int(left.rounded(.down))))
+                        .font(DS.smallStrong.monospacedDigit()).foregroundStyle(tone)
+                    if let reset = quota.resetText(at: now) {
+                        Text(reset).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                    }
+                }
+                Group {
+                    if let target = advice.target, let remaining = advice.targetRemaining {
+                        Text(String(format: L("%@ 剩余 %lld%%，可切换使用"), label(target), Int(remaining.rounded(.down))))
+                    } else {
+                        Text(L("其他已保存账号的额度也不足"))
+                    }
+                }
+                .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 12)
+            if let switchAccount, advice.target != nil {
+                Button("切换账号", action: switchAccount).glassButton(prominent: true).environment(\.onCard, false)
+            }
+        }
+        .padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
+        .modifier(AlertSurface(tone: tone))
+        .accessibilityElement(children: .contain)
     }
 }

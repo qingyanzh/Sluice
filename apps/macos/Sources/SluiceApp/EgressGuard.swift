@@ -859,7 +859,15 @@ extension HelperClient {
     /// Leaks seen in the last ten minutes and not before the last full check, newest first.
     var recentLeaks: [GuardStatus.Monitor.Bypass] {
         let since = max(leaksAcknowledgedMs, UInt64(max(0, Date().timeIntervalSince1970 - 600) * 1000))
-        return (status?.monitor?.leaks ?? []).filter { $0.lastMs >= since }.sorted { $0.lastMs > $1.lastMs }
+        return (status?.monitor?.leaks ?? []).filter { $0.lastMs >= since && left($0) }.sorted { $0.lastMs > $1.lastMs }
+    }
+
+    /// Whether a bypass the core found can have left this Mac. TCP is reported only once the peer
+    /// answered (`process::tcp_reached_peer`), so it did. UDP has no handshake: while the kill
+    /// switch is on, pf drops every datagram outside the tunnel, so a connected UDP socket then
+    /// shows an attempt, not a leak.
+    func left(_ bypass: GuardStatus.Monitor.Bypass) -> Bool {
+        !(killSwitchOn && bypass.network.lowercased() == "udp")
     }
 
     func receive(_ status: GuardStatus) {
@@ -877,7 +885,7 @@ extension HelperClient {
             core?.appendLog(level: "WARN", message: "egress guard audit closed \(violation.target) via \(violation.outbound): \(violation.kind) (\(violation.why))")
             AppEvents.shared.post(NoticeCatalog.guardViolation(guard: title, target: violation.target, kind: violation.kindText))
         }
-        for leak in status.monitor?.leaks ?? [] {
+        for leak in status.monitor?.leaks ?? [] where left(leak) {
             guard let name = leak.guard, announced["leak/" + leak.id] == nil else { continue }
             announced["leak/" + leak.id] = name
             // Strict mode promises no leak: the first one turns on whatever was missing.
@@ -1242,6 +1250,16 @@ extension Core {
         return nil
     }
 
+    /// What the guard cannot see without enhanced mode, strict or not: with the system proxy
+    /// alone, a program that ignores it (command-line tools, some desktop apps) connects around
+    /// Sluice, and the guard only finds out afterwards (`Guard::sweep`). Said up front, so turning
+    /// enhanced mode off never silently leaves guarded services open.
+    var guardCoverageGap: String? {
+        if let strict = strictModeGap { return strict }
+        guard !guardSettings.entries.isEmpty, state == .running, !summary.enhancedMode else { return nil }
+        return L("未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现")
+    }
+
     /// The fake-IP range the tunnel's traffic comes from.
     var tunnelSource: String { summary.fakeIPRange ?? "198.18.0.0/15" }
 
@@ -1431,7 +1449,7 @@ struct DashboardFocus: Equatable {
             : problem ? ("出口异常", DS.fail, "exclamationmark.shield.fill")
             : core.networkHealth.needsAttention ? ("等待联网", DS.warn, "wifi.exclamationmark")
             : checking && !guards.contains(where: { $0.nodes.contains(where: \.allowed) }) ? ("正在检测出口", DS.ink3, "arrow.clockwise")
-            : core.strictModeGap != nil ? ("部分生效", DS.warn, "lock.shield")
+            : core.guardCoverageGap != nil ? ("部分生效", DS.warn, "lock.shield")
             : ("守护中", DS.ok, "lock.shield.fill")
         let killSwitch = state.killSwitchOn ? "断网保护已开启"
             : !settings.strict || !settings.killSwitch ? "断网保护已关闭"
@@ -1439,6 +1457,9 @@ struct DashboardFocus: Equatable {
             : "断网保护未开启"
         let subline = settings.entries.isEmpty ? L("选择服务并指定允许的出口 IP")
             : core.networkHealth.needsAttention ? [L("未验证的连接继续暂停"), L(killSwitch)].joined(separator: " · ")
+            // Still says the kill switch's state: a rule left on in the system is never hidden.
+            : core.state == .running && core.guardCoverageGap != nil && !core.summary.enhancedMode
+                ? [L("\(settings.entries.count) 个服务"), L("仅经系统代理"), L(killSwitch)].joined(separator: " · ")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
         return Overall(title: title, tone: tone, icon: icon, subline: subline)
     }

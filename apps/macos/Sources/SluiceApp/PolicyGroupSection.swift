@@ -344,12 +344,13 @@ struct PolicyGroupCard: View {
                 }
                 Spacer(minLength: 4)
                 // The group's test sits with its other actions in the header, as an icon.
+                // A bare symbol like the "…" beside it, glass only under the pointer: a round
+                // button in every card header was heavy. Testing shows progress in its place.
                 Button { core.test(group: group.group) } label: {
-                    Image(systemName: "speedometer").font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(testing ? DS.accent : DS.ink2)
-                        .symbolEffect(.pulse, isActive: testing)
+                    if testing { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: "speedometer") }
                 }
-                .buttonStyle(RoundIconStyle())
+                .buttonStyle(MoreIconStyle())
                 .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
                 .actionHelp(testing ? "测试中…" : "测试", detail: "测试这个策略组里每个选项的延迟")
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {

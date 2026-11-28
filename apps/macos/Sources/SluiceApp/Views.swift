@@ -382,6 +382,7 @@ struct MainView: View {
                        warning: core.pendingTakeover == nil && core.systemProxyOn && core.state != .running && core.state != .starting) { core.setSystemProxy(!core.displayedSystemProxyOn) }
                 .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                 .actionHelp("系统代理", detail: core.systemProxyOn && core.pendingTakeover == nil && core.state != .running ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                .guideAnchor(.systemProxy)
             EnhancedModePill()
         }
         .fixedSize()
@@ -528,7 +529,8 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenAdvanced)) { _ in openWindow(id: "advanced") }
         .onAppear {
             if let requested = core.requestedPane {
-                pane = NodesPage.open(requested)
+                // A page switched off in 设置 → 扩展 stays closed, even when a notice asks for it.
+                if requested.isAvailable { pane = NodesPage.open(requested) }
                 core.requestedPane = nil
             }
             core.refreshSystemProxy()
@@ -547,7 +549,8 @@ struct MainView: View {
         }
         .onChange(of: core.requestedPane) { _, requested in
             if let requested {
-                pane = NodesPage.open(requested)
+                // A page switched off in 设置 → 扩展 stays closed, even when a notice asks for it.
+                if requested.isAvailable { pane = NodesPage.open(requested) }
                 core.requestedPane = nil
             }
         }

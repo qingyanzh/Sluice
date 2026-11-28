@@ -263,9 +263,14 @@ pub struct Flow {
 /// Every connected socket of every process this core can see (all of them as root).
 pub fn flows() -> Vec<Flow> { sys::flows() }
 
-/// TCP states (`netinet/tcp_fsm.h`) in which a socket sends or is about to: SYN_SENT,
-/// SYN_RECEIVED, ESTABLISHED.
-pub fn tcp_carries_traffic(state: i32) -> bool { (2..=4).contains(&state) }
+/// A TCP state (`netinet/tcp_fsm.h`) that proves the peer answered: ESTABLISHED. Only such a
+/// socket shows that traffic left this Mac and the far end saw its address. A socket still
+/// connecting (SYN_SENT) may never have left: the kill switch drops its packets and it waits
+/// there, and counting it reported a leak on every launch with the kill switch kept (the
+/// sweep runs before enhanced mode is up). One that connects is counted once it is
+/// established. A closing socket (CLOSE_WAIT, FIN_WAIT, LAST_ACK) still names its peer for a
+/// while after Sluice ended the connection, and is not new traffic either.
+pub fn tcp_reached_peer(state: i32) -> bool { state == 4 }
 
 /// The executable path of a process, when it is visible.
 pub fn path_of(pid: i32) -> Option<String> { sys::path(pid) }
@@ -415,10 +420,8 @@ mod local {
                 if n != FDINFO_SIZE as i32 { continue; }
                 let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
                 let Some((udp, lport, owner)) = socket_owner(b, pid) else { continue };
-                // Only a TCP socket that is connecting or connected can carry traffic. One closing
-                // (CLOSE_WAIT after Sluice ended the connection, FIN_WAIT, LAST_ACK) still names
-                // its peer for a while, and would count as a leak once Sluice no longer lists it.
-                if !udp && !super::tcp_carries_traffic(i32_at(b, TCPSI_STATE)) { continue; }
+                // A TCP socket counts only once its peer answered (`tcp_reached_peer`).
+                if !udp && !super::tcp_reached_peer(i32_at(b, TCPSI_STATE)) { continue; }
                 let rport = owner.remote_port;
                 let remote = canonical(address_at(b, INSI_FADDR));
                 if rport == 0 || remote.is_unspecified() { continue; }
@@ -498,8 +501,9 @@ mod local {
             assert_eq!(owner.pid, 42);
             // The offset matches `offsetof(struct socket_fdinfo, psi.soi_proto.pri_tcp.tcpsi_state)`.
             assert_eq!(TCPSI_STATE, 344);
-            assert!(crate::process::tcp_carries_traffic(4) && crate::process::tcp_carries_traffic(2));
-            assert!(!crate::process::tcp_carries_traffic(5), "CLOSE_WAIT carries nothing new");
+            assert!(crate::process::tcp_reached_peer(4));
+            assert!(!crate::process::tcp_reached_peer(2), "SYN_SENT: the kill switch may be dropping it, nothing left");
+            assert!(!crate::process::tcp_reached_peer(5), "CLOSE_WAIT carries nothing new");
             put(&mut b, SOI_KIND, SOCKINFO_IN);
             assert!(socket_owner(&b, 42).is_none());
             put(&mut b, SOI_PROTOCOL, libc::IPPROTO_UDP);

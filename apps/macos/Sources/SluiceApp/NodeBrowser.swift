@@ -116,8 +116,22 @@ struct NodesView: View {
     private func actions(_ all: [NodeRecord]) -> some View {
         HStack(spacing: 8) {
         HStack(spacing: 6) {
-            Button { refresh() } label: { Label("刷新列表", systemImage: "arrow.clockwise") }
-                .adaptiveAction("刷新列表", help: "重新读取节点和订阅")
+            // Refreshing fetches: every subscription is downloaded again (through the running
+            // core, or the catalog tool when it is stopped) and the list is re-read. It used to
+            // only re-read local files, skipping the catalog within five minutes of the last
+            // read, so a click usually changed nothing and showed nothing.
+            Button { refreshFromSources() } label: {
+                // Progress in place of the symbol, so the button keeps its size.
+                // The words stay put while it works, so the button keeps its width.
+                Label {
+                    Text("刷新列表")
+                } icon: {
+                    Image(systemName: "arrow.clockwise").opacity(refreshing ? 0 : 1)
+                        .overlay { if refreshing { ProgressView().controlSize(.mini) } }
+                }
+            }
+                .adaptiveAction("刷新列表", help: refreshing ? "正在刷新…" : "重新下载订阅并读取全部节点")
+                .disabled(refreshing)
             Button { core.testNodes(all.map(\.reference)) } label: {
                 Label(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
             }
@@ -155,6 +169,7 @@ struct NodesView: View {
         } label: { Label("添加", systemImage: "plus") }
             .glassMenu(prominent: true).fixedSize()
             .appHelp("添加订阅、粘贴节点或新建链路")
+            .guideAnchor(.addNodes)
         }
         .fixedSize()
     }
@@ -269,6 +284,11 @@ struct NodesView: View {
             ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
         }
         .sheet(item: $selected) { NodeDetailSheet(node: $0, latency: latency(for: $0), changed: refresh) }
+        .onChange(of: core.requestedNodeScope, initial: true) { _, requested in
+            guard requested else { return }
+            core.requestedNodeScope = false
+            scopeProfile = core.activeProfileName
+        }
         .sheet(isPresented: Binding(get: { scopeProfile != nil }, set: { if !$0 { scopeProfile = nil } }), onDismiss: refresh) {
             if let scopeProfile { NodeScopeSheet(profile: scopeProfile) }
         }
@@ -371,6 +391,22 @@ struct NodesView: View {
         core.nodeLatencies[node.reference] ?? core.groups.lazy.flatMap(\.options).first { $0.name == node.reference && $0.latencyMs != nil }?.latencyMs
     }
 
+    private var refreshing: Bool { core.updatingSubscriptions || core.loadingCatalog }
+
+    /// The toolbar's 刷新列表: downloads the subscriptions again, then re-reads everything.
+    private func refreshFromSources() {
+        refresh()
+        Task {
+            let hasSubscriptions = !NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.isEmpty
+            if hasSubscriptions {
+                if let error = await core.updateSubscriptions() { core.fail(L("刷新节点"), message: error) }
+            } else {
+                await core.loadNodeCatalog(force: true)
+            }
+            refresh()
+        }
+    }
+
     private func refresh() {
         let text: String
         do { text = try String(contentsOfFile: core.configPath, encoding: .utf8) }
@@ -447,12 +483,12 @@ struct NodeSectionHeader: View {
                 Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.caption).foregroundStyle(DS.ink2)
             }
             // Test only this source's nodes.
+            // The same quiet header action as a policy group's test (`MoreIconStyle`).
             Button { core.testNodes(nodes.filter { !$0.isSubscription }.map(\.reference)) } label: {
-                Image(systemName: "speedometer").font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(testing ? DS.accent : DS.ink2)
-                    .symbolEffect(.pulse, isActive: testing)
+                if testing { ProgressView().controlSize(.mini) }
+                else { Image(systemName: "speedometer") }
             }
-            .buttonStyle(RoundIconStyle())
+            .buttonStyle(MoreIconStyle())
             .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
         }

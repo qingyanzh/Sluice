@@ -16,7 +16,7 @@ extension Core {
         let refreshID = UUID()
         systemProxyRefreshID = refreshID
         Task {
-            let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: coreRunning)
+            let status = await systemProxyStatus(config.httpListen, config.socksListen, coreRunning)
             guard status.isAvailable, systemProxyRefreshID == refreshID, !settingSystemProxy, (state == .running) == coreRunning else { return }
             if systemProxyOn != status.hasSluiceProxy { systemProxyOn = status.hasSluiceProxy }
             if otherSystemProxy != status.otherProxy { otherSystemProxy = status.otherProxy }

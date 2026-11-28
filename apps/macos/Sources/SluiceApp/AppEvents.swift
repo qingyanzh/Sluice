@@ -90,12 +90,14 @@ struct AppEvent: Identifiable {
             event.notice = notice
             event.custom = action ?? event.custom
             event.count += 1
-            event.unread = unread
+            event.unread = unread && event.level != .status
             items.insert(event, at: 0)
             return event.id
         }
         var event = AppEvent(id: UUID(), key: key, date: now, notice: notice, custom: action)
-        event.unread = unread
+        // A status line (core started, ports, attached) is a record, not news: it goes in the
+        // list without lighting the bell, or every launch would leave an unread dot.
+        event.unread = unread && event.level != .status
         insert(event)
         return event.id
     }
@@ -229,7 +231,10 @@ struct AppEventsView: View {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
                                     Text(L(event.level.title)).foregroundStyle(event.level.color)
                                     Text("·").foregroundStyle(DS.ink3)
-                                    Text(event.date, format: .dateTime.month().day().hour().minute().second())
+                                    // To the minute, and today's without the date: seconds are noise in a list
+                                    // of what happened.
+                                    Text(event.date, format: Calendar.current.isDateInToday(event.date)
+                                         ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute())
                                         .foregroundStyle(DS.ink3)
                                     if event.count > 1 { Text("×\(event.count)").foregroundStyle(DS.ink3) }
                                     if let resolved = event.resolvedAt {

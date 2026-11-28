@@ -203,8 +203,19 @@ final class Core {
          Localization.isEnglish ? "en" : "zh-CN",
          policyGroups.map { $0.group + "=" + $0.selected }.joined(separator: "|")].joined(separator: "\n")
     }
+    /// Where the IP card gets its answers: the network (nil), or a fixed source for isolated
+    /// runs (page snapshots), which must not depend on this Mac's network or its timing.
+    @ObservationIgnored var ipLookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)?
+    /// This Mac's own addresses for the IP card; fixed for isolated runs, as `ipLookup`.
+    @ObservationIgnored var localAddresses: () -> [LocalIPAddress] = LocalIPAddress.current
+    /// How the system proxy is read: this Mac's settings, or a fixed answer for isolated runs.
+    @ObservationIgnored var systemProxyStatus: (String?, String?, Bool) async -> SystemProxy.Status = { http, socks, running in
+        await SystemProxy.status(http: http, socks: socks, coreRunning: running)
+    }
+
     func refreshIPInfo(force: Bool = false, lookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)? = nil,
                        translate: (@Sendable (IPRegionTranslationRequest) async -> String?)? = nil) async {
+        let lookup = lookup ?? ipLookup
         guard attachment == nil || state == .running else { return }
         let key = ipInfoRouteKey
         if key != ipInfoLoadedKey {
@@ -344,7 +355,9 @@ final class Core {
             Task { if let error = await updateSubscriptions() { fail(L("更新订阅"), message: error) } }
         case .showRuleSets: requestedPane = .ruleSets
         case .showModules: requestedPane = .modules
-        case .editGroup, .editNodeScope: requestedPane = .policy
+        // The button names an editor, so it opens that editor (it used to stop at the page).
+        case .editGroup(let name): requestedGroupEdit = name; requestedPane = .policy
+        case .editNodeScope: requestedNodeScope = true; requestedPane = .nodes
         case .openProfile, .chooseProfile: requestedPane = .profile
         case .showRules: requestedPane = .rule
         case .showProxyService: requestedPane = .service
@@ -448,6 +461,12 @@ final class Core {
     var requestedProfileSheet: ProfileSheetRequest?
     /// Set by the command palette: the nodes page opens its add-subscription or add-node sheet.
     var requestedNodesIntent: NodesIntent?
+    /// A notice's “编辑策略组”: the policy page opens this group's editor, not just the page.
+    var requestedGroupEdit: String?
+    /// A notice's “编辑节点范围”: the nodes page opens the active profile's node scope sheet.
+    var requestedNodeScope = false
+    /// The control the getting-started guide points at (`guideAnchor`), until it is used.
+    var guideFocus: GuideAnchor?
     /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
     var dashboardFocus: DashboardFocus?
     /// A panel tab another window asks the panel to show (`DashboardView.Tab` raw value).

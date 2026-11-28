@@ -101,7 +101,7 @@ enum CommandPaletteModel {
                                       subtitle: "ChatGPT 与 Claude 的当前账号和额度", icon: "person.crop.rectangle.stack",
                                       keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
         }
-        out.append(PaletteCommand(id: "getting-started", section: .action, title: "显示新手引导", subtitle: "首页的开始使用清单：添加节点、选择分流方式、开启系统代理",
+        out.append(PaletteCommand(id: "getting-started", section: .action, title: "显示新手引导", subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
                                   icon: "list.bullet.clipboard", keywords: "getting started onboarding guide 新手 引导 开始使用", action: .gettingStarted))
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
@@ -323,7 +323,7 @@ struct CommandPalette: View {
         case .newProfile: core.requestedProfileSheet = .create
         case .gettingStarted:
             UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
-            withAnimation(DS.spring) { pane = .activity }
+            AppWindows.showGuide?()
         case .addNodes(let intent): core.requestedNodesIntent = intent
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)

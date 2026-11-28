@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         if E2ELaunch.current == nil { core.startNetworkHealthMonitoring() }
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
+        AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showPane = { pane in
             if let pane { core.requestedPane = pane }
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
@@ -321,6 +322,11 @@ struct SluiceApp: App {
             AdvancedConfigWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 760)
+        Window("新手引导", id: "guide") {
+            GuideWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
+        }
+        .defaultSize(width: 420, height: 600)
+        .windowResizability(.contentMinSize)
         Window("引用关系", id: "policy-flow") {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }

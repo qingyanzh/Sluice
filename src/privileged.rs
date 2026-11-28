@@ -129,6 +129,14 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
             match rest {
                 [] => ensure!(verb == "delete", "route {verb} needs a gateway or interface"),
                 ["-interface", name] => { ensure!(interface_name(name), "bad interface {name:?}"); utun_ok(name)?; }
+                // IPv6 held back while the network has none (`sysnet::HELD_IPV6`): only those two
+                // halves, only on the tunnel this core opened, only as a blackhole.
+                ["-interface", name, "-blackhole"] => {
+                    ensure!(name.starts_with("utun"), "a blackhole route is only for the tunnel");
+                    utun_ok(name)?;
+                    ensure!(verb == "add" && scope.is_none() && crate::sysnet::HELD_IPV6.contains(&dest),
+                            "a blackhole route is only for holding IPv6 back");
+                }
                 [gateway] => ensure!(address(gateway), "bad gateway {gateway:?}"),
                 _ => bail!("unexpected route arguments {rest:?}"),
             }
@@ -806,6 +814,23 @@ mod tests {
             assert!(check("route", &s(args), own).is_err(), "{why}: {args:?}");
         }
         assert!(check("route", &s(&["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun5"]), None).is_err(), "no tunnel opened yet");
+        // IPv6 held back on a network without it: exactly the two halves, on this core's own
+        // tunnel, as a blackhole; and their removal.
+        for half in crate::sysnet::HELD_IPV6 {
+            check("route", &s(&["-n", "add", "-inet6", "-net", half, "-interface", "utun5", "-blackhole"]), own).unwrap();
+            check("route", &s(&["-n", "delete", "-inet6", "-net", half, "-interface", "utun5"]), own).unwrap();
+        }
+        check("ifconfig", &s(&["utun5", "inet6", crate::sysnet::TUN_LINK6, "prefixlen", "64"]), own).unwrap();
+        for (args, why) in [
+            (&["-n", "add", "-inet6", "-net", "2000::/3", "-interface", "utun5", "-blackhole"][..], "another network"),
+            (&["-n", "add", "-inet6", "-net", "::/1", "-interface", "utun9", "-blackhole"], "another tunnel"),
+            (&["-n", "add", "-inet6", "-net", "::/1", "-interface", "en0", "-blackhole"], "a physical interface"),
+            (&["-n", "add", "-inet6", "-net", "::/1", "::1", "-blackhole"], "loopback, which outlives the tunnel"),
+            (&["-n", "change", "-inet6", "-net", "::/1", "-interface", "utun5", "-blackhole"], "changing a route into one"),
+            (&["-n", "add", "-inet6", "-net", "::/1", "-interface", "utun5", "-reject"], "another flag"),
+        ] {
+            assert!(check("route", &s(args), own).is_err(), "{why}: {args:?}");
+        }
         check("ifconfig", &s(&["utun5", "inet6", "fd00::1", "prefixlen", "64"]), own).unwrap();
         assert!(check("ifconfig", &s(&["en0", "inet6", "fd00::1", "prefixlen", "64"]), own).is_err());
         assert!(check("ifconfig", &s(&["utun5", "down"]), own).is_err());
