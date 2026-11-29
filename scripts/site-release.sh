@@ -1,13 +1,13 @@
 #!/bin/bash
 # Publishes the current DMGs to the website: copies them into the downloads folder the
-# gateway serves, writes SHA256SUMS and the Sparkle appcast.xml (the app's update feed,
-# https://sluice.top/downloads/appcast.xml), and updates the version, file names and sizes
+# gateway serves, writes SHA256SUMS and two native Sparkle update feeds, and updates the version, file names and sizes
 # on website/download.html, website/index.html and the English strings. It also
-# publishes the signed smart-profile templates (scripts/publish-templates.sh).
+# optionally publishes smart-profile templates when PUBLISH_TEMPLATES=1.
 #
 #   scripts/site-release.sh [downloads-dir]      (default: deploy/downloads)
 #
 # Build the DMGs first with scripts/build-dmgs.sh. Environment:
+#   PUBLISH_TEMPLATES=1         also publish templates (default: app packages only)
 #   VERSION                     overrides the Cargo.toml version
 #   BUILD_NUMBER                CFBundleVersion (default: the built app's Info.plist)
 #   SITE_URL                    default https://sluice.top
@@ -21,15 +21,17 @@ target=${1:-deploy/downloads}
 mkdir -p "$target"
 
 files=()
-for arch in apple-silicon intel universal; do
+for arch in apple-silicon intel; do
   dmg="dist/Sluice-$version-$arch.dmg"
   [[ -f $dmg ]] || { echo "missing $dmg; run scripts/build-dmg.sh" >&2; exit 1; }
-  cp "$dmg" "$target/"
+  cmp -s "$dmg" "$target/$(basename "$dmg")" || cp "$dmg" "$target/"
+  chmod 644 "$target/$(basename "$dmg")"
   files+=("Sluice-$version-$arch.dmg")
 done
 (cd "$target" && shasum -a 256 "${files[@]}" > SHA256SUMS)
+chmod 644 "$target/SHA256SUMS"
 
-# Keep the legacy universal feed and publish signed feeds for each architecture.
+# Publish two native feeds and retire the old package feed without sending a wrong-architecture DMG.
 site=${SITE_URL:-https://sluice.top}
 build=${BUILD_NUMBER:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" dist/Sluice.app/Contents/Info.plist)}
 sign_update=apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update
@@ -44,8 +46,11 @@ elif [[ -n ${SPARKLE_ED_KEY_FILE:-} ]]; then
   key_args=(--ed-key-file "$SPARKLE_ED_KEY_FILE")
 fi
 python3 -I scripts/generate-appcasts.py "$version" "$build" "$site" "$target" "$sign_update" ${key_args[@]+"${key_args[@]}"}
-# Smart-profile templates go out with the release, signed with the same key.
-scripts/publish-templates.sh "$target"
+# Templates have their own release cadence. Avoid downloading/checking/signing the same
+# database again for an app-only release; opt in when both really changed.
+if [[ ${PUBLISH_TEMPLATES:-0} == 1 ]]; then
+  scripts/publish-templates.sh "$target"
+fi
 
 python3 -I - "$version" "$target" "$build" <<'PY'
 import glob, os, re, sys
@@ -59,7 +64,7 @@ def edit(path, fn):
         open(path, "w", encoding="utf-8").write(new)
         print("updated", path)
 def downloads(text):
-    for arch in ("apple-silicon", "intel", "universal"):
+    for arch in ("apple-silicon", "intel"):
         text = re.sub(rf"Sluice-[0-9][0-9.]*-{arch}\.dmg( · \d+ MB)?",
                       lambda m: f"Sluice-{version}-{arch}.dmg" + (f" · {size(arch)} MB" if m.group(1) else ""), text)
     return text
@@ -73,5 +78,5 @@ for path in glob.glob("website/*.html"):
     edit(path, lambda text: re.sub(r'(assets/(?:site\.css|site\.js|i18n\.js|admin\.js|admin\.css|home\.css|home\.js))\?v=[^"\s]+',
                                   lambda m: f'{m.group(1)}?v={build}', text))
 PY
-echo "published Sluice $version (build $build) to $target, with appcast.xml:"
+echo "published Sluice $version (build $build) to $target, with native appcasts:"
 cat "$target/SHA256SUMS"

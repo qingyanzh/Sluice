@@ -1,10 +1,14 @@
+# syntax=docker/dockerfile:1
 # Sluice account service and gateway, with the website baked in.
 # Build from the repository root:  docker build -f deploy/Dockerfile -t sluice-server .
 
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY server/ server/
-RUN cd server && cargo build --release --locked
+RUN --mount=type=cache,id=sluice-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=sluice-server-target,target=/src/server/target,sharing=locked \
+    cd server && cargo build --release --locked \
+    && mkdir -p /out && cp target/release/sluice-account target/release/sluice-gateway /out/
 
 FROM debian:bookworm-slim
 RUN apt-get update \
@@ -12,7 +16,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin sluice \
  && mkdir -p /data /srv/downloads && chown sluice /data
-COPY --from=build /src/server/target/release/sluice-account /src/server/target/release/sluice-gateway /usr/local/bin/
+COPY --from=build /out/sluice-account /out/sluice-gateway /usr/local/bin/
 COPY website/ /srv/website/
 ENV DATABASE_PATH=/data/accounts.db \
     SITE_DIR=/srv/website \

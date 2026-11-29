@@ -166,7 +166,7 @@ section.block { padding: 72px 0; }
 .cta p { margin: 0 0 26px; color: var(--ink2); }
 
 /* Download */
-.downloads { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.downloads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .download { background: var(--surface); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 24px; display: flex; flex-direction: column; gap: 10px; }
 .download.recommended { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 3px var(--accent-wash); }
 .download h3 { margin: 0; font-size: 18px; }

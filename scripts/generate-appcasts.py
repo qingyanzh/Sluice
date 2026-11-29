@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Sign all three update feeds before replacing any published feed."""
+"""Sign both native update feeds before replacing any published feed."""
 
+import argparse
 import base64
 from email.utils import formatdate
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-FEEDS = {"appcast.xml": "universal", "appcast-arm64.xml": "apple-silicon", "appcast-x86_64.xml": "intel"}
+FEEDS = {"appcast-arm64.xml": "apple-silicon", "appcast-x86_64.xml": "intel"}
 
 
-def generate(version, build, site, target, signer, key_args):
+def generate(version, build, site, target, signer, key_args, *, download_base=None, allow_unsigned=False):
     target = Path(target)
     ET.register_namespace("sparkle", SPARKLE)
     date = formatdate(usegmt=True)
@@ -22,12 +22,16 @@ def generate(version, build, site, target, signer, key_args):
         for feed, arch in FEEDS.items():
             filename = f"Sluice-{version}-{arch}.dmg"
             dmg = target / filename
-            result = subprocess.run([str(signer), *key_args, str(dmg)], check=True, capture_output=True, text=True)
-            enclosure = ET.fromstring(f'<enclosure xmlns:sparkle="{SPARKLE}" {result.stdout.strip()}/>')
-            signature = enclosure.attrib[f"{{{SPARKLE}}}edSignature"]
-            if len(base64.b64decode(signature, validate=True)) != 64 or int(enclosure.attrib["length"]) != dmg.stat().st_size:
-                raise ValueError(f"Invalid signature metadata for {filename}")
-            enclosure.set("url", f"{site.rstrip('/')}/downloads/{filename}")
+            if allow_unsigned:
+                enclosure = ET.Element("enclosure", length=str(dmg.stat().st_size))
+            else:
+                result = subprocess.run([str(signer), *key_args, str(dmg)], check=True, capture_output=True, text=True)
+                enclosure = ET.fromstring(f'<enclosure xmlns:sparkle="{SPARKLE}" {result.stdout.strip()}/>')
+                signature = enclosure.attrib[f"{{{SPARKLE}}}edSignature"]
+                if len(base64.b64decode(signature, validate=True)) != 64 or int(enclosure.attrib["length"]) != dmg.stat().st_size:
+                    raise ValueError(f"Invalid signature metadata for {filename}")
+            base = download_base or f"{site.rstrip('/')}/downloads"
+            enclosure.set("url", f"{base.rstrip('/')}/{filename}")
             enclosure.set("type", "application/octet-stream")
             rss = ET.Element("rss", version="2.0")
             channel = ET.SubElement(rss, "channel")
@@ -42,9 +46,27 @@ def generate(version, build, site, target, signer, key_args):
             path = Path(staging) / feed
             ET.ElementTree(rss).write(path, encoding="utf-8", xml_declaration=True)
             path.chmod(0o644)
-        for feed in FEEDS:
+        # Old clients cannot choose an architecture. Leave a valid empty feed and a
+        # manual-download link instead of continuing to publish a universal installer
+        # or ever offering an ARM package to an Intel Mac.
+        retired = ET.Element("rss", version="2.0")
+        channel = ET.SubElement(retired, "channel")
+        ET.SubElement(channel, "title").text = "Sluice — download for your Mac"
+        ET.SubElement(channel, "link").text = f"{site.rstrip('/')}/download.html"
+        ET.SubElement(channel, "description").text = "Download the installer for your Mac from the website."
+        retired_path = Path(staging) / "appcast.xml"
+        ET.ElementTree(retired).write(retired_path, encoding="utf-8", xml_declaration=True)
+        retired_path.chmod(0o644)
+        for feed in [*FEEDS, "appcast.xml"]:
             os.replace(Path(staging) / feed, target / feed)
 
 
 if __name__ == "__main__":
-    generate(*sys.argv[1:6], sys.argv[6:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("version", "build", "site", "target", "signer"):
+        parser.add_argument(name)
+    parser.add_argument("--download-base")
+    parser.add_argument("--allow-unsigned", action="store_true", help="GitHub builds without a signing secret only")
+    args, key_args = parser.parse_known_args()
+    generate(args.version, args.build, args.site, args.target, args.signer, key_args,
+             download_base=args.download_base, allow_unsigned=args.allow_unsigned)

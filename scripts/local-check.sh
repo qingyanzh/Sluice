@@ -133,7 +133,7 @@ check_dmg() {
     verify_app
     local version
     version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Sluice.app/Contents/Info.plist)
-    for arch in apple-silicon intel universal; do
+    for arch in apple-silicon intel; do
         [[ -s dist/Sluice-$version-$arch.dmg ]]
         hdiutil verify "dist/Sluice-$version-$arch.dmg"
     done

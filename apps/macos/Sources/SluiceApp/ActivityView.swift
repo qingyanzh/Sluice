@@ -424,10 +424,9 @@ struct TrafficCard: View {
     var body: some View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: "峰值 \(peakText)") {
-            HStack(alignment: .firstTextBaseline, spacing: 20) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 rate("下载", value: calmRates.rates.down, color: DS.trafficDown, total: totalDown)
                 rate("上传", value: calmRates.rates.up, color: DS.trafficUp, total: totalUp)
-                Spacer(minLength: 0)
             }
             Chart {
                 ForEach(history) { value in
@@ -461,29 +460,46 @@ struct TrafficCard: View {
             .accessibilityLabel("最近 60 次流量采样")
             .accessibilityValue("下载每秒 \(down.formatted.text)，上传每秒 \(up.formatted.text)")
             .frame(maxHeight: .infinity)
-            // Who is moving the data and how it leaves, in one quiet line (once there is any).
-            if running { HStack(spacing: 6) {
-                if let topApp {
-                    Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
-                    Text(topApp.name).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
-                    Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                } else {
-                    Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.caption).foregroundStyle(DS.ink3)
+            // Keep both facts inside the card; narrow cards give the route shares their own row.
+            if running {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { transferSource; Spacer(minLength: 8); routeShares }
+                    VStack(alignment: .leading, spacing: 4) {
+                        transferSource
+                        routeShares
+                    }
                 }
-                Spacer(minLength: 8)
-                if let proxyShare {
-                    Circle().fill(DS.accent).frame(width: 6, height: 6)
-                    Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
-                    Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
-                    Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
-                }
-            } }
+            }
         }
         .onChange(of: history.last?.time, initial: true) {
             if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
         }
         .onChange(of: running) { if !running { calmRates = DashboardRateSampler() } }
         .onChange(of: peak, initial: true) { peakText = peakFormatter.format(peak).text }
+    }
+
+    private var transferSource: some View {
+        HStack(spacing: 6) {
+            if let topApp {
+                Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
+                Text(topApp.name).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+            } else {
+                Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.caption).foregroundStyle(DS.ink3)
+            }
+        }
+    }
+
+    private var routeShares: some View {
+        HStack(spacing: 6) {
+            if let proxyShare {
+                Circle().fill(DS.accent).frame(width: 6, height: 6)
+                Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
+                Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     /// Up to the last 60 s; a short history fills the width instead of hugging the right edge.
@@ -498,10 +514,10 @@ struct TrafficCard: View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(number).font(DS.figureMedium).contentTransition(.opacity)
+                Text(number).font(DS.figureMedium).contentTransition(.opacity).fixedSize(horizontal: true, vertical: false)
                 Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2)
             }
-            .frame(width: 150, alignment: .leading)
+            .lineLimit(1).minimumScaleFactor(0.8)
             .animation(.easeOut(duration: 0.25), value: number)
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 8, height: 8)
@@ -510,7 +526,9 @@ struct TrafficCard: View {
                     Text("· 本次 " + formatBytes(Double(total))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
+            .lineLimit(1).minimumScaleFactor(0.8)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 

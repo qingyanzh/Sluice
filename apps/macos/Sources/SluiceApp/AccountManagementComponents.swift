@@ -344,8 +344,10 @@ struct SavedAccountQuotaRow: View {
             }.font(DS.small)
             QuotaBar(remaining: quota.remaining, label: quota.title)
             if !compact {
-                TimelineView(.everyMinute) { context in
-                    Text(quota.resetText(at: context.date) ?? "")
+                // The schedule wakes this view; its date is the minute's start, up to 59 s
+                // before a newly received quota. Countdown from the real render time.
+                TimelineView(.everyMinute) { _ in
+                    Text(quota.resetText(at: Date()) ?? "")
                         .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(1, reservesSpace: true)
                         .appHelp(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")

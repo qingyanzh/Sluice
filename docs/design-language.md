@@ -152,7 +152,8 @@ the one bar (`QuotaBar`); the unfilled part of every quota bar and ring is one l
 (`DS.quotaTrack`), whatever the fill colour. Subscription traffic fills from what is used and
 follows the same line: blue until 60% is used, red after. Adapt both colours to the theme.
 Five-hour reset countdowns show hours and minutes; weekly countdowns show days, hours
-and minutes. Update every minute, round partial minutes up, and keep the exact reset
+and minutes. Update every minute using the actual render time (the timeline's minute
+boundary can be nearly a minute earlier), round partial minutes up, and keep the exact reset
 date in the tooltip. Once the reset time passes, show a waiting status until refreshed.
 
 ## Type and contrast
@@ -649,6 +650,7 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 The activity page's four dashboard cards (`DashboardCard`, one fixed height) each pick the
 form that fits their content rather than all using bars: 实时流量 is a live area chart with each direction's total this session under its speed and,
 below the chart, the app downloading fastest and the proxy / direct share of current traffic;
+its two rate columns share the available width, and the footer becomes two rows in a narrow card;
 card content is centred vertically under the title;
 活动连接 is the live total with one bar split into proxy (blue), direct (green) and reject
 (red), then the four apps holding the most connections with their icons, live download speed
@@ -668,7 +670,10 @@ medium is 344×164 (two cells) and large 344×344 (four), and neighbours are 16 
 dropped card snaps to the system's widgets, the other card and the screen edge. There is no
 small card. Each size has its own layout, not a scaled one: the medium guard card is a
 header (state orb, state, block count), two columns of service chips and one refusal line;
-the medium account card is one column per service with single-line quota bars. Content must
+the medium account card is one column per service with quota rings. With just one service,
+use its full account row and two quota gauges side by side in medium; in large, stack the
+two full-width gauges directly below the account and keep token totals at the bottom.
+Do not spread a single service's quota block into the centre of an otherwise empty card. Content must
 fit the fixed height (`DesktopCardsTests` checks every size). The
 card's switch also sits in its page's header as a `TogglePill`. They never show anything the page does not: the guard card reads its words and colours
 from `EgressGuardPresentation`. Every row that opens something carries a chevron, and the

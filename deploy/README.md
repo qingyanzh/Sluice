@@ -22,7 +22,7 @@ internet ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ website/, downl
 
 ```bash
 cp deploy/.env.example deploy/.env      # fill in SITE_DOMAIN, ACME_EMAIL, SERVER_SECRET, SMTP_URL
-scripts/site-release.sh                 # copies the DMGs into deploy/downloads
+PUBLISH_TEMPLATES=1 scripts/site-release.sh  # first deployment: two native DMGs and templates
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
@@ -43,13 +43,13 @@ Upgrade: pull the repository, then `scripts/site-release.sh` (for new DMGs) and
 
 ```bash
 # Build on a machine with Rust, then copy the two binaries to the host.
-(cd server && cargo build --release)
+python3 deploy/build-server.py
 sudo install -m 0755 server/target/release/sluice-account server/target/release/sluice-gateway /usr/local/bin/
 
 sudo useradd --system --home-dir /var/lib/sluice --shell /usr/sbin/nologin sluice
 sudo install -d -m 0755 /srv/sluice /etc/sluice
 sudo cp -R website /srv/sluice/website
-scripts/site-release.sh /tmp/sluice-downloads && sudo cp -R /tmp/sluice-downloads /srv/sluice/downloads
+PUBLISH_TEMPLATES=1 scripts/site-release.sh /tmp/sluice-downloads && sudo cp -R /tmp/sluice-downloads /srv/sluice/downloads
 sudo install -m 0600 deploy/.env.example /etc/sluice/sluice.env   # then edit it
 
 sudo cp deploy/systemd/*.service deploy/systemd/*.timer /etc/systemd/system/
@@ -65,6 +65,30 @@ Install Caddy from its package repository, copy `deploy/Caddyfile` to
 The backup timer keeps 14 daily copies in `/var/lib/sluice/backups`; copy them off the
 host too. Restore by stopping `sluice-account`, replacing `/var/lib/sluice/accounts.db`
 with a backup, and starting it again.
+
+### Faster updates
+
+Publish only Apple Silicon and Intel DMGs using explicit file names. A `Sluice-*.dmg`
+glob can accidentally include an old universal package. Keep historical downloads and
+rollback copies. Upload and verify packages before replacing the two native appcasts;
+`appcast.xml` is an empty legacy compatibility feed. Website release notes and gateway
+build announcements read `appcast-arm64.xml`.
+
+App-only and website-only updates do not build or restart services. Template releases
+are separate: `site-release.sh` does not download/check/sign GeoSite by default;
+`PUBLISH_TEMPLATES=1` opts in. Use incremental rsync, avoid compression for DMGs that
+are already compressed, and preserve `website/extensions/`.
+
+On the Linux build host run `python3 deploy/build-server.py`. It reuses binaries only
+when source, dependencies, toolchain, Cargo configuration and binary hashes match the
+last successful validation. Otherwise it runs tests, Clippy and release build once,
+under a shared-cache lock. Failures or source edits during validation cannot produce a
+success stamp. `--force` revalidates. Keep the target directory between releases;
+`--target-dir /data/sluice/cargo-target` is supported (install from that same path).
+Compare built and installed binaries and restart only when they differ, after the
+normal database backup and compatibility checks. Sync the website before restarting
+so account startup sees the latest guard presets. Docker builds use locked BuildKit
+registry and target caches; `/out` binaries persist in the image after the mount ends.
 
 ### Pre-deployment cleanup
 
