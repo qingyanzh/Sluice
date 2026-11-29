@@ -545,8 +545,9 @@ struct GroupMembersSheet: View {
                 Button("完成") { dismiss() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(DS.sheetInset)
-        .frame(width: 520)
+        // The shared sheet shell: the sheet surface and `onCard`, so the chosen row takes the
+        // card's white like every dialog's (it drew the page's warm tone without it).
+        .fittedSheet(width: 520)
     }
 
     private func row(_ option: GroupOption) -> some View {

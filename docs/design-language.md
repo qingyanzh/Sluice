@@ -581,6 +581,16 @@ Motion:
 Every sheet is built from the parts in `Sheets.swift`, so a small form (添加订阅, 修改账号备注)
 and a large editor (策略组, 规则, 代理链) read as one family:
 
+- **Shell**: every sheet goes through `resizableSheet` or `fittedSheet` (or, for a fixed
+  editor, `DS.sheet` with `onCard`), and every popover through `solidPopover`. The shell sets
+  the surface and `onCard`; without it a selected row or button inside takes the page's warm
+  tone. `DesignTokenLintTests` follows each `.sheet {}` to the view it presents and fails on
+  one without a shell, and on a bare `.popover`.
+- **Two-level choices**: a long set of kinds (the rule types) is chosen in two levels: the
+  categories at the leading side, each with a symbol and one line, and the chosen category's
+  kinds as hairline tiles above the form. The form below groups what is matched, what a hit
+  does and the line it writes, parted by hairlines.
+
 - **Header**: `SheetHeader`: an accent `IconTile` (36 pt), the title in `DS.sheetTitle`, one
   line in `DS.small`/ink2 on what the dialog does; a count or state may sit at the trailing
   edge (`trailing:`). An editor whose subject has its own icon (an egress guard's service)
@@ -590,7 +600,8 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 - **Text**: `SheetField`, or any `TextField` with `.textFieldStyle(.sheet)` (`.sheetCode` for
   values that are code: rule values, options, addresses). All sit on `sheetWell()` and use
   `sheetControlHeight` (38 pt) as the single-line minimum, with 12 pt horizontal padding.
-  Multiline controls grow with their content. Never `.roundedBorder`.
+  Multiline controls grow with their content. Never `.roundedBorder`. A `QuietTextField` in a
+  styled field draws its resting prompt at the style's inset and font (`FieldPromptLayout`).
 - **Choices**: `SheetPicker` with `SheetChoice`s (optional icon and menu section): the same well
   and height as the fields, the value in ink, a quiet chevron. Never a native pop-up or
   `.menu` picker in a dialog, so no blue capsules or grey pop-ups beside the wells. Short

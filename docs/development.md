@@ -282,6 +282,20 @@
 
 ## 开发记录
 
+### 2026-11-29 弹框统一外壳、占位文字对齐、添加规则分两层
+
+- **起因**：用户指出策略组“境外”弹框的选中行是一块偏黄绿的底色，添加规则的占位文字贴着输入框左边、类型列表没有层次，并问为什么同类问题反复出现。
+- **原因**：
+  - `GroupMembersSheet`（11 月 27 日重做策略页时新写）自己 `padding` 和 `frame`，没走 `fittedSheet`/`resizableSheet`，因此没有弹框底色，也没设 `onCard`；`rowHighlight` 按页面取了暖白 `#FAFAF8`，落在系统白底上就成了色块。出口守护编辑器 `EgressGuardEditor` 有底色但同样缺 `onCard`。另有三个裸 `.popover`（配置切换列表、节点可用率、`SheetPicker` 的选项列表）用系统磨砂底；`SheetChoiceList` 选中项是实心蓝图标块，违反“图标块不用实心填充”。
+  - `QuietTextField` 未聚焦时的占位文字是画在整个输入框外层的 overlay，`.sheetCode` 样式的 12 pt 内边距和等宽字体加在里层，占位文字两样都没拿到。
+  - 反复出现的根源：外壳与 `onCard` 靠写代码时记得，漏了不报错，`DesignTokenLintTests` 也不查；快照测试的宿主自己铺 `DS.sheet`，看不出缺外壳。
+- **改动**：
+  - 境外弹框改用 `fittedSheet`，守护编辑器补 `onCard`；全部 popover 改用 `solidPopover`；`SheetChoiceList` 改用 `IconTile` 与 `rowHighlight`。
+  - 新增 `DesignTokenLintTests.testSheetsUseTheSharedShell`（顺着每个 `.sheet {}` 找到被弹出的视图，最多跟两层包装，必须有外壳）和 `testPopoversUseTheSolidSurface`（`Components.swift` 以外不许裸 `.popover`）。临时还原旧的境外弹框，检查确实报错；它还找出了守护编辑器。
+  - 占位文字：样式经 preference `FieldPromptLayout` 报告内边距和字体，`QuietTextField` 按它画占位文字；规则值、组合条件、策略组节点筛选三处一起修正。
+  - 添加规则（`RuleConfigSheet`）分两层：左栏 7 个分类（图标、名称、一句说明、类型数），右侧上方是该分类的类型选项块（`RuleChoiceStyle`），下面按“匹配什么 / 命中后怎么办 / 写入结果”三组、以细线分隔；只有一种类型的分类不显示选项块，改由标题说明。搜索按完全相同、开头相同、包含排序（`RuleKind.best`，“IP”选 IP-CIDR 而不是 SCRIPT），当前类型被搜索隐藏时转到最匹配的一种。弹框 900×720。IP 分类图标改为 `mappin.and.ellipse`，说明改为“按目标 IP 判断，域名需先解析”。
+- **验证**：应用全量测试 845 项，11 项跳过；失败的 8 项都是预期变化的快照（规则三张、策略组类型一张，各含深浅色），已核对 2 倍截图后重录，新增 `sheet-rule-domain`、`sheet-group-members` 两张。`RuleCatalogTests` 新增搜索排序和分类图标两项。**没有在真实窗口里操作过**：这台机器的终端没有屏幕录制权限，桌面控制只认已安装的 Sluice；悬停、搜索时的切换、选项弹出只经代码推演和静态截图核对。
+
 ### 2026-11-28 发布 2.1.2
 
 - **范围**：用户要求部署 GitHub 最新主线 `f15284e`，发布提交 `511269e`，应用版本 2.1.2，三架构统一构建号 `20261128195856`。包含隧道失败语义与 IPv6 阻断、守护误报修正、引导与提示、接管状态唯一来源、可调整大小的设置窗口、整体排版，以及官网访问统计、守护审核与后台设计；数据库迁移 14 → 15。未跟踪的两份宣传视频不加入提交或归档。

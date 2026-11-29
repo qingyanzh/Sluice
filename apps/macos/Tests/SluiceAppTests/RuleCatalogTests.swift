@@ -45,4 +45,21 @@ final class RuleCatalogTests: XCTestCase {
         XCTAssertNotNil(RuleKind.kind("AND")!.problem(with: "((RULE-SET,https://a.b/c))"), "rule sets cannot be nested")
         XCTAssertNotNil(RuleKind.kind("OR")!.problem(with: "((GEOIP,China))"))
     }
+
+    /// A search picks the type it most likely means, not the first one that merely contains it.
+    func testSearchPicksTheClosestType() {
+        XCTAssertEqual(RuleKind.best(for: "IP")?.id, "IP-CIDR")
+        XCTAssertEqual(RuleKind.best(for: "domain")?.id, "DOMAIN")
+        XCTAssertEqual(RuleKind.best(for: "geo")?.id, "GEOSITE")
+        XCTAssertEqual(RuleKind.best(for: "进程")?.id, "PROCESS-NAME")
+        XCTAssertEqual(RuleKind.best(for: "端口")?.id, "DST-PORT")
+        XCTAssertNil(RuleKind.best(for: "   "))
+        XCTAssertNil(RuleKind.best(for: "zzz"))
+    }
+
+    /// Every category has a symbol of its own, so the editor's first level tells them apart.
+    func testCategoriesHaveDistinctSymbols() {
+        let icons = RuleKind.Category.allCases.map(\.icon)
+        XCTAssertEqual(Set(icons).count, icons.count)
+    }
 }

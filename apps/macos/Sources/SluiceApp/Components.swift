@@ -501,16 +501,34 @@ struct QuietTextField: View {
         let focused = focus?.wrappedValue ?? ownFocus
         let field = TextField("", text: $text, prompt: focused ? prompt.foregroundColor(DS.ink3) : nil, axis: axis)
             .foregroundStyle(DS.ink)
-            .overlay(alignment: axis == .vertical ? .topLeading : .leading) {
+            // The resting prompt is drawn over the field as a whole, outside any inset its text
+            // field style adds; a style that pads the text reports its inset and font
+            // (`FieldPromptLayout`), so the prompt starts where typed text does.
+            .overlayPreferenceValue(FieldPromptLayout.self, alignment: axis == .vertical ? .topLeading : .leading) { layout in
                 if !focused && text.isEmpty {
                     // Its natural width, as the native prompt draws: the field's text inset would
                     // otherwise cut a prompt that fits by a few points.
-                    prompt.foregroundColor(DS.ink3).lineLimit(1).fixedSize(horizontal: axis == .horizontal, vertical: false)
+                    restingPrompt(layout)
+                        .lineLimit(1).fixedSize(horizontal: axis == .horizontal, vertical: false)
+                        .padding(.leading, layout?.leading ?? 0)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
         if let focus { field.focused(focus) } else { field.focused($ownFocus) }
     }
+
+    @ViewBuilder private func restingPrompt(_ layout: FieldPromptLayout.Layout?) -> some View {
+        if let font = layout?.font { prompt.foregroundColor(DS.ink3).font(font) }
+        else { prompt.foregroundColor(DS.ink3) }
+    }
+}
+
+/// How a text field style lays out its text (leading inset and font), reported to a
+/// `QuietTextField` drawn through it so its resting prompt lines up with typed text.
+enum FieldPromptLayout: PreferenceKey {
+    struct Layout: Equatable { var leading: CGFloat; var font: Font? }
+    static let defaultValue: Layout? = nil
+    static func reduce(value: inout Layout?, nextValue: () -> Layout?) { value = value ?? nextValue() }
 }
 
 /// Segmented control: a Liquid Glass track whose selected segment is a tinted glass

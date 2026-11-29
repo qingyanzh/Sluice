@@ -112,10 +112,14 @@ private struct SheetTextInput: ViewModifier {
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
+        let font = code ? Font.system(size: 13, design: .monospaced) : DS.label
         content.textFieldStyle(.plain).focused($focused)
-            .font(code ? .system(size: 13, design: .monospaced) : DS.label)
+            .font(font)
             .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
             .sheetWell(focused: focused)
+            // A `QuietTextField` draws its resting prompt over the styled field: it takes the
+            // text's inset and font from here, so the prompt sits where typed text starts.
+            .preference(key: FieldPromptLayout.self, value: FieldPromptLayout.Layout(leading: 12, font: font))
     }
 }
 
@@ -160,7 +164,7 @@ struct SheetPicker<Value: Hashable>: View {
                 Button { listing.toggle() } label: { well(current) }
                     .buttonStyle(SheetPickerButtonStyle())
                     .focused($focused)
-                    .popover(isPresented: $listing, arrowEdge: .bottom) {
+                    .solidPopover(isPresented: $listing, arrowEdge: .bottom) {
                         SheetChoiceList(choices: choices, selection: selection) { selection = $0; listing = false }
                     }
                     .accessibilityLabel(L(label ?? placeholder))
@@ -457,11 +461,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                 let on = choice.value == selection
                 Button { choose(choice.value) } label: {
                     HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: choice.icon ?? "circle")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(on ? Color.white : DS.accent)
-                            .frame(width: 30, height: 30)
-                            .background(on ? DS.accent : DS.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                        IconTile(symbol: choice.icon ?? "circle", on: on, size: 30).frame(width: 30, height: 30)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(L(choice.title)).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
                             if let detail = choice.detail {
@@ -474,7 +474,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                             .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(hovered == index ? DS.selection : Color.clear, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    .rowHighlight(selected: on, hovering: hovered == index, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

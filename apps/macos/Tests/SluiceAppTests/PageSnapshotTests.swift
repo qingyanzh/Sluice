@@ -91,6 +91,8 @@ final class PageSnapshotTests: XCTestCase {
         var geo = StructuredConfig.Rule(); geo.type = "GEOIP"; geo.value = "CN"; geo.policy = "DIRECT"; geo.options = "no-resolve"
         var ruleSet = StructuredConfig.Rule(); ruleSet.type = "RULE-SET"; ruleSet.policy = "Proxy"
         ruleSet.value = PublicRuleSet.all.first { $0.name == "OpenAI" }!.url
+        var domain = StructuredConfig.Rule(); domain.type = "DOMAIN"; domain.policy = "Proxy"
+        let members = try JSONDecoder().decode(PolicyGroup.self, from: Data(#"{"group":"境外","type":"select","selected":"出口","options":[{"name":"出口","latency_ms":309},{"name":"DIRECT","latency_ms":87}]}"#.utf8))
         var both = StructuredConfig.Rule(); both.type = "AND"; both.value = "((DOMAIN-SUFFIX,example.com),(DST-PORT,443))"; both.policy = "Proxy"
         let reset = Date().addingTimeInterval(7_000)
         let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
@@ -105,6 +107,8 @@ final class PageSnapshotTests: XCTestCase {
         _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [
             ("account-list", AnyView(AccountList(summary: list) {})),
+            ("rule-domain", AnyView(RuleConfigSheet(rule: domain, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
+            ("group-members", AnyView(GroupMembersSheet(group: members, usage: "规则引用 3"))),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-set", AnyView(RuleConfigSheet(rule: ruleSet, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
