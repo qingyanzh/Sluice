@@ -21,6 +21,7 @@ pub mod inbound;
 pub mod ip_info;
 pub mod upstream;
 pub mod live;
+pub mod netstate;
 pub mod mitm;
 pub mod process;
 pub mod profile_import;

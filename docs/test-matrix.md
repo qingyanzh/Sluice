@@ -24,7 +24,7 @@ CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scr
 
 `KillSwitchTests` 验证断网保护规则先在回环接口以任意 TCP 标志、无状态方式放行 TCP/UDP，再只放行 Helper 内核自己的 utun 网卡（没有内核时不放行任何隧道，不按 198.18.0.0/15 地址放行），再检查本地网络与用户进程的外网拦截；`TunnelOwner` 从进程自己的 utun 控制套接字读出网卡；本机监听器的 SYN-ACK 不能依赖 pf 的回环状态匹配。修改该规则时，真机上还需核对 IPv4/IPv6 TCP 双向通信与 UDP 回包、桌面登录回调、本机后台启动，以及绑定物理网卡的用户进程外网连接仍被拒绝。
 
-`NetworkHealthTests` 覆盖连接正常但外网不可用、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。测试使用注入的探测结果，不切断本机网络。
+`netstate::tests` 覆盖离线/已连接/已联网与代次、唤醒开始新代次而同一网络不再开始、一分钟后无证实也就绪、探测退避、只有公网地址算证实、本机网络层错误与网络标记优先于其他代码；`ruleset::tests::a_download_the_network_kept_from_running_keeps_the_cache_without_counting_as_a_failure`、`a_slow_download_that_keeps_sending_is_not_a_timeout` 与 `guard::tests::a_check_the_network_kept_from_measuring_records_nothing` 覆盖网络造成的失败不算资源或出口失败、手动更新仍报告、慢而持续的下载不超时。`NetworkHealthTests` 覆盖连接正常但外网不可用、宽限期内恢复不提示、唤醒后更长的宽限期、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。测试使用注入的探测结果，不切断本机网络。
 
 `NodeLibraryCoreTests · testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion` 用本地订阅和真实内核核对节点范围在模板展开前保存；配置的原有界面保持不变。
 
@@ -158,7 +158,7 @@ FINAL,REJECT
 | T-14 | 增强模式下验证不走系统代理的程序 | TCP、UDP、fake-IP DNS 和域名规则生效；Sluice 自身连接不回环 | 否 | `src/tun.rs` |  |
 | T-15 | 有 IPv6 默认路由的网络开启增强模式 | 额外捕获 `::/1`、`8000::/1`；AAAA 为空；直连 IPv6 地址经过 Sluice | 是 | `src/tun.rs` |  |
 | T-16 | 增强模式运行中强制结束内核，再次启动 | 下次启动从 `/var/tmp/sluice-dns-backup` 恢复 DNS | 否 | `src/sysnet.rs` |  |
-| T-17 | 增强模式下睡眠、唤醒，切换 Wi-Fi 和有线 | 休眠前后系统代理和增强模式一直保持（唤醒后立即访问网页，请求页里没有直连、出口不是真实 IP）；唤醒回到同一网络时增强模式不重启，换网后重启并恢复流量，不残留错误路由；全程不弹窗 | 否 | `apps/macos/Sources/SluiceApp/Core+SystemProxy.swift` `Core.systemWillSleep` `Core.systemDidWake` `Core.networkEnvironmentChanged`<br>`apps/macos/Sources/SluiceApp/SluiceApp.swift` · `SleepPaths.isNewNetwork` |  |
+| T-17 | 增强模式下睡眠、唤醒，切换 Wi-Fi 和有线 | 休眠前后系统代理和增强模式一直保持（唤醒后立即访问网页，请求页里没有直连、出口不是真实 IP）；唤醒回到同一网络时增强模式不重启，换网后重启并恢复流量，不残留错误路由；全程不弹窗；通知列表里没有订阅、规则集、数据库的更新失败，没有“出口检测失败”，网络 30 秒内恢复时也没有“网络不可用/已恢复”；日志有 `network connected (generation N, after sleep)` 和随后的 `network online`，过期资源在其后各下载一次 | 否 | `apps/macos/Sources/SluiceApp/Core+SystemProxy.swift` `Core.systemWillSleep` `Core.systemDidWake` `Core.networkEnvironmentChanged`<br>`apps/macos/Sources/SluiceApp/SluiceApp.swift` · `SleepPaths.isNewNetwork` |  |
 | T-18 | 已签名构建启用 Network Extension 模式 | 系统扩展批准、VPN 配置建立和断开正常；ICMP 可用 | 否 | `apps/macos/Sources/SluiceApp/NetworkExtensionController.swift` `NetworkExtensionController` |  |
 | T-19 | 连着另一个全局 VPN（公司 VPN 或其他代理的 Network Extension）时开启增强模式，再先后反过来启动一次 | 两种顺序下 Sluice 自身连接都走物理网卡（`lsof` 看本端地址）；`direct, interface=<VPN 的 utun>, dns-follow-interface=true` 的策略经该 VPN 访问内网并用它的 DNS；退出后限定该网卡的默认路由被删除 | 否 | `src/policy.rs` `physical_network`<br>`src/direct.rs` `BoundDirect`<br>`src/sysnet.rs` `ensure_bound_scoped_default` |  |
 

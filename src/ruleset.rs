@@ -24,6 +24,10 @@ use crate::util::{connect_tcp, BoxStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAX_BODY: usize = 32 << 20;
+/// A download that receives nothing for this long has stalled.
+const DOWNLOAD_STALL: Duration = Duration::from_secs(15);
+/// The longest any one download (all its attempts) may take.
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(300);
 
 tokio::task_local! {
     // Only the startup build may ignore cache age. Manual updates, validation
@@ -37,6 +41,23 @@ tokio::task_local! {
     static SCHEDULED_REFRESH: ();
     // Why a rule set's download failed when its stale cache was used instead.
     static STALE_ERROR: std::cell::RefCell<Option<Failure>>;
+    // Set when a download the network kept from running left the cached copy in place.
+    static NETWORK_DEFERRED: std::cell::Cell<bool>;
+    // An update the user asked for: a failure is reported even when the network caused it.
+    static REQUESTED: ();
+}
+
+/// Runs an update the user asked for: its failures are reported, the network's too.
+pub(crate) async fn as_requested<T>(future: impl std::future::Future<Output = T>) -> T {
+    REQUESTED.scope((), future).await
+}
+
+/// A background download the network kept from running (`netstate`): the cached copy stands
+/// without counting as a failed update; the retry comes once the network works.
+fn network_deferred(error: &anyhow::Error) -> bool {
+    if REQUESTED.try_with(|_| ()).is_ok() || !crate::netstate::is_network(error) { return false; }
+    let _ = NETWORK_DEFERRED.try_with(|deferred| deferred.set(true));
+    true
 }
 
 fn note_stale(error: &anyhow::Error) { let _ = STALE_ERROR.try_with(|stale| *stale.borrow_mut() = Some(Failure::of(error))); }
@@ -572,9 +593,15 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
                         .find(|text| admits(text, &signature).is_ok())
                 });
                 if let Some(text) = previous {
-                    warn!("template {name}: keeping the previous signed copy ({e:#})");
                     refresh_failed();
-                    return Ok(FetchResult { text, from: "signed-cache", metadata: FetchMetadata::default(), last_error: Some(Failure::of(&e)) });
+                    let last_error = if network_deferred(&e) {
+                        info!("template {name}: waiting for the network, keeping the previous signed copy ({e:#})");
+                        None
+                    } else {
+                        warn!("template {name}: keeping the previous signed copy ({e:#})");
+                        Some(Failure::of(&e))
+                    };
+                    return Ok(FetchResult { text, from: "signed-cache", metadata: FetchMetadata::default(), last_error });
                 }
                 warn!("template {name}: using the built-in copy ({e:#})");
             }
@@ -669,6 +696,11 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
             Ok(result)
         }
         Err(e) => match cached {
+            Some((mut result, _)) if network_deferred(&e) => {
+                info!("{source}: waiting for the network, using the cached copy ({e:#})");
+                result.from = "cache";
+                Ok(result)
+            }
             Some((mut result, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale cache");
                 note_stale(&e);
@@ -792,6 +824,10 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, v
             Ok(data)
         }
         Err(e) => match cached {
+            Some((data, _)) if network_deferred(&e) => {
+                info!("{source}: waiting for the network, using the cached database ({e:#})");
+                Ok(data)
+            }
             Some((data, _)) => {
                 warn!("{source}: download failed ({e:#}); using stale database cache");
                 note_stale(&e);
@@ -821,11 +857,22 @@ pub(crate) async fn refresh_on(set: &RuleSet, base: &Path, max_age: Duration, ro
 }
 
 async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> (Result<usize>, Option<Failure>) {
-    let (outcome, stale) = STALE_ERROR.scope(std::cell::RefCell::new(None), async {
-        let outcome = load_inner(set, base, max_age, router).await;
-        (outcome, STALE_ERROR.with(|stale| stale.borrow_mut().take()))
+    let ((outcome, stale), deferred) = NETWORK_DEFERRED.scope(std::cell::Cell::new(false), async {
+        let result = STALE_ERROR.scope(std::cell::RefCell::new(None), async {
+            let outcome = load_inner(set, base, max_age, router).await;
+            (outcome, STALE_ERROR.with(|stale| stale.borrow_mut().take()))
+        }).await;
+        (result, NETWORK_DEFERRED.with(|deferred| deferred.get()))
     }).await;
     match &stale {
+        // Still the cached copy, kept because the network did not let the download run: the
+        // last update time and any earlier failure stay as they were.
+        None if deferred && outcome.is_ok() => {
+            let (entries, from) = outcome.as_ref().map(|(n, from)| (*n, from.clone())).unwrap();
+            let mut status = set.status.lock();
+            status.entries = entries;
+            status.from = Some(from);
+        }
         // The data is usable, but nothing new arrived: keep the last successful update time.
         Some(error) if outcome.is_ok() => {
             let (entries, from) = outcome.as_ref().map(|(n, from)| (*n, from.clone())).unwrap();
@@ -884,6 +931,9 @@ pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration, path: &str) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(interval).await;
+            // Due, but only downloaded once the network works (`netstate`).
+            crate::netstate::wait_ready().await;
+            tokio::time::sleep(crate::netstate::stagger()).await;
             let live: Vec<Arc<RuleSet>> = remote.iter().filter_map(std::sync::Weak::upgrade).collect();
             if live.is_empty() {
                 return;
@@ -1031,14 +1081,21 @@ async fn http_exchange(url: &url::Url, user_agent: &str, attempt: usize, proxy: 
     // Connection: close, or if the enclosing download times out.
     let mut driver = tokio::task::JoinSet::new();
     driver.spawn(connection);
-    let response = sender.send_request(request).await.context("read HTTP response")?;
+    let response = tokio::time::timeout(DOWNLOAD_STALL, sender.send_request(request)).await
+        .cause(Code::FetchTimeout, "download server did not answer")?.context("read HTTP response")?;
     let (parts, body) = response.into_parts();
     if body.size_hint().lower() > MAX_BODY as u64 { bail!("HTTP body too large"); }
-    // Hyper finishes Content-Length/chunked bodies at their protocol
-    // boundary instead of waiting for a possibly delayed TCP/TLS EOF.
-    let body = http_body_util::Limited::new(body, MAX_BODY).collect().await
-        .map_err(anyhow::Error::from_boxed).context("read HTTP body")?.to_bytes();
-    Ok::<_, anyhow::Error>((parts.status.as_u16(), parts.headers, body))
+    // Hyper finishes Content-Length/chunked bodies at their protocol boundary instead of
+    // waiting for a possibly delayed TCP/TLS EOF. A slow link may take long for a large
+    // database; only a transfer that stops (`DOWNLOAD_STALL` without data) times out.
+    let mut body = http_body_util::Limited::new(body, MAX_BODY);
+    let mut bytes = Vec::new();
+    while let Some(frame) = tokio::time::timeout(DOWNLOAD_STALL, body.frame()).await
+        .cause(Code::FetchTimeout, "download stalled")? {
+        let frame = frame.map_err(anyhow::Error::from_boxed).context("read HTTP body")?;
+        if let Ok(data) = frame.into_data() { bytes.extend_from_slice(&data); }
+    }
+    Ok::<_, anyhow::Error>((parts.status.as_u16(), parts.headers, bytes::Bytes::from(bytes)))
 
 }
 
@@ -1049,7 +1106,8 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
     let mut url = url::Url::parse(source)?;
     for redirects in 0..=5 {
         if !matches!(url.scheme(), "http" | "https") { bail!("unsupported URL scheme"); }
-        let (status, headers, body) = tokio::time::timeout(Duration::from_secs(30), async {
+        let attempt_network = crate::netstate::Attempt::begin();
+        let (status, headers, body) = tokio::time::timeout(DOWNLOAD_LIMIT, async {
             for attempt in 0..3 {
                 match http_exchange(&url, user_agent, attempt, proxy, via).await {
                     Ok(response) => return Ok(response),
@@ -1060,7 +1118,7 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
                 }
             }
             unreachable!()
-        }).await.cause(Code::FetchTimeout, "download timed out")??;
+        }).await.cause(Code::FetchTimeout, "download timed out").and_then(|r| r).map_err(|e| attempt_network.tag(e))?;
         let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::trim);
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if redirects == 5 { bail!("too many redirects (limit 5)"); }
@@ -1739,6 +1797,48 @@ mod tests {
         server.await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
         assert_ne!(cache_path(&url, None), cache_path(&url, Some("custom")));
+    }
+
+    #[tokio::test]
+    async fn a_download_the_network_kept_from_running_keeps_the_cache_without_counting_as_a_failure() {
+        let (url, server) = mock_http(vec![response("200 OK", "", b"nodes")]).await;
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-net-wait-{}-{}", std::process::id(), url.rsplit(':').next().unwrap())));
+        let cache = dir.join("body.txt");
+        fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap();
+        server.await.unwrap();
+        // The server is gone now; the network "has not come back".
+        let (waiting, failed) = with_refresh_status(crate::netstate::with_network_down(fetch_cached(&url, Duration::ZERO, None, &cache))).await;
+        let waiting = waiting.unwrap();
+        assert_eq!((waiting.from, waiting.text.as_str()), ("cache", "nodes"));
+        assert!(waiting.last_error.is_none(), "no failed update while the network is down");
+        assert!(failed, "the download is still retried once the network works");
+        // An update the user asked for says why it did not happen.
+        let asked = as_requested(crate::netstate::with_network_down(fetch_cached(&url, Duration::ZERO, None, &cache))).await.unwrap();
+        assert_eq!(asked.from, "stale cache");
+        assert_eq!(asked.last_error.unwrap().code, Code::NetworkNotReady);
+        // With the network up, the same failure is the server's.
+        let stale = fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap();
+        assert_eq!(stale.from, "stale cache");
+        assert_ne!(stale.last_error.unwrap().code, Code::NetworkNotReady);
+    }
+
+    #[tokio::test]
+    async fn a_slow_download_that_keeps_sending_is_not_a_timeout() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/slow", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await.unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n").await.unwrap();
+            for byte in b"slow" {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                socket.write_all(&[*byte]).await.unwrap();
+            }
+        });
+        let got = tokio::time::timeout(Duration::from_secs(10), http_get(&url, None)).await.unwrap().unwrap();
+        assert_eq!(got.text, "slow");
+        server.await.unwrap();
     }
 
     #[test]

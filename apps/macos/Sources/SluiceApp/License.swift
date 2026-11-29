@@ -126,7 +126,7 @@ final class LicenseManager: ObservableObject {
         timer?.invalidate()
         // Hourly, so a Mac removed or an account disabled on the server stops soon after.
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
-            Task { @MainActor in await LicenseManager.shared.refresh() }
+            Task { @MainActor in await NetworkGate.shared.wait(); await LicenseManager.shared.refresh() }
         }
         // Also when the Mac wakes or Sluice comes to the front, at most every ten minutes.
         for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
@@ -134,7 +134,10 @@ final class LicenseManager: ObservableObject {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in
                     let manager = LicenseManager.shared
-                    if manager.lastSync.map({ Date().timeIntervalSince($0) > 600 }) ?? true { await manager.refresh() }
+                    guard manager.lastSync.map({ Date().timeIntervalSince($0) > 600 }) ?? true else { return }
+                    // Right after a wake the network is not back yet: sync once it is.
+                    await NetworkGate.shared.wait()
+                    await manager.refresh()
                 }
             }
         }

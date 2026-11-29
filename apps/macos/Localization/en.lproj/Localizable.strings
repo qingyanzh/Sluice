@@ -3102,6 +3102,8 @@
 /* Notices (NoticeCatalog.swift) and failed actions */
 "%@未返回可用节点" = "%@ returned no usable nodes";
 "%@更新超时" = "%@ update timed out";
+"%@待联网后更新" = "%@ will update once online";
+"%@，当前网络未就绪" = "%@; the network is not ready";
 "%@的域名无法解析" = "%@: the domain could not be resolved";
 "%@的服务器无法连接" = "%@: the server could not be reached";
 "%@的安全连接失败" = "%@: the secure connection failed";

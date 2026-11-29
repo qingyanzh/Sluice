@@ -85,9 +85,11 @@ final class NetworkHealthTests: XCTestCase {
 
     @MainActor func testRepeatedFailuresPostOnceAndRecoveryReplacesNotice() async throws {
         try await withCore { core in
+            core.networkNoticeGraceOverride = 0
             core.physicalNetworkAvailabilityChanged(true)
             let original = core.readConfig()
             for _ in 0..<6 { await core.checkNetworkHealth { _ in false } }
+            await core.networkNoticeTask?.value
             let notices = core.events.items.filter { $0.notice.subject == "connectivity" }
             XCTAssertEqual(notices.count, 1)
             XCTAssertEqual(notices.first?.count, 1, "retries do not update the notification or its count")
@@ -101,6 +103,33 @@ final class NetworkHealthTests: XCTestCase {
             XCTAssertEqual(core.readConfig(), original, "connectivity detection cannot change guard or routing configuration")
             XCTAssertNil(core.networkHealthTask, "isolated cores do not start internet requests")
         }
+    }
+
+    @MainActor func testAnOutageThatEndsWithinItsGraceIsNeverAnnounced() async throws {
+        try await withCore { core in
+            core.networkNoticeGraceOverride = 0.3
+            core.physicalNetworkAvailabilityChanged(true)
+            await core.checkNetworkHealth { _ in true }
+            core.physicalNetworkAvailabilityChanged(false)
+            XCTAssertTrue(core.networkHealth.needsAttention)
+            core.physicalNetworkAvailabilityChanged(true)
+            await core.checkNetworkHealth { _ in true }
+            XCTAssertEqual(core.networkHealth.phase, .available)
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertFalse(core.networkHealthAnnounced)
+            XCTAssertTrue(core.events.items.filter { $0.notice.subject == "connectivity" }.isEmpty,
+                          "a network back within the grace period (waking up) says nothing, neither lost nor restored")
+        }
+    }
+
+    func testNoticesWaitLongerRightAfterAWake() {
+        XCTAssertEqual(NetworkNoticeGrace.seconds(sinceWake: nil), 10)
+        XCTAssertEqual(NetworkNoticeGrace.seconds(sinceWake: 2), 28, "about 30 s after waking")
+        XCTAssertEqual(NetworkNoticeGrace.seconds(sinceWake: 25), 10)
+        XCTAssertEqual(NetworkNoticeGrace.seconds(sinceWake: 600), 10)
+        XCTAssertFalse(NetworkNoticeGrace.backgroundMayRun(sinceWake: 3, physicalConnected: true))
+        XCTAssertTrue(NetworkNoticeGrace.backgroundMayRun(sinceWake: 30, physicalConnected: nil))
+        XCTAssertFalse(NetworkNoticeGrace.backgroundMayRun(sinceWake: nil, physicalConnected: false))
     }
 
     @MainActor func testStaleAndConcurrentResultsCannotOverwriteNewPath() async throws {

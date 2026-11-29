@@ -1155,7 +1155,9 @@ extension Core {
     /// The network under this Mac changed: exits and this Mac's own address may differ now.
     /// Once the new network has settled, check every guard again, so the page and the
     /// card stop showing results from the old network.
-    func networkChangedForGuard() {
+    /// `announce` is false when another notice already says the exits are checked again
+    /// (“网络已恢复，正在重新验证守护出口”).
+    func networkChangedForGuard(announce: Bool = true) {
         let state = EgressGuardState.shared
         let path = configPath, generation = controlGeneration
         state.networkRecheck?.cancel()
@@ -1168,7 +1170,7 @@ extension Core {
             // A new network may be the first chance to read the shared list in a while.
             GuardPresetFeed.shared.refreshNow()
             self.appendLog(level: "APP", message: "network changed; checking egress guard exits again")
-            self.events.post(NoticeCatalog.networkChanged(.recheckingGuard))
+            if announce { self.events.post(NoticeCatalog.networkChanged(.recheckingGuard)) }
             await self.checkGuardNow()
         }
     }

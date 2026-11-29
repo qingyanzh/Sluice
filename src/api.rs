@@ -18,7 +18,7 @@
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
-//!   GET  /v1/status                         pid, uid, actual enhanced mode and startup readiness
+//!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness and `connectivity` (`netstate`)
 //!   GET  /v1/problems                       current problems (`problem::Problem`); `/v1/events` sends `problems` when they change.
 //!                                           Errors from updates, reloads and profile switches carry `problem` beside `error`
 //!   POST /v1/shutdown                       stop and restore system network state
@@ -41,6 +41,7 @@
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
 //!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems,
 //!                                           policies (selections, latencies, mode or global exit changed; read them again)
+//!                                           connectivity ({state: unknown|offline|connected|online, generation}; `netstate`)
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
@@ -516,6 +517,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     "config": reloader.path(), "uid": unsafe { libc::geteuid() },
                     "capabilities": crate::capability::snapshot(),
                     "fake_ip": crate::fakeip::current().map(|pool| pool.status_json()),
+                    "connectivity": crate::netstate::status_json(),
                 })
             } else {
                 serde_json::json!({ "pid": crate::privileged::launcher_pid(), "ready": reloader.ready() })

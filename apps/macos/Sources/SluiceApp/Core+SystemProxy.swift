@@ -145,6 +145,7 @@ extension Core {
         guard !systemSleeping else { return }
         networkHealthSleeping = true
         invalidateNetworkHealth()
+        networkNoticeTask?.cancel(); networkNoticeTask = nil
         systemSleeping = true
         proxyBeforeSleep = systemProxyOn
         wakeRecoveryPending = true
@@ -168,6 +169,7 @@ extension Core {
     func systemDidWake() {
         networkHealthSleeping = false
         invalidateNetworkHealth()
+        lastWakeAt = Date()
         systemSleeping = false
         wakeRecoveryPending = true
         lastNetworkChangeAt = Date()

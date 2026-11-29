@@ -255,39 +255,6 @@ const STARTUP_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_secs(60), Duration::from_secs(120),
 ];
 
-/// A sleep at least this long renews the outbound and DNS connections on wake.
-const WAKE_RENEWAL: Duration = Duration::from_secs(20);
-
-/// Time this machine has spent asleep since boot. `Instant` (and every timeout built on it)
-/// stops while the Mac sleeps, so pooled sessions, DoH connections and cached answers look
-/// as fresh after a night asleep as they were at bedtime; this clock tells the two apart.
-fn asleep_so_far() -> Duration {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    {
-        let read = |clock| {
-            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-            unsafe { libc::clock_gettime(clock, &mut t) };
-            Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
-        };
-        // macOS: CLOCK_MONOTONIC_RAW keeps counting through sleep, CLOCK_UPTIME_RAW does not.
-        #[cfg(target_os = "macos")]
-        let (with_sleep, without) = (libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW);
-        #[cfg(target_os = "linux")]
-        let (with_sleep, without) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
-        // Read the clock without sleep first, so a tick between the two never goes negative.
-        let awake = read(without);
-        read(with_sleep).saturating_sub(awake)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    { Duration::ZERO }
-}
-
-/// Whether the time asleep grew enough between two readings to renew connections.
-fn woke_from_sleep(before: Duration, now: Duration) -> Option<Duration> {
-    let slept = now.saturating_sub(before);
-    (slept >= WAKE_RENEWAL).then_some(slept)
-}
-
 /// Starts the router's background work (health checks, rule-set refresh).
 fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     crate::problem::replace("config", crate::problem::of_config(cfg));
@@ -346,7 +313,7 @@ impl Reloader {
     pub async fn update_subscriptions(&self) -> Result<String> {
         let _one_build = self.builds.lock().await;
         let path = self.path();
-        subscription::with_refresh(true, self.reload_from(&path, "subscription update requested")).await
+        ruleset::as_requested(subscription::with_refresh(true, self.reload_from(&path, "subscription update requested"))).await
     }
 
     /// Downloads every remote rule set of the running profile now; each keeps what it had
@@ -358,7 +325,7 @@ impl Reloader {
         let mut failed = Vec::new();
         for set in router.rule_sets().into_iter().filter(|s| s.is_remote()) {
             let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
-            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router)))).await {
+            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::as_requested(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router))))).await {
                 Ok(_) => updated += 1,
                 Err(e) => failed.push(format!("{e:#}")),
             }
@@ -390,6 +357,11 @@ impl Reloader {
             let mut retry = 0;
             let mut expected = initial;
             loop {
+                // Downloads wait for a network that works (`netstate`), then start a few
+                // seconds apart from the other background work that waited with them.
+                crate::netstate::wait_ready().await;
+                tokio::time::sleep(crate::netstate::stagger()).await;
+                let generation = crate::netstate::generation();
                 let Some(me) = weak.upgrade() else { return };
                 let pending = match me.refresh_startup_cache(Some(&expected)).await {
                     Ok(pending) => pending,
@@ -400,6 +372,8 @@ impl Reloader {
                 };
                 let Some(next) = pending else { return };
                 expected = next;
+                // A new network (or a wake) deserves the full set of retries again.
+                if crate::netstate::generation() != generation { retry = 0; }
                 let Some(delay) = delays.get(retry).copied() else {
                     warn!("startup cache refresh retries exhausted; normal scheduled updates remain active");
                     return;
@@ -562,10 +536,15 @@ impl Reloader {
     /// gateway, and close the connections that were open, so apps reconnect at once.
     pub async fn renew_after_sleep(self: &Arc<Self>, slept: Duration) {
         info!("woke after {}s asleep; renewing proxy and DNS connections", slept.as_secs());
+        // What was open died with the network: close it now, so apps reconnect at once
+        // instead of waiting on it.
+        let closed = crate::live::close_all();
+        if closed > 0 { info!("closed {closed} connections opened before sleep"); }
         // The network comes back a moment after the core does; building before it has a
-        // gateway would only time out. Waits at most 20 s, then renews anyway.
-        for _ in 0..40 {
-            let up = tokio::task::spawn_blocking(|| crate::policy::physical_network().router.is_some()).await.unwrap_or(true);
+        // router would only time out. Waits at most a minute (the build itself needs no
+        // download), then renews anyway. Background downloads wait for `netstate` on their own.
+        for _ in 0..120 {
+            let up = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().is_none_or(|n| n.router.is_some() || n.router6.is_some())).await.unwrap_or(true);
             if up { break; }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -584,8 +563,9 @@ impl Reloader {
                 crate::dns::flush_cache();
             }
         }
+        // Connections opened while waiting went through the pools from before sleep.
         let closed = crate::live::close_all();
-        if closed > 0 { info!("closed {closed} connections opened before sleep"); }
+        if closed > 0 { info!("closed {closed} connections opened while the network came back"); }
         crate::live::publish("network", "{\"woke\":true}");
     }
 
@@ -616,18 +596,22 @@ impl Reloader {
     /// Reloads when the config file changes and when subscriptions are due.
     /// SIGHUP, like SIGTERM/SIGINT, is handled by the lifecycle supervisor.
     pub fn spawn_triggers(self: &Arc<Self>) -> Result<()> {
+        // `SLUICE_NETSTATE=off` (isolated end-to-end runs) leaves the network `unknown`: no
+        // reading of this Mac's network, no probes, background work never waits.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("SLUICE_NETSTATE").is_none_or(|v| v != "off") { crate::netstate::spawn_monitor(); }
         let me = self.clone();
         let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         tokio::spawn(async move {
             let mut watched = me.path();
             let mut seen: Option<SystemTime> = mtime(&watched);
             let mut tick = tokio::time::interval(Duration::from_secs(2));
-            let mut asleep = asleep_so_far();
+            let mut asleep = crate::netstate::asleep_so_far();
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
-                        let now_asleep = asleep_so_far();
-                        if let Some(slept) = woke_from_sleep(asleep, now_asleep) {
+                        let now_asleep = crate::netstate::asleep_so_far();
+                        if let Some(slept) = crate::netstate::woke_from_sleep(asleep, now_asleep) {
                             asleep = now_asleep;
                             me.renew_after_sleep(slept).await;
                             continue;
@@ -647,7 +631,8 @@ impl Reloader {
                             me.try_reload("config file changed").await;
                         } else {
                             let every = *me.subscription_every.lock();
-                            let due = every.is_some_and(|e| me.last.lock().elapsed() >= e);
+                            // Due only once the network works; until then it stays due.
+                            let due = every.is_some_and(|e| me.last.lock().elapsed() >= e) && crate::netstate::ready();
                             if due {
                                 crate::ruleset::as_scheduled_refresh(me.try_reload("subscription update")).await;
                             }
@@ -711,17 +696,6 @@ mod tests {
         assert_eq!(old.guard().status_json(&|_| Vec::new()), monitor, "retired maintenance does not audit or sweep again");
         assert_eq!(old.decide(&crate::util::Target::new("unrelated.invalid", 443)).await.unwrap().outbound, "DIRECT");
         crate::live::unregister(after.id);
-    }
-
-    #[test]
-    fn only_a_real_sleep_renews_connections() {
-        let a = asleep_so_far();
-        // Two clocks read one after the other differ by a few nanoseconds either way.
-        assert!(asleep_so_far() + Duration::from_millis(1) >= a, "time asleep never goes back");
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(100)), None);
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(105)), None);
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(3700)), Some(Duration::from_secs(3600)));
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(50)), None);
     }
 
     #[tokio::test]
