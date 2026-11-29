@@ -496,6 +496,8 @@ html[lang="en"] [data-lang="zh"], html:not([lang="en"]) [data-lang="en"] { displ
 
 .history { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13.5px; }
 .history li { display: grid; grid-template-columns: 118px auto 1fr; gap: 10px; align-items: baseline; }
+/* A placeholder line ("no records", "loading") is one sentence, not a row of columns. */
+.history li.muted { display: block; }
 .history .when { color: var(--ink3); font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) { .history li { grid-template-columns: 1fr; gap: 2px; } }
 
@@ -1049,6 +1051,6 @@ body { background: radial-gradient(1200px 700px at 50% -10%, var(--glow-a), tran
 @media (max-width: 1400px) { .app-body[data-page="admin"] .app-top .tabs-hint { display: none; } }
 @media (max-width: 1180px) { .app-body[data-page="admin"] .me-chip .me-mail, .app-body[data-page="admin"] .me-chip .caret { display: none; } .app-body[data-page="admin"] .me-chip { padding: 0 4px; } }
 @media (max-width: 1180px) {
-  .app-body[data-page="admin"] .app-top .auto-refresh span,
+  /* The auto-refresh switch keeps its words: a bare checkbox says nothing. */
   .app-body[data-page="admin"] .app-top .crumbs > span { display: none; }
 }

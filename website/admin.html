@@ -6,10 +6,10 @@
   <title>管理后台 · Sluice</title>
   <meta name="sluice-api" content="/api">
   <link rel="icon" href="assets/favicon.png">
-  <link rel="stylesheet" href="assets/site.css?v=20261128195856">
-  <link rel="stylesheet" href="assets/admin.css?v=20261128140909">
-  <script src="assets/i18n.js?v=20261128195856" defer></script>
-  <script src="assets/site.js?v=20261128195856" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=20261129120000">
+  <link rel="stylesheet" href="assets/admin.css?v=20261129120000">
+  <script src="assets/i18n.js?v=20261129120000" defer></script>
+  <script src="assets/site.js?v=20261129120000" defer></script>
 </head>
 <body class="app-body" data-page="admin" data-auth data-title="title.admin">
   <main class="app-shell">
@@ -76,38 +76,31 @@
           </div>
 
           <section class="pane" data-pane="overview">
-            <div class="page-actions" data-actions-for="overview">
+            <!-- What waits on the admin comes first, each item workable from here. -->
+            <div class="queue" data-queue></div>
+            <!-- The range sits with the figures it governs, not above the queue. -->
+            <div class="ov-section-head">
+              <h2 class="section-title" data-i18n="admin.sec.business">经营概况</h2>
               <div class="seg chips" data-range-chips role="group" aria-label="时间范围">
                 <button type="button" class="chip" data-value="7" data-i18n="admin.range7">近 7 天</button>
                 <button type="button" class="chip" data-value="30" aria-pressed="true" data-i18n="admin.range30">近 30 天</button>
                 <button type="button" class="chip" data-value="90" data-i18n="admin.range90">近 90 天</button>
                 <button type="button" class="chip" data-value="180" data-i18n="admin.range180">近 180 天</button>
               </div>
-              <button class="btn btn-secondary" type="button" data-refresh-overview data-i18n="admin.refresh">刷新</button>
             </div>
             <div class="metrics" data-metrics></div>
-            <div class="ov-grid lead">
-              <section class="panel trend-panel">
-                <header class="panel-head"><div class="tabs" data-trend-tabs role="tablist"></div><div class="trend-total" data-trend-total></div></header>
-                <div class="trend-chart" data-trend-chart></div>
-              </section>
+            <section class="panel trend-panel">
+              <header class="panel-head"><div class="tabs" data-trend-tabs role="tablist"></div><div class="trend-total" data-trend-total></div></header>
+              <div class="trend-chart" data-trend-chart></div>
+            </section>
+            <div class="ov-grid two">
               <section class="panel">
-                <header class="panel-head"><h3 data-i18n="admin.sec.todo">待处理</h3></header>
-                <div class="inbox" data-inbox></div>
-              </section>
-            </div>
-            <div class="ov-grid three">
-              <section class="panel">
-                <header class="panel-head"><h3 data-i18n="admin.recent.orders">最近订单</h3><button type="button" class="link-btn" data-go-tab="orders" data-i18n="admin.desk.all">查看全部</button></header>
+                <header class="panel-head"><h3 data-i18n="admin.recent.orders">最近订单</h3><button type="button" class="link-btn" data-go-tab="orders" data-go-filter="" data-i18n="admin.desk.all">查看全部</button></header>
                 <div class="rows" data-recent-orders></div>
               </section>
               <section class="panel">
                 <header class="panel-head"><h3 data-i18n="admin.desk.signups">最新注册</h3><button type="button" class="link-btn" data-go-tab="accounts" data-i18n="admin.desk.all">查看全部</button></header>
                 <div class="rows" data-recent-signups></div>
-              </section>
-              <section class="panel">
-                <header class="panel-head"><h3 data-i18n="admin.desk.reports">待处理反馈</h3><button type="button" class="link-btn" data-go-tab="reports" data-go-filter="open" data-i18n="admin.desk.all">查看全部</button></header>
-                <div class="rows" data-recent-reports></div>
               </section>
             </div>
             <div class="ov-grid three">
@@ -118,7 +111,6 @@
           </section>
 
           <section class="pane" data-pane="guard" hidden>
-            <div class="page-actions" data-actions-for="guard"><button class="btn btn-secondary" type="button" data-refresh-guard data-i18n="admin.refresh">刷新</button></div>
             <div class="card explain"><h3 data-i18n="admin.guardWhat">这一页是什么</h3><p data-i18n="admin.guardHint">出口守护按服务（ChatGPT、Claude 等）把它们的应用和域名固定走指定出口。用户的 Sluice 发现被守护的应用访问了清单以外的域名时，会匿名上报到这里。批准后该域名加入这项服务的共享清单，所有安装都会按它守护；拒绝后不再列出。</p><p class="muted" data-i18n="admin.guardHint2">只批准确属该服务的域名。登录、代码托管、CDN、错误统计等多家服务共用的域名（Google、GitHub、Cloudflare、Sentry 等）已自动排除，其余不确定的请拒绝：错误批准会让其他网站也走该服务的出口。设备数只供参考，不能证明来源可信。</p></div>
             <h2 class="section-title" data-i18n="admin.sec.guardPending">待审核的主机</h2>
             <div class="card"><div class="table-wrap"><table class="table guard-table" data-guard-hosts></table></div></div>
@@ -128,7 +120,6 @@
 
           <section class="pane" data-pane="orders" hidden>
             <div class="page-actions" data-actions-for="orders">
-              <button class="btn btn-secondary" type="button" data-refresh data-i18n="admin.refresh">刷新</button>
               <button class="btn btn-secondary" type="button" data-export data-i18n="admin.export">导出 CSV</button>
               <button class="btn btn-primary" type="button" data-new-order data-i18n="admin.newOrder">手动记账</button>
             </div>
@@ -139,25 +130,27 @@
                   <button type="button" class="chip" data-value="paid" data-i18n="order.paid">已支付</button>
                   <button type="button" class="chip" data-value="refunded" data-i18n="order.refunded">已退款</button>
                   <button type="button" class="chip" data-value="canceled" data-i18n="order.canceled">已取消</button>
+                  <button type="button" class="chip" data-value="expired" data-i18n="order.expired">已过期</button>
                   <button type="button" class="chip" data-value="" data-i18n="admin.all">全部</button>
                 </div>
                 <input type="search" class="grow" data-order-search data-i18n-placeholder="admin.orderSearch" placeholder="订单号或邮箱">
               </div>
               <div class="filter-row">
-                <span class="filter-label" data-i18n="admin.period">时间</span>
+                <span class="filter-group"><span class="filter-label" data-i18n="admin.period">时间</span>
                 <div class="chips" data-order-period>
                   <button type="button" class="chip" data-value="month" data-i18n="admin.thisMonth">本月</button>
                   <button type="button" class="chip" data-value="last" data-i18n="admin.lastMonth">上月</button>
                   <button type="button" class="chip" data-value="year" data-i18n="admin.thisYear">今年</button>
                   <button type="button" class="chip" data-value="" aria-pressed="true" data-i18n="admin.allTime">全部时间</button>
                 </div>
-                <input type="date" data-order-from aria-label="开始日期"><span class="dash">–</span><input type="date" data-order-to aria-label="结束日期">
-                <span class="filter-label" data-i18n="admin.plan">方案</span>
+                </span>
+                <span class="filter-group"><input type="date" data-order-from aria-label="开始日期"><span class="dash">–</span><input type="date" data-order-to aria-label="结束日期"></span>
+                <span class="filter-group"><span class="filter-label" data-i18n="admin.plan">方案</span>
                 <select data-order-plan aria-label="方案">
                   <option value="" data-i18n="admin.allPlans">全部方案</option>
                   <option value="year" data-i18n="price.yearly">年付</option>
                   <option value="lifetime" data-i18n="price.lifetime">终身</option>
-                </select>
+                </select></span>
               </div>
             </div>
             <div class="totals" data-order-totals></div>
@@ -211,9 +204,9 @@
           <section class="pane" data-pane="devices" hidden>
             <div class="card filter-card">
               <div class="filter-row">
+                <span class="filter-group"><span class="filter-label" data-i18n="admin.appVersion">应用版本</span>
+                <input type="search" data-device-version data-i18n-placeholder="admin.versionFilter" placeholder="例如 0.1.9" style="width:150px"></span>
                 <input type="search" class="grow" data-device-search data-i18n-placeholder="admin.deviceSearch" placeholder="邮箱、设备名、型号或系统">
-                <span class="filter-label" data-i18n="admin.appVersion">应用版本</span>
-                <input type="search" data-device-version data-i18n-placeholder="admin.versionFilter" placeholder="例如 0.1.9" style="width:150px">
               </div>
             </div>
             <div class="batchbar" data-bar="devices" hidden></div>

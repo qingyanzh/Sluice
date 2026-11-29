@@ -31,7 +31,9 @@
   let lang = store.get("sluice.lang") || ((navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh" : "en");
   const ZH = {};
   function T(key, vars) {
-    let s = (lang === "en" ? EN[key] : null) ?? ZH[key] ?? (window.SLUICE_ZH || {})[key] ?? key;
+    // English counts: "<key>.one" is the singular, used when {n} is 1 ("1 order", "2 orders").
+    const one = lang === "en" && vars && String(vars.n) === "1" ? EN[key + ".one"] : null;
+    let s = one ?? (lang === "en" ? EN[key] : null) ?? ZH[key] ?? (window.SLUICE_ZH || {})[key] ?? key;
     if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
     return s;
   }
@@ -822,6 +824,31 @@
     const empty = (n) => `<tr><td class="empty" colspan="${n}">${esc(T("admin.none"))}</td></tr>`;
     const num = (n) => Number(n || 0).toLocaleString(lang === "en" ? "en-US" : "zh-CN");
     const head = (...keys) => `<tr>${keys.map((k) => `<th>${k ? esc(T(k)) : ""}</th>`).join("")}</tr>`;
+    /** A licence's state as the server names it (`store::license_state_sql`), the same in
+        the account list and the overview's licence mix; label `admin.lic.<state>`. */
+    const licenseState = (a) => a.disabled ? "disabled" : a.state || "none";
+    /** An audit entry's detail as people read it. The service writes order details as
+        "<order> <amount in fen> <method>" and similar (admin.rs, manage.rs); amounts become
+        yuan and payment methods their names. Anything else is shown as written. */
+    function auditDetail(e) {
+      const [id, ...rest] = (e.detail || "").split(" ");
+      const pay = (m) => (m && T("pay." + m) !== "pay." + m ? T("pay." + m) : m);
+      const amount = (v) => (/^\d+$/.test(v || "") ? money(Number(v)) : v);
+      const join = (...parts) => parts.filter(Boolean).join(" · ");
+      switch (e.action) {
+        case "order.paid": return join(id, amount(rest[0]), pay(rest[1]));
+        case "order.delete": return join(id, rest[0] && label("order.", rest[0]), amount(rest[1]));
+        case "order.note": return join(id, pay(rest[0]), rest.slice(1).join(" "));
+        case "order.cancel": return join(id, rest.join(" "));
+        default: return e.detail || "";
+      }
+    }
+    const LICENSE_TONE = { disabled: "fail", none: "", lifetime_year: "ok", lifetime: "ok", year: "ok", trial: "warn", trial_expired: "fail", paid_expired: "fail" };
+    // Service names as the app shows them (EgressGuardPreset titles); reports carry only the id.
+    const GUARD_SERVICES = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", grok: "Grok", copilot: "GitHub Copilot", cursor: "Cursor", windsurf: "Windsurf",
+      perplexity: "Perplexity", poe: "Poe", midjourney: "Midjourney", mistral: "Mistral", tiktok: "TikTok", netflix: "Netflix", disney: "Disney+", spotify: "Spotify",
+      x: "X", discord: "Discord", telegram: "Telegram" };
+    const guardServiceName = (id) => GUARD_SERVICES[id] || id;
 
     // ----- dialog: replaces prompt() and confirm() -----
     const modal = $("[data-modal]", root);
@@ -851,16 +878,24 @@
     }
 
     // ----- stats (click a card to jump to its list) -----
-    let pendingCount = 0, lastStats = null, openReports = 0, guardPending = 0;
+    let pendingCount = 0, lastStats = null, openReports = 0, guardPending = 0, queue = null;
+    /** Everything that waits on the admin, in the order it should be done: the bell and the
+        overview's queue both read this, so their counts always agree. Only kinds with
+        something waiting are listed. */
+    const waitingOn = () => {
+      const st = lastStats || {};
+      return [["pending", st.orders_pending || 0, "orders", "pending", "warn"], ["reports", openReports || 0, "reports", "open", "info"],
+              ["guard", guardPending || 0, "guard", "", "info"], ["expiring", st.expiring_7d || 0, "accounts", "expiring", "warn"]].filter((i) => i[1]);
+    };
     /** The top bar's bell: everything waiting on the admin, one click from its list. */
     function paintBell() {
-      const st = lastStats || {};
-      const items = [["pending", st.orders_pending, "orders", "pending", "warn"], ["reports", openReports, "reports", "open", "info"], ["expiring", st.expiring_7d, "accounts", "expiring", "warn"], ["guard", guardPending, "guard", "", "info"]];
-      const total = items.reduce((n, item) => n + (item[1] || 0), 0);
+      const items = waitingOn();
+      const total = items.reduce((n, item) => n + item[1], 0);
       const badge = $("[data-bell-count]", root);
       badge.hidden = !total; badge.textContent = total > 99 ? "99+" : total;
-      $("[data-bell-menu]", root).innerHTML = `<div class="pop-title">${esc(T("admin.sec.todo"))}</div>` + items.map(([key, n, tab, filter, tone]) =>
-        `<button type="button" role="menuitem" class="bell-row${n ? " " + tone : ""}" data-bell-go="${tab}" data-filter="${filter}"><b>${esc(num(n || 0))}</b><span><strong>${esc(T("admin.todo." + key))}</strong><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span></button>`).join("");
+      $("[data-bell-menu]", root).innerHTML = `<div class="pop-title">${esc(T("admin.sec.todo"))}</div>` + (items.length ? items.map(([key, n, tab, filter, tone]) =>
+        `<button type="button" role="menuitem" class="bell-row ${tone}" data-bell-go="${tab}" data-filter="${filter}"><b>${esc(num(n))}</b><span><strong>${esc(T("admin.todo." + key))}</strong><small>${esc(T("admin.todo." + key + "Hint"))}</small></span></button>`).join("")
+        : `<p class="pop-empty">${esc(T("admin.inbox.clear"))}</p>`);
       $$("[data-bell-go]", root).forEach((b) => (b.onclick = () => { closePops(); go(b.dataset.bellGo, b.dataset.filter); }));
     }
     const closePops = () => $$(".top-pop", root).forEach((pop) => { $(".pop", pop).hidden = true; $("button", pop).setAttribute("aria-expanded", "false"); });
@@ -868,6 +903,7 @@
       const st = await A("GET", "/stats");
       pendingCount = st.orders_pending;
       lastStats = st;
+      guardPending = st.guard_pending || 0;
       // Open feedback for the sidebar badge and the to-do row, whichever page is in view.
       A("GET", "/reports?status=open").then((r) => {
         openReports = r.reports.length;
@@ -925,16 +961,21 @@
     // of (breakdowns, a tab each). Every number opens the list behind it.
     const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : "—");
     const label = (prefix, key) => { const t = T(prefix + key); return t === prefix + key ? key : t; };
-    /** Daily bars as inline SVG (the revenue report); each bar carries its value in a tooltip. */
-    function barChart(points, key, fmt = num) {
-      const w = 600, h = 120, max = Math.max(1, ...points.map((p) => p[key]));
-      const bw = w / points.length;
+    /** Bars per period with the same y scale and labels as the overview's trend (the revenue
+        report); each bar carries its value in a tooltip. */
+    function barChart(points, key, fmt = num, width = 960) {
+      const w = Math.max(320, Math.round(width)), h = 220, left = 56, right = 8, top = 10, bottom = 24;
+      const ticks = scale(Math.max(...points.map((p) => p[key] || 0)));
+      const top_ = ticks.at(-1) || 1, iw = w - left - right, ih = h - top - bottom, bw = iw / Math.max(1, points.length);
+      const y = (v) => top + ih - (v / top_) * ih;
+      const grid = ticks.map((t) => `<line class="grid" x1="${left}" x2="${w - right}" y1="${y(t)}" y2="${y(t)}"/><text class="ylab" x="${left - 8}" y="${y(t) + 4}">${esc(fmt(t))}</text>`).join("");
+      const every = Math.max(1, Math.ceil(points.length / 12));
       const bars = points.map((p, i) => {
-        const bh = Math.round((p[key] / max) * (h - 6));
-        return `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - bh}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${Math.max(bh, p[key] ? 2 : 0)}" rx="1.5"><title>${esc(p.label || p.day)} · ${esc(fmt(p[key]))}</title></rect>`;
+        const v = p[key] || 0, bh = Math.max(v ? 2 : 0, ih - (y(v) - top)), x = left + i * bw;
+        const lab = i % every === 0 ? `<text class="xlab" x="${(x + bw / 2).toFixed(1)}" y="${h - 6}">${esc(p.label || p.day)}</text>` : "";
+        return `<rect x="${(x + bw * 0.18).toFixed(1)}" y="${(top + ih - bh).toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${bh.toFixed(1)}" rx="3"><title>${esc(p.label || p.day)} · ${esc(fmt(v))}</title></rect>${lab}`;
       }).join("");
-      return `<svg class="bars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img">${bars}<line x1="0" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}"/></svg>
-        <div class="axis"><span>${esc(points[0]?.label || points[0]?.day || "")}</span><span>${esc(points.at(-1)?.label || points.at(-1)?.day || "")}</span></div>`;
+      return `<svg class="trend bars" viewBox="0 0 ${w} ${h}" role="img">${grid}${bars}</svg>`;
     }
     /** Horizontal bars: label, share and count. */
     function breakdown(title, list, labelOf = (x) => x, note = "") {
@@ -953,8 +994,9 @@
     }
     const shortDay = (day) => { const [, m, d] = day.split("-"); return lang === "en" ? `${Number(m)}/${Number(d)}` : `${Number(m)}月${Number(d)}日`; };
     /** The main trend: an area line with a y scale, dates and the value under the pointer. */
-    function trendChart(points, key, fmt) {
-      const w = 760, h = 240, left = 48, right = 12, top = 12, bottom = 26;
+    function trendChart(points, key, fmt, width = 760) {
+      // Drawn at the box's own width so the text keeps its size and the height stays put.
+      const w = Math.max(320, Math.round(width)), h = 240, left = 48, right = 12, top = 12, bottom = 26;
       // An empty period still gets a readable axis: up to ¥100, or to 4.
       const ticks = scale(Math.max(key === "revenue" ? 10000 : 4, ...points.map((p) => p[key] || 0)));
       const top_ = ticks.at(-1) || 1, iw = w - left - right, ih = h - top - bottom;
@@ -963,7 +1005,7 @@
       const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[key] || 0).toFixed(1)}`).join("");
       const area = `${line}L${x(points.length - 1).toFixed(1)},${top + ih}L${x(0).toFixed(1)},${top + ih}Z`;
       const grid = ticks.map((t) => `<line class="grid" x1="${left}" x2="${w - right}" y1="${y(t)}" y2="${y(t)}"/><text class="ylab" x="${left - 8}" y="${y(t) + 4}">${esc(fmt(t))}</text>`).join("");
-      const every = Math.max(1, Math.ceil(points.length / 7));
+      const every = Math.max(1, Math.ceil(points.length / Math.max(4, Math.floor(iw / 110))));
       const xlabs = points.map((p, i) => (i % every === 0 || i === points.length - 1) && (i === points.length - 1 || points.length - 1 - i >= every / 2)
         ? `<text class="xlab" x="${x(i)}" y="${h - 6}">${esc(shortDay(p.day))}</text>` : "").join("");
       return `<svg class="trend" viewBox="0 0 ${w} ${h}" role="img" data-w="${w}" data-left="${left}" data-iw="${iw}">${grid}${xlabs}
@@ -988,7 +1030,7 @@
     let systemCache = null;
     /** The service settings, fetched once per page and refreshed by the system page. */
     const systemInfo = (fresh = false) => (systemCache && !fresh ? systemCache : (systemCache = A("GET", "/system").catch((e) => { systemCache = null; throw e; })));
-    let overview = null, trendKey = "revenue";
+    let overview = null, trendKey = "revenue", trendPicked = false;
     const METRICS = [
       { key: "revenue", fmt: (v) => money(v), go: ["orders", "paid"] },
       { key: "signups", fmt: num, go: ["accounts", ""] },
@@ -1004,7 +1046,7 @@
       const sub = {
         revenue: T("admin.m.revenueSub", { n: num(o.period.orders) }),
         signups: T("admin.m.signupsSub", { p: num(o.funnel.paying), a: num(o.funnel.accounts) }),
-        active_devices: T("admin.m.activeSub", { d: num(o.active.day.devices), w: num(o.active.week.devices), m: num(o.active.month.devices) }),
+        active_devices: T("admin.m.activeSub", { d: num(o.active.day.devices), m: num(o.active.month.devices) }),
         visitors: T("admin.m.visitorsSub", { n: num(sum("views")) }),
         downloads: T("admin.site.downloadsSub"),
       };
@@ -1018,18 +1060,21 @@
           <span class="metric-foot">${delta(now, before)}<span class="metric-sub">${esc(sub[m.key])}</span></span>
           ${spark(o.series, m.key)}</button>`;
       }).join("");
-      $$("[data-metric]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.metric; paintTrend(); paintMetrics(o); }));
+      $$("[data-metric]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.metric; trendPicked = true; paintTrend(); paintMetrics(o); }));
     }
 
     function paintTrend() {
       const o = overview; if (!o) return;
       const fmt = metricFmt(trendKey);
       $("[data-trend-tabs]", root).innerHTML = TREND.map((k) => `<button type="button" role="tab" aria-selected="${k === trendKey}" data-trend="${k}">${esc(T("admin.t2." + k))}</button>`).join("");
-      $$("[data-trend]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.trend; paintTrend(); paintMetrics(o); }));
+      $$("[data-trend]", root).forEach((b) => (b.onclick = () => { trendKey = b.dataset.trend; trendPicked = true; paintTrend(); paintMetrics(o); }));
       const total = o.series.reduce((a, p) => a + (p[trendKey] || 0), 0);
       $("[data-trend-total]", root).innerHTML = `<b>${esc(trendKey === "active_devices" ? num(Math.round(total / (o.series.length || 1))) : fmt(total))}</b><small>${esc(T(trendKey === "active_devices" ? "admin.trend.avg" : "admin.trend.total", { n: o.days }))}</small>`;
       const box = $("[data-trend-chart]", root);
-      box.innerHTML = trendChart(o.series, trendKey, fmt);
+      // A flat zero line says nothing a sentence can't; the tabs above still offer the rest.
+      box.classList.toggle("is-empty", !total);
+      if (!total) { box.innerHTML = `<p class="empty-note">${esc(T("admin.trend.empty", { n: o.days, m: T("admin.t2." + trendKey) }))}</p>`; return; }
+      box.innerHTML = trendChart(o.series, trendKey, fmt, box.clientWidth - 28);
       const svg = $("svg", box), tip = $(".tip", box), cursor = $(".cursor", svg), dot = $(".dot", svg);
       const left = Number(svg.dataset.left), iw = Number(svg.dataset.iw), w = Number(svg.dataset.w);
       svg.onmousemove = (e) => {
@@ -1047,39 +1092,73 @@
       svg.onmouseleave = () => { cursor.hidden = true; dot.hidden = true; tip.hidden = true; };
     }
 
-    /** What waits on the admin; the same counts as the bell. */
+    /** Counts changed (stats, feedback): the bell, and the queue's group counts. */
     function paintTodo() {
-      const st = lastStats || {};
-      const box = $("[data-inbox]", root);
-      if (box) {
-        const items = [["pending", st.orders_pending, "orders", "pending"], ["reports", openReports, "reports", "open"],
-                       ["expiring", st.expiring_7d, "accounts", "expiring"], ["guard", guardPending, "guard", ""]];
-        const waiting = items.filter((i) => i[1]);
-        box.innerHTML = (waiting.length ? "" : `<p class="inbox-clear">${esc(T("admin.inbox.clear"))}</p>`) + items.map(([key, n, tab, filter]) =>
-          `<button type="button" class="inbox-row${n ? " due" : ""}" data-todo-go="${tab}" data-filter="${filter}"><span class="inbox-n">${esc(num(n || 0))}</span>
-           <span class="inbox-text"><b>${esc(T("admin.todo." + key))}</b><small>${esc(T(n ? "admin.todo." + key + "Hint" : "admin.todo.none"))}</small></span><i aria-hidden="true">›</i></button>`).join("");
-        $$("[data-todo-go]", box).forEach((b) => (b.onclick = () => go(b.dataset.todoGo, b.dataset.filter)));
-      }
       paintBell();
+      paintQueue();
     }
 
-    /** Recent orders, sign-ups and open feedback, each row opening its detail. */
+    // The overview's queue: the items behind each count, a few per kind, workable in place —
+    // confirm a payment, open a report, review a service's hosts, open an expiring account.
+    const QUEUE_ROWS = 4;
+    async function loadQueue() {
+      const get = (path) => A("GET", path).catch(() => null);
+      const [orders, reports, guard, expiring] = await Promise.all([get("/orders/find?status=pending"), get("/reports?status=open"), get("/guard"), get("/accounts?status=expiring")]);
+      queue = { orders: orders?.orders || [], reports: reports?.reports || [], expiring: expiring?.accounts || [], guard: new Map() };
+      for (const h of guard?.reported_hosts || []) queue.guard.set(h.preset, [...(queue.guard.get(h.preset) || []), h]);
+      if (guard) guardPending = guard.reported_hosts.length;
+      paintTodo();
+    }
+    function paintQueue() {
+      const box = $("[data-queue]", root);
+      if (!box || !queue) return;
+      const items = waitingOn();
+      if (!items.length) { box.innerHTML = `<div class="queue-clear"><span aria-hidden="true">✓</span>${esc(T("admin.inbox.clear"))}</div>`; return; }
+      const row = (main, sub, side, attrs) => `<div class="queue-row"><button type="button" class="queue-main" ${attrs}><b>${esc(main)}</b><small>${esc(sub)}</small></button>${side}</div>`;
+      const rows = {
+        pending: () => queue.orders.slice(0, QUEUE_ROWS).map((o) => row(o.email, `${planLabel(o.plan, o.seats)} · ${ago(o.created)}`,
+          `<span class="queue-amount">${esc(money(o.amount))}</span><button type="button" class="btn btn-primary" data-paid="${esc(o.id)}" data-amount="${o.amount}" data-email="${esc(o.email)}">${esc(T("admin.markPaid"))}</button>`,
+          `data-q-order="${esc(o.id)}"`)),
+        reports: () => queue.reports.slice(0, QUEUE_ROWS).map((r) => row(r.summary || label("report.", r.kind),
+          [label("report.", r.kind), r.contact || r.email || T("admin.anonymous"), ago(r.created)].join(" · "), "", `data-q-report="${esc(r.id)}"`)),
+        guard: () => [...queue.guard].slice(0, QUEUE_ROWS).map(([preset, hosts]) => row(guardServiceName(preset),
+          hosts.map((h) => h.host).join("、"), `<span class="queue-amount">${esc(T("admin.guardHosts", { n: num(hosts.length) }))}</span>`, `data-q-guard`)),
+        expiring: () => queue.expiring.slice(0, QUEUE_ROWS).map((a) => row(a.email,
+          `${T("admin.lic." + licenseState(a))} · ${date(a.expires)}`, `<span class="queue-amount">${esc(T("admin.desk.daysLeft", { n: Math.max(0, Math.ceil((new Date(a.expires) - Date.now()) / 86400000)) }))}</span>`,
+          `data-q-account="${esc(a.email)}"`)),
+      };
+      const total = items.reduce((n, i) => n + i[1], 0);
+      box.innerHTML = `<section class="panel queue-panel"><header class="panel-head"><h3>${esc(T("admin.sec.todo"))}</h3><span class="muted small">${esc(T("admin.queue.total", { n: num(total) }))}</span></header>
+        ${items.map(([key, n, tab, filter, tone]) => {
+          const list = rows[key]();
+          // One group per kind, full width: a heading line (count, what, why), then its items.
+          return `<div class="queue-group"><div class="queue-head"><span class="queue-n ${tone}">${esc(num(n))}</span><b>${esc(T("admin.todo." + key))}</b><small>${esc(T("admin.todo." + key + "Hint"))}</small>
+            <button type="button" class="link-btn" data-q-all="${tab}" data-filter="${filter}">${esc(T("admin.queue.all", { n: num(n) }))}</button></div>
+            ${list.length ? list.join("") : `<p class="empty-note">${esc(T("admin.queue.openList"))}</p>`}</div>`;
+        }).join("")}</section>`;
+      $$("[data-q-all]", box).forEach((b) => (b.onclick = () => go(b.dataset.qAll, b.dataset.filter)));
+      $$("[data-q-order]", box).forEach((b) => (b.onclick = () => openOrder(b.dataset.qOrder)));
+      $$("[data-q-report]", box).forEach((b) => (b.onclick = () => openReport(b.dataset.qReport)));
+      $$("[data-q-guard]", box).forEach((b) => (b.onclick = () => go("guard")));
+      $$("[data-q-account]", box).forEach((b) => (b.onclick = () => openAccount(b.dataset.qAccount)));
+      // The whole row is the target (it lights up as one); its own buttons keep their action.
+      $$(".queue-row", box).forEach((r) => (r.onclick = (e) => { if (!e.target.closest("button")) $(".queue-main", r).click(); }));
+      wireOrderActions(box);
+    }
+
+    /** Recent orders (every status) and sign-ups, each row opening its detail. */
     async function loadRecent() {
-      const [orders, accounts, reports] = await Promise.all([A("GET", "/orders"), A("GET", "/accounts"), A("GET", "/reports?status=open")].map((p) => p.catch(() => null)));
+      const [orders, accounts] = await Promise.all([A("GET", "/orders"), A("GET", "/accounts")].map((p) => p.catch(() => null)));
       const panel = (sel, rows, empty) => { $(sel, root).innerHTML = rows.length ? rows.join("") : `<p class="empty-note">${esc(T(empty))}</p>`; };
       const tone = { paid: "ok", pending: "warn", refunded: "fail", canceled: "" };
-      panel("[data-recent-orders]", (orders?.orders || []).slice(0, 6).map((x) =>
-        `<button type="button" class="row-link" data-desk-order="${esc(x.id)}"><span class="row-main"><b>${esc(x.email)}</b><small>${esc(x.id)} · ${esc(ago(x.created))}</small></span>
-         <span class="row-side"><b>${esc(money(x.amount))}</b><span class="badge ${tone[x.status] || ""}">${esc(label("order.", x.status))}</span></span></button>`), "admin.desk.pendingNone");
-      panel("[data-recent-signups]", (accounts?.accounts || []).slice(0, 6).map((a) =>
+      panel("[data-recent-orders]", (orders?.orders || []).slice(0, 5).map((x) =>
+        `<button type="button" class="row-link" data-desk-order="${esc(x.id)}"><span class="row-main"><b>${esc(x.email)}</b><small>${esc(planLabel(x.plan, x.seats))} · ${esc(ago(x.created))}</small></span>
+         <span class="row-side"><b>${esc(money(x.amount))}</b><span class="badge ${tone[x.status] || ""}">${esc(label("order.", x.status))}</span></span></button>`), "admin.desk.ordersNone");
+      panel("[data-recent-signups]", (accounts?.accounts || []).slice(0, 5).map((a) =>
         `<button type="button" class="row-link" data-desk-account="${esc(a.email)}"><span class="avatar sm">${esc((a.email[0] || "?").toUpperCase())}</span><span class="row-main"><b>${esc(a.email)}</b><small>${esc(a.mac || T("admin.desk.noDevice"))}</small></span>
          <span class="row-side muted">${esc(ago(a.created))}</span></button>`), "admin.desk.signupsNone");
-      panel("[data-recent-reports]", (reports?.reports || []).slice(0, 6).map((r) =>
-        `<button type="button" class="row-link" data-desk-report="${esc(r.id)}"><span class="row-main"><b>${esc(r.summary || label("report.", r.kind))}</b><small>${esc([label("report.", r.kind), r.email, r.app_version].filter(Boolean).join(" · "))}</small></span>
-         <span class="row-side muted">${esc(ago(r.created))}</span></button>`), "admin.desk.reportsNone");
       $$("[data-desk-order]", root).forEach((b) => (b.onclick = () => openOrder(b.dataset.deskOrder)));
       $$("[data-desk-account]", root).forEach((b) => (b.onclick = () => openAccount(b.dataset.deskAccount)));
-      $$("[data-desk-report]", root).forEach((b) => (b.onclick = () => openReport(b.dataset.deskReport)));
     }
 
     /** A card whose tabs switch between breakdowns. */
@@ -1119,19 +1198,23 @@
     async function loadOverview() {
       const days = chipValue("[data-range-chips]") || "30";
       loadRecent().catch(() => {});
+      loadQueue().catch(() => {});
       try {
         const o = await A("GET", `/overview?days=${days}`);
         overview = o; guardPending = o.guard_pending || 0;
         const reportBadge = $("[data-report-count]", root);
         reportBadge.hidden = !o.reports.open; reportBadge.textContent = o.reports.open;
         openReports = o.reports.open; paintTodo();
+        // Until the admin picks a metric, the chart opens on the first one that moved.
+        if (!trendPicked) trendKey = TREND.find((k) => o.series.some((p) => p[k])) || "revenue";
         paintMetrics(o);
         paintTrend();
         paintMix(o);
       } catch (err) { fail(err); }
     }
-    $("[data-refresh-overview]", root).onclick = () => { loadOverview(); refreshStats().catch(() => {}); };
     $$("[data-go-tab]", root).forEach((b) => (b.onclick = () => go(b.dataset.goTab, b.dataset.goFilter || "")));
+    // Charts are drawn at their box's width; redraw them when the window changes size.
+    window.addEventListener("resize", debounce(() => { if (currentTab === "overview") paintTrend(); else if (currentTab === "summary") loadSummary(); }));
 
     // ----- the app shell: who is signed in, sidebar, global search, auto refresh -----
     function shell() {
@@ -1378,13 +1461,14 @@
         $("[data-summary-kpis]", root).innerHTML = [
           kpi("current", money(cur.revenue || 0), [cur.period, delta("revenue")].filter(Boolean).join(" · ")),
           kpi("total", money(sum("revenue")), T("admin.kpiOrders", { n: num(sum("orders")) })),
-          kpi("signups", num(sum("signups")), `${cur.period || ""} · ${num(cur.signups || 0)}`),
-          kpi("paying", num(sum("new_paying")), `${cur.period || ""} · ${num(cur.new_paying || 0)}`),
+          kpi("signups", num(sum("signups")), T("admin.sum.thisPeriod", { n: num(cur.signups || 0) })),
+          kpi("paying", num(sum("new_paying")), T("admin.sum.thisPeriod", { n: num(cur.new_paying || 0) })),
           kpi("refunds", money(sum("refund_amount")), T("admin.kpiOrders", { n: num(sum("refunds")) })),
           kpi("active", num(cur.active_devices || 0), T("admin.kpiAccounts", { n: num(cur.active_accounts || 0) })),
         ].join("");
         const pts = periods.slice().reverse().map((p) => ({ ...p, day: p.period }));
-        $("[data-summary-chart]", root).innerHTML = `<h3>${esc(T(by === "year" ? "admin.chart.revenueYear" : "admin.chart.revenueMonth"))}<b>${esc(money(sum("revenue")))}</b></h3>${barChart(pts, "revenue", money)}`;
+        $("[data-summary-chart]", root).innerHTML = `<h3>${esc(T(by === "year" ? "admin.chart.revenueYear" : "admin.chart.revenueMonth"))}<b>${esc(money(sum("revenue")))}</b></h3>`
+          + (sum("revenue") ? barChart(pts, "revenue", money, $("[data-summary-chart]", root).clientWidth - 34) : `<p class="empty-note">${esc(T("admin.chart.revenueNone"))}</p>`);
         const cols = ["period", "revenue", "revenue_year", "revenue_lifetime", "orders", "upgrades", "refund_amount", "signups", "new_paying", "active_accounts", "active_devices", "reports", "crashes"];
         const isMoney = (c) => c.startsWith("revenue") || c === "refund_amount";
         $("[data-summary]", root).innerHTML = `<tr>${cols.map((c) => `<th>${esc(T("admin.col." + c))}</th>`).join("")}</tr>` + (periods.length ? periods.map((p) =>
@@ -1413,7 +1497,6 @@
 
     // ----- reported guard hosts: explicit approval, never a device-count decision -----
     let guardGeneration = 0;
-    $("[data-refresh-guard]", root).onclick = () => loadGuard();
     async function loadGuard() {
       const mine = ++guardGeneration;
       try {
@@ -1426,28 +1509,28 @@
         const hostRow = (h, i) => `<tr><td class="mono">${esc(h.host)}</td><td>${esc(num(h.devices))}${h.devices >= page.quorum ? ` <span class="badge warn">${esc(T("admin.guardSignal"))}</span>` : ""}</td><td class="nowrap muted">${esc(ago(h.last_seen))}</td>
           <td class="actions"><button class="btn btn-primary" data-guard-review="${i}" data-status="active">${esc(T("admin.guardApprove"))}</button><button class="btn btn-secondary" data-guard-review="${i}" data-status="retired">${esc(T("admin.guardReject"))}</button></td></tr>`;
         table.innerHTML = head("admin.guardHost", "admin.guardDevices", "admin.lastActive", "") + (groups.size ? [...groups].map(([preset, list]) =>
-          `<tr class="group"><th colspan="3">${esc(preset)} <span class="muted">${esc(T("admin.guardHosts", { n: list.length }))}</span></th><th class="actions"><button class="btn btn-secondary" data-guard-reject-all="${esc(preset)}">${esc(T("admin.guardRejectAll"))}</button></th></tr>`
+          `<tr class="group"><th colspan="3">${esc(guardServiceName(preset))} <span class="muted">${esc(T("admin.guardHosts", { n: num(list.length) }))}</span></th><th class="actions"><button class="btn btn-secondary" data-guard-reject-all="${esc(preset)}">${esc(T("admin.guardRejectAll"))}</button></th></tr>`
           + list.map((i) => hostRow(page.reported_hosts[i], i)).join("")).join("") : empty(4));
         $$("[data-guard-reject-all]", table).forEach((button) => { button.onclick = async () => {
           const preset = button.dataset.guardRejectAll, hosts = page.reported_hosts.filter((h) => h.preset === preset);
-          if (!confirm(T("admin.guardRejectAllConfirm", { p: preset, n: hosts.length }))) return;
+          if (!(await ask({ title: T("admin.guardRejectAll"), text: T("admin.guardRejectAllConfirm", { p: guardServiceName(preset), n: hosts.length }), ok: T("admin.guardRejectAll"), danger: true }))) return;
           await busy(button, async () => {
             try {
               for (const h of hosts) await A("POST", "/guard", { preset, kind: "companion", value: h.host, status: "retired" });
-              ok(T("admin.saved")); await loadGuard();
+              ok(T("admin.guardRejected", { n: num(hosts.length) })); await loadGuard(); refreshStats().catch(() => {});
             } catch (err) { fail(err); }
           });
         }; });
         const usage = page.usage || [], total = page.installations || 0;
         $("[data-guard-usage-hint]", root).textContent = T("admin.guardUsageHint").replace("{n}", num(total));
         $("[data-guard-usage]", root).innerHTML = head("admin.guardPreset", "admin.guardInstalls", "admin.guardShare", "admin.guardRoute") + (usage.length ? usage.map((u) =>
-          `<tr><td>${esc(u.preset)}</td><td>${esc(num(u.devices))}</td><td>${esc(total ? Math.round(u.devices * 100 / total) + "%" : "—")}</td><td>${esc(num(u.route))}</td></tr>`).join("") : empty(4));
+          `<tr><td>${esc(guardServiceName(u.preset))}</td><td>${esc(num(u.devices))}</td><td>${esc(total ? Math.round(u.devices * 100 / total) + "%" : "—")}</td><td>${esc(num(u.route))}</td></tr>`).join("") : empty(4));
         $$("[data-guard-review]", table).forEach((button) => { button.onclick = async () => {
           const host = page.reported_hosts[Number(button.dataset.guardReview)];
           await busy(button, async () => {
             try {
               await A("POST", "/guard", { preset: host.preset, kind: "companion", value: host.host, status: button.dataset.status });
-              ok(T("admin.saved")); await loadGuard();
+              ok(T(button.dataset.status === "active" ? "admin.guardApprovedHost" : "admin.guardRejectedHost", { h: host.host })); await loadGuard(); refreshStats().catch(() => {});
             } catch (err) { fail(err); }
           });
         }; });
@@ -1505,12 +1588,13 @@
         if (!page) return;
         reportRows = page.reports;
         $("[data-more-reports]", root).hidden = !page.more;
-        table.innerHTML = head("admin.time", "admin.reportKind", "admin.summary", "admin.appVersion", "admin.machine", "admin.contact", "admin.size", "order.status") + (reportRows.length ? reportRows.map((r) =>
-          `<tr class="click" data-report="${esc(r.id)}"><td class="nowrap">${esc(time(r.created))}</td><td>${reportKind(r.kind)}</td>
-           <td class="clip" title="${esc(r.summary)}">${esc(r.summary || "—")}</td><td class="mono">${esc(r.app_version || "—")}</td>
-           <td class="muted">${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</td>
+        // Five columns that fit a laptop window: what was reported and its kind; who sent it;
+        // the app and Mac it came from; when (and how large); its status.
+        table.innerHTML = head("admin.summary", "admin.contact", "admin.machine", "admin.time", "order.status") + (reportRows.length ? reportRows.map((r) =>
+          `<tr class="click" data-report="${esc(r.id)}"><td class="stack clip" title="${esc(r.summary)}"><span>${esc(r.summary || label("report.", r.kind))}</span><small>${esc(label("report.", r.kind))}</small></td>
            <td>${r.contact || r.email ? `${r.email ? `<button class="link-btn" data-open="${esc(r.email)}">${esc(r.contact || r.email)}</button>` : esc(r.contact)}` : `<span class="muted">${esc(T("admin.anonymous"))}</span>`}</td>
-           <td class="nowrap muted">${esc(size(r.file_size))}</td><td>${reportStatus(r.status)}</td></tr>`).join("") : empty(8));
+           <td class="stack"><span class="mono">${esc(r.app_version || "—")}</span><small>${esc([macModel(r.model), r.os].filter(Boolean).join(" · ") || "—")}</small></td>
+           <td class="stack"><span class="nowrap">${esc(time(r.created))}</span><small>${esc(size(r.file_size))}</small></td><td>${reportStatus(r.status)}</td></tr>`).join("") : empty(5));
         addPicks(table, "reports");
         wireCommon(table);
         $$("[data-report]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("[data-open]")) return; openReport(tr.dataset.report); }));
@@ -1596,7 +1680,6 @@
     const orderSearch = $("[data-order-search]", root);
     let orderRows = [];
     orderSearch.oninput = debounce(() => loadOrders());
-    $("[data-refresh]", root).onclick = () => { loadOrders(); refreshStats().catch(() => {}); };
     $("[data-more-orders]", root).onclick = () => loadOrders(true);
     $("[data-export]", root).onclick = async (e) => {
       await busy(e.target, async () => {
@@ -1637,24 +1720,28 @@
         const { more, totals } = page;
         orderRows = page.orders;
         $("[data-more-orders]", root).hidden = !more;
-        const t = (k, v, cls = "") => `<div class="total-item ${cls}"><small>${esc(T("admin.tot." + k))}</small><b>${esc(v)}</b></div>`;
-        $("[data-order-totals]", root).innerHTML = t("count", num(totals.count)) + t("paid", `${money(totals.paid_amount)} · ${num(totals.paid)}`, "ok")
-          + t("pending", `${money(totals.pending_amount)} · ${num(totals.pending)}`, totals.pending ? "warn" : "") + t("refunded", `${money(totals.refunded_amount)} · ${num(totals.refunded)}`)
+        // Each total: the amount, and how many orders make it up.
+        const t = (k, v, n, cls = "") => `<div class="total-item ${cls}"><small>${esc(T("admin.tot." + k))}</small><b>${esc(v)}</b>${n === undefined ? "" : `<span>${esc(T("admin.kpiOrders", { n: num(n) }))}</span>`}</div>`;
+        $("[data-order-totals]", root).innerHTML = t("count", num(totals.count)) + t("paid", money(totals.paid_amount), totals.paid, "ok")
+          + t("pending", money(totals.pending_amount), totals.pending, totals.pending ? "warn" : "") + t("refunded", money(totals.refunded_amount), totals.refunded)
           + t("canceled", num(totals.canceled)) + t("net", money(totals.paid_amount - totals.refunded_amount));
-        table.innerHTML = head("order.id", "field.email", "order.plan", "order.amount", "order.created", "order.status", "order.method", "") + (orderRows.length ? orderRows.map((o) =>
-          `<tr class="click" data-order="${esc(o.id)}"><td><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button></td>
-           <td><button class="link-btn" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
-           <td>${esc(planLabel(o.plan, o.seats))}${modeBadge(o)}</td><td>${money(o.amount)}</td><td>${esc(date(o.created))}</td><td>${orderStatus(o.status)}</td>
-           <td class="muted">${esc([o.method && label("pay.", o.method), o.note].filter(Boolean).join(" · "))}</td>
+        // Five columns that fit a laptop window: the order and who placed it; the plan and when;
+        // the amount; the status and how it was paid; the one action.
+        table.innerHTML = head("order.id", "order.plan", "order.amount", "order.status", "") + (orderRows.length ? orderRows.map((o) =>
+          `<tr class="click" data-order="${esc(o.id)}"><td class="stack"><button class="mono link-btn" data-copy="${esc(o.id)}" title="${esc(T("admin.copy"))}">${esc(o.id)}</button>
+             <button class="link-btn quiet" data-open="${esc(o.email)}">${esc(o.email)}</button></td>
+           <td class="stack"><span>${esc(planLabel(o.plan, o.seats))}${modeBadge(o)}</span><small>${esc(date(o.created))}</small></td>
+           <td class="nowrap">${money(o.amount)}</td>
+           <td class="stack">${orderStatus(o.status)}${[o.method && label("pay.", o.method), o.note].filter(Boolean).length ? `<small>${esc([o.method && label("pay.", o.method), o.note].filter(Boolean).join(" · "))}</small>` : ""}</td>
            <td class="actions">${o.status === "pending" ? `<button class="btn btn-primary" data-paid="${esc(o.id)}">${esc(T("admin.markPaid"))}</button>`
-             : o.status === "paid" && !o.manual_review ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(8));
+             : o.status === "paid" && !o.manual_review ? `<button class="btn btn-secondary" data-refund="${esc(o.id)}">${esc(T("admin.refund"))}</button>` : ""}</td></tr>`).join("") : empty(5));
         addPicks(table, "orders");
         wireCommon(table);
         $$("[data-order]", table).forEach((tr) => (tr.onclick = (e) => { if (e.target.closest("button")) return; openOrder(tr.dataset.order); }));
         wireOrderActions(table);
       } catch (err) { fail(err); }
     }
-    const afterOrder = async (id) => { await loadOrders(); refreshStats().catch(() => {}); if (drawer.classList.contains("open") && $("[data-drawer-title]", drawer).textContent === id) openOrder(id); };
+    const afterOrder = async (id) => { await (currentTab === "overview" ? loadOverview() : loadOrders()); refreshStats().catch(() => {}); if (drawer.classList.contains("open") && $("[data-drawer-title]", drawer).textContent === id) openOrder(id); };
     function wireOrderActions(scope) {
         $$("[data-paid]", scope).forEach((b) => (b.onclick = async () => {
           const order = orderRows.find((o) => o.id === b.dataset.paid) || { id: b.dataset.paid, amount: Number(b.dataset.amount), email: b.dataset.email };
@@ -1662,7 +1749,9 @@
             fields: [{ name: "method", label: T("order.method"), options: [["alipay", T("pay.alipay")], ["wechat", T("pay.wechat")], ["bank", T("pay.bank")], ["other", T("pay.other")]] },
                      { name: "note", label: T("admin.note"), placeholder: T("admin.notePlaceholder") }] });
           if (!r) return;
-          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(order.id)}/paid`, r); ok(T("admin.paidDone", { id: order.id })); await afterOrder(order.id); } catch (err) { fail(err); } });
+          await busy(b, async () => { try { await A("POST", `/orders/${encodeURIComponent(order.id)}/paid`, r); ok(T("admin.paidDone", { id: order.id })); await afterOrder(order.id); }
+            // Refused because the order moved on (paid elsewhere, or its quote expired): show where it is now.
+            catch (err) { fail(err); if (err.code === "order_state") afterOrder(order.id).catch(() => {}); } });
         }));
         $$("[data-refund]", scope).forEach((b) => (b.onclick = async () => {
           const r = await ask({ title: T("admin.refund"), text: T("admin.refundConfirm", { id: b.dataset.refund }), ok: T("admin.refund"), danger: true,
@@ -1704,7 +1793,7 @@
           <button class="btn btn-primary" type="submit">${esc(T("admin.save"))}</button>
         </form>
         <h3 class="sub">${esc(T("admin.history"))}</h3>
-        <ul class="history">${d.history.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(label("audit.", e.action))}</b><span class="muted">${esc([e.detail, e.admin].filter(Boolean).join(" · "))}</span></li>`).join("") || `<li class="muted">${esc(T("admin.noHistory"))}</li>`}</ul>`;
+        <ul class="history">${d.history.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(label("audit.", e.action))}</b><span class="muted">${esc([auditDetail(e), e.admin].filter(Boolean).join(" · "))}</span></li>`).join("") || `<li class="muted">${esc(T("admin.noHistory"))}</li>`}</ul>`;
       drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false"); scrim.hidden = false; drawer.focus();
       wireCommon(box); wireOrderActions(box);
       const del = $("[data-delete-order]", box);
@@ -1720,7 +1809,7 @@
       };
       $("[data-order-note]", box).onsubmit = async (e) => {
         e.preventDefault();
-        try { await A("POST", `/orders/${encodeURIComponent(id)}/note`, Object.fromEntries(new FormData(e.target))); ok(T("admin.saved")); await openOrder(id); loadOrders(); } catch (err) { fail(err); }
+        try { await A("POST", `/orders/${encodeURIComponent(id)}/note`, Object.fromEntries(new FormData(e.target))); ok(T("admin.noteSaved")); await openOrder(id); loadOrders(); } catch (err) { fail(err); }
       };
     }
 
@@ -1757,16 +1846,13 @@
         if (!page) return;
         accountRows = page.accounts;
         $("[data-more-accounts]", root).hidden = !page.more;
-        const now = Date.now();
-        table.innerHTML = head("field.email", "account.created", "admin.license", "admin.expires", "admin.devices", "admin.lastMac", "admin.lastActive") + (accountRows.length ? accountRows.map((a) => {
-          const live = a.expires && new Date(a.expires).getTime() >= now;
-          const [label, cls] = a.disabled ? [T("admin.disabled"), "fail"] : !a.kind ? ["—", ""] : !live ? [T("lic.expired"), "fail"]
-            : a.lifetime ? [T("lic.lifetimeBadge"), "ok"] : a.kind === "paid" ? [T("lic.active"), "ok"] : [T("lic.trial"), "warn"];
+        table.innerHTML = head("field.email", "account.created", "admin.license", "admin.devices", "admin.lastMac", "admin.lastActive") + (accountRows.length ? accountRows.map((a) => {
+          const state = licenseState(a);
+          const [label, cls] = state === "none" ? ["—", ""] : [T("admin.lic." + state), LICENSE_TONE[state]];
           const [model, os] = (a.mac || "").split(" · ");
-          return `<tr class="click" data-open="${esc(a.email)}"><td>${esc(a.email)}</td><td class="nowrap">${esc(date(a.created))}</td><td><span class="badge ${cls}">${esc(label)}</span></td>
-            <td class="nowrap">${esc(a.lifetime ? T("lic.forever") : date(a.expires))}</td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td>
+          return `<tr class="click" data-open="${esc(a.email)}"><td>${esc(a.email)}</td><td class="nowrap">${esc(date(a.created))}</td><td class="stack"><span class="badge ${cls}">${esc(label)}</span><small>${esc(state === "none" ? "" : a.lifetime ? T("lic.forever") : T("admin.expiresOn", { d: date(a.expires) }))}</small></td><td>${esc(a.devices)} / ${esc(a.seats ?? "—")}</td>
             <td class="muted">${esc([macModel(model), os].filter(Boolean).join(" · ") || "—")}</td><td class="nowrap muted">${esc(a.last_seen ? ago(a.last_seen) : "—")}</td></tr>`;
-        }).join("") : empty(7));
+        }).join("") : empty(6));
         addPicks(table, "accounts");
         wireCommon(table);
       } catch (err) { fail(err); }
@@ -1877,13 +1963,13 @@
         const list = $("[data-history]", box);
         if (!list) return;
         const mine = entries.filter((e) => e.target === email).slice(0, 12);
-        list.innerHTML = mine.length ? mine.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</b><span class="muted">${esc([e.detail, e.admin].filter(Boolean).join(" · "))}</span></li>`).join("")
+        list.innerHTML = mine.length ? mine.map((e) => `<li><span class="when">${esc(time(e.at))}</span><b>${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</b><span class="muted">${esc([auditDetail(e), e.admin].filter(Boolean).join(" · "))}</span></li>`).join("")
           : `<li class="muted">${esc(T("admin.noHistory"))}</li>`;
       }).catch(() => {});
       const refreshAll = async () => { await openAccount(email); loadAccounts(); refreshStats().catch(() => {}); };
       $("[data-note-form]", box).onsubmit = async (e) => {
         e.preventDefault();
-        try { await A("POST", `/accounts/${encodeURIComponent(email)}/note`, { note: new FormData(e.target).get("note") }); ok(T("admin.noteSaved")); } catch (err) { fail(err); }
+        try { await A("POST", `/accounts/${encodeURIComponent(email)}/note`, { note: new FormData(e.target).get("note") }); ok(T("admin.accountNoteSaved")); } catch (err) { fail(err); }
       };
       const form = $("[data-lic-form]", box);
       const save = async (body) => { try { await A("POST", `/accounts/${encodeURIComponent(email)}/license`, body); ok(T("admin.saved")); await refreshAll(); } catch (err) { fail(err); } };
@@ -1943,7 +2029,7 @@
         auditRows = page.entries;
         $("[data-more-audit]", root).hidden = !page.more;
         table.innerHTML = head("admin.time", "admin.admin", "admin.action", "admin.target", "admin.detail") + (auditRows.length ? auditRows.map((e) =>
-          `<tr><td class="nowrap">${esc(time(e.at))}</td><td>${esc(e.admin)}</td><td><span class="badge">${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</span></td><td><button class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button></td><td class="muted">${esc(e.detail)}</td></tr>`).join("") : empty(5));
+          `<tr><td class="nowrap">${esc(time(e.at))}</td><td>${esc(e.admin)}</td><td><span class="badge">${esc(T("audit." + e.action) === "audit." + e.action ? e.action : T("audit." + e.action))}</span></td><td><button class="link-btn" data-open="${esc(e.target)}">${esc(e.target)}</button></td><td class="muted">${esc(auditDetail(e))}</td></tr>`).join("") : empty(5));
         wireCommon(table);
       } catch (err) { fail(err); }
     }

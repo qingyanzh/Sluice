@@ -237,12 +237,7 @@ impl Store {
     /// live paid licences.
     pub fn license_breakdown(&self, now: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>)> {
         let mix = self.buckets(
-            "SELECT CASE WHEN lifetime_seats > 0 AND kind = 'paid' AND expires >= ?1 THEN 'lifetime_year'
-                         WHEN lifetime_seats > 0 THEN 'lifetime'
-                         WHEN kind = 'trial' AND expires >= ?1 THEN 'trial'
-                         WHEN kind = 'trial' THEN 'trial_expired'
-                         WHEN expires >= ?1 THEN 'year'
-                         ELSE 'paid_expired' END AS k, COUNT(*) FROM licenses GROUP BY k ORDER BY 2 DESC",
+            &format!("SELECT {} AS k, COUNT(*) FROM licenses l GROUP BY k ORDER BY 2 DESC", crate::store::license_state_sql("?1")),
             &[&now])?;
         let seats = self.buckets(
             "SELECT (lifetime_seats + CASE WHEN kind = 'paid' AND expires >= ?1 THEN seats ELSE 0 END) || '' AS n, COUNT(*) FROM licenses
@@ -430,16 +425,25 @@ async fn admin_detail(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     admin(&s, &headers, lang)?;
     let r = s.store.report(&id).map_err(|e| ApiError::internal(lang, e))?.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
     let file = s.store.report_file(&id).map_err(|e| ApiError::internal(lang, e))?.unwrap_or_default();
-    let preview = if file.starts_with(b"PK\x03\x04") { None } else {
-        std::str::from_utf8(&file[..file.len().min(PREVIEW)]).ok().map(str::to_string)
-            .or_else(|| Some(String::from_utf8_lossy(&file[..file.len().min(PREVIEW)]).into_owned()))
-    };
+    let preview = text_preview(&file[..file.len().min(PREVIEW)]);
     let mut body = report_json(&r);
     body["description"] = json!(r.description);
     body["replies"] = json!(s.store.report_replies(&id).map_err(|e| ApiError::internal(lang, e))?);
     body["preview"] = json!(preview.filter(|p| !p.is_empty()));
     body["preview_truncated"] = json!(file.len() > PREVIEW);
     Ok(Json(body).into_response())
+}
+
+/// The attachment as text, when it is text: UTF-8 (a character cut by the size limit is
+/// dropped) without control characters other than line breaks and tabs. Archives and other
+/// binary files have no preview; they download instead.
+fn text_preview(head: &[u8]) -> Option<String> {
+    let text = match std::str::from_utf8(head) {
+        Ok(text) => text,
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&head[..e.valid_up_to()]).ok()?,
+        Err(_) => return None,
+    };
+    (!text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))).then(|| text.to_string())
 }
 
 /// An ASCII fallback plus RFC 5987 UTF-8 name. User text never enters header syntax.
@@ -577,6 +581,16 @@ async fn devices(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_text_attachments_have_a_preview() {
+        assert_eq!(text_preview(b"panic: index out of bounds\n\tat main").as_deref(), Some("panic: index out of bounds\n\tat main"));
+        assert_eq!(text_preview("日志".as_bytes()).as_deref(), Some("日志"));
+        assert_eq!(text_preview(&"日志".as_bytes()[..4]).as_deref(), Some("日"), "a character cut by the limit is dropped");
+        assert!(text_preview(b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").is_none(), "an empty zip");
+        assert!(text_preview(b"PK\x03\x04\x14\0").is_none());
+        assert!(text_preview(&[0xff, 0xfe, 0x41]).is_none(), "not UTF-8");
+    }
 
     #[test]
     fn report_counters_ignore_negative_values_and_saturate_totals() {
