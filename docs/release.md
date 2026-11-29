@@ -1,6 +1,6 @@
 # 发布流程
 
-当前正式发布版本为 `2.1.3`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+当前正式发布版本为 `2.1.4`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
@@ -47,13 +47,15 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 (cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests')
 (cd server && cargo deny check)
+node --test website/tests/*.test.js
+python3 scripts/ci/test-appcasts.py
 # 以下只在目标 Linux 上执行，不再在 macOS 重复服务端测试：
 (cd server && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo build --locked --release)
 ```
 
 遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。
 
-打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。本次 2.1.3 含服务端代码变更，需要重建并重启；数据库仍为 schema 15，不执行额外迁移，仅验证副本兼容性、备份及原有数据。
+打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。本次 2.1.4 含服务端代码变更，需要重建并重启；数据库仍为 schema 15，不执行额外迁移，仅验证副本兼容性、备份及原有数据。
 
 ### 0.3 打包三条 DMG（约 20–40 分钟）
 
