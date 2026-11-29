@@ -151,6 +151,12 @@ Crash scanning ignores legacy core panic files that record only a closed stdout/
 
 The macOS app collects routine status, warnings, errors, helper/authorization prompts and background update notices in the toolbar's Events popover. It shows severity, timestamps, expandable details, recovery actions and an unread count; up to 100 events are kept for the current run, with recent duplicates merged and a clear-all action. Only urgent network rollback or shutdown failures retain an automatic error sheet. User-requested confirmations, sign-in, update flows and macOS permission prompts remain interactive. Crash-report consent is requested through an event; nothing is uploaded until the user selects Send or has previously enabled automatic reports.
 
+Event titles, reasons and codes also go to `~/Library/Logs/Sluice/events.log`, with one rotated file at 1 MiB; expandable raw details stay in memory. Helper repair shares one installer across startup, settings and takeover, waits for the installed helper to answer, then retries the waiting operations. Only macOS asks for an administrator password; a separate app dialog is reserved for approval in System Settings.
+
+The request table resizes its columns with the window and hides secondary columns when space is short; selecting a request still shows every field in its detail panel. Request rows reuse unchanged objects to keep continuously refreshed lists from retaining full copies of every row. App typography, cards, sidebars and dialogs use a shared, tighter desktop scale.
+
+The web admin console has seven destinations: Inbox, Orders, Customers (including Macs), Feedback, Guard list, Analytics and System. It supports triage queues, searchable customer histories, sortable lists, batch actions, exports and keyboard navigation in Chinese and English. Its scripts and styles are isolated from the public website.
+
 Before enabling enhanced mode, the app checks the configured fake-IP TUN address against existing interfaces. A collision preserves the working core, configuration and network settings and offers Use System Proxy in Events. Release the other proxy's TUN before retrying enhanced mode; changing the subnet alone does not coordinate competing default routes.
 
 The macOS diagnostics export shows the saved file with a Finder shortcut and a dismiss button; dismissing the notice keeps the ZIP file.

@@ -34,7 +34,12 @@ final class PageSnapshotTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
+        defaults.set(false, forKey: "autoStart")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        // The whole-window preview mounts MainView, which enables automatic latency tests.
+        // Treat the fixture nodes as already measured, so it neither probes the network nor
+        // changes the following dark snapshots according to when those probes finish.
+        core.automaticMeasuredAt = ["HK": .distantFuture, "JP": .distantFuture]
         // The IP card shows fixed answers, not this Mac's network: its addresses and the timing
         // of a real lookup made the activity page differ from run to run.
         core.ipLookup = { family in
@@ -177,6 +182,7 @@ final class PageSnapshotTests: XCTestCase {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             SnapshotBaseline.settle(host)
+            XCTAssertFalse(core.isMeasuringLatency, "snapshot fixtures must not start network probes")
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try SnapshotBaseline.check(bitmap, name: "sheet-\(name)\(dark ? "-dark" : "")")

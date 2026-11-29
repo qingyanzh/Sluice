@@ -62,6 +62,9 @@ struct FindQuery {
     /// `YYYY-MM-DD`, inclusive.
     #[serde(default)] to: String,
     #[serde(default)] offset: i64,
+    /// "email", "amount", "status" or newest first; `dir=asc` ascends.
+    #[serde(default)] sort: String,
+    #[serde(default)] dir: String,
 }
 
 impl FindQuery {
@@ -81,7 +84,19 @@ async fn find_orders(State(s): State<AppState>, headers: HeaderMap, Query(q): Qu
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let e = |err| ApiError::internal(lang, err);
-    let all = s.store.search_orders_in(&q.filter(), 100_000, 0).map_err(e)?;
+    let mut all = s.store.search_orders_in(&q.filter(), 100_000, 0).map_err(e)?;
+    // Sorted before the page is cut; the store returns newest first, which breaks ties.
+    if matches!(q.sort.as_str(), "email" | "amount" | "status" | "created") {
+        all.sort_by(|a, b| {
+            let order = match q.sort.as_str() {
+                "email" => a.email.cmp(&b.email),
+                "amount" => a.amount.cmp(&b.amount),
+                "status" => a.status.cmp(&b.status),
+                _ => a.created.cmp(&b.created),
+            };
+            if q.dir == "asc" { order } else { order.reverse() }
+        });
+    }
     let total = |status: &str| all.iter().filter(|o| o.status == status).map(|o| o.amount).sum::<i64>();
     let count = |status: &str| all.iter().filter(|o| o.status == status).count();
     let page: Vec<_> = all.iter().skip(q.offset.max(0) as usize).take(50).cloned().collect();

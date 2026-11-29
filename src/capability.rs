@@ -24,6 +24,10 @@ pub struct Capability {
 
 static STATES: Mutex<BTreeMap<String, Capability>> = Mutex::new(BTreeMap::new());
 
+/// Only a core that runs records the file. `check`, `catalog` and the other one-shot commands
+/// the app starts build the same parts, and would overwrite the running core's states.
+static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Records `name`'s state. Unchanged states are not rewritten or logged again.
 pub fn set(name: &str, state: &str, detail: impl Into<String>) {
     let detail = crate::diag::redact(&detail.into());
@@ -34,7 +38,7 @@ pub fn set(name: &str, state: &str, detail: impl Into<String>) {
         serde_json::to_string_pretty(&*states).unwrap_or_default()
     };
     if detail.is_empty() { log::info!("capability {name}: {state}"); } else { log::info!("capability {name}: {state} ({detail})"); }
-    if !cfg!(test) { write(&snapshot); }
+    if !cfg!(test) && RECORDING.load(std::sync::atomic::Ordering::Acquire) { write(&snapshot); }
 }
 
 /// Every recorded state, by name.
@@ -60,6 +64,7 @@ fn write(text: &str) {
 
 /// The states known at startup: who the core runs as.
 pub fn record_process() {
+    RECORDING.store(true, std::sync::atomic::Ordering::Release);
     let euid = unsafe { libc::geteuid() };
     let detail = if crate::privileged::remote() { format!("uid {euid}; routes, DNS and the tunnel through netops") } else { format!("uid {euid}") };
     set("privileges", if euid == 0 { "root" } else { "user" }, detail);

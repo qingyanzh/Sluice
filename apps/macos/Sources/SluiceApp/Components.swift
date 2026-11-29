@@ -62,7 +62,7 @@ struct StateOrb: View {
     let symbol: String
     let tone: Color
     var pulsing = false
-    var size: CGFloat = 44
+    var size: CGFloat = 36
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Bumped when the mark starts working: plays the one sweep of light.
@@ -207,7 +207,7 @@ struct TogglePill: View {
         let tone: Color = warning ? DS.warn : on ? DS.accent : DS.ink2
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
                     .symbolEffect(.bounce, value: on)
                 Text(title).font(DS.smallStrong)
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
@@ -551,7 +551,7 @@ struct GlassSegmented<T: Hashable>: View {
                 let pointed = enabled && !on && hovered == value
                 Button { withAnimation(DS.slide) { selection = value } } label: {
                     HStack(spacing: 5) {
-                        if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                        if let icon { Image(systemName: icon).font(.system(size: 11, weight: .semibold)) }
                         Text(title)
                     }
                     .font((on ? DS.smallStrong : DS.small))
@@ -764,7 +764,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
                 HStack(spacing: 8) { leading }.glassButton()
                 Spacer(minLength: 8)
                 HStack(spacing: 8) { trailing }.glassButton()
-            }.padding(.horizontal, 14).padding(.vertical, 10)
+            }.padding(.horizontal, 12).padding(.vertical, 10)
         } else {
             // The title and subtitle sit in the window toolbar, beside the sidebar button; the
             // page keeps its filters and actions as its first row.
@@ -796,7 +796,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             }
         }
         // Lines up with the page content below (the gutter), not with the sidebar's edge.
-        .padding(.leading, 24)
+        .padding(.leading, 20)
     }
 
 
@@ -1000,7 +1000,7 @@ struct ResizablePane<Content: View>: View {
                     .contentShape(Rectangle())
                     .overlay {
                         Capsule().fill(DS.accent.opacity(hovering || resize.isDragging ? 0.55 : 0))
-                            .frame(width: 3).padding(.vertical, 24)
+                            .frame(width: 3).padding(.vertical, 20)
                     }
                     // Centred in the gap between this pane and its neighbour.
                     .offset(x: edge == .leading ? -DS.gap / 2 - 5 : DS.gap / 2 + 5)

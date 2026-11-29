@@ -329,6 +329,37 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
 }
 
 #[tokio::test]
+async fn gateway_puts_the_newest_published_build_on_api_replies() {
+    let s = service();
+    sluice_server::guard::import(&s.store, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"]}}}), "seed", 1).unwrap();
+    let upstream = spawn(account::router(s)).await;
+    let site = site_dir();
+    let gw = spawn(sluice_server::gateway::router(gateway_config(format!("http://{upstream}"), &site, 20))).await;
+    let client = reqwest::Client::new();
+    let build = |path: &str| {
+        let request = client.get(format!("http://{gw}{path}"));
+        async move { request.send().await.unwrap().headers().get("x-sluice-latest-build").map(|v| v.to_str().unwrap().to_string()) }
+    };
+    // A feed without a version announces nothing.
+    assert_eq!(build("/api/v1/health").await, None);
+    // Publishing the feed is enough: no restart, and every API reply says so, errors and 304s too.
+    let feed = |version: &str| format!("<rss><channel><item><sparkle:version>{version}</sparkle:version></item></channel></rss>");
+    std::fs::write(site.join("downloads/appcast.xml"), feed("20261129092303")).unwrap();
+    assert_eq!(build("/api/v1/health").await.as_deref(), Some("20261129092303"));
+    assert_eq!(build("/api/v1/account").await.as_deref(), Some("20261129092303"));
+    let presets = client.get(format!("http://{gw}/api/v1/guard/presets")).send().await.unwrap();
+    let unchanged = client.get(format!("http://{gw}/api/v1/guard/presets")).header("if-none-match", presets.headers()["etag"].clone()).send().await.unwrap();
+    assert_eq!(unchanged.status(), 304);
+    assert_eq!(unchanged.headers()["x-sluice-latest-build"], "20261129092303");
+    std::fs::write(site.join("downloads/appcast.xml"), feed("202612010000000")).unwrap();
+    assert_eq!(build("/api/v1/health").await.as_deref(), Some("202612010000000"));
+    // Only the API carries it, and a withdrawn feed stops announcing.
+    assert_eq!(build("/downloads/appcast.xml").await, None);
+    std::fs::remove_file(site.join("downloads/appcast.xml")).unwrap();
+    assert_eq!(build("/api/v1/health").await, None);
+}
+
+#[tokio::test]
 async fn gateway_limits_auth_calls_per_ip_and_reports_a_dead_upstream() {
     let site = site_dir();
     // Nothing listens on this port.
@@ -957,6 +988,18 @@ async fn back_office_orders_periods_and_replies() {
     assert_eq!((found["totals"]["count"].as_i64(), found["totals"]["paid_amount"].as_i64(), found["totals"]["pending_amount"].as_i64()), (Some(2), Some(6000), Some(10800)));
     assert_eq!(get(&s, &format!("/v1/admin/orders/find?plan=lifetime&from={today}&to={today}"), &admin).await.json["orders"].as_array().unwrap().len(), 1);
     assert_eq!(get(&s, "/v1/admin/orders/find?from=2020-01-01&to=2020-12-31", &admin).await.json["totals"]["count"], 0);
+
+    // Sorting happens before pagination; unknown columns keep the default order.
+    let base = get(&s, "/v1/admin/orders/find?status=", &admin).await.json;
+    let invalid = get(&s, "/v1/admin/orders/find?status=&sort=unknown&dir=desc", &admin).await.json;
+    assert_eq!(invalid["orders"], base["orders"]);
+    let ascending = get(&s, "/v1/admin/orders/find?status=&sort=amount&dir=asc&offset=1", &admin).await.json;
+    assert_eq!(ascending["orders"][0]["id"], pending);
+    let descending = get(&s, "/v1/admin/orders/find?status=&sort=amount&dir=desc", &admin).await.json;
+    assert_eq!(descending["orders"][0]["id"], pending);
+    // All emails here are equal: descending must not reverse the newest-first tie order.
+    let tied = get(&s, "/v1/admin/orders/find?status=&sort=email&dir=desc", &admin).await.json;
+    assert_eq!(tied["orders"], base["orders"]);
 
     // Detail shows what the payment replaced; notes can be corrected; pending orders cancel.
     let detail = get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json;

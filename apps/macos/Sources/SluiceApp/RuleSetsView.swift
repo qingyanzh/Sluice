@@ -184,10 +184,10 @@ private struct RuleSetTable: View {
                 Color.clear.frame(width: RuleSetColumns.menu, height: 1)
             }
             .font(DS.captionStrong).foregroundStyle(DS.ink3)
-            .padding(.horizontal, 16).padding(.vertical, 10)
+            .padding(.horizontal, 12).padding(.vertical, 10)
             Divider()
             ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
-                if index > 0 { Divider().padding(.leading, 16) }
+                if index > 0 { Divider().padding(.leading, 12) }
                 RuleSetRow(set: set)
             }
         }
@@ -249,7 +249,7 @@ private struct RuleSetRow: View {
                 .frame(width: RuleSetColumns.menu)
                 .opacity(hovering ? 1 : 0.5)
         }
-        .padding(.horizontal, 16).padding(.vertical, 11)
+        .padding(.horizontal, 12).padding(.vertical, 11)
         .background(hovering ? DS.selection : Color.clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -263,7 +263,7 @@ private struct SourceTable: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Divider().padding(.leading, 16) }
+                if index > 0 { Divider().padding(.leading, 12) }
                 HStack(spacing: 10) {
                     RuleTypeTag(type: item.kind)
                     VStack(alignment: .leading, spacing: 2) {
@@ -278,7 +278,7 @@ private struct SourceTable: View {
                             .appHelp(L("使用此规则集的配置"))
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 11)
+                .padding(.horizontal, 12).padding(.vertical, 11)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

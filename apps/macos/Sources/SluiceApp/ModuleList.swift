@@ -403,7 +403,7 @@ struct AddModuleSheet: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在本配置的规则之前，只能引用本配置已有的策略组和节点"))
             HStack(alignment: .bottom, spacing: 10) {
                 SheetField(label: "模块地址或文件", prompt: "https://…/example.sgmodule", text: $location)
@@ -475,7 +475,7 @@ struct ModuleArgumentsSheet: View {
     private var declared: [[String]] { status?.arguments.filter { !$0.isEmpty } ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块中的 {{{名称}}}，留空则使用模块的默认值"))
             if declared.isEmpty {
                 Text("这个模块没有声明参数").font(DS.small).foregroundStyle(DS.ink2)

@@ -38,6 +38,15 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(feed.presets.values.flatMap(\.domains).allSatisfy(GuardPresetFeed.isDomain))
     }
 
+    func testAddressesAreNotDomains() {
+        // Fake IPs and Google addresses were once reported as hosts for an admin to approve.
+        for address in ["198.18.0.46", "142.251.154.1", "10.0.0.1", "::1"] {
+            XCTAssertFalse(GuardPresetFeed.isDomain(address), address)
+        }
+        XCTAssertTrue(GuardPresetFeed.isDomain("antigravity-hub-auto-updater-974169037036.us-central1.run.app"))
+        XCTAssertTrue(GuardPresetFeed.isDomain("chatgpt.com"))
+    }
+
     func testClaudeCodeAndItsTelemetryAreGuarded() {
         let claude = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
         XCTAssertTrue(claude.apps.contains("com.anthropic.claude-code"), "Claude Code is its own app bundle")

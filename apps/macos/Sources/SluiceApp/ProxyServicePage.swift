@@ -108,7 +108,7 @@ struct ProxyServicePage: View {
 
     private var hero: some View {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        return HStack(alignment: .center, spacing: 18) {
+        return HStack(alignment: .center, spacing: 14) {
             IconTile(symbol: lan.allowLan ? "wifi" : "laptopcomputer", on: on, size: 44)
             VStack(alignment: .leading, spacing: 6) {
                 Text(on ? (lan.allowLan ? L("本机与局域网设备可以连接") : L("只接受本机连接")) : L("代理服务未运行"))

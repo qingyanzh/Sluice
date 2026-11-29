@@ -103,24 +103,15 @@ final class HelperSettings: ObservableObject {
         case .needsApproval: SMAppService.openSystemSettingsLoginItems()
         case .ready: refresh()
         case .needsUpdate, .notInstalled, .failed:
-            let repair: Bool
-            if case .failed = status { repair = true } else { repair = false }
             busy = true
             Task {
                 defer { busy = false }
                 registrationError = nil
                 do {
-                    if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install() }
-                    else if repair { try await HelperClient.repairRegistration() }
-                    else { try await HelperClient.requireReady() }
+                    try await HelperClient.repairRegistration()
+                    HelperUpgrade.markCurrent()
                     await updateHealth()
                 } catch {
-                    // A refused background-item registration falls back to the compatibility helper.
-                    if repair, !CompatibilityHelper.installed, !CompatibilityHelper.needed,
-                       HelperClient.service.status != .requiresApproval {
-                        try? await HelperClient.unregisterManagedService()
-                        if (try? await CompatibilityHelper.install()) != nil { await updateHealth(); return }
-                    }
                     registrationError = error.localizedDescription
                     status = HelperStatus.resolve(bundled: HelperClient.bundled, status: HelperClient.service.status)
                     if status != .needsApproval { status = .failed(error.localizedDescription) }
@@ -188,8 +179,9 @@ enum HelperClient {
         }
     }
 
-    @MainActor private static var compatibilityInstallAttempted = false
     @MainActor private static var recentlyReady = false
+    /// Never asks for a password itself: a helper that needs one is reported as
+    /// `HelperUnavailable`, and `HelperPrompt` asks, once.
     @MainActor static func ensureReady() async throws {
         guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 运行") }
         if recentlyReady {
@@ -201,23 +193,23 @@ enum HelperClient {
             throw HelperUnavailable(state: .needsUpdate, underlying: outdated.localizedDescription)
         } catch {}
         let compatibility = await Task.detached(priority: .userInitiated) {
-            (needed: CompatibilityHelper.needed, installed: CompatibilityHelper.installed,
-             managed: service.status == .enabled)
+            (needed: CompatibilityHelper.needed, installed: CompatibilityHelper.installed)
         }.value
         if compatibility.needed || compatibility.installed {
-            if compatibility.installed || compatibility.managed {
-                do { try await checkReady(); recentlyReady = true; return } catch {}
+            guard compatibility.installed else {
+                throw HelperUnavailable(state: .notInstalled, underlying: "尚未安装代理辅助程序")
             }
-            guard !compatibilityInstallAttempted else {
-                throw APIError(message: "兼容辅助程序安装未完成或仍不可用，请在设置的「代理辅助程序」中点击修复")
+            guard CompatibilityHelper.clientHashMatches else {
+                throw HelperUnavailable(state: .needsUpdate, underlying: "辅助程序属于旧版 Sluice，需要更新")
             }
-            compatibilityInstallAttempted = true
-            try await CompatibilityHelper.install()
+            // Installed for this build: perhaps still starting.
+            do { try await HelperRecovery.settle(check: checkFresh, within: HelperRecovery.firstWait) }
+            catch { throw HelperUnavailable(state: .failed(error.localizedDescription), underlying: error.localizedDescription) }
             recentlyReady = true
             return
         }
         try await requireReady()
-        try await HelperRecovery.ensure(check: checkFresh, repair: repairRegistration)
+        try await HelperRecovery.ensure(check: checkFresh, repair: reregister)
         recentlyReady = true
     }
 
@@ -235,24 +227,50 @@ enum HelperClient {
         recentlyReady = true
     }
 
-    /// The re-registration under way; a second caller (the launch check, the dialog, a
-    /// takeover) waits for it rather than unregistering what the first just registered.
+    /// The repair under way; a second caller (the launch check, a takeover, the settings
+    /// button) waits for it, so one repair runs and the administrator is asked once.
     @MainActor private static var repairing: Task<Void, Error>?
 
-    @MainActor static func repairRegistration() async throws {
+    @MainActor static func once(_ repair: @escaping @MainActor () async throws -> Void) async throws {
         if let repairing { return try await repairing.value }
-        let task = Task { @MainActor in try await repairNow() }
+        let task = Task { @MainActor in try await repair() }
         repairing = task
         defer { repairing = nil }
         try await task.value
     }
 
-    @MainActor private static func repairNow() async throws {
+    /// Fixes a missing, outdated or unresponsive helper, whichever kind this build uses.
+    /// May ask for the administrator password, once.
+    @MainActor static func repairRegistration() async throws {
+        try await once {
+            try checkRepairable()
+            if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
+            do {
+                try await unregisterManagedService()
+                try await requireReady()
+                try await waitUntilReady()
+            } catch {
+                // The background-item registration can be refused outright (for example
+                // "Requestor lacks required entitlement" when macOS still knows the helper by
+                // an older build's signature): install the compatibility helper instead.
+                guard service.status != .requiresApproval else { throw error }
+                try await CompatibilityHelper.install()
+            }
+        }
+    }
+
+    /// Registers the managed daemon again; no password.
+    @MainActor static func reregister() async throws {
+        try await once {
+            try checkRepairable()
+            try await unregisterManagedService()
+            try await requireReady()
+        }
+    }
+
+    @MainActor private static func checkRepairable() throws {
         guard bundled else { throw APIError(message: "请从已安装的 Sluice.app 修复辅助程序") }
         guard !Bundle.main.bundleURL.path.hasPrefix("/Volumes/") else { throw APIError(message: "请先将 Sluice 安装到应用程序文件夹，再修复辅助程序") }
-        if CompatibilityHelper.installed { try await CompatibilityHelper.install(); return }
-        try await unregisterManagedService()
-        try await requireReady()
     }
 
     @MainActor static func unregisterManagedService() async throws {
@@ -475,11 +493,15 @@ private final class Once: @unchecked Sendable {
     }
 }
 
-/// Explains a missing, unapproved or broken helper in a dialog with the one action that fixes
-/// it, then retries what the user asked for.
+/// Gets a missing, unapproved or broken helper fixed and then retries what the user asked
+/// for, with one question: the system's administrator prompt (which says what it is for)
+/// when a password is needed, or a dialog when only System Settings can do it.
 @MainActor
 enum HelperPrompt {
     private static var installing = false
+    /// What to do once the repair under way succeeds: every request that ran into the same
+    /// broken helper is carried out, not only the one that started the repair.
+    private static var waiting: [@MainActor () -> Void] = []
 
     /// The helper's state when it would stop a takeover; nil when it's ready.
     static func blockingState() -> HelperStatus? {
@@ -496,12 +518,22 @@ enum HelperPrompt {
         }
     }
 
-    static func ask(_ state: HelperStatus, detail: String? = nil, retry: @escaping @MainActor () -> Void) {
-        guard !installing else { return }
+    /// Tests replace these: they must not touch this Mac's helper.
+    static var repair: @MainActor (HelperStatus) async throws -> Void = { _ in
+        try await HelperClient.repairRegistration()
+    }
+    static var state: @MainActor () -> HelperStatus? = { blockingState() }
+    static var confirm: @MainActor () async throws -> Void = {
+        try await HelperClient.waitUntilReady()
+        HelperUpgrade.markCurrent()
+    }
+
+    static func ask(_ requested: HelperStatus, detail: String? = nil, retry: @escaping @MainActor () -> Void) {
+        if installing { waiting.append(retry); return }
         let title: String
         let hint: String
         let action: String
-        switch state {
+        switch requested {
         case .needsApproval:
             title = L("Sluice 需要在后台运行")
             hint = L("在「登录项与扩展」中打开 Sluice 的开关后重试")
@@ -520,22 +552,22 @@ enum HelperPrompt {
             action = L("安装")
         }
         let failureDetail: String?
-        if case .failed(let message) = state { failureDetail = detail ?? message } else { failureDetail = detail }
+        if case .failed(let message) = requested { failureDetail = detail ?? message } else { failureDetail = detail }
         let fix: @MainActor () -> Void = {
-            guard !installing else { return }
-            if state == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
-            install(state, retry: retry)
+            if requested == .needsApproval { SMAppService.openSystemSettingsLoginItems(); return }
+            install(requested, retry: retry)
         }
         // Kept in the event history (read, so it is not also a notice), with the same fix.
         AppEvents.shared.post(NoticeCatalog.helperNeeded(title: title, reason: hint, raw: failureDetail),
                               action: .init(title: action, perform: fix), unread: false)
-        // Only the user can fix it, and nothing works until then: ask now, in a dialog — once per
-        // episode: an automatic restart, or the repair after an update, must not bring another
-        // helper question a moment later (approval is the one follow-up only the user can do).
-        let topic = state == .needsApproval ? "approval" : "helper"
+        // Once per episode: an automatic restart, or the check after an update, must not bring
+        // another helper question a moment later (approval is the one follow-up only the user
+        // can do). The button in the event list always works.
+        let topic = requested == .needsApproval ? "approval" : "helper"
         guard !presenting, lastAsked[topic].map({ Date().timeIntervalSince($0) > 120 }) ?? true else { return }
-        presenting = true
         lastAsked[topic] = Date()
+        guard requested == .needsApproval else { return fix() }
+        presenting = true
         let accepted = present(Prompt(title: title, hint: hint, detail: failureDetail, action: action))
         presenting = false
         if accepted { fix() }
@@ -546,59 +578,38 @@ enum HelperPrompt {
     private static var lastAsked: [String: Date] = [:]
     /// Tests start each question afresh.
     static func forgetAsked() { lastAsked = [:] }
-    /// Shows the dialog and says whether the user chose the fix; tests replace it.
+    /// Shows the approval dialog and says whether the user chose to open System Settings;
+    /// tests replace it.
     static var present: @MainActor (Prompt) -> Bool = { prompt in
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.hint
-        if let detail = prompt.detail, !detail.isEmpty {
-            let text = NSTextField(wrappingLabelWithString: detail)
-            text.font = .monospacedSystemFont(ofSize: 11, weight: .regular); text.textColor = .secondaryLabelColor
-            text.frame = NSRect(x: 0, y: 0, width: 320, height: 60)
-            alert.accessoryView = text
-        }
         alert.addButton(withTitle: prompt.action)
         alert.addButton(withTitle: L("稍后"))
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    private static func install(_ state: HelperStatus, retry: @escaping @MainActor () -> Void) {
+    private static func install(_ requested: HelperStatus, retry: @escaping @MainActor () -> Void) {
+        if installing { waiting.append(retry); return }
         installing = true
+        waiting = [retry]
         Task { @MainActor in
-            defer { installing = false }
             do {
-                switch state {
-                case .failed: try await HelperClient.repairRegistration()
-                case .needsUpdate:
-                    if CompatibilityHelper.needed || CompatibilityHelper.installed { try await CompatibilityHelper.install() }
-                    else { try await HelperClient.repairRegistration() }
-                default: try await HelperClient.ensureReady()
-                }
-                if blockingState() == nil { try await HelperClient.waitUntilReady(); HelperUpgrade.markCurrent() }
-                if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
-                guard blockingState() == nil else { throw APIError(message: "辅助程序安装后仍未就绪，请在设置中修复辅助程序") }
-                retry()
-            } catch {
-                if blockingState() == .needsApproval { installing = false; ask(.needsApproval, retry: retry); return }
-                // The background-item registration can be refused outright (for example
-                // "Requestor lacks required entitlement" when macOS still knows the helper by an
-                // older build's signature). The user already chose to fix it: install the
-                // compatibility helper instead (macOS asks for the administrator once), rather
-                // than asking again.
-                if !CompatibilityHelper.installed, !CompatibilityHelper.needed {
-                    do {
-                        // Same launchd label: drop the refused registration first, if macOS lets us.
-                        try? await HelperClient.unregisterManagedService()
-                        try await CompatibilityHelper.install()
-                        HelperUpgrade.markCurrent()
-                        installing = false
-                        retry()
-                        return
-                    } catch {}
-                }
+                try await repair(requested)
+                guard state() != .needsApproval else { throw APIError(message: "requiresApproval") }
+                guard state() == nil else { throw APIError(message: "辅助程序安装后仍未就绪，请在设置中修复辅助程序") }
+                try await confirm()
+                let retries = waiting
+                waiting = []
                 installing = false
-                // Already asked once: keep the fix in the notice strip instead of another dialog.
+                retries.forEach { $0() }
+            } catch {
+                waiting = []
+                installing = false
+                if state() == .needsApproval { ask(.needsApproval, retry: retry); return }
+                // The user declined the password: nothing more to say beyond the event above.
+                guard error.localizedDescription != "Cancelled" else { return }
                 AppEvents.shared.post(NoticeCatalog.helperRepairFailed(raw: error.localizedDescription),
                                       action: .init(title: L("重试"), perform: { install(.failed(error.localizedDescription), retry: retry) }))
             }
@@ -634,7 +645,7 @@ enum HelperPrompt {
         }
         do {
             // The managed daemon re-registers without a password, once, and is waited for.
-            try await HelperRecovery.ensure(check: HelperClient.checkFresh, repair: HelperClient.repairRegistration)
+            try await HelperRecovery.ensure(check: HelperClient.checkFresh, repair: HelperClient.reregister)
             markCurrent(defaults)
         } catch {
             HelperPrompt.ask(HelperPrompt.blockingState() ?? .failed(error.localizedDescription), detail: error.localizedDescription) {}

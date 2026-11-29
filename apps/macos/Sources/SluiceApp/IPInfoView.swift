@@ -177,7 +177,7 @@ struct IPInfoContent: View {
     let local: [LocalIPAddress]
     var direct = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             IPFamilyLayout { tiles }
             Divider().overlay(DS.ink3.opacity(0.08))
             VStack(alignment: .leading, spacing: 10) {
@@ -265,7 +265,7 @@ private struct IPAddressTile: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(16)
+        .padding(12)
         // Side by side, both tiles take the taller one's height.
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
@@ -277,7 +277,7 @@ struct IPInfoCard: View {
     @Environment(Core.self) var core
     @State private var local: [LocalIPAddress] = []
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ThemedGlyph(symbol: "globe", tint: DS.accent, size: 28)
                 VStack(alignment: .leading, spacing: 3) {

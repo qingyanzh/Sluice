@@ -198,7 +198,7 @@ struct CommandPalette: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: "command").font(.system(size: 15, weight: .medium)).foregroundStyle(DS.ink3)
+                    Image(systemName: "command").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink3)
                     TextField("搜索页面、节点、配置或操作", text: $query)
                         .textFieldStyle(.plain).font(DS.searchField).focused($focused)
                         .onSubmit { run(results) }
@@ -209,11 +209,11 @@ struct CommandPalette: View {
                         .padding(.horizontal, 6).frame(height: 20)
                         .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }
-                .padding(.horizontal, 18).frame(height: 54)
+                .padding(.horizontal, 14).frame(height: 44)
                 Divider().opacity(0.6)
                 if results.isEmpty {
                     Text("没有匹配的结果").font(DS.small).foregroundStyle(DS.ink3)
-                        .frame(maxWidth: .infinity).padding(.vertical, 28)
+                        .frame(maxWidth: .infinity).padding(.vertical, 22)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -239,12 +239,12 @@ struct CommandPalette: View {
                     }
                 }
                 Divider().opacity(0.6)
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     hint("↑↓", "选择"); hint("↩", "执行"); hint("esc", "关闭")
                     Spacer()
                     Text("⌘K").font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                .padding(.horizontal, 16).frame(height: 34)
+                .padding(.horizontal, 12).frame(height: 30)
             }
             .frame(width: 580)
             // Shadows come from the card's shape only, so the text inside stays sharp.
@@ -291,7 +291,7 @@ struct CommandPalette: View {
             Spacer(minLength: 8)
             if on { Image(systemName: "return").font(DS.caption).foregroundStyle(DS.ink3) }
         }
-        .padding(.horizontal, 10).frame(height: 44)
+        .padding(.horizontal, 10).frame(height: 36)
         .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

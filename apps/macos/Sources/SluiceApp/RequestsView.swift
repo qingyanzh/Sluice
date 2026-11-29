@@ -67,7 +67,7 @@ extension View {
 
     /// A page-level alert: the content on the one alert surface (error, warning or info tone).
     func alertCard(tone: Color) -> some View {
-        padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
+        padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(AlertSurface(tone: tone))
     }

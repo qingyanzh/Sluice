@@ -17,7 +17,7 @@ struct SheetHeader: View {
     var trailing: String? = nil
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(symbol: icon, on: true, size: 36)
+            IconTile(symbol: icon, on: true, size: 30)
             VStack(alignment: .leading, spacing: 3) {
                 Text(L(title)).font(DS.sheetTitle)
                 Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -38,7 +38,7 @@ struct SheetLabel: View {
 }
 
 /// Height of every single-line control in a sheet: fields and pickers line up.
-let sheetControlHeight: CGFloat = 38
+let sheetControlHeight: CGFloat = 30
 
 extension View {
     /// Shared input surface; focus belongs to the actual field or menu, never this decoration.
@@ -112,7 +112,7 @@ private struct SheetTextInput: ViewModifier {
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
-        let font = code ? Font.system(size: 13, design: .monospaced) : DS.label
+        let font = code ? DS.codeField : DS.label
         content.textFieldStyle(.plain).focused($focused)
             .font(font)
             .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
@@ -177,7 +177,7 @@ struct SheetPicker<Value: Hashable>: View {
 
     private func well(_ current: SheetChoice<Value>?) -> some View {
         HStack(spacing: 8) {
-            if let icon = current?.icon { Image(systemName: icon).font(.system(size: 13)).foregroundStyle(DS.accent) }
+            if let icon = current?.icon { Image(systemName: icon).font(.system(size: 12)).foregroundStyle(DS.accent) }
             Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
                 .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
@@ -246,7 +246,7 @@ struct SheetField: View {
             }
             .textFieldStyle(.plain)
             .font(DS.label)
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 10).padding(.vertical, 6)
             .sheetWell(focused: focused)
         }
     }
@@ -289,7 +289,7 @@ struct AddNodeSheet: View {
     @State private var way = Way.paste
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "server.rack", title: "添加节点",
                         detail: way == .paste ? "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用"
                                               : "运行自己的代理程序作为节点。节点存入节点库，由所有配置共用")
@@ -305,7 +305,7 @@ struct AddNodeSheet: View {
     }
 
     private var pasteForm: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom) {
                 SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                            text: $input, multiline: true)
@@ -381,7 +381,7 @@ struct AddSubscriptionSheet: View {
     private var checked: Bool { preview?.url == url.trimmingCharacters(in: .whitespaces) && preview?.userAgent == userAgent.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "link", title: "添加订阅", detail: "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
@@ -470,7 +470,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .bold))
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
                             .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)

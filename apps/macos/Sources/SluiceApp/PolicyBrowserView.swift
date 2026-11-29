@@ -112,7 +112,7 @@ private struct GlobalOutboundPicker: View {
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.up.chevron.down").font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                .padding(.horizontal, 12).frame(height: 38)
+                .padding(.horizontal, 12).frame(height: 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke))
@@ -127,7 +127,7 @@ private struct GlobalOutboundPicker: View {
         // Host the popover outside its trigger button so its controls do not
         // inherit the button's transient disabled state while presenting.
         .solidPopover(isPresented: $presented, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
                     Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
@@ -144,7 +144,7 @@ private struct GlobalOutboundPicker: View {
                             .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
                     }
                 }
-                .font(DS.label).padding(.horizontal, 12).frame(height: 38)
+                .font(DS.label).padding(.horizontal, 12).frame(height: 32)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 Divider().overlay(DS.hairline)
                 ScrollView {
@@ -157,7 +157,7 @@ private struct GlobalOutboundPicker: View {
                         if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
                     }
                 }.scrollBarRoom()
-            }.padding(18).frame(width: 420, height: 380).background(DS.surface)
+            }.padding(14).frame(width: 420, height: 380).background(DS.surface)
                 .disabled(!enabled)
                 .presentationBackground(DS.surface)
         }
@@ -183,7 +183,7 @@ private struct GlobalOutboundOption: View {
                     .opacity(selected ? 1 : 0)
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .rowHighlight(selected: selected, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -446,7 +446,7 @@ private struct PolicyReferencesSheet: View {
     @State private var busy = false
     @State private var error: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "arrow.triangle.branch", title: subscriptionNodeLabel(request.name), detail: request.linkRule ? "关联专用规则" : "引用与执行链")
             if request.linkRule {
                 SheetPicker(label: "规则类型", selection: $usage.ruleType, choices: [

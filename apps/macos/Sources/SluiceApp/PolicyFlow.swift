@@ -27,7 +27,7 @@ struct PolicyFlowWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.horizontal, .vertical]) {
-                    PolicyFlowCanvas(layout: layout, focus: $focus).padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 24)
+                    PolicyFlowCanvas(layout: layout, focus: $focus).padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 20)
                 }
                 // Opens at the top-left corner, where the first column and its heading are.
                 .defaultScrollAnchor(.topLeading)
@@ -42,7 +42,7 @@ struct PolicyFlowWindow: View {
                         let match = layout.first(matching: text)
                         withAnimation(DS.spring) { focus = match }
                     }
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     legend("signpost.right", DS.accent, "策略组")
                     legend("globe.asia.australia", DS.teal, "节点")
                     legend("arrow.left.and.right", DS.ok, "直连")
@@ -334,7 +334,7 @@ struct PolicyFlowCanvas: View {
         let (icon, tint) = style(box.kind)
         return Button { withAnimation(DS.spring) { focus = selected ? nil : box.id } } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(tint)
+                Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(box.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)

@@ -146,7 +146,7 @@ struct ExternalNodeForm: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。程序的协议与兼容性由你负责。")
                 .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             SheetField(label: "节点名称", prompt: "例如 我的工具", text: $node.name)
@@ -200,7 +200,7 @@ struct ExternalNodeSheet: View {
     var saved: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "terminal", title: "编辑外部程序节点", detail: "改动会用于所有配置")
             ExternalNodeForm(original: node, done: { saved(); dismiss() }, cancel: { dismiss() })
         }

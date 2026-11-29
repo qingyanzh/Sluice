@@ -164,7 +164,7 @@ struct ExtensionsView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("暂无已保存账号").font(DS.label)
                         Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
-                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).glass()
+                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
                 SavedAccountsGrid {
                     ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
@@ -200,7 +200,7 @@ struct ExtensionsView: View {
     }
 
     private func renameSheet(_ account: CodexAccount) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
             SheetField(label: "账号备注", prompt: "例如 工作", text: $newLabel)
             SheetFooter(error: nil, primary: "保存", enabled: !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -65,7 +65,7 @@ struct ProxyChainCard: View {
     @State private var editing: ChainEditorRequest?
     @State private var removal: LibraryRemoval?
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             AdaptiveToolbar(spacing: 10) {
                 ThemedGlyph(symbol: "link", tint: DS.violet, size: 28)
                 VStack(alignment: .leading, spacing: 3) {
@@ -171,8 +171,8 @@ struct ProxyChainEditor: View {
         self.path = path; self.snapshot = snapshot; self.originalName = originalName; self.inLibrary = inLibrary
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: "配置链路节点", detail: "从不同订阅选择节点，按入口到出口的顺序连接")
                 SheetField(label: "链路名称", prompt: "例如 Chain", text: $group.name)
             }
@@ -210,7 +210,7 @@ struct ProxyChainEditor: View {
                                     .accessibilityLabel(L("第 \(index + 1) 跳"))
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
                                     .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
-                            }.padding(.vertical, 10).padding(.horizontal, 16)
+                            }.padding(.vertical, 10).padding(.horizontal, 12)
                                 .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)
                                 .background(GeometryReader { geometry in

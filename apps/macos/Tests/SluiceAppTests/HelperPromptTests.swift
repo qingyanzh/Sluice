@@ -2,6 +2,37 @@ import XCTest
 @testable import SluiceApp
 
 final class HelperPromptTests: XCTestCase {
+    @MainActor func testSettingsAndTakeoverWaitForTheSameRepairAndCanRetryAfterFailure() async throws {
+        enum Failure: Error { case refused }
+        var release: CheckedContinuation<Void, Error>?
+        var repairs = 0
+        let started = expectation(description: "repair started")
+        let first = Task { @MainActor in
+            try await HelperClient.once {
+                repairs += 1
+                try await withCheckedThrowingContinuation { continuation in
+                    release = continuation
+                    started.fulfill()
+                }
+            }
+        }
+        await fulfillment(of: [started], timeout: 1)
+        let joined = expectation(description: "another entry point joined")
+        let second = Task { @MainActor in
+            joined.fulfill()
+            try await HelperClient.once { repairs += 1 }
+        }
+        await fulfillment(of: [joined], timeout: 1)
+        release?.resume(throwing: Failure.refused)
+        for task in [first, second] {
+            do { try await task.value; XCTFail("both callers must see the repair failure") }
+            catch Failure.refused {}
+        }
+        XCTAssertEqual(repairs, 1, "settings and takeover must not start separate installers")
+        try await HelperClient.once { repairs += 1 }
+        XCTAssertEqual(repairs, 2, "a failed repair must not prevent an explicit retry")
+    }
+
     func testHelperFailuresAreRecognisedWhateverTheirWording() {
         for message in ["helper: timed out", "helper: The connection to service named dev.sluice.helper was invalidated",
                         "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试",
@@ -16,30 +47,56 @@ final class HelperPromptTests: XCTestCase {
         }
     }
 
-    @MainActor func testHelperProblemsAskInADialogAndStayOutOfTheNotices() {
+    /// Replaces the parts that would touch this Mac, and restores them.
+    @MainActor private func isolatePrompt() -> () -> Void {
         AppEvents.shared.clear()
-        let original = HelperPrompt.present
-        var shown: [HelperPrompt.Prompt] = []
-        HelperPrompt.present = { shown.append($0); return false }
         HelperPrompt.forgetAsked()
-        defer { AppEvents.shared.clear(); HelperPrompt.present = original }
-        var retried = false
-        HelperPrompt.ask(.notInstalled) { retried = true }
-        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序"])
-        XCTAssertEqual(shown.first?.action, "安装")
-        XCTAssertFalse(retried, "declined: nothing installed or retried")
-        XCTAssertEqual(AppEvents.shared.items.first.flatMap(AppEvents.shared.action(of:))?.title, "安装", "the fix stays in the event history")
-        XCTAssertEqual(AppEvents.shared.unreadCount, 0, "a dialog, not also a notice")
-        HelperPrompt.ask(.needsApproval) { retried = true }
-        XCTAssertEqual(shown.last?.action, "打开系统设置")
-        HelperPrompt.ask(.needsApproval) { retried = true }
-        XCTAssertEqual(shown.count, 2, "the same question is not asked again right away")
-        XCTAssertEqual(AppEvents.shared.items.count, 1)
-        XCTAssertFalse(retried)
+        let (present, repair, state, confirm) = (HelperPrompt.present, HelperPrompt.repair, HelperPrompt.state, HelperPrompt.confirm)
+        return {
+            AppEvents.shared.clear()
+            (HelperPrompt.present, HelperPrompt.repair, HelperPrompt.state, HelperPrompt.confirm) = (present, repair, state, confirm)
+        }
+    }
+
+    @MainActor func testOnlyApprovalOpensADialogEverythingElseGoesStraightToTheRepair() async throws {
+        let restore = isolatePrompt()
+        defer { restore() }
+        var shown: [HelperPrompt.Prompt] = []
+        var repairs: [HelperStatus] = []
+        HelperPrompt.present = { shown.append($0); return false }
+        HelperPrompt.state = { nil }
+        HelperPrompt.confirm = {}
+        HelperPrompt.repair = { repairs.append($0); try await Task.sleep(for: .milliseconds(50)) }
+        var retried: [String] = []
+        // The launch check after an update and the takeover that follows it.
+        HelperPrompt.ask(.needsUpdate) { retried.append("check") }
+        HelperPrompt.ask(.needsUpdate) { retried.append("takeover") }
+        HelperPrompt.ask(.failed("helper: timed out")) { retried.append("restart") }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(repairs, [.needsUpdate], "one repair, so one password prompt")
+        XCTAssertEqual(retried, ["check", "takeover", "restart"], "every request is carried out afterwards")
+        XCTAssertEqual(shown, [], "the system's own prompt is the only question")
+        XCTAssertEqual(AppEvents.shared.unreadCount, 0)
         HelperPrompt.ask(.needsUpdate) {}
-        HelperPrompt.ask(.failed("Requestor lacks required entitlement")) {}
-        XCTAssertEqual(shown.map(\.title), ["需要安装代理辅助程序", "Sluice 需要在后台运行"],
-                       "one helper question per episode, whether it is called an install, update or repair")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(repairs.count, 1, "not asked again right away")
+        HelperPrompt.ask(.needsApproval) {}
+        HelperPrompt.ask(.needsApproval) {}
+        XCTAssertEqual(shown.map(\.action), ["打开系统设置"])
+    }
+
+    @MainActor func testADeclinedPasswordAsksNothingMore() async throws {
+        let restore = isolatePrompt()
+        defer { restore() }
+        var repairs = 0, retried = false
+        HelperPrompt.state = { .needsUpdate }
+        HelperPrompt.repair = { _ in repairs += 1; throw APIError(message: "Cancelled") }
+        HelperPrompt.ask(.needsUpdate) { retried = true }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(repairs, 1)
+        XCTAssertFalse(retried)
+        XCTAssertEqual(AppEvents.shared.items.count, 1, "the offer stays in the event list, with no failure on top")
+        XCTAssertEqual(AppEvents.shared.items.first.flatMap(AppEvents.shared.action(of:))?.title, "更新")
     }
 
     @MainActor func testWrapTurnsOnlyHelperErrorsIntoHelperUnavailable() {

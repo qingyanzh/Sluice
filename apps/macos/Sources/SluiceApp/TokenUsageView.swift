@@ -142,13 +142,13 @@ struct TokenUsageSection: View {
                     .frame(width: 186)
             }
             summary(current).heroCard(.violet)
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 chart(buckets, current: current, colours: colours)
                 if let breakdown = current?.breakdown, loaded, breakdown.total.total > 0 {
                     Divider().opacity(0.5)
                     models(breakdown, colours: colours)
                     Divider().opacity(0.5)
-                    HStack(alignment: .top, spacing: 28) {
+                    HStack(alignment: .top, spacing: 22) {
                         list(L("来源"), breakdown.sources, of: breakdown.total.total)
                         list(L("账号"), breakdown.accounts, of: breakdown.total.total)
                     }
@@ -170,7 +170,7 @@ struct TokenUsageSection: View {
     private func summary(_ bucket: TokenReport.Bucket?) -> some View {
         let counts = bucket?.breakdown.total ?? TokenCounts()
         let prompt = counts.input &+ counts.cacheRead &+ counts.cacheWrite
-        return HStack(alignment: .bottom, spacing: 28) {
+        return HStack(alignment: .bottom, spacing: 22) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
                     .font(DS.small).heroSecondary().monospacedDigit()
@@ -313,7 +313,7 @@ struct TokenUsageSection: View {
                 }
             }
             .frame(height: 8).clipShape(Capsule())
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 28), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 22), GridItem(.flexible())], alignment: .leading, spacing: 8) {
                 ForEach(shown) { line in
                     HStack(spacing: 8) {
                         Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 8, height: 8)

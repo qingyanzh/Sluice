@@ -2,7 +2,14 @@ import AppKit
 import SwiftUI
 
 /// One row of the dashboard's request tables, recent or open.
-struct DashboardRequest: Identifiable, Equatable {
+///
+/// A reference type on purpose: SwiftUI's `Table` keeps, for every row it has inserted, the
+/// whole data array of that moment. With value rows, a list that gains a few rows a second
+/// held hundreds of copies of 2000 rows (about 800 MB); as references each old array is
+/// only pointers, and `DashboardRows` hands the same row back while its data is unchanged.
+final class DashboardRequest: Identifiable, Equatable {
+    static func == (a: DashboardRequest, b: DashboardRequest) -> Bool { a === b }
+
     let id: String
     let number: UInt64
     let time: String
@@ -69,7 +76,7 @@ struct DashboardRequest: Identifiable, Equatable {
         peakUp = request.peakUp; peakDown = request.peakDown
         keys()
     }
-    private mutating func keys() {
+    private func keys() {
         application = ApplicationRequestFilter.key(clientIdentity)
         host = URLComponents(string: "tcp://" + target)?.host ?? target
         searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? ""].joined(separator: "\u{0}")
@@ -111,6 +118,39 @@ struct DashboardRequest: Identifiable, Equatable {
     /// The protocol as a request list shows it: HTTPS for CONNECT tunnels, HTTP for plain requests.
     var protocolTag: String { network.uppercased() }
     var displayURL: String { url ?? target }
+}
+
+/// Rows for the request tables, rebuilt only where the core's data changed.
+@MainActor final class DashboardRows {
+    private struct Cache<Source: Equatable & Identifiable> {
+        var sources: [Source] = []
+        var rows: [DashboardRequest] = []
+        private var byID: [Source.ID: (source: Source, row: DashboardRequest)] = [:]
+
+        mutating func update(_ next: [Source], make: (Source) -> DashboardRequest) -> [DashboardRequest] {
+            if next == sources { return rows }
+            var kept: [Source.ID: (source: Source, row: DashboardRequest)] = .init(minimumCapacity: next.count)
+            rows = next.map { item in
+                let entry = byID[item.id].flatMap { $0.source == item ? $0 : nil } ?? (source: item, row: make(item))
+                kept[item.id] = entry
+                return entry.row
+            }
+            byID = kept
+            sources = next
+            return rows
+        }
+    }
+
+    private var recentCache = Cache<Connection>()
+    private var activeCache = Cache<ActiveConnection>()
+
+    func recent(_ connections: [Connection]) -> [DashboardRequest] {
+        recentCache.update(connections) { DashboardRequest($0) }
+    }
+
+    func active(_ connections: [ActiveConnection]) -> [DashboardRequest] {
+        activeCache.update(connections) { DashboardRequest($0) }
+    }
 }
 
 extension RequestFacts {
@@ -301,7 +341,7 @@ struct DashboardDetailPanel: View {
             .padding(2).controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
             .fixedSize(horizontal: true, vertical: false)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.bottom, 10)
+            .padding(.horizontal, 12).padding(.bottom, 10)
             ScrollView {
                 Group {
                     switch tab {
@@ -313,7 +353,7 @@ struct DashboardDetailPanel: View {
                     case .responseBody: bodyView(exchange?.responseBody)
                     }
                 }
-                .padding(.horizontal, 14).padding(.bottom, 14)
+                .padding(.horizontal, 12).padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -353,7 +393,7 @@ struct DashboardDetailPanel: View {
             routeStrip
             actions(facts)
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
     }
 
     private var dot: some View { Text(verbatim: "·").foregroundStyle(DS.ink3) }
@@ -442,7 +482,7 @@ struct DashboardDetailPanel: View {
     /// Two even columns (where the request went and how; who sent it and how much), one
     /// column when narrow.
     private func general(_ facts: RequestFacts) -> some View {
-        let left = VStack(alignment: .leading, spacing: 14) {
+        let left = VStack(alignment: .leading, spacing: 12) {
             group("连接") {
                 field("目标") { Text(row.target).font(DS.code) }
                 field("远端") { Text(remoteText).font(row.remote == nil ? DS.small : DS.code) }
@@ -459,7 +499,7 @@ struct DashboardDetailPanel: View {
                 }
             }
         }
-        let right = VStack(alignment: .leading, spacing: 14) {
+        let right = VStack(alignment: .leading, spacing: 12) {
             group("来源") {
                 field("应用") {
                     HStack(spacing: 6) {
@@ -484,12 +524,12 @@ struct DashboardDetailPanel: View {
         }
         return Group {
             if generalWidth >= 640 {
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
                     left.frame(maxWidth: .infinity, alignment: .topLeading)
                     right.frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 14) { left; right }
+                VStack(alignment: .leading, spacing: 12) { left; right }
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -554,7 +594,7 @@ struct DashboardDetailPanel: View {
     private var timing: some View {
         let steps: [(String, Int?)] = [("规则匹配（含 DNS）", row.ruleMs), ("建立连接（含握手）", row.connectMs), ("等待 HTTP 响应", exchange?.durationMs)]
         let longest = max(1, steps.compactMap(\.1).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(L("开始")).font(DS.small).foregroundStyle(DS.ink2)

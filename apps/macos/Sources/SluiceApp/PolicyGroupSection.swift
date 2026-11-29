@@ -72,7 +72,7 @@ struct GroupSection: View {
     var body: some View {
         let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
         let tested = group.options.filter { $0.latencyMs != nil }.count
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button {
                     withAnimation(DS.spring) { expanded.wrappedValue.toggle() }
@@ -232,7 +232,7 @@ struct OptionChip: View {
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
                 .fixedSize()
         }
-        .padding(.horizontal, 11).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .padding(.horizontal, 11).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .overlay {
@@ -403,7 +403,7 @@ struct PolicyGroupCard: View {
                 .foregroundStyle(failed == 0 ? DS.ink3 : failed == tested ? DS.fail : DS.warn)
                 .padding(.horizontal, 10)
         }
-        .padding(14)
+        .padding(12)
         // As tall as its content; `EqualRowGrid` makes the cards of one row the same height.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
@@ -511,7 +511,7 @@ struct GroupMembersSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: GroupSection.kindIcon(group.type), size: 36, tint: GroupSection.kindTint(group.type))
                 VStack(alignment: .leading, spacing: 3) {
@@ -527,7 +527,7 @@ struct GroupMembersSheet: View {
                     ForEach(shown, id: \.name) { option in row(option) }
                     if shown.isEmpty {
                         Text(L("没有匹配的节点")).font(DS.small).foregroundStyle(DS.ink3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                            .frame(maxWidth: .infinity).padding(.vertical, 20)
                     }
                 }
                 .padding(4)
@@ -577,7 +577,7 @@ private struct GroupMemberRow: View {
             }
             LatencyBadge(latency: option.latencyMs, testing: testing)
         }
-        .padding(.horizontal, 10).frame(height: 34)
+        .padding(.horizontal, 10).frame(height: 30)
         .rowHighlight(selected: chosen, hovering: hovering && canSwitch, in: RoundedRectangle(cornerRadius: DS.smallRadius - 2, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

@@ -133,4 +133,12 @@ final class CompatibilityHelperTests: XCTestCase {
                                                          helperHash: "invalid", coreHash: "invalid", clientHash: "invalid",
                                                          plistFile: URL(fileURLWithPath: "/tmp/no.plist")))
     }
+
+    /// `bootout` returns before the job is gone; loading at once fails with error 5.
+    func testInstallerWaitsForTheOldHelperBeforeLoadingTheNew() {
+        let unload = CompatibilityHelper.Plan.unload, load = CompatibilityHelper.Plan.load
+        XCTAssertTrue(unload.contains("bootout"))
+        XCTAssertTrue(unload.contains("while /bin/launchctl print"))
+        XCTAssertTrue(load.contains("until /bin/launchctl bootstrap"))
+    }
 }

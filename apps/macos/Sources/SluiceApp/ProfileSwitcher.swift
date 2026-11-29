@@ -106,7 +106,7 @@ struct ProfileSwitcher: View {
                     Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
                 }
             }
-            .padding(.leading, 10).padding(.trailing, 10).frame(height: 48)
+            .padding(.leading, 10).padding(.trailing, 10).frame(height: 40)
             .background {
                 // The switcher is also the entry to the profile page: selected while it is open.
                 if pane == .profile { SidebarSelection() }
@@ -157,7 +157,7 @@ struct ProfileSwitcher: View {
                             }
                             Spacer(minLength: 8)
                             if core.switchingProfile == name { ProgressView().controlSize(.small) }
-                            else if name == active { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.accent) }
+                            else if name == active { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.accent) }
                         }
                     }
                 }
@@ -165,12 +165,12 @@ struct ProfileSwitcher: View {
             .frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, 6)
             PopoverRow(enabled: true, action: { open = false; creating = .smart }) {
-                Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.accent).frame(width: 24)
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.accent).frame(width: 24)
                 Text("新建配置…").font(DS.label).foregroundStyle(DS.ink)
                 Spacer()
             }
             PopoverRow(enabled: true, action: { open = false; withAnimation(DS.spring) { pane = .profile } }) {
-                Image(systemName: "folder").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 24)
+                Image(systemName: "folder").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 24)
                 Text("管理配置…").font(DS.label).foregroundStyle(DS.ink)
                 Spacer()
             }
@@ -205,7 +205,7 @@ struct PopoverRow<Content: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) { content }
-                .padding(.horizontal, 10).frame(minHeight: 34).padding(.vertical, 3)
+                .padding(.horizontal, 10).frame(minHeight: 30).padding(.vertical, 3)
                 .background {
                     if hovered && enabled {
                         RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).fill(Color.primary.opacity(0.06))

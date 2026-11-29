@@ -108,13 +108,13 @@ struct PickerRow<Leading: View>: View {
                     Text(L(takenNote)).font(DS.caption).foregroundStyle(DS.ink3)
                 } else if let ticked {
                     Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(ticked ? DS.accent : DS.ink3.opacity(0.7))
+                        .font(.system(size: 14)).foregroundStyle(ticked ? DS.accent : DS.ink3.opacity(0.7))
                         .contentTransition(.symbolEffect(.replace))
                 } else {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
                 }
             }
-            .padding(.horizontal, 12).frame(minHeight: 46)
+            .padding(.horizontal, 12).frame(minHeight: 38)
             .rowHighlight(selected: false, hovering: hovering && takenNote == nil, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -154,9 +154,9 @@ struct AppPicker: View {
                         if !multiple, let first = (runningShown + installedShown).first(where: { !taken.contains($0.bundleID) }) { done([first]) }
                     }
             }
-            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
                     if !installedShown.isEmpty { section("已安装", installedShown) }
                     if loading && installedShown.isEmpty {
@@ -167,7 +167,7 @@ struct AppPicker: View {
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 40)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
             HStack(spacing: 10) {
                 Button {
@@ -181,7 +181,7 @@ struct AppPicker: View {
                         .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 14)
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 420, height: 560)
         .background(DS.sheet).sharpScrollEdges()

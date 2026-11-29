@@ -52,7 +52,7 @@ struct NewProfileSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 SheetHeader(icon: "doc.badge.plus", title: "新建配置",
                             detail: "配置决定流量如何分流，节点由所有配置共用")
                 HStack(spacing: 12) {
@@ -66,7 +66,7 @@ struct NewProfileSheet: View {
                 FormSection("名称") {
                     QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
                         .textFieldStyle(.plain).font(DS.label)
-                        .padding(.horizontal, 14).frame(height: 44)
+                        .padding(.horizontal, 12).frame(height: 36)
                         .accessibilityLabel(L("配置名称"))
                 }
                 FormSection(mode == .smart ? "分流方式" : "规则起点", note: rulesNote) {
@@ -90,7 +90,7 @@ struct NewProfileSheet: View {
                     FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
                         QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
                             .textFieldStyle(.plain).font(DS.codeField)
-                            .padding(.horizontal, 14).frame(height: 44)
+                            .padding(.horizontal, 12).frame(height: 36)
                             .accessibilityLabel(L("订阅地址"))
                     }
                 } else {
@@ -229,12 +229,12 @@ struct ProfileNodeScopeSection: View {
             // uses a selection, is ticked for it.
             Button { known = Set(sources); adding = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "plus.circle.fill").font(.system(size: 17)).foregroundStyle(DS.accent).frame(width: 26)
+                    Image(systemName: "plus.circle.fill").font(.system(size: 15)).foregroundStyle(DS.accent).frame(width: 26)
                     Text("添加订阅…").font(DS.label).foregroundStyle(DS.accent)
                     Spacer(minLength: 8)
                     Text("节点由所有配置共用").font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                .padding(.horizontal, 14).frame(height: 40)
+                .padding(.horizontal, 12).frame(height: 34)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -336,7 +336,7 @@ struct RadioRow<Trailing: View>: View {
                     if (colorScheme == .dark) {
                         ThemedGlyph(symbol: symbol, size: 28)
                     } else {
-                        Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+                        Image(systemName: symbol).font(.system(size: 13, weight: .medium))
                             .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -350,11 +350,11 @@ struct RadioRow<Trailing: View>: View {
             .buttonStyle(.plain)
             trailing
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 17)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
+                .font(.system(size: 15)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
                 .contentTransition(.symbolEffect(.replace))
                 .onTapGesture { withAnimation(DS.spring) { action() } }
         }
-        .padding(.horizontal, 14).frame(height: 56)
+        .padding(.horizontal, 12).frame(height: 46)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
@@ -378,12 +378,12 @@ struct CheckRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 15)).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
+                    .font(.system(size: 13)).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
                 Text(subscriptionNodeLabel(title)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(detail).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            .padding(.leading, 52).padding(.trailing, 14).frame(height: 38)
+            .padding(.leading, 52).padding(.trailing, 12).frame(height: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
@@ -408,7 +408,7 @@ struct ProfileKindCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink2)
                     Text(L(title)).font(DS.heading).foregroundStyle(lit ? Color.white : DS.ink)
                     if let badge {
@@ -418,12 +418,12 @@ struct ProfileKindCard: View {
                     }
                     Spacer(minLength: 0)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 16)).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
+                        .font(.system(size: 14)).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
                         .contentTransition(.symbolEffect(.replace))
                 }
                 Text(L(detail)).font(DS.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
             }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(KindCardFill(selected: selected, tone: symbol == "sparkles" ? .violet : .blue, shape: shape))
             .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.85) : (hovered ? DS.fieldHoverStroke : DS.hairline),
                                         lineWidth: selected ? 1.5 : 0.75))

@@ -60,9 +60,11 @@ enum ConfigValidation {
 
 enum Privileged {
     /// Runs a shell command as root behind the standard macOS administrator prompt.
-    static func run(_ command: String) async throws -> String {
+    /// `prompt` is what the authorization dialog says it is for.
+    static func run(_ command: String, prompt: String? = nil) async throws -> String {
         let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "do shell script \"\(escaped)\" with administrator privileges"
+        let reason = prompt.map { " with prompt \"\($0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\"" } ?? ""
+        let script = "do shell script \"\(escaped)\"\(reason) with administrator privileges"
         let (status, out) = await runTool("/usr/bin/osascript", ["-e", script])
         if status != 0 {
             if out.contains("-128") { throw APIError(message: "Cancelled") }

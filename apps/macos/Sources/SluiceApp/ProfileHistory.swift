@@ -175,19 +175,19 @@ struct ProfileHistorySheet: View {
     private var profile: URL { URL(fileURLWithPath: core.configPath) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "clock.arrow.circlepath", title: "历史版本",
                         detail: "每次保存配置前都会留下原来的版本，最多 50 个。恢复也会先留下当前版本，可以再恢复回来",
                         trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
             if entries.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 26, weight: .regular)).foregroundStyle(DS.iconRest)
+                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 22, weight: .regular)).foregroundStyle(DS.iconRest)
                     Text("暂无历史版本，保存配置后显示在这里").font(DS.small).foregroundStyle(DS.ink2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .groupedCard()
             } else {
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
                     versionList.frame(width: 232)
                     diffCard
                 }
@@ -205,7 +205,7 @@ struct ProfileHistorySheet: View {
 
     private var versionList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(ProfileHistory.days(entries), id: \.day) { day in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(ProfileHistory.dayTitle(day.day)).font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
@@ -246,7 +246,7 @@ struct ProfileHistorySheet: View {
                 Spacer(minLength: 6)
                 ChangeCount(change: changes[entry.id])
             }
-            .padding(.horizontal, 12).frame(minHeight: 40)
+            .padding(.horizontal, 12).frame(minHeight: 34)
             .rowHighlight(selected: isSelected, hovering: hovered == entry.id, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -272,7 +272,7 @@ struct ProfileHistorySheet: View {
                         .font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 16).frame(minHeight: 44)
+            .padding(.horizontal, 12).frame(minHeight: 36)
             Divider().opacity(0.6)
             if changed.isEmpty {
                 Text("这个版本与现在保存的配置完全一样，不需要恢复").font(DS.small).foregroundStyle(DS.ink2)
@@ -282,7 +282,7 @@ struct ProfileHistorySheet: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element) { position, index in
                             if position > 0, shown[position - 1] != index - 1 {
-                                Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink3).padding(.leading, 30).padding(.vertical, 2)
+                                Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink3).padding(.leading, 24).padding(.vertical, 2)
                             }
                             DiffLine(line: lines[index])
                         }
@@ -364,7 +364,7 @@ private struct DiffLine: View {
                 .foregroundStyle(tone == nil ? DS.ink2 : DS.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 16)
+                .padding(.trailing, 12)
         }
         .font(DS.codeSmall)
         .padding(.vertical, 1.5)

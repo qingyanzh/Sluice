@@ -244,7 +244,7 @@ struct NodesView: View {
                             }
                             // As many columns as the width allows (two on a wide window), so a
                             // long subscription is short to scroll and the card has no empty band.
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 16)], spacing: 0) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 12)], spacing: 0) {
                                 ForEach(sorted(section.nodes)) { node in nodeRow(node) }
                             }
                             .padding(.vertical, 6).padding(.horizontal, 4)
@@ -456,7 +456,7 @@ struct NodeSectionHeader: View {
         let failed = measured.filter { $0 < 0 }.count
         let testing = nodes.contains { core.isTesting(node: $0.reference) }
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(DS.accent).frame(width: 20)
+            Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.accent).frame(width: 20)
             Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
             Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             // How many answered the last test, and how many did not.
@@ -492,7 +492,7 @@ struct NodeSectionHeader: View {
             .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
         }
-        .padding(.leading, 18).padding(.trailing, 12).frame(height: 46)
+        .padding(.leading, 14).padding(.trailing, 12).frame(height: 38)
     }
 
     private func plan(_ status: SubscriptionStatus, _ fraction: Double) -> String {
@@ -513,7 +513,7 @@ struct NodeBrowserRow: View {
     var body: some View {
         line
         .padding(.horizontal, 12)
-        .frame(height: 38)
+        .frame(height: 32)
         .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius - 2, style: .continuous))
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
@@ -614,13 +614,13 @@ struct NodeRegionMark: View {
     var body: some View {
         Group {
             if node.isChain || node.isSubscription {
-                Image(systemName: "link").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.accent)
+                Image(systemName: "link").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.accent)
             } else if let code = NodeRegion.code(for: node.displayName) {
                 Text(code).font(DS.regionCode).foregroundStyle(DS.ink2)
                     .frame(width: 26, height: 18)
                     .background(DS.ink3.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             } else {
-                Image(systemName: "globe").font(.system(size: 13)).foregroundStyle(DS.ink3)
+                Image(systemName: "globe").font(.system(size: 12)).foregroundStyle(DS.ink3)
             }
         }
         .frame(width: 30)
@@ -640,7 +640,7 @@ struct NodeDetailSheet: View {
     @State private var editingExternal = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: node.isSubscription ? "link" : node.external != nil ? "terminal" : "server.rack", title: node.displayName,
                         detail: node.isSubscription ? "订阅信息" : "节点连接信息")
             VStack(spacing: 12) {
@@ -899,7 +899,7 @@ struct NodeSourceList: View {
         let on = NodeSource(key: selection) == source
         return Button { withAnimation(DS.spring) { selection = source.key } } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                Image(systemName: icon).font(.system(size: 12, weight: .medium))
                     .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(subscriptionNodeLabel(title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
@@ -909,7 +909,7 @@ struct NodeSourceList: View {
                 if let alert, detail == nil { Circle().fill(alert).frame(width: 6, height: 6) }
                 Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            .padding(.horizontal, 12).frame(minHeight: 36).padding(.vertical, 3)
+            .padding(.horizontal, 12).frame(minHeight: 30).padding(.vertical, 3)
             .background { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.selectionFill(onCard: true)) } }
             .contentShape(Rectangle())
         }

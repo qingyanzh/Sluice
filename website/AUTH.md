@@ -143,6 +143,22 @@ where allowed, `upgrade {amount, seats_after}`, so the account page can offer th
 | `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`, `contact` (an email to reply to; defaults to the account's); 20 per IP an hour, 60 per account a day → `{id}` |
 | `/v1/admin/*` | `ADMIN_EMAILS` | stats, `overview?days=` (daily series, active Macs, licence/seat/order mix, versions, macOS, models, crashes), accounts (`q`, `offset`, `more`; detail has `reports`, `history`, `active_days_30`), license edits, disable, devices, `devices` (all Macs, `q`, `version`), end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, `reports` (`kind`, `status`, `version`, `q`), `reports/{id}` (detail with a text preview; `POST {status, note}`; `DELETE`), `reports/{id}/file`, `import-compat?days=&version=` (import compatibility counters from `import-compat` reports summed per key: `{key, count, reports, devices}`, most reports first), `reports/{id}/reply {message, status?}` (emails `contact` or the account; `no_contact` 409), `orders/find` (`status`, `q`, `plan`, `from`, `to` as Beijing `YYYY-MM-DD`; with `totals`), `orders/{id}/detail` (license now and before, history), `orders/{id}/cancel`, `orders/{id}/note {method, note}`, `batch {kind, action, ids, note?}` (orders `cancel`/`delete` — paid orders must be refunded first; reports `open`/`resolve`/`ignore`/`delete`; accounts `extend` (with `days`, 1–3650, onto the yearly or trial term) and `disable`/`enable`/`end_sessions`/`delete`, never an admin; devices `remove` with `email|device-id`; at most 200 ids, each checked on its own → `{done, skipped: [{id, reason}]}`, all audited), `system` (version, admins, trial days, payment note, mail mode, captcha, database size and row counts), `summary?by=month\|year&count=` (Beijing-time periods: revenue by plan, upgrades, refunds, sign-ups, new paying, active, reports), audit |
 
+The console loads `assets/admin.js` and `assets/admin.css` independently of the public
+site. Its seven destinations are Inbox, Orders, Customers (including the Macs view),
+Feedback, Guard list, Analytics and System. Old page hashes map to their new destinations.
+Additional admin response fields and list ordering:
+
+- `GET /v1/admin/stats`: `guard_pending` counts reviewable hosts reported by at least three
+  installations; `guard_services` counts their distinct services. `expiring_7d` counts
+  enabled, paid yearly licences without lifetime seats that end within seven days.
+- `GET /v1/admin/accounts`: rows include `state`, net paid `paid` in fen and the latest
+  nonempty Mac `app_version`. `sort=email|state|expires|devices|last|paid` and `dir=asc|desc`
+  apply before pagination; unknown columns keep newest-account-first order. Account detail
+  also includes the same canonical `state`.
+- `GET /v1/admin/orders/find`: `sort=email|amount|status|created` and `dir=asc|desc` apply
+  before pagination. Equal values preserve the default newest-first order; unknown columns
+  keep the default. Totals still cover the entire filtered match.
+
 A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
 is taken, and with `trial_used` when the account is on a trial and that Mac already used a trial under another account. Account IDs are never reused after deletion: the transactional identity allocator is migrated above both existing IDs and historical trial markers. Entitlements are computed from an append-only ledger of purchases, admin changes, extensions and refunds. Any recorded purchase can be refunded in any order; remaining purchases replay their original plan/mode and payment time. An absolute admin edit keeps its explicit values; an extension remains relative. Legacy orders whose effects cannot be reconstructed are marked `manual_review: true` in order list/detail responses and the admin console, and automatic refund returns `refund_conflict` (409). Migration preserves the current entitlement for these accounts. Payment/refund state, ledger entries and the projected license commit atomically. Confirming or refunding twice returns `order_state` (409). The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has
 `v, email, device, kind, seats, expires, issued, valid_until` (Unix seconds), and
@@ -161,6 +177,13 @@ bodies up to 8 MB on `POST /api/v1/reports` only.
 The shared list every Sluice installation's egress guard follows (`server/src/guard.rs`). It is
 seeded from `website/guard/presets.json` at every start of the account service; reports and
 admins keep it current. Each edit raises a revision.
+
+Host reports must be public domain names. IP literals (including fake IPs), local suffixes
+and shared infrastructure are neither stored as new suggestions nor included in existing
+suggestions or review counts. Invalid previously published address literals are omitted
+from the public domain/companion feed. The console separates suggestions reaching the
+three-installation review signal from those still being observed, and also lists approved
+and rejected host decisions.
 
 | Call | Who | Notes |
 | --- | --- | --- |

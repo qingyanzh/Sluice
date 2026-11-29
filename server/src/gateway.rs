@@ -4,8 +4,8 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Request, State};
@@ -23,6 +23,9 @@ pub const MAX_BODY: usize = 16 * 1024;
 /// The app's version, which the account service records with daily activity.
 const APP_VERSION: &str = "x-sluice-version";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+/// On every API reply: the build of the newest published app. Apps that are behind check
+/// for the update at once instead of waiting for their daily check.
+const LATEST_BUILD: HeaderName = HeaderName::from_static("x-sluice-latest-build");
 
 pub struct Config {
     pub site_dir: PathBuf,
@@ -55,6 +58,46 @@ pub struct Gateway {
     config: Config,
     client: reqwest::Client,
     limits: Limiter,
+    release: Mutex<Release>,
+}
+
+/// The update feed's build, read again only when the file changes.
+#[derive(Default)]
+struct Release {
+    stamp: Option<(SystemTime, u64)>,
+    build: Option<HeaderValue>,
+}
+
+impl Gateway {
+    /// Publishing the update feed is the whole announcement: there is no second place to set.
+    fn latest_build(&self) -> Option<HeaderValue> {
+        let path = self.config.downloads_dir.join("appcast.xml");
+        let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        let mut release = self.release.lock().unwrap_or_else(|e| e.into_inner());
+        if release.stamp != stamp {
+            release.build = stamp
+                .and_then(|_| std::fs::read_to_string(&path).ok())
+                .and_then(|feed| newest_build(&feed))
+                .map(HeaderValue::from);
+            release.stamp = stamp;
+        }
+        release.build.clone()
+    }
+}
+
+/// The highest `<sparkle:version>` of an update feed.
+fn newest_build(feed: &str) -> Option<u64> {
+    feed.split("<sparkle:version>")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("</sparkle:version>")?.0.trim().parse().ok())
+        .max()
+}
+
+async fn announce_release(State(g): State<Arc<Gateway>>, mut response: Response) -> Response {
+    if let Some(build) = g.latest_build() {
+        response.headers_mut().insert(LATEST_BUILD, build);
+    }
+    response
 }
 
 pub fn router(config: Config) -> Router {
@@ -70,10 +113,11 @@ pub fn router(config: Config) -> Router {
             .build()
             .expect("http client"),
         limits: Limiter::default(),
+        release: Mutex::default(),
         config,
     });
     Router::new()
-        .route("/api/{*path}", any(proxy))
+        .route("/api/{*path}", any(proxy).layer(middleware::map_response_with_state(gateway.clone(), announce_release)))
         // Liveness of the gateway itself, for load balancers and container health checks.
         .route("/healthz", axum::routing::get(|| async { "ok" }))
         .nest_service("/downloads", downloads)

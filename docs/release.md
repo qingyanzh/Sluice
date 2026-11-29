@@ -12,7 +12,7 @@
 
 tag 中带 `-`（如 `v1.0.0-beta1`）会被标为 pre-release。App 的 `SUFeedURL` 默认指向
 `https://sluice.top/downloads/appcast.xml`；GitHub Release 附件不会自动同步到该站点，网站发布需运行 `scripts/site-release.sh` 并同步下载目录。测试版不要同步到正式更新源。
-App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的「检查更新…」手动检查。
+App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的「检查更新…」手动检查。此外网关在每个 `/api` 响应上带 `X-Sluice-Latest-Build`（读 `appcast.xml` 里最大的 `sparkle:version`，文件变化即生效，无需重启或另行操作），应用本来就在发的请求（守护清单每 10 分钟、授权每小时）看到比自己新的构建号就立即让 Sparkle 检查，在线的安装约 10 分钟内得知。所以**发布更新源就等于通知全部在线安装**：安装包没传完不要上传 `appcast*.xml`。响应头只决定何时检查，提供和安装什么仍只看签名的更新源。
 
 官网发布会生成三个独立签名的更新源：`appcast-arm64.xml` 使用 Apple Silicon 包，`appcast-x86_64.xml` 使用 Intel 包，`appcast.xml` 保留通用包供旧版兼容。包含架构选择逻辑的新版应用在检查更新时根据硬件选择更新源，Intel 包在 Rosetta 下运行也选择 Apple Silicon 更新源；自定义和旧 GitHub 更新源保持原样。0.1.12 及更早的已安装版本仍使用通用包，需先升级到包含此逻辑的版本，之后才能获得分包收益。官网手动下载继续提供三种安装包。
 

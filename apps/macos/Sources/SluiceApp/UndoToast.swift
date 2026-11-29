@@ -47,7 +47,7 @@ struct UndoToast: View {
         VStack {
             Spacer()
             if let offer = core.undoOffer {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Image(systemName: "trash").font(DS.small).foregroundStyle(DS.ink2)
                     Text(offer.title).font(DS.smallStrong).foregroundStyle(DS.ink)
                     Button("撤销") { Task { await core.undo(offer) } }
@@ -56,11 +56,11 @@ struct UndoToast: View {
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.caption) }
                         .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }
-                .padding(.horizontal, 18).padding(.vertical, 11)
+                .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(DS.floating, in: Capsule())
                 .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.75))
                 .shadow(color: .black.opacity(0.12), radius: 18, y: 6)
-                .padding(.bottom, 24)
+                .padding(.bottom, 20)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 .task(id: offer.id) {
                     try? await Task.sleep(for: .seconds(8))

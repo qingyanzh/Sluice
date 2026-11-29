@@ -79,6 +79,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
                         let fake = Arc::new(crate::dns::FakeDns::with_pool(pool, crate::util::egress_dns()));
                         wire.set_nonblocking(true)?;
                         let wire = tokio::net::UnixStream::from_std(wire)?;
+                        crate::reload::watch_network();
                         let reloader = crate::reload::Reloader::start(router, &cfg, &path);
                         reloader.spawn_triggers()?;
                         let mut tasks = tokio::task::JoinSet::new();

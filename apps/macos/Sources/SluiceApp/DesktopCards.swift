@@ -444,7 +444,7 @@ struct GuardDesktopCard: View {
 
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 32 : 42)
+            StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 30 : 36)
             VStack(alignment: .leading, spacing: 0) {
                 Text("出口守护").font(DS.caption).heroSecondary(DS.ink3)
                 Text(L(overall.title)).font(DS.heading).lineLimit(1)
@@ -830,9 +830,9 @@ struct AccountList: View {
                 Text(L("\(summary.choices.count) 个账号")).font(DS.caption).heroSecondary(DS.ink3)
                 Spacer()
             }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
             if summary.choices.isEmpty {
-                Text("暂无已保存账号").font(DS.small).heroSecondary(DS.ink3).padding(.horizontal, 16).padding(.vertical, 12)
+                Text("暂无已保存账号").font(DS.small).heroSecondary(DS.ink3).padding(.horizontal, 12).padding(.vertical, 12)
             } else {
                 ScrollView {
                     VStack(spacing: 2) { ForEach(summary.choices) { row($0) } }.padding(.horizontal, 8)
@@ -843,7 +843,7 @@ struct AccountList: View {
             Divider().padding(.top, 6)
             Button { close(); AppWindows.showPane?(.extensions) } label: {
                 Label("管理账号…", systemImage: "gearshape").font(DS.small).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+                    .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
             }.buttonStyle(.plain).heroSecondary(DS.ink2)
         }
         .frame(width: 340)
@@ -869,7 +869,7 @@ struct AccountList: View {
                 if choice.quotas.isEmpty {
                     Text("没有额度信息").font(DS.caption).heroSecondary(DS.ink3)
                 } else {
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(Array(choice.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
                     }
                 }
@@ -989,7 +989,7 @@ struct AccountsDesktopCard: View {
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
                 statusLine(summary)
             } else {
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota, large: true) }
                 }
             }

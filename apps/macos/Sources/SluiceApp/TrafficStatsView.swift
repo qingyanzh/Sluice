@@ -105,7 +105,7 @@ struct TrafficStatsView: View {
     }
 
     private func rateLegend(_ samples: [TrafficRatePoint]) -> some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 20) {
             SampleRateLabel(title: "下载", icon: "arrow.down", sample: samples.last, upload: false)
                 .foregroundStyle(DS.ink)
             SampleRateLabel(title: "上传", icon: "arrow.up", sample: samples.last, upload: true)
@@ -131,7 +131,7 @@ struct TrafficStatsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return HStack(spacing: 16) {
+        return HStack(spacing: 12) {
             item("10 分钟下载", formatBytes(down))
             item("10 分钟上传", formatBytes(up))
             item("下载峰值", "\(formatBytes(peakDown))/s")

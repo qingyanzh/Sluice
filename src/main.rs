@@ -400,6 +400,9 @@ async fn run() -> Result<()> {
             sysnet::raise_fd_limit();
             capability::record_process();
             let (cfg, router, refresh) = reload::build_for_startup(cfg, path).await?;
+            // Before the router starts its health checks: run before the network is read,
+            // they failed every start (the kill switch had not yet let the core through).
+            reload::watch_network();
             let reloader = reload::Reloader::start(router, &cfg, path);
             reloader.spawn_triggers()?;
             let handle = reloader.handle.clone();

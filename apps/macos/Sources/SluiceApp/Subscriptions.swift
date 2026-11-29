@@ -249,13 +249,13 @@ private struct SubscriptionNoticeBanner: View {
                 Text(L(SubscriptionNotice.leftOutHint)).font(DS.small).foregroundStyle(DS.ink2)
             }
             if expanded {
-                HStack(alignment: .top, spacing: 24) {
+                HStack(alignment: .top, spacing: 20) {
                     changeList("新增", notice.change.added, tone: DS.ok)
                     changeList("移除", notice.change.removed, tone: DS.fail)
                 }.transition(.opacity)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 12).padding(.vertical, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
     }
@@ -292,7 +292,7 @@ private struct SubscriptionCard: View {
 
     var body: some View {
         let status = source.status
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 IconTile(symbol: "link", on: true, size: 32, tone: health.1 == DS.ok ? DS.accent : health.1)
                 VStack(alignment: .leading, spacing: 2) {
@@ -314,10 +314,10 @@ private struct SubscriptionCard: View {
             // Usage and the three facts read as one strip, so a card stays short and
             // several subscriptions fit on screen.
             HStack(alignment: .center, spacing: 0) {
-                trafficTile(status).padding(.trailing, 18)
+                trafficTile(status).padding(.trailing, 14)
                 detailTiles(status)
             }
-            .padding(.vertical, 14).padding(.leading, 16).padding(.trailing, 4)
+            .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 4)
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             if let skipped = status?.skipped, !skipped.isEmpty {
                 SkippedNodesRow(skipped: skipped)
@@ -367,12 +367,12 @@ private struct SubscriptionCard: View {
     }
 
     @ViewBuilder private func detailTiles(_ status: SubscriptionStatus?) -> some View {
-        Divider().frame(height: 44)
+        Divider().frame(height: 36)
         tile("到期时间", value: status?.expiryDate.map { $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) } ?? "未提供",
              note: status?.expiryDate.map(daysLeft) ?? "", tone: expiryTone(status?.expiryDate))
-        Divider().frame(height: 44)
+        Divider().frame(height: 36)
         tile("节点", value: status.map { "\($0.nodeCount) 个" } ?? "—", note: source.filter.isEmpty ? "未设置过滤" : "按「\(source.filter)」过滤")
-        Divider().frame(height: 44)
+        Divider().frame(height: 36)
         tile("自动更新", value: "每 \(humanInterval(source.intervalSeconds))", note: status?.lastFetchDate.map { "上次 \(SubscriptionFormat.relative($0))" } ?? "尚未下载")
     }
 
@@ -419,7 +419,7 @@ private struct SubscriptionCard: View {
             Text(note.isEmpty ? " " : note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
         }
         .appHelp(note)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .frame(width: 116, alignment: .leading)
     }
 }
@@ -450,7 +450,7 @@ private struct SubscriptionEditSheet: View {
     @State private var error: String?
     @State private var busy = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "link", title: source.name, detail: L("修改后会立即重新下载订阅"))
             SheetField(label: "订阅名称", prompt: "例如 工作、旅行", text: $name)
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
@@ -488,7 +488,7 @@ private struct SubscriptionRenameSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "pencil", title: "修改订阅名称", detail: L("同步更新策略组和规则中的引用，订阅地址保持不变"))
             SheetField(label: "订阅名称", prompt: source.name, text: $name)
             SheetFooter(error: error, primary: busy ? "正在保存…" : "保存名称", enabled: !busy && !name.isEmpty && name != source.name,
@@ -606,7 +606,7 @@ struct GuideStrip: View {
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).inlineLink() }
         }
-        .padding(.vertical, 10).padding(.horizontal, 14)
+        .padding(.vertical, 10).padding(.horizontal, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }
@@ -663,7 +663,7 @@ private struct SkippedNodesRow: View {
                         }
                     }
                 }
-                .padding(.leading, 24)
+                .padding(.leading, 20)
             }
         }
         .padding(10)
@@ -691,7 +691,7 @@ private struct LibrarySubscriptionEditSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "link", title: source.name, detail: "节点库里的订阅，修改对所有配置生效，保存后重新下载")
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
             HStack(alignment: .top, spacing: 12) {

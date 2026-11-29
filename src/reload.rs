@@ -265,6 +265,14 @@ fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     ruleset::spawn_refresh(router.rule_sets(), rule_set_interval(cfg), path);
 }
 
+/// Starts watching the network, before anything that waits for it. `SLUICE_NETSTATE=off`
+/// (isolated end-to-end runs) leaves it `unknown`: no reading of this Mac's network, no
+/// probes, background work never waits.
+pub fn watch_network() {
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("SLUICE_NETSTATE").is_none_or(|v| v != "off") { crate::netstate::spawn_monitor(); }
+}
+
 impl Reloader {
     pub fn start(router: Router, cfg: &Config, path: &str) -> Arc<Self> {
         let router = Arc::new(router);
@@ -596,10 +604,6 @@ impl Reloader {
     /// Reloads when the config file changes and when subscriptions are due.
     /// SIGHUP, like SIGTERM/SIGINT, is handled by the lifecycle supervisor.
     pub fn spawn_triggers(self: &Arc<Self>) -> Result<()> {
-        // `SLUICE_NETSTATE=off` (isolated end-to-end runs) leaves the network `unknown`: no
-        // reading of this Mac's network, no probes, background work never waits.
-        #[cfg(target_os = "macos")]
-        if std::env::var_os("SLUICE_NETSTATE").is_none_or(|v| v != "off") { crate::netstate::spawn_monitor(); }
         let me = self.clone();
         let mtime = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         tokio::spawn(async move {
