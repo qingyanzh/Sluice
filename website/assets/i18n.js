@@ -355,7 +355,7 @@ window.SLUICE_EN = {
   "faq.q6": "Does it work offline?", "faq.a6": "Yes. The app syncs its license once a day and keeps working offline for up to 7 days.",
   "home.lead": "Subscriptions supply the nodes, you write the groups, and rules decide where each connection goes. Sluice lays it all out in one quiet, clear Mac app.",
   "home.download": "Download Sluice", "home.learn": "See features",
-  "home.meta": "Version 2.1.2 · Apple silicon and Intel · macOS 14 or later",
+  "home.meta": "Version 2.1.3 · Apple silicon and Intel · macOS 14 or later",
   "mock.overview": "Overview", "mock.logs": "Logs", "mock.guard": "Egress Guard", "help.tocGuard": "Egress guard", "mock.activity": "Activity", "mock.proxy": "Proxy", "mock.requests": "Requests", "mock.policy": "Policy",
   "mock.subscriptions": "Subscriptions", "mock.nodes": "Nodes", "mock.rules": "Rules", "mock.outbound": "Outbound",
   "mock.auto": "Auto", "mock.live": "Live traffic", "mock.subTraffic": "Subscription traffic · Today",
