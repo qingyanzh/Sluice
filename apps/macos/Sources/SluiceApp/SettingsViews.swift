@@ -80,7 +80,7 @@ struct SettingsRow<Controls: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             IconTile(symbol: icon, size: 26)
                 .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 3) {
@@ -104,7 +104,7 @@ struct SettingsRow<Controls: View>: View {
             controls
         }
         .padding(.horizontal, DS.cardPadding).padding(.vertical, 12)
-        .frame(minHeight: 60)
+        .frame(minHeight: 50)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         // No hover box: inside a card it read as a second card. The hairlines between rows
         // already tie each control to its explanation.
@@ -180,7 +180,7 @@ struct DesktopCardsSettingsCard: View {
             }
             Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
                 .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20).padding(.bottom, 16)
+                .padding(.horizontal, 16).padding(.bottom, 12)
         }.tint(DS.accent)
     }
 
@@ -379,15 +379,15 @@ struct SettingsWindow: View {
     private func row(_ item: SettingsWindowPane) -> some View {
         let on = item == pane
         return Button { withAnimation(DS.spring) { stored = item.rawValue } } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Image(systemName: item.icon)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
                 Text(L(item.title)).font(on ? DS.navigationSelected : DS.navigation).foregroundStyle(DS.ink).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 10).padding(.trailing, 8).frame(height: 36)
+            .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
             .background {
                 if on { SidebarSelection().matchedGeometryEffect(id: "settings-selection", in: selection) }
                 else if hovered == item {
@@ -412,7 +412,7 @@ struct SettingsWindow: View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink3)
+                    Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
                     QuietTextField(text: $query, prompt: Text(L("搜索设置")), focus: $searching)
                         .textFieldStyle(.plain).font(DS.small)
                         .onSubmit { if let first = listed.first { stored = first.rawValue } }
@@ -564,7 +564,7 @@ struct AppearancePicker: View {
     @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             ForEach(Appearance.allCases, id: \.self) { item in
                 let on = item == appearance
                 Button { withAnimation(DS.spring) { appearance = item } } label: {
@@ -585,7 +585,7 @@ struct AppearancePicker: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(18)
+        .padding(14)
         .glass()
     }
 

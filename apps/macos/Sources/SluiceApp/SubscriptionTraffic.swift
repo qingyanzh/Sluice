@@ -171,7 +171,7 @@ struct SubscriptionTrafficLayout: View {
         case 0: EmptyView()
         case 1: single(items[0])
         case 2:
-            HStack(alignment: .center, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
                 column(items[0])
                 Divider().opacity(0.5)
                 column(items[1])
@@ -191,7 +191,7 @@ struct SubscriptionTrafficLayout: View {
                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                         }
                         .foregroundStyle(DS.accent)
-                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
                         .contentShape(Rectangle())
                     }
@@ -249,7 +249,7 @@ struct SubscriptionTrafficLayout: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 58)
+        .frame(minHeight: 48)
     }
 
     /// The only subscription, given the whole card: a large ring of what is used (coloured by
@@ -260,7 +260,7 @@ struct SubscriptionTrafficLayout: View {
         let peak = max(week.max() ?? 0, 1)
         let remaining = status?.usedFraction.map { max(0, min(100, (1 - $0) * 100)) }
         let tint = remaining.map { DS.quotaTint(remaining: $0) } ?? DS.ink3
-        return HStack(alignment: .center, spacing: 20) {
+        return HStack(alignment: .center, spacing: 16) {
             ZStack {
                 Circle().stroke(remaining == nil ? DS.hairline : DS.quotaTrack, lineWidth: 9)
                 if let remaining {

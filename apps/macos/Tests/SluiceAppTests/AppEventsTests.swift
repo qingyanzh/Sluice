@@ -125,3 +125,22 @@ final class EventListToggleTests: XCTestCase {
         XCTAssertFalse(events.listShown, "and the strip closes it while open")
     }
 }
+
+extension AppEventsTests {
+    @MainActor func testEventsAreJournalled() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let journal = EventJournal(url: folder.appendingPathComponent("events.log"), limit: 200)
+        let events = AppEvents(journal: journal)
+        events.post(NoticeCatalog.coreAttached)
+        let problem = CoreProblem(code: "config.line", raw: "line 3")
+        events.sync(problems: [problem])
+        events.sync(problems: [])
+        let text = try String(contentsOf: journal.url, encoding: .utf8)
+        XCTAssertTrue(text.contains("[resolved]"))
+        XCTAssertTrue(text.contains("key=core."))
+        for _ in 0..<4 { events.post(NoticeCatalog.coreAttached, now: Date().addingTimeInterval(120)) }
+        events.post(NoticeCatalog.coreMissing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("events.1.log").path))
+    }
+}

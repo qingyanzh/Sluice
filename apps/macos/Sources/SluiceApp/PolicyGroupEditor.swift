@@ -65,7 +65,7 @@ struct GroupConfigSheet: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             header
             GeometryReader { geometry in
                 if group.isSubnet {
@@ -95,11 +95,11 @@ struct GroupConfigSheet: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             // What the chosen type does, and when to pick it, under the title.
             SheetHeader(icon: "square.stack.3d.up", title: title,
                         detail: Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased()), trailing: summary)
-            HStack(alignment: .bottom, spacing: 16) {
+            HStack(alignment: .bottom, spacing: 12) {
                 SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 260)
                 SheetPicker(label: "类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) }),
                             choices: Self.typeChoices)
@@ -107,7 +107,7 @@ struct GroupConfigSheet: View {
                 Spacer(minLength: 0)
             }
             if group.isAutomatic {
-                HStack(alignment: .bottom, spacing: 16) {
+                HStack(alignment: .bottom, spacing: 12) {
                     SheetField(label: "测速地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)
                     SheetField(label: "间隔（秒）", prompt: "600", text: $group.interval).frame(width: 120)
                     if group.type.lowercased() == "url-test" {
@@ -199,7 +199,7 @@ struct GroupConfigSheet: View {
             }.scrollBarRoom().listStyle(.plain).scrollContentBackground(.hidden)
             Text("系统可能要求定位权限才能提供 Wi-Fi 名称，读取不到的条件不会匹配，可用路由器地址或本地 IP 网段作为替代条件")
                 .font(DS.caption).foregroundStyle(DS.ink3)
-        }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func policyPicker(_ title: String, selection: Binding<String>) -> some View {
@@ -314,7 +314,7 @@ struct GroupConfigSheet: View {
                     } label: {
                       HStack(spacing: 10) {
                         if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title) {
-                            Text(flag).font(.system(size: 14)).frame(width: 16)
+                            Text(flag).font(.system(size: 13)).frame(width: 16)
                         } else {
                             Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
                         }
@@ -339,7 +339,7 @@ struct GroupConfigSheet: View {
                 }
             }
         }
-        .padding(16)
+        .padding(12)
         .overlay(alignment: .top) { Rectangle().fill(DS.hairline).frame(height: 0.5) }
     }
 
@@ -411,13 +411,13 @@ struct GroupConfigSheet: View {
             .overlay {
                 if group.members.isEmpty && group.sources.isEmpty {
                     VStack(spacing: 6) {
-                        Image(systemName: "tray").font(.system(size: 22)).foregroundStyle(DS.ink3)
+                        Image(systemName: "tray").font(.system(size: 19)).foregroundStyle(DS.ink3)
                         Text("从左侧添加节点或策略组").font(DS.small).foregroundStyle(DS.ink2)
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(12)
         .animation(group.members.count < 20 ? DS.spring : nil, value: group.members)
         .animation(DS.spring, value: group.sources)
     }

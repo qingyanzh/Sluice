@@ -55,7 +55,7 @@ struct DNSSettingsView: View {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1) }
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(row.0).font(DS.label).foregroundStyle(DS.ink)
                         Spacer(minLength: 16)
                         // Addresses read as code; words (开启, 关闭, defaults) as text.
@@ -84,10 +84,10 @@ struct DNSGeneralSheet: View {
         _settings = State(initialValue: DNSGeneralSettings(request.snapshot))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "network", title: "DNS 设置", detail: "留空使用默认值，多台服务器用逗号分隔")
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(DNSSettingsView.fields, id: \.0) { key, label, prompt in
                         SheetField(label: label, prompt: prompt, text: binding(key))
                     }

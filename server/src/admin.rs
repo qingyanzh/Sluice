@@ -53,6 +53,9 @@ struct ListQuery {
     #[serde(default)] q: String,
     #[serde(default)] status: Option<String>,
     #[serde(default)] offset: i64,
+    /// Account list only: a column for `store::account_order`; `dir=asc` ascends.
+    #[serde(default)] sort: String,
+    #[serde(default)] dir: String,
 }
 
 async fn stats(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -63,6 +66,7 @@ async fn stats(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     // Everything that waits on the admin, so the bell reads the same on every page.
     let mut body = json!(stats);
     body["guard_pending"] = json!(crate::guard::pending_hosts(&s.store, now).map_err(|e| ApiError::internal(lang, e))?);
+    body["guard_services"] = json!(crate::guard::pending_services(&s.store, now).map_err(|e| ApiError::internal(lang, e))?);
     Ok(Json(body).into_response())
 }
 
@@ -70,14 +74,15 @@ async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let filter = q.status.as_deref().unwrap_or("");
-    let rows = s.store.list_accounts(q.q.trim(), filter, crate::now(), 51, q.offset.max(0)).map_err(|e| ApiError::internal(lang, e))?;
+    let order = crate::store::account_order(&q.sort, q.dir == "asc");
+    let rows = s.store.list_accounts_by(q.q.trim(), filter, crate::now(), 51, q.offset.max(0), &order).map_err(|e| ApiError::internal(lang, e))?;
     let more = rows.len() > 50;
     let rows: Vec<Value> = rows.into_iter().map(|r| json!({
         "email": r.email, "created": iso(r.created), "disabled": r.disabled, "kind": r.kind, "seats": r.seats,
         "expires": r.expires.map(iso), "devices": r.devices,
         "lifetime": r.kind.as_deref() == Some("paid") && r.expires.is_some_and(|e| e >= billing::LIFETIME_EXPIRES),
         "last_seen": r.last_seen.map(iso), "mac": r.mac.map(|m| m.trim_matches([' ', '·']).to_string()).filter(|m| !m.is_empty()),
-        "state": r.state,
+        "state": r.state, "paid": r.paid, "app_version": r.app_version,
     })).take(50).collect();
     Ok(Json(json!({ "accounts": rows, "more": more })).into_response())
 }
@@ -106,6 +111,7 @@ async fn account(State(s): State<AppState>, headers: HeaderMap, Path(email): Pat
     }).collect();
     let active_days = s.store.active_days(a.id, 30, now).map_err(|e| ApiError::internal(lang, e))?;
     Ok(Json(json!({
+        "state": s.store.license_state(a.id, now).map_err(|e| ApiError::internal(lang, e))?,
         "email": a.email, "created": iso(a.created), "disabled": a.disabled,
         "key": { "tail": a.key_tail, "issued": iso(a.key_issued) },
         "note": s.store.note(a.id).map_err(|e| ApiError::internal(lang, e))?,

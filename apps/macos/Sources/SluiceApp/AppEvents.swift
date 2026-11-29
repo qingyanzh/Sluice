@@ -48,7 +48,12 @@ struct AppEvent: Identifiable {
 /// Low-frequency application events, independent of request and traffic updates. Every event
 /// is a `Notice` from `NoticeCatalog`; the core's problems arrive whole through `sync`.
 @MainActor final class AppEvents: ObservableObject {
-    static let shared = AppEvents()
+    // Tests also exercise shared UI actions, without appending their sample notices to the
+    // user's real event history. Tests of persistence inject their own temporary journal.
+    static let shared = AppEvents(journal: NSClassFromString("XCTestCase") == nil ? .standard : nil)
+    /// Where events are also written; only the app's own list has one.
+    private let journal: EventJournal?
+    init(journal: EventJournal? = nil) { self.journal = journal }
     static let limit = 100
     @Published private(set) var items: [AppEvent] = []
     /// The event list is open (from the notice strip, ⌘K or the menu bar).
@@ -99,6 +104,7 @@ struct AppEvent: Identifiable {
         // list without lighting the bell, or every launch would leave an unread dot.
         event.unread = unread && event.level != .status
         insert(event)
+        journal?.record(event, now: now)
         return event.id
     }
 
@@ -115,11 +121,14 @@ struct AppEvent: Identifiable {
                 continue
             }
             let since = problem.sinceMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
-            insert(AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice))
+            let event = AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice)
+            insert(event)
+            journal?.record(event, now: now)
         }
         for index in items.indices where items[index].key.hasPrefix("core.") && items[index].resolvedAt == nil && !present.contains(items[index].key) {
             items[index].resolvedAt = now
             items[index].unread = false
+            journal?.record(items[index], resolved: true, now: now)
         }
     }
 
@@ -168,7 +177,7 @@ struct AppEventsButton: View {
         let unread = events.unreadCount
         let urgent = events.items.contains { $0.unread && ($0.level == .error || $0.level == .critical) }
         Button { shown.toggle() } label: {
-            Image(systemName: "bell").font(.system(size: 12.5, weight: .semibold))
+            Image(systemName: "bell").font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(shown ? DS.accent : DS.ink)
                 .frame(width: DS.compactControlHeight + 2, height: DS.compactControlHeight)
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), lifted: hovering)
@@ -211,7 +220,7 @@ struct AppEventsView: View {
     @State private var contentHeight: CGFloat = 340
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("事件").font(DS.labelStrong).foregroundStyle(DS.ink2)
                 Spacer()
@@ -223,7 +232,7 @@ struct AppEventsView: View {
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 14) {
                         ForEach(events.items) { event in
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 5) {
@@ -268,7 +277,7 @@ struct AppEventsView: View {
             }
             Button("查看日志", action: showLogs).font(DS.small).buttonStyle(.plain).foregroundStyle(DS.ink3)
         }
-        .padding(20).frame(width: 480)
+        .padding(16).frame(width: 480)
         .onAppear { events.markRead() }
         .onChange(of: events.unreadCount) { _, _ in events.markRead() }
     }
@@ -377,7 +386,7 @@ struct NoticeStrip: View {
 
     /// The bell alone, the size of the search button beside it; a dot when something is unread.
     private func bell(unread: Bool) -> some View {
-        Image(systemName: "bell").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.ink)
+        Image(systemName: "bell").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink)
             .frame(width: 18, height: DS.compactControlHeight)
             .padding(.horizontal, 10)
             .controlSurface(Capsule())
@@ -391,7 +400,7 @@ struct NoticeStrip: View {
     private func message(_ top: Item, position: String?, tone: Color) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
             Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink)
                 .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
             if let action = top.action {

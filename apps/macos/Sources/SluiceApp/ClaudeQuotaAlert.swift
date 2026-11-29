@@ -250,7 +250,7 @@ struct ClaudeQuotaNotice: View {
                 Button("切换账号", action: switchAccount).glassButton(prominent: true).environment(\.onCard, false)
             }
         }
-        .padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
+        .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
         .modifier(AlertSurface(tone: tone))
         .accessibilityElement(children: .contain)
     }

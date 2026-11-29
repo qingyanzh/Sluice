@@ -7,28 +7,28 @@ import SwiftUI
 /// Shared layout, colour, type and motion tokens for the macOS interface.
 /// See docs/design-language.md for the rules that use them.
 enum DS {
-    static let gutter: CGFloat = 24
-    static let gap: CGFloat = 12
-    static let cardPadding: CGFloat = 16
-    static let sectionGap: CGFloat = 20
+    static let gutter: CGFloat = 20
+    static let gap: CGFloat = 10
+    static let cardPadding: CGFloat = 14
+    static let sectionGap: CGFloat = 16
     static let sidebarWidth: CGFloat = 212
     /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
     static let sidebarMinWidth: CGFloat = 176
     /// Space above each sidebar group's title, between the last row of one group and the next.
-    static let sidebarGroupGap: CGFloat = 10
+    static let sidebarGroupGap: CGFloat = 8
     static let navigationRowHeight: CGFloat = 32
-    static let dashboardCardHeight: CGFloat = 224
-    static let radius: CGFloat = 18
-    static let smallRadius: CGFloat = 12
+    static let dashboardCardHeight: CGFloat = 196
+    static let radius: CGFloat = 12
+    static let smallRadius: CGFloat = 9
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
-    static let controlRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 7
     /// Tags, chips, key caps and small selection pills inside rows.
-    static let tagRadius: CGFloat = 6
+    static let tagRadius: CGFloat = 5
     /// Control heights: fields, segmented tabs and buttons share one height per size,
     /// so controls standing in a row line up and none reads as squashed.
-    static let controlHeight: CGFloat = 30
-    static let compactControlHeight: CGFloat = 28
-    static let largeControlHeight: CGFloat = 32
+    static let controlHeight: CGFloat = 28
+    static let compactControlHeight: CGFloat = 24
+    static let largeControlHeight: CGFloat = 30
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
     /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
     static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
@@ -230,7 +230,7 @@ enum DS {
     /// size (`iconGlyph`, 15 pt semibold). At rest they take this calm slate blue; on, active or
     /// selected the accent (or their state colour); a card may give its icon a category hue.
     static let iconRest = info
-    static let iconGlyph = Font.system(size: 15, weight: .semibold)
+    static let iconGlyph = Font.system(size: 13, weight: .semibold)
 
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
@@ -256,7 +256,7 @@ enum DS {
     /// out by their outline); one small step under the card colour in dark mode.
     static let sheet = dynamic(light: hex(0xFAFAF9), dark: hex(0x131519), vivid: (hex(0xFAF9FD), hex(0x1D222E)))
     /// Margin of sheet content, header and footer alike.
-    static let sheetInset: CGFloat = 24
+    static let sheetInset: CGFloat = 20
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor(srgbRed: 0x10 / 255, green: 0x18 / 255, blue: 0x28 / 255, alpha: 0.075)
@@ -274,44 +274,44 @@ enum DS {
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
     /// supporting text. Views choose a role instead of overriding its weight.
-    static let title = Font.system(size: 22, weight: .semibold)
+    static let title = Font.system(size: 18, weight: .semibold)
     /// The page title in the window toolbar.
-    static let sheetTitle = Font.system(size: 18, weight: .semibold)
-    static let display = Font.system(size: 20, weight: .semibold)
-    static let heading = Font.system(size: 15, weight: .semibold)
-    static let navigation = Font.system(size: 14, weight: .medium)
-    static let navigationSelected = Font.system(size: 14, weight: .semibold)
-    static let label = Font.system(size: 14, weight: .regular)
-    static let labelStrong = Font.system(size: 14, weight: .medium)
-    static let smallPointSize: CGFloat = 13
+    static let sheetTitle = Font.system(size: 15, weight: .semibold)
+    static let display = Font.system(size: 17, weight: .semibold)
+    static let heading = Font.system(size: 13, weight: .semibold)
+    static let navigation = Font.system(size: 13, weight: .medium)
+    static let navigationSelected = Font.system(size: 13, weight: .semibold)
+    static let label = Font.system(size: 13, weight: .regular)
+    static let labelStrong = Font.system(size: 13, weight: .medium)
+    static let smallPointSize: CGFloat = 12
     static let small = Font.system(size: smallPointSize, weight: .regular)
     static let smallStrong = Font.system(size: smallPointSize, weight: .medium)
-    static let caption = Font.system(size: 12, weight: .regular)
-    static let captionStrong = Font.system(size: 12, weight: .medium)
+    static let caption = Font.system(size: 11, weight: .regular)
+    static let captionStrong = Font.system(size: 11, weight: .medium)
     /// Uppercase identifiers in tables and rows (HTTPS, DOMAIN-SUFFIX, VLESS): one tag style.
-    static let tag = Font.system(size: 10.5, weight: .semibold, design: .monospaced)
+    static let tag = Font.system(size: 10, weight: .semibold, design: .monospaced)
     /// Counts on badges and the smallest status words on desktop cards.
-    static let micro = Font.system(size: 10, weight: .semibold)
-    static let code = Font.system(size: 12, weight: .regular, design: .monospaced)
-    static let codeStrong = Font.system(size: 12, weight: .medium, design: .monospaced)
+    static let micro = Font.system(size: 9.5, weight: .semibold)
+    static let code = Font.system(size: 11.5, weight: .regular, design: .monospaced)
+    static let codeStrong = Font.system(size: 11.5, weight: .medium, design: .monospaced)
     /// Code in a secondary ink (ink2/ink3): medium, as regular monospaced glyphs in a grey read
     /// as hairlines on a light card. The main value next to it stays `code`.
-    static let codeSecondary = Font.system(size: 12, weight: .medium, design: .monospaced)
+    static let codeSecondary = Font.system(size: 11.5, weight: .medium, design: .monospaced)
     /// Secondary code beside a value: rule numbers, options, examples. Always in a quiet ink, so
     /// medium for the same reason as `codeSecondary`.
-    static let codeSmall = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let codeSmall = Font.system(size: 10.5, weight: .medium, design: .monospaced)
     /// A node's two-letter region code in its small badge (`NodeRegionMark`).
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
     /// Code typed into a field (a licence key, a pasted line).
-    static let codeField = Font.system(size: 13, weight: .regular, design: .monospaced)
+    static let codeField = Font.system(size: 12, weight: .regular, design: .monospaced)
     /// The command palette's search line.
-    static let searchField = Font.system(size: 17, weight: .regular)
+    static let searchField = Font.system(size: 15, weight: .regular)
     /// Numbers people read at a glance. Three sizes only: `figureSmall` on compact cards,
     /// `figure` in tiles and cards, `figureLarge` for a page's headline value; their units are
     /// `labelStrong` (or the matching `figureUnit`) in ink2, the number itself in ink.
-    static let figureSmall = figure(18)
-    static let figureMedium = figure(24)
-    static let figureLarge = figure(28)
+    static let figureSmall = figure(15)
+    static let figureMedium = figure(20)
+    static let figureLarge = figure(24)
     static func figureUnit(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
     static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
 }
@@ -486,7 +486,7 @@ struct Notice<Actions: View>: View {
             // dark matte cards) a card-filled button had no edge and read as plain words.
             HStack(spacing: 8) { actions }.environment(\.onCard, false)
         }
-        .padding(.vertical, 12).padding(.leading, 16).padding(.trailing, 14)
+        .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
         .modifier(AlertSurface(tone: tone))
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -506,7 +506,7 @@ struct ErrorText: View {
                 .font(DS.smallStrong).foregroundStyle(DS.fail)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.reason {
-                Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 22)
+                Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 18)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let example, raw.contains("格式不正确") {
@@ -528,7 +528,7 @@ struct ErrorText: View {
                     Text(detail).font(DS.codeSecondary).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(DS.caption).foregroundStyle(DS.ink2).padding(.leading, 22)
+                .font(DS.caption).foregroundStyle(DS.ink2).padding(.leading, 18)
             }
         }
     }
@@ -547,8 +547,8 @@ struct EmptyState: View {
         VStack(spacing: 8) {
             // The symbol on a disc of clear glass, the same lens as the state marks (`GlassLens`).
             ZStack {
-                GlassLens(size: 56)
-                Image(systemName: icon).font(.system(size: 22, weight: .medium)).foregroundStyle(DS.iconRest)
+                GlassLens(size: 44)
+                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(DS.iconRest)
             }
             .padding(.bottom, 8)
             .accessibilityHidden(true)
@@ -566,7 +566,7 @@ struct EmptyState: View {
                 .padding(.top, 8)
             }
         }
-        .padding(24)
+        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -775,7 +775,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
                 .font(large ? DS.labelStrong : DS.smallStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(onHero ? Color.black.opacity(0.85) : .white)
-                .padding(.horizontal, large ? 18 : 14).padding(.vertical, 4)
+                .padding(.horizontal, large ? 14 : 12).padding(.vertical, 3)
                 .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)

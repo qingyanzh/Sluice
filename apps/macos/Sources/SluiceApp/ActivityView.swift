@@ -101,7 +101,7 @@ struct ActivityView: View {
             return [profile, ports].filter { !$0.isEmpty }.joined(separator: " · ")
         }()
         return VStack(alignment: .leading, spacing: 0) {
-            AdaptiveToolbar(spacing: 14) {
+            AdaptiveToolbar(spacing: 12) {
                 StatusOrb(state: core.state, attention: proxyWithoutCore)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(proxyWithoutCore ? L("代理未运行") : core.state.label).font(DS.display).tracking(-0.2)
@@ -113,16 +113,16 @@ struct ActivityView: View {
                 Spacer(minLength: 12)
                 heroActions
             }
-            GettingStartedCard(pane: $pane, nodesIntent: $nodesIntent).padding(.top, 16)
+            GettingStartedCard(pane: $pane, nodesIntent: $nodesIntent).padding(.top, 12)
             if !core.hasNodes && gettingStartedHidden {
                 Notice(tone: DS.info, icon: "globe.asia.australia", title: "尚未添加代理节点",
                        detail: "当前所有流量都会直连，添加订阅可以批量导入，也可以粘贴单个节点链接") {
                     Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
                     Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
                 }
-                .padding(.top, 16)
+                .padding(.top, 12)
             }
-            Rectangle().fill(DS.hairline).frame(height: 1).padding(.top, 18).padding(.bottom, 6)
+            Rectangle().fill(DS.hairline).frame(height: 1).padding(.top, 14).padding(.bottom, 6)
             DashboardRouteLayout {
                 fact("出站模式", OutboundMode(rawValue: core.mode)?.title ?? core.mode,
                      icon: OutboundMode(rawValue: core.mode)?.icon ?? "arrow.triangle.branch", hue: .violet) { pane = .policy }
@@ -197,7 +197,7 @@ struct ActivityView: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 12).padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowButtonStyle())
@@ -223,7 +223,7 @@ struct ActivityView: View {
         let total = max(core.traffic?.active ?? 0, core.activeConnections.count)
         let routes: [(String, Int, Color)] = [("代理", proxied, DS.accent), ("直连", direct, DS.ok), ("拒绝", rejected, DS.fail)]
         return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     AnimatedMetricNumber(value: Double(total)).font(DS.figureMedium).monospacedDigit()
                     Text("个连接").font(DS.small).foregroundStyle(DS.ink2)
@@ -254,7 +254,7 @@ struct ActivityView: View {
             VStack(spacing: 0) {
                 if apps.isEmpty {
                     Text(core.state == .running ? "暂无活动连接" : "启动后显示正在联网的应用")
-                        .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
+                        .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 20)
                 }
                 ForEach(Array(apps.enumerated()), id: \.element.key) { index, app in
                     HStack(spacing: 10) {
@@ -382,7 +382,7 @@ struct DashboardCard<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 CardTitle(text: title, icon: icon, tint: tint)
                 Spacer(minLength: 8)
@@ -424,7 +424,7 @@ struct TrafficCard: View {
     var body: some View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: "峰值 \(peakText)") {
-            HStack(alignment: .firstTextBaseline, spacing: 24) {
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
                 rate("下载", value: calmRates.rates.down, color: DS.trafficDown, total: totalDown)
                 rate("上传", value: calmRates.rates.up, color: DS.trafficUp, total: totalUp)
                 Spacer(minLength: 0)

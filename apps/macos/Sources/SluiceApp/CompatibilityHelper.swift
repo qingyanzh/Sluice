@@ -80,6 +80,27 @@ enum CompatibilityHelper {
     struct Plan {
         let plist: Data
         let command: String
+        /// Removes the running helper and waits until launchd has let go of it. `bootout`
+        /// returns while the job is still ending (the helper's core takes seconds to restore
+        /// routes and DNS), and loading the same label then fails with "5: Input/output
+        /// error": the repair that only worked the second time.
+        static let unload = """
+            /bin/launchctl bootout system/\(SluiceHelperInfo.machService) 2>/dev/null || true
+            waited=0
+            while /bin/launchctl print system/\(SluiceHelperInfo.machService) >/dev/null 2>&1 && [ $waited -lt 100 ]; do
+                /bin/sleep 0.2
+                waited=$((waited + 1))
+            done
+            """
+        /// Loads the installed helper; a launchd still settling is given a few more tries.
+        static let load = """
+            tries=0
+            until /bin/launchctl bootstrap system \(shellQuote(plistPath)); do
+                tries=$((tries + 1))
+                [ $tries -lt 5 ] || exit 1
+                /bin/sleep 1
+            done
+            """
         init(bundle: URL, helperHash: String, coreHash: String, clientHash: String, plistFile: URL, stageID: String = UUID().uuidString) throws {
             guard [helperHash, coreHash, clientHash].allSatisfy({ SluiceHelperInfo.pinnedRequirement($0) != nil }),
                   UUID(uuidString: stageID) != nil else { throw APIError(message: "无效的辅助程序安装参数") }
@@ -126,12 +147,12 @@ enum CompatibilityHelper {
             /usr/bin/codesign --verify --strict -R \(q("=" + SluiceHelperInfo.pinnedRequirement(coreHash)!)) \(q(stage + "/sluice"))
             actual=$(/usr/bin/shasum -a 256 \(q(stage + "/helper.plist")))
             /bin/test "${actual%% *}" = \(q(plistHash))
-            /bin/launchctl bootout system/\(SluiceHelperInfo.machService) 2>/dev/null || true
+            \(Self.unload)
             /usr/bin/install -o root -g wheel -m 500 \(q(stage + "/SluiceHelper")) \(q(directory + "/SluiceHelper"))
             /usr/bin/install -o root -g wheel -m 500 \(q(stage + "/sluice")) \(q(directory + "/sluice"))
             /usr/bin/install -o root -g wheel -m 644 \(q(stage + "/helper.plist")) \(q(plistPath))
             /bin/launchctl enable system/\(SluiceHelperInfo.machService)
-            /bin/launchctl bootstrap system \(q(plistPath))
+            \(Self.load)
             """
         }
     }
@@ -159,8 +180,12 @@ enum CompatibilityHelper {
             }
         }.value
         defer { try? FileManager.default.removeItem(at: temp) }
-        try await HelperClient.unregisterManagedService()
-        _ = try await Privileged.run(command)
+        // A registration macOS will not drop must not stop the repair: the script unloads
+        // whatever runs under this label.
+        try? await HelperClient.unregisterManagedService()
+        _ = try await Privileged.run(command, prompt: installed
+            ? L("Sluice 需要更新代理辅助程序（应用更新后要重新授权一次），之后切换代理无需密码。")
+            : L("Sluice 需要安装代理辅助程序以切换系统代理和增强模式，之后切换无需密码。"))
         try await HelperClient.waitUntilReady()
     }
 

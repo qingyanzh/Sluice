@@ -22,8 +22,8 @@ struct SheetSwitchRow: View {
             Spacer(minLength: 12)
             Toggle(L(title), isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 48)
+        .padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(minHeight: 40)
         .contentShape(Rectangle())
     }
 }
@@ -49,7 +49,7 @@ private struct SheetRowDividers: _VariadicView_MultiViewRoot {
         let last = children.last?.id
         ForEach(children) { child in
             child
-            if child.id != last { Divider().padding(.leading, 16).opacity(0.6) }
+            if child.id != last { Divider().padding(.leading, 12).opacity(0.6) }
         }
     }
 }

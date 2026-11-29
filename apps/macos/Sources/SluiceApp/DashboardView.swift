@@ -34,7 +34,7 @@ struct DashboardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            AdaptiveToolbar(spacing: 16) {
+            AdaptiveToolbar(spacing: 12) {
                 GlassSegmented(options: Tab.allCases.map { ($0, $0.title, $0.icon) }, selection: $tab)
                     .frame(maxWidth: 640)
                 Spacer(minLength: 8)
@@ -126,6 +126,7 @@ struct DashboardRequestsView: View {
     @State private var scrollTarget: DashboardRequest.ID?
     @State private var paused = false
     @State private var frozen: [DashboardRequest] = []
+    @State private var cache = DashboardRows()
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
     @AppStorage("dashboard.showDetails") private var showDetails = true
     /// The app list beside the table: nil follows the width (shown from 1000 pt).
@@ -136,7 +137,7 @@ struct DashboardRequestsView: View {
     @State private var detailResize = PaneResize()
 
     private var source: [DashboardRequest] {
-        paused ? frozen : active ? core.activeConnections.map(DashboardRequest.init) : core.connections.map(DashboardRequest.init)
+        paused ? frozen : active ? cache.active(core.activeConnections) : cache.recent(core.connections)
     }
 
     var body: some View { LiveScope(core.live) { liveBody } }
@@ -159,7 +160,7 @@ struct DashboardRequestsView: View {
                     actions(source: source)
                 }
                 .glassButton()
-                .padding(.horizontal, 16).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.vertical, 10)
                 Divider()
             }
             GeometryReader { geometry in
@@ -223,7 +224,7 @@ struct DashboardRequestsView: View {
                 let listShown = showApplications ?? roomForApplications
                 if mode != nil {
                     Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
-                        Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+                        Image(systemName: "sidebar.left").font(.system(size: 12, weight: .medium))
                             .foregroundStyle(listShown ? DS.accent : DS.ink2)
                     }
                     .buttonStyle(RoundIconStyle())
@@ -231,7 +232,7 @@ struct DashboardRequestsView: View {
                     .accessibilityAddTraits(listShown ? .isSelected : [])
                 }
                 Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
-                    Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 13, weight: .medium))
+                    Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 12, weight: .medium))
                         .foregroundStyle(showDetails ? DS.accent : DS.ink2)
                 }
                 .buttonStyle(RoundIconStyle())
@@ -291,7 +292,7 @@ struct DashboardRequestsView: View {
                 Text("\(count)").font(DS.small.monospacedDigit())
             }
             .foregroundStyle(selected ? DS.accent : DS.ink2)
-            .padding(.horizontal, 8).frame(height: 34)
+            .padding(.horizontal, 8).frame(height: 30)
             .rowHighlight(selected: selected, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
@@ -338,6 +339,22 @@ struct DashboardRequestsView: View {
         }
     }
 
+    /// The table's columns in order, as `fittingColumns` shrinks and hides them: rates go
+    /// first, then the duration, the protocol and the upload total (all in the details panel).
+    static let columns = TableColumnFit(columns: [
+        .init(min: 76, ideal: 82),              // 时间
+        .init(min: 92, ideal: 108, grow: 1),    // 客户端
+        .init(min: 140, ideal: 190, grow: 4),   // URL
+        .init(min: 100, ideal: 165, grow: 2, hide: 6), // 规则
+        .init(min: 64, ideal: 90, grow: 1),     // 策略
+        .init(min: 48, ideal: 52, hide: 4),     // 协议
+        .init(min: 50, ideal: 58, hide: 5),     // 上传
+        .init(min: 58, ideal: 68, hide: 2),     // 上传速率
+        .init(min: 50, ideal: 58),              // 下载
+        .init(min: 58, ideal: 68, hide: 1),     // 下载速率
+        .init(min: 46, ideal: 52, hide: 3),     // 时长
+    ])
+
     private func table(_ rows: [DashboardRequest]) -> some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             // Who, where, why, how, how much: the destination comes right after the client
@@ -350,12 +367,12 @@ struct DashboardRequestsView: View {
                     Text(row.time).monospacedDigit().cellForeground(DS.ink2, soft: true)
                 }
                 .appHelp(L("请求 #\(row.number)"))
-            }.width(min: 76, ideal: 82)
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: 92, ideal: 108)
-            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: 150, ideal: 190)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: 110, ideal: 165)
-            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: 64, ideal: 90)
-            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: 48, ideal: 52)
+            }.width(min: Self.columns.columns[0].min, ideal: Self.columns.columns[0].ideal)
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: Self.columns.columns[1].min, ideal: Self.columns.columns[1].ideal)
+            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: Self.columns.columns[2].min, ideal: Self.columns.columns[2].ideal)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: Self.columns.columns[3].min, ideal: Self.columns.columns[3].ideal)
+            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: Self.columns.columns[4].min, ideal: Self.columns.columns[4].ideal)
+            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: Self.columns.columns[5].min, ideal: Self.columns.columns[5].ideal)
             // Each figure is followed by its current rate (open connections only).
             Group {
                 TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: formatBytes(Double(row.up))) }.width(min: 50, ideal: 58)
@@ -366,6 +383,7 @@ struct DashboardRequestsView: View {
             }
         }
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .fittingColumns(Self.columns)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,

@@ -247,9 +247,12 @@ import Foundation
         isBundleID(text.hasSuffix(".") ? String(text.dropLast()) : text)
     }
 
+    /// A host name, never an address: the last label holds a letter, so an IP (a fake IP of the
+    /// tunnel included) is neither reported nor taken from the feed as a domain.
     nonisolated static func isDomain(_ text: String) -> Bool {
         text.count <= 253 && text.contains(".") && !text.hasPrefix(".") && !text.hasSuffix(".")
             && text.unicodeScalars.allSatisfy { CharacterSet.lowercaseLetters.contains($0) && $0.isASCII || CharacterSet.decimalDigits.contains($0) || $0 == "." || $0 == "-" }
+            && text.split(separator: ".").last?.contains(where: \.isLetter) == true
     }
 
     /// One guard brought in line with its preset: new apps, domains and companion hosts

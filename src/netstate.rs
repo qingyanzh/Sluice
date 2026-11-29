@@ -47,6 +47,8 @@ impl State {
 /// The state machine, apart from the clocks and the store so tests can drive it.
 #[derive(Debug)]
 struct Machine {
+    /// The monitor was started: until its first reading the network is not yet known to work.
+    expected: bool,
     watched: bool,
     state: State,
     generation: u64,
@@ -64,7 +66,7 @@ struct Machine {
 
 impl Machine {
     fn new(now: Instant, asleep: Duration) -> Self {
-        Machine { watched: false, state: State::Unknown, generation: 0, signature: None, since: now, asleep, woke: false,
+        Machine { expected: false, watched: false, state: State::Unknown, generation: 0, signature: None, since: now, asleep, woke: false,
                   last_success: None, probes_failed: 0, next_probe: now, probing: false }
     }
 
@@ -129,7 +131,10 @@ impl Machine {
 
     fn settled(&self, now: Instant) -> bool {
         match self.state {
-            State::Unknown | State::Online => true,
+            // Before the monitor's first reading; without a monitor nothing waits, and a
+            // store that never reads must not stop updates for good.
+            State::Unknown => !self.expected || now.duration_since(self.since) >= SETTLE,
+            State::Online => true,
             State::Connected => now.duration_since(self.since) >= SETTLE,
             State::Offline => false,
         }
@@ -254,6 +259,8 @@ pub fn is_network(error: &anyhow::Error) -> bool {
 pub fn spawn_monitor() {
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) { return; }
+    // At once, not with the first reading: work started meanwhile has to wait for it.
+    with_machine(|m, now| { m.expected = true; m.since = now; });
     tokio::spawn(async {
         loop {
             let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();
@@ -404,6 +411,19 @@ mod tests {
     fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
     const NET: Option<Option<String>> = None;
     fn net(sig: &str) -> Option<Option<String>> { Some(Some(sig.to_string())) }
+
+    #[test]
+    fn work_waits_for_the_monitors_first_reading() {
+        let t = Instant::now();
+        let mut m = Machine::new(t, Duration::ZERO);
+        m.expected = true;
+        assert!(!m.settled(t), "health checks must not run before the network is read");
+        assert!(m.settled(at(t, SETTLE.as_secs())), "an unreadable store must not stop updates for good");
+        m.observe_network(net("en0|a"), t);
+        assert!(!m.settled(t));
+        m.observe_success(t);
+        assert!(m.settled(t));
+    }
 
     #[test]
     fn a_network_is_proven_before_it_counts_and_settles_without_proof_after_a_minute() {

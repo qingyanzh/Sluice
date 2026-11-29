@@ -66,7 +66,7 @@ struct GuideWindow: View {
                         .contentTransition(.opacity)
                 }
             }
-            .padding(.horizontal, DS.sheetInset).padding(.top, 20).padding(.bottom, 16)
+            .padding(.horizontal, DS.sheetInset).padding(.top, 16).padding(.bottom, 12)
             ScrollView {
                 VStack(spacing: 10) {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
@@ -125,7 +125,7 @@ struct GuideWindow: View {
                 .transition(.opacity)
             }
         }
-        .padding(14)
+        .padding(12)
         .glass(highlighted: open && !step.done)
     }
 

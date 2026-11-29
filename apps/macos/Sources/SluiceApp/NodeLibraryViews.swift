@@ -60,7 +60,7 @@ struct LibraryRemovalSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "trash", title: String(format: L("删除%@「%@」"), removal.item.kind, removal.item.name),
                         detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("没有配置使用它") : L("将同时移除所有配置中对它的引用"))
             if !removal.impacts.isEmpty || !removal.chains.isEmpty {
@@ -69,8 +69,8 @@ struct LibraryRemovalSheet: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
                             block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些链路经过它，请先修改链路"), lines: removal.chains)
-                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                            if !removal.impacts.isEmpty { Divider().padding(.leading, 14) }
+                                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
                         ForEach(Array(removal.impacts.enumerated()), id: \.element.profile) { index, impact in
                             VStack(alignment: .leading, spacing: 6) {
@@ -85,9 +85,9 @@ struct LibraryRemovalSheet: View {
                                 }
                                 if impact.scope { Text("从节点范围中移除").font(DS.small).foregroundStyle(DS.ink2) }
                             }
-                            .padding(14)
+                            .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            if index < removal.impacts.count - 1 { Divider().padding(.leading, 14) }
+                            if index < removal.impacts.count - 1 { Divider().padding(.leading, 12) }
                         }
                     }
                     .groupedCard()
@@ -110,8 +110,8 @@ struct LibraryRemovalSheet: View {
     private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label { Text(title).font(DS.small) } icon: { Image(systemName: icon).foregroundStyle(tone) }
-            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 22) }
-            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 22) }
+            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 18) }
+            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 18) }
         }
     }
 }
@@ -128,7 +128,7 @@ struct LibraryRenameItemSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "pencil", title: String(format: L("修改%@名称"), item.kind), detail: L("所有配置里的策略组、规则、节点范围和已选节点同步改名"))
             SheetField(label: "名称", prompt: item.name, text: $name)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存名称"),
@@ -157,7 +157,7 @@ struct NodeScopeSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "checklist", title: String(format: L("「%@」使用的节点"), profile),
                         detail: L("这份配置的策略组、地区组和自动选择仅从这些节点中选择"))
             ProfileNodeScopeSection(choice: $choice)

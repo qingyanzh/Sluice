@@ -426,7 +426,7 @@ private struct ConfigPageProfileList: View {
     @State private var scoping: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("全部配置").font(DS.heading)
                 .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
             ScrollView {
@@ -534,7 +534,7 @@ struct ProfilePartsList: View {
                     }
                     Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.vertical, 10)
                 .contentShape(Rectangle())
                 .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }

@@ -149,10 +149,10 @@ struct ProfileConfigEntrySheet: View {
         _rewrite = State(initialValue: RewriteEntry(kind: kind, line: line) ?? RewriteEntry(kind: kind))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核会重新加载")
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     if request.section == "Host" { hostFields }
                     else if request.section == "DNS Rule" { ruleFields }
                     else { rewriteFields }
@@ -163,7 +163,7 @@ struct ProfileConfigEntrySheet: View {
         }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetField(label: "域名", prompt: "例如 example.com 或 *.example.com", text: $host.domain)
             SheetField(label: "地址", prompt: "例如 192.0.2.1 或 server:https://1.1.1.1/dns-query", text: $host.address)
             Text(L("可填写静态 IP、server: 上游或 script: 脚本引用，按从上到下优先匹配"))
@@ -171,7 +171,7 @@ struct ProfileConfigEntrySheet: View {
         }.disabled(busy)
     }
     private var ruleFields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetPicker(label: "匹配类型", selection: $rule.kind, choices: DNSRuleEntry.kinds.map { SheetChoice(value: $0, title: $0 == "FINAL" ? L("最终规则（FINAL）") : $0) })
             if rule.kind != "FINAL" { SheetField(label: "匹配内容", prompt: "域名、正则、规则集地址或逻辑条件", text: $rule.value) }
             SheetField(label: "DNS 服务器", prompt: "多台服务器用逗号分隔", text: $rule.servers)
@@ -185,7 +185,7 @@ struct ProfileConfigEntrySheet: View {
         }.disabled(busy)
     }
     private var rewriteFields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetField(label: "URL 正则", prompt: "例如 ^https://example\\.com/", text: $rewrite.pattern)
             if rewrite.kind == .header || rewrite.kind == .body {
                 SheetPicker(label: "方向", selection: $rewrite.response, choices: [.init(value: false, title: "请求"), .init(value: true, title: "响应")])

@@ -61,18 +61,17 @@ lines or error wording.
 - The sidebar opens 212 pt wide and can be dragged between 176 pt (`DS.sidebarMinWidth`)
   and 252 pt; at the narrow end labels stay on one line. Navigation rows are 32 pt tall,
   with 8 pt between rows (the bottom window rows too). A group's title sits
-  on top of its first row, `DS.sidebarGroupGap` (6 pt) below the previous group, instead of
-  in a system section header, whose larger gap cannot be narrowed. Use a plain 17 pt symbol
-  and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
-- Page gutters are 24 pt. Cards use 16 pt padding, an 18 pt corner radius,
-  and 12 pt between peers. Sections use 20 pt of separation. (Tightened on 2026-11-28 from
-  28 / 20 / 16 / 24: a desktop density, so the dense pages scroll less. The sidebar rows keep
-  their 32 pt: they are where the window is navigated, and the user wants them as they are.)
+  on top of its first row, `DS.sidebarGroupGap` (8 pt) below the previous group, instead of
+  in a system section header, whose larger gap cannot be narrowed. Use a plain 13 pt symbol in a 20 pt box
+  and a 13 pt label; the selected row gets a subtle surface, not an icon tile.
+- Page gutters are 20 pt. Cards use 14 pt padding, a 12 pt corner radius,
+  and 10 pt between peers. Sections use 16 pt of separation. Typography, symbols, fields
+  and sheet margins follow the same desktop scale; navigation rows remain 32 pt.
 - The activity page opens with one state card: the state, the one action that state calls for
   (a system proxy left pointing at a stopped core offers 关闭系统代理 and 启动内核; reload is a
   round icon button while running), and, under a hairline, the three route facts (出站模式, 当前节点,
   接管方式). Directly under it, the IP 与归属地 card: IPv4 and IPv6 as two outlined tiles side by
-  side (stacked below 680 pt), then 本机网络 by interface. Then the four equal 224 pt cards in a
+  side (stacked below 680 pt), then 本机网络 by interface. Then the four equal 196 pt cards in a
   two-column grid (each column `minWidth: 0`, so a row's two cards are always the same width), then
   traffic statistics. At narrow widths the four cards stack.
   Rankings show three items so they stay within the shared card height. Chains are made on the
@@ -92,8 +91,8 @@ lines or error wording.
   (`PolicyChanges.removalBlocker`: rules, other groups, egress guards, DNS rule outbounds). Facts that name another place open it: a request's rule opens the rules page at that rule,
   its policy groups the strategy page.
 - Settings use full-width groups with one alignment system: icon and description
-  on the left, controls on the right. Rows have a minimum height of 80 pt and
-  16 pt vertical padding; longer descriptions grow naturally. Maintenance actions
+  on the left, controls on the right. Rows have a minimum height of 50 pt and
+  12 pt vertical padding; longer descriptions grow naturally. Maintenance actions
   use the same rows, without an additional technical-details section.
 - Every page fills the available content area as the window grows. Cards and
   lists share that width; keep the sidebar and small controls at their intended
@@ -164,24 +163,24 @@ a view never sets a point size of its own (icons are sized by their symbol, not 
 
 | Token | Size and weight | Use |
 |-------|-----------------|-----|
-| `title` | 22 semibold | Page titles |
-| `sheetTitle` | 18 semibold | Sheet titles |
-| `display` | 20 semibold | Main state |
-| `heading` | 15 semibold | Card and section titles |
-| `navigation` / `navigationSelected` | 14 medium / semibold | Sidebar |
-| `label` | 14 regular | Body and table contents |
-| `labelStrong` | 14 medium | Row names, controls and selected values |
-| `small` | 13 regular | Descriptions |
-| `smallStrong` | 13 medium | Compact controls and emphasis |
-| `caption` | 12 regular | Metadata |
-| `captionStrong` | 12 medium | Emphasised metadata |
-| `tag` | 10.5 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
-| `micro` | 10 semibold | Counts on badges, the smallest status words on desktop cards |
-| `code` / `codeStrong` | 12 regular / medium, monospaced | Addresses and configuration values |
-| `codeSmall` | 11 regular, monospaced | Secondary code beside a value: rule numbers, options, examples |
-| `codeField` | 13 regular, monospaced | Code typed into a field |
-| `searchField` | 17 regular | The command palette's search line |
-| `figureSmall` / `figureMedium` / `figureLarge` | 18 / 24 / 28 semibold rounded | Numbers read at a glance: compact cards, tiles and cards, a page's headline value |
+| `title` | 18 semibold | Page titles |
+| `sheetTitle` | 15 semibold | Sheet titles |
+| `display` | 17 semibold | Main state |
+| `heading` | 13 semibold | Card and section titles |
+| `navigation` / `navigationSelected` | 13 medium / semibold | Sidebar |
+| `label` | 13 regular | Body and table contents |
+| `labelStrong` | 13 medium | Row names, controls and selected values |
+| `small` | 12 regular | Descriptions |
+| `smallStrong` | 12 medium | Compact controls and emphasis |
+| `caption` | 11 regular | Metadata |
+| `captionStrong` | 11 medium | Emphasised metadata |
+| `tag` | 10 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
+| `micro` | 9.5 semibold | Counts on badges, the smallest status words on desktop cards |
+| `code` / `codeStrong` | 11.5 regular / medium, monospaced | Addresses and configuration values |
+| `codeSmall` | 10.5 medium, monospaced | Secondary code beside a value: rule numbers, options, examples |
+| `codeField` | 12 regular, monospaced | Code typed into a field |
+| `searchField` | 15 regular | The command palette's search line |
+| `figureSmall` / `figureMedium` / `figureLarge` | 15 / 20 / 24 semibold rounded | Numbers read at a glance: compact cards, tiles and cards, a page's headline value |
 
 Figures are always ink; their unit follows in `labelStrong` (or `figureUnit`) and `ink2`,
 and a small mark beside them (an 8 pt dot of the series colour) says which series they are.
@@ -199,8 +198,8 @@ values. Names (an app, a policy, a node) are words and use the text face. Monosp
 quiet ink (ink2, ink3) is medium (`DS.codeSecondary`, `DS.codeSmall`): regular monospaced glyphs
 in grey read as hairlines; the main value beside it stays regular in ink (`DS.code`).
 
-Regular controls are 30 pt high, compact controls 28 pt, and primary controls
-32 pt. Live dashboard values interpolate between samples with a fixed display
+Regular controls are 28 pt high, compact controls 24 pt, and primary controls
+30 pt. Live dashboard values interpolate between samples with a fixed display
 width; unit changes reset interpolation. Reduce Motion disables this animation.
 The sidebar has no status footer: whether Sluice is running is a small dot and word under the
 profile name (“运行中 · 智能”), and search is a toolbar button (⌘K), not a sidebar field.
@@ -636,7 +635,7 @@ and a large editor (策略组, 规则, 代理链) read as one family:
 - **Size**: forms use `fittedSheet(width:)` and are as tall as their content; editors with
   lists use `resizableSheet`. Both provide `DS.sheet` as the shared background so the
   input hierarchy stays consistent across small forms and larger editors.
-- **Margin**: every dialog has the same `DS.sheetInset` (24 pt) edge, and the sheet modifier
+- **Margin**: every dialog has the same `DS.sheetInset` (20 pt) edge, and the sheet modifier
   supplies it: `fittedSheet` and `resizableSheet` pad their content, so a dialog's root view
   never pads itself. Only a dialog that pins its header and footer around a scrolling area
   passes `resizableSheet(…, inset: false)` and applies `DS.sheetInset` to those edges itself

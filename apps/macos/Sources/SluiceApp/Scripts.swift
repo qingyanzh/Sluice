@@ -205,7 +205,23 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
             try? await center.add(UNNotificationRequest(identifier: "claudeQuota", content: content, trigger: nil))
         }
     }
+    /// A new version of Sluice; clicking it opens the update.
+    @MainActor func deliverUpdate(version: String, downloaded: Bool) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current(); center.delegate = self
+        Task {
+            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            let content = UNMutableNotificationContent(); content.sound = .default
+            content.title = downloaded ? L("Sluice \(version) 已下载") : L("Sluice \(version) 可用")
+            content.body = downloaded ? L("点按后可立即安装，或在退出 Sluice 时自动安装") : L("点按查看更新内容")
+            content.userInfo = ["update": true]
+            try? await center.add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
+        }
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.content.userInfo["update"] != nil, response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in Updater.shared.openFromNotification() }
+        }
         if let target = response.notification.request.content.userInfo["claudeSwitch"] as? String,
            response.actionIdentifier == UNNotificationDefaultActionIdentifier, OptionalFeature.accounts.isOn() {
             Task { @MainActor in ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target) }

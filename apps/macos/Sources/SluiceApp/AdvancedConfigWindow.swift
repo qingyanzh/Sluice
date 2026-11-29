@@ -68,7 +68,7 @@ struct AdvancedConfigWindow: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(DS.ink)
-            .padding(.leading, 12).padding(.trailing, 8).frame(height: 35)
+            .padding(.leading, 12).padding(.trailing, 8).frame(height: 30)
             .background {
                 if on { SidebarSelection().matchedGeometryEffect(id: "selection", in: ns) }
                 else if hovered == item {

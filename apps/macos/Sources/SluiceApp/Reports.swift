@@ -370,11 +370,11 @@ struct ReportsSettingsCard: View {
             case .sent(let id):
                 Label("已发送，编号 \(id)，如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
                     .font(DS.small).foregroundStyle(DS.ok).textSelection(.enabled)
-                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 14)
+                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
             case .failed(let message):
                 Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
                     .font(DS.small).foregroundStyle(DS.fail).textSelection(.enabled)
-                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 14)
+                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
             case .idle, .sending:
                 EmptyView()
             }
@@ -405,7 +405,7 @@ struct SendDiagnosticsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
                         detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖")
             VStack(alignment: .leading, spacing: 6) {

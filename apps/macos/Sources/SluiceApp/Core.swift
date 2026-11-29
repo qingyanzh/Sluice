@@ -616,11 +616,22 @@ final class Core {
         FINAL,Proxy
         """
 
+    /// The environment the core runs with; nil inherits the app's.
+    let coreEnvironment: [String: String]?
+
     // Only the application's root instance opts into reconciling local processes.
     // Models created for tests or previews must not stop the user's running core
     // or replace the application's license-expiry handler.
     init(defaults: UserDefaults = .standard, profilesDirectory: URL? = nil, attachment: E2ELaunch? = nil, discoverExisting: Bool = false) {
         var loadFailure: Error?
+        // A model given its own profiles (tests, previews) keeps its core away from this
+        // Mac's: the log and capability files go beside those profiles, and the core does not
+        // read or probe this Mac's network.
+        coreEnvironment = profilesDirectory.map {
+            ProcessInfo.processInfo.environment.merging(
+                ["SLUICE_LOG_DIR": $0.deletingLastPathComponent().appendingPathComponent("logs").path, "SLUICE_NETSTATE": "off"]
+            ) { _, new in new }
+        }
         self.attachment = attachment
         events = attachment == nil && discoverExisting ? .shared : AppEvents()
         let defaults = attachment?.preferences() ?? defaults
@@ -875,6 +886,7 @@ final class Core {
         let p = Process()
         p.executableURL = binary
         p.arguments = ["run", configPath]
+        p.environment = coreEnvironment
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
@@ -1138,12 +1150,18 @@ final class Core {
             guard proxyWasOn else { return }
             let ready = Date().addingTimeInterval(30)
             while state == .starting && Date() < ready { try? await Task.sleep(for: .milliseconds(100)) }
-            guard state == .running, !networkExtensionActive, pendingTakeover == nil else { return }
-            do {
-                try await HelperClient.ensureReady()
-                try await writeSystemProxy(true, using: takeoverSystem)
-                refreshSystemProxy()
-            } catch {
+            await restoreSystemProxyAfterRestart()
+        }
+    }
+
+    private func restoreSystemProxyAfterRestart() async {
+        guard state == .running, !networkExtensionActive, pendingTakeover == nil else { return }
+        do {
+            try await HelperClient.ensureReady()
+            try await writeSystemProxy(true, using: takeoverSystem)
+            refreshSystemProxy()
+        } catch {
+            if !HelperPrompt.handle(error, retry: { [weak self] in Task { await self?.restoreSystemProxyAfterRestart() } }) {
                 fail(L("重启后恢复系统代理"), error)
             }
         }

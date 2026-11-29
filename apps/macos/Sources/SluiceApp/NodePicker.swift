@@ -72,9 +72,9 @@ struct NodeChecklist: View {
     var body: some View {
         VStack(spacing: 0) {
             SearchField(prompt: L(prompt), text: $query, width: nil)
-                .padding(.horizontal, DS.sheetInset).padding(.top, 16).padding(.bottom, 4)
+                .padding(.horizontal, DS.sheetInset).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
+                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
                         PickerSection(title: "加入整组 · 随组成员与当前选择更新") {
                             ForEach(catalog.groups.filter { matches($0.name) }) { group in
@@ -87,7 +87,7 @@ struct NodeChecklist: View {
                                               if let i = wholeGroups.wrappedValue.firstIndex(of: group.name) { wholeGroups.wrappedValue.remove(at: i) }
                                               else { wholeGroups.wrappedValue.append(group.name) }
                                           }) {
-                                    Image(systemName: "square.stack.3d.up").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
+                                    Image(systemName: "square.stack.3d.up").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
                                 }
                             }
                         }
@@ -99,7 +99,7 @@ struct NodeChecklist: View {
                     let loose = catalog.loose.filter(matches)
                     if !loose.isEmpty { section(title: L("其他节点"), detail: nil, nodes: loose) }
                     if catalog.groups.isEmpty && catalog.loose.isEmpty {
-                        Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 30)
+                        Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
@@ -124,7 +124,7 @@ struct NodeChecklist: View {
                 PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
                           takenNote: taken.contains(node) ? "已加入" : nil,
                           action: { if selected.contains(node) { selected.remove(node) } else { selected.insert(node) } }) {
-                    Image(systemName: "server.rack").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink2)
+                    Image(systemName: "server.rack").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -159,12 +159,12 @@ struct ExitFinder: View {
     var body: some View {
         VStack(spacing: 0) {
             if run.phase == .choosing {
-                shortcuts.padding(.horizontal, DS.sheetInset).padding(.top, 16)
+                shortcuts.padding(.horizontal, DS.sheetInset).padding(.top, 12)
                 NodeChecklist(catalog: catalog, selected: $selection.selected, prompt: "搜索要检测出口的节点")
             } else {
                 resultList.padding(.top, 6)
             }
-            footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 14)
+            footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
         .background(DS.sheet).sharpScrollEdges()
@@ -314,7 +314,7 @@ struct ExitFinderResults: View {
                     else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
                     else { Image(systemName: "server.rack").foregroundStyle(DS.ink2) }
                 }
-                .font(.system(size: 13, weight: .medium)).frame(width: 28)
+                .font(.system(size: 12, weight: .medium)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.label).foregroundStyle(DS.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if result.running {
@@ -329,7 +329,7 @@ struct ExitFinderResults: View {
                         .appHelp(L("该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站"))
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 40)
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 34)
             if !result.running {
                 ForEach([("IPv4", result.ipv4), ("IPv6", result.ipv6)], id: \.0) { label, ip in
                     if let ip { familyLine(label, ip: ip, actual: ip == result.ip) }
@@ -368,7 +368,7 @@ struct ExitFinderResults: View {
                     Text("已在列表中").font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 15)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
+                        .font(.system(size: 13)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
                 }
             }
             .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 30)
@@ -473,7 +473,7 @@ struct RouteNodePicker: View {
                 }
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
             }
-            .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 14)
+            .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 460, height: 580)
         .background(DS.sheet).sharpScrollEdges()

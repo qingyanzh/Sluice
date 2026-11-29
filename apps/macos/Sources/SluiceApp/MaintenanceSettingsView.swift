@@ -17,7 +17,7 @@ struct UpdateSettingsCard: View {
                 }
             }
             if updater.lastCheck != nil || updater.sessionInProgress {
-                lastCheck.padding(.leading, 64).padding(.trailing, 20).padding(.bottom, 14)
+                lastCheck.padding(.leading, 64).padding(.trailing, 16).padding(.bottom, 12)
             }
             Divider().padding(.leading, 64).opacity(0.6)
             SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
@@ -116,7 +116,7 @@ struct DiagnosticsSettingsCard: View {
                     Divider().padding(.leading, 44)
                     HStack(alignment: .top, spacing: 12) {
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 16) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
+                            HStack(spacing: 12) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
                             VStack(alignment: .leading, spacing: 12) {
                                 fileLabel(file)
                                 revealButton(file).frame(maxWidth: .infinity, alignment: .trailing)
@@ -160,7 +160,7 @@ struct DiagnosticsSettingsCard: View {
     }
 
     private func fileLabel(_ file: URL) -> some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok).frame(width: 30).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)

@@ -171,7 +171,7 @@ struct NodeQualityDetail: View {
                 }
             }
         }
-        .padding(14)
+        .padding(12)
         .frame(width: 320)
     }
 }

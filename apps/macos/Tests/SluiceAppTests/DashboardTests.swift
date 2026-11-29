@@ -30,6 +30,11 @@ final class DashboardTests: XCTestCase {
         defaults.set(config.path, forKey: "configPath")
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        core.connections = try (1...240).map { id in
+            try JSONDecoder().decode(Connection.self, from: Data("""
+            {"id":\(id),"time_ms":1800000000000,"end_ms":1800000001000,"network":"tcp","target":"long-hostname-\(id).example.com:443","policy":"Proxy","rule":"FINAL","outbound":"HK","process":"Browser","up":1024,"down":4096}
+            """.utf8))
+        }
         core.setWindowVisible(true, source: "dashboard")
         core.setWindowVisible(false)
         XCTAssertTrue(core.windowVisible, "Closing the main window must not suspend dashboard events")
@@ -42,7 +47,7 @@ final class DashboardTests: XCTestCase {
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         panel.contentView = controller.view
-        for width: CGFloat in [960, 1280, 1640] {
+        for width: CGFloat in [960, 1280, 1640, 960] {
             panel.setContentSize(NSSize(width: width, height: 720))
             controller.view.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(80))
@@ -54,6 +59,10 @@ final class DashboardTests: XCTestCase {
                 return view.subviews.lazy.compactMap { table(in: $0) }.first
             }
             let tableView = try XCTUnwrap(table(in: controller.view))
+            XCTAssertEqual(tableView.numberOfRows, 240)
+            let scroll = try XCTUnwrap(tableView.enclosingScrollView)
+            XCTAssertLessThanOrEqual(tableView.frame.width, scroll.contentView.bounds.width + 1,
+                                     "populated tables must fit after growing and shrinking, including the vertical scroller")
             XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
                            ["时间", "客户端", "URL", "规则", "策略", "协议", "上传", "上传速率", "下载", "下载速率", "时长"].map(L),
                            "the request table's columns, in order")

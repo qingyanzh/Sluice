@@ -142,7 +142,7 @@ struct Sidebar: View {
                 // The profile row also carries whether Sluice is running; search is in the
                 // toolbar (⌘K), so the sidebar holds only where to go.
                 ProfileSwitcher(draft: draft, pane: $pane)
-                    .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 6)
+                    .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 6)
             }
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
             // own rows: same icons, type, spacing and sliding selection pill as before.
@@ -160,7 +160,7 @@ struct Sidebar: View {
                             }
                             row(p)
                         }
-                        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
@@ -174,16 +174,16 @@ struct Sidebar: View {
             // A short window scrolls the list; the indicator shows there is more below.
             .scrollIndicators(.automatic)
             // The pages scroll above; the windows below stay put, set off by a hairline.
-            Divider().opacity(0.5).padding(.horizontal, 18)
+            Divider().opacity(0.5).padding(.horizontal, 14)
             // The panel window is a labelled row like the pages above it, then settings; the
-            // same 8 pt between rows as the list.
-            VStack(spacing: 8) {
+            // same gap between rows as the list.
+            VStack(spacing: 2) {
                 Button { openWindow(id: "advanced") } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 17, weight: .regular))
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(DS.ink.opacity(0.78))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 20, height: 20)
                         Text("高级配置").font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
                         Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
@@ -202,11 +202,11 @@ struct Sidebar: View {
                 .actionHelp("高级配置", detail: "规则集、模块、脚本、重写与解密、DNS 和代理服务，在单独的窗口里设置")
                 .accessibilityLabel("打开高级配置")
                 Button { openWindow(id: "dashboard") } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: "rectangle.split.3x1")
-                            .font(.system(size: 17, weight: .regular))
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(DS.ink.opacity(0.78))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 20, height: 20)
                         Text("面板").font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
                         Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
@@ -226,9 +226,9 @@ struct Sidebar: View {
                 .accessibilityLabel("打开面板")
                 // Settings open in their own window, as in every Mac app (⌘,).
                 Button { openWindow(id: "settings") } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: Pane.pinned.icon).font(.system(size: 17, weight: .regular))
-                            .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 24, height: 24)
+                    HStack(spacing: 8) {
+                        Image(systemName: Pane.pinned.icon).font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
                         Text(Pane.pinned.title).font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
                         Text("⌘,").font(DS.caption).foregroundStyle(DS.ink3)
@@ -247,7 +247,7 @@ struct Sidebar: View {
                 .accessibilityLabel("设置")
             }
             // Icons line up with the list rows above (the list insets its rows a little more).
-            .padding(.leading, 20).padding(.trailing, 14).padding(.top, 6).padding(.bottom, 10)
+            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 6).padding(.bottom, 10)
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
@@ -269,7 +269,7 @@ struct Sidebar: View {
         return Button {
             withAnimation(DS.spring) { pane = p }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 SidebarGlyph(pane: p, on: on)
                 Text(p.title).font((on ? DS.navigationSelected : DS.navigation)).lineLimit(1)
                 Spacer(minLength: 0)
@@ -362,7 +362,7 @@ struct MainView: View {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
             // Below this width the words would push the modes into the overflow menu.
             Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold)).frame(width: 18)
+                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).frame(width: 18)
             }
             .buttonStyle(SecondaryCapsuleStyle(compact: true))
             .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")

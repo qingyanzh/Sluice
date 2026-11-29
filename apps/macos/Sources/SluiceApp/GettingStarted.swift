@@ -65,7 +65,7 @@ struct GettingStartedCard: View {
                 Button("不再显示") { hidden = true }.inlineLink(faint: true)
                 Button("打开引导", systemImage: "list.bullet.clipboard") { AppWindows.showGuide?() }.glassButton()
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 12).padding(.vertical, 12)
             // A group inside the hero card: a hairline panel, never a card inside a card.
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }

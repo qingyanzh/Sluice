@@ -3392,3 +3392,6 @@
 "设置出口守护" = "Set Up the Egress Guard";
 "选“添加订阅…”，粘贴机场提供的订阅地址" = "Choose Add Subscription… and paste the subscription address from your provider";
 "没有匹配的类型" = "No matching types";
+"Sluice %@ 已下载" = "Sluice %@ Downloaded";
+"点按后可立即安装，或在退出 Sluice 时自动安装" = "Click to install now, or it installs when Sluice quits";
+"点按查看更新内容" = "Click to see what's new";

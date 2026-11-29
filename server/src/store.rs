@@ -361,6 +361,17 @@ pub struct AccountRow {
     pub mac: Option<String>,
     /// The licence's state, from [`license_state_sql`].
     pub state: String,
+    /// Fen paid and not refunded.
+    pub paid: i64,
+    /// Sluice version on the most recently used Mac.
+    pub app_version: Option<String>,
+}
+
+/// A column the console may sort a list by; anything else keeps the newest first.
+pub fn account_order(sort: &str, ascending: bool) -> String {
+    // Columns of `list_accounts`'s SELECT by position, so no expression is repeated.
+    let column = match sort { "email" => 1, "state" => 10, "expires" => 6, "devices" => 7, "last" => 8, "paid" => 11, _ => return "a.created DESC".into() };
+    format!("{column} {}, a.created DESC", if ascending { "ASC" } else { "DESC" })
 }
 
 /// The one definition of a licence's state, as an SQL expression over `licenses l` with the
@@ -915,6 +926,18 @@ impl Store {
     /// Accounts matching `query` (part of the email), newest first.
     /// `filter`: "" (all), "trial", "paid", "expired" or "disabled".
     pub fn list_accounts(&self, query: &str, filter: &str, now: i64, limit: i64, offset: i64) -> Result<Vec<AccountRow>> {
+        self.list_accounts_by(query, filter, now, limit, offset, "a.created DESC")
+    }
+
+    /// One account's licence state, as [`license_state_sql`] names it.
+    pub fn license_state(&self, account_id: i64, now: i64) -> Result<String> {
+        Ok(self.db().query_row(
+            &format!("SELECT {} FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id WHERE a.id = ?1", license_state_sql("?2")),
+            params![account_id, now], |r| r.get(0))?)
+    }
+
+    /// `order` comes from [`account_order`], never from a request.
+    pub fn list_accounts_by(&self, query: &str, filter: &str, now: i64, limit: i64, offset: i64, order: &str) -> Result<Vec<AccountRow>> {
         let condition = match filter {
             "trial" => "l.lifetime_seats = 0 AND l.kind = 'trial' AND l.expires >= ?4 AND a.disabled = 0",
             "paid" => "(l.lifetime_seats > 0 OR (l.kind = 'paid' AND l.expires >= ?4)) AND a.disabled = 0",
@@ -933,15 +956,17 @@ impl Store {
                     MAX(COALESCE((SELECT MAX(last_seen) FROM devices d WHERE d.account_id = a.id), 0),
                         COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.account_id = a.id), 0)),
                     (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1),
-                    {state}
+                    {state},
+                    (SELECT COALESCE(SUM(amount), 0) FROM orders o WHERE o.account_id = a.id AND o.status = 'paid'),
+                    (SELECT d.app_version FROM devices d WHERE d.account_id = a.id AND d.app_version <> '' ORDER BY d.last_seen DESC LIMIT 1)
              FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
-             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
+             WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY {order} LIMIT ?2 OFFSET ?3",
             state = license_state_sql("?4"),
         ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
             email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
-            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?, state: r.get(9)?,
+            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?, state: r.get(9)?, paid: r.get(10)?, app_version: r.get(11)?,
         }))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
@@ -958,7 +983,9 @@ impl Store {
             revenue_30d: one("SELECT SUM(amount) FROM orders WHERE status = 'paid' AND paid_at >= ?1", &[&(now - 30 * 86400)])?,
             revenue_total: one("SELECT SUM(amount) FROM orders WHERE status = 'paid'", &[])?,
             new_7d: one("SELECT COUNT(*) FROM accounts WHERE created >= ?1", &[&(now - 7 * 86400)])?,
-            expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.lifetime_seats = 0 AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
+            // Paid years ending soon. A trial ending needs nothing from the admin, and every
+            // sign-up has one, so counting it buried the renewals.
+            expiring_7d: one("SELECT COUNT(*) FROM licenses l JOIN accounts a ON a.id = l.account_id WHERE a.disabled = 0 AND l.lifetime_seats = 0 AND l.kind = 'paid' AND l.expires >= ?1 AND l.expires < ?2", &[&now, &(now + 7 * 86400)])?,
         })
     }
 
@@ -1051,6 +1078,27 @@ mod settlement_tests {
         assert_eq!(store.order("stale").unwrap().unwrap().0.status, "expired");
         assert_eq!(store.order("fresh").unwrap().unwrap().0.status, "pending");
         assert_eq!(store.stats(now).unwrap().orders_pending, 1, "only a payable order waits on the admin");
+    }
+
+    #[test]
+    fn accounts_sort_by_a_listed_column_before_paging() {
+        let store = Store::open(":memory:").unwrap();
+        for (email, paid) in [("b@x", 100), ("a@x", 300), ("c@x", 200)] {
+            let a = store.create_account(email, "hash", "tail", 100).unwrap();
+            store.ensure_license(a.id, 100, 3600).unwrap();
+            store.create_order(email, a.id, "year", "add", 1, paid, "CNY", 100, None).unwrap();
+            store.settle_order(email, Some("bank"), "", 200, 3600).unwrap().unwrap();
+        }
+        let emails = |sort: &str, ascending: bool, limit, offset| store.list_accounts_by("", "", 300, limit, offset, &account_order(sort, ascending)).unwrap()
+            .into_iter().map(|r| (r.email, r.paid)).collect::<Vec<_>>();
+        let of = |list: &[(&str, i64)]| list.iter().map(|(e, p)| (e.to_string(), *p)).collect::<Vec<_>>();
+        assert_eq!(emails("paid", false, 10, 0), of(&[("a@x", 300), ("c@x", 200), ("b@x", 100)]));
+        assert_eq!(emails("email", true, 1, 1), of(&[("b@x", 100)]), "sorted before the page is cut");
+        assert_eq!(account_order("email; DROP TABLE accounts", true), "a.created DESC");
+        assert_eq!(store.license_state(store.account("a@x").unwrap().unwrap().id, 300).unwrap(), "year");
+        let trial = store.create_account("t@x", "hash", "tail", 300).unwrap();
+        store.ensure_license(trial.id, 300, 3600).unwrap();
+        assert_eq!(store.stats(301).unwrap().expiring_7d, 0, "a trial ending is not a renewal to chase");
     }
 
     #[test]

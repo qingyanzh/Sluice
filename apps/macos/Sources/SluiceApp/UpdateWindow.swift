@@ -21,6 +21,8 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
     @Published private(set) var phase: Phase = .checking
     private var window: NSWindow?
     private let events: AppEvents
+    /// A background check found this version (set by `Updater`; tests leave it out).
+    var announce: ((String) -> Void)?
     var isPresenting: Bool { window != nil }
 
     init(events: AppEvents? = nil) {
@@ -44,6 +46,12 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         switch phase { case .found, .ready, .installing: break; default: return false }
         present(phase)
         return true
+    }
+
+    /// An update automatic updates already downloaded: install now, or leave it for the next quit.
+    func offerDownloaded(install: @escaping () -> Void) {
+        choice = { if $0 == .install { install() } }
+        present(.ready)
     }
 
     // MARK: actions from the window
@@ -86,6 +94,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
             Updater.shared.availableReady = downloaded
             if background && window == nil {
                 phase = found
+                announce?(version)
                 events.post(NoticeCatalog.updateAvailable(version, notes: notes),
                                       action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
             } else {
@@ -249,11 +258,11 @@ struct UpdateView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            VStack(spacing: 16) {
+            VStack(spacing: 12) {
                 content
                 buttons
             }
-            .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 22)
+            .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 18)
         }
         .frame(width: 500)
         .background(DS.page)
@@ -271,7 +280,7 @@ struct UpdateView: View {
                     .resizable().frame(width: 72, height: 72)
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                 if let badge {
-                    Image(systemName: badge.0).font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: badge.0).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 26, height: 26).background(badge.1, in: Circle())
                         .overlay(Circle().strokeBorder(DS.page, lineWidth: 2.5))
                         .offset(x: 28, y: 28)
@@ -282,7 +291,7 @@ struct UpdateView: View {
             Text(title).font(DS.title).multilineTextAlignment(.center)
             versionLine
             Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 24)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
         }
         .padding(.top, 34).padding(.bottom, 4)
         .frame(maxWidth: .infinity)
@@ -385,7 +394,7 @@ struct UpdateView: View {
                 }.scrollBarRoom()
                 .frame(maxHeight: 200)
             }
-            .padding(16)
+            .padding(12)
             .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 0.5))
         case .downloading(let progress):
@@ -409,7 +418,7 @@ struct UpdateView: View {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }
         }
-        .padding(16)
+        .padding(12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 

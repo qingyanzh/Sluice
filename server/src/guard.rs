@@ -47,9 +47,13 @@ pub fn routes() -> Router<AppState> {
 
 // ---------- values ----------
 
+/// A host name, never an address: the last label holds a letter, so `142.251.154.1` and the
+/// fake IPs an installation's tunnel hands out (`198.18.0.46`) are not names. Addresses
+/// belong to the `ip` kind, with a prefix length.
 pub fn is_domain(v: &str) -> bool {
     v.len() <= 253 && v.contains('.') && !v.starts_with('.') && !v.ends_with('.')
         && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && v.rsplit('.').next().is_some_and(|tld| tld.bytes().any(|b| b.is_ascii_lowercase()))
 }
 
 /// An app as a guard names it: a bundle identifier, or `npm:<package>` / `script:<name>` for a
@@ -101,6 +105,16 @@ const SHARED_HOSTS: &[&str] = &[
 /// Whether `host` is under one of the shared hosts (see `SHARED_HOSTS`).
 pub fn shared_host(host: &str) -> bool {
     SHARED_HOSTS.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")))
+}
+
+/// Names that only mean something on the network they were seen on.
+const LOCAL_SUFFIXES: &[&str] = &[".local", ".localhost", ".localdomain", ".lan", ".home", ".internal", ".arpa"];
+
+/// Whether a reported host is something an admin can decide about: a public name that is not
+/// shared infrastructure. The one test for keeping, counting and listing reports, so reports
+/// already stored by older code stop being listed too.
+pub fn reviewable(host: &str) -> bool {
+    is_domain(host) && !shared_host(host) && !LOCAL_SUFFIXES.iter().any(|s| host.ends_with(s))
 }
 
 fn is_preset(v: &str) -> bool { !v.is_empty() && v.len() <= 40 && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') }
@@ -188,6 +202,8 @@ pub fn feed(store: &Store) -> anyhow::Result<Value> {
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
     for row in rows {
         let (preset, kind, value, status) = row?;
+        // An address once approved as a name would be followed by every installation.
+        if matches!(kind.as_str(), "domain" | "companion") && !is_domain(&value) { continue; }
         let field = match (kind.as_str(), status.as_str()) {
             ("domain", "active") => "domains", ("app", "active") => "apps", ("companion", "active") => "companions",
             ("prefix", "active") => "app-prefixes", ("ip", "active") => "ips", ("team", "active") => "teams", ("team", "retired") => "retired-teams",
@@ -242,7 +258,7 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
             }
             "host" => {
                 let Some(host) = normalise("domain", &item.value) else { continue };
-                if shared_host(&host) { continue; }
+                if !reviewable(&host) { continue; }
                 let covered = |list: Vec<String>| list.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")));
                 if covered(active("domain")?) || covered(active("companion")?) || retired("companion", &host)? { continue; }
                 tx.execute(
@@ -388,14 +404,25 @@ fn device_ok(device: &str) -> bool {
     (8..=64).contains(&device.len()) && device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// Reported hosts waiting for an admin's decision (what the review page lists).
+/// Reported hosts waiting on an admin: undecided, reviewable, and seen by `HOST_QUORUM`
+/// installations. Fewer is a lead the review page lists as being watched, not a to-do.
 pub fn pending_hosts(store: &Store, now: i64) -> anyhow::Result<i64> {
+    Ok(pending(store, now)?.len() as i64)
+}
+
+/// Services with hosts waiting: the console's queue has one item per service.
+pub fn pending_services(store: &Store, now: i64) -> anyhow::Result<i64> {
+    Ok(pending(store, now)?.into_iter().map(|(preset, _)| preset).collect::<BTreeSet<_>>().len() as i64)
+}
+
+fn pending(store: &Store, now: i64) -> anyhow::Result<Vec<(String, String)>> {
     let db = store.db();
     let mut stmt = db.prepare(
-        "SELECT DISTINCT preset, value FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
-         AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion'))")?;
-    let hosts = stmt.query_map([now - REPORT_WINDOW], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(hosts.iter().filter(|h| !shared_host(h)).count() as i64)
+        "SELECT preset, value FROM guard_reports r WHERE kind = 'host' AND last_seen >= ?1
+         AND NOT EXISTS (SELECT 1 FROM guard_items i WHERE i.preset = r.preset AND i.value = r.value AND i.kind IN ('domain', 'companion'))
+         GROUP BY preset, value HAVING COUNT(DISTINCT device) >= ?2")?;
+    let rows = stmt.query_map([now - REPORT_WINDOW, HOST_QUORUM], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter(|(_, host)| reviewable(host)).collect())
 }
 
 async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -417,8 +444,7 @@ async fn admin_list(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
             "last_seen": crate::account::iso(r.get(3)?),
         }))))?.collect::<rusqlite::Result<Vec<_>>>())
         .map_err(|e| ApiError::internal(lang, e))?
-        // Reports kept before the shared hosts were left out.
-        .into_iter().filter(|(host, _)| !shared_host(host)).map(|(_, v)| v).take(200).collect();
+        .into_iter().filter(|(host, _)| reviewable(host)).map(|(_, v)| v).take(200).collect();
     let revision: i64 = db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0)).map_err(|e| ApiError::internal(lang, e))?;
     let installations: i64 = db.query_row("SELECT COUNT(DISTINCT device) FROM guard_usage WHERE last_seen >= ?1", [crate::now() - REPORT_WINDOW], |r| r.get(0))
         .map_err(|e| ApiError::internal(lang, e))?;
@@ -520,6 +546,30 @@ mod tests {
         let kept: i64 = s.db().query_row("SELECT COUNT(*) FROM guard_reports WHERE value IN ('accounts.google.com', 'api.github.com', 'o33249.ingest.us.sentry.io', 'sluice.top')", [], |r| r.get(0)).unwrap();
         assert_eq!(kept, 0);
         assert!(!shared_host("googlesource.example") && shared_host("www.google.com") && !shared_host("notgoogle.com"));
+    }
+
+    #[test]
+    fn addresses_and_local_names_are_never_offered_for_review() {
+        let s = store();
+        let host = |v: &str| ReportItem { preset: "gemini".into(), kind: "host".into(), value: v.into() };
+        let noise = ["142.251.154.1", "198.18.0.46", "172.217.115.4", "printer.local", "nas.lan", "1.0.18.198.in-addr.arpa"];
+        let name = "antigravity-hub-auto-updater-974169037036.us-central1.run.app";
+        for device in ["device-0001", "device-0002"] {
+            record_reports(&s, device, &noise.map(host), 10).unwrap();
+            record_reports(&s, device, &[host(name)], 11).unwrap();
+        }
+        assert_eq!(pending_hosts(&s, 12).unwrap(), 0, "below the quorum it is watched, not waiting");
+        record_reports(&s, "device-0003", &noise.map(host), 11).unwrap();
+        record_reports(&s, "device-0003", &[host(name)], 11).unwrap();
+        assert_eq!(pending_hosts(&s, 12).unwrap(), 1, "only the name is a decision to make");
+        // Rows stored before this rule are neither counted nor published.
+        for device in ["device-0001", "device-0002", "device-0003"] {
+            s.db().execute("INSERT INTO guard_reports (device, preset, kind, value, first_seen, last_seen) VALUES (?1, 'gemini', 'host', '198.18.0.9', 1, 11)", [device]).unwrap();
+        }
+        assert_eq!(pending_hosts(&s, 12).unwrap(), 1);
+        s.db().execute("INSERT INTO guard_items (preset, kind, value, status, source, updated) VALUES ('gemini', 'companion', '142.251.150.1', 'active', 'admin', 1)", []).unwrap();
+        assert!(feed(&s).unwrap()["presets"]["gemini"]["companions"].is_null(), "an approved address is not followed");
+        assert!(is_domain("chatgpt.com") && is_domain("xn--fiqs8s.xn--fiqs8s") && !is_domain("10.0.0.1"));
     }
 
     #[test]

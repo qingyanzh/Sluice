@@ -211,8 +211,8 @@ struct RuleView: View {
                             }
                         }
                 }
-            }.padding(.horizontal, 16).frame(height: 36)
-        }.frame(height: 36)
+            }.padding(.horizontal, 12).frame(height: 30)
+        }.frame(height: 30)
         // A pinned header draws on its own layer, outside the card's clip, so it carries the
         // card's rounded top corners itself.
         .surfaceFill(DS.surface, in: UnevenRoundedRectangle(topLeadingRadius: DS.radius, topTrailingRadius: DS.radius, style: .continuous))
@@ -255,7 +255,7 @@ struct RuleView: View {
                     OutboundTag(name: rule.policy)
                 }.frame(width: (width * ruleColumns[3]).rounded(), alignment: .leading).clipped()
             }
-            .padding(.horizontal, 16).frame(height: 36)
+            .padding(.horizontal, 12).frame(height: 30)
             // The matched rule is selected like a row in the requests table: blue, white text;
             // the type and policy tags switch to their selected look (`backgroundProminence`).
             .background {
@@ -265,7 +265,7 @@ struct RuleView: View {
                 }
             }
             .environment(\.backgroundProminence, hit ? .increased : .standard)
-        }.frame(height: 36)
+        }.frame(height: 30)
     }
 
     /// The rule test as one compact toolbar row; its answer sits on the same line.
@@ -528,7 +528,7 @@ struct LocalRulesSheet: View {
 
     var body: some View {
         let managed = ProfileKind.of(original) != .custom
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "编辑规则",
                         detail: managed ? L("来源规则在原位置载入。这里编辑本地规则：写在它之前的先匹配，之后的在来源规则都未命中时匹配") : L("自上而下匹配，命中即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))

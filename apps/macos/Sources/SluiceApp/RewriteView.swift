@@ -40,7 +40,7 @@ private struct RewriteMitmSection: View {
                 Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
                     .glassButton().disabled(busy || !core.canChangeProfile)
             }
-            HStack(alignment: .top, spacing: 28) {
+            HStack(alignment: .top, spacing: 22) {
                 fact(L("HTTPS 解密"), on: settings.enabled)
                 fact(L("HTTP 抓包"), on: settings.httpCapture)
                 VStack(alignment: .leading, spacing: 4) {
@@ -108,7 +108,7 @@ struct RewriteMitmSheet: View {
         _hosts = State(initialValue: settings.hostnames.joined(separator: ", "))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
             SheetRowGroup {
                 SheetSwitchRow(title: "HTTPS 解密", detail: "只解密下面列出的主机", isOn: $settings.enabled)

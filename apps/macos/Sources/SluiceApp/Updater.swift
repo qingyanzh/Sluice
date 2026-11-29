@@ -37,6 +37,11 @@ final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
         return UpdateFeed.selected(url, appleSilicon: UpdateFeed.appleSilicon).absoluteString
     }
 
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        let build = item.versionString
+        MainActor.assumeIsolated { Updater.shared.found(build: build) }
+    }
+
     /// With automatic updates on, Sparkle downloads in the background and talks to no user
     /// driver: the update waited silently for the next quit, which for an app that stays in
     /// the menu bar could be weeks, so a release looked as if it was never offered. Announce
@@ -74,6 +79,7 @@ struct UpdateInfo: Equatable {
 
 /// Sparkle 2 updater. The feed URL, public EdDSA key and daily check interval come from
 /// Info.plist (written by scripts/build-app.sh); it only starts inside a real app bundle.
+/// Besides the daily check, it looks as soon as a server reply announces a newer build.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
@@ -92,6 +98,7 @@ final class Updater: ObservableObject {
     @Published var availableReady = false
     /// Installs the downloaded version now and relaunches (set while one waits for quit).
     private var installDownloaded: (() -> Void)?
+    private var hints = ReleaseHintGate(current: (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { UInt64($0) } ?? .max)
     /// Download and install updates without asking (Sparkle's automatic updates).
     @Published var automaticUpdates = false {
         didSet { if updater?.automaticallyDownloadsUpdates != automaticUpdates { updater?.automaticallyDownloadsUpdates = automaticUpdates } }
@@ -113,6 +120,7 @@ final class Updater: ObservableObject {
         }
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: feedDelegate)
         self.updater = updater
+        driver.announce = { [weak self] version in self?.announce(version, downloaded: false) }
         do { try updater.start() } catch { NSLog("Sluice: updater failed to start: \(error)") }
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
         updater.publisher(for: \.lastUpdateCheckDate).assign(to: &$lastCheck)
@@ -123,6 +131,31 @@ final class Updater: ObservableObject {
             guard let self, let updater = self.updater, updater.canCheckForUpdates, !updater.sessionInProgress else { return }
             updater.checkForUpdatesInBackground()
         }
+    }
+
+    /// A server reply named the newest published build.
+    func released(build: UInt64) {
+        guard let updater, updater.automaticallyChecksForUpdates, updater.canCheckForUpdates,
+              !updater.sessionInProgress, hints.wants(build, now: Date()) else { return }
+        hints.asking(build, now: Date())
+        updater.checkForUpdatesInBackground()
+    }
+
+    func found(build: String) {
+        if let build = UInt64(build) { hints.found(build) }
+    }
+
+    /// Tells the person about a version found in the background: the bell alone is easy to
+    /// miss for an app that lives in the menu bar.
+    private func announce(_ version: String, downloaded: Bool) {
+        guard UpdateAnnouncement.claim(version, defaults: .standard) else { return }
+        ScriptNotificationPresenter.shared.deliverUpdate(version: version, downloaded: downloaded)
+    }
+
+    /// The notification was clicked. A downloaded version asks before it restarts Sluice.
+    func openFromNotification() {
+        if let installDownloaded { driver.offerDownloaded(install: installDownloaded) }
+        else { showAvailable() }
     }
 
     func checkForUpdates() {
@@ -138,6 +171,7 @@ final class Updater: ObservableObject {
         installDownloaded = install
         availableVersion = version
         availableReady = true
+        announce(version, downloaded: true)
         AppEvents.shared.post(NoticeCatalog.updateDownloaded(version, notes: notes.isEmpty ? nil : notes),
                               action: .init(title: L("立即安装")) { install() })
     }

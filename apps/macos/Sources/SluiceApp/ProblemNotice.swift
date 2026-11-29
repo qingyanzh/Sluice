@@ -17,7 +17,7 @@ struct ProblemNoticeView: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 14) {
             header
             remedy
             // The raw error takes the room the window has: no blank band under a short one, and a
@@ -49,13 +49,13 @@ struct ProblemNoticeView: View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel("排查与解决")
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "wrench.and.screwdriver").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.warn)
+                Image(systemName: "wrench.and.screwdriver").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.warn)
                 Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
                     .font(DS.label).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            .padding(16)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .groupedCard()
         }
@@ -82,11 +82,11 @@ struct ProblemNoticeView: View {
                     .font(DS.codeSecondary).foregroundStyle(DS.ink2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(14)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(minHeight: 44, maxHeight: .infinity)
+            .frame(minHeight: 36, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .groupedCard()
         }

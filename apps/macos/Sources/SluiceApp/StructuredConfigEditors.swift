@@ -206,7 +206,7 @@ struct StructuredConfigEditors: View {
             Text(title).font(DS.heading)
             Text(detail).font(DS.small).foregroundStyle(DS.ink2)
             Button("添加") { edit(nil) }.glassButton(prominent: true)
-        }.padding(20)
+        }.padding(16)
     }
     private func edit(_ id: Int?) {
         if section == "Rule" {
@@ -329,12 +329,12 @@ struct RuleConfigSheet: View {
         VStack(spacing: 0) {
             SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中即停止")
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 16)
+                .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
             HStack(alignment: .top, spacing: 0) {
                 categoryList.frame(width: 276).padding(.leading, DS.sheetInset).padding(.bottom, 8)
                 // The scroll bar's room is part of the margin, so the form ends where the footer does.
                 ScrollView {
-                    form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 14)
+                    form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
                 }.scrollBarRoom()
             }
             SheetFooter(error: error, primary: isNew ? "添加规则" : "保存", enabled: problem == nil && !rule.policy.isEmpty,
@@ -374,7 +374,7 @@ struct RuleConfigSheet: View {
                     }
                     if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
                         Text("没有匹配的类型").font(DS.small).foregroundStyle(DS.ink3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 24)
+                            .frame(maxWidth: .infinity).padding(.vertical, 20)
                     }
                 }
                 .padding(6)
@@ -466,9 +466,9 @@ struct RuleConfigSheet: View {
     /// Three groups, parted by hairlines: what the rule matches (type, its explanation, the
     /// value), what a hit does (policy, position), and the line it writes.
     @ViewBuilder private var form: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 16) {
             if let kind {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     typeTiles
                     VStack(alignment: .leading, spacing: 4) {
                         // The chosen tile already names the type; a category of one type has no
@@ -544,7 +544,7 @@ struct RuleConfigSheet: View {
         case .none:
             Text("不需要填写：匹配前面所有规则都没有命中的请求").font(DS.small).foregroundStyle(DS.ink2)
         case .app:
-            appRow.padding(14).groupedCard()
+            appRow.padding(12).groupedCard()
             problemLine
         case .choice(let options):
             GlassSegmented(options: options.map { ($0, $0, nil as String?) },
@@ -602,7 +602,7 @@ struct RuleConfigSheet: View {
                     .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 10)
             }
         }
-        .padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading).groupedCard()
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).groupedCard()
     }
 
     private var policyPicker: some View {
