@@ -70,7 +70,7 @@ edit("website/download.html", downloads)
 edit("website/index.html", versions)
 edit("website/assets/i18n.js", versions)
 for path in glob.glob("website/*.html"):
-    edit(path, lambda text: re.sub(r'(assets/(?:site\.css|site\.js|i18n\.js))\?v=[^"\s]+',
+    edit(path, lambda text: re.sub(r'(assets/(?:site\.css|site\.js|i18n\.js|admin\.css|home\.css|home\.js))\?v=[^"\s]+',
                                   lambda m: f'{m.group(1)}?v={build}', text))
 PY
 echo "published Sluice $version (build $build) to $target, with appcast.xml:"

@@ -359,6 +359,25 @@ pub struct AccountRow {
     pub last_seen: Option<i64>,
     /// The most recently used Mac's model and macOS version.
     pub mac: Option<String>,
+    /// The licence's state, from [`license_state_sql`].
+    pub state: String,
+}
+
+/// The one definition of a licence's state, as an SQL expression over `licenses l` with the
+/// current time in `now` (a parameter such as `?1`). The account list and the overview's
+/// licence mix both use it, so the console names every licence the same way:
+/// `none`, `lifetime_year` (lifetime seats plus a live yearly term), `lifetime`, `trial`,
+/// `trial_expired`, `year`, `paid_expired`.
+pub fn license_state_sql(now: &str) -> String {
+    format!(
+        "CASE WHEN l.account_id IS NULL THEN 'none'
+              WHEN l.lifetime_seats > 0 AND l.kind = 'paid' AND l.expires >= {now} THEN 'lifetime_year'
+              WHEN l.lifetime_seats > 0 THEN 'lifetime'
+              WHEN l.kind = 'trial' AND l.expires >= {now} THEN 'trial'
+              WHEN l.kind = 'trial' THEN 'trial_expired'
+              WHEN l.expires >= {now} THEN 'year'
+              ELSE 'paid_expired' END"
+    )
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -913,14 +932,16 @@ impl Store {
                     (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id),
                     MAX(COALESCE((SELECT MAX(last_seen) FROM devices d WHERE d.account_id = a.id), 0),
                         COALESCE((SELECT MAX(last_seen) FROM sessions s WHERE s.account_id = a.id), 0)),
-                    (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1)
+                    (SELECT d.model || ' · ' || d.os FROM devices d WHERE d.account_id = a.id ORDER BY d.last_seen DESC LIMIT 1),
+                    {state}
              FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id
              WHERE a.email LIKE '%' || ?1 || '%' ESCAPE '\\' AND {condition} ORDER BY a.created DESC LIMIT ?2 OFFSET ?3",
+            state = license_state_sql("?4"),
         ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
             email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
-            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?,
+            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?, state: r.get(9)?,
         }))?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
@@ -942,6 +963,13 @@ impl Store {
     }
 
     /// Drops expired codes and sessions.
+    /// Ends quotes nobody paid in time: a pending order older than `ORDER_TTL` can no longer
+    /// be confirmed (`settle_order` refuses it), so it is not waiting on anyone. Without this
+    /// the console counted such orders as payments to confirm until their buyer ordered again.
+    pub fn expire_quotes(&self, now: i64) -> Result<usize> {
+        Ok(self.db().execute("UPDATE orders SET status = 'expired' WHERE status = 'pending' AND created < ?1", [now.saturating_sub(ORDER_TTL)])?)
+    }
+
     pub fn sweep(&self, now: i64) -> Result<()> {
         let db = self.db();
         db.execute("DELETE FROM codes WHERE expires < ?1", [now])?;
@@ -1008,6 +1036,42 @@ mod settlement_tests {
         assert_eq!(store.order("a").unwrap().unwrap().0.status, "canceled", "the oldest gives way");
         assert_eq!(store.order("c").unwrap().unwrap().0.status, "pending");
         assert!(store.settle_order("c", Some("bank"), "", now + 20, 3600).unwrap().is_some(), "a fresh quote is confirmed");
+    }
+
+    #[test]
+    fn unpaid_quotes_stop_waiting_on_the_admin() {
+        let store = Store::open(":memory:").unwrap();
+        let account = store.create_account("quote@example.com", "hash", "tail", 100).unwrap();
+        store.ensure_license(account.id, 100, 3600).unwrap();
+        store.create_order("stale", account.id, "year", "add", 1, 3000, "CNY", 100, None).unwrap();
+        store.create_order("fresh", account.id, "year", "add", 1, 3000, "CNY", 100 + ORDER_TTL, None).unwrap();
+        let now = 100 + ORDER_TTL + 10;
+        assert_eq!(store.stats(now).unwrap().orders_pending, 2);
+        assert_eq!(store.expire_quotes(now).unwrap(), 1);
+        assert_eq!(store.order("stale").unwrap().unwrap().0.status, "expired");
+        assert_eq!(store.order("fresh").unwrap().unwrap().0.status, "pending");
+        assert_eq!(store.stats(now).unwrap().orders_pending, 1, "only a payable order waits on the admin");
+    }
+
+    #[test]
+    fn the_account_list_and_the_licence_mix_name_licences_alike() {
+        let store = Store::open(":memory:").unwrap();
+        let now = 10_000;
+        for (email, kind, expires, lifetime) in [("trial@x", "trial", now + 1, 0), ("ended@x", "trial", now - 1, 0), ("year@x", "paid", now + 1, 0),
+                                                 ("lapsed@x", "paid", now - 1, 0), ("life@x", "paid", now - 1, 2), ("both@x", "paid", now + 1, 1)] {
+            let a = store.create_account(email, "hash", "tail", 100).unwrap();
+            store.db().execute("INSERT INTO licenses (account_id, kind, seats, expires, lifetime_seats, updated) VALUES (?1, ?2, 1, ?3, ?4, 100)",
+                               params![a.id, kind, expires, lifetime]).unwrap();
+        }
+        store.create_account("none@x", "hash", "tail", 100).unwrap();
+        let listed: std::collections::HashMap<String, String> = store.list_accounts("", "", now, 50, 0).unwrap().into_iter().map(|r| (r.email, r.state)).collect();
+        let expect = [("trial@x", "trial"), ("ended@x", "trial_expired"), ("year@x", "year"), ("lapsed@x", "paid_expired"),
+                      ("life@x", "lifetime"), ("both@x", "lifetime_year"), ("none@x", "none")];
+        for (email, state) in expect { assert_eq!(listed[email], state, "{email}"); }
+        let (mix, _) = store.license_breakdown(now).unwrap();
+        for (_, state) in expect.iter().filter(|(_, s)| *s != "none") {
+            assert!(mix.iter().any(|b| b.label == *state && b.count == 1), "{state} in {mix:?}");
+        }
     }
 
     #[test]

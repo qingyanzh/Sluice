@@ -144,14 +144,23 @@ pub fn router(service: AppState) -> Router {
         .with_state(service)
 }
 
-/// Drops expired codes and sessions every ten minutes.
+/// Expires unpaid quotes every minute, so the console's payments to confirm are payable;
+/// drops expired codes and sessions every ten minutes.
 pub fn spawn_sweeper(service: AppState) {
     tokio::spawn(async move {
+        let mut round = 0u64;
         loop {
-            if let Err(e) = service.store.sweep(crate::now()) {
-                tracing::warn!("sweep failed: {e:#}");
+            let now = crate::now();
+            if let Err(e) = service.store.expire_quotes(now) {
+                tracing::warn!("expiring quotes failed: {e:#}");
             }
-            tokio::time::sleep(Duration::from_secs(600)).await;
+            if round.is_multiple_of(10) {
+                if let Err(e) = service.store.sweep(now) {
+                    tracing::warn!("sweep failed: {e:#}");
+                }
+            }
+            round = round.wrapping_add(1);
+            tokio::time::sleep(Duration::from_secs(60)).await;
         }
     });
 }

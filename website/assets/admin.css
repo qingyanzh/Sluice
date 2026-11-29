@@ -75,6 +75,8 @@ body[data-page="admin"] .page-head h1 { margin: 0; font-size: 22px; font-weight:
 body[data-page="admin"] .page-head p { margin: 4px 0 0; font-size: 13.5px; color: var(--ink3); }
 body[data-page="admin"] .page-actions { display: flex; align-items: center; gap: 8px; }
 body[data-page="admin"] .section-title { margin: 28px 0 12px; font-size: 15px; font-weight: 650; }
+body[data-page="admin"] .ov-section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 28px 0 12px; }
+body[data-page="admin"] .ov-section-head .section-title { margin: 0; }
 
 /* ---------- controls ---------- */
 body[data-page="admin"] .btn { height: 34px; padding: 0 14px; border-radius: var(--a-radius-sm); font-size: 13px; font-weight: 550; }
@@ -123,8 +125,10 @@ body[data-page="admin"] .metric:hover { border-color: color-mix(in srgb, var(--a
 body[data-page="admin"] .metric.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--a-line)); box-shadow: 0 0 0 3px var(--accent-wash); }
 body[data-page="admin"] .metric-label { font-size: 12.5px; color: var(--ink3); }
 body[data-page="admin"] .metric-value { font-size: 26px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
-body[data-page="admin"] .metric-foot { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--ink3); padding-right: 96px; }
-body[data-page="admin"] .metric-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-page="admin"] .metric-foot { display: flex; align-items: flex-start; gap: 8px; min-width: 0; font-size: 12px; color: var(--ink3); padding-right: 96px; }
+body[data-page="admin"] .metric-foot .delta { margin-top: -1px; }
+/* The note under a figure wraps rather than being cut off. */
+body[data-page="admin"] .metric-sub { min-width: 0; line-height: 1.4; }
 body[data-page="admin"] .metric .spark { position: absolute; right: 14px; bottom: 14px; width: 88px; height: 30px; }
 body[data-page="admin"] .metric .spark path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .8; }
 body[data-page="admin"] .delta { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 6px; font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--well); color: var(--ink2); }
@@ -132,8 +136,9 @@ body[data-page="admin"] .delta.good { background: var(--a-ok-bg); color: var(--o
 body[data-page="admin"] .delta.bad { background: var(--a-fail-bg); color: var(--fail); }
 
 body[data-page="admin"] .ov-grid { display: grid; gap: 16px; margin-top: 16px; align-items: stretch; }
-body[data-page="admin"] .ov-grid.lead { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); }
+body[data-page="admin"] .ov-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 body[data-page="admin"] .ov-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+body[data-page="admin"] .trend-panel { margin-top: 16px; }
 
 body[data-page="admin"] .tabs { display: flex; gap: 2px; height: 52px; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
 body[data-page="admin"] .tabs button {
@@ -146,6 +151,8 @@ body[data-page="admin"] .trend-total { display: grid; justify-items: end; line-h
 body[data-page="admin"] .trend-total b { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
 body[data-page="admin"] .trend-total small { font-size: 11.5px; color: var(--ink3); }
 body[data-page="admin"] .trend-chart { position: relative; padding: 12px 14px 8px; flex: 1; }
+body[data-page="admin"] .trend-chart.is-empty { padding: 0; }
+body[data-page="admin"] .trend-chart.is-empty .empty-note { padding: 36px 18px; }
 body[data-page="admin"] .trend { display: block; width: 100%; height: auto; overflow: visible; }
 body[data-page="admin"] .trend .grid { stroke: var(--a-soft); stroke-width: 1; }
 body[data-page="admin"] .trend .ylab { fill: var(--ink3); font-size: 11px; text-anchor: end; font-variant-numeric: tabular-nums; }
@@ -161,19 +168,33 @@ body[data-page="admin"] .trend-chart .tip {
 body[data-page="admin"] .trend-chart .tip small { opacity: .7; }
 body[data-page="admin"] .trend-chart .tip b { font-size: 14px; font-variant-numeric: tabular-nums; }
 
-body[data-page="admin"] .inbox { display: grid; padding: 6px 8px 8px; }
-body[data-page="admin"] .inbox-row {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr) 12px; align-items: center; gap: 10px; padding: 10px; border: 0; border-radius: 10px;
-  background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer;
-}
-body[data-page="admin"] .inbox-row:hover { background: var(--well); }
-body[data-page="admin"] .inbox-n { display: grid; place-items: center; height: 36px; border-radius: 9px; background: var(--well); font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; color: var(--ink3); }
-body[data-page="admin"] .inbox-row.due .inbox-n { background: var(--a-warn-bg); color: var(--warn); }
-body[data-page="admin"] .inbox-text { display: grid; gap: 2px; min-width: 0; }
-body[data-page="admin"] .inbox-text b { font-size: 13.5px; font-weight: 600; }
-body[data-page="admin"] .inbox-text small { font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body[data-page="admin"] .inbox-row i { color: var(--ink3); font-style: normal; }
-body[data-page="admin"] .inbox-clear { margin: 4px 10px 6px; padding: 10px 12px; border-radius: 9px; background: var(--a-ok-bg); color: var(--ok); font-size: 12.5px; font-weight: 600; }
+/* The queue: what waits on the admin, first on the overview. One full-width group per kind
+   that has something waiting; each row is workable in place (open it, or its one action).
+   Rows line up with the group title, after the count. */
+body[data-page="admin"] .queue { margin-bottom: 8px; }
+body[data-page="admin"] .queue-group { padding: 4px 0 10px; }
+body[data-page="admin"] .queue-group + .queue-group { border-top: 1px solid var(--a-line); }
+body[data-page="admin"] .queue-head { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 18px; }
+body[data-page="admin"] .queue-head b { flex: none; font-size: 13.5px; font-weight: 650; }
+body[data-page="admin"] .queue-head small { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-page="admin"] .queue-head .link-btn { flex: none; }
+body[data-page="admin"] .queue-n { flex: none; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 8px; font-size: 13.5px; font-weight: 650; font-variant-numeric: tabular-nums; background: var(--well); color: var(--ink2); box-sizing: border-box; }
+body[data-page="admin"] .queue-n.warn { background: var(--a-warn-bg); color: var(--warn); }
+body[data-page="admin"] .queue-n.info { background: var(--accent-wash); color: var(--accent); }
+/* The whole row lights up under the pointer; its text stays in line with the group title. */
+body[data-page="admin"] .queue-row { display: flex; align-items: center; gap: 16px; min-height: 52px; margin: 0 8px 0 48px; padding: 0 10px; border-radius: 9px; }
+body[data-page="admin"] .queue-row { cursor: pointer; }
+body[data-page="admin"] .queue-row:hover { background: var(--a-hover); }
+body[data-page="admin"] .queue-main { display: grid; gap: 2px; flex: 1; min-width: 0; align-self: stretch; align-content: center; padding: 8px 0; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+body[data-page="admin"] .queue-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+body[data-page="admin"] .queue-main b { font-size: 13.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-page="admin"] .queue-main small { font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-page="admin"] .queue-amount { flex: none; min-width: 72px; text-align: right; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink2); }
+body[data-page="admin"] .queue-row .btn { flex: none; }
+body[data-page="admin"] .queue-group .empty-note { margin-left: 58px; padding: 12px 0; text-align: left; }
+body[data-page="admin"] .queue-clear { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border: 1px solid var(--a-line); border-radius: var(--a-radius); background: var(--a-card); box-shadow: var(--a-shadow); font-size: 13.5px; color: var(--ink2); }
+body[data-page="admin"] .queue-clear span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--a-ok-bg); color: var(--ok); font-size: 13px; font-weight: 700; }
+body[data-page="admin"] .pop-empty { margin: 0; padding: 12px 14px 14px; font-size: 13px; color: var(--ink3); }
 
 body[data-page="admin"] .rows { display: grid; }
 body[data-page="admin"] .row-link {
@@ -206,6 +227,8 @@ body[data-page="admin"] .filter-card { background: none; border: 0; box-shadow: 
 body[data-page="admin"] .filter-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 body[data-page="admin"] .filter-row .grow { flex: 1; min-width: 220px; max-width: 360px; margin-left: auto; }
 body[data-page="admin"] .filter-label { font-size: 12.5px; color: var(--ink3); }
+/* A label wraps together with its control, never onto a line of its own. */
+body[data-page="admin"] .filter-group { display: inline-flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 body[data-page="admin"] .table-card { overflow: hidden; }
 body[data-page="admin"] .table-card + .table-card { margin-top: 16px; }
 body[data-page="admin"] .table-wrap { overflow-x: auto; }
@@ -218,10 +241,35 @@ body[data-page="admin"] .table td { height: 46px; padding: 0 14px; border-bottom
 body[data-page="admin"] .table tbody tr:last-child td, body[data-page="admin"] .table tr:last-child td { border-bottom: 0; }
 body[data-page="admin"] .table tr.click:hover td, body[data-page="admin"] .table tbody tr:hover td { background: var(--a-hover); }
 body[data-page="admin"] .table .num, body[data-page="admin"] .table.numeric td { font-variant-numeric: tabular-nums; }
+/* Report tables: many figure columns, kept narrow and aligned on the right; the label column stays left. */
+body[data-page="admin"] .table.numeric th, body[data-page="admin"] .table.numeric td { padding: 0 10px; text-align: right; }
+body[data-page="admin"] .table.numeric th:first-child, body[data-page="admin"] .table.numeric td:first-child { padding-left: 16px; text-align: left; }
 body[data-page="admin"] .table .empty { height: 120px; text-align: center; color: var(--ink3); }
+/* Revenue report figures: six cards, 6 or 3 to a row, never a ragged 4 + 2. */
+body[data-page="admin"] .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+@media (max-width: 1360px) { body[data-page="admin"] .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { body[data-page="admin"] .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Two facts in one cell: the main one, and a quieter line under it. */
+body[data-page="admin"] .table td.stack { padding-top: 8px; padding-bottom: 8px; }
+body[data-page="admin"] .table td.stack > * { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-page="admin"] .table td.stack > small, body[data-page="admin"] .table td.stack > .quiet { margin-top: 3px; font-size: 12px; color: var(--ink3); }
+body[data-page="admin"] .table td.stack > .quiet:hover { color: var(--accent); }
+/* A row's actions stay in view when the table scrolls sideways on narrower windows. */
+body[data-page="admin"] .table td.actions { position: sticky; right: 0; z-index: 1; text-align: right; white-space: nowrap; background: var(--a-card); }
+body[data-page="admin"] .table tr:hover td.actions { background: linear-gradient(var(--a-hover), var(--a-hover)), var(--a-card); }
+body[data-page="admin"] .table td.actions:empty { position: static; }
 body[data-page="admin"] .table-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 16px; border-top: 1px solid var(--a-soft); font-size: 12.5px; color: var(--ink3); }
 body[data-page="admin"] .table-foot:empty { display: none; }
-body[data-page="admin"] .totals { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+/* A footer whose only content is a hidden "load more" says nothing; don't draw it. */
+body[data-page="admin"] .table-foot:not(:has(> :not([hidden]))) { display: none; }
+/* Order totals: one row of six (three per row on narrow windows), never a lone card. */
+body[data-page="admin"] .totals { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+body[data-page="admin"] .totals .total-item { min-width: 0; }
+body[data-page="admin"] .total-item span { display: block; margin-top: 2px; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+/* The revenue report's bars share the trend chart's axes. */
+body[data-page="admin"] .trend.bars { height: auto; }
+body[data-page="admin"] .trend.bars rect { fill: var(--accent); opacity: .85; }
+body[data-page="admin"] .trend.bars rect:hover { opacity: 1; }
 body[data-page="admin"] .batchbar { margin: 0 0 12px; border-radius: var(--a-radius); }
 
 /* guard review */
@@ -242,7 +290,7 @@ body[data-page="admin"] .drawer { border-left: 1px solid var(--a-line); backgrou
   body[data-page="admin"] .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 1120px) {
-  body[data-page="admin"] .ov-grid.lead, body[data-page="admin"] .ov-grid.three { grid-template-columns: minmax(0, 1fr); }
+  body[data-page="admin"] .ov-grid.two, body[data-page="admin"] .ov-grid.three { grid-template-columns: minmax(0, 1fr); }
   body[data-page="admin"] .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body[data-page="admin"] .app-content { padding: 20px 20px 48px; }
 }
@@ -251,6 +299,7 @@ body[data-page="admin"] .drawer { border-left: 1px solid var(--a-line); backgrou
   body[data-page="admin"] .app-side { display: none; }
   body[data-page="admin"] .global-search { display: none; }
   body[data-page="admin"] .page-head { flex-direction: column; align-items: stretch; }
+  body[data-page="admin"] .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   body[data-page="admin"] .metrics { grid-template-columns: minmax(0, 1fr); }
@@ -270,12 +319,10 @@ body[data-page="admin"] .metric-label { grid-area: label; }
 body[data-page="admin"] .metric-value { grid-area: value; }
 body[data-page="admin"] .metric .spark { grid-area: spark; position: static; width: 84px; height: 28px; margin-bottom: 4px; }
 body[data-page="admin"] .metric-foot { grid-area: foot; padding-right: 0; margin-top: 4px; }
-/* Five metrics on narrower windows: 3 + 2 (the two share the row), then 2 + 2 + 1 (full row). */
-@media (max-width: 1360px) and (min-width: 1121px) {
+/* Five metrics on narrower windows: 3 + 2 (the two share the row); one column on phones. */
+@media (max-width: 1560px) and (min-width: 561px) {
   body[data-page="admin"] .metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   body[data-page="admin"] .metrics > .metric { grid-column: span 2; }
   body[data-page="admin"] .metrics > .metric:nth-child(n+4) { grid-column: span 3; }
 }
-@media (max-width: 1120px) and (min-width: 561px) {
-  body[data-page="admin"] .metrics > .metric:last-child:nth-child(odd) { grid-column: 1 / -1; }
-}
+

@@ -58,8 +58,12 @@ struct ListQuery {
 async fn stats(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let stats = s.store.stats(crate::now()).map_err(|e| ApiError::internal(lang, e))?;
-    Ok(Json(json!(stats)).into_response())
+    let now = crate::now();
+    let stats = s.store.stats(now).map_err(|e| ApiError::internal(lang, e))?;
+    // Everything that waits on the admin, so the bell reads the same on every page.
+    let mut body = json!(stats);
+    body["guard_pending"] = json!(crate::guard::pending_hosts(&s.store, now).map_err(|e| ApiError::internal(lang, e))?);
+    Ok(Json(body).into_response())
 }
 
 async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
@@ -73,6 +77,7 @@ async fn accounts(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
         "expires": r.expires.map(iso), "devices": r.devices,
         "lifetime": r.kind.as_deref() == Some("paid") && r.expires.is_some_and(|e| e >= billing::LIFETIME_EXPIRES),
         "last_seen": r.last_seen.map(iso), "mac": r.mac.map(|m| m.trim_matches([' ', '·']).to_string()).filter(|m| !m.is_empty()),
+        "state": r.state,
     })).take(50).collect();
     Ok(Json(json!({ "accounts": rows, "more": more })).into_response())
 }
