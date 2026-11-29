@@ -235,14 +235,8 @@ struct OptionChip: View {
         .padding(.horizontal, 11).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        .overlay {
-            if chosen {
-                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 1)
-            }
-        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(DS.spring, value: chosen)
     }
 }
 

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+import SluiceCodexShared
 @testable import SluiceApp
 
 /// Hosts every page in a real window (AppKit controls included) and compares each with its
@@ -74,6 +75,7 @@ final class PageSnapshotTests: XCTestCase {
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
             ("rules", AnyView(RuleView())),
+            ("rules-selection", AnyView(RuleView(previewSelection: [3, 4, 6]))),
             ("guard", AnyView(EgressGuardPage())),
             ("logs", AnyView(LogsView())),
             ("dns", AnyView(DNSView())),
@@ -83,6 +85,10 @@ final class PageSnapshotTests: XCTestCase {
             // path (shown on the page; /var/empty holds nothing) and fixed usage at a fixed time.
             ("extensions", AnyView(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
                                                   tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow))
+                                        .defaultAppStorage(Self.featuresOn(defaults)))),
+            // The ChatGPT account in use past the alert line, with a roomier saved account to go to.
+            ("extensions-quota", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
+                                                        tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow))
                                         .defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
@@ -137,6 +143,12 @@ final class PageSnapshotTests: XCTestCase {
             }.padding(24).frame(width: 760, alignment: .leading))),
             ("status-orbs", AnyView(Self.statusOrbs())),
             ("notices", AnyView(Self.notices())),
+            ("quota-alert-editor", AnyView(Self.quotaAlertEditors())),
+            ("reorder-drag", AnyView(Self.reorderDrag())),
+            ("loading", AnyView(VStack(alignment: .leading, spacing: 20) {
+                LoadingRows(label: "正在加载规则…", rows: 5).frame(width: 760).glass()
+                LoadingCards(label: "正在读取策略组…", count: 3).frame(width: 860)
+            }.padding(24).background(DS.sheet))),
             ("events", AnyView(Self.eventList())),
             ("guide", AnyView(GuideWindow().frame(width: 420, height: 640))),
             ("interaction-states", AnyView(Self.interactionStates())),
@@ -169,6 +181,8 @@ final class PageSnapshotTests: XCTestCase {
             ("add-node", AnyView(AddNodeSheet())),
             ("add-external-node", AnyView(ExternalNodeSheet(node: ExternalNode(name: "我的工具", exec: "/usr/local/bin/tool", args: "-c /Users/me/tool.json", port: 7890)))),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
+            ("group-editor-members", AnyView(GroupConfigSheet(group: { var group = StructuredConfig.Group(); group.name = "Proxy"; group.type = "select"
+                group.members = ["HK", "DIRECT", "REJECT", "Proxy"]; return group }(), isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
             ("diagnostics", AnyView(SendDiagnosticsSheet())),
             ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
@@ -253,6 +267,22 @@ final class PageSnapshotTests: XCTestCase {
         .padding(24).frame(width: 1180, alignment: .leading)
     }
 
+    /// Two saved ChatGPT accounts: the one in use nearly out of its five-hour quota.
+    static func codexNearLimit() -> CodexSnapshot {
+        // The page judges against the real clock, so the windows reset from now.
+        let now = Date()
+        func account(_ id: String, _ email: String, session: Double, week: Double) -> CodexAccount {
+            var account = CodexAccount(id: id, label: email, email: email, workspace: id, plan: "plus")
+            account.usage = [CodexQuota(name: "primary", usedPercent: session, windowMinutes: 300, resetsAt: now.addingTimeInterval(5_430)),
+                             CodexQuota(name: "secondary", usedPercent: week, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(300_000))]
+            account.checkedAt = tokenNow.addingTimeInterval(-120)
+            return account
+        }
+        return CodexSnapshot(accounts: [account("a", "aurora@example.com", session: 93, week: 41),
+                                        account("b", "alex@example.com", session: 12, week: 30)],
+                             currentID: "a", desktopRunning: true, credentialWarning: nil)
+    }
+
     /// The bell's event list with the kinds of events people meet: a quota alert, a leak, a core
     /// that ended, an action that failed, a subscription update and a status line.
     @MainActor static func eventList() -> some View {
@@ -267,6 +297,41 @@ final class PageSnapshotTests: XCTestCase {
         let text = ClaudeQuotaWatch.text(advice, label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, now: at)
         _ = events.post(NoticeCatalog.claudeQuota(title: text.title, reason: text.hint, exhausted: false, key: advice.identity), now: at)
         return AppEventsView(events: events, showLogs: {}).fixedSize(horizontal: true, vertical: false).padding(12).background(DS.sheet)
+    }
+
+    /// A drag in the middle: two rows picked up together (faded), the slot open where they would
+    /// land, with its insertion line, and the image under the pointer.
+    static func reorderDrag() -> some View {
+        let rows = ["DOMAIN-SUFFIX  apple.com", "DOMAIN-SUFFIX  icloud.com", "DOMAIN-KEYWORD  google",
+                    "GEOIP  CN", "RULE-SET  OpenAI", "FINAL"]
+        let state = ReorderState(dragging: [2, 3], gap: 5)
+        return HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, title in
+                    HStack { Text(verbatim: "\(index + 1)").font(DS.codeSmall).foregroundStyle(DS.ink3).frame(width: 24, alignment: .leading)
+                        Text(verbatim: title).font(DS.code); Spacer() }
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(index % 2 == 1 ? DS.zebra : .clear)
+                        .reorderRow(list: "preview", id: index + 1, index: index, count: rows.count, state: .constant(state), accepts: true,
+                                    moving: nil, allows: { _, _ in true }, perform: { _, _ in false },
+                                    preview: { _ in ReorderPreview(title: "", count: 0) })
+                }
+            }
+            .frame(width: 420).glass()
+            ReorderPreview(title: "DOMAIN-SUFFIX,icloud.com", count: 2)
+        }
+        .padding(24).background(DS.sheet)
+    }
+
+    /// The alert line's popover: on at 90%, on at 82% under the pointer, and off (the line kept).
+    static func quotaAlertEditors() -> some View {
+        HStack(alignment: .top, spacing: 20) {
+            QuotaAlertEditor(threshold: .constant(90), storageKey: "snapshot.quota", changed: {})
+            QuotaAlertEditor(threshold: .constant(82), storageKey: "snapshot.quota", changed: {}).environment(\.previewHover, true)
+            QuotaAlertEditor(threshold: .constant(0), storageKey: "snapshot.quota", changed: {})
+        }
+        .background(DS.sheet).environment(\.onCard, true)
+        .padding(20)
     }
 
     /// The in-page notices in their real uses: a quota near its line and used up (accounts page),

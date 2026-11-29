@@ -284,7 +284,7 @@ struct UpdateView: View {
                         .frame(width: 26, height: 26).background(badge.1, in: Circle())
                         .overlay(Circle().strokeBorder(DS.page, lineWidth: 2.5))
                         .offset(x: 28, y: 28)
-                        .transition(.scale.combined(with: .opacity))
+                        .transition(.float)
                 }
             }
             .frame(height: 92)

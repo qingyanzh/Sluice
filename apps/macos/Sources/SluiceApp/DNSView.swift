@@ -84,6 +84,7 @@ private struct DNSCacheView: View {
             .scrollContentBackground(.hidden)
             .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
             .opacity(rows.isEmpty ? 0 : 1)
+            .animation(DS.highlight, value: rows.isEmpty)
             .overlay {
                 if core.state != .running {
                     if core.state == .starting {
@@ -94,7 +95,8 @@ private struct DNSCacheView: View {
                                    action: ("开启系统代理", { core.setSystemProxy(true) }))
                     }
                 } else if !loaded && loadError == nil {
-                    ProgressView("正在加载 DNS 缓存…").font(DS.small)
+                    LoadingRows(label: "正在加载 DNS 缓存…", columns: [0.45, 0.35, 0.20])
+                        .frame(maxHeight: .infinity, alignment: .top).padding(.top, 28).transition(.opacity)
                 } else if rows.isEmpty {
                     if let loadError {
                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取 DNS 缓存",

@@ -422,8 +422,9 @@ which pushed the sidebar under the title bar).
 - A system proxy enabled while the core is stopped is a warning in every
   pane, including its status chip in Settings. State colour must reflect the
   effect on connectivity, not just the switch position.
-- Use `DS.spring` for pressed and selection motion. Respect the system Reduce
-  Motion preference for pane transitions.
+- Motion follows "Controls, colour hierarchy and motion → Motion": presses through
+  `pressFeedback`, hover and selection through `DS.highlight`. Respect the system Reduce
+  Motion preference.
 
 ## Controls, colour hierarchy and motion
 
@@ -568,10 +569,36 @@ settles in once and holds still until the control is used or the step is done.
 
 Motion:
 
-- `DS.spring` for press, selection, expand and collapse, and for values that change in
-  place (titles with `.contentTransition(.opacity)`, symbols with `.symbolEffect(.replace)`).
-- `.easeOut(duration: 0.2)` for badges changing text; `.transition(.opacity)` for notices
-  appearing and leaving. Nothing slides in from off screen.
+- One motion per kind of feedback, so every list and button answers the same way:
+  - **Press**: `pressFeedback(isPressed, scale:, fade:)` — a spring that covers only the sink
+    and fade. Never `.animation(value: isPressed)` on a whole button: it also animated the
+    selection the click made, so one list faded while the next snapped.
+  - **Hover and selection**: `DS.highlight` (a 0.15 s ease-out, no overshoot). `rowHighlight`
+    fades its own layers, so a list needs no animation of its own; a hover or selection tint
+    elsewhere uses `.animation(DS.highlight, value:)`, never a spring or a duration of its own.
+  - **Where you are** (the sidebar's selection, a segmented thumb): slides (`matchedGeometryEffect`,
+    `DS.slide`), the only selections that move.
+  - In lists whose rows are regular at rest, the chosen row's title takes the strong weight
+    (`labelStrong`, `navigationSelected`); option cards and the command palette, whose titles
+    are strong at rest, and table rows keep their weight.
+  `DesignTokenLintTests.testFeedbackUsesTheSharedMotion` fails on a press or hover animation
+  of its own.
+  - **A figure changing in place** (a rate, a count, a latency, a share): `liveFigure(value)` —
+    its digits roll to the new value, up or down as it moved, once per change
+    (`DS.figureChange`). No count-up drawn frame by frame, no fade.
+  - **Loading**: a list or a page of cards shows `LoadingRows` / `LoadingCards` — quiet bars in
+    the shape (and columns) of what is coming, under one line with a small spinner — and the
+    content fades in where they were. No shimmer: the spinner is the only motion. A
+    background refresh of content already shown keeps it and shows progress in place.
+  - Reordering is `reorderRow` (Browsing and editing). `testListsAndFiguresMoveTheSharedWay`
+    fails on `onMove`, a drop onto a row, or a figure animated another way.
+- `DS.spring` for expand and collapse, and for values that change in place (titles with
+  `.contentTransition(.opacity)`, symbols with `.symbolEffect(.replace)`).
+- Appearing and leaving, three ways: in-flow content (a notice, a banner, the settings a choice
+  opens) uses `.reveal` — it fades in and settles 6 pt into place while the layout opens around
+  it; a mark or a floating bar (a count badge, the undo bar, a ring) uses `.float` — it fades in
+  from 92 %; content swapped in place uses `.opacity`. Nothing slides a block its own height or
+  pops from nothing; only page changes slide. `testAppearingUsesTheSharedTransitions` checks it.
 - A control that triggers background work keeps its place and size; show progress in
   place (`ProgressView().controlSize(.mini)` inside the button) instead of moving the layout.
 - Respect Reduce Motion: value interpolation stops.
@@ -710,8 +737,16 @@ Copy is short and plain: a label or a phrase, no full stops; separate clauses wi
 
 - Lists of entries open the editor from the row (a chevron says so) and keep the rest on
   right-click; no column of buttons on every row (`ProfileConfigSection`'s `EntryRow`). The
-  rules list selects like Finder: click or ↑/↓ selects, Return edits, ⌫ deletes; the rule a
-  test hits or a request opens at becomes the selection.
+  rules list selects like Finder: click or ↑/↓ selects, ⌘-click adds, ⇧-click extends, ⌘A all,
+  Esc none, Return edits, ⌫ deletes the selection (the rows fold away at once); a run of
+  selected rows is one block rounded at its outer corners. The rule a test hits, a request
+  opens at, or a change touches (added, edited, moved) becomes the selection and is scrolled to.
+- Rows are reordered by dragging through `reorderRow` (`ListReorder.swift`), never by dropping
+  "onto" a row: the upper half of a row puts the rows above it, the lower half below it, so up
+  and down behave alike. The rows part to open a slot (`ReorderSlot`) with an `InsertionMarker`
+  in it, a slot that is not a place to go shows nothing, the dragged rows fade, the drag image
+  (`ReorderPreview`) names the first row and how many go, a drag that starts on a selected row
+  carries the selection, and on drop the rows slide to where they landed before the save.
 - The menu bar's 代理 menu holds the everyday actions with shortcuts: 系统代理 ⌥⌘S, 出站模式
   ⌥⌘1–3, 测试延迟 ⌘T, 重新载入配置 ⌘R.
 - In table cells a rule shows its value whole and its type short (`SUFFIX`, `KEYWORD`;

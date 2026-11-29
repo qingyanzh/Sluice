@@ -124,6 +124,7 @@ final class NoticeCatalogTests: XCTestCase {
             C.claudeFolderKept("测试"), C.claudeRestoreFailed(nil), C.claudeSwitchFailed(nil),
             C.claudeSessionsShareFailed(raw: "x"), C.claudeSessionsSetAside(2), C.claudeSessionsUnsaved(3, raw: "x"),
             C.claudeQuota(title: "Claude 额度即将用尽", reason: nil, exhausted: false, key: "k"),
+            C.codexQuota(title: "ChatGPT 五小时额度即将用完", reason: nil, exhausted: false, key: "k"),
         ]
     }
 }

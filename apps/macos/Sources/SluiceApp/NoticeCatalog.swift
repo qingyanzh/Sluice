@@ -42,7 +42,7 @@ enum NoticeCode: String, CaseIterable {
     case updateAvailable = "app.update_available", updateReady = "app.update_ready", updateInstalled = "app.update_installed"
     case updateCheckFailed = "app.update_check_failed", crashReported = "app.crash_reported"
     case claudeFolderKept = "app.claude_folder_kept", claudeRestoreFailed = "app.claude_restore_failed"
-    case claudeSwitchFailed = "app.claude_switch_failed", claudeQuota = "app.claude_quota"
+    case claudeSwitchFailed = "app.claude_switch_failed", claudeQuota = "app.claude_quota", codexQuota = "app.codex_quota"
     case claudeSessionsShareFailed = "app.claude_sessions_share_failed"
     case claudeSessionsSetAside = "app.claude_sessions_set_aside", claudeSessionsUnsaved = "app.claude_sessions_unsaved"
 
@@ -452,6 +452,9 @@ enum NoticeCatalog {
     }
     static func claudeQuota(title: String, reason: String?, exhausted: Bool, key: String) -> AppNotice {
         AppNotice(code: .claudeQuota, subject: key, level: exhausted ? .error : .warning, title: title, reason: reason)
+    }
+    static func codexQuota(title: String, reason: String?, exhausted: Bool, key: String) -> AppNotice {
+        AppNotice(code: .codexQuota, subject: key, level: exhausted ? .error : .warning, title: title, reason: reason)
     }
 }
 

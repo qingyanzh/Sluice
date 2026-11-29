@@ -36,6 +36,10 @@ struct GroupConfigSheet: View {
     @State private var nodeSelection: Set<String> = []
     @State private var choosingMembers = false
     @State private var memberSelection: Set<String> = []
+    /// Drags reordering the members and the network conditions (`ListReorder`).
+    @State private var memberDrag = ReorderState()
+    @State private var conditionDrag = ReorderState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var title: String { isNew ? "新建策略组" : "编辑策略组" }
 
@@ -115,7 +119,7 @@ struct GroupConfigSheet: View {
                                                                                   set: { group.setTolerance($0) })).frame(width: 120)
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.reveal)
             }
             if group.type.lowercased() == "smart" {
                 SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
@@ -187,16 +191,24 @@ struct GroupConfigSheet: View {
             }
             Text("从上到下使用第一个命中的出口，没有匹配项或无法读取网络信息时使用默认出口，SSID/BSSID 支持 * 和 ?，TYPE 为 WIFI、WIRED 或 CELLULAR")
                 .font(DS.small).foregroundStyle(DS.ink2)
-            List {
-                ForEach(Array(group.networkMappings.enumerated()), id: \.offset) { index, _ in
-                    networkConditionRow(index)
+            // Ordered: the first that matches wins. Dragged like every reorderable list (`reorderRow`).
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    let count = group.networkMappings.count
+                    ForEach(Array(group.networkMappings.enumerated()), id: \.offset) { index, _ in
+                        networkConditionRow(index)
+                            .reorderRow(list: "conditions", id: index, index: index, count: count, state: $conditionDrag, accepts: count > 1,
+                                        moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(0..<count), moving: ids, gap: gap) != nil },
+                                        perform: { ids, gap in
+                                            guard let order = ListReorder.reordered(Array(0..<count), moving: ids, gap: gap) else { return false }
+                                            let conditions = group.networkMappings
+                                            group.networkMappings = order.map { conditions[$0] }
+                                            return true
+                                        },
+                                        preview: { _ in ReorderPreview(title: String(format: L("条件 %lld"), index + 1), count: 1) })
+                    }
                 }
-                .onMove { from, to in
-                    var conditions = group.networkMappings
-                    conditions.move(fromOffsets: from, toOffset: to)
-                    group.networkMappings = conditions
-                }
-            }.scrollBarRoom().listStyle(.plain).scrollContentBackground(.hidden)
+            }.scrollBarRoom()
             Text("系统可能要求定位权限才能提供 Wi-Fi 名称，读取不到的条件不会匹配，可用路由器地址或本地 IP 网段作为替代条件")
                 .font(DS.caption).foregroundStyle(DS.ink3)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -400,14 +412,26 @@ struct GroupConfigSheet: View {
                 .rowHighlight(selected: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .transition(.opacity)
             }
-            List {
-                ForEach(Array(group.members.enumerated()), id: \.element) { index, member in
-                    memberRow(member, index: index)
-                        .listRowSeparator(.hidden)
+            // Members are tried in order: dragged like every reorderable list (`reorderRow`); while
+            // choosing several, a drag carries the chosen ones.
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    let members = group.members
+                    ForEach(Array(members.enumerated()), id: \.element) { index, member in
+                        memberRow(member, index: index)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .reorderRow(list: "members", id: index, index: index, count: members.count, state: $memberDrag, accepts: members.count > 1,
+                                        moving: { draggedMembers(from: member, at: index) },
+                                        allows: { ids, gap in ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) != nil },
+                                        perform: { ids, gap in
+                                            guard let order = ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) else { return false }
+                                            withAnimation(reduceMotion ? nil : DS.spring) { group.members = order.map { members[$0] } }
+                                            return true
+                                        },
+                                        preview: { ids in ReorderPreview(title: subscriptionNodeLabel(member), count: ids.count) })
+                    }
                 }
-                .onMove { from, to in group.members.move(fromOffsets: from, toOffset: to) }
             }.scrollBarRoom()
-            .listStyle(.plain).scrollContentBackground(.hidden)
             .overlay {
                 if group.members.isEmpty && group.sources.isEmpty {
                     VStack(spacing: 6) {
@@ -420,6 +444,13 @@ struct GroupConfigSheet: View {
         .padding(12)
         .animation(group.members.count < 20 ? DS.spring : nil, value: group.members)
         .animation(DS.spring, value: group.sources)
+    }
+
+    /// What a drag started on a member moves: the chosen members when choosing several and it
+    /// is one of them, else the member itself (as positions in the list).
+    private func draggedMembers(from member: String, at index: Int) -> Set<Int> {
+        guard choosingMembers, memberSelection.contains(member) else { return [index] }
+        return Set(group.members.indices.filter { memberSelection.contains(group.members[$0]) })
     }
 
     private func memberRow(_ member: String, index: Int) -> some View {

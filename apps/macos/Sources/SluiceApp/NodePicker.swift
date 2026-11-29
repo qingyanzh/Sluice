@@ -375,7 +375,7 @@ struct ExitFinderResults: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(DS.spring, value: on)
+        .animation(DS.highlight, value: on)
     }
 
 }

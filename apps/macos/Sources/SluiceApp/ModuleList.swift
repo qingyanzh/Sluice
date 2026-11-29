@@ -220,6 +220,9 @@ struct ModulesView: View {
     @State private var editing: ModuleEntry?
     @State private var error: String?
     @State private var busy = false
+    /// A drag reordering the modules (`ListReorder`).
+    @State private var drag = ReorderState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
@@ -232,12 +235,24 @@ struct ModulesView: View {
                                action: (L("添加模块"), { adding = true }))
                         .frame(height: 220).glass()
                 }
+                // Earlier modules win: a card is dragged above or below another (`reorderRow`).
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1,
                                toggle: { set(index) { $0.enabled.toggle() } },
                                edit: { editing = entry },
                                move: { offset in move(index, by: offset) },
                                remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
+                        .reorderRow(list: "modules", id: index, index: index, count: entries.count, state: $drag,
+                                    accepts: entries.count > 1 && core.canChangeProfile && !busy,
+                                    moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) != nil },
+                                    perform: { ids, gap in
+                                        guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
+                                        let current = entries
+                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
+                                        save(entries)
+                                        return true
+                                    },
+                                    preview: { _ in ReorderPreview(title: entry.name, count: 1) })
                 }
                 PageFootnote(text: "模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。")
             }
@@ -381,7 +396,7 @@ private struct ModuleCard: View {
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
-        .animation(DS.spring, value: hovering)
+        .animation(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
         .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)

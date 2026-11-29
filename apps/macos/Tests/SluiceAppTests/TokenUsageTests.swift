@@ -311,3 +311,31 @@ extension TokenUsageTests {
         XCTAssertEqual(TokenUsageStore.claudeAccountKey(try XCTUnwrap(recovered.first), timeline: timeline), "B")
     }
 }
+
+final class TokenReportCacheTests: XCTestCase {
+    /// A redraw (same events, same attribution) takes the report from the cache; new events or a
+    /// new attribution make it again, and the result is the same as making it directly.
+    @MainActor func testReportsAreMadeOncePerChange() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = TokenEvent(date: now.addingTimeInterval(-600), source: "cli", model: "m", account: nil, id: "1",
+                               counts: TokenCounts(input: 1, cacheRead: 2, cacheWrite: 3, output: 4))
+        let store = TokenUsageStore(events: [.claude: [event]], now: now)
+        await store.refresh()
+        var made = 0
+        let first = store.report(.claude, key: "k") { _ in made += 1; return "x" }
+        _ = store.report(.claude, key: "k") { _ in made += 1; return "x" }
+        XCTAssertEqual(made, 1)
+        XCTAssertEqual(first, TokenReport.make([event], tool: .claude, now: now) { _ in "x" })
+        _ = store.report(.claude, key: "other") { _ in made += 1; return "y" }
+        XCTAssertEqual(made, 2)
+        XCTAssertEqual(store.weekTotal(.claude, key: "a") { _ in true }, 10)
+    }
+
+    func testBucketSearchFindsTheLastStartAtOrBefore() {
+        let starts = [10, 20, 30].map { Date(timeIntervalSince1970: $0) }
+        XCTAssertNil(TokenReport.lastStart(starts, atOrBefore: Date(timeIntervalSince1970: 5)))
+        XCTAssertEqual(TokenReport.lastStart(starts, atOrBefore: Date(timeIntervalSince1970: 20)), 1)
+        XCTAssertEqual(TokenReport.lastStart(starts, atOrBefore: Date(timeIntervalSince1970: 29)), 1)
+        XCTAssertEqual(TokenReport.lastStart(starts, atOrBefore: Date(timeIntervalSince1970: 99)), 2)
+    }
+}

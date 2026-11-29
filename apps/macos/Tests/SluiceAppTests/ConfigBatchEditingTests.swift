@@ -84,17 +84,4 @@ final class ConfigBatchEditingTests: XCTestCase {
         XCTAssertEqual(document.rules.map { $0.value.value }, ["d.test", "a.test", "c.test", "", "b.test"], "no target means the end")
     }
 
-    /// Dragging a rule in the “规则” page list puts it in front of the rule dropped on; FINAL
-    /// takes drops but never moves itself.
-    func testARuleDraggedOntoAnotherGoesInFrontOfIt() throws {
-        let text = "[Rule]\nDOMAIN,a.example,DIRECT\nDOMAIN,b.example,DIRECT\nDOMAIN,c.example,DIRECT\nFINAL,DIRECT\n"
-        let rules = StructuredConfig(text).rules
-        let edit = { (index: Int) in InlineRuleEdit(line: rules[index].id, rule: rules[index].value, snapshot: text) }
-        let moved = try XCTUnwrap(InlineRuleEdit.reordering(edit(2), before: edit(0)))
-        XCTAssertEqual(StructuredConfig(moved).rules.map(\.value.value), ["c.example", "a.example", "b.example", ""])
-        let last = try XCTUnwrap(InlineRuleEdit.reordering(edit(0), before: edit(3)))
-        XCTAssertEqual(StructuredConfig(last).rules.map(\.value.value), ["b.example", "c.example", "a.example", ""])
-        XCTAssertNil(InlineRuleEdit.reordering(edit(3), before: edit(0)), "FINAL stays last")
-        XCTAssertNil(InlineRuleEdit.reordering(edit(1), before: edit(1)))
-    }
 }

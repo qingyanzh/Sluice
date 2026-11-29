@@ -177,7 +177,7 @@ private struct GuideAnchorRing: ViewModifier {
                 if on { GuideRing().transition(.opacity) }
             }
             .simultaneousGesture(TapGesture().onEnded { if on { core.guideFocus = nil } })
-            .animation(.easeOut(duration: 0.2), value: on)
+            .animation(DS.highlight, value: on)
     }
 }
 

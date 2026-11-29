@@ -11,7 +11,7 @@ struct UpdateSettingsCard: View {
                 HStack(spacing: 10) {
                     if let version = updater.availableVersion {
                         StatusBadge(text: updater.availableReady ? String(format: L("%@ 已下载"), version) : String(format: L("新版本 %@"), version), tone: DS.accent)
-                            .transition(.scale.combined(with: .opacity))
+                            .transition(.float)
                     }
                     checkButton
                 }
