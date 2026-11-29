@@ -187,4 +187,74 @@ final class DesignTokenLintTests: XCTestCase {
         }
         XCTAssertEqual(found, [], "use QuietTextField for a field with a placeholder")
     }
+
+    /// A view's body runs on every redraw (a menu choice, a hover, a live tick). Grouping every
+    /// token event, decoding account JSON or reading the config file there made the accounts
+    /// and requests pages stutter; these go through the caches instead (`TokenUsageStore.report`,
+    /// `weekTotal(_:key:matching:)`, `DecodedJSON`, `ClaudeAccountTimeline.current`).
+    func testViewsDoNoHeavyWorkWhileTheyRedraw() throws {
+        let forbidden = ["TokenReport.make(", "ClaudeAccountTimeline.load()", "decode([ClaudeAccountProfile]",
+                         "decode([String: ClaudeAccountUsageEntry]", "decode([Profile]", "decode([String: UsageEntry]",
+                         "ProfileKind.of(core.readConfig())", "MitmSettings(readConfig())"]
+        let allowed: Set<String> = ["TokenUsage.swift", "TokenUsageView.swift", "AccountUsageRefresh.swift", "ClaudeQuotaAlert.swift", "MitmSettings.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) && text.contains(": View {") {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where forbidden.contains(where: line.contains) {
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use the cached report, decoder or config")
+    }
+
+    /// One motion per kind of feedback (docs/design-language.md, "Motion"): a press sinks through
+    /// `pressFeedback`, whose animation covers only the press (an `.animation(value: isPressed)` on
+    /// a whole button also animated the selection the click made, so one list faded while the
+    /// next snapped); hover and selection fade with `DS.highlight`, never a spring or a duration
+    /// of their own.
+    func testFeedbackUsesTheSharedMotion() throws {
+        let press = try NSRegularExpression(pattern: #"\.animation\([^)]*\)?[^)]*value: configuration\.isPressed|\.scaleEffect\(configuration\.isPressed"#)
+        let hover = try NSRegularExpression(pattern: #"\.animation\((\.easeOut\(duration: [0-9.]+\)|\.easeInOut\(duration: [0-9.]+\)|DS\.spring), value: (hover|hovering|hovered|selected|isSelected|chosen)\)"#)
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() {
+                let range = NSRange(line.startIndex..., in: line)
+                if press.firstMatch(in: line, range: range) != nil || hover.firstMatch(in: line, range: range) != nil {
+                    found.append("\(name):\(number + 1)")
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "use pressFeedback for presses and DS.highlight for hover and selection")
+    }
+
+    /// Reorderable lists all drag the same way (`reorderRow`: above or below the row, a parting
+    /// slot with an insertion line, the selection along), and live figures all move the same way
+    /// (`liveFigure`). The system `onMove`, a drop "onto" a row and a figure animated on its own
+    /// each gave one list or number a behaviour the others did not have.
+    func testListsAndFiguresMoveTheSharedWay() throws {
+        let forbidden = [".onMove {", ".onMove(perform", ".dropDestination(", ".draggable(", "contentTransition(.numericText", "AnimatedMetricNumber"]
+        let allowed: Set<String> = ["ListReorder.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where forbidden.contains(where: line.contains) {
+                if name == "Components.swift", line.contains(".numericText(value: value)") { continue }
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use reorderRow for reordering and liveFigure for changing figures")
+    }
+
+    /// Things appear one of three ways (docs/design-language.md, "Motion"): in-flow content with
+    /// `.reveal`, marks and floating bars with `.float`, content swapped in place with `.opacity`.
+    /// Sliding a block from its own top edge or popping a badge from nothing gave each its own.
+    func testAppearingUsesTheSharedTransitions() throws {
+        let forbidden = try NSRegularExpression(pattern: #"\.transition\([^)]*(\.move\(edge: \.(top|bottom)\)|\.scale)"#)
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where forbidden.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use .reveal, .float or .opacity")
+    }
 }

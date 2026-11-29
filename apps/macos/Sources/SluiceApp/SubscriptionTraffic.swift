@@ -270,6 +270,7 @@ struct SubscriptionTrafficLayout: View {
                 }
                 VStack(spacing: 0) {
                     Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figure(26)).monospacedDigit()
+                        .liveFigure(remaining.map { (100 - $0).rounded() } ?? -1)
                         .foregroundStyle(remaining == nil ? DS.ink3 : tint)
                     Text(remaining == nil ? "" : "% 已用").font(DS.caption).foregroundStyle(DS.ink3)
                 }
@@ -281,7 +282,7 @@ struct SubscriptionTrafficLayout: View {
                     Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                     if let used = status?.used, let plan = status?.total, plan > 0 {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(SubscriptionFormat.bytes(used)).font(DS.figure(18)).monospacedDigit()
+                            Text(SubscriptionFormat.bytes(used)).font(DS.figure(18)).monospacedDigit().liveFigure(Double(used))
                             Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
                         }
                         Text(used >= plan ? L("已用完") : L("剩余 \(SubscriptionFormat.bytes(plan - used))"))

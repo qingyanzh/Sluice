@@ -51,6 +51,7 @@ struct ExtensionsView: View {
     @State private var page = ExtensionPage.chatGPT
     @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
     @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
+    @AppStorage(CodexQuotaAdvisor.thresholdKey) private var quotaThreshold = QuotaAlertLine.defaultThreshold
 
     /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
     @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil) {
@@ -125,6 +126,11 @@ struct ExtensionsView: View {
                         Button("取消等待") { manager.cancel() }.glassButton()
                     }
                 }
+                if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
+                   let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
+                    QuotaAlertNotice(advice: advice, label: { CodexQuotaAdvisor.label($0, in: manager.snapshot) },
+                                     switchAccount: switchTarget(advice).map { account in { switching = account } })
+                }
                 if manager.installed && manager.enabled { accountsSection }
             }
             // Read from Codex's own logs: shown with or without the extension.
@@ -136,16 +142,36 @@ struct ExtensionsView: View {
 
     private var savedAccounts: [CodexAccount] { manager.snapshot?.accounts ?? [] }
 
+    /// The suggested account, when the page can switch to it now.
+    private func switchTarget(_ advice: QuotaAdvice) -> CodexAccount? {
+        guard let id = advice.target, let snapshot = manager.snapshot,
+              CodexAccountSwitching.canSwitch(to: id, in: snapshot) else { return nil }
+        return snapshot.accounts.first { $0.id == id }
+    }
+
+    /// What attributes the token logs to saved accounts; the figures are worked out again only
+    /// when it (or the logs) changes, not on every redraw (a quota reading, a menu choice).
+    private var attributionKey: String {
+        var hasher = Hasher()
+        for account in savedAccounts {
+            hasher.combine(account.id); hasher.combine(account.label); hasher.combine(account.email)
+            hasher.combine(account.workspace); hasher.combine(account.usesAPIKey)
+        }
+        return String(hasher.finalize())
+    }
+
     private var codexTokens: TokenReport {
         let accounts = savedAccounts
-        return TokenReport.make(tokens.events[.codex] ?? [], tool: .codex, now: tokens.now()) { TokenUsageStore.codexAccount($0, accounts: accounts) }
+        return tokens.report(.codex, key: attributionKey) { TokenUsageStore.codexAccount($0, accounts: accounts) }
     }
 
     /// This account's tokens, when its sessions can be told from the other saved accounts'.
     private func codexTokenNote(_ account: CodexAccount) -> String? {
         guard tokenFeature, tokens.updatedAt != nil, !account.usesAPIKey else { return nil }
         let accounts = savedAccounts
-        return TokenReport.tokens(tokens.weekTotal(.codex) { TokenUsageStore.isCodexAccount($0, account, among: accounts) })
+        return TokenReport.tokens(tokens.weekTotal(.codex, key: account.id + "|" + attributionKey) {
+            TokenUsageStore.isCodexAccount($0, account, among: accounts)
+        })
     }
 
     private var accountsSection: some View {
@@ -155,7 +181,8 @@ struct ExtensionsView: View {
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                                 add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
                                 refresh: { try await manager.refreshStatus(); return .refreshed },
-                                open: { manager.openDesktop() })
+                                open: { manager.openDesktop() },
+                                extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }))
             if let warning = manager.snapshot?.credentialWarning {
                 Text(L(warning)).font(DS.small).foregroundStyle(DS.warn).textSelection(.enabled)
             }

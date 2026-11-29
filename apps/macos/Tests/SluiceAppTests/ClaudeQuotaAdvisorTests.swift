@@ -1,4 +1,5 @@
 import XCTest
+import SluiceCodexShared
 import SluiceClaudeShared
 @testable import SluiceApp
 
@@ -85,5 +86,34 @@ final class ClaudeQuotaAdvisorTests: XCTestCase {
         watch.evaluate(active: "default", keys: ["default", "a"], usage: ["default": entry(session: 0, week: 50), "a": usage["a"]!], now: now)
         XCTAssertEqual(delivered.count, 2)
         AppEvents.shared.remove([.claudeQuota])
+    }
+}
+
+final class QuotaAlertLineTests: XCTestCase {
+    func testTheLineIsAnyWholePercentInRangeOrOff() throws {
+        XCTAssertEqual(QuotaAlertLine.clamped(0), 0)
+        XCTAssertEqual(QuotaAlertLine.clamped(-5), 0)
+        XCTAssertEqual(QuotaAlertLine.clamped(12), 50)
+        XCTAssertEqual(QuotaAlertLine.clamped(87), 87)
+        XCTAssertEqual(QuotaAlertLine.clamped(100), 99)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "QuotaAlertLineTests"))
+        defaults.removePersistentDomain(forName: "QuotaAlertLineTests")
+        XCTAssertEqual(QuotaAlertLine.threshold("k", defaults), 90)
+        defaults.set(87, forKey: "k")
+        XCTAssertEqual(QuotaAlertLine.threshold("k", defaults), 87)
+        defaults.set(140, forKey: "k")
+        XCTAssertEqual(QuotaAlertLine.threshold("k", defaults), 99)
+        defaults.set(0, forKey: "k")
+        XCTAssertEqual(QuotaAlertLine.threshold("k", defaults), 0)
+    }
+
+    /// A custom line (not one of the common ones) decides as the common ones do.
+    func testACustomLineDecides() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var account = CodexAccount(id: "a", label: "a", email: "a", workspace: "w")
+        account.usage = [CodexQuota(name: "primary", usedPercent: 87, windowMinutes: 300, resetsAt: now.addingTimeInterval(600))]
+        let snapshot = CodexSnapshot(accounts: [account], currentID: "a", desktopRunning: true, credentialWarning: nil)
+        XCTAssertNotNil(CodexQuotaAdvisor.advice(snapshot, threshold: 87, now: now))
+        XCTAssertNil(CodexQuotaAdvisor.advice(snapshot, threshold: 88, now: now))
     }
 }

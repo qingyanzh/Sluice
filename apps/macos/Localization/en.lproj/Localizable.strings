@@ -2381,10 +2381,10 @@
 "可切换到 %@（剩余 %lld%%）" = "Switch to %@ (%lld%% left)";
 "其他已保存账号的额度也不足" = "The other saved accounts are low on quota too";
 "额度提醒" = "Quota alert";
-"用到 %lld%% 时" = "At %lld%% used";
 "额度提醒 %lld%%" = "Quota alert %lld%%";
 "额度提醒已关闭" = "Quota alert off";
-"当前账号的五小时或周额度用到这个比例时提醒，并推荐额度最多的账号" = "Alerts when the 5-hour or weekly quota of the account in use reaches this share, and suggests the account with the most quota left";
+"%@ %@已用完" = "%@ %@ used up";
+"%@ %@即将用完" = "%@ %@ almost used up";
 
 "无法识别模板的默认规则，请刷新后重试" = "Could not identify the template’s final rule. Refresh and try again.";
 "第 %lld 个条件的选项无法识别" = "Unrecognized option in condition %lld.";
@@ -3072,7 +3072,6 @@
 "已删除 %@" = "Deleted %@";
 "已删除「%@」" = "Deleted “%@”";
 "设备分流" = "Route This Device";
-"双击或按 Return 编辑本地规则，⌫ 删除，拖动可移动，右键可插入" = "Double-click or press Return to edit a local rule, ⌫ to delete; drag to move, right-click to insert";
 "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用" = "Double-click or press Return to edit a local rule; turn off source rules from the context menu";
 "已切换到其他配置，无法撤销" = "Switched to another profile; cannot undo";
 "配置在删除后又被修改，无法撤销" = "The profile changed after the deletion; cannot undo";
@@ -3364,8 +3363,6 @@
 "出口守护部分生效" = "Egress guard partly in effect";
 "仅经系统代理" = "System proxy only";
 "用上方的“开启系统代理”让浏览器和大多数应用经过 Sluice，第一次需要批准辅助程序" = "Use Turn On System Proxy above to send browsers and most apps through Sluice; the helper needs approval the first time";
-"Claude %@已用完" = "Claude %@ used up";
-"Claude %@即将用完" = "Claude %@ almost used up";
 "%@已用完" = "%@ used up";
 "%@即将用完" = "%@ almost used up";
 "%@ 剩余 %lld%%，可切换使用" = "%@ has %lld%% left and can take over";
@@ -3395,3 +3392,20 @@
 "Sluice %@ 已下载" = "Sluice %@ Downloaded";
 "点按后可立即安装，或在退出 Sluice 时自动安装" = "Click to install now, or it installs when Sluice quits";
 "点按查看更新内容" = "Click to see what's new";
+"额度提醒线" = "Quota alert line";
+"常用" = "Common";
+"可设 %lld%%–%lld%%" = "Any of %lld%%–%lld%%";
+"剩余不足 %lld%%" = "Under %lld%% left";
+"用到" = "Alert at";
+"时提醒" = "used";
+"设置当前账号用到多少额度时提醒" = "Set how much of a quota the account in use may use before an alert";
+"当前账号的任一额度用到这条线时提醒，并推荐额度最多的账号" = "Alert when any quota of the account in use reaches this line, and suggest the account with the most left";
+"%lld%%" = "%lld%%";
+"双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" = "Double-click or press Return to edit a local rule; ⌘- or ⇧-click to select several, drag to reorder, ⌫ to delete";
+"删除所选 %lld 条规则" = "Delete %lld Selected Rules";
+"已删除 %lld 条规则" = "Deleted %lld rules";
+"条件 %lld" = "Condition %lld";
+"移到最前" = "Move to Top";
+"移到最后" = "Move to Bottom";
+"将 %lld 条规则移到最前" = "Move %lld Rules to Top";
+"将 %lld 条规则移到最后" = "Move %lld Rules to Bottom";

@@ -254,12 +254,14 @@ struct NodesView: View {
                 }
                 // Nodes added, removed or filtered fade in and out instead of jumping.
                 .animation(DS.spring, value: visible.count)
+                .animation(DS.highlight, value: loaded)
                 .padding(.trailing, DS.gutter).padding(.bottom, DS.gutter)
 
             }
             .overlay {
                 if !loaded && loadError == nil {
-                    ProgressView("正在加载节点…").font(DS.small)
+                    LoadingRows(label: "正在加载节点…", rows: 8, rowHeight: 36, columns: [0.06, 0.54, 0.22, 0.18], zebra: false)
+                        .frame(maxHeight: .infinity, alignment: .top).transition(.opacity)
                 } else if loaded && allRecords.isEmpty && !core.loadingCatalog {
                     EmptyState(icon: "globe.asia.australia", title: "尚未添加代理节点", detail: "添加订阅批量导入节点，或粘贴单个分享链接",
                                action: ("添加订阅", { showAddSub = true }), secondary: ("添加节点", { showAddNode = true }))

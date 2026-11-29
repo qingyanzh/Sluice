@@ -220,7 +220,7 @@ struct PolicyView: View {
                 executionCard(organization)
                 if let error = core.catalogError { ErrorText(raw: error).alertCard(tone: DS.fail) }
                 if core.loadingCatalog && core.strategyGroups.isEmpty {
-                    ProgressView("正在读取策略组…").font(DS.small).frame(maxWidth: .infinity).padding(.vertical, 40)
+                    LoadingCards(label: "正在读取策略组…").transition(.opacity)
                 } else if groups.isEmpty {
                     EmptyState(icon: "square.stack", title: filter.isEmpty ? "暂无策略组" : "没有匹配的策略组",
                                detail: filter.isEmpty ? "新建策略组，从任意订阅挑选节点" : "清除搜索后查看全部策略组",
@@ -245,6 +245,8 @@ struct PolicyView: View {
                 }
                 PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量使用默认出口", action: ("查看规则", { core.requestedPane = .rule }))
             }
+            // The groups fade in where the placeholder cards were.
+            .animation(DS.highlight, value: core.strategyGroups.isEmpty)
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
         }
@@ -291,6 +293,8 @@ struct PolicyView: View {
     /// click opens its members.
     private func groupList(_ groups: [PolicyGroup], organization: PolicyOrganization) -> some View {
         let inUse = PolicyChanges.namesInUse(in: text)
+        // Read once from the config this page already holds, not from disk for every card.
+        let followed = ProfileKind.of(text).followed
         return EqualRowGrid(minimum: 260, spacing: DS.gap) {
             ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
@@ -378,7 +382,6 @@ struct PolicyView: View {
         editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: original ?? StructuredConfig.Group(), originalName: original?.name, knownGroups: core.policyGroups)
     }
     /// The sources whose groups this profile loads on every update (a template or a full import).
-    private var followed: [String] { ProfileKind.of(core.readConfig()).followed }
 
     /// A local version under the source group's own name: everything that uses it keeps
     /// doing so, and it survives updates of the source.

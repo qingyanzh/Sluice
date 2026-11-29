@@ -525,18 +525,32 @@ struct TokenReport: Equatable, Sendable {
                      account: (TokenEvent) -> String?) -> TokenReport {
         let calendar = calendar(base)
         var report = TokenReport()
-        for scale in Scale.allCases {
+        let ranges = Scale.allCases.map { scale in
             let current = calendar.dateInterval(of: scale.component, for: now)?.start ?? calendar.startOfDay(for: now)
-            let starts = (0..<scale.count).reversed().compactMap { calendar.date(byAdding: scale.component, value: -$0, to: current) }
+            return (0..<scale.count).reversed().compactMap { calendar.date(byAdding: scale.component, value: -$0, to: current) }
+        }
+        // Each event is named once (its source and account), not once per scale: the account
+        // may take a search of the account timeline.
+        let earliest = ranges.compactMap(\.first).min() ?? now
+        let latest = now.addingTimeInterval(60)
+        var sourceNames: [String: String] = [:]
+        let shown = events.compactMap { event -> (TokenEvent, String, String)? in
+            guard event.date >= earliest, event.date <= latest else { return nil }
+            let source = sourceNames[event.source] ?? {
+                let name = sourceName(event.source, tool: tool); sourceNames[event.source] = name; return name
+            }()
+            return (event, source, account(event) ?? unattributed)
+        }
+        for (scale, starts) in zip(Scale.allCases, ranges) {
             var maps = Array(repeating: (sources: [String: TokenCounts](), models: [String: TokenCounts](), accounts: [String: TokenCounts]()),
                              count: starts.count)
             var totals = Array(repeating: TokenCounts(), count: starts.count)
-            for event in events where event.date <= now.addingTimeInterval(60) {
-                guard let index = starts.lastIndex(where: { $0 <= event.date }) else { continue }
+            for (event, source, owner) in shown {
+                guard let index = lastStart(starts, atOrBefore: event.date) else { continue }
                 totals[index] += event.counts
-                maps[index].sources[sourceName(event.source, tool: tool), default: TokenCounts()] += event.counts
+                maps[index].sources[source, default: TokenCounts()] += event.counts
                 maps[index].models[event.model, default: TokenCounts()] += event.counts
-                maps[index].accounts[account(event) ?? unattributed, default: TokenCounts()] += event.counts
+                maps[index].accounts[owner, default: TokenCounts()] += event.counts
             }
             let lines = { (map: [String: TokenCounts]) in
                 map.map { Line(name: $0.key, counts: $0.value) }.sorted { ($0.counts.total, $1.name) > ($1.counts.total, $0.name) }
@@ -547,6 +561,16 @@ struct TokenReport: Equatable, Sendable {
             }
         }
         return report
+    }
+
+    /// The index of the last of `starts` (ascending) at or before `date`.
+    static func lastStart(_ starts: [Date], atOrBefore date: Date) -> Int? {
+        var low = 0, high = starts.count
+        while low < high {
+            let middle = (low + high) / 2
+            if starts[middle] <= date { low = middle + 1 } else { high = middle }
+        }
+        return low == 0 ? nil : low - 1
     }
 
     /// How far back the logs are read: the oldest month shown, plus a margin.

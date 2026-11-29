@@ -196,13 +196,18 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
     }
     /// A Claude quota alert; clicking it asks to switch to the suggested account.
     @MainActor func deliverClaudeQuota(title: String, body: String, target: String?) {
+        deliverQuota(service: .claude, title: title, body: body, target: target)
+    }
+    /// A quota alert; clicking it asks to switch to the suggested account of that service.
+    @MainActor func deliverQuota(service: AccountTool, title: String, body: String, target: String?) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let center = UNUserNotificationCenter.current(); center.delegate = self
+        let (identifier, switchKey) = service == .claude ? ("claudeQuota", "claudeSwitch") : ("codexQuota", "codexSwitch")
         Task {
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
             let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
-            if let target { content.userInfo = ["claudeSwitch": target] }
-            try? await center.add(UNNotificationRequest(identifier: "claudeQuota", content: content, trigger: nil))
+            if let target { content.userInfo = [switchKey: target] }
+            try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
         }
     }
     /// A new version of Sluice; clicking it opens the update.
@@ -225,6 +230,10 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
         if let target = response.notification.request.content.userInfo["claudeSwitch"] as? String,
            response.actionIdentifier == UNNotificationDefaultActionIdentifier, OptionalFeature.accounts.isOn() {
             Task { @MainActor in ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target) }
+        }
+        if let target = response.notification.request.content.userInfo["codexSwitch"] as? String,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier, OptionalFeature.accounts.isOn() {
+            Task { @MainActor in CodexDesktopSwitch.confirmAndSwitch(to: target) }
         }
         if let text = response.notification.request.content.userInfo["url"] as? String, let url = URL(string: text), ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
             Task { @MainActor in NSWorkspace.shared.open(url) }

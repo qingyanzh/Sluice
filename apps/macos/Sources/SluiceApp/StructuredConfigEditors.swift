@@ -10,6 +10,8 @@ struct StructuredConfigEditors: View {
     @AppStorage("tableColumnShares") private var columnData = Data()
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
+    /// A drag reordering rows (`ListReorder`).
+    @State private var reorder = ReorderState()
     @State private var batchEdit: BatchEdit?
     @State private var batchError: String?
     @State private var ruleEdit: RuleEdit?
@@ -157,7 +159,7 @@ struct StructuredConfigEditors: View {
                 Divider()
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 2) {
-                        ForEach(rows, id: \.id) { row in
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             HStack(alignment: .top, spacing: 12) {
                                 Toggle("选择此行", isOn: Binding(get: { selection.contains(row.id) }, set: { value in
                                     if value { selection.insert(row.id) } else { selection.remove(row.id) }
@@ -189,11 +191,13 @@ struct StructuredConfigEditors: View {
                             .onTapGesture { selectRow(row.id) }
                             .contextMenu { Button("编辑") { edit(row.id) } }
                             .accessibilityAddTraits(selection.contains(row.id) ? [.isSelected] : [])
-                            // Drag a row (or the selection it belongs to) onto another to put it in front.
-                            .draggable(String(row.id))
-                            .dropDestination(for: String.self) { items, _ in
-                                drop(items, before: row.id)
-                            }
+                            // Drag a row (or the selection it belongs to) above or below another.
+                            .reorderRow(list: "batch-" + section, id: row.id, index: index, count: rows.count, state: $reorder,
+                                        accepts: ["Rule", "Proxy Group"].contains(section),
+                                        moving: { selection.contains(row.id) ? selection : [row.id] },
+                                        allows: { ids, gap in ListReorder.reordered(rows.map(\.id), moving: ids, gap: gap) != nil },
+                                        perform: { ids, gap in drop(ids, at: gap, order: rows.map(\.id)) },
+                                        preview: { ids in ReorderPreview(title: rows.first { ids.contains($0.id) }?.cells.first ?? "", count: ids.count) })
                         }
                     }
                 }.scrollBarRoom()
@@ -242,10 +246,11 @@ struct StructuredConfigEditors: View {
             selection = []; anchor = nil; batchError = nil
         } catch { batchError = error.localizedDescription }
     }
-    /// Rows dropped on `target`: the selection when the dragged row is in it, else that row.
-    private func drop(_ items: [String], before target: Int) -> Bool {
-        guard ["Rule", "Proxy Group"].contains(section), let dragged = items.first.flatMap(Int.init) else { return false }
-        let moving = selection.contains(dragged) ? selection : [dragged]
+    /// Rows `moving` put at `gap` of the list (`order`): in front of the first row after the slot
+    /// that is not moving, or at the end.
+    private func drop(_ moving: Set<Int>, at gap: Int, order: [Int]) -> Bool {
+        guard ["Rule", "Proxy Group"].contains(section), gap >= 0, gap <= order.count else { return false }
+        let target = order[gap...].first { !moving.contains($0) }
         var updated = document
         let moved = updated.moveBatch(moving, before: target, in: section)
         guard moved != moving || updated.serialise() != text else { return false }
@@ -654,8 +659,7 @@ private struct RuleChoiceBody: View {
         configuration.label
             .background { if outlined && !selected && !hovering { shape.strokeBorder(DS.hairline, lineWidth: 0.75) } }
             .rowHighlight(selected: selected, hovering: hovering, in: shape)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
+            .pressFeedback(configuration.isPressed, scale: 0.985)
             .onHover { hovering = $0 }
     }
 }

@@ -225,7 +225,7 @@ struct ActivityView: View {
         return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color, note: "实时") {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    AnimatedMetricNumber(value: Double(total)).font(DS.figureMedium).monospacedDigit()
+                    Text(verbatim: "\(total)").font(DS.figureMedium).monospacedDigit().liveFigure(Double(total))
                     Text("个连接").font(DS.small).foregroundStyle(DS.ink2)
                 }
                 Spacer(minLength: 8)
@@ -233,7 +233,7 @@ struct ActivityView: View {
                     HStack(spacing: 5) {
                         Circle().fill(color).frame(width: 6, height: 6)
                         Text(L(name)).font(DS.caption).foregroundStyle(DS.ink2)
-                        Text("\(count)").font(DS.captionStrong.monospacedDigit())
+                        Text(verbatim: "\(count)").font(DS.captionStrong.monospacedDigit()).liveFigure(Double(count))
                     }
                 }
             }
@@ -514,7 +514,7 @@ struct TrafficCard: View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(number).font(DS.figureMedium).contentTransition(.opacity).fixedSize(horizontal: true, vertical: false)
+                Text(number).font(DS.figureMedium).liveFigure(Double(number) ?? 0).fixedSize(horizontal: true, vertical: false)
                 Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2)
             }
             .lineLimit(1).minimumScaleFactor(0.8)

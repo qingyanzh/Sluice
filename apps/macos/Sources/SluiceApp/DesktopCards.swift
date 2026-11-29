@@ -455,7 +455,7 @@ struct GuardDesktopCard: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("\(blocked)").font(size == .medium ? DS.figureSmall : DS.figureMedium)
                         .heroSecondary(blocked > 0 ? DS.ink : DS.ink3)
-                        .contentTransition(.numericText()).animation(DS.spring, value: blocked)
+                        .liveFigure(Double(blocked))
                     Text("次拦截").font(DS.caption).heroSecondary(DS.ink3)
                 }
             }
@@ -587,7 +587,7 @@ struct QuotaRing: View {
                         .animation(DS.spring, value: left)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figure(15)).contentTransition(.numericText())
+                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figure(15)).liveFigure(left ?? -1)
                     if left != nil { Text(verbatim: "%").font(DS.figureUnit(9)) }
                 }
                 .foregroundStyle(onHero ? Color.white : (left == nil ? DS.ink3 : DS.ink))
@@ -661,7 +661,11 @@ struct TokenStrip: View {
         let today = calendar.startOfDay(for: store.now())
         let week = calendar.date(byAdding: .day, value: -6, to: today) ?? today
         let events = store.events[tool] ?? []
-        let sum = { (from: Date) in events.filter { $0.date >= from }.reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v } }
+        let sum = { (from: Date) in
+            store.derived("strip|\(tool)|\(from.timeIntervalSince1970)") {
+                events.filter { $0.date >= from }.reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v }
+            }
+        }
         HStack(spacing: 6) {
             Image(systemName: "sparkle").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3)
             Text("今日").heroSecondary(DS.ink3)
@@ -716,7 +720,7 @@ private struct QuotaGauge: View {
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
                     .font(large ? DS.figureMedium : DS.figureSmall)
-                    .contentTransition(.numericText())
+                    .liveFigure(quota.remaining ?? -1)
                 if quota.remaining != nil { Text(verbatim: "%").font(DS.figureUnit(large ? 13 : 11)) }
             }
             .foregroundStyle(quota.remaining == nil ? (onHero ? Color.white.opacity(0.6) : DS.ink3) : tint)
@@ -1076,10 +1080,10 @@ struct AccountsDesktopCard: View {
     // MARK: Claude
 
     private var profiles: [ClaudeAccountProfile] {
-        (try? JSONDecoder().decode([ClaudeAccountProfile].self, from: storedProfiles)) ?? []
+        DecodedJSON.value([ClaudeAccountProfile].self, from: storedProfiles, slot: "claudeDesktop.profiles") ?? []
     }
     private var usage: [String: ClaudeAccountUsageEntry] {
-        (try? JSONDecoder().decode([String: ClaudeAccountUsageEntry].self, from: storedUsage)) ?? [:]
+        DecodedJSON.value([String: ClaudeAccountUsageEntry].self, from: storedUsage, slot: "claudeDesktop.directUsage") ?? [:]
     }
 
     private var claudeSummary: AccountSummary {

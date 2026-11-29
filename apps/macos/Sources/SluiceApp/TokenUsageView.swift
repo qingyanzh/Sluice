@@ -31,8 +31,34 @@ final class TokenUsageStore: ObservableObject {
         loading = true
         defer { loading = false }
         let found = await scan()
-        if found != events { events = found }
+        if found != events { events = found; derivedValues = [:] }
         updatedAt = now()
+    }
+
+    /// Reports and totals made from `events`, kept until the events change or a new day starts.
+    /// Pages redraw for many reasons (a menu choice, a hover, a quota reading): none of them
+    /// should regroup every event. `key` names whatever else the result depends on, such as the
+    /// saved accounts that events are attributed to.
+    private var derivedValues: [String: Any] = [:]
+    private var derivedDay: Date?
+    func derived<T>(_ key: String, make: () -> T) -> T {
+        let day = Calendar.current.startOfDay(for: now())
+        if derivedDay != day { derivedValues = [:]; derivedDay = day }
+        if let value = derivedValues[key] as? T { return value }
+        let value = make()
+        if derivedValues.count >= 64 { derivedValues = [:] }
+        derivedValues[key] = value
+        return value
+    }
+
+    /// `TokenReport.make` over this tool's events, made once per change of the events or `key`.
+    func report(_ tool: TokenTool, key: String, account: (TokenEvent) -> String?) -> TokenReport {
+        derived("report|\(tool)|\(key)") { TokenReport.make(events[tool] ?? [], tool: tool, now: now(), account: account) }
+    }
+
+    /// `weekTotal`, made once per change of the events or `key` (which must name what `matches` picks).
+    func weekTotal(_ tool: TokenTool, key: String, matching matches: (TokenEvent) -> Bool) -> Int {
+        derived("week|\(tool)|\(key)") { weekTotal(tool, matching: matches) }
     }
 
     /// Re-reads every minute while a page shows the numbers (`every` longer for the
@@ -193,8 +219,9 @@ struct TokenUsageSection: View {
             Spacer(minLength: 0)
             if loaded, prompt > 0 {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(verbatim: String(format: "%.0f%%", Double(counts.cacheRead) / Double(prompt) * 100))
-                        .font(DS.figureSmall).foregroundStyle(DS.ink)
+                    let share = Double(counts.cacheRead) / Double(prompt) * 100
+                    Text(verbatim: String(format: "%.0f%%", share))
+                        .font(DS.figureSmall).foregroundStyle(DS.ink).liveFigure(share.rounded())
                     Text("缓存命中").font(DS.caption).heroSecondary(DS.ink3)
                 }
                 .appHelp(L("读缓存占全部输入的比例，越高越省"))

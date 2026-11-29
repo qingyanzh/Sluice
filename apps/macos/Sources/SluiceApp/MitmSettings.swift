@@ -183,8 +183,34 @@ enum MitmCertificate {
     }
 }
 
+/// A file's identity and last change, read with one `stat`: equal stamps mean the same bytes
+/// for any write that goes through the file system (size, inode and nanosecond change time).
+struct FileStamp: Equatable {
+    let path: String, device: Int64, inode: UInt64, size: Int64, modified: timespec, changed: timespec
+
+    init?(path: String) {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        self.path = path; device = Int64(info.st_dev); inode = UInt64(info.st_ino); size = Int64(info.st_size)
+        modified = info.st_mtimespec; changed = info.st_ctimespec
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.path == b.path && a.device == b.device && a.inode == b.inode && a.size == b.size
+            && a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec
+            && a.changed.tv_sec == b.changed.tv_sec && a.changed.tv_nsec == b.changed.tv_nsec
+    }
+}
+
 extension Core {
-    var mitmSettings: MitmSettings { MitmSettings(readConfig()) }
+    /// Read again only when the config file changed: views read this while they redraw.
+    var mitmSettings: MitmSettings {
+        let stamp = FileStamp(path: configPath)
+        if let stamp, let cached = mitmCache, cached.stamp == stamp { return cached.settings }
+        let settings = MitmSettings(readConfig())
+        mitmCache = stamp.map { ($0, settings) }
+        return settings
+    }
 
     /// Rewrites `[MITM]` with `change` and applies it. Returns an error to show, or nil.
     func updateMitm(_ change: (inout MitmSettings) -> Void) async -> String? {

@@ -251,8 +251,7 @@ struct ProfileHistorySheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? entry.id : (hovered == entry.id ? nil : hovered) } }
-        .animation(DS.spring, value: isSelected)
+        .onHover { inside in hovered = inside ? entry.id : (hovered == entry.id ? nil : hovered) }
     }
 
     // MARK: difference

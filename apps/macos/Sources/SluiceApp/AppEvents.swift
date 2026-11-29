@@ -153,7 +153,11 @@ struct AppEvent: Identifiable {
     /// Removes the events of these codes, or only those about `subject` (situations checked
     /// again just now: whatever still holds is posted afresh).
     func remove(_ codes: Set<NoticeCode>, subject: String? = nil) {
-        items.removeAll { codes.contains($0.notice.code) && (subject == nil || $0.notice.subject == subject) }
+        let matches = { (event: AppEvent) in codes.contains(event.notice.code) && (subject == nil || event.notice.subject == subject) }
+        // Callers re-check situations on every reading; when nothing goes, the list (and every
+        // view watching it) is left as it is.
+        guard items.contains(where: matches) else { return }
+        items.removeAll(where: matches)
     }
 
     func markRead(_ id: UUID) {
@@ -188,7 +192,7 @@ struct AppEventsButton: View {
                             .background(urgent ? DS.fail : DS.accent, in: Capsule())
                             .overlay(Capsule().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                             .offset(x: 6, y: -6)
-                            .transition(.scale.combined(with: .opacity))
+                            .transition(.float)
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -409,7 +413,7 @@ struct NoticeStrip: View {
             }
             if let position {
                 Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
-                    .contentTransition(.numericText())
+                    .liveFigure(Double(position.split(separator: "/").first.map(String.init) ?? "") ?? 0)
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }

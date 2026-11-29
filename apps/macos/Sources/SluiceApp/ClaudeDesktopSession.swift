@@ -113,7 +113,10 @@ enum ClaudeDesktopSession {
     /// Claude Code it started to exit after Claude quits.
     private static func activate(_ id: UUID?, in layout: ClaudeDataLayout) async throws {
         for attempt in 0..<20 {
-            do { return try layout.activate(id) }
+            // The checks before moving run `ps` and `lsof`: off the main thread, or the whole
+            // app stops while they run (up to 20 times).
+            let outcome = await Task.detached(priority: .userInitiated) { Result { try layout.activate(id) } }.value
+            do { return try outcome.get() }
             catch ClaudeDataLayout.Failure.inUse where attempt < 19 { try await Task.sleep(for: .milliseconds(500)) }
         }
     }

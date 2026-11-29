@@ -2,6 +2,27 @@ import Foundation
 import SluiceClaudeShared
 import SluiceCodexShared
 
+/// JSON kept in UserDefaults, decoded once per distinct value. Pages and cards read these on
+/// every redraw; decoding them each time made every redraw pay for it.
+@MainActor enum DecodedJSON {
+    private static var cache: [String: (data: Data, value: Any)] = [:]
+
+    static func value<T: Decodable>(_ type: T.Type, from data: Data, slot: String) -> T? {
+        let key = slot + "|" + String(describing: T.self)
+        if let hit = cache[key], hit.data == data { return hit.value as? T }
+        let value = try? JSONDecoder().decode(T.self, from: data)
+        cache[key] = (data, value as Any)
+        return value
+    }
+}
+
+extension ClaudeAccountTimeline {
+    /// The saved timeline, decoded once per change.
+    @MainActor static var current: ClaudeAccountTimeline {
+        DecodedJSON.value(ClaudeAccountTimeline.self, from: UserDefaults.standard.data(forKey: key) ?? Data(), slot: key) ?? .init()
+    }
+}
+
 struct ClaudeAccountProfile: Codable, Identifiable {
     let id: UUID
     var label: String
@@ -175,7 +196,7 @@ final class AccountUsageRefresh: ObservableObject {
 
     var usage: [String: ClaudeAccountUsageEntry] {
         defaults.data(forKey: "claudeDesktop.directUsage").flatMap {
-            try? JSONDecoder().decode([String: ClaudeAccountUsageEntry].self, from: $0)
+            DecodedJSON.value([String: ClaudeAccountUsageEntry].self, from: $0, slot: "claudeDesktop.directUsage")
         } ?? [:]
     }
     private var savedClaudeKeys: [String] {

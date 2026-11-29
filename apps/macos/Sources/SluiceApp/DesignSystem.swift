@@ -30,6 +30,11 @@ enum DS {
     static let compactControlHeight: CGFloat = 24
     static let largeControlHeight: CGFloat = 30
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
+    /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
+    /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
+    static let highlight = Animation.easeOut(duration: 0.15)
+    /// A figure changing in place (`liveFigure`): its digits roll to the new value.
+    static let figureChange = Animation.spring(response: 0.36, dampingFraction: 0.9)
     /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
     static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
     /// Entrance: cards rise into place one after another.
@@ -488,7 +493,7 @@ struct Notice<Actions: View>: View {
         }
         .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
         .modifier(AlertSurface(tone: tone))
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(.reveal)
     }
 }
 
@@ -598,10 +603,8 @@ struct RoundIconStyle: ButtonStyle {
                 .modifier(RoundIconSurface(prominent: prominent, hovering: hovering && enabled))
                 .opacity(enabled ? 1 : 0.45)
                 // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(DS.spring, value: configuration.isPressed)
-                .animation(DS.spring, value: hovering)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
+                .animation(DS.highlight, value: hovering)
                 .onHover { pointer = $0 }
         }
     }
@@ -628,10 +631,8 @@ struct MoreIconStyle: ButtonStyle {
                 }
                 .contentShape(Capsule())
                 .opacity(enabled ? 1 : 0.45)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(DS.spring, value: configuration.isPressed)
-                .animation(DS.spring, value: hovering)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
+                .animation(DS.highlight, value: hovering)
                 .onHover { pointer = $0 }
         }
     }
@@ -641,9 +642,7 @@ struct MoreIconStyle: ButtonStyle {
 struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(DS.spring, value: configuration.isPressed)
+            .pressFeedback(configuration.isPressed, fade: 0.85)
     }
 }
 
@@ -677,10 +676,9 @@ struct TileButtonStyle: ButtonStyle {
                         .shadow(color: .black.opacity(lifted ? (scheme == .dark ? 0.35 : 0.10) : 0), radius: 10, y: 5)
                 }
                 .offset(y: lifted && !reduceMotion ? -1 : 0)
-                .scaleEffect(configuration.isPressed ? 0.985 : 1)
                 .opacity(enabled ? 1 : 0.55)
-                .animation(.easeOut(duration: 0.16), value: lifted)
-                .animation(DS.spring, value: configuration.isPressed)
+                .animation(DS.highlight, value: lifted)
+                .pressFeedback(configuration.isPressed, scale: 0.985)
                 .onHover { pointer = $0 }
         }
     }
@@ -702,10 +700,8 @@ struct RowButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .rowHighlight(selected: false, hovering: hovering && enabled, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .scaleEffect(configuration.isPressed ? 0.985 : 1)
-                .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(.easeOut(duration: 0.14), value: hovering)
-                .animation(DS.spring, value: configuration.isPressed)
+                .animation(DS.highlight, value: hovering)
+                .pressFeedback(configuration.isPressed, scale: 0.985, fade: 0.85)
                 .onHover { pointer = $0 }
         }
     }
@@ -731,7 +727,7 @@ struct InlineLinkStyle: ButtonStyle {
                 .brightness(!faint && hovering ? -0.12 : 0)
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
                 .contentShape(Rectangle())
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(DS.highlight, value: hovering)
                 .onHover { inside in
                     pointer = inside
                     // Pop only the cursor this link pushed.
@@ -792,11 +788,9 @@ struct PrimaryCapsuleStyle: ButtonStyle {
                 // The same look under clear Liquid Glass: its rim light and press response.
                 .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
                 .brightness(hovering && enabled ? 0.07 : 0)
-                .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(.easeOut(duration: 0.16), value: hovering)
+                .animation(DS.highlight, value: hovering)
                 .onHover { pointer = $0 }
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(DS.spring, value: configuration.isPressed)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
         }
     }
 }
@@ -845,10 +839,9 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                         .shadow(color: .black.opacity(hovering && enabled ? 0.11 : 0), radius: 6, y: 2)
                 }
                 .contentShape(shape)
-                .animation(.easeOut(duration: 0.15), value: hovering)
-                .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.55)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .animation(DS.spring, value: configuration.isPressed)
+                .animation(DS.highlight, value: hovering)
+                .opacity(enabled ? 1 : 0.55)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
                 .onHover { pointer = $0 }
         }
     }
@@ -879,10 +872,8 @@ struct TintedCapsuleStyle: ButtonStyle {
                 // The context's glass control surface with accent words: no blue wash.
                 .controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
                 .contentShape(shape)
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
-                .opacity(configuration.isPressed ? 0.85 : 1)
-                .animation(DS.spring, value: configuration.isPressed)
-                .animation(.easeOut(duration: 0.15), value: hovering)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
+                .animation(DS.highlight, value: hovering)
                 .onHover { pointer = $0 }
         }
     }
@@ -1009,19 +1000,55 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
 
 /// See `rowHighlight`: the context's control fill (`DS.controlFill`) under a hovered or
 /// selected row, the same as the buttons beside it.
+/// The one selection and hover look of rows, tiles and list choices. Both fade with
+/// `DS.highlight` here, on the highlight's own layers, so every list answers the same way
+/// however its rows are built (a plain button, a style, a tap gesture) and nothing else in the
+/// row is swept into the animation.
 private struct RowHighlight<S: InsettableShape>: ViewModifier {
     let selected: Bool
     let hovering: Bool
     let shape: S
     @Environment(\.onCard) private var onCard
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
+        let motion = reduceMotion ? nil : DS.highlight
         content.background {
-            if selected || hovering {
-                shape.fill(DS.selectionFill(onCard: onCard))
-                    .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
-            }
+            shape.fill(DS.selectionFill(onCard: onCard))
+                .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
+                .opacity(selected || hovering ? 1 : 0)
+                .animation(motion, value: selected || hovering)
         }
-        .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1))
+        .overlay {
+            shape.strokeBorder(DS.accent.opacity(0.45), lineWidth: 1)
+                .opacity(selected ? 1 : 0)
+                .animation(motion, value: selected)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+extension AnyTransition {
+    /// In-flow content appearing (a notice, a banner, the settings a choice opens): it fades in
+    /// and settles 6 pt into place while the layout around it opens with the change's animation.
+    /// One small distance for every size, where `.move(edge: .top)` slid each block its own height.
+    static var reveal: AnyTransition {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6))
+    }
+
+    /// A mark or a floating bar appearing over content (a count badge, the undo bar, a ring):
+    /// it fades in from 92 %, never popping from nothing.
+    static var float: AnyTransition {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92))
+    }
+}
+
+extension View {
+    /// The one press feedback of every button style: it sinks to `scale` and fades to `fade`
+    /// while pressed, on a spring. Only these two animate: a change the press causes (a new
+    /// selection, a title) is not swept into the press's spring, so it follows its own rule
+    /// (`rowHighlight` fades it) instead of springing in one list and snapping in the next.
+    func pressFeedback(_ pressed: Bool, scale: CGFloat = 0.97, fade: Double = 1) -> some View {
+        animation(DS.spring) { $0.scaleEffect(pressed ? scale : 1).opacity(pressed ? fade : 1) }
     }
 }
 

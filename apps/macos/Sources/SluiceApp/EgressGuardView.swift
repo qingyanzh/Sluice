@@ -1101,7 +1101,7 @@ struct EgressGuardEditor: View {
             }
             if entry.route {
                 group("出口", hint: "跳过出口不匹配的节点，均不匹配时拦截") { exitPanel }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.reveal)
             }
         }
         .animation(DS.spring, value: entry.route)

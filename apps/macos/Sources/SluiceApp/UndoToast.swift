@@ -41,7 +41,6 @@ extension Core {
 /// by itself after eight seconds, or when the next deletion replaces it.
 struct UndoToast: View {
     @Environment(Core.self) private var core
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack {
@@ -61,7 +60,7 @@ struct UndoToast: View {
                 .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.75))
                 .shadow(color: .black.opacity(0.12), radius: 18, y: 6)
                 .padding(.bottom, 20)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                .transition(.float)
                 .task(id: offer.id) {
                     try? await Task.sleep(for: .seconds(8))
                     if core.undoOffer?.id == offer.id { withAnimation(DS.spring) { core.undoOffer = nil } }

@@ -9,7 +9,14 @@ import SluiceClaudeShared
 /// The host contains UI and an installer; the account implementation is a removable executable.
 @MainActor
 final class CodexExtensionManager: ObservableObject {
-    static let shared = CodexExtensionManager()
+    static let shared: CodexExtensionManager = {
+        let manager = CodexExtensionManager()
+        // Only the app's own manager alerts; previews and tests make their own without one.
+        if NSClassFromString("XCTestCase") == nil { manager.quotaWatch = .shared }
+        return manager
+    }()
+    /// Told about every change of the snapshot (quota alerts).
+    var quotaWatch: CodexQuotaWatch?
     static let claude = CodexExtensionManager(kind: .claude)
     let kind: AccountExtensionKind
     static let feed = URL(string: "https://sluice.top/extensions/codex-desktop/manifest.json")!
@@ -25,7 +32,11 @@ final class CodexExtensionManager: ObservableObject {
     @Published private(set) var progressMessage = "处理中…"
     @Published private(set) var switchPhase: CodexAccountSwitching.Phase?
     @Published private(set) var waitingForDesktopLogin = false
-    @Published private(set) var snapshot: CodexSnapshot?
+    @Published private(set) var snapshot: CodexSnapshot? {
+        didSet { quotaWatch?.evaluate(snapshot) }
+    }
+    /// Re-judges the quota alert from the current snapshot (after the alert line changes).
+    func checkQuota() { quotaWatch?.evaluate(snapshot) }
     @Published var error: String?
     @Published private(set) var feedback: String?
     @Published private(set) var installationDirectory: URL

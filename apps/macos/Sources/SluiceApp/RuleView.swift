@@ -34,10 +34,21 @@ struct RuleView: View {
     /// Local rules of the list (by row id) with the profile line each was read from.
     @State private var localLines: [Int: InlineRuleEdit] = [:]
     @State private var skipped: [String: [String]] = [:]
-    /// The selected row (a rule's id): clicked, moved with ↑/↓, or the rule a request was
+    /// The selected rows (rule ids): clicked, ⌘- or ⇧-clicked for several, moved with ↑/↓, or the
+    /// rule a request was opened at or a test hit. `selected` is the anchor (the row ⇧ extends
+    /// from, ↑/↓ move from); Return edits a single selection and ⌫ deletes the selection.
+    @State private var selection: Set<Int> = []
+    /// A drag reordering local rules (`ListReorder`).
+    @State private var reorder = ReorderState()
+    /// A row to bring into view after a change (the rule just added, edited or moved).
+    @State private var revealID: Int?
+    /// Visual review only: rows shown as selected once the rules load.
+    var previewSelection: Set<Int> = []
+    /// The anchor of the selection.
     /// opened at or a test hit. Return edits it and ⌫ deletes it, as in Finder.
     @State private var selected: Int?
     @FocusState private var listFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     static func same(_ reported: String, _ key: String) -> Bool {
@@ -59,13 +70,13 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌫ 删除，拖动可移动，右键可插入" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                         Section {
                             if !rulesLoaded && rulesLoadError == nil {
-                                ProgressView("正在加载规则…").font(DS.small).frame(height: 180)
+                                LoadingRows(label: "正在加载规则…", rows: 8, columns: ruleColumns).transition(.opacity)
                             } else if rulesLoaded && rows.isEmpty {
                                 EmptyState(icon: "line.3.horizontal.decrease.circle", title: rules.isEmpty ? "暂无规则" : "没有匹配的规则",
                                            detail: rules.isEmpty ? "规则决定流量交给哪个策略组，在配置中添加第一条规则" : "尝试其他关键词，或清除搜索查看全部规则",
@@ -75,20 +86,29 @@ struct RuleView: View {
                             // Every other row a shade darker instead of lines between them.
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, rule in
                                 let local = localLines[rule.id]
-                                ruleRow(rule).background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
+                                ruleRow(rule, number: filter.isEmpty ? index + 1 : rule.id,
+                                        joinsAbove: index > 0 && selection.contains(rows[index - 1].id),
+                                        joinsBelow: index + 1 < rows.count && selection.contains(rows[index + 1].id))
+                                    .background(index % 2 == 1 ? DS.zebra : .clear).id(rule.id)
                                     .contentShape(Rectangle())
                                     .onTapGesture(count: 2) { if let local, core.canChangeProfile { ruleEdit = local } }
-                                    .simultaneousGesture(TapGesture().onEnded { selected = rule.id; listFocused = true })
+                                    .simultaneousGesture(TapGesture().onEnded { click(rule.id, in: rows); listFocused = true })
                                     .accessibilityElement(children: .combine)
-                                    .accessibilityAddTraits(selected == rule.id ? [.isButton, .isSelected] : .isButton)
+                                    .accessibilityAddTraits(selection.contains(rule.id) ? [.isButton, .isSelected] : .isButton)
                                     .accessibilityAction(named: L("修改")) { if let local, core.canChangeProfile { ruleEdit = local } }
-                                    // A local rule is dragged onto another local rule to go in front of it;
-                                    // FINAL takes drops (to go last before it) but stays put itself.
-                                    .modifier(LocalRuleReorder(id: local.flatMap { $0.isFinal ? nil : rule.id },
-                                                               accepts: local != nil && core.canChangeProfile && filter.isEmpty) { dragged in
-                                        dropLocal(dragged, before: rule.id)
-                                    })
+                                    // Local rules move by dragging: above or below the row under the
+                                    // pointer, the selection with them; FINAL takes drops but stays put.
+                                    .reorderRow(list: "rules", id: rule.id, index: index, count: rows.count, state: $reorder,
+                                                accepts: filter.isEmpty && core.canChangeProfile && !localLines.isEmpty,
+                                                moving: local.map { $0.isFinal } == false ? { draggedRules(from: rule.id) } : nil,
+                                                allows: { ids, gap in Self.reordered(rows: rules, local: localLines, moving: ids, gap: gap) != nil },
+                                                perform: { ids, gap in dropRules(ids, at: gap) },
+                                                preview: { ids in ReorderPreview(title: rulePreviewTitle(ids), count: ids.count) })
                                     .contextMenu {
+                                        if selection.count > 1, selection.contains(rule.id), !deletableSelection.isEmpty {
+                                            Button(String(format: L("删除所选 %lld 条规则"), deletableSelection.count), role: .destructive) { deleteSelection() }
+                                            Divider()
+                                        }
                                         if let source = rule.source, let id = rule.sourceID {
                                             Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
                                         } else if let local {
@@ -97,6 +117,8 @@ struct RuleView: View {
                                             Divider()
                                             Button("上移") { moveLocal(local, by: -1) }.disabled(local.isFinal)
                                             Button("下移") { moveLocal(local, by: 1) }.disabled(local.isFinal)
+                                            Button(edgeTitle("移到最前", for: rule.id)) { moveToEdge(from: rule.id, top: true) }.disabled(local.isFinal)
+                                            Button(edgeTitle("移到最后", for: rule.id)) { moveToEdge(from: rule.id, top: false) }.disabled(local.isFinal)
                                             Divider()
                                             Button("删除", role: .destructive) { delete(local) }.disabled(local.isFinal)
                                         } else {
@@ -107,25 +129,44 @@ struct RuleView: View {
                         } header: { rulesHeader }
                     }
                     .glass()
+                    .animation(DS.highlight, value: rulesLoaded)
                     .focusable()
                     .focused($listFocused)
                     .focusEffectDisabled()
+                    // ⌘A selects every rule shown, Esc clears the selection, as in Finder.
+                    .onKeyPress(KeyEquivalent("a"), phases: .down) { press in
+                        guard press.modifiers == .command, !rows.isEmpty else { return .ignored }
+                        selection = Set(rows.map(\.id)); selected = rows.first?.id
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        guard !selection.isEmpty else { return .ignored }
+                        selection = []; return .handled
+                    }
                     .onKeyPress(.upArrow) { step(-1, in: rows, scroller) }
                     .onKeyPress(.downArrow) { step(1, in: rows, scroller) }
                     .onKeyPress(.return) {
-                        guard let id = selected, let local = localLines[id], core.canChangeProfile else { return .ignored }
+                        guard selection.count == 1, let id = selection.first, let local = localLines[id], core.canChangeProfile else { return .ignored }
                         ruleEdit = local; return .handled
                     }
                     .onDeleteCommand {
-                        guard let id = selected, let local = localLines[id], !local.isFinal, core.canChangeProfile else { return }
-                        delete(local)
+                        guard core.canChangeProfile, !deletableSelection.isEmpty else { return }
+                        deleteSelection()
                     }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
             }
             .onChange(of: core.focusedRule, initial: true) { _, rule in reveal(rule, scroller) }
-            .onChange(of: rulesLoaded) { _, _ in reveal(core.focusedRule, scroller) }
+            .onChange(of: rulesLoaded) { _, loaded in
+                reveal(core.focusedRule, scroller)
+                if loaded, !previewSelection.isEmpty { selection = previewSelection }
+            }
+            .onChange(of: revealID) { _, id in
+                guard let id else { return }
+                withAnimation(reduceMotion ? nil : DS.spring) { scroller.scrollTo(id) }
+                revealID = nil
+            }
             }
         }
         .paneHeader {
@@ -154,7 +195,9 @@ struct RuleView: View {
                 if atTop { updated.prependRule(rule) }
                 else if let before = edit.before { updated.insertRule(rule, before: before) }
                 else { updated.setRule(rule, at: edit.line) }
-                saveRules(updated.serialise(), expected: edit.snapshot)
+                // The rule just added or changed is selected and scrolled to once it is in the list.
+                saveRules(updated.serialise(), expected: edit.snapshot,
+                          select: [Self.key(type: rule.type, value: rule.isFinal ? "" : rule.value, policy: rule.policy)])
                 return nil
             }
         }
@@ -178,6 +221,7 @@ struct RuleView: View {
         let index = selected.flatMap { id in rows.firstIndex { $0.id == id } }.map { $0 + offset } ?? (offset > 0 ? 0 : rows.count - 1)
         let row = rows[min(max(index, 0), rows.count - 1)]
         selected = row.id
+        selection = [row.id]
         scroller.scrollTo(row.id)
         return .handled
     }
@@ -187,6 +231,7 @@ struct RuleView: View {
         guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.same(rule, $0.matchKey) }) else { return }
         filter = ""
         selected = row.id
+        selection = [row.id]
         core.focusedRule = nil
         withAnimation(DS.spring) { scroller.scrollTo(row.id, anchor: .center) }
     }
@@ -218,14 +263,18 @@ struct RuleView: View {
         .surfaceFill(DS.surface, in: UnevenRoundedRectangle(topLeadingRadius: DS.radius, topTrailingRadius: DS.radius, style: .continuous))
     }
 
-    private func ruleRow(_ rule: RuleRow) -> some View {
+    /// `number` is the rule's place in the list as shown (its position while unfiltered, so a
+    /// rule moved by dragging is numbered for its new place at once).
+    /// Selected neighbours (`joinsAbove`, `joinsBelow`) join into one block, rounded only at its
+    /// outer corners, as a run of selected rows is in Finder.
+    private func ruleRow(_ rule: RuleRow, number: Int, joinsAbove: Bool = false, joinsBelow: Bool = false) -> some View {
         // The test's answer says 命中; selection alone is the same blue without the word.
         let matched = result.map { $0.rule.caseInsensitiveCompare(rule.matchKey) == .orderedSame } ?? false
-        let hit = matched || selected == rule.id
+        let hit = matched || selection.contains(rule.id)
         return GeometryReader { geometry in
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
-                Text("\(rule.id)").font(DS.codeSmall).foregroundStyle(hit ? Color.white.opacity(0.8) : DS.ink3)
+                Text("\(number)").font(DS.codeSmall).foregroundStyle(hit ? Color.white.opacity(0.8) : DS.ink3)
                     .frame(width: (width * ruleColumns[0]).rounded(), alignment: .leading)
                 // The type as a quiet monospaced label, the same as in requests and the dashboard.
                 RuleTypeTag(type: rule.type)
@@ -260,8 +309,12 @@ struct RuleView: View {
             // the type and policy tags switch to their selected look (`backgroundProminence`).
             .background {
                 if hit {
-                    RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(Color(nsColor: .selectedContentBackgroundColor))
-                        .padding(.horizontal, 4).padding(.vertical, 1)
+                    let above = joinsAbove && selection.contains(rule.id), below = joinsBelow && selection.contains(rule.id)
+                    UnevenRoundedRectangle(topLeadingRadius: above ? 0 : DS.tagRadius, bottomLeadingRadius: below ? 0 : DS.tagRadius,
+                                           bottomTrailingRadius: below ? 0 : DS.tagRadius, topTrailingRadius: above ? 0 : DS.tagRadius,
+                                           style: .continuous)
+                        .fill(Color(nsColor: .selectedContentBackgroundColor))
+                        .padding(.horizontal, 4).padding(.top, above ? 0 : 1).padding(.bottom, below ? 0 : 1)
                 }
             }
             .environment(\.backgroundProminence, hit ? .increased : .standard)
@@ -365,21 +418,184 @@ struct RuleView: View {
         let ids = updated.rules.filter { !$0.value.isFinal }.map(\.id)
         guard let index = ids.firstIndex(of: line), ids.indices.contains(index + offset) else { return }
         updated.move(line, by: offset, in: "Rule")
-        saveRules(updated.serialise(), expected: edit.snapshot)
+        saveRules(updated.serialise(), expected: edit.snapshot,
+                  select: [Self.key(type: edit.rule.type, value: edit.rule.value, policy: edit.rule.policy)])
     }
 
-    private func dropLocal(_ dragged: Int, before target: Int) -> Bool {
-        guard let moving = localLines[dragged], let target = localLines[target],
-              let text = InlineRuleEdit.reordering(moving, before: target) else { return false }
-        selected = dragged
-        saveRules(text, expected: moving.snapshot)
+    /// Click selects one row; ⌘-click adds or removes a row; ⇧-click selects the rows from the
+    /// anchor, as in Finder.
+    private func click(_ id: Int, in rows: [RuleRow]) {
+        let modifiers = NSEvent.modifierFlags
+        if modifiers.contains(.shift), let anchor = selected,
+           let start = rows.firstIndex(where: { $0.id == anchor }), let end = rows.firstIndex(where: { $0.id == id }) {
+            let range = Set(rows[min(start, end)...max(start, end)].map(\.id))
+            selection = modifiers.contains(.command) ? selection.union(range) : range
+        } else if modifiers.contains(.command) {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            selected = id
+        } else {
+            selection = [id]; selected = id
+        }
+    }
+
+    /// The selected rules that can be deleted or moved: local ones, not FINAL.
+    private var deletableSelection: Set<Int> {
+        selection.filter { localLines[$0].map { !$0.isFinal } ?? false }
+    }
+
+    /// What a drag that starts on `id` moves: the selection when the row is part of it, else the row.
+    private func draggedRules(from id: Int) -> Set<Int> {
+        if selection.contains(id), deletableSelection.count > 1 { return deletableSelection }
+        selection = [id]; selected = id
+        return [id]
+    }
+
+    private func rulePreviewTitle(_ ids: Set<Int>) -> String {
+        guard let first = rules.first(where: { ids.contains($0.id) }) else { return "" }
+        return first.value.isEmpty ? first.type : "\(first.type),\(first.value)"
+    }
+
+    /// The profile with the local rules `moving` (row ids) put at `gap` of the list (0: above the
+    /// first row). The slot is placed by the rows next to it: in front of the local rule below it,
+    /// or right after the local rule above it (a slot between two source rules has no line of
+    /// its own). Nil when the slot is not a place local rules can go, or nothing would move.
+    static func reordered(rows: [RuleRow], local: [Int: InlineRuleEdit], moving: Set<Int>, gap: Int) -> String? {
+        let edits = rows.filter { moving.contains($0.id) }.compactMap { local[$0.id] }
+        guard !edits.isEmpty, edits.count == moving.count, !edits.contains(where: \.isFinal),
+              let snapshot = edits.first?.snapshot, edits.allSatisfy({ $0.snapshot == snapshot }), gap >= 0, gap <= rows.count else { return nil }
+        let lines = Set(edits.compactMap(\.line))
+        var document = StructuredConfig(snapshot)
+        let next = rows[gap...].first { !moving.contains($0.id) }
+        let previous = rows[..<gap].last { !moving.contains($0.id) }
+        if let next, let line = local[next.id]?.line {
+            guard document.moveLines(lines, before: line, in: "Rule") else { return nil }
+        } else if let previous, let edit = local[previous.id], !edit.isFinal, let line = edit.line {
+            guard document.moveLines(lines, after: line, in: "Rule") else { return nil }
+        } else {
+            return nil
+        }
+        let text = document.serialise()
+        return text == snapshot ? nil : text
+    }
+
+    /// Puts the dragged rules at `gap`: the list moves them at once (they slide into place) and
+    /// the profile is written behind it; a failed write reloads the old order.
+    private func dropRules(_ ids: Set<Int>, at gap: Int) -> Bool {
+        guard let text = Self.reordered(rows: rules, local: localLines, moving: ids, gap: gap),
+              let snapshot = localLines[ids.first ?? -1]?.snapshot,
+              let order = ListReorder.reordered(rules.map(\.id), moving: ids, gap: gap) else { return false }
+        let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
+        withAnimation(reduceMotion ? nil : DS.spring) {
+            rules = order.compactMap { byID[$0] }
+            selection = ids
+        }
+        // After the reload the rows are numbered by place: the moved ones are where they landed.
+        let landed = Set(order.enumerated().filter { ids.contains($0.element) }.map { $0.offset + 1 })
+        Task {
+            if let error = await core.saveConfig(text, expected: snapshot) {
+                rulesLoadError = error
+                await load()
+            } else {
+                rulesLoadError = nil
+                await load()
+                selection = landed
+                selected = landed.min()
+            }
+        }
         return true
     }
 
-    private func saveRules(_ text: String, expected: String) {
+    /// Deletes the selected local rules at once and offers 撤销, as a single deletion does.
+    private func deleteSelection() {
+        let edits = deletableSelection.compactMap { localLines[$0] }
+        guard let snapshot = edits.first?.snapshot, edits.allSatisfy({ $0.snapshot == snapshot }) else { return }
+        if edits.count == 1, let edit = edits.first { delete(edit); return }
+        var updated = StructuredConfig(snapshot)
+        do { try updated.deleteBatch(Set(edits.compactMap(\.line)), in: "Rule") } catch { rulesLoadError = error.localizedDescription; return }
+        let after = updated.serialise()
+        collapse(deletableSelection)
         Task {
-            if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error } else { rulesLoadError = nil; await load() }
+            if let error = await core.saveConfig(after, expected: snapshot) { rulesLoadError = error; await load() }
+            else {
+                rulesLoadError = nil
+                await load()
+                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count), before: snapshot, after: after)
+            }
         }
+    }
+
+    /// Writes the rules and reloads the list; `select` (rule keys, `RuleView.key`) become the
+    /// selection afterwards and the first is scrolled to, so the rules a change touched are the
+    /// ones marked, wherever they landed.
+    private func saveRules(_ text: String, expected: String, select keys: [String] = []) {
+        Task {
+            if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error; await load() }
+            else {
+                rulesLoadError = nil
+                await load()
+                guard !keys.isEmpty else { return }
+                var wanted = keys.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+                var found: [Int] = []
+                for row in rules where row.source == nil {
+                    let key = Self.key(type: row.type, value: row.value, policy: row.policy)
+                    if let left = wanted[key], left > 0 { wanted[key] = left - 1; found.append(row.id) }
+                }
+                guard let first = found.first else { return }
+                withAnimation(reduceMotion ? nil : DS.highlight) { selection = Set(found) }
+                selected = first
+                revealID = first
+            }
+        }
+    }
+
+    /// Deleted rows fold away at once (the rows below close up) while the profile is written;
+    /// a failed write reloads them.
+    private func collapse(_ ids: Set<Int>) {
+        guard !ids.isEmpty else { return }
+        withAnimation(reduceMotion ? nil : DS.spring) {
+            rules.removeAll { ids.contains($0.id) }
+            selection.subtract(ids)
+        }
+    }
+
+    /// A rule as the list and the profile both name it.
+    static func key(type: String, value: String, policy: String) -> String {
+        "\(type.uppercased())|\(value.replacingOccurrences(of: " ", with: ""))|\(policy)"
+    }
+
+    /// "移到最前" or, for a selection of several that includes this row, "将 N 条规则移到最前".
+    private func edgeTitle(_ title: String, for id: Int) -> String {
+        let count = selection.contains(id) ? deletableSelection.count : 1
+        return count > 1 ? String(format: L(title == "移到最前" ? "将 %lld 条规则移到最前" : "将 %lld 条规则移到最后"), count) : L(title)
+    }
+
+    private func moveToEdge(from id: Int, top: Bool) {
+        let moving = selection.contains(id) && deletableSelection.count > 1 ? deletableSelection : [id]
+        guard let snapshot = localLines[id]?.snapshot,
+              let text = Self.movedToEdge(rows: rules, local: localLines, moving: moving, top: top) else { return }
+        let keys = rules.filter { moving.contains($0.id) }.map { Self.key(type: $0.type, value: $0.value, policy: $0.policy) }
+        saveRules(text, expected: snapshot, select: keys)
+    }
+
+    /// The profile with the local rules `moving` put first in [Rule] (ahead of every source's
+    /// line too, as a rule added "at the top" is) or last before FINAL. Nil when nothing moves.
+    static func movedToEdge(rows: [RuleRow], local: [Int: InlineRuleEdit], moving: Set<Int>, top: Bool) -> String? {
+        let edits = rows.filter { moving.contains($0.id) }.compactMap { local[$0.id] }
+        guard !edits.isEmpty, edits.count == moving.count, !edits.contains(where: \.isFinal),
+              let snapshot = edits.first?.snapshot, edits.allSatisfy({ $0.snapshot == snapshot }) else { return nil }
+        let lines = Set(edits.compactMap(\.line))
+        var document = StructuredConfig(snapshot)
+        let others = document.sectionLines("Rule").filter { !lines.contains($0) }
+        if top {
+            guard let first = others.first else { return nil }
+            guard document.moveLines(lines, before: first, in: "Rule") else { return nil }
+        } else if let final = document.rules.first(where: { $0.value.isFinal && !lines.contains($0.id) })?.id {
+            guard document.moveLines(lines, before: final, in: "Rule") else { return nil }
+        } else {
+            guard let last = others.last, document.moveLines(lines, after: last, in: "Rule") else { return nil }
+        }
+        let text = document.serialise()
+        return text == snapshot ? nil : text
     }
 
     /// Deletes at once and offers 撤销 at the bottom of the window, instead of asking first.
@@ -388,8 +604,9 @@ struct RuleView: View {
         guard let line = edit.line else { return }
         updated.delete(line, in: "Rule")
         let after = updated.serialise()
+        collapse(Set(localLines.filter { $0.value.line == line }.map(\.key)))
         Task {
-            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error }
+            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
@@ -502,16 +719,6 @@ struct InlineRuleEdit: Identifiable {
     var before: Int? = nil
     var isFinal: Bool { rule.isFinal }
 
-    /// The profile with `moving` put in front of `target`; nil when nothing moves, either is
-    /// not a local line of the same snapshot, or `moving` is FINAL (which stays last).
-    static func reordering(_ moving: InlineRuleEdit, before target: InlineRuleEdit) -> String? {
-        guard let line = moving.line, let destination = target.line, line != destination, !moving.isFinal,
-              moving.snapshot == target.snapshot else { return nil }
-        var document = StructuredConfig(moving.snapshot)
-        _ = document.moveBatch([line], before: destination, in: "Rule")
-        let text = document.serialise()
-        return text == moving.snapshot ? nil : text
-    }
     func inserting() -> InlineRuleEdit {
         var rule = StructuredConfig.Rule(); rule.policy = self.rule.policy
         return InlineRuleEdit(line: nil, rule: rule, snapshot: snapshot, before: line)
@@ -583,22 +790,5 @@ enum ManagedRules {
 
     static func clearSkipped(source: String, in text: String) -> String {
         rewrite(source: source, in: text) { _ in [] } ?? text
-    }
-}
-
-/// Drag and drop for the rule list's local rows: `id` (nil: not draggable) is carried as text.
-private struct LocalRuleReorder: ViewModifier {
-    let id: Int?
-    let accepts: Bool
-    let drop: (Int) -> Bool
-
-    func body(content: Content) -> some View {
-        if accepts, let id {
-            content.draggable(String(id)).dropDestination(for: String.self) { items, _ in items.first.flatMap(Int.init).map(drop) ?? false }
-        } else if accepts {
-            content.dropDestination(for: String.self) { items, _ in items.first.flatMap(Int.init).map(drop) ?? false }
-        } else {
-            content
-        }
     }
 }

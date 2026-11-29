@@ -271,6 +271,34 @@ struct StructuredConfig {
         lines[id].text = lines[other].text
         lines[other].text = text
     }
+    /// Moves the lines `ids` of `section` (kept in file order) to just before line `before`, or
+    /// just after line `after`. Unlike `moveBatch`, which keeps every entry's slot and swaps the
+    /// contents, the lines themselves move, past the lines that are not entries (a source's
+    /// `SUBSCRIPTION-RULES` line): the order the rules page shows is the order written.
+    /// False when the ids or the place are not lines of the section, or nothing would move.
+    @discardableResult
+    mutating func moveLines(_ ids: Set<Int>, before: Int? = nil, after: Int? = nil, in section: String) -> Bool {
+        let own = Set(indices(in: section))
+        guard !ids.isEmpty, ids.isSubset(of: own), (before == nil) != (after == nil) else { return false }
+        let anchor = before ?? after!
+        guard own.contains(anchor), !ids.contains(anchor) else { return false }
+        let newline = lines.first(where: { !$0.ending.isEmpty })?.ending ?? "\n"
+        let original = lines
+        let moving = ids.sorted().map { index -> Line in
+            var line = lines[index]; if line.ending.isEmpty { line.ending = newline }; return line
+        }
+        var rest = lines.enumerated().filter { !ids.contains($0.offset) }.map(\.element)
+        let anchorIndex = anchor - ids.filter { $0 < anchor }.count
+        let at = before != nil ? anchorIndex : anchorIndex + 1
+        if at > 0, rest[at - 1].ending.isEmpty { rest[at - 1].ending = newline }
+        rest.insert(contentsOf: moving, at: at)
+        lines = rest
+        return lines.map(\.text) != original.map(\.text)
+    }
+    /// The lines of `section` that take part (entries and markers such as `SUBSCRIPTION-RULES`),
+    /// in file order.
+    func sectionLines(_ section: String) -> [Int] { indices(in: section) }
+
     mutating func copyEntry(from document: StructuredConfig, at origin: Int, to destination: Int) {
         lines[destination].text = document.lines[origin].text
     }

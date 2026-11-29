@@ -78,7 +78,7 @@ struct StateOrb: View {
         ZStack {
             if pulsing {
                 Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-5)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    .transition(.float)
             }
             GlassLens(tint: lit ? lens : nil, size: size, sweeps: sweeps)
             Image(systemName: symbol)
@@ -186,7 +186,7 @@ struct IconTile: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
-            .animation(DS.spring, value: on)
+            .animation(DS.highlight, value: on)
             // Decorative: the label next to it already says what it is.
             .accessibilityHidden(true)
     }
@@ -213,7 +213,7 @@ struct TogglePill: View {
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
-            .animation(DS.spring, value: on)
+            .animation(DS.highlight, value: on)
         }
         // Same surface and interaction as ordinary glass buttons, at toolbar height.
         .buttonStyle(SecondaryCapsuleStyle(compact: true))
@@ -281,12 +281,13 @@ struct LatencyBadge: View {
                 // ordinary latencies reads calm. Only a failure turns the words red.
                 Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
                     .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? DS.fail : DS.ink2)
-                    .contentTransition(.numericText())
+                    .liveFigure(Double(latency ?? -1))
             }
         }
-        .animation(.smooth(duration: 0.4), value: text)
+        .animation(DS.highlight, value: untested)
         .frame(width: compact ? nil : 64, alignment: .trailing)
         .opacity(testing ? 0.5 : 1)
+        .animation(DS.highlight, value: testing)
         .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
     }
 }
@@ -480,7 +481,7 @@ struct SearchField: View {
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
         .animation(DS.spring, value: text.isEmpty)
-        .animation(.easeOut(duration: 0.18), value: focused)
+        .animation(DS.highlight, value: focused)
     }
 }
 
@@ -923,7 +924,7 @@ struct BigNumber: View {
     var body: some View {
         // Figure and unit stay within a 3:2 size ratio so the unit reads as part of the value.
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            AnimatedMetricNumber(value: Double(value) ?? 0, decimals: value.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0)
+            Text(verbatim: value).liveFigure(Double(value) ?? 0)
                 .id(unit).font(DS.figure(size)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.65)
             if !unit.isEmpty {
@@ -931,21 +932,26 @@ struct BigNumber: View {
             }
         }
         .frame(width: width, alignment: .leading)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.65), value: value)
     }
 }
 
 /// The displayed number interpolates between samples. A unit change starts a new
 /// number view, so KB and MB are never interpolated as if they were the same unit.
-struct AnimatedMetricNumber: View, Animatable {
-    var value: Double
-    var decimals = 0
-    var animatableData: Double {
-        get { value }
-        set { value = newValue }
-    }
-    var body: some View {
-        Text(String(format: "%.*f", max(0, min(decimals, 2)), value.isFinite ? max(0, value) : 0))
+extension View {
+    /// A figure that changes in place (a rate, a count, a latency, a share): its digits roll to
+    /// the new value, up or down as it moved, once per change (`DS.figureChange`). The one way
+    /// every live number moves; a count-up drawn frame by frame kept the rates redrawing all
+    /// the time. Reduce Motion shows the new value at once.
+    func liveFigure(_ value: Double) -> some View { modifier(LiveFigure(value: value)) }
+}
+
+private struct LiveFigure: ViewModifier {
+    let value: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .identity : .numericText(value: value))
+            .animation(reduceMotion ? nil : DS.figureChange, value: value)
     }
 }
 
@@ -1071,5 +1077,176 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
         content.rawGlass(shape, tint: tint, interactive: interactive, enabled: enabled && !InterfaceTheme.matte(scheme), clear: clear)
+    }
+}
+
+/// A slider in the app's own look, for a whole-number setting: the quota track (`DS.quotaTrack`),
+/// the chosen part in the accent, and a white knob with a contact shadow that takes an accent
+/// ring under the pointer, while dragging and when focused. `alertTail` tints the part past the
+/// knob amber (the range that triggers an alert). The value follows the drag; `commit` is called
+/// once it is set (drag end, arrow keys, VoiceOver), so work that follows a change runs once.
+struct AccentSlider: View {
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let label: String
+    /// Values marked on the track (the common choices), as small dots.
+    var marks: [Int] = []
+    var alertTail = false
+    let commit: (Int) -> Void
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.previewHover) private var previewHover
+    @State private var hovering = false
+    @State private var dragging = false
+    @FocusState private var focused: Bool
+    private let knob: CGFloat = 18
+    private let track: CGFloat = 6
+
+    private func clamp(_ value: Int) -> Int { min(range.upperBound, max(range.lowerBound, value)) }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let span = max(1, geometry.size.width - knob)
+            let fraction = CGFloat(clamp(value) - range.lowerBound) / CGFloat(max(1, range.upperBound - range.lowerBound))
+            let centre = knob / 2 + span * fraction
+            let place = { (mark: Int) in knob / 2 + span * CGFloat(mark - range.lowerBound) / CGFloat(max(1, range.upperBound - range.lowerBound)) }
+            let lifted = enabled && (hovering || previewHover || dragging || focused)
+            ZStack(alignment: .leading) {
+                Capsule().fill(DS.quotaTrack).frame(height: track)
+                if alertTail {
+                    Capsule().fill(DS.warn.opacity(enabled ? 0.22 : 0.12))
+                        .frame(width: max(track, geometry.size.width - centre + track / 2), height: track)
+                        .offset(x: centre - track / 2)
+                }
+                Capsule().fill(enabled ? DS.accent : DS.ink3.opacity(0.5)).frame(width: max(track, centre), height: track)
+                ForEach(marks.filter(range.contains), id: \.self) { mark in
+                    Circle().fill(mark <= value ? Color.white.opacity(0.75) : DS.ink3.opacity(0.55))
+                        .frame(width: 3, height: 3).offset(x: place(mark) - 1.5)
+                }
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(dragging ? 0.26 : 0.18), radius: dragging ? 4 : 2, y: 1)
+                    .background(Circle().fill(DS.accent.opacity(focused ? 0.35 : 0.22)).padding(lifted ? -4 : 0))
+                    .frame(width: knob, height: knob)
+                    .scaleEffect(dragging ? 1.08 : 1)
+                    .offset(x: centre - knob / 2)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if !dragging { withAnimation(DS.spring) { dragging = true } }
+                    value = step(drag.location.x, span: span)
+                }
+                .onEnded { drag in
+                    withAnimation(DS.spring) { dragging = false }
+                    commit(step(drag.location.x, span: span))
+                })
+            .animation(dragging ? nil : DS.spring, value: value)
+            .animation(DS.spring, value: lifted)
+        }
+        .frame(height: 24)
+        .onHover { hovering = $0 }
+        .focusable(enabled)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow) { commit(clamp(value - 1)); return .handled }
+        .onKeyPress(.rightArrow) { commit(clamp(value + 1)); return .handled }
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(clamp(value))%")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: commit(clamp(value + 1))
+            case .decrement: commit(clamp(value - 1))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func step(_ x: CGFloat, span: CGFloat) -> Int {
+        let fraction = min(1, max(0, (x - knob / 2) / span))
+        return clamp(range.lowerBound + Int((fraction * CGFloat(range.upperBound - range.lowerBound)).rounded()))
+    }
+}
+
+/// What a list shows while it loads: its own rows as quiet bars in the shape of the rows to
+/// come, under one line saying what is loading. The rows then fade in where the bars were, so
+/// the page does not jump (a spinner in an empty box grew into the list when the rows came).
+/// Still: no shimmer loops; the small spinner in the line is the only motion.
+struct LoadingRows: View {
+    let label: String
+    var rows = 6
+    var rowHeight: CGFloat = 30
+    /// The columns, as shares of the row's width (the list's own, so the bars sit under its
+    /// headers); each bar fills part of its column.
+    var columns: [CGFloat] = [0.06, 0.20, 0.50, 0.24]
+    var zebra = true
+    /// Rows differ a little in length, as real ones do.
+    private static let lengths: [CGFloat] = [1, 0.78, 0.92, 0.66, 0.86, 0.72, 0.95, 0.8]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L(label)).font(DS.small).foregroundStyle(DS.ink3)
+            }
+            .padding(.horizontal, 12).frame(height: rowHeight)
+            GeometryReader { geometry in
+                let width = max(0, geometry.size.width - 24 - CGFloat(max(0, columns.count - 1)) * 12)
+                VStack(spacing: 0) {
+                    ForEach(0..<rows, id: \.self) { row in
+                        HStack(spacing: 12) {
+                            ForEach(columns.indices, id: \.self) { column in
+                                let columnWidth = (width * columns[column]).rounded()
+                                let fill = column == 0 ? 0.4 : 0.62 * Self.lengths[(row + column) % Self.lengths.count]
+                                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack)
+                                    .frame(width: max(12, (columnWidth * fill).rounded()), height: 8)
+                                    .frame(width: columnWidth, alignment: .leading)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12).frame(height: rowHeight)
+                        .background(zebra && row % 2 == 1 ? DS.zebra : .clear)
+                    }
+                }
+            }
+            .frame(height: rowHeight * CGFloat(rows))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(label))
+    }
+}
+
+/// `LoadingRows` for pages of cards (the policy groups): quiet cards with a title bar and two
+/// lines, as many as a first screen holds.
+struct LoadingCards: View {
+    let label: String
+    var count = 6
+    var minimum: CGFloat = 260
+    var height: CGFloat = 112
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(L(label)).font(DS.small).foregroundStyle(DS.ink3)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: DS.gap)], spacing: DS.gap) {
+                ForEach(0..<count, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 10) {
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 96, height: 10)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(height: 8)
+                            .padding(.trailing, index % 2 == 0 ? 40 : 72)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 140, height: 8)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(14).frame(height: height).frame(maxWidth: .infinity, alignment: .leading)
+                    .glass()
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L(label))
     }
 }

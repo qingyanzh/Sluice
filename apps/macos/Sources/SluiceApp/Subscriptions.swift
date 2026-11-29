@@ -133,7 +133,7 @@ struct SubscriptionsView: View {
     /// One subscription's card, with its edit, rename and delete sheets.
     private func embedded(_ name: String) -> some View {
         VStack(alignment: .leading, spacing: DS.gap) {
-            if let error { ErrorText(raw: error).transition(.opacity) }
+            if let error { ErrorText(raw: error).transition(.reveal) }
             ForEach(sources.filter { $0.name == name }) { source in
                 SubscriptionCard(source: source,
                                  edit: { if source.inLibrary { libraryEdit = source } else { editing = source } },
@@ -158,10 +158,10 @@ struct SubscriptionsView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.gap) {
-                    if let error { ErrorText(raw: error).transition(.opacity) }
+                    if let error { ErrorText(raw: error).transition(.reveal) }
                     ForEach(core.subscriptionNotices) { notice in
                         SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .transition(.reveal)
                     }
                     ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
                         SubscriptionCard(source: source,
@@ -340,7 +340,7 @@ private struct SubscriptionCard: View {
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
-        .animation(DS.spring, value: hovering)
+        .animation(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
         .contextMenu {
             Button("修改名称…", action: rename)

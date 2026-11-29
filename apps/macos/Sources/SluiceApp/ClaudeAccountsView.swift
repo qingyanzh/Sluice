@@ -43,7 +43,7 @@ struct ClaudeAccountsView: View {
     @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
 
     private var profiles: [Profile] {
-        (try? JSONDecoder().decode([Profile].self, from: storedProfiles)) ?? []
+        DecodedJSON.value([Profile].self, from: storedProfiles, slot: "claudeDesktop.profiles") ?? []
     }
 
     /// The saved account's key when there is exactly one ("default" or a profile id).
@@ -53,7 +53,16 @@ struct ClaudeAccountsView: View {
     }
 
     private var usage: [String: UsageEntry] {
-        (try? JSONDecoder().decode([String: UsageEntry].self, from: storedUsage)) ?? [:]
+        DecodedJSON.value([String: UsageEntry].self, from: storedUsage, slot: "claudeDesktop.directUsage") ?? [:]
+    }
+
+    /// Everything that tells whose the Claude app's tokens are: the token figures are worked out
+    /// again only when it (or the token logs) changes, not on every redraw of this page.
+    private var attributionKey: String {
+        var hasher = Hasher()
+        hasher.combine(storedProfiles); hasher.combine(storedUsage); hasher.combine(defaultLabel)
+        hasher.combine(UserDefaults.standard.data(forKey: ClaudeAccountTimeline.key))
+        return String(hasher.finalize())
     }
 
     private var lastDestination: Destination {
@@ -207,20 +216,7 @@ struct ClaudeAccountsView: View {
     }
 
     private var quotaMenu: some View {
-        Menu {
-            Picker("额度提醒", selection: Binding(get: { quotaThreshold }, set: {
-                quotaThreshold = $0
-                refresher.checkQuota()
-            })) {
-                ForEach(ClaudeQuotaAdvisor.choices, id: \.self) { Text(String(format: L("用到 %lld%% 时"), $0)).tag($0) }
-                Text("关闭").tag(0)
-            }.pickerStyle(.inline).labelsHidden()
-        } label: {
-            Text(quotaThreshold > 0 ? String(format: L("额度提醒 %lld%%"), quotaThreshold) : L("额度提醒已关闭"))
-        }
-        .glassMenu()
-        .fixedSize()
-        .appHelp("当前账号的五小时或周额度用到这个比例时提醒，并推荐额度最多的账号")
+        QuotaAlertMenu(threshold: $quotaThreshold, storageKey: ClaudeQuotaAdvisor.thresholdKey) { refresher.checkQuota() }
     }
 
     private func displayLabel(_ destination: Destination) -> String {
@@ -233,9 +229,9 @@ struct ClaudeAccountsView: View {
     }
 
     private var claudeTokens: TokenReport {
-        let timeline = ClaudeAccountTimeline.load()
-        return TokenReport.make(tokens.events[.claude] ?? [], tool: .claude, now: tokens.now()) { event in
-            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: soleAccountKey).map { key in
+        let timeline = ClaudeAccountTimeline.current, sole = soleAccountKey
+        return tokens.report(.claude, key: attributionKey) { event in
+            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: sole).map { key in
                 TokenLogins.email(key) ?? displayLabel(destination(forKey: key))
             }
         }
@@ -247,11 +243,11 @@ struct ClaudeAccountsView: View {
 
     /// The Claude app's Code tokens of the last 7 days while this account was the open one.
     private func claudeTokenNote(_ destination: Destination) -> String? {
-        let timeline = ClaudeAccountTimeline.load()
         guard tokenFeature, tokens.updatedAt != nil else { return nil }
         let email = usage[destination.storageKey]?.email?.lowercased()
-        return TokenReport.tokens(tokens.weekTotal(.claude) {
-            let key = TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: soleAccountKey)
+        let timeline = ClaudeAccountTimeline.current, sole = soleAccountKey
+        return TokenReport.tokens(tokens.weekTotal(.claude, key: destination.storageKey + "|" + attributionKey) {
+            let key = TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: sole)
             return key == destination.storageKey || (key.flatMap(TokenLogins.email) == email && email != nil)
         })
     }

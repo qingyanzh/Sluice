@@ -432,7 +432,8 @@ struct ProfileKindCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovered)
+        .animation(DS.highlight, value: hovered)
+        .animation(DS.highlight, value: selected)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

@@ -214,6 +214,9 @@ final class Core {
     }
     /// Where the IP card gets its answers: the network (nil), or a fixed source for isolated
     /// runs (page snapshots), which must not depend on this Mac's network or its timing.
+    /// `mitmSettings` as last read, with the config file's identity then (the toolbar reads it
+    /// on every live redraw).
+    @ObservationIgnored var mitmCache: (stamp: FileStamp, settings: MitmSettings)?
     @ObservationIgnored var ipLookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)?
     /// This Mac's own addresses for the IP card; fixed for isolated runs, as `ipLookup`.
     @ObservationIgnored var localAddresses: () -> [LocalIPAddress] = LocalIPAddress.current
