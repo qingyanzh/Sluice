@@ -98,6 +98,7 @@ import Foundation
                 let elapsed = Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.fetchedKey)
                 var wait = Self.interval - elapsed
                 if elapsed >= Self.interval {
+                    await NetworkGate.shared.wait()
                     wait = await self?.refresh() == true ? Self.interval : 120
                 }
                 try? await Task.sleep(for: .seconds(max(30, wait)))

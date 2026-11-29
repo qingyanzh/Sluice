@@ -350,7 +350,11 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
             }));
         }
         while let Some(result) = attempts.join_next().await {
-            if let Ok(Ok(socket)) = result { socket.set_nodelay(true)?; return Ok(socket); }
+            if let Ok(Ok(socket)) = result {
+                if let Ok(peer) = socket.peer_addr() { crate::netstate::note_success(&peer); }
+                socket.set_nodelay(true)?;
+                return Ok(socket);
+            }
         }
         bail!("connect to {host}:{port}: no reachable IPv4/IPv6 address");
     }
@@ -360,6 +364,7 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
         bind_egress(SockRef::from(&sock), &addr)?;
         match tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)).await {
             Ok(Ok(s)) => {
+                crate::netstate::note_success(&addr);
                 s.set_nodelay(true)?;
                 return Ok(s);
             }

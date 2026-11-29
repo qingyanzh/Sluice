@@ -120,6 +120,15 @@ final class Core {
     var networkHealthTask: Task<Void, Never>?
     var networkHealthRevision = UUID()
     var networkHealthSleeping = false
+    /// The core's account of the network at the last reading (`netstate`), while it runs.
+    var coreConnectivity: CoreConnectivity?
+    /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
+    var lastWakeAt: Date?
+    /// The notice that the network is unavailable is out (after its grace period).
+    var networkHealthAnnounced = false
+    var networkNoticeTask: Task<Void, Never>?
+    /// Tests set the grace period (`NetworkNoticeGrace`) instead of waiting for it.
+    var networkNoticeGraceOverride: Double?
     var networkHealthEligible: Bool { attachment == nil }
     var networkHealthProxy: String? { state == .running ? (runningSummary ?? summary).httpListen : nil }
     /// Logs, connections and traffic samples. Kept apart from `Core`'s own

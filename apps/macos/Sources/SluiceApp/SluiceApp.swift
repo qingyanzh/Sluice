@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         applyVisibility(preferences: core.preferences)
         observeNetworkChanges()
-        if E2ELaunch.current == nil { core.startNetworkHealthMonitoring() }
+        if E2ELaunch.current == nil { NetworkGate.shared.core = core; core.startNetworkHealthMonitoring() }
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }

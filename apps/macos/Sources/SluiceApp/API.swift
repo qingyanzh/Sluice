@@ -373,7 +373,20 @@ struct CoreStatus: Decodable {
     let ready: Bool?
     /// What the core actually ended up doing (scripts sandboxed or not, gateway, MITM, DNS).
     var capabilities: [String: CoreCapability]? = nil
-    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities; case enhancedMode = "enhanced_mode" }
+    /// The core's account of the network (`netstate`); older cores have none.
+    var connectivity: CoreConnectivity? = nil
+    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity; case enhancedMode = "enhanced_mode" }
+}
+
+/// Whether the network works, as the core judges it for its own background work (`netstate`):
+/// `offline` (no router), `connected` (not proven yet), `online`, or `unknown`. `settled` is
+/// when background work may run: online, or connected for a minute without proof.
+struct CoreConnectivity: Decodable, Equatable {
+    let state: String
+    let generation: UInt64
+    let settled: Bool
+    var darkWake: Bool? = nil
+    enum CodingKeys: String, CodingKey { case state, generation, settled; case darkWake = "dark_wake" }
 }
 
 struct CoreCapability: Decodable, Equatable {

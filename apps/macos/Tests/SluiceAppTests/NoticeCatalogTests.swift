@@ -26,6 +26,8 @@ final class NoticeCatalogTests: XCTestCase {
     func testEveryNoticeFollowsTheCopyRules() {
         var notices = NoticeCode.core.map { NoticeCatalog.notice(for: sample($0.rawValue)) }
         notices += appSamples()
+        // A download the network kept from running names what was not updated.
+        notices.append(NoticeCatalog.notice(for: CoreProblem(code: "network.not_ready", subject: .init(kind: "database", name: "地理"), cacheAt: 1_700_000_000, raw: "")))
         let covered = Set(notices.map(\.code))
         XCTAssertEqual(Set(NoticeCode.allCases).subtracting(covered), [], "every code has a sample here")
         let banned = ["请在", "请检查", "请稍", "请重试", "请从", "请允许", "请先", "您", "你", "一下", "直接上网", "稍等片刻", "知道了"]
@@ -41,6 +43,13 @@ final class NoticeCatalogTests: XCTestCase {
             }
             if let action = notice.action { XCTAssertLessThanOrEqual(action.title.count, 8, action.title) }
         }
+    }
+
+    func testADownloadWaitingForTheNetworkIsNotWordedAsEnhancedModeFailing() {
+        let notice = NoticeCatalog.notice(for: CoreProblem(code: "network.not_ready", subject: .init(kind: "database", name: "https://x/geosite.dat"), raw: ""))
+        XCTAssertEqual(notice.title, "数据库「geosite.dat」待联网后更新")
+        XCTAssertEqual(notice.level, .warning)
+        XCTAssertEqual(NoticeCatalog.notice(for: CoreProblem(code: "network.not_ready", raw: "")).title, "网络未就绪，增强模式未启动")
     }
 
     /// The report that started this: a GLaDOS link answering with a placeholder, nodes kept from yesterday.

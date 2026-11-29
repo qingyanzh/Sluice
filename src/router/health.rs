@@ -211,6 +211,12 @@ impl Router {
             let weak = Arc::downgrade(self);
             self.maintenance.spawn(async move {
                 loop {
+                    // Exits are measured only on a network that works (`netstate`): a check
+                    // that cannot reach anything says nothing about the exit.
+                    if !crate::netstate::ready() {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
                     let Some(router) = weak.upgrade() else { break };
                     let recheck = router.guard.config.recheck;
                     for index in 0..router.guard.config.defs.len() {
@@ -229,8 +235,8 @@ impl Router {
                         for node in nodes.iter().filter(|n| !direct(n)) {
                             let due = match router.guard.exit(index, node) {
                                 None => true,
-                                Some(e) if e.state == crate::guard::State::Verified => e.checked.elapsed() >= recheck / 2,
-                                Some(e) => e.checked.elapsed() >= Duration::from_secs(15),
+                                Some(e) if e.state == crate::guard::State::Verified => e.age() >= recheck / 2,
+                                Some(e) => e.age() >= Duration::from_secs(15),
                             };
                             if due { router.guard.verify(&router, index, node).await; }
                         }
@@ -302,6 +308,12 @@ impl Router {
             loop {
                 while let Some(result) = tasks.try_join_next() {
                     if let Ok(name) = result { running.remove(&name); }
+                }
+                // Latency tests wait for a network that works: on one that does not, every
+                // node would fail and the automatic groups would pick from noise.
+                if !crate::netstate::ready() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
                 }
                 let Some(router) = weak.upgrade() else { break };
                 let needed = router.required_groups();

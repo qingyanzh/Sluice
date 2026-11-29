@@ -185,6 +185,15 @@ extension Core {
         let context = connectivityContext, revision = networkHealthRevision
         networkHealthChecking = true
         defer { networkHealthChecking = false }
+        // While the core says the network has not settled (just woke, interface coming up),
+        // a failed probe says nothing: wait for it instead of counting failures.
+        if state == .running, let api {
+            coreConnectivity = (try? await api.status())?.connectivity
+            guard !Task.isCancelled, revision == networkHealthRevision, !networkHealthSleeping else { return }
+            if let connectivity = coreConnectivity, !connectivity.settled { return }
+        } else {
+            coreConnectivity = nil
+        }
         networkHealth.beginCheck()
         let success = await probe(context.proxy)
         guard !Task.isCancelled, revision == networkHealthRevision, context == connectivityContext, !networkHealthSleeping else { return }
@@ -195,17 +204,73 @@ extension Core {
             // Recheck the actual exits before their traffic can resume. This
             // never lifts the kill switch or changes a routing rule.
             networkEnvironmentChanged()
-            networkChangedForGuard()
+            networkChangedForGuard(announce: !networkHealthAnnounced)
         }
     }
 
+    /// One notice per outage, and none for a network that comes back within its grace
+    /// period (`NetworkNoticeGrace`): waking up, the interface takes a few seconds.
     private func publishNetworkHealthChange(from before: NetworkHealth) {
         if networkHealth.needsAttention, !before.needsAttention {
-            events.remove([.networkOffline, .networkRestored])
-            events.post(NoticeCatalog.networkOffline(L(networkHealth.title)))
+            let grace = networkNoticeGraceOverride ?? NetworkNoticeGrace.seconds(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) })
+            networkNoticeTask?.cancel()
+            networkNoticeTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(grace)) } catch { return }
+                guard let self, self.networkHealth.needsAttention, !self.networkHealthSleeping, !self.networkHealthAnnounced else { return }
+                self.networkHealthAnnounced = true
+                self.events.remove([.networkOffline, .networkRestored])
+                self.events.post(NoticeCatalog.networkOffline(L(self.networkHealth.title)))
+            }
         } else if !networkHealth.needsAttention, before.needsAttention, networkHealth.phase == .available {
+            networkNoticeTask?.cancel(); networkNoticeTask = nil
+            guard networkHealthAnnounced else { return }
+            networkHealthAnnounced = false
             events.remove([.networkOffline, .networkRestored])
             events.post(NoticeCatalog.networkRestored(rechecking: state == .running))
+        }
+    }
+
+    /// Whether background network work (account sync, shared lists, update checks) may run
+    /// now: what the core says while it runs; otherwise the physical link, and not in the
+    /// first seconds after a wake.
+    func networkReadyForBackground() async -> Bool {
+        guard !networkHealthSleeping else { return false }
+        if state == .running, let api, let connectivity = (try? await api.status())?.connectivity {
+            coreConnectivity = connectivity
+            return connectivity.settled && connectivity.darkWake != true
+        }
+        return NetworkNoticeGrace.backgroundMayRun(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) },
+                                                   physicalConnected: networkHealth.physicalConnected)
+    }
+}
+
+/// How long a network problem lasts before it is announced, and when background work may run
+/// without the core's word. Pure, for tests.
+enum NetworkNoticeGrace {
+    /// After a wake the interface, DHCP and the proxy sessions take seconds to come back.
+    static func seconds(sinceWake: TimeInterval?) -> Double {
+        if let sinceWake, sinceWake < 60 { return max(10, 30 - sinceWake) }
+        return 10
+    }
+
+    static func backgroundMayRun(sinceWake: TimeInterval?, physicalConnected: Bool?) -> Bool {
+        if let sinceWake, sinceWake < 10 { return false }
+        return physicalConnected != false
+    }
+}
+
+/// The one place background network work waits for a network that works
+/// (`Core.networkReadyForBackground`). Without a core (tests, previews) it never waits.
+@MainActor final class NetworkGate {
+    static let shared = NetworkGate()
+    weak var core: Core?
+
+    func isReady() async -> Bool { await core?.networkReadyForBackground() ?? true }
+
+    /// Returns once background work may run, checking every few seconds.
+    func wait() async {
+        while !Task.isCancelled, !(await isReady()) {
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
     }
 }

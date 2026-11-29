@@ -189,6 +189,11 @@ pub fn serialize_text<S: serde::Serializer>(failure: &Option<Failure>, serialize
 /// The code of an error: the innermost `Cause` (closest to where it happened), else typed
 /// timeout, I/O and TLS errors, else `Failed`.
 pub fn classify(error: &anyhow::Error) -> (Code, Option<u16>, Option<usize>) {
+    // A failure the network caused (`netstate::Attempt::tag`) is the network's, whatever the
+    // timeout or refusal closer to it says.
+    if error.chain().any(|e| e.downcast_ref::<Cause>().is_some_and(|c| c.code == Code::NetworkNotReady)) {
+        return (Code::NetworkNotReady, None, None);
+    }
     if let Some(cause) = error.chain().filter_map(|e| e.downcast_ref::<Cause>()).last() {
         return (cause.code, cause.status, cause.line);
     }

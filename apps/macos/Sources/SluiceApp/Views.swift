@@ -431,7 +431,7 @@ struct MainView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if core.networkHealth.needsAttention {
+                if core.networkHealth.needsAttention, core.networkHealthAnnounced {
                     NetworkHealthNotice().padding(.horizontal, DS.gutter).padding(.top, 10)
                 }
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {

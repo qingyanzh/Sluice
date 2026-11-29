@@ -127,13 +127,13 @@ final class AccountUsageRefresh: ObservableObject {
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
-                if self?.paused == false { await self?.tickClaude() }
+                if self?.paused == false, await NetworkGate.shared.isReady() { await self?.tickClaude() }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
         codexTask = Task { [weak self] in
             while !Task.isCancelled {
-                if let self, !self.paused { await self.codex.refreshDueAccounts(currentEvery: AccountRefreshSchedule.currentInterval) }
+                if let self, !self.paused, await NetworkGate.shared.isReady() { await self.codex.refreshDueAccounts(currentEvery: AccountRefreshSchedule.currentInterval) }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }

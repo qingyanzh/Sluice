@@ -415,7 +415,17 @@ pub struct Exit {
     pub ips: Vec<IpAddr>,
     pub error: Option<String>,
     pub checked: Instant,
+    /// `netstate::asleep_so_far` when checked: `Instant` stops while the Mac sleeps.
+    pub asleep: Duration,
     pub checked_ms: u64,
+}
+
+impl Exit {
+    /// Time since the check, sleep included: an exit verified before a night asleep is not
+    /// still fresh in the morning.
+    pub fn age(&self) -> Duration {
+        self.checked.elapsed() + crate::netstate::asleep_so_far().saturating_sub(self.asleep)
+    }
 }
 
 /// The verdict for one sample set.
@@ -1000,24 +1010,24 @@ impl Guard {
     #[cfg(test)]
     pub(crate) fn record_exit_for_test(&self, index: usize, node: &str, state: State) {
         self.exits.lock().insert((index, node.to_string()),
-            Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: crate::live::now_ms() });
+            Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() });
     }
 
     #[cfg(test)]
     pub(crate) fn record_exit_ips_for_test(&self, index: usize, node: &str, ips: &[&str]) {
         self.exits.lock().insert((index, node.to_string()), Exit {
             state: State::Verified, ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(), error: None,
-            checked: Instant::now(), checked_ms: crate::live::now_ms() });
+            checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() });
     }
 
     /// Verified and still within the recheck interval.
     pub fn allows(&self, index: usize, node: &str) -> bool {
-        self.exit(index, node).is_some_and(|e| e.state == State::Verified && e.checked.elapsed() < self.config.recheck)
+        self.exit(index, node).is_some_and(|e| e.state == State::Verified && e.age() < self.config.recheck)
     }
 
     /// Verified, but past half the interval: worth checking again in the background.
     pub fn wants_refresh(&self, index: usize, node: &str) -> bool {
-        self.exit(index, node).is_some_and(|e| e.state == State::Verified && e.checked.elapsed() >= self.config.recheck / 2)
+        self.exit(index, node).is_some_and(|e| e.state == State::Verified && e.age() >= self.config.recheck / 2)
     }
 
     /// A connection through `node` failed: check it again soon, still trusting it meanwhile.
@@ -1140,8 +1150,8 @@ impl Guard {
         // result expires, revokes it.
         if exit.state == State::Failed {
             let exits = self.exits.lock();
-            if let Some(was) = exits.get(&(index, node.to_string())).filter(|w| w.state == State::Verified && w.checked.elapsed() < self.config.recheck) {
-                let age = was.checked.elapsed().as_secs();
+            if let Some(was) = exits.get(&(index, node.to_string())).filter(|w| w.state == State::Verified && w.age() < self.config.recheck) {
+                let age = was.age().as_secs();
                 drop(exits);
                 log::info!("egress guard {}: could not check {node} ({}); its exit verified {age}s ago still stands",
                            self.config.defs[index].name, exit.error.as_deref().unwrap_or(""));
@@ -1202,9 +1212,17 @@ impl Guard {
             tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe, def.family)).await
                 .map_err(|_| "probe timed out".to_string()).and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))))
         };
+        let network = crate::netstate::Attempt::begin();
         let (real, samples) = tokio::join!(self.real_addresses(router), futures_util::future::join_all((0..SAMPLES).map(|_| probe())));
         let (state, ips, error) = judge(&def, &samples, &real);
-        self.record(index, node, Exit { state, ips, error, checked: Instant::now(), checked_ms: crate::live::now_ms() }, epoch);
+        // A check the network kept from measuring is no result: the exit stays as it was
+        // (its requests keep waiting when it was not verified) and is checked again once
+        // the network works, instead of turning into "could not check".
+        if state == State::Failed && network.disrupted() {
+            log::info!("egress guard {}: {node} not checked, waiting for the network ({})", def.name, error.as_deref().unwrap_or(""));
+            return;
+        }
+        self.record(index, node, Exit { state, ips, error, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() }, epoch);
     }
 
     /// One node's exit as a general IP service sees it, for filling in allowed exits.
@@ -1294,7 +1312,7 @@ impl Guard {
             }
             let node_items: Vec<String> = shown.iter().map(|node| {
                 let exit = exits.get(&(index, node.clone()));
-                let fresh = exit.is_some_and(|e| e.state == State::Verified && e.checked.elapsed() < self.config.recheck);
+                let fresh = exit.is_some_and(|e| e.state == State::Verified && e.age() < self.config.recheck);
                 let checking = locks.get(&(index, node.clone())).is_some_and(|lock| lock.try_lock().is_err());
                 format!("{{\"node\":{},\"state\":{},\"allowed\":{fresh},\"dual_stack\":{},\"checking\":{checking},\"ips\":[{}],\"checked_ms\":{},\"error\":{}}}",
                     json_str(node),
@@ -1704,6 +1722,19 @@ mod tests {
         assert_eq!(guard.known_real(), ["192.0.2.50".parse::<IpAddr>().unwrap()]);
     }
 
+    #[tokio::test]
+    async fn a_check_the_network_kept_from_measuring_records_nothing() {
+        let mut config = GuardConfig::default();
+        config.set("offline = domains=offline.test, expect-ip=203.0.113.7").unwrap();
+        let mut guard = Guard::new(config);
+        guard.probe = Some(Arc::new(|_, _| Box::pin(async { Err(anyhow!("connect: Network is unreachable")) })));
+        let router = Arc::new(crate::router::Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());
+        crate::netstate::with_network_down(guard.recheck_now(&router, 0, "Node")).await;
+        assert!(guard.exit(0, "Node").is_none(), "no \"could not check\" while the network is down");
+        guard.recheck_now(&router, 0, "Node").await;
+        assert_eq!(guard.exit(0, "Node").map(|e| e.state), Some(State::Failed), "with the network up it is the node's failure");
+    }
+
     fn def() -> GuardDef {
         let mut c = GuardConfig::default();
         c.set(r#"chatgpt = apps="com.openai.chat", domains="chatgpt.com,*.openai.com", policy=IPEqual, expect-ip="203.0.113.0/28,2001:db8::/64""#).unwrap();
@@ -1719,7 +1750,7 @@ mod tests {
         let conn = crate::live::register(crate::live::ConnMeta { network: "tcp", target: "chatgpt.com:443".into(),
             outbound: "N".into(), guard: Some("chatgpt".into()), ..Default::default() });
         let failed = |state| Exit { state, ips: vec!["198.51.100.4".parse().unwrap()], error: Some("probe timed out".into()),
-                                    checked: Instant::now(), checked_ms: 0 };
+                                    checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 };
         g.record(0, "N", failed(State::Failed), 0);
         assert!(g.allows(0, "N"), "a timed-out probe does not revoke an exit verified moments ago");
         assert!(!conn.is_closed(), "and does not close its connections");
@@ -1749,7 +1780,7 @@ mod tests {
         let mut c = GuardConfig::default();
         c.set(r#"v4 = domains="a.test", expect-ip="203.0.113.1/32""#).unwrap();
         let d = c.defs.remove(0);
-        let exit = |state, ips: &[&str]| Exit { state, ips: ips.iter().map(|i| i.parse().unwrap()).collect(), error: None, checked: Instant::now(), checked_ms: 0 };
+        let exit = |state, ips: &[&str]| Exit { state, ips: ips.iter().map(|i| i.parse().unwrap()).collect(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 };
         assert!(dual_stack(&d, &exit(State::Mismatch, &["2001:db8::9"])), "IPv6 where only IPv4 is allowed");
         assert!(dual_stack(&d, &exit(State::Unstable, &["203.0.113.1", "2001:db8::9"])), "flipping between the two");
         assert!(!dual_stack(&d, &exit(State::Mismatch, &["198.51.100.9"])), "another IPv4 is just a wrong node");
@@ -1773,7 +1804,7 @@ mod tests {
         drop(held);
         for state in [State::Verified, State::Mismatch, State::Failed] {
             guard.record(0, "Node", Exit { state, ips: vec!["203.0.113.7".parse().unwrap()], error: None,
-                checked: Instant::now(), checked_ms: 123 }, 0);
+                checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 123 }, 0);
             let node = status();
             assert_eq!(node["state"], state.name());
             assert!(node["dual_stack"].is_boolean());
@@ -2166,7 +2197,7 @@ mod tests {
             network: "tcp", target: "api.anthropic.com:443".into(), rule: "DOMAIN-SUFFIX,anthropic.com,P".into(),
             outbound: "node-w".into(), guard: Some("claude".into()), ..Default::default()
         });
-        g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), checked_ms: 0 }, 0);
+        g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 }, 0);
         assert!(conn.is_closed(), "a connection on a node whose exit turned wrong is closed");
         crate::live::unregister(conn.id);
     }

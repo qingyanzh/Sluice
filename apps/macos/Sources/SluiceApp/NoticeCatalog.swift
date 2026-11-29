@@ -127,6 +127,10 @@ enum NoticeCatalog {
             notice.set(.warning, L("\(name) 规则缺少数据库"), L("这些规则不会命中"), .openProfile)
         case .dnsServerRefused:
             notice.set(.warning, L("DNS 服务器 \(name) 被规则拒绝"), L("它负责的域名无法解析"), .showRules)
+        case .networkNotReady where problem.subject != nil:
+            // A download the network kept from running (`netstate`): it is retried once the
+            // network works; only an update the user asked for, or one with nothing cached, says so.
+            notice.set(.warning, L("\(thing)待联网后更新"), L("\(kept)，当前网络未就绪"), nil)
         case .networkNotReady:
             notice.set(.error, L("网络未就绪，增强模式未启动"), L("系统没有默认路由"), nil)
         case .tunConflict:
