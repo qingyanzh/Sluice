@@ -190,12 +190,11 @@ struct AppEventsButton: View {
         .accessibilityLabel(L("事件"))
         .accessibilityValue(unread > 0 ? L("\(unread) 条未读") : "")
         .appHelp("查看状态、警告与错误")
-        .popover(isPresented: $shown, arrowEdge: .bottom) {
+        .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
             AppEventsView(events: events) {
                 shown = false
                 if let showLogs { showLogs() } else { core.requestedPane = .logs }
             }
-            .presentationBackground(DS.sheet).environment(\.onCard, true)
         }
         .onChange(of: core.requestedEvents) { _, requested in
             if requested && handlesRequests { core.requestedEvents = false; shown = true }
@@ -355,9 +354,8 @@ struct NoticeStrip: View {
         return row(top, position: position, tone: tone)
         .contentShape(Capsule())
         .onTapGesture { events.toggleList() }
-        .popover(isPresented: shownBinding, arrowEdge: .bottom) {
+        .solidPopover(isPresented: shownBinding, arrowEdge: .bottom) {
             AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
-                .presentationBackground(DS.sheet).environment(\.onCard, true)
         }
         .transition(.opacity)
         .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))

@@ -18,10 +18,21 @@ struct RuleKind: Identifiable, Equatable {
             case .fallback: "最终规则"
             }
         }
+        var icon: String {
+            switch self {
+            case .domain: "globe"
+            case .address: "mappin.and.ellipse"
+            case .port: "number"
+            case .source: "macwindow"
+            case .set: "list.bullet.rectangle"
+            case .logic: "arrow.triangle.branch"
+            case .fallback: "flag.checkered"
+            }
+        }
         var detail: String {
             switch self {
             case .domain: "按访问的域名判断，最常用"
-            case .address: "按目标 IP 判断，域名请求需要先解析"
+            case .address: "按目标 IP 判断，域名需先解析"
             case .port: "按目标端口、入站端口或协议判断"
             case .source: "按发起请求的应用、进程或设备判断"
             case .set: "引用一份外部规则或域名列表"
@@ -49,6 +60,23 @@ struct RuleKind: Identifiable, Equatable {
     var resolves = false
     /// Can appear inside AND / OR / NOT.
     var nestable = true
+
+    /// The type a search most likely means: the code or name exactly, then one that starts with
+    /// the text, then one that contains it ("IP" is IP-CIDR, not SCRIPT).
+    static func best(for query: String) -> RuleKind? {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return nil }
+        func rank(_ kind: RuleKind) -> Int? {
+            let names = [kind.id, kind.title]
+            if names.contains(where: { $0.caseInsensitiveCompare(q) == .orderedSame }) { return 0 }
+            if names.contains(where: { $0.lowercased().hasPrefix(q.lowercased()) }) { return 1 }
+            if names.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return 2 }
+            if kind.summary.localizedCaseInsensitiveContains(q) { return 3 }
+            return nil
+        }
+        return all.enumerated().compactMap { index, kind in rank(kind).map { ($0, index, kind) } }
+            .min { ($0.0, $0.1) < ($1.0, $1.1) }?.2
+    }
 
     static let all: [RuleKind] = [
         .init(id: "DOMAIN-SUFFIX", category: .domain, title: "域名后缀",

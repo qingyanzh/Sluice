@@ -331,7 +331,7 @@ struct RuleConfigSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 16)
             HStack(alignment: .top, spacing: 0) {
-                typeList.frame(width: 240).padding(.leading, DS.sheetInset).padding(.bottom, 8)
+                categoryList.frame(width: 276).padding(.leading, DS.sheetInset).padding(.bottom, 8)
                 // The scroll bar's room is part of the margin, so the form ends where the footer does.
                 ScrollView {
                     form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 14)
@@ -344,37 +344,100 @@ struct RuleConfigSheet: View {
         .sharpScrollEdges()
         // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
         // list and footer lay out their own `DS.sheetInset` edges.
-        .resizableSheet(width: 860, minWidth: 720, minHeight: 560, idealHeight: 640, inset: false)
+        .resizableSheet(width: 900, minWidth: 760, minHeight: 560, idealHeight: 720, inset: false)
         .onAppear {
             if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
             if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }
         }
         .onChange(of: rule) { error = nil }
+        // A search that hides the current type moves to the first type it still shows, so the
+        // two levels and the form always agree.
+        .onChange(of: typeQuery) {
+            if let kind, matches(kind) { return }
+            if let best = RuleKind.best(for: typeQuery) { choose(best) }
+        }
         .onChange(of: conditions) { _, value in if kind?.input == .logical { rule.value = RuleKind.serialise(value) } }
     }
 
     // MARK: Types
 
-    private var typeList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// The first level: what the rule looks at. Each category says it in one line, so the list
+    /// reads as seven choices rather than thirty-three types; a search narrows both levels.
+    private var categoryList: some View {
+        VStack(alignment: .leading, spacing: 10) {
             SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach(RuleKind.Category.allCases) { category in
-                        let kinds = RuleKind.all.filter { $0.category == category && matches($0) }
-                        if !kinds.isEmpty {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(category.title).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
-                                    .padding(.leading, 10).padding(.bottom, 2)
-                                ForEach(kinds) { item in typeRow(item) }
-                            }
-                        }
+                        let count = kinds(in: category).count
+                        if count > 0 { categoryRow(category, count: count) }
+                    }
+                    if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
+                        Text("没有匹配的类型").font(DS.small).foregroundStyle(DS.ink3)
+                            .frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
-                .padding(8)
+                .padding(6)
             }.scrollBarRoom()
             .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .groupedCard()
+        }
+    }
+
+    private func kinds(in category: RuleKind.Category) -> [RuleKind] {
+        RuleKind.all.filter { $0.category == category && matches($0) }
+    }
+
+    private var shownCategory: RuleKind.Category { kind?.category ?? .domain }
+
+    private func categoryRow(_ category: RuleKind.Category, count: Int) -> some View {
+        let on = shownCategory == category
+        return Button {
+            // A category always shows one of its types: keep the current one if it belongs here.
+            if kind?.category != category, let first = kinds(in: category).first { choose(first) }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                IconTile(symbol: category.icon, on: on, size: 26).frame(width: 26, height: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L(category.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
+                        Spacer(minLength: 4)
+                        if !typeQuery.isEmpty || count > 1 {
+                            Text(verbatim: "\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        }
+                    }
+                    Text(L(category.detail)).font(DS.caption).foregroundStyle(DS.ink3)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RuleChoiceStyle(selected: on))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The second level: the types of the chosen category, as tiles above the form.
+    @ViewBuilder private var typeTiles: some View {
+        let items = kinds(in: shownCategory)
+        if items.count > 1 {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(items) { item in
+                    let on = kind?.id == item.id
+                    Button { choose(item) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L(item.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                            Text(verbatim: item.id).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RuleChoiceStyle(selected: on, outlined: true))
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
         }
     }
 
@@ -382,22 +445,6 @@ struct RuleConfigSheet: View {
         let q = typeQuery.trimmingCharacters(in: .whitespaces)
         return q.isEmpty || item.id.localizedCaseInsensitiveContains(q) || item.title.localizedCaseInsensitiveContains(q)
             || item.summary.localizedCaseInsensitiveContains(q)
-    }
-
-    private func typeRow(_ item: RuleKind) -> some View {
-        let on = kind?.id == item.id
-        return Button { choose(item) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
-                Text(item.id).font(DS.codeSmall).foregroundStyle(DS.ink3)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func choose(_ item: RuleKind) {
@@ -416,16 +463,25 @@ struct RuleConfigSheet: View {
 
     // MARK: Form
 
+    /// Three groups, parted by hairlines: what the rule matches (type, its explanation, the
+    /// value), what a hit does (policy, position), and the line it writes.
     @ViewBuilder private var form: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             if let kind {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(kind.title).font(DS.heading)
-                        RuleTypeTag(type: kind.id)
+                VStack(alignment: .leading, spacing: 14) {
+                    typeTiles
+                    VStack(alignment: .leading, spacing: 4) {
+                        // The chosen tile already names the type; a category of one type has no
+                        // tiles, so its name heads the explanation instead.
+                        if kinds(in: kind.category).count <= 1 {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(L(kind.title)).font(DS.heading).foregroundStyle(DS.ink)
+                                RuleTypeTag(type: kind.id)
+                            }
+                        }
+                        Text(L(kind.summary)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                        Text(L(kind.detail)).font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(kind.summary).font(DS.label).foregroundStyle(DS.ink)
-                    Text(kind.detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 section("匹配内容") { valueEditor(kind) }
                 if kind.resolves {
@@ -443,6 +499,7 @@ struct RuleConfigSheet: View {
                     TextField("值", text: $rule.value).textFieldStyle(.sheet)
                 }
             }
+            Divider().overlay(DS.hairline)
             section("命中后使用") { policyPicker }
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
@@ -458,6 +515,7 @@ struct RuleConfigSheet: View {
                         .font(DS.caption).foregroundStyle(DS.ink3)
                 }
             }
+            Divider().overlay(DS.hairline)
             section("将写入配置") {
                 Text(verbatim: preview).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled)
                     .lineLimit(3).truncationMode(.middle)
@@ -573,6 +631,32 @@ struct RuleConfigSheet: View {
               let parsed = StructuredConfig.Rule(line: rule.serialised), parsed == rule
         else { error = L("请填写有效的值和策略，字段不能包含换行或多余的逗号"); return }
         if let failure = apply(rule, atTop && isNew) { error = failure } else { dismiss() }
+    }
+}
+
+/// A choice in the rule editor's two levels: at rest plain (a category) or a hairline tile (a
+/// type), under the pointer and when chosen the shared row highlight.
+private struct RuleChoiceStyle: ButtonStyle {
+    let selected: Bool
+    var outlined = false
+    func makeBody(configuration: Configuration) -> some View {
+        RuleChoiceBody(configuration: configuration, selected: selected, outlined: outlined)
+    }
+}
+
+private struct RuleChoiceBody: View {
+    let configuration: ButtonStyle.Configuration
+    let selected: Bool
+    let outlined: Bool
+    @State private var hovering = false
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+        configuration.label
+            .background { if outlined && !selected && !hovering { shape.strokeBorder(DS.hairline, lineWidth: 0.75) } }
+            .rowHighlight(selected: selected, hovering: hovering, in: shape)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(DS.spring, value: configuration.isPressed)
+            .onHover { hovering = $0 }
     }
 }
 

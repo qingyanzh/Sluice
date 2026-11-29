@@ -2709,7 +2709,7 @@
 "按外部列表的 IP 网段匹配" = "Matches IP ranges from an external list";
 "按应用的包标识符匹配，包括同一应用的辅助进程和命令行工具。需开启增强模式或应用使用系统代理才能识别来源" = "Matches an app's bundle identifier, its helpers and command-line tools included. The source is known only in enhanced mode or when the app uses the system proxy";
 "按正则表达式匹配域名" = "Matches domains by regular expression";
-"按目标 IP 判断，域名请求需要先解析" = "By destination IP; domain requests are resolved first";
+"按目标 IP 判断，域名需先解析" = "By destination IP; domain requests are resolved first";
 "按目标端口、入站端口或协议判断" = "By destination port, inbound port or protocol";
 "按访问的域名判断，最常用" = "By the domain visited; the most common";
 "按通配符匹配域名" = "Matches domains by wildcard";
@@ -3389,3 +3389,4 @@
 "让浏览器和大多数应用经过 Sluice" = "Sends browsers and most apps through Sluice";
 "设置出口守护" = "Set Up the Egress Guard";
 "选“添加订阅…”，粘贴机场提供的订阅地址" = "Choose Add Subscription… and paste the subscription address from your provider";
+"没有匹配的类型" = "No matching types";

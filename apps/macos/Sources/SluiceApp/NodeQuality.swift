@@ -141,7 +141,7 @@ struct NodeQualityBadge: View {
                 .font(DS.small.monospacedDigit())
                 .foregroundStyle(availability >= 0.95 ? DS.ink3 : availability >= 0.8 ? DS.warn : DS.fail)
                 .onHover { showing = $0 }
-                .popover(isPresented: $showing, arrowEdge: .bottom) { NodeQualityDetail(node: node, ledger: history.ledger) }
+                .solidPopover(isPresented: $showing, arrowEdge: .bottom) { NodeQualityDetail(node: node, ledger: history.ledger) }
         }
     }
 }

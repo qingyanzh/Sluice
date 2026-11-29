@@ -92,6 +92,90 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "name icon-only buttons with actionHelp or accessibilityLabel")
     }
 
+    /// Popovers open on the sheet surface with `onCard` set (`solidPopover`). A bare `.popover`
+    /// draws the system's frosted material, and every selection inside it takes the page's warm
+    /// tone instead of the card's white.
+    func testPopoversUseTheSolidSurface() throws {
+        var found: [String] = []
+        for (name, text) in try sources() where name != "Components.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where line.contains(".popover(") {
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use solidPopover")
+    }
+
+    /// Every sheet goes through the shared shell (`resizableSheet` / `fittedSheet`, or its own
+    /// `DS.sheet` background with `onCard`). A dialog that pads and sizes itself skips the sheet
+    /// surface and `onCard`, so its selected rows and buttons draw the page's colours (the policy
+    /// group's member list did). The presented view is followed to its definition and checked.
+    func testSheetsUseTheSharedShell() throws {
+        let files = try sources()
+        func block(from open: String.Index, in text: String) -> String? {
+            var depth = 0
+            var i = open
+            while i < text.endIndex {
+                if text[i] == "{" { depth += 1 } else if text[i] == "}" { depth -= 1; if depth == 0 { return String(text[open...i]) } }
+                i = text.index(after: i)
+            }
+            return nil
+        }
+        // Views by type name (global), and properties or functions that build one, by file.
+        let declaration = try NSRegularExpression(pattern: #"(?:struct (\w+)\b[^{]*:\s*View|(?:var|func) (\w+)\b[^{]*some View)[^{]*\{"#)
+        var types: [String: String] = [:]
+        var members: [String: [String: String]] = [:]
+        for (file, text) in files {
+            let ns = text as NSString
+            for match in declaration.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let isType = match.range(at: 1).location != NSNotFound
+                let symbol = ns.substring(with: match.range(at: isType ? 1 : 2))
+                let open = text.index(text.startIndex, offsetBy: match.range.location + match.range.length - 1)
+                guard let body = block(from: open, in: text) else { continue }
+                if isType { types[symbol] = types[symbol] ?? body } else { members[file, default: [:]][symbol] = members[file]?[symbol] ?? body }
+            }
+        }
+        // What a closure builds: a view type's initialiser (`GroupMembersSheet(`), or a property or
+        // function of the same file used as a view (`{ uninstallSheet }`, `nameSheet(profile)`).
+        let built = try NSRegularExpression(pattern: #"(?:^|[^.\w])([A-Za-z_]\w*)\s*(?=[({}]|$)"#, options: .anchorsMatchLines)
+        func views(_ text: String, file: String) -> [String] {
+            let ns = text as NSString
+            return built.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap {
+                let symbol = ns.substring(with: $0.range(at: 1))
+                return symbol.first!.isUppercase ? types[symbol] : members[file]?[symbol]
+            }
+        }
+        func shelled(_ body: String) -> Bool {
+            body.contains("resizableSheet(") || body.contains("fittedSheet(")
+                || (body.range(of: #"DS\.sheet\b"#, options: .regularExpression) != nil && body.contains("onCard, true"))
+        }
+        /// The closure, or the view it builds (a wrapper may hand over to the dialog itself), has a shell.
+        func rooted(_ body: String, file: String, depth: Int = 0) -> Bool {
+            if shelled(body) { return true }
+            guard depth < 2 else { return false }
+            return views(body, file: file).contains { rooted($0, file: file, depth: depth + 1) }
+        }
+        var found: [String] = []
+        for (name, text) in files {
+            var search = text.startIndex
+            while let call = text.range(of: ".sheet(", range: search..<text.endIndex) {
+                search = call.upperBound
+                let lineStart = text[..<call.lowerBound].lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+                if text[lineStart..<call.lowerBound].contains("//") { continue }
+                let line = text[..<call.lowerBound].components(separatedBy: "\n").count
+                // The trailing closure follows the call's closing parenthesis.
+                var depth = 1
+                var i = call.upperBound
+                while i < text.endIndex, depth > 0 {
+                    if text[i] == "(" { depth += 1 } else if text[i] == ")" { depth -= 1 }
+                    i = text.index(after: i)
+                }
+                guard let open = text[i...].firstIndex(of: "{"), let closure = block(from: open, in: text), rooted(closure, file: name)
+                else { found.append("\(name):\(line)"); continue }
+            }
+        }
+        XCTAssertEqual(found, [], "present sheets through resizableSheet or fittedSheet")
+    }
+
     /// Text fields with a placeholder use `QuietTextField`: macOS ignores a prompt's colour on an
     /// unfocused field and draws it nearly as bright as text.
     func testPromptedFieldsUseQuietTextField() throws {
