@@ -2,7 +2,7 @@
 
 Rule-based network proxy (command-line core and macOS TUN mode).
 
-The current stable release is 2.1.4. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
+The current stable release is 2.1.5. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
 
 Server deployments start with a disk-space check and cleanup of obsolete build outputs and transfer files, while preserving releases, downloads and backups; see [deployment cleanup](deploy/README.md#pre-deployment-cleanup).
 
@@ -175,7 +175,7 @@ The app waits for the control API to confirm startup before enabling the system 
 
 Diagnostic feedback accepts up to five optional images or files. User-selected files are sent as provided alongside the redacted diagnostics. The original attachments and the final ZIP each have an 8 MB limit.
 
-Official updates select an Apple Silicon or Intel package for the Mac's hardware, including Intel builds running under Rosetta. The universal update feed remains available for older clients; they gain smaller downloads after upgrading to a version with architecture selection. Custom feeds are preserved. See [release instructions](docs/release.md) for publishing all three signed feeds.
+Official releases contain only Apple Silicon and Intel DMGs, selected for the Mac's hardware, including Intel builds running under Rosetta. Universal installers are no longer built or published. The legacy feed has no installer entries; very old clients without architecture selection need one manual installation from the download page. Custom feeds are preserved. See [release instructions](docs/release.md) for the two signed feeds and deployment cache reuse.
 
 `scripts/build-app.sh` builds `dist/Sluice.app`, a SwiftUI app with the core embedded. Normal mode
 runs the core as a child process; enhanced mode uses a privileged helper. The app controls both
@@ -185,14 +185,14 @@ The main window's sidebar holds only the everyday pages, in three groups:
 
 - **Overview (概览)**: **Activity** (running state, live traffic, start/stop, listen addresses;
   subscription traffic for the subscriptions the current profile's groups use, expired or nearly
-  used up first), **Requests** (recent routing decisions and live connections with filtering;
+  used up first; live traffic columns share the card width and the footer wraps in narrow cards), **Requests** (recent routing decisions and live connections with filtering;
   up to 2000 records kept across core restarts; route trace, HTTP details, new rule from a
   request) and **Logs** (core output; long lines scroll horizontally while following new lines).
 - **Proxy (代理)**: **Policy** (routing mode, groups, latency and health checks, the reference
   flow window), **Nodes** (the node library: subscriptions, manual nodes and chains; add
   subscriptions, pasted nodes or files; usage and expiry), **Rules** (the ordered rule list, first
   match wins) and **Egress Guard** (see below).
-- **Extensions (扩展)**: **Account switching** (ChatGPT and Claude accounts, token usage).
+- **Extensions (扩展)**: **Account switching** (ChatGPT and Claude accounts, token usage with a compact headline total).
 
 The profile switcher at the top opens the **Profile** page (edit the file; changes are validated
 with `sluice check` before saving and applied by hot reload; history and bundles). The bottom rows
@@ -224,7 +224,8 @@ validation and reject stale profile snapshots; unknown lines are preserved.
   A highlighted plan badge appears beside the account name, and the desktop action is labeled Open ChatGPT.
   Both account pages share typography, spacing, and quota tracks. Remaining quota below 40% is red and 40% or more uses the app's standard blue; subscription traffic follows the same line (red once more than 60% is used). Red darkens slightly as quota decreases.
   Five-hour quotas show “X 小时 X 分钟后重置”; weekly quotas show “X 天 X 小时 X 分钟后重置” (localized in English as “Resets in …”).
-  Countdowns update every minute; hovering shows the exact reset date. Past reset times show a waiting status until refreshed.
+  Countdowns update every minute using the current time, rather than the start of the minute, so a fresh five-hour window does not gain an extra minute. Hovering shows the exact reset date. Past reset times show a waiting status until refreshed.
+  When only one account extension is enabled, its medium desktop card shows the full account row and two quota bars side by side; the large card stacks full-width quota bars above the token totals.
   Actions use visible text labels. The More menu holds rename and remove actions.
   Installed-extension settings are collapsed by default.
   It leaves conversations, databases and configuration untouched; cross-account continuation

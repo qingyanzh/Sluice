@@ -630,8 +630,8 @@ struct QuotaLine: View {
             .frame(height: 4)
             Text(left.map { String(format: "%.0f%%", $0) } ?? "—").font(DS.smallStrong.monospacedDigit())
                 .foregroundStyle(left == nil ? DS.ink3 : tint).frame(width: 40, alignment: .trailing)
-            TimelineView(.everyMinute) { context in
-                Text(verbatim: QuotaLine.reset(quota, now: context.date)).font(DS.caption.monospacedDigit()).heroSecondary(DS.ink3)
+            TimelineView(.everyMinute) { _ in
+                Text(verbatim: QuotaLine.reset(quota, now: Date())).font(DS.caption.monospacedDigit()).heroSecondary(DS.ink3)
                     .frame(width: 64, alignment: .trailing).lineLimit(1)
             }
         }
@@ -732,8 +732,8 @@ private struct QuotaGauge: View {
             }
             .frame(height: large ? 6 : 4)
             if large {
-                TimelineView(.everyMinute) { context in
-                    Text(quota.resetText(at: context.date) ?? " ").font(DS.caption).monospacedDigit().heroSecondary(DS.ink3).lineLimit(1)
+                TimelineView(.everyMinute) { _ in
+                    Text(quota.resetText(at: Date()) ?? " ").font(DS.caption).monospacedDigit().heroSecondary(DS.ink3).lineLimit(1)
                 }
             }
         }
@@ -918,6 +918,7 @@ struct AccountsDesktopCard: View {
         let summaries = preview ?? ((showCodex ? [codexSummary] : []) + (showClaude ? [claudeSummary] : []))
         Group {
             if summaries.isEmpty { empty }
+            else if summaries.count == 1, let summary = summaries.first { singleService(summary) }
             else if size == .medium {
                 HStack(alignment: .top, spacing: aurora ? 10 : 16) {
                     ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
@@ -944,6 +945,31 @@ struct AccountsDesktopCard: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
+    }
+
+    /// One service gets the whole card: medium keeps the two quotas side by side;
+    /// large stacks them at full width, with usage anchored below.
+    private func singleService(_ summary: AccountSummary) -> some View {
+        VStack(alignment: .leading, spacing: size == .medium ? 10 : 14) {
+            AccountRowButton(summary: summary, compact: false)
+            if size == .large { Divider().opacity(0.5) }
+            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
+                statusLine(summary)
+            } else if size == .medium {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in
+                        QuotaGauge(quota: quota, large: true)
+                    }
+                }
+            } else {
+                ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in
+                    QuotaGauge(quota: quota, large: true)
+                }
+            }
+            Spacer(minLength: 0)
+            if size == .large { TokenStrip(tool: summary.tool == .chatGPT ? .codex : .claude) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var empty: some View {

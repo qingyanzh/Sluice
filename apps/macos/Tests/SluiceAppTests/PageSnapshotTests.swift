@@ -151,6 +151,9 @@ final class PageSnapshotTests: XCTestCase {
             ("group-types", AnyView(SheetChoiceList(choices: GroupConfigSheet.typeChoices, selection: "url-test") { _ in }.background(DS.sheet))),
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
+            ("live-traffic-narrow", AnyView(Self.liveTraffic(width: 320))),
+            ("live-traffic", AnyView(Self.liveTraffic(width: 336))),
+            ("live-traffic-wide", AnyView(Self.liveTraffic(width: 480))),
             ("profile-history", AnyView(ProfileHistorySheet())),
             ("new-profile", AnyView(NewProfileSheet())),
             ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
@@ -365,6 +368,20 @@ final class PageSnapshotTests: XCTestCase {
 
     static func tokenReport() -> TokenReport {
         TokenReport.make(tokenEvents(), tool: .codex, now: tokenNow, calendar: .current) { _ in nil }
+    }
+
+    /// Populated traffic must fit a half-width dashboard card, including its footer.
+    static func liveTraffic(width: CGFloat) -> some View {
+        let time = Date(timeIntervalSince1970: 1_800_000_000)
+        let history: [TrafficRatePoint] = (0..<60).map { (i: Int) -> TrafficRatePoint in
+            let up = Double(2 + (i % 9)) * 1024.0
+            let down = Double(8 + (i % 17)) * 1024.0
+            return TrafficRatePoint(time: time.addingTimeInterval(Double(i)), up: up, down: down)
+        }
+        return TrafficCard(up: DisplayedRate(), down: DisplayedRate(), history: history,
+                           totalUp: 22 * 1024 * 1024, totalDown: 76 * 1024 * 1024,
+                           topApp: ("TencentMeeting", 2560), proxyShare: 0)
+            .frame(width: width)
     }
 
     /// The subscription traffic card's content for `count` subscriptions, at the card's size.

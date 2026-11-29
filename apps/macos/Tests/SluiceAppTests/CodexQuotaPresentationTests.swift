@@ -79,4 +79,21 @@ final class CodexQuotaPresentationTests: XCTestCase {
             XCTAssertEqual(quota.resetText(at: now), L("重置：") + SavedAccountCard.compactDate(now))
         }
     }
+
+    func testFreshFiveHourQuotaUsesRenderTimeRatherThanThePreviousMinuteBoundary() {
+        let now = Date(timeIntervalSince1970: 1_800_000_037)
+        let boundary = EveryMinuteTimelineSchedule().entries(from: now, mode: .normal).first { _ in true }!
+        let quota = SavedAccountQuota(title: "", remaining: 100,
+                                      resetsAt: now.addingTimeInterval(300 * 60), windowMinutes: 300)
+        XCTAssertLessThan(boundary, now, "the every-minute schedule starts before the actual render time")
+        XCTAssertEqual(quota.resetText(at: boundary), String(format: L("%lld 小时 %lld 分钟后重置"), 5, 1),
+                       "using the tick's timestamp reproduces the extra minute")
+        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 小时 %lld 分钟后重置"), 5, 0))
+        XCTAssertEqual(quota.resetText(at: now.addingTimeInterval(61)),
+                       String(format: L("%lld 小时 %lld 分钟后重置"), 4, 59))
+        let later = SavedAccountQuota(title: "", remaining: 100,
+                                     resetsAt: now.addingTimeInterval(301 * 60), windowMinutes: 300)
+        XCTAssertEqual(later.resetText(at: now), String(format: L("%lld 小时 %lld 分钟后重置"), 5, 1),
+                       "a genuinely later server reset is kept, never clamped to five hours")
+    }
 }

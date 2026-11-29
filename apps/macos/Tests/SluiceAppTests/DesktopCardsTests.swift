@@ -89,21 +89,28 @@ import XCTest
         defer { EgressGuardState.shared.status = nil }
         let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"]
         for size in DesktopCardSize.allCases {
-            let reset = Date().addingTimeInterval(3 * 3600)
+            let reset = Date().addingTimeInterval(2 * 3600 + 6 * 60)
+            let weekReset = Date().addingTimeInterval(6 * 86400 + 22 * 3600 + 10 * 60)
             let accounts = [
                 AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "someone.with.a.long.name@example.com", detail: "Plus",
                                quotas: [SavedAccountQuota(title: "五小时额度", remaining: 72, resetsAt: reset, windowMinutes: 300),
-                                        SavedAccountQuota(title: "周额度", remaining: 18, resetsAt: reset, windowMinutes: 10_080)],
+                                        SavedAccountQuota(title: "周额度", remaining: 18, resetsAt: weekReset, windowMinutes: 10_080)],
                                status: nil, busy: false,
                                choices: [.init(id: "b", label: "work@example.com", enabled: true)], choose: { _ in }),
                 AccountSummary(tool: .claude, name: "Claude", account: "me@example.com", detail: "Max",
                                quotas: [SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: reset, windowMinutes: 300),
-                                        SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: reset, windowMinutes: 10_080)],
+                                        SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: weekReset, windowMinutes: 10_080)],
                                status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false,
                                choices: [.init(id: "default", label: "默认账号", enabled: true)], choose: { _ in }),
             ]
             for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
-                                 ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts)))] {
+                                 ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts))),
+                                 ("accounts-chatgpt", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[0]]))),
+                                 ("accounts-claude", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[1]]))),
+                                 ("accounts-failed", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [
+                                    AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "someone@example.com", detail: "Plus", quotas: [],
+                                                   status: ("额度暂时无法读取，请稍后刷新", DS.fail), busy: false, choices: [], choose: { _ in })
+                                 ])))] {
                 let inner = size.content
                 let view = card.environment(core)
                     .frame(width: inner.width, alignment: .topLeading).fixedSize(horizontal: false, vertical: true)

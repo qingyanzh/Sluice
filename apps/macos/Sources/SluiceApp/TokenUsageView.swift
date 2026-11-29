@@ -176,9 +176,9 @@ struct TokenUsageSection: View {
                     .font(DS.small).heroSecondary().monospacedDigit()
                 if loaded, bucket != nil {
                     let amount = TokenReport.amount(counts.total)
-                    BigNumber(value: amount.value, unit: amount.unit, width: 170, size: 34)
+                    BigNumber(value: amount.value, unit: amount.unit, width: 150, size: 28)
                 } else {
-                    Text("—").font(DS.figure(34)).heroSecondary(DS.ink3)
+                    Text("—").font(DS.figure(28)).heroSecondary(DS.ink3)
                 }
             }
             Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {

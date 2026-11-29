@@ -5,11 +5,10 @@
 # Environment (all optional):
 #   VERSION=1.2.3          CFBundleShortVersionString (default: Cargo.toml version; a leading "v" is dropped)
 #   BUILD_NUMBER=42        CFBundleVersion (default: UTC timestamp); Sparkle compares this
-#   UNIVERSAL=1            build arm64 + x86_64 instead of the host architecture
-#   BUILD_ARCH=arm64|x86_64|universal  explicit target architecture (for build-dmgs.sh)
+#   BUILD_ARCH=arm64|x86_64  explicit target architecture (for build-dmgs.sh)
 #   SIGN_IDENTITY="Developer ID Application: …"   sign with hardened runtime (default: ad-hoc "-")
 #   SPARKLE_ED_PUBLIC_KEY  override resources/sparkle-public-key.txt for verifying updates
-#   SPARKLE_FEED_URL       SUFeedURL (default: https://sluice.top/downloads/appcast.xml)
+#   SPARKLE_FEED_URL       SUFeedURL (default: the build architecture’s official feed)
 #   LICENSE_PUBLIC_KEY     base64 Ed25519 key the app verifies licenses with
 #                          (GET https://sluice.top/api/v1/license/public-key). Empty = no license checks.
 #   SLUICE_API_URL         account API (default: https://sluice.top/api)
@@ -37,9 +36,13 @@ if [[ $network_extension == 1 ]]; then
 fi
 export SLUICE_BUILD_EXTENSION=$network_extension
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
-feed=${SPARKLE_FEED_URL:-https://sluice.top/downloads/appcast.xml}
-
-if [[ ${UNIVERSAL:-0} == 1 ]]; then build_arch=universal; fi
+if [[ ${UNIVERSAL:-0} == 1 || $build_arch == universal ]]; then
+  echo "Universal installers are no longer published; use BUILD_ARCH=arm64 or x86_64." >&2
+  exit 2
+fi
+feed_arch=$build_arch
+[[ $feed_arch != host ]] || feed_arch=$(uname -m)
+feed=${SPARKLE_FEED_URL:-https://sluice.top/downloads/appcast-$feed_arch.xml}
 case $build_arch in
 arm64)
   rustup target add aarch64-apple-darwin >/dev/null
@@ -55,31 +58,18 @@ x86_64)
   core=target/x86_64-apple-darwin/release/sluice
   swift_args=(-c release --arch x86_64)
   ;;
-universal)
-  rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
-  cargo build --release --target aarch64-apple-darwin
-  cargo build --release --target x86_64-apple-darwin
-  mkdir -p target/universal
-  lipo -create -output target/universal/sluice \
-    target/aarch64-apple-darwin/release/sluice target/x86_64-apple-darwin/release/sluice
-  lipo -create -output target/universal/libsluice.a target/aarch64-apple-darwin/release/libsluice.a target/x86_64-apple-darwin/release/libsluice.a
-  export SLUICE_CORE_LIB_DIR="$PWD/target/universal"
-  core=target/universal/sluice
-  swift_args=(-c release --arch arm64 --arch x86_64)
-  ;;
 host)
   cargo build --release
   export SLUICE_CORE_LIB_DIR="$PWD/target/release"
   core=target/release/sluice
   swift_args=(-c release)
   ;;
-*) echo "Unsupported BUILD_ARCH: $build_arch (use arm64, x86_64, or universal)" >&2; exit 2 ;;
+*) echo "Unsupported BUILD_ARCH: $build_arch (use arm64 or x86_64)" >&2; exit 2 ;;
 esac
 # --disable-sandbox: SwiftPM's manifest/plugin sandbox (sandbox-exec) is unavailable in
 # sandboxed/CI harnesses and fails with "sandbox_apply: Operation not permitted". The
 # Package.swift here is trusted, so building without that nested sandbox is safe.
 (cd apps/macos && swift build --disable-sandbox "${swift_args[@]}")
-(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}" --product SluiceMenuBar)
 bin=$(cd apps/macos && swift build --disable-sandbox "${swift_args[@]}" --show-bin-path)
 bin=apps/macos/${bin#"$PWD/apps/macos/"}
 

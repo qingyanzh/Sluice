@@ -188,3 +188,13 @@ for (const mode of ['signup', 'recover']) {
     assert.equal(intervals.size, 1);
   });
 }
+
+test('downloads offer only native packages and release notes use a native feed', () => {
+  const html = fs.readFileSync('website/download.html', 'utf8');
+  assert.deepEqual([...html.matchAll(/data-arch="([^"]+)"/g)].map(m => m[1]), ['arm', 'intel']);
+  assert.equal(/universal\.dmg|dl\.universal|选择通用版本/.test(html), false);
+  assert.match(html, /关于本机/);
+  const js = fs.readFileSync('website/assets/site.js', 'utf8');
+  assert.match(js, /fetch\("downloads\/appcast-arm64\.xml"/);
+  assert.equal(js.includes('fetch("downloads/appcast.xml"'), false);
+});

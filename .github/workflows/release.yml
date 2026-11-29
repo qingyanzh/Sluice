@@ -1,4 +1,4 @@
-# Cuts a GitHub Release from a `v*` tag: universal Sluice.app in a DMG, plus a Sparkle appcast.
+# Cuts a GitHub Release from a `v*` tag: two native DMGs, plus architecture-specific Sparkle feeds.
 # Signing, notarization and appcast signing each run only when their secrets exist (docs/release.md).
 name: Release
 
@@ -8,9 +8,6 @@ on:
 
 permissions:
   contents: write
-
-env:
-  SPARKLE_VERSION: 2.6.4
 
 jobs:
   release:
@@ -37,12 +34,18 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
 
+      - uses: actions/cache@v4
+        with:
+          path: apps/macos/.build
+          key: swift-release-${{ runner.os }}-${{ runner.arch }}-xcode26-${{ hashFiles('apps/macos/Package.resolved', 'apps/macos/Package.swift') }}
+          restore-keys: swift-release-${{ runner.os }}-${{ runner.arch }}-xcode26-
+
       - name: Test before release
         run: |
           cargo test
           cargo clippy --all-targets -- -D warnings
-          cargo build --release
-          python3 scripts/ci/api_security.py target/release/sluice
+          cargo build --locked
+          python3 scripts/ci/api_security.py target/debug/sluice
           cd apps/macos && swift test
 
       - name: Version
@@ -70,53 +73,47 @@ jobs:
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
       - name: Build app and DMG
-        run: UNIVERSAL=1 scripts/build-dmg.sh
+        run: scripts/build-dmgs.sh
 
       - name: Notarize and staple
         if: env.SIGN_IDENTITY != '' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != ''
         run: |
-          dmg=dist/Sluice-$VERSION.dmg
-          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-          xcrun stapler staple "$dmg"
+          notarize() {
+            local dmg=$1
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait &&
+              xcrun stapler staple "$dmg"
+          }
+          notarize "dist/Sluice-$VERSION-apple-silicon.dmg" & arm_pid=$!
+          notarize "dist/Sluice-$VERSION-intel.dmg" & intel_pid=$!
+          result=0
+          wait "$arm_pid" || result=1
+          wait "$intel_pid" || result=1
+          [[ $result == 0 ]]
           echo "NOTARIZED=1" >> "$GITHUB_ENV"
 
       - name: Appcast
         run: |
-          dmg=Sluice-$VERSION.dmg
-          url=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$dmg
+          signer=apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update
+          key_args=()
           if [[ -n $SPARKLE_ED_PRIVATE_KEY ]]; then
-            curl -fsSL "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz" | tar -xJ -C "$RUNNER_TEMP" ./bin/sign_update
-            printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$RUNNER_TEMP/ed.key"
-            enclosure_attrs=$("$RUNNER_TEMP/bin/sign_update" --ed-key-file "$RUNNER_TEMP/ed.key" "dist/$dmg")
-            rm "$RUNNER_TEMP/ed.key"
+            keyfile="$RUNNER_TEMP/ed.key"
+            trap 'rm -f "$keyfile"' EXIT
+            (umask 077; printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$keyfile")
+            key_args=(--ed-key-file "$keyfile")
+            echo "APPCAST_SIGNED=1" >> "$GITHUB_ENV"
           else
-            echo "::warning::SPARKLE_ED_PRIVATE_KEY not set; appcast is unsigned and Sparkle clients will reject it"
-            enclosure_attrs="length=\"$(stat -f %z "dist/$dmg")\""
+            echo "::warning::SPARKLE_ED_PRIVATE_KEY not set; Sparkle clients will reject unsigned feeds"
+            key_args=(--allow-unsigned)
           fi
-          cat > dist/appcast.xml <<XML
-          <?xml version="1.0" encoding="utf-8"?>
-          <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-            <channel>
-              <title>Sluice</title>
-              <item>
-                <title>$VERSION</title>
-                <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
-                <link>https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME</link>
-                <sparkle:version>$BUILD_NUMBER</sparkle:version>
-                <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
-                <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-                <enclosure url="$url" type="application/octet-stream" $enclosure_attrs/>
-              </item>
-            </channel>
-          </rss>
-          XML
-          echo "APPCAST_SIGNED=$([[ -n $SPARKLE_ED_PRIVATE_KEY ]] && echo 1)" >> "$GITHUB_ENV"
+          python3 scripts/generate-appcasts.py "$VERSION" "$BUILD_NUMBER" https://sluice.top dist "$signer" \
+            --download-base "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME" "${key_args[@]}"
+          (cd dist && shasum -a 256 "Sluice-$VERSION-apple-silicon.dmg" "Sluice-$VERSION-intel.dmg" > SHA256SUMS)
 
       - name: Release notes
         run: |
           {
             echo "## 安装"
-            echo "下载 \`Sluice-$VERSION.dmg\`，把 Sluice 拖进「应用程序」。通用二进制（Apple Silicon + Intel），需要 macOS 14+。"
+            echo "按处理器下载 \`Sluice-$VERSION-apple-silicon.dmg\` 或 \`Sluice-$VERSION-intel.dmg\`，把 Sluice 拖进「应用程序」。需要 macOS 14+。"
             echo
             if [[ -n ${NOTARIZED:-} ]]; then
               echo "已用 Developer ID 签名并通过 Apple 公证。"
@@ -135,4 +132,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Sluice $VERSION" \
             --notes-file dist/notes.md --generate-notes ${PRERELEASE:-} \
-            "dist/Sluice-$VERSION.dmg" dist/appcast.xml
+            "dist/Sluice-$VERSION-apple-silicon.dmg" "dist/Sluice-$VERSION-intel.dmg" \
+            dist/appcast-arm64.xml dist/appcast-x86_64.xml dist/appcast.xml dist/SHA256SUMS

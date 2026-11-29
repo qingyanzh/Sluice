@@ -1,22 +1,22 @@
 # 发布流程
 
-当前正式发布版本为 `2.1.4`，官网提供 Apple 芯片、Intel 和通用安装包，并通过三个 Sparkle 签名更新源分发。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+当前发布版本为 `2.1.5`。从本次流程调整起，只构建、签名和发布 Apple 芯片与 Intel 两种安装包；不再生成或上传通用 DMG，官网也只保留两个下载入口。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
-1. 用 `scripts/build-dmg.sh`（`UNIVERSAL=1`）构建 arm64 + x86_64 通用版 Rust 内核与 Sluice.app，版本号取自 tag（`v1.2.3` → `CFBundleShortVersionString=1.2.3`），`CFBundleVersion` 取 UTC 时间戳（Sparkle 用它比较新旧）；
-2. 有证书 secrets 时用 Developer ID 签名（hardened runtime，见 `apps/macos/Entitlements/`），否则 ad-hoc 签名；
-3. 有 Apple ID secrets 时 `notarytool submit --wait` 公证并 `stapler staple`；
-4. 生成 `appcast.xml`，有 `SPARKLE_ED_PRIVATE_KEY` 时用 EdDSA 签名；
-5. 创建 GitHub Release，附上 DMG 与 appcast，release notes 自动生成，并注明签名/公证状态。
+1. 验证一次源码，然后用 `scripts/build-dmgs.sh` 分别构建 arm64 和 x86_64 内核及应用，两包共用一个 `BUILD_NUMBER`；不再额外构建通用版，也不为 API 检查预编一份 release 内核；
+2. 有证书 secrets 时用 Developer ID 签名（hardened runtime），否则 ad-hoc 签名；
+3. 有 Apple ID secrets 时并行公证两包，两个任务都成功后才继续；
+4. 共用 `generate-appcasts.py` 生成 `appcast-arm64.xml` 和 `appcast-x86_64.xml`，有 `SPARKLE_ED_PRIVATE_KEY` 时签名；
+5. 创建 GitHub Release，附上两份 DMG、校验和及更新源，注明签名/公证状态。
 
-tag 中带 `-`（如 `v1.0.0-beta1`）会被标为 pre-release。App 的 `SUFeedURL` 默认指向
-`https://sluice.top/downloads/appcast.xml`；GitHub Release 附件不会自动同步到该站点，网站发布需运行 `scripts/site-release.sh` 并同步下载目录。测试版不要同步到正式更新源。
-App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的「检查更新…」手动检查。此外网关在每个 `/api` 响应上带 `X-Sluice-Latest-Build`（读 `appcast.xml` 里最大的 `sparkle:version`，文件变化即生效，无需重启或另行操作），应用本来就在发的请求（守护清单每 10 分钟、授权每小时）看到比自己新的构建号就立即让 Sparkle 检查，在线的安装约 10 分钟内得知。所以**发布更新源就等于通知全部在线安装**：安装包没传完不要上传 `appcast*.xml`。响应头只决定何时检查，提供和安装什么仍只看签名的更新源。
+tag 带 `-`（如 `v1.0.0-beta1`）时标为 pre-release，不同步到正式更新源。GitHub Release 附件不会自动同步到官网；网站发布仍需运行 `scripts/site-release.sh` 并同步下载目录。
 
-官网发布会生成三个独立签名的更新源：`appcast-arm64.xml` 使用 Apple Silicon 包，`appcast-x86_64.xml` 使用 Intel 包，`appcast.xml` 保留通用包供旧版兼容。包含架构选择逻辑的新版应用在检查更新时根据硬件选择更新源，Intel 包在 Rosetta 下运行也选择 Apple Silicon 更新源；自定义和旧 GitHub 更新源保持原样。0.1.12 及更早的已安装版本仍使用通用包，需先升级到包含此逻辑的版本，之后才能获得分包收益。官网手动下载继续提供三种安装包。
+应用按实际硬件选择官方更新源：`appcast-arm64.xml` 对应 Apple 芯片包，`appcast-x86_64.xml` 对应 Intel 包，Rosetta 下也按硬件选择。新包的 `SUFeedURL` 直接写入对应架构地址；已包含架构选择逻辑的旧安装会自动把原 `appcast.xml` 切换到正确地址，自定义更新源不变。原 `appcast.xml` 只保留没有安装项、带官网下载链接的兼容占位，不再发布通用包；不具备架构选择逻辑的早期客户端需从官网下载对应处理器版本安装一次。历史安装包与回滚文件保留，不做批量删除。
 
-运行 `scripts/site-release.sh` 后，应将三个 `appcast*.xml`、`SHA256SUMS` 和三份 DMG 一起部署，先上传安装包，再发布更新源。三个源的版本和构建号必须一致，网关对三个更新源均返回 `Cache-Control: no-cache`。所有包签名成功后脚本才替换更新源，任一签名失败均保留原更新源。`site-release.sh` 同时调用 `scripts/publish-templates.sh`，把 `resources/templates/` 的智能配置模板和 GeoSite 数据库连同用同一把 Ed25519 发布密钥做的签名（`<名称>.yaml.sig`、`geosite.dat.sig`）写入 `downloads/templates/`，随下载目录一起同步。模板不随应用版本走，平时按下面“只更新智能配置模板”单独发布。模板需要新内核时，提高 `scripts/templates.py` 的 `MIN_APP`，旧版应用会继续用内置模板。网关对 `/downloads/templates/` 返回 `Cache-Control: no-cache`。可运行 `python3 scripts/ci/test-appcasts.py` 验证分包和签名失败处理；真实发布还需核对三个包各自的 Ed25519 签名、长度和下载校验和。
+App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-Sluice-Latest-Build`，读取 `appcast-arm64.xml` 的最大构建号，文件变化即生效；官网更新日志也读该源。两份原生更新源必须有相同版本和构建号。**先上传并校验两包，再发布更新源**，避免提前通知在线客户端。网关对更新源返回 `Cache-Control: no-cache`。两个包都签名成功后脚本才替换任何更新源；签名失败保留之前的源和兼容占位。`python3 scripts/ci/test-appcasts.py` 检查分包、兼容占位和签名失败保护。
+
+应用和智能配置模板按各自周期发布。`site-release.sh` 默认只准备两包、更新源、校验和与官网版本号，复用线上现有模板，不再每次应用发布都重新下载 GeoSite、重复检查 67 个主机路由并签名。模板或数据库确实更新时执行“只更新智能配置模板”，或显式设置 `PUBLISH_TEMPLATES=1` 一起准备；首次部署没有模板时也必须执行该步骤。模板的签名、版本门槛和路由检查保持不变。
 
 所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
 
@@ -24,7 +24,7 @@ App 每天自动检查一次更新，也可以通过应用菜单或菜单栏的�
 
 > 供执行发布的人或 AI 助手照做；每步执行完核对输出，异常就停下来报告。
 
-一次发布依次是：**改版本号 → 本地验证 → 打包三条 DMG → 生成官网更新源 → 部署到网关**。
+一次发布依次是：**改版本号 → 本地验证 → 打包两条 DMG → 生成官网更新源 → 部署到网关**。
 
 ### 0.1 改版本号
 
@@ -49,15 +49,17 @@ cargo clippy --locked --all-targets -- -D warnings
 (cd server && cargo deny check)
 node --test website/tests/*.test.js
 python3 scripts/ci/test-appcasts.py
+python3 scripts/ci/test-server-build.py
+python3 scripts/ci/test-site-release.py
 # 以下只在目标 Linux 上执行，不再在 macOS 重复服务端测试：
-(cd server && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings && cargo build --locked --release)
+python3 deploy/build-server.py
 ```
 
 遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。
 
-打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。本次 2.1.4 含服务端代码变更，需要重建并重启；数据库仍为 schema 15，不执行额外迁移，仅验证副本兼容性、备份及原有数据。
+打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。`deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。修改期间源码变化或任何检查失败都不会记录为可复用。保留数据盘 Cargo 缓存，不对运行中的任务清理。数据库按实际 schema 变化验证副本兼容性并备份，无迁移时不重复切库。
 
-### 0.3 打包三条 DMG（约 20–40 分钟）
+### 0.3 打包两条 DMG（复用现有架构缓存）
 
 需要内嵌授权公钥，否则打出的应用不校验授权：
 
@@ -67,12 +69,12 @@ LICENSE_PUBLIC_KEY=$(curl -fsS https://sluice.top/api/v1/license/public-key \
 VERSION=0.1.14 scripts/build-dmgs.sh
 ```
 
-产物：`dist/Sluice-0.1.14-{apple-silicon,intel,universal}.dmg`，默认 ad-hoc 签名；有 Developer ID
+产物：`dist/Sluice-0.1.14-{apple-silicon,intel}.dmg`，默认 ad-hoc 签名；有 Developer ID
 时追加 `SIGN_IDENTITY="Developer ID Application: …"`（配套 `TEAM_ID` 与两个
 `*_PROVISIONING_PROFILE`，用于 `NETWORK_EXTENSION=1`）。
 
 > `build-dmgs.sh` 会把**同一个** `BUILD_NUMBER`（UTC 时间戳，可用环境变量 `BUILD_NUMBER` 固定）写进
-> 三条 DMG；Sparkle 用这个构建号（`<sparkle:version>`）而不用「0.1.14」来比较新旧。若三条包各自
+> 两条 DMG；Sparkle 用这个构建号（`<sparkle:version>`）而不用「0.1.14」来比较新旧。若两条包各自
 > 取了不同构建号，安装非最后一个架构的包后 appcast 会一直高于已装构建号，出现“刚升完又提示升级
 > 同一版本”的循环。改完版本号后如果只重打包，务必用新的 `BUILD_NUMBER` 重新 `site-release`。
 
@@ -83,8 +85,8 @@ SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key \
 VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 ```
 
-这一步会：把三份 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
-`appcast.xml` / `appcast-arm64.xml` / `appcast-x86_64.xml`，同时更新
+这一步会：把两份原生 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
+`appcast-arm64.xml` / `appcast-x86_64.xml`，并将 `appcast.xml` 改为空的兼容占位，同时更新
 `website/download.html`、`website/index.html`、`website/assets/i18n.js` 里的版本号和 `?v=` 缓存参数。
 改动后的网页文件要与版本文件、发布文档统一提交推送。只暂存本次相关文件，保留无关的未跟踪文件；以该提交生成服务器源码归档，避免重复提交和构建。
 
@@ -99,12 +101,12 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 
 上传前在网关上运行 `mountpoint -q /srv/sluice/downloads`，确认下载目录已挂载。服务器上的构建缓存、历史发布目录和升级回滚备份也使用数据盘，路径和挂载配置见[部署文档](../deploy/README.md#production-data-disk)。
 
-**仅应用/内核变更时**（`server/`、`website/` 无代码变化），只需两步，无需重编服务或切库：
+**仅应用/内核变更时**（`server/`、`website/` 无代码变化），只同步变更的文件，无需重编服务或切库：
 
 ```bash
-scp dist/Sluice-0.1.14-*.dmg root@SERVER:/srv/sluice/downloads/
-rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/templates/
-rsync -az --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
+rsync -a --partial dist/Sluice-0.1.14-apple-silicon.dmg dist/Sluice-0.1.14-intel.dmg root@SERVER:/srv/sluice/downloads/
+# 模板变更时才同步 templates/；DMG 已压缩，无需 rsync -z
+rsync -a --checksum --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
 scp deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS root@SERVER:/srv/sluice/downloads/
 ```
 
@@ -115,16 +117,16 @@ scp deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS root@SERVER:/srv/s
 3. 部署：`rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/templates/`，然后 `curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | head -3` 核对版本。
 4. 观察没有问题后，不带 `TEMPLATE_ROLLOUT` 再发布一次（版本号不变），推给全部安装。要撤回时，发布一个版本号更高、内容为旧模板的版本。
 
-**当 `server/src`、`server/Cargo.toml` 变化**（账户/网关服务或数据库迁移）时，才需要按
+**当 `server/src`、`server/Cargo.toml` 或 `server/Cargo.lock` 变化**（账户/网关服务或数据库迁移）时，才需要按
 [`deploy/README.md`](../deploy/README.md) 的 systemd 流程重建两个二进制、备份并切换数据库后重启。
 
 ### 0.6 验证
 
 ```bash
 curl -fsS https://sluice.top/api/v1/health                       # {"ok":true}
-curl -fsS https://sluice.top/downloads/appcast.xml | head -5      # 版本为 0.1.14
+curl -fsS https://sluice.top/downloads/appcast-arm64.xml | head -5      # 版本为 0.1.14
 curl -fsSI https://sluice.top/downloads/Sluice-0.1.14-apple-silicon.dmg | head -1  # 200
-(cd dist && shasum -a 256 Sluice-0.1.14-*.dmg)                   # 与 SHA256SUMS 一致
+(cd dist && shasum -a 256 Sluice-0.1.14-apple-silicon.dmg Sluice-0.1.14-intel.dmg)                   # 与 SHA256SUMS 一致
 ```
 
 从网关以外的网络完整下载一份 DMG，记录用时并核对 SHA-256。若网关本机下载很快、公网下载慢且 `ss -ti` 显示频繁重传，参见[安装包下载的 TCP 调优](../deploy/README.md#installer-download-throughput)。
@@ -208,7 +210,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-在 Actions 页面等 Release workflow 完成，Release 页面即出现 `Sluice-0.2.0.dmg` 和 `appcast.xml`。
+在 Actions 页面等 Release workflow 完成，Release 页面即出现 Apple 芯片、Intel 两份 DMG、各自更新源和校验和。
 建议先推一个 `v0.2.0-rc1` 之类的 pre-release 验证，确认无误后删掉：
 
 ```bash
@@ -221,7 +223,7 @@ gh release delete v0.2.0-rc1 --cleanup-tag --yes
 VERSION=0.2.0 scripts/build-dmg.sh
 ```
 
-默认打包必须同时生成三份 DMG：`Sluice-0.2.0-intel.dmg`（x86_64）、`Sluice-0.2.0-apple-silicon.dmg`（arm64）和 `Sluice-0.2.0-universal.dmg`（arm64 + x86_64）。`scripts/build-dmgs.sh` 负责依次构建并校验这三份产物；`scripts/build-dmg.sh` 是日常入口。单独发布工作流仍可显式设置 `UNIVERSAL=1`，生成发布用通用版 `Sluice-0.2.0.dmg`。
+默认打包只生成两份 DMG：`Sluice-0.2.0-intel.dmg`（x86_64）和 `Sluice-0.2.0-apple-silicon.dmg`（arm64）。`scripts/build-dmgs.sh` 依次构建并校验，`scripts/build-dmg.sh` 是日常入口；两个架构共用 `dist/Sluice.app`，不要并发执行应用组装。显式 `BUILD_ARCH=arm64` 或 `x86_64` 可只构建一个架构；`UNIVERSAL=1` 或 `BUILD_ARCH=universal` 会立即报错；封装前还核对主程序、内核、Helper 和菜单栏程序均只有指定架构，防止旧通用应用混入分包。Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
 

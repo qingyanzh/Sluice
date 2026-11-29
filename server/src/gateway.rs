@@ -71,7 +71,7 @@ struct Release {
 impl Gateway {
     /// Publishing the update feed is the whole announcement: there is no second place to set.
     fn latest_build(&self) -> Option<HeaderValue> {
-        let path = self.config.downloads_dir.join("appcast.xml");
+        let path = self.config.downloads_dir.join("appcast-arm64.xml");
         let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut release = self.release.lock().unwrap_or_else(|e| e.into_inner());
         if release.stamp != stamp {

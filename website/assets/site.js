@@ -837,12 +837,12 @@
     $$("[data-plan-switch] [data-plan]").forEach((b) => (b.onclick = () => paint(b.dataset.plan)));
   }
 
-  /** Release notes from the update feed (downloads/appcast.xml), newest first. */
+  /** Release notes from the Apple Silicon update feed (shared release metadata), newest first. */
   async function showChangelog() {
     const box = $("[data-changelog]");
     if (!box) return;
     try {
-      const res = await fetch("downloads/appcast.xml", { cache: "no-cache" });
+      const res = await fetch("downloads/appcast-arm64.xml", { cache: "no-cache" });
       if (!res.ok) throw new Error();
       const xml = new DOMParser().parseFromString(await res.text(), "application/xml");
       const items = [...xml.querySelectorAll("item")].slice(0, 6);

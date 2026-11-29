@@ -344,18 +344,18 @@ async fn gateway_puts_the_newest_published_build_on_api_replies() {
     assert_eq!(build("/api/v1/health").await, None);
     // Publishing the feed is enough: no restart, and every API reply says so, errors and 304s too.
     let feed = |version: &str| format!("<rss><channel><item><sparkle:version>{version}</sparkle:version></item></channel></rss>");
-    std::fs::write(site.join("downloads/appcast.xml"), feed("20261129092303")).unwrap();
+    std::fs::write(site.join("downloads/appcast-arm64.xml"), feed("20261129092303")).unwrap();
     assert_eq!(build("/api/v1/health").await.as_deref(), Some("20261129092303"));
     assert_eq!(build("/api/v1/account").await.as_deref(), Some("20261129092303"));
     let presets = client.get(format!("http://{gw}/api/v1/guard/presets")).send().await.unwrap();
     let unchanged = client.get(format!("http://{gw}/api/v1/guard/presets")).header("if-none-match", presets.headers()["etag"].clone()).send().await.unwrap();
     assert_eq!(unchanged.status(), 304);
     assert_eq!(unchanged.headers()["x-sluice-latest-build"], "20261129092303");
-    std::fs::write(site.join("downloads/appcast.xml"), feed("202612010000000")).unwrap();
+    std::fs::write(site.join("downloads/appcast-arm64.xml"), feed("202612010000000")).unwrap();
     assert_eq!(build("/api/v1/health").await.as_deref(), Some("202612010000000"));
     // Only the API carries it, and a withdrawn feed stops announcing.
-    assert_eq!(build("/downloads/appcast.xml").await, None);
-    std::fs::remove_file(site.join("downloads/appcast.xml")).unwrap();
+    assert_eq!(build("/downloads/appcast-arm64.xml").await, None);
+    std::fs::remove_file(site.join("downloads/appcast-arm64.xml")).unwrap();
     assert_eq!(build("/api/v1/health").await, None);
 }
 

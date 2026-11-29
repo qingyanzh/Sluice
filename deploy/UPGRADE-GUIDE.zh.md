@@ -121,7 +121,7 @@ curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | sed -n 2,4p
 4. **不要修改** `.env` / `sluice.env`，本次没有必须新增的变量。
 5. 按第 6 节重新构建并重启：
    - Compose：`docker compose -f deploy/compose.yaml up -d --build`。网站目录会随镜像一起更新。
-   - systemd：重新 `cargo build --release`、安装两个二进制，`rsync` 整个 `website/` 目录到 `SITE_DIR`（通常是 `/srv/sluice/website/`），再重启 `sluice-account` 和 `sluice-gateway`。**先同步网站目录再重启账户服务**，账户服务启动时才能读到最新的 `guard/presets.json`。
+   - systemd：运行 `python3 deploy/build-server.py` 按需验证与构建、安装有变化的二进制，`rsync` 整个 `website/` 目录到 `SITE_DIR`（通常是 `/srv/sluice/website/`），再重启 `sluice-account` 和 `sluice-gateway`。**先同步网站目录再重启账户服务**，账户服务启动时才能读到最新的 `guard/presets.json`。
 6. 查看账户服务日志（Compose：`docker compose -f deploy/compose.yaml logs --tail=80 account`；systemd：`sudo journalctl -u sluice-account -n 80 --no-pager`）：
    - 应有一行 `guard presets: merged N entries from …`，N 大于 0（第一次部署时是几百条，之后重启通常为 0）。
    - **不应**出现 `no guard preset seed found`、`could not read`，也不应有迁移错误。如果出现，停下来报告，并检查网站目录里是否有 `guard/presets.json`、账户服务能否读取它。
@@ -161,7 +161,7 @@ curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | sed -n 2,4p
 2. 按第 3 节**备份数据库**，文件名用 `backup-pre-6cf484d-$(date +%F).db`，确认大小大于 0。
 3. 拉取代码：`cd $REPO && git status --short`（有未提交改动先报告），然后 `git pull --ff-only origin main`，`git log --oneline -1` 应为 `6cf484d` 或更新。
 4. **不要修改** `.env` / `sluice.env`，本次没有新变量。
-5. 按第 6 节重新构建并重启（Compose：`docker compose -f deploy/compose.yaml up -d --build`；systemd：重新 `cargo build --release`、安装二进制，并 `rsync` 整个 `website/` 目录后重启）。
+5. 按第 6 节重新构建并重启（Compose：`docker compose -f deploy/compose.yaml up -d --build`；systemd：运行 `python3 deploy/build-server.py` 按需验证与构建、安装有变化的二进制，并 `rsync` 整个 `website/` 目录后重启）。
 6. 检查服务器上 `website/assets/payment-alipay.png` 的权限为可读（`ls -l`，应为 `-rw-r--r--`），否则网关读不到图片。
 7. 验证：
 
@@ -186,7 +186,7 @@ curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | sed -n 2,4p
   - 授权与付费：14 天试用、年费方案（1 台 ¥36 / 2 台 ¥60 / 3 台 ¥72）与终身方案（¥108 / ¥180 / ¥216，可叠加台数或补差价升级）、设备名额、Ed25519 签名的授权令牌、反激活
   - 订单与管理后台（`/admin.html`，以及 `/api/v1/admin/*`）
   - 按 IP 限制验证码发送次数，可选 Cloudflare Turnstile 人机验证
-  - 应用更新源改为 `https://sluice.top/downloads/appcast.xml`
+  - 应用更新源按硬件选择 `https://sluice.top/downloads/appcast-arm64.xml` 或 `appcast-x86_64.xml`
 - 数据库会**自动迁移**（启动时根据 `PRAGMA user_version` 增加新表和字段），旧账户保留，并在第一次使用时自动获得试用期。
 - 架构：
 
@@ -263,7 +263,7 @@ sudo cp /var/lib/sluice/backup-pre-license-$(date +%F).db ~/ && ls -lh ~/backup-
   ```
 
 - 服务器无法访问 GitHub 私有仓库：请仓库所有者在自己的电脑上执行
-  `rsync -az --exclude target --exclude .build --exclude deploy/.env ./ 服务器:$REPO/`，或提供一个只读的 GitHub Deploy Key。**不要**索要所有者的 GitHub 密码。
+  `rsync -a --checksum --exclude target --exclude .build --exclude dist --exclude .git --exclude promo --exclude deploy/downloads --exclude deploy/.env ./ 服务器:$REPO/`，或提供一个只读的 GitHub Deploy Key。**不要**索要所有者的 GitHub 密码。
 
 ## 5. 更新配置（新增变量）
 
@@ -301,6 +301,10 @@ chmod 600 $REPO/deploy/.env
 
 ## 6. 构建并重启
 
+只发网站或应用时跳过服务端构建和重启。应用只发布 Apple 芯片、Intel 两包，用确切文件名上传，不用 `Sluice-*.dmg`，避免带入旧通用包；两包校验完成后再发布原生更新源和空的旧源占位。历史下载和回滚文件保留。模板未变时不重新下载或签名 GeoSite。
+
+服务端用 `deploy/build-server.py` 检查源码、依赖、工具链、编译配置及产物摘要，一致时复用，否则测试、Clippy 和构建各执行一次。保留 Cargo 缓存；`--target-dir /data/sluice/cargo-target` 可指定缓存位置，安装时也使用该目录。部署前仍须检查空间和构建任务，清理已确认无用的残留、备份数据库，不清理活动缓存。
+
 **A. Docker Compose：**
 
 ```bash
@@ -316,10 +320,16 @@ docker compose -f deploy/compose.yaml logs --tail=50 account gateway
 **B. systemd：**
 
 ```bash
-cd $REPO/server && cargo build --release
-sudo install -m 0755 target/release/sluice-account target/release/sluice-gateway /usr/local/bin/
-sudo rsync -a --delete $REPO/website/ /srv/sluice/website/
-sudo systemctl restart sluice-account sluice-gateway
+cd $REPO
+python3 deploy/build-server.py
+# 先备份当前二进制和数据库，并验证数据库副本兼容性。
+sudo rsync -a --checksum --delete --exclude=/extensions/ website/ /srv/sluice/website/
+for binary in sluice-account sluice-gateway; do
+  if ! cmp -s "server/target/release/$binary" "/usr/local/bin/$binary"; then
+    sudo install -m 0755 "server/target/release/$binary" "/usr/local/bin/$binary"
+    sudo systemctl restart "$binary"
+  fi
+done
 sudo systemctl status sluice-account sluice-gateway --no-pager
 sudo journalctl -u sluice-account -n 50 --no-pager
 ```
@@ -336,7 +346,7 @@ curl -fsS https://sluice.top/api/v1/config              # turnstile_site_key 为
 curl -fsS https://sluice.top/api/v1/license/public-key  # {"alg":"Ed25519","key":"..."}
 curl -fsSI https://sluice.top/pricing.html | head -1    # 200
 curl -fsSI https://sluice.top/admin.html | head -1      # 200
-curl -fsSI https://sluice.top/downloads/appcast.xml | head -1   # 若已运行 site-release.sh 则为 200
+curl -fsSI https://sluice.top/downloads/appcast-arm64.xml | head -1   # 若已运行 site-release.sh 则为 200
 ```
 
 在浏览器中检查（可让所有者操作）：
@@ -384,4 +394,4 @@ cd $REPO && git checkout 995da0e   # 上一个版本
 
 - 支付渠道尚未接入：用户付款后，由管理员在后台「确认收款」开通授权。
 - 已安装旧版应用的用户需要手动下载安装一次新版（之后的更新会自动推送）。
-- 发布新版应用时，在仓库所有者的 Mac 上运行打包和 `scripts/site-release.sh`，再把 `deploy/downloads` 同步到服务器。
+- 发布新版应用时，在仓库所有者的 Mac 上运行打包和 `scripts/site-release.sh`，只上传本次 Apple 芯片、Intel 两份 DMG，核验后上传校验和、两份原生更新源及空的旧源占位；模板变化时才同步 `templates/`，不要整目录重传历史安装包。
