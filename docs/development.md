@@ -301,6 +301,13 @@
 
 ## 开发记录
 
+### 2026-11-30 出口守护加 Meta Muse；字号与次要文字对比度
+
+- **Meta Muse 预设**（`muse`，常用）：域名 `muse.ai`、`meta.ai`（含 Muse Code 命令行和 Meta Model API 用的 `api.meta.ai`）。依据：Meta 的发布稿与 ai.meta.com/muse 写明网页版在 muse.ai；`dev.meta.ai/install.sh` 把 `muse` 启动脚本装到 `~/.local/bin`、从 api.meta.ai 取程序，Model API 只有 api.meta.ai 一个主机。Mac 上没有官方桌面应用，命令行的实际可执行文件名未公开，所以不登记应用，只按域名守护。内置预设、`website/guard/presets.json`、后台服务名表与用户指南已同步；`GuardPresetFeedTests` 等 44 项通过。部署网关后服务端启动时合并清单。
+- **字号与次要文字**（用户已确认）：对照 Claude 桌面端安装包里的样式（正文/控件 14px、说明 12px、标题 15px、代码 13px，次要文字 #3D3D3A、第三级 #73726C），Sluice 各级小 1–2 pt，说明文字多用最浅的 ink3（`Text` 里 229 处，ink2 166 处）且为常规字重，小号中文显得发灰发虚。本机是 2 倍整数缩放，不是缩放造成的模糊。`DesignSystem.swift`：title 20、sheetTitle 16、display 18，heading/navigation/label 14，small 13，caption 12，tag 11，micro 10.5，code 12.5，codeSmall 11.5，codeField 13，searchField 16；ink2 浅色 #454A52、深色 #B9C0CC，ink3 浅色 #5A5F66、深色 #9AA2B3。`docs/design-language.md` 的字体表与墨色同步。
+- **走查**：2 倍渲染全部页面、弹框、桌面卡片、悬停提示、订阅流量与实时流量（浅色和深色、窄宽度），逐张看过。只有一处截断：账号卡片周额度“6 天 22 小时 10 分钟后重置”放不下，跨天倒计时改为整小时、向上取整（“6 天 23 小时后重置”，整天时“7 天后重置”），`CodexQuotaPresentationTests` 补用例。实时流量卡片在截图基准里数字显示为“…”是截图时数字过渡没走完（实验确认各宽度下真实排版正常），原有现象，未改。
+- **截图基准**：已重录（只在本机）。字号变大后，AppKit 输入框文字每次绘制的细微偏差从约 0.04% 增到约 0.08%，`SnapshotBaseline.tolerance` 由 0.06% 调到 0.1%（标题改一个字约 0.13%，仍能检出），连跑三次稳定。全量 `swift test` 883 项通过、11 项跳过。未在真实运行的应用窗口里操作过（本机截屏无权限），菜单栏菜单（SluiceMenuKit）未改字号。
+
 ### 2026-11-29 发布 2.1.6：最新主线、双架构官网安装包
 
 - **来源与范围**：核对 GitHub 最新主线 `13b83fb`，版本同步到 2.1.6，两份原生 DMG 共用构建号 `20261129163307`（UTC）；保留未跟踪的两份宣传视频，不纳入发布。用户要求关闭其他旧 SSH 会话，已仅保留本次连接。

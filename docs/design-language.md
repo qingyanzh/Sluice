@@ -63,7 +63,7 @@ lines or error wording.
   with 8 pt between rows (the bottom window rows too). A group's title sits
   on top of its first row, `DS.sidebarGroupGap` (8 pt) below the previous group, instead of
   in a system section header, whose larger gap cannot be narrowed. Use a plain 13 pt symbol in a 20 pt box
-  and a 13 pt label; the selected row gets a subtle surface, not an icon tile.
+  and a 14 pt label; the selected row gets a subtle surface, not an icon tile.
 - Page gutters are 20 pt. Cards use 14 pt padding, a 12 pt corner radius,
   and 10 pt between peers. Sections use 16 pt of separation. Typography, symbols, fields
   and sheet margins follow the same desktop scale; navigation rows remain 32 pt.
@@ -161,26 +161,29 @@ date in the tooltip. Once the reset time passes, show a waiting status until ref
 Use SF Pro for text, SF Mono for code and identifiers, and SF Pro Rounded semibold with
 monospaced digits for figures. Every text style in the app is one of the tokens below;
 a view never sets a point size of its own (icons are sized by their symbol, not by these).
+The scale reads at the size of Claude's desktop app (14 pt body, 12–13 pt supporting text,
+13 pt code): one step above the AppKit default, because most supporting text is Chinese in a
+quiet ink, and PingFang at 11–12 pt regular in grey reads as faint and soft.
 
 | Token | Size and weight | Use |
 |-------|-----------------|-----|
-| `title` | 18 semibold | Page titles |
-| `sheetTitle` | 15 semibold | Sheet titles |
-| `display` | 17 semibold | Main state |
-| `heading` | 13 semibold | Card and section titles |
-| `navigation` / `navigationSelected` | 13 medium / semibold | Sidebar |
-| `label` | 13 regular | Body and table contents |
-| `labelStrong` | 13 medium | Row names, controls and selected values |
-| `small` | 12 regular | Descriptions |
-| `smallStrong` | 12 medium | Compact controls and emphasis |
-| `caption` | 11 regular | Metadata |
-| `captionStrong` | 11 medium | Emphasised metadata |
-| `tag` | 10 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
-| `micro` | 9.5 semibold | Counts on badges, the smallest status words on desktop cards |
-| `code` / `codeStrong` | 11.5 regular / medium, monospaced | Addresses and configuration values |
-| `codeSmall` | 10.5 medium, monospaced | Secondary code beside a value: rule numbers, options, examples |
-| `codeField` | 12 regular, monospaced | Code typed into a field |
-| `searchField` | 15 regular | The command palette's search line |
+| `title` | 20 semibold | Page titles |
+| `sheetTitle` | 16 semibold | Sheet titles |
+| `display` | 18 semibold | Main state |
+| `heading` | 14 semibold | Card and section titles |
+| `navigation` / `navigationSelected` | 14 medium / semibold | Sidebar |
+| `label` | 14 regular | Body and table contents |
+| `labelStrong` | 14 medium | Row names, controls and selected values |
+| `small` | 13 regular | Descriptions |
+| `smallStrong` | 13 medium | Compact controls and emphasis |
+| `caption` | 12 regular | Metadata |
+| `captionStrong` | 12 medium | Emphasised metadata |
+| `tag` | 11 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
+| `micro` | 10.5 semibold | Counts on badges, the smallest status words on desktop cards |
+| `code` / `codeStrong` | 12.5 regular / medium, monospaced | Addresses and configuration values |
+| `codeSmall` | 11.5 medium, monospaced | Secondary code beside a value: rule numbers, options, examples |
+| `codeField` | 13 regular, monospaced | Code typed into a field |
+| `searchField` | 16 regular | The command palette's search line |
 | `figureSmall` / `figureMedium` / `figureLarge` | 15 / 20 / 24 semibold rounded | Numbers read at a glance: compact cards, tiles and cards, a page's headline value |
 
 Figures are always ink; their unit follows in `labelStrong` (or `figureUnit`) and `ink2`,
@@ -234,7 +237,7 @@ laid out exactly as in light mode.
   controls; `DS.controlRaisedOnPage`, `selectionOnPage`, `floating`); wells `#262D3B`, sheets
   `#1D222E`. A card's edge is a faint hairline lit along the top (`CardSurface`, matte path),
   never a shadow or a glow.
-- **Ink**: `#E8ECF4` primary, `#A6AFC0` secondary, `#7A8396` tertiary — solid slate, not
+- **Ink**: `#E8ECF4` primary, `#B9C0CC` secondary, `#9AA2B3` tertiary — solid slate, not
   translucent white.
 - **Colours retuned for dark** (less saturated, a little brighter): accent `#7DA2FF`, solid
   accent under white text `#4A72DE` (primary buttons are this one solid, no gradient), ok
@@ -309,8 +312,8 @@ which pushed the sidebar under the title bar).
   use `DS.selectionFill` as described above; under the pointer a button lifts gently
   (`DS.controlRaised`) with a slightly stronger edge; primary buttons keep their
   gradient under clear Liquid Glass. Dark: page `#0E1114`, sheets `#131519`, cards `#171A1E`, fields
-  `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#50565E` /
-  `#B7BBC1`, `#63686F` / `#8E939A`. The dark page is never pure black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
+  `#1B1E22`, wells `#202328` and `#282C31`. Inks: `#1D232C` / `#E9EBEF`, `#454A52` /
+  `#B9C0CC`, `#5A5F66` / `#9AA2B3`. The dark page is never pure black; every text colour holds 4.5:1 on each surface it sits on. Values are defined in
   OKLCH and listed in `DesignSystem.swift`; change them there and keep the steps even.
 - Cards stand out by their edge, not by brightness: a faint top rim, a hairline and three
   soft neutral shadows (contact, grounding, wide lift); no white sheen. A shadow is always

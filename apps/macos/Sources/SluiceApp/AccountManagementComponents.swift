@@ -140,8 +140,11 @@ struct SavedAccountQuota {
         guard seconds.isFinite, seconds <= Double(windowMinutes ?? 0) * 60 * 2 else { return L("重置：") + SavedAccountCard.compactDate(resetsAt) }
         let minutes = Int(ceil(seconds / 60))
         if windowMinutes == 10_080 && minutes >= 1_440 {
-            return String(format: L("%lld 天 %lld 小时 %lld 分钟后重置"),
-                          minutes / 1_440, minutes % 1_440 / 60, minutes % 60)
+            // Days away, minutes are noise (and do not fit a card column): whole hours, rounded
+            // up so the text never promises the reset sooner than it comes.
+            let hours = (minutes + 59) / 60
+            return hours % 24 == 0 ? String(format: L("%lld 天后重置"), hours / 24)
+                : String(format: L("%lld 天 %lld 小时后重置"), hours / 24, hours % 24)
         }
         return String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
     }

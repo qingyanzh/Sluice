@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-11-30",
   "presets": {
     "chatgpt": {
       "domains": [
@@ -120,6 +120,12 @@
       "app-prefixes": [
         "ai.x.",
         "com.xai."
+      ]
+    },
+    "muse": {
+      "domains": [
+        "muse.ai",
+        "meta.ai"
       ]
     },
     "copilot": {

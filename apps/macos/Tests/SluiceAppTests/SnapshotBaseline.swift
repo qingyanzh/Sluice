@@ -17,9 +17,9 @@ import XCTest
 ///   to review finish that one pixel per point flattens.
 enum SnapshotBaseline {
     /// Share of pixels allowed to differ. The sample data is fixed, so two runs differ only
-    /// where AppKit draws a text field's focus differently (up to about 0.04%); one changed
-    /// character in a sheet title is about 0.13%.
-    static let tolerance = 0.0006
+    /// where AppKit draws a text field's focus or its text a fraction of a point apart (up to
+    /// about 0.08% at the 14 pt body size); one changed character in a sheet title is about 0.13%.
+    static let tolerance = 0.001
     /// A channel difference at or below this is antialiasing, not a change.
     static let channelSlack = 24
 
