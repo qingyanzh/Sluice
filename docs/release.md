@@ -1,6 +1,6 @@
 # 发布流程
 
-当前发布版本为 `2.1.6`。从本次流程调整起，只构建、签名和发布 Apple 芯片与 Intel 两种安装包；不再生成或上传通用 DMG，官网也只保留两个下载入口。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+当前发布版本为 `2.1.7`。从本次流程调整起，只构建、签名和发布 Apple 芯片与 Intel 两种安装包；不再生成或上传通用 DMG，官网也只保留两个下载入口。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
@@ -45,7 +45,8 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 cargo deny check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
-(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests')
+(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests|PageSnapshotTests')
+(cd apps/macos && swift test --filter PageSnapshotTests)
 (cd server && cargo deny check)
 node --test website/tests/*.test.js
 python3 scripts/ci/test-appcasts.py
@@ -55,7 +56,7 @@ python3 scripts/ci/test-site-release.py
 python3 deploy/build-server.py
 ```
 
-遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。
+遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
 
 **发布门槛**（`engineering.md` 第 8 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
 

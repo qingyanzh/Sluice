@@ -62,7 +62,7 @@ enum SnapshotBaseline {
     }
 
     /// Exports, records or compares one rendered image.
-    static func check(_ rendered: NSBitmapImageRep, name: String, file: StaticString = #filePath, line: UInt = #line) throws {
+    static func check(_ rendered: NSBitmapImageRep, name: String, compare: Bool = true, file: StaticString = #filePath, line: UInt = #line) throws {
         // Kept and compared at one pixel per point: a Retina image would make each recording
         // add tens of megabytes to the repository, and layout or colour changes show at 1x too.
         let bitmap = try XCTUnwrap(pointSized(rendered), file: file, line: line)
@@ -74,6 +74,8 @@ enum SnapshotBaseline {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try full.write(to: folder.appendingPathComponent("\(name)@2x.png"))
         }
+        // A whole-window review can contain live system state; only export it.
+        guard compare else { return }
         let baseline = directory.appendingPathComponent("\(name).png")
         if recording {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

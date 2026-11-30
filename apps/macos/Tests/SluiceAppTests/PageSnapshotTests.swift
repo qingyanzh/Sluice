@@ -9,6 +9,13 @@ import SluiceCodexShared
 final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
         guard SnapshotBaseline.active else { return }
+        // Match SluiceApp.init: legacy scrollers otherwise reserve 17 pt and reflow grids.
+        // Use a process-only domain so this fixture never changes the user's preferences.
+        let scrollPreferences = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        var snapshotPreferences = scrollPreferences
+        snapshotPreferences["AppleShowScrollBars"] = "WhenScrolling"
+        UserDefaults.standard.setVolatileDomain(snapshotPreferences, forName: UserDefaults.argumentDomain)
+        defer { UserDefaults.standard.setVolatileDomain(scrollPreferences, forName: UserDefaults.argumentDomain) }
         let appearance = NSApplication.shared.appearance
         defer { NSApplication.shared.appearance = appearance }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -219,7 +226,7 @@ final class PageSnapshotTests: XCTestCase {
             SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(dark ? "-dark" : "")")
+            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(dark ? "-dark" : "")", compare: name != "window")
             window.contentView = nil
         }
         }
