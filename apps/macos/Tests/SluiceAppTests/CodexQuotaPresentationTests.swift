@@ -62,7 +62,10 @@ final class CodexQuotaPresentationTests: XCTestCase {
                        String(format: L("%lld 小时 %lld 分钟后重置"), 2, 3))
         quota.windowMinutes = 10_080
         quota.resetsAt = now.addingTimeInterval(2 * 86_400 + 3 * 3_600 + 4 * 60)
-        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 天 %lld 小时 %lld 分钟后重置"), 2, 3, 4))
+        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 天 %lld 小时后重置"), 2, 4), "days away: whole hours, rounded up")
+        quota.resetsAt = now.addingTimeInterval(6 * 86_400 + 23 * 3_600 + 30 * 60)
+        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 天后重置"), 7))
+        quota.resetsAt = now.addingTimeInterval(2 * 86_400 + 3 * 3_600 + 4 * 60)
         quota.resetsAt = now.addingTimeInterval(30)
         XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 小时 %lld 分钟后重置"), 0, 1), "under a day: no \"0 天\"")
         quota.resetsAt = now

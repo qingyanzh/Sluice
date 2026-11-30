@@ -57,8 +57,8 @@ enum DS {
     //   well         #E8EBEF    #202328    0.938 / 0.255   grouped content inside a card
     //   wellStrong   #DFE3E9    #282C31    0.915 / 0.290   hover, pressed
     //   ink          #1D232C    #E9EBEF    titles, labels, every number
-    //   ink2         #50565E    #B7BBC1    supporting text, units
-    //   ink3         #63686F    #8E939A    hints, placeholders
+    //   ink2         #454A52    #B9C0CC    supporting text, units
+    //   ink3         #5A5F66    #9AA2B3    hints, placeholders
     //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
     //   ok           #1B7A4E    #68C894    a check passed, health
     //   warn         #9C5E07    #EFB05C    needs attention
@@ -107,14 +107,14 @@ enum DS {
     static let ink = dynamic(light: hex(0x1D232C), dark: hex(0xE9EBEF), vivid: (hex(0x17151F), hex(0xE8ECF4)))
     static let ink2 = Color(nsColor: NSColor(name: nil) { a in
         // Dark Cards: translucent white, so it reads the same on black and on a coloured card.
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0xA6 / 255, green: 0xAF / 255, blue: 0xC0 / 255, alpha: 1)
-            : NSColor(srgbRed: CGFloat((0x50565E >> 16) & 0xFF) / 255, green: CGFloat((0x50565E >> 8) & 0xFF) / 255, blue: CGFloat(0x50565E & 0xFF) / 255, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0xB9 / 255, green: 0xC0 / 255, blue: 0xCC / 255, alpha: 1)
+            : NSColor(srgbRed: CGFloat((0x454A52 >> 16) & 0xFF) / 255, green: CGFloat((0x454A52 >> 8) & 0xFF) / 255, blue: CGFloat(0x454A52 & 0xFF) / 255, alpha: 1)
     })
     static let ink3 = Color(nsColor: NSColor(name: nil) { a in
         // Dark Cards: translucent white, so it reads the same on black and on a coloured card.
-        // #8A93A7: 4.5:1 on the dark card colour even on a zebra row (WCAG AA for small text).
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x8A / 255, green: 0x93 / 255, blue: 0xA7 / 255, alpha: 1)
-            : NSColor(srgbRed: CGFloat((0x63686F >> 16) & 0xFF) / 255, green: CGFloat((0x63686F >> 8) & 0xFF) / 255, blue: CGFloat(0x63686F & 0xFF) / 255, alpha: 1)
+        // #9AA2B3: above 4.5:1 on the dark card colour even on a zebra row (WCAG AA for small text).
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x9A / 255, green: 0xA2 / 255, blue: 0xB3 / 255, alpha: 1)
+            : NSColor(srgbRed: CGFloat((0x5A5F66 >> 16) & 0xFF) / 255, green: CGFloat((0x5A5F66 >> 8) & 0xFF) / 255, blue: CGFloat(0x5A5F66 & 0xFF) / 255, alpha: 1)
     })
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
@@ -279,38 +279,38 @@ enum DS {
 
     /// Typography hierarchy: semibold titles, medium emphasis, regular body and
     /// supporting text. Views choose a role instead of overriding its weight.
-    static let title = Font.system(size: 18, weight: .semibold)
+    static let title = Font.system(size: 20, weight: .semibold)
     /// The page title in the window toolbar.
-    static let sheetTitle = Font.system(size: 15, weight: .semibold)
-    static let display = Font.system(size: 17, weight: .semibold)
-    static let heading = Font.system(size: 13, weight: .semibold)
-    static let navigation = Font.system(size: 13, weight: .medium)
-    static let navigationSelected = Font.system(size: 13, weight: .semibold)
-    static let label = Font.system(size: 13, weight: .regular)
-    static let labelStrong = Font.system(size: 13, weight: .medium)
-    static let smallPointSize: CGFloat = 12
+    static let sheetTitle = Font.system(size: 16, weight: .semibold)
+    static let display = Font.system(size: 18, weight: .semibold)
+    static let heading = Font.system(size: 14, weight: .semibold)
+    static let navigation = Font.system(size: 14, weight: .medium)
+    static let navigationSelected = Font.system(size: 14, weight: .semibold)
+    static let label = Font.system(size: 14, weight: .regular)
+    static let labelStrong = Font.system(size: 14, weight: .medium)
+    static let smallPointSize: CGFloat = 13
     static let small = Font.system(size: smallPointSize, weight: .regular)
     static let smallStrong = Font.system(size: smallPointSize, weight: .medium)
-    static let caption = Font.system(size: 11, weight: .regular)
-    static let captionStrong = Font.system(size: 11, weight: .medium)
+    static let caption = Font.system(size: 12, weight: .regular)
+    static let captionStrong = Font.system(size: 12, weight: .medium)
     /// Uppercase identifiers in tables and rows (HTTPS, DOMAIN-SUFFIX, VLESS): one tag style.
-    static let tag = Font.system(size: 10, weight: .semibold, design: .monospaced)
+    static let tag = Font.system(size: 11, weight: .semibold, design: .monospaced)
     /// Counts on badges and the smallest status words on desktop cards.
-    static let micro = Font.system(size: 9.5, weight: .semibold)
-    static let code = Font.system(size: 11.5, weight: .regular, design: .monospaced)
-    static let codeStrong = Font.system(size: 11.5, weight: .medium, design: .monospaced)
+    static let micro = Font.system(size: 10.5, weight: .semibold)
+    static let code = Font.system(size: 12.5, weight: .regular, design: .monospaced)
+    static let codeStrong = Font.system(size: 12.5, weight: .medium, design: .monospaced)
     /// Code in a secondary ink (ink2/ink3): medium, as regular monospaced glyphs in a grey read
     /// as hairlines on a light card. The main value next to it stays `code`.
-    static let codeSecondary = Font.system(size: 11.5, weight: .medium, design: .monospaced)
+    static let codeSecondary = Font.system(size: 12.5, weight: .medium, design: .monospaced)
     /// Secondary code beside a value: rule numbers, options, examples. Always in a quiet ink, so
     /// medium for the same reason as `codeSecondary`.
-    static let codeSmall = Font.system(size: 10.5, weight: .medium, design: .monospaced)
+    static let codeSmall = Font.system(size: 11.5, weight: .medium, design: .monospaced)
     /// A node's two-letter region code in its small badge (`NodeRegionMark`).
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
     /// Code typed into a field (a licence key, a pasted line).
-    static let codeField = Font.system(size: 12, weight: .regular, design: .monospaced)
+    static let codeField = Font.system(size: 13, weight: .regular, design: .monospaced)
     /// The command palette's search line.
-    static let searchField = Font.system(size: 15, weight: .regular)
+    static let searchField = Font.system(size: 16, weight: .regular)
     /// Numbers people read at a glance. Three sizes only: `figureSmall` on compact cards,
     /// `figure` in tiles and cards, `figureLarge` for a page's headline value; their units are
     /// `labelStrong` (or the matching `figureUnit`) in ink2, the number itself in ink.

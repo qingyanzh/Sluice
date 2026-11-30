@@ -215,7 +215,7 @@ struct EgressGuardPreset: Identifiable, Equatable {
     var teams: [String] = []
 
     /// Shown first when choosing; the rest wait under “更多服务”.
-    static let commonIDs: Set<String> = ["chatgpt", "claude", "gemini", "grok", "cursor", "telegram", "mail"]
+    static let commonIDs: Set<String> = ["chatgpt", "claude", "gemini", "grok", "muse", "cursor", "telegram", "mail"]
     var isCommon: Bool { Self.commonIDs.contains(id) }
 
     /// Built-in presets with what the online list added since and without what it retired
@@ -321,6 +321,11 @@ struct EgressGuardPreset: Identifiable, Equatable {
               probe: nil),
         .init(id: "grok", title: "Grok", apps: [],
               domains: ["grok.com", "x.ai", "grok.x.com"], probe: nil),
+        // Meta's personal agent (muse.ai, the iOS/Android apps) and Muse Code, its terminal
+        // coding agent: the CLI is a launcher script that fetches its binary, so only its host
+        // (api.meta.ai, also the Model API) identifies it. meta.ai is the same account and model.
+        .init(id: "muse", title: "Meta Muse", apps: [],
+              domains: ["muse.ai", "meta.ai"], probe: nil),
         .init(id: "copilot", title: "GitHub Copilot", apps: [],
               domains: ["githubcopilot.com", "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
                         "origin-tracker.githubusercontent.com"], probe: nil),
