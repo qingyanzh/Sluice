@@ -236,7 +236,7 @@ struct EgressGuardView: View {
                 tile("DNS 本地应答", icon: "network.badge.shield.half.filled", detail: "受守护域名本地解析，不发往上游",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
                 OptionSeparator()
-                tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "IPv6 流量全部经隧道，下次开启增强模式时生效",
+                tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
                 OptionSeparator()
                 tile("防 WebRTC 泄漏", icon: "antenna.radiowaves.left.and.right.slash", detail: "STUN/TURN 请求仅经代理，网页无法获取真实 IP",

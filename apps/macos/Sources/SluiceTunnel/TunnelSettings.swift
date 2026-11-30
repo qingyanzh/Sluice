@@ -46,7 +46,12 @@ struct TunnelSettings {
         guard String(parts[0]).withCString({ inet_pton(AF_INET6, $0, &parsed) }) == 1 else { return nil }
         return NEIPv6Route(destinationAddress: String(parts[0]), networkPrefixLength: NSNumber(value: prefix))
     }
-    func networkSettings() -> NEPacketTunnelNetworkSettings {
+    /// Whether the profile lets the tunnel carry IPv6 at all (`ipv6 = false` turns it off).
+    var allowsIPv6: Bool { general["ipv6"] != "false" && general["ipv6"] != "0" }
+    /// The tunnel's settings. `ipv6` is whether the physical network has usable IPv6 now
+    /// (`sluice_ipv6_reach`): without it the tunnel claims no IPv6, so apps fall back to IPv4 at
+    /// once as on the network itself, instead of trying IPv6 through the tunnel and being refused.
+    func networkSettings(ipv6 capture: Bool) -> NEPacketTunnelNetworkSettings {
         let cidr = general["fake-ip-range"] ?? "198.18.0.0/15"
         let address = String(cidr.split(separator: "/")[0])
         let octets = address.split(separator: ".").compactMap { UInt32($0) }
@@ -60,7 +65,7 @@ struct TunnelSettings {
         ipv4.includedRoutes = [NEIPv4Route.default()] + list("tun-included-routes").compactMap(v4)
         ipv4.excludedRoutes = list("tun-excluded-routes").compactMap(v4)
         settings.ipv4Settings = ipv4
-        if general["ipv6"] != "false" && general["ipv6"] != "0" {
+        if allowsIPv6 && capture {
             let ipv6 = NEIPv6Settings(addresses: ["fdfe:dcba:9876::1"], networkPrefixLengths: [64])
             ipv6.includedRoutes = [NEIPv6Route.default()] + list("tun-included-routes").compactMap(v6)
             ipv6.excludedRoutes = list("tun-excluded-routes").compactMap(v6)

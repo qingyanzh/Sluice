@@ -22,6 +22,7 @@ pub mod ip_info;
 pub mod upstream;
 pub mod live;
 pub mod netstate;
+pub mod ipv6net;
 pub mod mitm;
 pub mod process;
 pub mod profile_import;

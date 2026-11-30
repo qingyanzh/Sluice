@@ -292,9 +292,10 @@ pub fn spawn_monitor() {
     });
 }
 
-/// Interface and routers of the primary physical service; `None` without a router.
+/// Interface and routers of the primary physical service; `None` without an IPv4 router or
+/// usable IPv6 (an IPv6 router alone, with no address beyond link-local, carries nothing).
 fn signature(network: &crate::policy::PhysicalNetwork) -> Option<String> {
-    if network.interface.is_empty() || (network.router.is_none() && network.router6.is_none()) { return None; }
+    if network.interface.is_empty() || (network.router.is_none() && !crate::ipv6net::usable(network)) { return None; }
     Some(format!("{}|{:?}|{:?}", network.interface, network.router, network.router6))
 }
 

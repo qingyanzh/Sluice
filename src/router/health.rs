@@ -278,21 +278,33 @@ impl Router {
                 }
             });
         }
-        if self.watches_network() {
+        // Always running: reading the network environment is for the features that need it
+        // (`watches_network`), but enhanced mode's own upkeep below must not depend on them.
+        // It once did: a profile without guards, scripts, subnet groups or DNS that follows the
+        // network never had its scoped route repaired or its IPv6 followed.
+        {
             let weak = Arc::downgrade(self);
             self.maintenance.spawn(async move {
                 let mut rounds = 0u32;
                 loop {
                     let Some(router) = weak.upgrade() else { break; };
-                    let changed = router.refresh_network_environment_changed().await;
+                    let changed = if router.watches_network() { router.refresh_network_environment_changed().await } else { false };
                     drop(router);
+                    rounds = rounds.wrapping_add(1);
+                    if crate::sysnet::own_tunnel().is_none() {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        continue;
+                    }
                     // Enhanced mode keeps its own connections on a default route scoped to the
                     // physical interface. Wi-Fi going down takes that route with it, and nothing
                     // puts it back when the network returns: every proxy connection then fails
                     // with "Network is unreachable" until someone asks. Check it after each
                     // change, and every 30 s in case a drop was too short to show as one.
-                    rounds = rounds.wrapping_add(1);
                     if changed || rounds.is_multiple_of(15) { repair_pinned_route().await; }
+                    // IPv6 follows the network both ways (`sysnet::reconcile_ipv6`): a router that
+                    // starts or stops handing out addresses changes no interface or router, so it
+                    // is read every round, not only after a change.
+                    let _ = tokio::task::spawn_blocking(crate::sysnet::reconcile_ipv6).await;
                     // Another VPN may lay its routes over enhanced mode's: take them back every
                     // few seconds, and say who it was.
                     if changed || rounds.is_multiple_of(2) { reclaim_tunnel_routes().await; }

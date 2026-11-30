@@ -244,54 +244,7 @@ fn egress_for_socket() -> Option<NonZeroU32> {
 /// has no address beyond link-local. Unpinned sockets are left to the system.
 pub(crate) fn ipv6_unroutable(dest: &SocketAddr) -> bool {
     let SocketAddr::V6(v6) = dest else { return false };
-    needs_routable_source(v6.ip()) && egress_for_socket().is_some_and(|idx| !has_routable_ipv6(idx))
-}
-
-/// A destination only a global or unique-local source can reach (not link-local, loopback
-/// or an IPv4-mapped address, which leaves as IPv4).
-fn needs_routable_source(ip: &std::net::Ipv6Addr) -> bool {
-    !(ip.is_loopback() || ip.is_unspecified() || ip.is_unicast_link_local() || ip.is_multicast() || ip.to_ipv4_mapped().is_some())
-}
-
-/// Whether the interface holds an IPv6 address beyond link-local (global or unique-local),
-/// rechecked every two seconds so an address that arrives later is used at once.
-fn has_routable_ipv6(index: NonZeroU32) -> bool {
-    use std::collections::HashMap;
-    use parking_lot::Mutex;
-    use std::time::Instant;
-    static SEEN: Mutex<Option<HashMap<u32, (Instant, bool)>>> = Mutex::new(None);
-    let mut seen = SEEN.lock();
-    let cache = seen.get_or_insert_with(HashMap::new);
-    if let Some((at, routable)) = cache.get(&index.get()) {
-        if at.elapsed() < Duration::from_secs(2) { return *routable; }
-    }
-    let routable = interface_ipv6(index).iter().any(needs_routable_source);
-    cache.insert(index.get(), (Instant::now(), routable));
-    routable
-}
-
-/// The IPv6 addresses the interface holds. When the interface can't be read the answer is
-/// "unknown", reported as a routable address so connections are tried as before.
-fn interface_ipv6(index: NonZeroU32) -> Vec<std::net::Ipv6Addr> {
-    let mut out = Vec::new();
-    let mut found = false;
-    unsafe {
-        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 { return vec![std::net::Ipv6Addr::from(1u128 << 125)]; }
-        let mut cursor = list;
-        while !cursor.is_null() {
-            let entry = &*cursor;
-            cursor = entry.ifa_next;
-            if libc::if_nametoindex(entry.ifa_name) != index.get() { continue; }
-            found = true;
-            if entry.ifa_addr.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET6 { continue; }
-            let sin6 = &*(entry.ifa_addr as *const libc::sockaddr_in6);
-            out.push(std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr));
-        }
-        libc::freeifaddrs(list);
-    }
-    if !found { out.push(std::net::Ipv6Addr::from(1u128 << 125)); }
-    out
+    crate::ipv6net::needs_routable_source(v6.ip()) && egress_for_socket().is_some_and(|idx| !crate::ipv6net::interface_has_address(idx))
 }
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
@@ -503,21 +456,13 @@ mod tests {
         assert_eq!(rebound.local_addr().unwrap(), addr);
     }
 
-    #[test]
-    fn only_global_and_unique_local_ipv6_need_a_routable_source() {
-        for (ip, needs) in [("2409:8c20:6ed1:121:3e::1c", true), ("fd00::1", true), ("fe80::1", false), ("::1", false),
-                            ("::ffff:1.2.3.4", false), ("ff02::1", false)] {
-            assert_eq!(needs_routable_source(&ip.parse().unwrap()), needs, "{ip}");
-        }
-    }
-
     /// Pinned to an interface with only loopback and link-local IPv6 (lo0), a global IPv6
     /// destination fails at once instead of after the connect timeout, and IPv4 is still tried.
     #[tokio::test]
     async fn ipv6_without_a_routable_source_fails_at_once() {
         let loopback = if cfg!(target_os = "linux") { "lo" } else { "lo0" };
         let index = crate::sysnet::if_index(loopback).unwrap();
-        assert!(!has_routable_ipv6(index));
+        assert!(!crate::ipv6net::interface_has_address(index));
         let binding = Some(Binding { if_index: index, dns: None });
         let started = std::time::Instant::now();
         let err = with_binding(binding.clone(), connect_tcp_addresses("wechat", 443, vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()]))

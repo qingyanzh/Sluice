@@ -148,6 +148,12 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
                 ensure!(address(addr) && prefix.parse::<u8>().is_ok_and(|p| p <= 128), "bad address {addr}/{prefix}");
                 Ok(())
             }
+            // IPv6 following the network (`sysnet::Ipv6Mode`) swaps the tunnel's address.
+            [name, "inet6", addr, "delete"] => {
+                ensure!(name.starts_with("utun") && own_utun == Some(*name), "{name} is not the tunnel this core opened");
+                ensure!(address(addr), "bad address {addr}");
+                Ok(())
+            }
             _ => bail!("ifconfig {args:?} is not allowed"),
         },
         "networksetup" => match args.as_slice() {
@@ -834,6 +840,9 @@ mod tests {
         check("ifconfig", &s(&["utun5", "inet6", "fd00::1", "prefixlen", "64"]), own).unwrap();
         assert!(check("ifconfig", &s(&["en0", "inet6", "fd00::1", "prefixlen", "64"]), own).is_err());
         assert!(check("ifconfig", &s(&["utun5", "down"]), own).is_err());
+        check("ifconfig", &s(&["utun5", "inet6", crate::sysnet::TUN_ADDR6, "delete"]), own).unwrap();
+        assert!(check("ifconfig", &s(&["en0", "inet6", "fd00::1", "delete"]), own).is_err(), "only the core's own tunnel");
+        assert!(check("ifconfig", &s(&["utun9", "inet6", "fd00::1", "delete"]), own).is_err(), "only the core's own tunnel");
         check("networksetup", &s(&["-setdnsservers", "Wi-Fi", "198.18.0.2", "fd00::2"]), own).unwrap();
         check("networksetup", &s(&["-setdnsservers", "USB 10/100 LAN", "Empty"]), own).unwrap();
         assert!(check("networksetup", &s(&["-setdnsservers", "Wi-Fi", "dns.example"]), own).is_err());

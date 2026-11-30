@@ -369,13 +369,7 @@ pub struct SystemGuard {
     _dns_lock: Option<std::fs::File>,
     /// Interface we added an interface-scoped default route for, to remove on exit.
     scoped_default: Option<String>,
-    /// IPv6 counterparts, set when the machine has IPv6 and we capture it too.
-    routes6: Vec<String>,
-    scoped_default6: Option<String>,
     excluded_routes4: Vec<String>,
-    excluded_routes6: Vec<String>,
-    /// IPv6 held back while the network has none (`hold_ipv6`): blackhole routes, removed on exit.
-    held6: Vec<String>,
     /// Gateway mode's IP forwarding, turned back off before routes are removed.
     pub forwarding: Option<ForwardingGuard>,
 }
@@ -388,9 +382,12 @@ pub struct RoutePlan {
     pub included6: Vec<String>,
     pub excluded4: Vec<String>,
     pub excluded6: Vec<String>,
-    /// Route IPv6 into the tunnel even when this network has no IPv6 yet
-    /// (`[Egress Guard] block-ipv6-bypass`), so IPv6 that appears later is captured too.
+    /// Hold IPv6 back while it is not carried (`[Egress Guard] block-ipv6-bypass`): blackhole
+    /// routes on the tunnel rather than nothing, so IPv6 that appears later cannot go around it.
     pub capture_ipv6: bool,
+    /// The profile turns IPv6 off (`[General] ipv6 = false`): never carried, even on a network
+    /// that has it. Routed in only to be refused, apps would retry server after server.
+    pub refuse_ipv6: bool,
 }
 
 impl RoutePlan {
@@ -432,29 +429,11 @@ pub const TUN_ADDR6: &str = "fdfe:dcba:9876::1";
 /// The tunnel's address while IPv6 is held back: link-local, so it claims no IPv6 network.
 pub const TUN_LINK6: &str = "fe80::1";
 
-fn default_gateway6() -> Option<String> {
-    let out = sh("route", &["-n", "get", "-inet6", "default"]).ok()?;
-    gateway6_of(&out)
-}
-
-/// The IPv6 gateway in `route get -inet6 default` output. A blackhole or reject route answering
-/// for "default" (IPv6 held back by Sluice, or by another program) is no gateway: without this,
-/// a held-back network read as one with IPv6 via `::1`.
-fn gateway6_of(out: &str) -> Option<String> {
-    let flags = out.lines().find_map(|l| l.trim().strip_prefix("flags:")).unwrap_or("");
-    if flags.contains("BLACKHOLE") || flags.contains("REJECT") { return None; }
-    out.lines().find_map(|l| l.trim().strip_prefix("gateway:").map(|s| s.trim().to_string()))
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum ScopedRouteChange { Unchanged, Added, Repaired }
 
 /// Compare the real route table with the physical snapshot, rather than merely
 /// checking presence. Updating an existing route does not transfer its ownership.
-fn ensure_scoped_default6(iface: &str, gw: &str) -> Result<ScopedRouteChange> {
-    scoped_default6(iface, gw, sh)
-}
-
 fn scoped_default6(iface: &str, gw: &str, mut run: impl FnMut(&str, &[&str]) -> Result<String>) -> Result<ScopedRouteChange> {
     let table = run("netstat", &["-rn", "-f", "inet6"])?;
     let existing = table.lines().find_map(|line| {
@@ -543,16 +522,229 @@ fn delete_routes(commands: &[Vec<String>]) {
 
 /// The physical interface and gateway enhanced mode pinned its own connections to.
 static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = parking_lot::Mutex::new(None);
-/// IPv6 is routed into the tunnel.
-static CAPTURES_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// IPv6 is held back with blackhole routes because the network had none when enhanced mode
-/// started; once it has, enhanced mode restarts to capture it.
-static HOLDS_IPV6: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The two halves of the IPv6 space, held back while the network has no IPv6.
+/// The two halves of the IPv6 space: routed into the tunnel while the network has IPv6, held
+/// back as blackholes on it while it has none.
 pub const HELD_IPV6: [&str; 2] = ["::/1", "8000::/1"];
-/// An IPv6 default route scoped to the egress interface added after startup (IPv6 arrived on a
-/// network that had none), removed with the other routes.
-static LATE_SCOPED6: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+
+/// What enhanced mode does with IPv6. It follows the physical network (`ipv6net`) for as long
+/// as enhanced mode runs, both ways and in place: the Mac must never look more IPv6-capable
+/// than the network it is on, or apps try IPv6, read the tunnel's refusals as "that server is
+/// down" and keep cycling through IPv6 servers (WeChat images that never load).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ipv6Mode {
+    /// The network has IPv6: routed into the tunnel, which holds a unique-local address.
+    Captured,
+    /// The network has none and `block-ipv6-bypass` is on: blackhole routes on the tunnel,
+    /// which holds only a link-local address. Apps get "no route to host" at once, as on the
+    /// network itself, and IPv6 that turns up later cannot leave around the tunnel before it
+    /// is captured. Bound to the tunnel, the routes go with it even when the core and netops
+    /// are killed. Measured in the test VM: EHOSTUNREACH in 0 ms for TCP and UDP, getaddrinfo
+    /// IPv4 only.
+    Held,
+    /// The network has none and bypass blocking is off: nothing of Sluice's.
+    Off,
+}
+
+impl Ipv6Mode {
+    /// The mode for the network's settled reach. While a new IPv6 settles, the mode stays.
+    /// IPv6 Sluice does not carry (none on the network, or `ipv6 = false`) is held back or left
+    /// alone, never routed in to be refused.
+    pub fn for_reach(current: Ipv6Mode, reach: crate::ipv6net::Reach, hold: bool, refuse: bool) -> Ipv6Mode {
+        match reach {
+            crate::ipv6net::Reach::Usable if !refuse => Ipv6Mode::Captured,
+            crate::ipv6net::Reach::Settling if !refuse => current,
+            _ if hold => Ipv6Mode::Held,
+            _ => Ipv6Mode::Off,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self { Ipv6Mode::Captured => "captured", Ipv6Mode::Held => "held", Ipv6Mode::Off => "off" }
+    }
+}
+
+/// Enhanced mode's IPv6: the mode and everything that mode put in place, to undo it.
+struct Ipv6Routes {
+    tun: String,
+    egress: String,
+    hold_when_absent: bool,
+    refuse: bool,
+    included: Vec<String>,
+    excluded: Vec<String>,
+    mode: Ipv6Mode,
+    tracker: crate::ipv6net::Tracker,
+    /// The IPv6 router the captured routes went through.
+    gateway: Option<String>,
+    captured: Vec<String>,
+    excluded_added: Vec<String>,
+    /// The egress interface whose scoped IPv6 default route we added (for Sluice's own IPv6).
+    scoped: Option<String>,
+    held: Vec<String>,
+    address: Option<&'static str>,
+}
+
+static IPV6: parking_lot::Mutex<Option<Ipv6Routes>> = parking_lot::Mutex::new(None);
+
+type Run<'a> = dyn FnMut(&str, &[&str]) -> Result<String> + 'a;
+
+impl Ipv6Routes {
+    fn new(tun: &str, egress: &str, plan: &RoutePlan) -> Self {
+        Ipv6Routes {
+            tun: tun.to_string(), egress: egress.to_string(), hold_when_absent: plan.capture_ipv6, refuse: plan.refuse_ipv6,
+            included: plan.included6.clone(), excluded: plan.excluded6.clone(), mode: Ipv6Mode::Off,
+            tracker: Default::default(), gateway: None, captured: Vec::new(), excluded_added: Vec::new(),
+            scoped: None, held: Vec::new(), address: None,
+        }
+    }
+
+    /// Takes in a reading of the physical network and moves to the mode it calls for. Returns
+    /// the new mode when it changed (or the IPv6 router moved under a captured network).
+    fn follow(&mut self, physical: &crate::policy::PhysicalNetwork, usable: bool, now: std::time::Instant, run: &mut Run) -> Result<Option<Ipv6Mode>> {
+        let on_egress = physical.interface == self.egress;
+        let reach = self.tracker.observe(on_egress && usable, now);
+        let target = Ipv6Mode::for_reach(self.mode, reach, self.hold_when_absent, self.refuse);
+        let gateway = if on_egress { physical.router6.clone() } else { None };
+        if target == self.mode && (target != Ipv6Mode::Captured || gateway.is_none() || gateway == self.gateway) { return Ok(None); }
+        if target != self.mode {
+            info!("IPv6 {} -> {}: the network on {} {}", self.mode.name(), target.name(), self.egress,
+                  if target == Ipv6Mode::Captured { "has IPv6" } else if self.refuse && reach != crate::ipv6net::Reach::Absent { "has IPv6, but the profile turns it off" }
+                  else { "has no usable IPv6 (no router, or no address beyond link-local)" });
+        } else {
+            info!("IPv6 router on {} is now {}", self.egress, gateway.as_deref().unwrap_or("-"));
+        }
+        self.enter(target, gateway, run)?;
+        Ok(Some(target))
+    }
+
+    /// Undoes the current mode and puts `mode` in place. On a failure what was done is undone
+    /// and the mode is `Off`, so the next reading tries again.
+    fn enter(&mut self, mode: Ipv6Mode, gateway: Option<String>, run: &mut Run) -> Result<()> {
+        self.leave(run);
+        let result = (|| -> Result<()> {
+            match mode {
+                Ipv6Mode::Captured => {
+                    let gateway = gateway.clone().ok_or_else(|| anyhow!("IPv6 is usable but has no router"))?;
+                    let tun = self.tun.clone();
+                    run("ifconfig", &[&tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
+                    self.address = Some(TUN_ADDR6);
+                    if scoped_default6(&self.egress, &gateway, &mut *run)? == ScopedRouteChange::Added { self.scoped = Some(self.egress.clone()); }
+                    for net in HELD_IPV6.iter().map(|n| n.to_string()).chain(self.included.clone()) {
+                        run("route", &["-n", "add", "-inet6", "-net", &net, "-interface", &tun])?;
+                        self.captured.push(net);
+                    }
+                    for net in self.excluded.clone() {
+                        run("route", &["-n", "add", "-inet6", "-net", &net, &gateway])?;
+                        self.excluded_added.push(net);
+                    }
+                }
+                Ipv6Mode::Held => {
+                    let tun = self.tun.clone();
+                    run("ifconfig", &[&tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
+                    self.address = Some(TUN_LINK6);
+                    for net in HELD_IPV6 {
+                        run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &tun, "-blackhole"])?;
+                        self.held.push(net.to_string());
+                    }
+                }
+                Ipv6Mode::Off => {}
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.mode = mode;
+                self.gateway = if mode == Ipv6Mode::Captured { gateway } else { None };
+                crate::capability::set("ipv6", mode.name(), match mode {
+                    Ipv6Mode::Captured => format!("{} via {}", self.egress, self.gateway.as_deref().unwrap_or("-")),
+                    Ipv6Mode::Held if self.refuse => "the profile turns IPv6 off; held back so apps use IPv4".to_string(),
+                    Ipv6Mode::Held => format!("{} has no usable IPv6; held back so apps use IPv4", self.egress),
+                    Ipv6Mode::Off => format!("{} has no usable IPv6", self.egress),
+                });
+                Ok(())
+            }
+            Err(error) => {
+                self.leave(run);
+                self.mode = Ipv6Mode::Off;
+                self.gateway = None;
+                crate::capability::set("ipv6", "error", format!("{error:#}"));
+                Err(error.context(format!("IPv6 {}", mode.name())))
+            }
+        }
+    }
+
+    /// The `route` arguments that remove every route the current mode added.
+    fn route_deletes(&mut self) -> Vec<Vec<String>> {
+        let mut commands = Vec::new();
+        let own = |net: String, tun: &str| vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net, "-interface".into(), tun.to_string()];
+        for net in self.captured.drain(..).chain(self.held.drain(..)) { commands.push(own(net, &self.tun)); }
+        for net in self.excluded_added.drain(..) { commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net]); }
+        if let Some(iface) = self.scoped.take() {
+            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
+        }
+        commands
+    }
+
+    /// Removes what the current mode put in place, the tunnel's address included.
+    fn leave(&mut self, run: &mut Run) {
+        for args in self.route_deletes() {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            if let Err(e) = run("route", &args) { warn!("IPv6: route {}: {e:#}", args.join(" ")); }
+        }
+        if let Some(address) = self.address.take() {
+            let tun = self.tun.clone();
+            if let Err(e) = run("ifconfig", &[&tun, "inet6", address, "delete"]) { warn!("IPv6: remove {address} from {tun}: {e:#}"); }
+        }
+        self.mode = Ipv6Mode::Off;
+    }
+}
+
+/// Puts enhanced mode's IPv6 in the mode the network calls for now (the first reading counts at
+/// once), then keeps it there (`reconcile_ipv6`).
+fn start_ipv6(tun: &str, egress: &str, plan: &RoutePlan) -> Result<()> {
+    let mut state = Ipv6Routes::new(tun, egress, plan);
+    let physical = crate::policy::physical_network();
+    let usable = crate::ipv6net::usable(&physical);
+    let mut run = |program: &str, args: &[&str]| -> Result<String> { check_startup()?; sh(program, args) };
+    let outcome = state.follow(&physical, usable, std::time::Instant::now(), &mut run);
+    if outcome.is_ok() && state.mode == Ipv6Mode::Off {
+        crate::capability::set("ipv6", "off", format!("{egress} has no usable IPv6"));
+    }
+    // Keep what was done even on a failure: `SystemGuard`'s drop undoes it.
+    *IPV6.lock() = Some(state);
+    outcome.map(|_| ())
+}
+
+/// Moves enhanced mode's IPv6 to what the physical network calls for now. Called after every
+/// network change and every few seconds (`health`), so a network that gains or loses IPv6 is
+/// followed within seconds, in place. Nothing outside enhanced mode.
+pub fn reconcile_ipv6() -> Option<Ipv6Mode> {
+    if IPV6.lock().is_none() { return None; }
+    let physical = crate::policy::physical_network();
+    let usable = crate::ipv6net::usable(&physical);
+    let mut guard = IPV6.lock();
+    let state = guard.as_mut()?;
+    match state.follow(&physical, usable, std::time::Instant::now(), &mut sh) {
+        Ok(changed) => changed,
+        Err(error) => { warn!("could not follow the network's IPv6: {error:#}"); None }
+    }
+}
+
+/// A reloaded profile's IPv6 settings (`block-ipv6-bypass`, `ipv6 = false`). Stored only: the
+/// next `reconcile_ipv6` (every two seconds) moves IPv6 to what they now call for, so a change
+/// takes effect while enhanced mode runs, never by a restart.
+pub fn set_ipv6_policy(hold_when_absent: bool, refuse: bool) {
+    if let Some(state) = IPV6.lock().as_mut() {
+        if (state.hold_when_absent, state.refuse) != (hold_when_absent, refuse) {
+            info!("IPv6 settings changed: hold back when not carried {hold_when_absent}, profile turns IPv6 off {refuse}");
+            state.hold_when_absent = hold_when_absent;
+            state.refuse = refuse;
+        }
+    }
+}
+
+/// The IPv6 routes enhanced mode has routed into its tunnel now (for `reclaim_routes`).
+fn captured_ipv6() -> Vec<String> {
+    IPV6.lock().as_ref().map(|s| s.captured.clone()).unwrap_or_default()
+}
 
 /// What a network change means for a running enhanced mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -649,28 +841,7 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     let physical = crate::policy::physical_network();
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
     let ipv4_verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
-    let mut verdict = ipv4_verdict;
-    // IPv6 was held back because the network had none: now that it has, enhanced mode starts
-    // again and captures it into the tunnel.
-    if HOLDS_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.router6.is_some() {
-        info!("the network now has IPv6; restarting enhanced mode to capture it");
-        return Some(NetworkVerdict::Restart);
-    }
-    // IPv6 was captured before this network had any: once it does, Sluice's own IPv6 (DIRECT to
-    // an IPv6 address) needs the egress interface's scoped default, as at startup.
-    if CAPTURES_IPV6.load(std::sync::atomic::Ordering::Acquire) && physical.interface == iface {
-        if let Some(gw6) = physical.router6.as_ref() {
-            match ensure_scoped_default6(&iface, gw6) {
-                Ok(ScopedRouteChange::Added) => {
-                    *LATE_SCOPED6.lock() = Some(iface.clone());
-                    verdict = NetworkVerdict::Repaired;
-                }
-                Ok(ScopedRouteChange::Repaired) => verdict = NetworkVerdict::Repaired,
-                Ok(ScopedRouteChange::Unchanged) => {},
-                Err(error) => { warn!("could not repair the IPv6 scoped default route: {error:#}"); return Some(NetworkVerdict::Restart); }
-            }
-        }
-    }
+    let verdict = ipv4_verdict;
     // Same interface: the new network's DNS (K04-05). Another interface restarts enhanced mode,
     // which picks its upstream afresh.
     if physical.interface == iface && ipv4_verdict != NetworkVerdict::Restart { refresh_followed_dns(&iface, &physical.dns); }
@@ -684,11 +855,13 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
             Err(e) => { warn!("could not re-point the scoped default route: {e:#}"); return Some(NetworkVerdict::Restart); }
         }
     }
+    // IPv6 follows the network on the same interface, both ways, without a restart.
+    reconcile_ipv6();
     Some(verdict)
 }
 
 /// The tunnel routes enhanced mode installed, while it runs.
-struct OwnedRoutes { tun: String, v4: Vec<String>, v6: Vec<String> }
+struct OwnedRoutes { tun: String, v4: Vec<String> }
 static OWNED_ROUTES: parking_lot::Mutex<Option<OwnedRoutes>> = parking_lot::Mutex::new(None);
 
 /// One of enhanced mode's tunnel routes found pointing at another interface.
@@ -737,7 +910,7 @@ pub fn reclaim_routes() -> Vec<RouteTakeover> {
     static ONE_AT_A_TIME: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock();
     let Some((tun, nets)) = OWNED_ROUTES.lock().as_ref()
-        .map(|o| (o.tun.clone(), o.v4.iter().map(|n| (n.clone(), false)).chain(o.v6.iter().map(|n| (n.clone(), true))).collect::<Vec<_>>())) else { return Vec::new() };
+        .map(|o| (o.tun.clone(), o.v4.iter().map(|n| (n.clone(), false)).chain(captured_ipv6().into_iter().map(|n| (n, true))).collect::<Vec<_>>())) else { return Vec::new() };
     let mut found = Vec::new();
     for (net, v6) in nets {
         let Some(probe) = route_probe(&net) else { continue };
@@ -843,11 +1016,7 @@ impl SystemGuard {
             dns_journal: None,
             _dns_lock: journal::lock()?,
             scoped_default: None,
-            routes6: Vec::new(),
-            scoped_default6: None,
             excluded_routes4: Vec::new(),
-            excluded_routes6: Vec::new(),
-            held6: Vec::new(),
             forwarding: None,
         };
         // The startup recovery may have run before another core finished. Recheck
@@ -874,58 +1043,8 @@ impl SystemGuard {
                 guard.excluded_routes4.push(net.clone());
             }
         }
-        // IPv6 only if the machine has it; otherwise there's nothing to leak.
         check_startup()?;
-        match default_gateway6() {
-            Some(gw6) => {
-                sh("ifconfig", &[tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
-                let physical = crate::policy::physical_network();
-                let egress_gw6 = if physical.interface == egress { physical.router6.unwrap_or_else(|| gw6.clone()) } else { gw6.clone() };
-                if ensure_scoped_default6(egress, &egress_gw6)? == ScopedRouteChange::Added {
-                    guard.scoped_default6 = Some(egress.to_string());
-                }
-                for net in ["::/1", "8000::/1"].into_iter().chain(plan.included6.iter().map(String::as_str)) {
-                    check_startup()?;
-                    sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun])?;
-                    guard.routes6.push(net.to_string());
-                }
-                for net in &plan.excluded6 {
-                    check_startup()?;
-                    sh("route", &["-n", "add", "-inet6", "-net", net, &gw6])?;
-                    guard.excluded_routes6.push(net.clone());
-                }
-                CAPTURES_IPV6.store(true, std::sync::atomic::Ordering::Release);
-                info!("IPv6 captured too (default via {gw6})");
-            }
-            None if !plan.included6.is_empty() || !plan.excluded6.is_empty() => {
-                bail!("IPv6 TUN routes require an IPv6 default gateway");
-            }
-            None if plan.capture_ipv6 => {
-                // No IPv6 here yet. It is held back with blackhole routes on the tunnel rather
-                // than routed into it: routed in, the tunnel needed an IPv6 address of its own
-                // (macOS then counts the Mac as having IPv6) and could only refuse each
-                // connection (ECONNREFUSED), which apps read as "that server refused" and retry
-                // the next IPv6 address (WeChat cycled through ~20 image servers that way). A
-                // blackhole answers as a network without IPv6 does, "no route to host" at once,
-                // so apps fall back to IPv4 straight away. It is more specific than any default
-                // route, so IPv6 that arrives later (a router advertisement after wake) still
-                // cannot leave around the tunnel until `refresh_pinned` restarts enhanced mode to
-                // capture it. Bound to the tunnel, the routes go with it even when the core and
-                // netops are killed. The tunnel gets only a link-local address, which needs no
-                // network and makes no one think the Mac has IPv6. Measured in the test VM: no
-                // IPv6, EHOSTUNREACH in 0 ms; into the tunnel, ECONNREFUSED; held, EHOSTUNREACH
-                // in 0 ms for TCP and UDP, getaddrinfo still IPv4 only, routes gone after kill -9.
-                sh("ifconfig", &[tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
-                for net in HELD_IPV6 {
-                    check_startup()?;
-                    sh("route", &["-n", "add", "-inet6", "-net", net, "-interface", tun, "-blackhole"])?;
-                    guard.held6.push(net.to_string());
-                }
-                HOLDS_IPV6.store(true, std::sync::atomic::Ordering::Release);
-                info!("no IPv6 default route; IPv6 is held back until the network has it (block-ipv6-bypass)");
-            }
-            None => info!("no IPv6 default route; capturing IPv4 only"),
-        }
+        start_ipv6(tun, egress, plan)?;
         check_startup()?;
         let services = network_services()?;
         guard.dns_backup = services.iter().map(|s| Ok((s.clone(), get_dns(s)?))).collect::<Result<_>>()?;
@@ -938,7 +1057,7 @@ impl SystemGuard {
         }
         check_startup()?;
         info!("system routes -> {tun}, DNS -> {dns_ip} on {} network services", services.len());
-        *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), v6: guard.routes6.clone() });
+        *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone() });
         Ok(guard)
     }
 }
@@ -964,23 +1083,8 @@ impl Drop for SystemGuard {
         for iface in BOUND_SCOPED.lock().drain(..) {
             commands.push(vec!["-n".into(), "delete".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
         }
-        for net in &self.routes6 {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
-        }
-        for net in &self.excluded_routes6 {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone()]);
-        }
-        if let Some(iface) = &self.scoped_default6 {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface.clone(), "-net".into(), "default".into()]);
-        }
-        if let Some(iface) = LATE_SCOPED6.lock().take() {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
-        }
-        for net in &self.held6 {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);
-        }
-        CAPTURES_IPV6.store(false, std::sync::atomic::Ordering::Release);
-        HOLDS_IPV6.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(mut ipv6) = IPV6.lock().take() { commands.extend(ipv6.route_deletes()); }
+        crate::capability::set("ipv6", "off", "");
         delete_routes(&commands);
         info!("system routes and DNS restored");
     }
@@ -1012,12 +1116,176 @@ mod tests {
         assert_eq!(super::followed_dns(&["198.18.0.2".parse().unwrap()], &[], fake), None);
     }
 
-    #[test]
-    fn a_held_back_ipv6_default_is_no_gateway() {
-        let held = "   route to: default\ndestination: ::\n       mask: 8000::\n  interface: utun4\n      flags: <UP,DONE,STATIC,BLACKHOLE,PRCLONING,GLOBAL>\n";
-        assert_eq!(gateway6_of(held), None);
-        let real = "   route to: default\ndestination: default\n    gateway: fe80::1%en0\n  interface: en0\n      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n";
-        assert_eq!(gateway6_of(real).as_deref(), Some("fe80::1%en0"));
+    /// Enhanced mode's IPv6 follows the network for as long as it runs: every change of the
+    /// network's IPv6 moves it, both ways, in place. The commands are recorded, not run.
+    mod ipv6_follows_the_network {
+        use super::super::{Ipv6Mode, Ipv6Routes, RoutePlan};
+        use crate::policy::PhysicalNetwork;
+        use std::time::{Duration, Instant};
+
+        struct Recorder { commands: Vec<String>, fail_on: Option<&'static str> }
+        impl Recorder {
+            fn run(&mut self, program: &str, args: &[&str]) -> anyhow::Result<String> {
+                let line = format!("{program} {}", args.join(" "));
+                if program == "netstat" { return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into()); }
+                self.commands.push(line.clone());
+                if self.fail_on.is_some_and(|f| line.contains(f)) { anyhow::bail!("refused: {line}"); }
+                Ok(String::new())
+            }
+            fn take(&mut self) -> Vec<String> { std::mem::take(&mut self.commands) }
+        }
+        fn net(router6: Option<&str>) -> PhysicalNetwork {
+            PhysicalNetwork { interface: "en0".into(), router: Some("10.152.0.1".parse().unwrap()), router6: router6.map(String::from), dns: Vec::new() }
+        }
+        fn plan(hold: bool) -> RoutePlan { RoutePlan { capture_ipv6: hold, ..Default::default() } }
+        const HELD: [&str; 4] = ["ifconfig utun6 inet6 fe80::1 prefixlen 64",
+                                 "route -n add -inet6 -net ::/1 -interface utun6 -blackhole",
+                                 "route -n add -inet6 -net 8000::/1 -interface utun6 -blackhole",
+                                 ""];
+        const UNHOLD: [&str; 3] = ["route -n delete -inet6 -net ::/1 -interface utun6",
+                                   "route -n delete -inet6 -net 8000::/1 -interface utun6",
+                                   "ifconfig utun6 inet6 fe80::1 delete"];
+
+        /// The network WeChat failed on: a router advertising an IPv6 default route but no
+        /// prefix. Enhanced mode used to read the route as "has IPv6", capture IPv6 and never
+        /// let go; now it holds IPv6 back, captures it once the network really has it, and lets
+        /// go again the moment it does not.
+        #[test]
+        fn held_captured_and_held_again_as_the_network_changes() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+            let t0 = Instant::now();
+            let at = |s: u64| t0 + Duration::from_secs(s);
+            let router = Some("fe80::434:cfff:fe2f:2964%en0");
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            // Start: a router, no address.
+            assert_eq!(state.follow(&net(router), false, at(0), &mut run).unwrap(), Some(Ipv6Mode::Held));
+            drop(run);
+            assert_eq!(rec.take(), HELD[..3]);
+            // An address arrives: nothing until it has held for the settle time.
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(router), true, at(2), &mut run).unwrap(), None);
+            assert_eq!(state.follow(&net(router), true, at(2 + crate::ipv6net::SETTLE.as_secs() - 1), &mut run).unwrap(), None);
+            assert_eq!(state.follow(&net(router), true, at(2 + crate::ipv6net::SETTLE.as_secs()), &mut run).unwrap(), Some(Ipv6Mode::Captured));
+            drop(run);
+            let mut expected: Vec<String> = UNHOLD.iter().map(|c| c.to_string()).collect();
+            expected.extend(["ifconfig utun6 inet6 fdfe:dcba:9876::1 prefixlen 64",
+                             "route -n add -inet6 -ifscope en0 -net default fe80::434:cfff:fe2f:2964%en0",
+                             "route -n add -inet6 -net ::/1 -interface utun6",
+                             "route -n add -inet6 -net 8000::/1 -interface utun6"].map(String::from));
+            assert_eq!(rec.take(), expected);
+            // The router moves (another access point): the routes follow it.
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(Some("fe80::777%en0")), true, at(40), &mut run).unwrap(), Some(Ipv6Mode::Captured));
+            drop(run);
+            assert!(rec.take().iter().any(|c| c == "route -n add -inet6 -ifscope en0 -net default fe80::777%en0"));
+            // The address goes (the network now advertises no prefix): held again at once.
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(router), false, at(42), &mut run).unwrap(), Some(Ipv6Mode::Held));
+            drop(run);
+            let mut expected: Vec<String> = ["route -n delete -inet6 -net ::/1 -interface utun6",
+                                             "route -n delete -inet6 -net 8000::/1 -interface utun6",
+                                             "route -n delete -inet6 -ifscope en0 -net default",
+                                             "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"].map(String::from).to_vec();
+            expected.extend(HELD[..3].iter().map(|c| c.to_string()));
+            assert_eq!(rec.take(), expected);
+            // Stopping removes the held routes.
+            assert_eq!(state.route_deletes().len(), 2);
+        }
+
+        /// The first reading counts at once: a network with IPv6 is captured at startup.
+        #[test]
+        fn a_network_with_ipv6_is_captured_from_the_start() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &RoutePlan { capture_ipv6: true, excluded6: vec!["2001:db8::/32".into()], ..Default::default() });
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Captured));
+            drop(run);
+            let commands = rec.take();
+            assert!(commands.contains(&"route -n add -inet6 -net 2001:db8::/32 fe80::1%en0".to_string()), "{commands:?}");
+            let deletes = state.route_deletes();
+            assert_eq!(deletes.len(), 4, "two halves, the excluded route and the scoped default: {deletes:?}");
+        }
+
+        /// With bypass blocking off, a network without IPv6 gets nothing of Sluice's, and losing
+        /// IPv6 takes the capture away again.
+        #[test]
+        fn without_bypass_blocking_no_ipv6_means_nothing_in_place() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(false));
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            let t0 = Instant::now();
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), false, t0, &mut run).unwrap(), None, "already off");
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(30), &mut run).unwrap(), None, "settling");
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(60), &mut run).unwrap(), Some(Ipv6Mode::Captured));
+            assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(62), &mut run).unwrap(), Some(Ipv6Mode::Off));
+            drop(run);
+            assert!(rec.take().last().is_some_and(|c| c == "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"));
+            assert!(state.route_deletes().is_empty());
+        }
+
+        /// `ipv6 = false`: a network with IPv6 is held back, not routed in to be refused.
+        #[test]
+        fn a_profile_without_ipv6_holds_it_back_even_on_a_network_that_has_it() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &RoutePlan { capture_ipv6: true, refuse_ipv6: true, ..Default::default() });
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Held));
+            drop(run);
+            assert_eq!(rec.take(), HELD[..3]);
+            let mut off = Ipv6Routes::new("utun6", "en0", &RoutePlan { refuse_ipv6: true, ..Default::default() });
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(off.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), None, "bypass blocking off: nothing");
+        }
+
+        /// A reloaded profile moves IPv6 too: turning IPv6 off holds it back, turning bypass
+        /// blocking off removes the hold, all without a restart.
+        #[test]
+        fn profile_changes_are_followed_in_place() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+            let t0 = Instant::now();
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0, &mut run).unwrap(), Some(Ipv6Mode::Captured));
+            state.refuse = true;
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(2), &mut run).unwrap(), Some(Ipv6Mode::Held));
+            state.hold_when_absent = false;
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(4), &mut run).unwrap(), Some(Ipv6Mode::Off));
+            state.refuse = false;
+            assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(6), &mut run).unwrap(), Some(Ipv6Mode::Captured),
+                       "the network's IPv6 had long settled");
+        }
+
+        /// Another interface carrying the traffic is no IPv6 for the pinned one (enhanced mode
+        /// restarts on it anyway, `refresh_pinned`).
+        #[test]
+        fn ipv6_on_another_interface_is_not_this_one() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            let other = PhysicalNetwork { interface: "en5".into(), ..net(Some("fe80::1%en5")) };
+            assert_eq!(state.follow(&other, true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Held));
+        }
+
+        /// A command that fails undoes what was done and leaves IPv6 off, so the next reading
+        /// tries again rather than keeping half a mode.
+        #[test]
+        fn a_failed_switch_is_undone_and_tried_again() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: Some("8000::/1") };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+            let t0 = Instant::now();
+            {
+                let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+                assert!(state.follow(&net(None), false, t0, &mut run).is_err());
+            }
+            assert_eq!(state.mode, Ipv6Mode::Off);
+            let commands = rec.take();
+            assert!(commands.ends_with(&["route -n delete -inet6 -net ::/1 -interface utun6".to_string(), "ifconfig utun6 inet6 fe80::1 delete".to_string()]),
+                    "{commands:?}");
+            rec.fail_on = None;
+            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
+            assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(2), &mut run).unwrap(), Some(Ipv6Mode::Held));
+        }
     }
 
     #[test]

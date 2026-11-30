@@ -6,20 +6,24 @@
 #   scripts/vm/run-t86.sh           reuse the VM as it is
 #   scripts/vm/run-t86.sh --fresh   start from the clean copy (no state from earlier runs)
 #   scripts/vm/run-t86.sh --no-build  use the binaries already in target/ and apps/macos/.build
+#   scripts/vm/run-t86.sh --test ipv6 run T-87 (scripts/vm/ipv6.sh, IPv6 following the network) instead
 #
 # Exit status: the number of failed checks.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . scripts/vm/common.sh
 
-fresh=0 build=1
-for arg in "$@"; do
-  case $arg in
+fresh=0 build=1 test=t86
+while [ $# -gt 0 ]; do
+  case $1 in
     --fresh) fresh=1 ;;
     --no-build) build=0 ;;
-    *) echo "usage: $0 [--fresh] [--no-build]" >&2; exit 2 ;;
+    --test) test=${2:-}; shift ;;
+    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6]" >&2; exit 2 ;;
   esac
+  shift
 done
+case $test in t86|ipv6) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
 
 command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
 vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
@@ -45,9 +49,9 @@ vm_start
 echo "== $VM at $(vm_ip)"
 vm_wait_ssh
 
-remote=sluice-t86
+remote=sluice-$test
 vm_ssh "rm -rf ~/$remote && mkdir -p ~/$remote/logs ~/$remote/ci"
-vm_scp "$core" "$helper" scripts/tun-check.sh scripts/record-core-cdhash.sh scripts/vm/t86.sh "$remote/"
+vm_scp "$core" "$helper" scripts/tun-check.sh scripts/record-core-cdhash.sh scripts/vm/guest-common.sh "scripts/vm/$test.sh" "$remote/"
 vm_scp examples/tun-test.conf "$remote/tun-test.conf"
 # tun-check.sh reads the API token through ci/api_auth.sh beside it.
 vm_scp scripts/ci/api_auth.sh "$remote/ci/"
@@ -57,24 +61,24 @@ host_iface=$(netstat -rn -f inet | awk '$1 == "default" && $NF !~ /^(utun|bridge
 host_ip=$(ipconfig getifaddr "$host_iface" 2>/dev/null || true)
 vm_ssh "echo '$host_ip' > ~/$remote/host-ip"
 
-echo "== running T-86 in the guest (about 3 minutes)"
+echo "== running $test in the guest (about 3 minutes)"
 # Detached in the guest: the test changes the guest's routes and DNS while it runs, and an SSH
 # session that drops must not stop it half way.
-vm_ssh "cd ~/$remote && nohup bash t86.sh > /dev/null 2>&1 < /dev/null &"
+vm_ssh "cd ~/$remote && nohup bash $test.sh > /dev/null 2>&1 < /dev/null &"
 deadline=$((SECONDS + 1200))
 until vm_ssh "test -e ~/$remote/logs/done" 2>/dev/null; do
-  if (( SECONDS > deadline )); then echo "T-86 did not finish within 20 minutes" >&2; break; fi
+  if (( SECONDS > deadline )); then echo "$test did not finish within 20 minutes" >&2; break; fi
   sleep 5
 done
 
-out=ci-logs/vm-t86
+out=ci-logs/vm-$test
 rm -rf "$out"; mkdir -p "$out"
 ip=$(vm_ip)
 # shellcheck disable=SC2046
 scp -q -r $(vm_ssh_options) "$VM_USER@$ip:$remote/logs/." "$out/" || true
 # shellcheck disable=SC2046
 scp -q $(vm_ssh_options) "$VM_USER@$ip:/Library/Logs/Sluice/core.log" "$out/core.log" 2>/dev/null || true
-cat "$out/t86-output.txt" 2>/dev/null || echo "no output came back" >&2
+cat "$out/$test-output.txt" 2>/dev/null || echo "no output came back" >&2
 failed=$(cat "$out/done" 2>/dev/null || echo 1)
 echo "== logs in $out"
 exit "$failed"

@@ -202,6 +202,19 @@ pub unsafe extern "C" fn sluice_tunnel_error(buffer: *mut c_char, capacity: usiz
     count
 }
 
+/// The physical network's settled IPv6 (`ipv6net::settled_now`) for the system extension, which
+/// sets the tunnel's IPv6 itself: 0 none (no IPv6 settings, so apps fall back to IPv4 at once as
+/// on the network itself), 1 usable but still settling (keep what is set, ask again after
+/// `ipv6net::SETTLE`), 2 usable (capture IPv6).
+#[no_mangle]
+pub extern "C" fn sluice_ipv6_reach() -> i32 {
+    match crate::ipv6net::settled_now() {
+        crate::ipv6net::Reach::Absent => 0,
+        crate::ipv6net::Reach::Settling => 1,
+        crate::ipv6net::Reach::Usable => 2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

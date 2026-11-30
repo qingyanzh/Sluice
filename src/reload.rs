@@ -498,6 +498,9 @@ impl Reloader {
         old.retire();
         *self.handle.0.write() = router.clone();
         activate(&router, &cfg, path);
+        // Enhanced mode's IPv6 follows the profile too, not only the network: the next round of
+        // `sysnet::reconcile_ipv6` applies it, without restarting enhanced mode.
+        crate::sysnet::set_ipv6_policy(router.guard_config().block_ipv6_bypass, cfg.general.ipv6 == Some(false));
         // Only once the new profile is live: programs of external nodes it no longer has end.
         crate::external::retain(&cfg.proxies.iter().filter_map(|(_, p)| match p.underlying() {
             crate::config::ProxyDef::External(program) => Some(program), _ => None }).collect());
@@ -552,7 +555,7 @@ impl Reloader {
         // router would only time out. Waits at most a minute (the build itself needs no
         // download), then renews anyway. Background downloads wait for `netstate` on their own.
         for _ in 0..120 {
-            let up = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().is_none_or(|n| n.router.is_some() || n.router6.is_some())).await.unwrap_or(true);
+            let up = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().is_none_or(|n| n.router.is_some() || crate::ipv6net::usable(&n))).await.unwrap_or(true);
             if up { break; }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
