@@ -57,6 +57,8 @@ python3 deploy/build-server.py
 
 遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。
 
+**发布门槛**（`engineering.md` 第 8 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
+
 打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。`deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。修改期间源码变化或任何检查失败都不会记录为可复用。保留数据盘 Cargo 缓存，不对运行中的任务清理。数据库按实际 schema 变化验证副本兼容性并备份，无迁移时不重复切库。
 
 ### 0.3 打包两条 DMG（复用现有架构缓存）

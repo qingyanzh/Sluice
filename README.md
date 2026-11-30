@@ -318,11 +318,14 @@ Native protocol configuration, chain capabilities, Network Extension behavior an
 
 ## IPv6 and ordered proxy chains
 
-The homepage IPv6 address tile switch saves `[General] ipv6 = true|false`
-with the current profile. Enabled is the default. Disabled suppresses Sluice AAAA
-answers and local IPv6 outbound sockets; it does not change macOS network settings.
-When macOS has an IPv6 default route, enhanced mode also captures direct IPv6
-connections through the TUN. Remote proxy servers may resolve domain targets themselves.
+`[General] ipv6 = true|false` (default true) controls whether Sluice itself uses IPv6:
+disabled suppresses Sluice's AAAA answers and local IPv6 outbound sockets. In enhanced mode
+IPv6 follows the real network both ways, in place: when the network has usable IPv6 (an IPv6
+router and an address beyond link-local) direct IPv6 connections are captured through the TUN;
+when it has none (including a router that advertises a route but no prefix), or the profile
+turns IPv6 off, `block-ipv6-bypass` holds IPv6 back with blackhole routes on the tunnel, so
+apps get "no route to host" at once and fall back to IPv4. See the
+[user guide](docs/user-guide.md#出口守护). Remote proxy servers may resolve domain targets themselves.
 
 Create reusable **链路节点 / chain nodes** on the Nodes page (Add › New chain). Drag
 concrete nodes from any subscriptions into entry → intermediate → exit order. Chains live
@@ -397,6 +400,12 @@ DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings cha
 
 ## Documentation
 
+Start at the [documentation overview](docs/README.md) (Chinese): the map of every document,
+reading order by role, onboarding and maintenance rules. How the project is developed is fixed
+in the [engineering handbook](docs/engineering.md) (change levels, troubleshooting, design notes,
+testing, release gate, post-mortems); who owns which fact and where the architecture is heading
+is in the [architecture](docs/architecture.md).
+
 - [User guide](docs/user-guide.md): configuration, protocols, usage and compatibility limits.
 - [Privileged helper](docs/helper.md): installation, security and troubleshooting.
 - [Release guide](docs/release.md): builds, signing, notarization and publishing.
@@ -405,6 +414,5 @@ DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings cha
 - [Design language](docs/design-language.md): interface conventions.
 - [Development notes](docs/development.md) (Chinese): current status, plans, key design decisions, verification and release history.
 
-Update these existing documents as behavior changes. Consolidate related material and avoid
-creating dated per-change reports; create a separate document only for content that needs
-independent maintenance.
+Update these existing documents as behavior changes, following the rules in the
+[documentation overview](docs/README.md#4-文档维护规则). Avoid dated per-change reports.
