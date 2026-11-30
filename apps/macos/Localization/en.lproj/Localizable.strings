@@ -2034,7 +2034,7 @@
 
 /* Egress guard: IPv6 and WebRTC protection */
 "阻止 IPv6 绕行" = "Block IPv6 Bypass";
-"IPv6 流量全部经隧道，下次开启增强模式时生效" = "All IPv6 enters the tunnel; applies next time enhanced mode starts";
+"网络无 IPv6 时阻断，防止 IPv6 绕过隧道" = "Held back while the network has no IPv6, so it never goes around the tunnel";
 "防 WebRTC 泄漏" = "Prevent WebRTC Leaks";
 "STUN/TURN 请求仅经代理，网页无法获取真实 IP" = "STUN/TURN requests use the proxy only; pages cannot see the real IP";
 "需增强模式" = "Needs Enhanced Mode";
@@ -2934,6 +2934,8 @@
 "虚拟地址表" = "Fake-IP table";
 "跨重启保留" = "Kept across restarts";
 "仅内存" = "Memory only";
+"经隧道" = "Through the tunnel";
+"网络无 IPv6，已阻断" = "Held back: the network has no IPv6";
 "允许链接关闭保护" = "Allow a link to switch protection off?";
 "这会让流量不再经过 Sluice，出口守护和断网保护可能失效。这类操作每次都会询问。" = "Traffic would no longer go through Sluice, and egress guard and the kill switch may stop protecting it. Sluice asks every time for this.";
 "历史版本" = "History";

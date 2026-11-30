@@ -7,6 +7,7 @@ import SystemConfiguration
 @_silgen_name("sluice_tunnel_start") private func coreStart(_ fd: Int32, _ path: UnsafePointer<CChar>, _ dns: UnsafePointer<CChar>) -> Int32
 @_silgen_name("sluice_tunnel_stop") private func coreStop()
 @_silgen_name("sluice_tunnel_error") private func coreError(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int) -> Int
+@_silgen_name("sluice_ipv6_reach") private func coreIPv6Reach() -> Int32
 
 @objc(PacketTunnelProvider)
 final class PacketTunnelProvider: NEPacketTunnelProvider {
@@ -23,6 +24,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var upstream = ""
     private var sleeping = false
     private var recovery: DispatchWorkItem?
+    /// Whether the tunnel's settings carry IPv6 now (`followIPv6`).
+    private var ipv6Captured = false
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         lifecycle.async {
@@ -36,7 +39,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // Save the physical DNS before installing the tunnel's fake DNS.
                 self.upstream = settings.dnsServers.isEmpty ? self.systemDNS() : settings.dnsServers.joined(separator: ",")
                 guard !self.upstream.isEmpty else { throw self.failure("No upstream DNS is available") }
-                self.setTunnelNetworkSettings(settings.networkSettings()) { error in
+                self.ipv6Captured = settings.allowsIPv6 && coreIPv6Reach() != 0
+                self.setTunnelNetworkSettings(settings.networkSettings(ipv6: self.ipv6Captured)) { error in
                     self.lifecycle.async {
                         do {
                             guard self.lifecycleToken == token else { completionHandler(self.failure("Tunnel startup cancelled")); return }
@@ -147,6 +151,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     let dns = settings.dnsServers.isEmpty ? self.systemDNS() : settings.dnsServers.joined(separator: ",")
                     if !dns.isEmpty { self.upstream = dns }
                     try self.startCore(path: path); self.reasserting = false
+                    self.followIPv6()
                 }
                 catch { self.cancelTunnelWithError(error) }
             }
@@ -183,9 +188,23 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let self else { return }
                 let signature = "\(path.status):\(path.availableInterfaces.map(\.name).joined(separator: ",")):\(path.supportsIPv4):\(path.supportsIPv6):\(path.supportsDNS):\(self.physicalSignature())"
                 let previous = self.physicalPaths.updateValue(signature, forKey: key)
-                if previous != nil && previous != signature { self.scheduleRecovery() }
+                if previous != nil && previous != signature { self.followIPv6(); self.scheduleRecovery() }
             }
             monitor.start(queue: lifecycle); monitors.append(monitor)
+        }
+    }
+    /// Keeps the tunnel's IPv6 in step with the physical network, both ways (the core's
+    /// `ipv6net` decides what counts as usable). Unlike enhanced mode, the system extension
+    /// cannot hold IPv6 back with blackhole routes, so a network that gains IPv6 is captured at
+    /// once rather than after it settles: waiting would let apps use IPv6 around the tunnel.
+    private func followIPv6() {
+        guard !sleeping, let path, let settings = try? TunnelSettings(text: String(contentsOfFile: path, encoding: .utf8)) else { return }
+        let want = settings.allowsIPv6 && coreIPv6Reach() != 0
+        guard want != ipv6Captured else { return }
+        ipv6Captured = want
+        NSLog("Sluice tunnel: IPv6 %@", want ? "captured: the network has IPv6" : "released: the network has no usable IPv6")
+        setTunnelNetworkSettings(settings.networkSettings(ipv6: want)) { error in
+            if let error { NSLog("Sluice tunnel: could not update IPv6 settings: %@", error.localizedDescription) }
         }
     }
     private func physicalSignature() -> String {

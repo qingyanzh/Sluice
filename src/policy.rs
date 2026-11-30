@@ -195,8 +195,15 @@ fn physical_from(source: &impl crate::sysconfig::Source) -> PhysicalNetwork {
     let ipv6 = source.get(&format!("State:/Network/Service/{id}/IPv6"));
     let dns = source.get(&format!("State:/Network/Service/{id}/DNS"));
     let router = text(ipv4.as_ref(), "Router").or_else(|| (!id.is_empty() && text(global.as_ref(), "PrimaryService").as_deref() == Some(&id)).then(|| text(global.as_ref(), "Router")).flatten());
+    // The service's router comes from router advertisements; a manually configured service
+    // records its router only in the global IPv6 state, when it is the primary IPv6 service.
+    // A default route alone (a router advertising one but no prefix) is never read as a router:
+    // the service then has no IPv6 state at all (`ipv6net`).
+    let global6 = source.get("State:/Network/Global/IPv6");
+    let router6 = text(ipv6.as_ref(), "Router")
+        .or_else(|| (!id.is_empty() && text(global6.as_ref(), "PrimaryService").as_deref() == Some(&id)).then(|| text(global6.as_ref(), "Router")).flatten());
     PhysicalNetwork {
-        router6: text(ipv6.as_ref(), "Router").map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
+        router6: router6.map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
         router: router.and_then(|r| r.parse().ok()),
         dns: list(dns.as_ref(), "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect(),
         interface,
@@ -483,6 +490,20 @@ mod tests {
         assert!(interface_dns_from(&store, "utun6").is_empty());
         for name in ["utun6", "ipsec0", "ppp0"] { assert!(is_tunnel(name), "{name}"); }
         for name in ["en0", "en7", "pdp_ip0", "bridge100"] { assert!(!is_tunnel(name), "{name}"); }
+    }
+
+    /// Where the IPv6 router is recorded: under the service for router advertisements, only in
+    /// the global IPv6 state for a manual configuration (seen in the test VM), and nowhere for a
+    /// router that advertises a default route but no prefix (this Mac on 2026-11-30).
+    #[test]
+    fn the_ipv6_router_of_a_manual_service_comes_from_the_global_state() {
+        let mut store = store_behind_a_tunnel();
+        store.remove("State:/Network/Service/WIFI/IPv6");
+        assert_eq!(physical_from(&store).router6, None, "no IPv6 state: no router");
+        store.insert("State:/Network/Global/IPv6".into(), dict(&[("PrimaryService", txt("WIFI")), ("Router", txt("fd00:64::1"))]));
+        assert_eq!(physical_from(&store).router6.as_deref(), Some("fd00:64::1"));
+        store.insert("State:/Network/Global/IPv6".into(), dict(&[("PrimaryService", txt("VPN")), ("Router", txt("fd00:64::1"))]));
+        assert_eq!(physical_from(&store).router6, None, "another service's router");
     }
 
     /// The reading that closed every guarded connection under load (2026-11-27): a command

@@ -405,6 +405,7 @@ struct CoreCapability: Decodable, Equatable {
         case "mitm": "HTTPS 解密"
         case "dns-upstream": "上游 DNS"
         case "fake-ip": "虚拟地址表"
+        case "ipv6": "IPv6"
         default: name
         }
     }
@@ -424,6 +425,8 @@ struct CoreCapability: Decodable, Equatable {
         case "fixed": "固定"
         case "persistent": "跨重启保留"
         case "memory": "仅内存"
+        case "captured": "经隧道"
+        case "held": "网络无 IPv6，已阻断"
         default: state
         }
     }
