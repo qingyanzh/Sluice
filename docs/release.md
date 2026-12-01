@@ -52,15 +52,13 @@ node --test website/tests/*.test.js
 python3 scripts/ci/test-appcasts.py
 python3 scripts/ci/test-server-build.py
 python3 scripts/ci/test-site-release.py
-# 以下只在目标 Linux 上执行，不再在 macOS 重复服务端测试：
-python3 deploy/build-server.py
 ```
 
 遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
 
 **发布门槛**（`engineering.md` 第 8 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
 
-打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。打包、Linux 构建和已完成 DMG 的上传可以重叠；全部校验通过后才切换线上版本。只改网站或应用且服务端源码未变时，复用服务端二进制、不重启服务。`deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。修改期间源码变化或任何检查失败都不会记录为可复用。保留数据盘 Cargo 缓存，不对运行中的任务清理。数据库按实际 schema 变化验证副本兼容性并备份，无迁移时不重复切库。
+打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。只改网站或应用且服务端源码未变时，不在服务器上构建、不重启服务。服务端有变化时 `deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。数据库只在迁移有新增时先在副本上验证。
 
 ### 0.3 打包两条 DMG（复用现有架构缓存）
 
@@ -91,48 +89,22 @@ VERSION=0.1.14 scripts/site-release.sh deploy/downloads
 这一步会：把两份原生 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
 `appcast-arm64.xml` / `appcast-x86_64.xml`，并将 `appcast.xml` 改为空的兼容占位，同时更新
 `website/download.html`、`website/index.html`、`website/assets/i18n.js` 里的版本号和 `?v=` 缓存参数。
-改动后的网页文件要与版本文件、发布文档统一提交推送。只暂存本次相关文件，保留无关的未跟踪文件；以该提交生成服务器源码归档，避免重复提交和构建。
+改动后的网页文件要与版本文件、发布文档统一提交推送。只暂存本次相关文件，保留无关的未跟踪文件。
 
 ### 0.5 部署到网关服务器
 
-每次部署前都先检查服务器磁盘空间及构建进程，清理已确认无用的失败构建残留、过期编译缓存和传输临时文件。正在使用的缓存、当前和回滚版本、数据库与备份、下载包及独立扩展文件必须保留。清理后重新检查 `df -h / /data` 和两个服务的状态，再开始上传；操作边界见[部署文档](../deploy/README.md#pre-deployment-cleanup)。
-
-服务器用 systemd 运行 `sluice-account` / `sluice-gateway`，静态文件按请求从磁盘读取：
-
-- 网站：`/srv/sluice/website`
-- 下载目录（DMG + appcast + SHA256SUMS）：`/srv/sluice/downloads`，绑定挂载自数据盘上的 `/data/sluice/downloads`。
-
-上传前在网关上运行 `mountpoint -q /srv/sluice/downloads`，确认下载目录已挂载。服务器上的构建缓存、历史发布目录和升级回滚备份也使用数据盘，路径和挂载配置见[部署文档](../deploy/README.md#production-data-disk)。
-
-**仅应用/内核变更时**（`server/`、`website/` 无代码变化），只同步变更的文件，无需重编服务或切库：
-
-```bash
-rsync -a --partial dist/Sluice-0.1.14-apple-silicon.dmg dist/Sluice-0.1.14-intel.dmg root@SERVER:/srv/sluice/downloads/
-# 模板变更时才同步 templates/；DMG 已压缩，无需 rsync -z
-rsync -a --checksum --delete --exclude=/extensions/ website/ root@SERVER:/srv/sluice/website/
-scp deploy/downloads/appcast*.xml deploy/downloads/SHA256SUMS root@SERVER:/srv/sluice/downloads/
-```
+按 [`deploy/UPGRADE-GUIDE.zh.md`](../deploy/UPGRADE-GUIDE.zh.md) 执行：先按它的第 1 节对比上次发布的提交，判断这次是只发应用、只改网站、只更新模板，还是服务端也有变化，只做对应的步骤。一次普通的应用发布是：部署前检查一条命令 → 上传两份安装包并在服务器上 `sha256sum -c` → 备份更新源 → 同步网站 → 最后上传校验和与更新源。`server/` 没有变化时不上传源码、不构建、不备份数据库、不重启服务。
 
 **只更新智能配置模板**（不发应用）：
 
 1. 改 `scripts/templates.py`，提高 `VERSION`（`yyyymmddNN`，只能增大：客户端不接受比已用版本低的模板）；合并或改名组时在 `RENAMES` 写上旧名。运行 `python3 -I scripts/templates.py` 重新生成，跑 `cargo test --lib -- profile_import smart templ`。
 2. `TEMPLATE_ROLLOUT=10 scripts/publish-templates.sh`：下载最新 geosite.dat（或 `GEOSITE_FILE=` 指定），用它跑 `scripts/check-templates.py` 核对两套模板的路由，通过后签名写入 `deploy/downloads/templates/`。
-3. 部署：`rsync -az deploy/downloads/templates/ root@SERVER:/srv/sluice/downloads/templates/`，然后 `curl -fsS https://sluice.top/downloads/templates/smart-cn.yaml | head -3` 核对版本。
+3. 按部署指南第 4 节上传并核对。
 4. 观察没有问题后，不带 `TEMPLATE_ROLLOUT` 再发布一次（版本号不变），推给全部安装。要撤回时，发布一个版本号更高、内容为旧模板的版本。
-
-**当 `server/src`、`server/Cargo.toml` 或 `server/Cargo.lock` 变化**（账户/网关服务或数据库迁移）时，才需要按
-[`deploy/README.md`](../deploy/README.md) 的 systemd 流程重建两个二进制、备份并切换数据库后重启。
 
 ### 0.6 验证
 
-```bash
-curl -fsS https://sluice.top/api/v1/health                       # {"ok":true}
-curl -fsS https://sluice.top/downloads/appcast-arm64.xml | head -5      # 版本为 0.1.14
-curl -fsSI https://sluice.top/downloads/Sluice-0.1.14-apple-silicon.dmg | head -1  # 200
-(cd dist && shasum -a 256 Sluice-0.1.14-apple-silicon.dmg Sluice-0.1.14-intel.dmg)                   # 与 SHA256SUMS 一致
-```
-
-从网关以外的网络完整下载一份 DMG，记录用时并核对 SHA-256。若网关本机下载很快、公网下载慢且 `ss -ti` 显示频繁重传，参见[安装包下载的 TCP 调优](../deploy/README.md#installer-download-throughput)。
+部署指南第 3.6 节（服务端有变化时再加第 5.5 节）。从网关以外完整下载安装包只在用户反映下载慢时做，参见[安装包下载的 TCP 调优](../deploy/README.md#installer-download-throughput)。
 
 ## 1. 创建 Developer ID 证书
 

@@ -4,7 +4,7 @@ Rule-based network proxy (command-line core and macOS TUN mode).
 
 The current stable release is 2.1.7. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
 
-Server deployments start with a disk-space check and cleanup of obsolete build outputs and transfer files, while preserving releases, downloads and backups; see [deployment cleanup](deploy/README.md#pre-deployment-cleanup).
+Server deployments do only what changed since the last release: app-only and website-only updates never rebuild or restart services; see [deployment](deploy/README.md#updates).
 
 ## Usage
 
