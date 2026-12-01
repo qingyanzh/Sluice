@@ -29,6 +29,14 @@ enum UpdateFeed {
 }
 
 final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        MainActor.assumeIsolated { Updater.shared.installingUpdate = true }
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        MainActor.assumeIsolated { Updater.shared.installingUpdate = false }
+    }
+
     func feedURLString(for updater: SPUUpdater) -> String? {
         let configured = UserDefaults.standard.string(forKey: "SUFeedURL")
             ?? Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
@@ -83,6 +91,8 @@ struct UpdateInfo: Equatable {
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
+    /// Sparkle's termination is a restart: preserve the active kill switch automatically.
+    var installingUpdate = false
 
     private let updater: SPUUpdater?
     /// Kept alive here: SPUUpdater holds its user driver weakly.
@@ -168,12 +178,13 @@ final class Updater: ObservableObject {
 
     /// An update automatic updates downloaded: shown in settings, the menu and the events.
     func downloaded(version: String, notes: String, install: @escaping () -> Void) {
-        installDownloaded = install
+        let installProtected = { [weak self] in self?.installingUpdate = true; install() }
+        installDownloaded = installProtected
         availableVersion = version
         availableReady = true
         announce(version, downloaded: true)
         AppEvents.shared.post(NoticeCatalog.updateDownloaded(version, notes: notes.isEmpty ? nil : notes),
-                              action: .init(title: L("立即安装")) { install() })
+                              action: .init(title: L("立即安装")) { installProtected() })
     }
 
     /// Opens the waiting update found in the background.

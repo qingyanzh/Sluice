@@ -40,6 +40,8 @@
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
 | 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | `fake_ip.dial_refused` 为 0（规划上报） |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | 已有（`audit`、`sweep` 每 4 秒） |
+| IPv6 受保护状态替换期间不撤空保护；失败保留阻断并重试 | `Ipv6Routes` 的临时 `/2` 阻断、NE 串行设置与 `includeAllNetworks` | `ipv6_stays_covered_at_every_step_and_after_every_failure`、`NetworkSettingsUpdateTests`、T-87 路由连续采样 | 维护循环 |
+| 升级退出不解除已有断网保护；普通退出默认保留 | `KillSwitchPolicy::keepOnQuit`、Sparkle 安装委托、`Core.stopForQuit` | `EgressGuardTests`、`UpdateFeedTests`、T-84 | — |
 | 断网保护只由用户的操作解除 | `KillSwitchPolicy` | `KillSwitchTests`、T-80 | — |
 | 隧道对连不上的目标立即回应（TCP 复位、UDP 端口不可达），不让应用等超时 | `tun::handle_tcp` / `handle_udp`、`vendor/ipstack` 补丁 | `tun::tests`、T-86 | — |
 | 增强模式的隧道路由都指向自己的隧道 | `reclaim_routes` | T-82 | 已有（每 4 秒，事件 `takeover`） |
@@ -49,7 +51,7 @@
 
 | 行为 | 辅助程序（utun） | 系统扩展 |
 | --- | --- | --- |
-| IPv6 跟随网络 | 接管 / 阻断 / 不动，原地切换 | 有 IPv6 时带 IPv6 设置，没有时不带；无阻断，获得 IPv6 时立即接管 |
+| IPv6 跟随网络 | 接管 / 阻断 / 不动，原地切换 | 有 IPv6 时带 IPv6 设置，没有时不带；只确认成功应用，失败定期重试；防绕行开启时同时启用 `includeAllNetworks` |
 | 断网保护 | pf 锚点，只放行内核自己的 utun（`KillSwitch.swift`） | 系统的 `includeAllNetworks`（`NetworkExtensionController`，改动时重启隧道）；与“没有 IPv6 时不带 IPv6 设置”合用时应用连 IPv6 得到什么回应，待核对 |
 | 网关模式（IP 转发） | 支持 | 不支持，内核上报 `GatewayNeedsHelper` |
 | 虚拟地址表跨重启保留 | 支持 | 支持 |
@@ -174,6 +176,8 @@
 
 | 日期 | 问题 | 根因 | 为什么没拦住 | 补的检查 |
 | --- | --- | --- | --- | --- |
+| 2026-11-30 | IP 保护审查发现 IPv6 替换、NE 设置失败、升级退出和 STUN 识别的缺口 | 替换先撤保护；异步请求当成已成功；升级复用解除退出路径；保护挂在 UDP 日志路径且依赖进程与首包 | 旧测试验证了命令列表和正常状态，反而要求失败后清空；没有逐步连续性检查 | 每步故障注入与路由覆盖模型；T-87 连续采样；NE 串行确认与旧回调测试；升级退出和 STUN TCP/未知进程/后续包测试；TCP 真实套接字与虚拟机抓包 |
+| 2026-11-30 | Muse 预设未覆盖 Meta 账号中心与登录资源 | 只列主产品两个域名，没有核对共享账号和资源链 | 预设测试只查条目存在，不查真实账号域名与已有守护升级 | Muse 自有域后缀与反例、无近期访问时的内核匹配及复核一致性、静态清单一致性、旧守护更新测试；上海定位本身仍未归因 |
 | 2026-11-30 | 微信图片在“有 IPv6 路由、没有地址”的网络加载不出来，修了四次 | 三处各自判断 IPv6；启动时决定一次、只有一个方向；系统扩展从不看网络 | 设计前没读用户的真实网络；虚拟机只造了“没有默认路由”的网络；测试只查补丁；“真机未验证”没拦住发布 | `ipv6net` 唯一来源与 `the_ipv6_answer_has_one_source`；IPv6 状态切换测试；T-87 |
 | 2026-11-30 | 增强模式的定期维护只在启用守护等功能时运行（T-87 首轮发现） | 维护任务挂在无关条件上 | 测试和用户的配置都开着守护 | 维护循环始终运行；网络实验室要求最简与全开两套配置 |
 

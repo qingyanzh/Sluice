@@ -3,6 +3,7 @@ import Foundation
 import Network
 import NetworkExtension
 import SystemConfiguration
+import SluiceHelperShared
 
 @_silgen_name("sluice_tunnel_start") private func coreStart(_ fd: Int32, _ path: UnsafePointer<CChar>, _ dns: UnsafePointer<CChar>) -> Int32
 @_silgen_name("sluice_tunnel_stop") private func coreStop()
@@ -24,8 +25,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var upstream = ""
     private var sleeping = false
     private var recovery: DispatchWorkItem?
-    /// Whether the tunnel's settings carry IPv6 now (`followIPv6`).
-    private var ipv6Captured = false
+    private struct SettingsSnapshot: Equatable { let text: String; let ipv6: Bool }
+    private var settingsUpdate = NetworkSettingsUpdate<SettingsSnapshot>()
+    private var maintenance: DispatchSourceTimer?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         lifecycle.async {
@@ -39,14 +41,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 // Save the physical DNS before installing the tunnel's fake DNS.
                 self.upstream = settings.dnsServers.isEmpty ? self.systemDNS() : settings.dnsServers.joined(separator: ",")
                 guard !self.upstream.isEmpty else { throw self.failure("No upstream DNS is available") }
-                self.ipv6Captured = settings.allowsIPv6 && coreIPv6Reach() != 0
-                self.setTunnelNetworkSettings(settings.networkSettings(ipv6: self.ipv6Captured)) { error in
+                self.settingsUpdate.reset()
+                let snapshot = SettingsSnapshot(text: text, ipv6: settings.allowsIPv6 && coreIPv6Reach() != 0)
+                guard let request = self.settingsUpdate.begin(snapshot) else { throw self.failure("Tunnel settings already pending") }
+                self.setTunnelNetworkSettings(settings.networkSettings(ipv6: snapshot.ipv6)) { error in
                     self.lifecycle.async {
                         do {
                             guard self.lifecycleToken == token else { completionHandler(self.failure("Tunnel startup cancelled")); return }
+                            guard self.settingsUpdate.complete(request, succeeded: error == nil) else { throw self.failure("Tunnel settings superseded") }
                             if let error { throw error }
                             try self.startCore(path: path)
                             self.observePhysicalPaths()
+                            self.startMaintenance()
                             completionHandler(nil)
                         } catch { self.closeCore(); completionHandler(error) }
                     }
@@ -168,6 +174,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         lifecycle.async {
             guard self.path != nil else { completionHandler?(nil); return }
             self.path = path
+            self.followIPv6()
             completionHandler?(Data("ok".utf8))
         }
     }
@@ -177,7 +184,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
     override func wake() { lifecycle.async { self.sleeping = false; self.scheduleRecovery() } }
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        lifecycle.async { self.lifecycleToken = UUID(); self.monitors.forEach { $0.cancel() }; self.monitors.removeAll(); self.physicalPaths.removeAll(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }
+        lifecycle.async { self.lifecycleToken = UUID(); self.maintenance?.cancel(); self.maintenance = nil; self.settingsUpdate.reset(); self.monitors.forEach { $0.cancel() }; self.monitors.removeAll(); self.physicalPaths.removeAll(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }
     }
     private func failure(_ message: String) -> NSError { NSError(domain: "dev.sluice.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     private func observePhysicalPaths() {
@@ -193,18 +200,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             monitor.start(queue: lifecycle); monitors.append(monitor)
         }
     }
-    /// Keeps the tunnel's IPv6 in step with the physical network, both ways (the core's
-    /// `ipv6net` decides what counts as usable). Unlike enhanced mode, the system extension
-    /// cannot hold IPv6 back with blackhole routes, so a network that gains IPv6 is captured at
-    /// once rather than after it settles: waiting would let apps use IPv6 around the tunnel.
+    private func startMaintenance() {
+        maintenance?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: lifecycle)
+        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.setEventHandler { [weak self] in self?.followIPv6() }
+        maintenance = timer
+        timer.resume()
+    }
+
+    /// Apply serially and acknowledge only success. A failed update keeps the prior applied
+    /// value, so the periodic maintenance retries even without another path notification.
     private func followIPv6() {
-        guard !sleeping, let path, let settings = try? TunnelSettings(text: String(contentsOfFile: path, encoding: .utf8)) else { return }
-        let want = settings.allowsIPv6 && coreIPv6Reach() != 0
-        guard want != ipv6Captured else { return }
-        ipv6Captured = want
-        NSLog("Sluice tunnel: IPv6 %@", want ? "captured: the network has IPv6" : "released: the network has no usable IPv6")
-        setTunnelNetworkSettings(settings.networkSettings(ipv6: want)) { error in
-            if let error { NSLog("Sluice tunnel: could not update IPv6 settings: %@", error.localizedDescription) }
+        guard !sleeping, let path, let text = try? String(contentsOfFile: path, encoding: .utf8),
+              let settings = try? TunnelSettings(text: text) else { return }
+        let snapshot = SettingsSnapshot(text: text, ipv6: settings.allowsIPv6 && coreIPv6Reach() != 0)
+        guard let request = settingsUpdate.begin(snapshot) else { return }
+        let token = lifecycleToken
+        setTunnelNetworkSettings(settings.networkSettings(ipv6: snapshot.ipv6)) { error in
+            self.lifecycle.async {
+                guard self.lifecycleToken == token,
+                      self.settingsUpdate.complete(request, succeeded: error == nil) else { return }
+                if let error { NSLog("Sluice tunnel: IPv6 settings failed; retaining protection and retrying: %@", error.localizedDescription) }
+                else { self.followIPv6() } // A profile or path may have changed while applying.
+            }
         }
     }
     private func physicalSignature() -> String {

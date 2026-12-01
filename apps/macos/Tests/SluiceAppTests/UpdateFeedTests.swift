@@ -4,6 +4,8 @@ import XCTest
 final class UpdateFeedTests: XCTestCase {
     func testDelegateExposesSparklesOptionalSelector() {
         XCTAssertTrue(UpdateFeedDelegate().responds(to: NSSelectorFromString("feedURLStringForUpdater:")))
+        XCTAssertTrue(UpdateFeedDelegate().responds(to: NSSelectorFromString("updater:willInstallUpdate:")))
+        XCTAssertTrue(UpdateFeedDelegate().responds(to: NSSelectorFromString("updater:didAbortWithError:")))
     }
 
     func testSelectsNativePackageForEveryOfficialFeed() {

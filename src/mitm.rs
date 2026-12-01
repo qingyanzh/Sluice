@@ -427,6 +427,11 @@ pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(
             let count = stream.read(&mut buffer[..available]).await.ok()?;
             if count == 0 { return None; }
             bytes.extend_from_slice(&buffer[..count]);
+            if bytes[0] != 22 && bytes[0] & 0xC0 == 0 && bytes.len() < 20 {
+                // A fragmented STUN header must be classified before opening its upstream.
+                // Once there are 8 bytes the magic cookie decides whether to keep reading.
+                if bytes.len() < 8 || bytes[4..8] == [0x21, 0x12, 0xA4, 0x42] { continue; }
+            }
             if bytes[0] != 22 {
                 if !http || !bytes[0].is_ascii_uppercase() { return None; }
                 if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
@@ -1229,6 +1234,29 @@ mod tests {
         let (prefix, name) = sniff_tls(&mut receiver).await;
         assert!(name.is_none());
         assert_eq!(prefix, b"not tls");
+    }
+
+    #[tokio::test]
+    async fn tcp_stun_sniff_preserves_fragmented_headers_before_routing() {
+        use tokio::io::AsyncWriteExt;
+        let request: Vec<u8> = [0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42].into_iter().chain([0; 12]).collect();
+        let (mut sender, mut receiver) = tokio::io::duplex(64);
+        let expected = request.clone();
+        let send = tokio::spawn(async move {
+            for chunk in [0..1, 1..7, 7..20] {
+                sender.write_all(&request[chunk]).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+        });
+        let (prefix, name) = sniff_tcp_name(&mut receiver, true, false).await;
+        send.await.unwrap();
+        assert!(name.is_none());
+        assert_eq!(prefix, expected);
+        assert!(crate::guard::is_stun_request_prefix(&prefix));
+        let mut coalesced = prefix.clone();
+        coalesced.extend_from_slice(&prefix);
+        assert!(crate::guard::is_stun_request_prefix(&coalesced));
+        assert!(!crate::guard::is_stun_request(&coalesced));
     }
 
     #[tokio::test]

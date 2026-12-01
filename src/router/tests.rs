@@ -899,7 +899,7 @@ async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
     assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &udp(50012)).await.unwrap().outbound, "DIRECT", "other UDP follows the rules");
     let meeting = crate::process::Owner { pid: 11, name: "TencentMeeting".into(), path: Some("/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting".into()) };
     let native = ConnInfo::new(Proto::Udp, Some("198.18.0.1:50015".parse().unwrap()), None, 3478).with_owner(meeting);
-    assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound, "DIRECT", "a native app's own calls keep their rule");
+    assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound, "REJECT", "native address discovery can expose the real IP too");
     // A STUN request is recognised on any port, UDP to 443 (TURN, labelled QUIC) included, from
     // any Chromium- or Firefox-family browser; QUIC itself and native apps keep their rules.
     let stun = |proto: Proto, port: u16, client: u16, owner: &crate::process::Owner| {
@@ -917,15 +917,38 @@ async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
     assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &quic).await.unwrap().outbound, "DIRECT", "QUIC is not address discovery");
     let electron = crate::process::Owner { pid: 13, name: "Slack Helper".into(),
         path: Some("/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/Slack Helper.app/Contents/MacOS/Slack Helper".into()) };
-    assert_eq!(router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50019, &electron)).await.unwrap().outbound, "DIRECT", "an app's own calls");
+    assert_eq!(router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50019, &electron)).await.unwrap().outbound, "REJECT", "Electron address discovery is protected too");
 
     let tcp = ConnInfo::new(Proto::Tcp, Some("198.18.0.1:50013".parse().unwrap()), None, 3478).with_owner(owner.clone());
-    assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &tcp).await.unwrap().outbound, "DIRECT", "TCP keeps its rule");
+    assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &tcp).await.unwrap().outbound, "REJECT", "TURN can discover the real address over TCP");
+    for proto in [Proto::Tcp, Proto::Udp, Proto::Quic] {
+        let mut unknown = ConnInfo::new(proto, Some("198.18.0.1:50020".parse().unwrap()), None, 10000);
+        unknown.stun = true;
+        assert_eq!(router.decide_logged(&Target::new("stun.example", 10000), &unknown).await.unwrap().outbound, "REJECT", "unknown process, {proto:?}");
+    }
 
     let off = Router::new(&Config::parse(&format!("[Egress Guard]\nblock-webrtc-leak = false\nblock-ipv6-bypass = false\n{config}")).unwrap()).unwrap();
+    let binding: Vec<u8> = [0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42].into_iter().chain([0; 12]).collect();
+    assert!(!router.stun_datagram_would_leak("DIRECT", b"ordinary first packet"));
+    assert!(router.stun_datagram_would_leak("DIRECT", &binding), "a later packet must not inherit the first packet's classification");
+    assert!(!router.stun_datagram_would_leak("HK", &binding));
+    assert!(!off.stun_datagram_would_leak("DIRECT", &binding));
     assert!(!off.guard_config().block_webrtc_leak && !off.guard_config().block_ipv6_bypass);
     assert_eq!(off.decide_logged(&Target::new("stun.example", 19302), &udp(50014)).await.unwrap().outbound, "DIRECT");
     assert!(Config::parse("[Egress Guard]\nblock-webrtc-leak = maybe\n").is_err());
+}
+
+#[tokio::test]
+async fn tcp_address_discovery_is_rejected_before_an_upstream_socket_is_opened() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = Router::new(&Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()).unwrap();
+    let mut ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:32001".parse().unwrap()), None, addr.port());
+    ctx.stun = true;
+    let target = Target::from(addr);
+    assert_eq!(router.decide_with(&target, &ctx).await.unwrap().outbound, "REJECT", "raw decisions protect too");
+    assert!(router.dispatch_with(&target, &ctx).await.unwrap().is_none(), "the TCP dispatch path must enforce the decision");
+    assert!(tokio::time::timeout(Duration::from_millis(30), listener.accept()).await.is_err(), "no SYN reaches the direct peer");
 }
 
 #[tokio::test]

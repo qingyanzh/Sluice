@@ -36,7 +36,7 @@ let package = Package(
         .testTarget(name: "SluiceHelperTests", dependencies: ["SluiceHelper"]),
         .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp", "SluiceMenuKit", "SluiceClaudeExtension", "SluiceClaudeShared"], resources: [.copy("Fixtures")]),
     ] + (ProcessInfo.processInfo.environment["SLUICE_BUILD_EXTENSION"] == "1" ? [
-        .executableTarget(name: "SluiceTunnel", path: "Sources/SluiceTunnel",
+        .executableTarget(name: "SluiceTunnel", dependencies: ["SluiceHelperShared"], path: "Sources/SluiceTunnel",
             linkerSettings: [.unsafeFlags(["-L", ProcessInfo.processInfo.environment["SLUICE_CORE_LIB_DIR"] ?? "../../target/release", "-lsluice", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "CoreFoundation", "-framework", "NetworkExtension"])])
     ] : [])
 )

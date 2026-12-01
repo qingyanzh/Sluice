@@ -22,7 +22,8 @@ exec > logs/ipv6-output.txt 2>&1
 service=$(networksetup -listallnetworkservices | sed -n 2p)
 address=fd00:64::10 router=fd00:64::1
 restore_ipv6() { sudo networksetup -setv6automatic "$service" > /dev/null 2>&1; }
-trap 'cleanup; restore_ipv6; echo "$fails" > logs/done' EXIT
+watch_pid=""
+trap 'test -z "$watch_pid" || kill "$watch_pid" 2>/dev/null; cleanup; restore_ipv6; echo "$fails" > logs/done' EXIT
 ( sleep 600; echo "!! watchdog: the IPv6 test took over 10 minutes"; cleanup; restore_ipv6 ) & watchdog=$!
 
 router_recorded() { scutil <<< "show State:/Network/Global/IPv6" | grep -q "Router : $router"; }
@@ -105,6 +106,25 @@ check "the tunnel holds only fe80::1" "tunnel_has fe80::1 && ! tunnel_has fdfe:d
 check "no interface claims IPv6" "[ -z \"\$(claimed_ipv6)\" ]" "$(claimed_ipv6)"
 check "IPv6 TCP and UDP get 'no route to host' at once" "unreachable_at_once"
 
+# Observe the real routing table throughout BOTH transition directions. A generic internet
+# connectivity test cannot detect a brief default-route escape. This needs no reachable peer.
+rm -f logs/stop-ipv6-watch
+python3 -I -u - <<'PYWATCH' > logs/ipv6-route-watch.json &
+import json, pathlib, subprocess, time
+checks = 0
+bad = []
+while not pathlib.Path("logs/stop-ipv6-watch").exists():
+    for ip in ["2606:4700:4700::1111", "9000::1"]:
+        p = subprocess.run(["/sbin/route", "-n", "get", "-inet6", ip], capture_output=True, text=True)
+        checks += 1
+        interface = next((s.split(":", 1)[1].strip() for s in p.stdout.splitlines() if s.strip().startswith("interface:")), "")
+        if p.returncode or not interface.startswith("utun"):
+            if len(bad) < 20: bad.append({"ip": ip, "interface": interface, "error": p.stderr})
+    time.sleep(0.02)
+print(json.dumps({"checks": checks, "bad": bad}))
+PYWATCH
+watch_pid=$!
+
 section "an address arrives: captured once it has held"
 add_address
 took=$(wait_state captured 30); ok=$?
@@ -112,7 +132,7 @@ check "captured within 30 s" "[ $ok = 0 ]" "state $(ipv6_state) after ${took}s"
 check "not before the settle time (10 s)" "[ ${took:-0} -ge 8 ]" "after ${took}s"
 netstat -rn -f inet6 | grep -E '^(::/1|8000::/1|default)'
 check "both halves route into the tunnel" "[ \"\$(captured_routes)\" = 2 ] && [ \"\$(held_routes)\" = 0 ]"
-check "the tunnel holds fdfe:dcba:9876::1, no longer fe80::1" "tunnel_has fdfe:dcba:9876::1 && ! tunnel_has fe80::1"
+check "the tunnel holds fdfe:dcba:9876::1 and keeps its link-local address" "tunnel_has fdfe:dcba:9876::1 && tunnel_has fe80::1"
 check "Sluice's own IPv6 has a default route scoped to en0" "[ \"\$(our_scoped_default)\" = 1 ]"
 
 section "the address goes: held again at once"
@@ -138,6 +158,12 @@ check "still held" "[ \"\$(ipv6_state)\" = held ] && [ \"\$(held_routes)\" = 2 ]
 check "IPv6 TCP and UDP get 'no route to host' at once" "unreachable_at_once"
 check "netops refused nothing" "! log_since $mark | grep -q 'sluice netops: refused'" "$(log_since "$mark" | grep 'sluice netops: refused' | head -3)"
 log_since "$mark" | grep -E 'IPv6 |held back|captured' || true
+
+touch logs/stop-ipv6-watch
+wait "$watch_pid"; watch_pid=""
+cat logs/ipv6-route-watch.json
+check "both IPv6 halves stayed on the tunnel throughout every transition" "python3 -I -c 'import json; d=json.load(open(\"logs/ipv6-route-watch.json\")); assert d[\"checks\"] > 100 and not d[\"bad\"]'"
+check "no temporary IPv6 barrier remains after successful transitions" "! netstat -rn -f inet6 | grep -E '^(::/2|4000::/2|8000::/2|c000::/2)[[:space:]]' | grep -q utun"
 
 section "stop"
 stop

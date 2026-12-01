@@ -321,11 +321,13 @@ struct EgressGuardPreset: Identifiable, Equatable {
               probe: nil),
         .init(id: "grok", title: "Grok", apps: [],
               domains: ["grok.com", "x.ai", "grok.x.com"], probe: nil),
-        // Meta's personal agent (muse.ai, the iOS/Android apps) and Muse Code, its terminal
-        // coding agent: the CLI is a launcher script that fetches its binary, so only its host
-        // (api.meta.ai, also the Model API) identifies it. meta.ai is the same account and model.
+        // Muse shares its account with other Meta products. Meta-owned login, SDK, CDN and
+        // short-link hosts belong to the primary guard too: a page's Meta pixel must not
+        // reveal the real IP merely because this browser has not visited Muse recently.
         .init(id: "muse", title: "Meta Muse", apps: [],
-              domains: ["muse.ai", "meta.ai"], probe: nil),
+              domains: ["muse.ai", "meta.ai", "meta.com", "facebook.com", "facebook.net", "fb.com", "fb.me", "fb.watch",
+                        "fbcdn.net", "fbsbx.com", "instagram.com", "cdninstagram.com", "ig.me", "messenger.com",
+                        "whatsapp.com", "whatsapp.net", "threads.com", "threads.net", "oculus.com", "oculuscdn.com"], probe: nil),
         .init(id: "copilot", title: "GitHub Copilot", apps: [],
               domains: ["githubcopilot.com", "copilot-proxy.githubusercontent.com", "copilot-telemetry.githubusercontent.com",
                         "origin-tracker.githubusercontent.com"], probe: nil),
@@ -761,6 +763,16 @@ extension APIClient {
 /// rolled-back switch or a core that exited is never a reason to let guarded traffic out.
 enum KillSwitchPolicy {
     enum Step: Equatable { case engage, engageFailClosed, release, keep }
+
+    /// IPv6 protection also needs the system's complete routing scope while IPv6 settings
+    /// are absent or being replaced. It does not depend on having a named guard.
+    static func networkExtensionIncludesAll(blockIPv6Bypass: Bool, strict: Bool, killSwitch: Bool, hasGuards: Bool) -> Bool {
+        blockIPv6Bypass || (strict && killSwitch && hasGuards)
+    }
+
+    static func keepOnQuit(installingUpdate: Bool, userChoice: Bool?) -> Bool {
+        installingUpdate || (userChoice ?? true)
+    }
 
     /// `armed`: strict mode with the kill switch chosen on the guard page. `wanted`: armed and
     /// the profile asks for enhanced mode. `carrying`: a helper core is running.

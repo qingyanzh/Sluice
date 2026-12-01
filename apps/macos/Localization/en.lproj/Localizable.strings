@@ -2036,7 +2036,7 @@
 "阻止 IPv6 绕行" = "Block IPv6 Bypass";
 "网络无 IPv6 时阻断，防止 IPv6 绕过隧道" = "Held back while the network has no IPv6, so it never goes around the tunnel";
 "防 WebRTC 泄漏" = "Prevent WebRTC Leaks";
-"STUN/TURN 请求仅经代理，网页无法获取真实 IP" = "STUN/TURN requests use the proxy only; pages cannot see the real IP";
+"阻止 STUN/TURN 地址探测直连，原生应用同样生效" = "Block direct STUN/TURN address discovery, including native apps";
 "需增强模式" = "Needs Enhanced Mode";
 "当前配置关闭了 IPv6（[General] ipv6）" = "IPv6 is turned off in this profile ([General] ipv6)";
 "剩余流量" = "Traffic left";

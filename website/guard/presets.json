@@ -125,7 +125,25 @@
     "muse": {
       "domains": [
         "muse.ai",
-        "meta.ai"
+        "meta.ai",
+        "meta.com",
+        "facebook.com",
+        "facebook.net",
+        "fb.com",
+        "fb.me",
+        "fb.watch",
+        "fbcdn.net",
+        "fbsbx.com",
+        "instagram.com",
+        "cdninstagram.com",
+        "ig.me",
+        "messenger.com",
+        "whatsapp.com",
+        "whatsapp.net",
+        "threads.com",
+        "threads.net",
+        "oculus.com",
+        "oculuscdn.com"
       ]
     },
     "copilot": {

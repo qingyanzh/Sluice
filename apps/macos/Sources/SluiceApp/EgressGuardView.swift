@@ -239,7 +239,7 @@ struct EgressGuardView: View {
                 tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
                 OptionSeparator()
-                tile("防 WebRTC 泄漏", icon: "antenna.radiowaves.left.and.right.slash", detail: "STUN/TURN 请求仅经代理，网页无法获取真实 IP",
+                tile("防 WebRTC 泄漏", icon: "antenna.radiowaves.left.and.right.slash", detail: "阻止 STUN/TURN 地址探测直连，原生应用同样生效",
                      isOn: settings.blockWebRTCLeak, enabled: true, trailing: enhancedOnlyBadge(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
                 OptionSeparator()
                 shareTile
