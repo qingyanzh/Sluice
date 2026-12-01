@@ -66,6 +66,13 @@ impl Router {
             "outbound": decision.outbound,
             "server": server,
             "process": decision.process,
+            "transport": {
+                "udp_capability": self.udp_capability(&decision.outbound,target.port),
+                "udp_mode": decision.guard.map(|i| { let d=&self.guard.config.defs[i]; if d.quic_only {"quic"} else if d.udp {"allow"} else {"block"} }),
+                "udp_exit": decision.guard.map(|i| self.guard.datagram_status(i,&decision.outbound)),
+                "tcp_fingerprint": if self.is_proxy(&decision.outbound) {"outbound_managed"} else {"local"},
+                "ech": if decrypt {"mitm"} else if self.guard.config.local_dns { if self.guard.config.ech {"proxy_https"} else {"local_only"} } else {"resolver"}
+            },
             "decrypt": decrypt,
             "http": http,
         }))

@@ -432,3 +432,134 @@ fn a_guard_policy_that_can_reach_direct_does_not_load() {
     let text = "[Egress Guard]\nc = domains=chatgpt.com, policy=Missing, expect-ip=198.51.100.1\n[Rule]\nFINAL,DIRECT\n";
     assert!(Router::new(&Config::parse(text).unwrap()).is_err());
 }
+
+/// The public API's static support is separate from TCP success, and guarded UDP must
+/// not open a business socket on a mismatching, unmeasured or changed UDP exit.
+#[tokio::test]
+async fn guarded_udp_checks_its_own_exit_and_rechecks_after_network_changes() {
+    let (mut router, _) = guarded(standard);
+    router.guard.config.defs[0].udp = true;
+    let samples = Arc::new(AtomicUsize::new(0));
+    router.set_guard_datagram_probe(Arc::new({
+        let samples = samples.clone();
+        move |node, family| {
+            assert_eq!(node,"Good"); assert_eq!(family,crate::guard::ExitFamily::V4);
+            samples.fetch_add(1,Ordering::SeqCst);
+            Ok(vec!["198.51.100.1".parse().unwrap();3])
+        }
+    }));
+    let decision = router.decide_with(&chatgpt(), &ConnInfo::new(Proto::Quic,None,None,0)).await.unwrap();
+    assert_eq!(decision.outbound,"Good");
+    for _ in 0..2 { assert_eq!(router.guard.ensure_datagram(&router,0,"Good").await.unwrap(),crate::guard::ExitFamily::V4); }
+    assert_eq!(samples.load(Ordering::SeqCst),1);
+    let (mut same,_) = guarded(standard); same.guard.config.defs[0].udp=true;
+    same.guard.inherit(&router.guard,&|_|true);
+    assert!(same.guard.datagram_allows(0,"Good","api.chatgpt.com:443"),"harmless reload keeps the independent UDP measurement");
+    let (mut changed,_) = guarded(standard); changed.guard.config.defs[0].udp=true;
+    changed.guard.inherit(&router.guard,&|_|false);
+    assert!(!changed.guard.datagram_allows(0,"Good","api.chatgpt.com:443"),"node identity changes discard UDP measurements");
+    router.guard.recheck_datagram(&router,0,"Good").await.unwrap();
+    assert_eq!(samples.load(Ordering::SeqCst),2,"manual checks bypass the UDP cache");
+    assert!(router.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
+    router.guard.invalidate_all();
+    assert!(!router.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
+    router.guard.ensure_datagram(&router,0,"Good").await.unwrap();
+    assert_eq!(samples.load(Ordering::SeqCst),3);
+    let status:serde_json::Value=serde_json::from_str(&router.guard_status_json()).unwrap();
+    assert_eq!(status["guards"][0]["nodes"][0]["udp_exit"]["state"],"verified");
+
+    let (mut mismatch,_) = guarded(standard);
+    mismatch.guard.config.defs[0].udp=true;
+    mismatch.set_guard_datagram_probe(Arc::new(|_,_| Ok(vec!["198.51.100.2".parse().unwrap();3])));
+    assert!(mismatch.guard.ensure_datagram(&mismatch,0,"Good").await.is_err(),"a different UDP IP inside the allowed range still differs from TCP");
+    assert_eq!(mismatch.guard.datagram_status(0,"Good")["state"],"mismatch");
+    assert!(!mismatch.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
+}
+
+#[tokio::test]
+async fn guarded_quic_checks_every_datagram_of_the_real_udp_transport() {
+    use tokio::io::{AsyncReadExt,AsyncWriteExt};
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port=listener.local_addr().unwrap().port(); let relay_port=relay.local_addr().unwrap().port();
+    let (seen_tx,mut seen_rx)=tokio::sync::mpsc::channel(4);
+    let server=tokio::spawn(async move {
+        let (mut wire,_)=listener.accept().await.unwrap();
+        let mut hello=[0;3];wire.read_exact(&mut hello).await.unwrap(); assert_eq!(hello,[5,1,0]);
+        wire.write_all(&[5,0]).await.unwrap();
+        let mut command=[0;10];wire.read_exact(&mut command).await.unwrap();assert_eq!(&command[..4],&[5,3,0,1]);
+        let mut response=vec![5,0,0,1,127,0,0,1];response.extend_from_slice(&relay_port.to_be_bytes());wire.write_all(&response).await.unwrap();
+        let mut buf=[0;2048];
+        loop { tokio::select! {
+            packet=relay.recv_from(&mut buf)=>{let (len,_)=packet.unwrap();if seen_tx.send(buf[..len].to_vec()).await.is_err(){break;}},
+            ended=wire.read_u8()=>{let _=ended;break;}
+        }}
+    });
+    let config=Config::parse(&format!("[Proxy]\nS=socks5,127.0.0.1,{proxy_port}\n[Egress Guard]\nservice=ips=203.0.113.0/24,mode=route,policy=S,expect-ip=198.51.100.9,udp=quic\n[Rule]\nFINAL,DIRECT\n")).unwrap();
+    let mut router=Router::new(&config).unwrap();
+    router.set_guard_probe(Arc::new(|node,_| Box::pin(async move {Ok(if node=="DIRECT"{"192.0.2.5"}else{"198.51.100.9"}.parse().unwrap())})));
+    router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.9".parse().unwrap();3])));
+    let router=Arc::new(router);let target=Target::new("203.0.113.2",443);
+    let ctx=ConnInfo::new(Proto::Quic,None,None,0);
+    let decision=router.route_udp_decision_with(&target,&ctx).await.unwrap().unwrap();
+    let pipe=router.open_udp_decided(&decision,&target).await.unwrap();
+    let initial=vec![0xc0,0,0,0,1,0,0];
+    pipe.tx.send(crate::udp::Packet{addr:target.clone(),data:initial.clone()}).await.unwrap();
+    let packet=tokio::time::timeout(Duration::from_secs(2),seen_rx.recv()).await.unwrap().unwrap();
+    assert!(packet.ends_with(&initial));
+    let (_,stun)=crate::guard::udp::request();
+    pipe.tx.send(crate::udp::Packet{addr:target,data:stun}).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2),pipe.tx.closed()).await.unwrap();
+    assert!(seen_rx.recv().await.is_none(),"only the first QUIC packet reached the UDP relay");
+    server.await.unwrap();
+}
+
+#[test]
+fn local_udp_inbounds_cannot_bypass_the_shared_guarded_transport() {
+    for (file,source) in [("tun",include_str!("../tun.rs")),("socks",include_str!("../inbound.rs"))] {
+        assert!(!source.contains("router.open_udp("),"{file} must use open_udp_decided, including NE's shared TUN path");
+        assert!(source.contains("router.open_udp_decided("));
+    }
+}
+
+#[tokio::test]
+async fn a_late_udp_probe_cannot_authorize_a_new_network() {
+    let (mut router,_) = guarded(standard);
+    router.guard.config.defs[0].udp=true;
+    let weak=Arc::new(parking_lot::Mutex::new(std::sync::Weak::<Router>::new()));
+    router.set_guard_datagram_probe(Arc::new({let weak=weak.clone();move |_,_| {
+        weak.lock().upgrade().unwrap().guard.invalidate_all();
+        Ok(vec!["198.51.100.1".parse().unwrap();3])
+    }}));
+    let router=Arc::new(router); *weak.lock()=Arc::downgrade(&router);
+    assert!(router.guard.ensure_datagram(&router,0,"Good").await.is_err());
+    assert_eq!(router.guard.datagram_status(0,"Good")["state"],"unchecked");
+}
+
+#[tokio::test]
+async fn ech_outer_names_cannot_switch_a_guarded_origin_to_another_service() {
+    let text=CONFIG.replace("[Egress Guard]","[Egress Guard]\nech=true\nouter=domains=public.ech.example,mode=route,policy=Good,expect-ip=198.51.100.0/28");
+    let router=Router::new(&Config::parse(&text).unwrap()).unwrap();
+    let mut ctx=ConnInfo::default();ctx.sniffed_domain=Some("public.ech.example".into());
+    let d=router.decide_with(&chatgpt(),&ctx).await.unwrap();
+    assert_eq!(d.outbound,"REJECT");
+    assert!(d.notes.iter().any(|note|note.detail.as_deref().is_some_and(|s|s.contains("conflicting"))));
+}
+
+#[tokio::test]
+async fn changing_a_relay_hop_invalidates_its_tcp_udp_and_dns_identity() {
+    let text=CONFIG.replace("AI = select, Good, Other, Bad", "AI = select, Good, Other, Bad\nHop=select,Other,Bad\nRelay=relay,Hop,Good");
+    let mut router=Router::new(&Config::parse(&text).unwrap()).unwrap();
+    router.guard.config.defs[0].udp=true;
+    router.set_guard_probe(Arc::new(|node,_|Box::pin(async move {
+        Ok(if node=="DIRECT" {"192.0.2.8"} else {"198.51.100.1"}.parse().unwrap())
+    })));
+    router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.1".parse().unwrap();3])));
+    router.guard.verify(&router,0,"Good").await;
+    router.guard.ensure_datagram(&router,0,"Relay").await.unwrap();
+    assert!(router.guard.allows(0,"Relay"));
+    router.select("Hop","Bad").unwrap();
+    assert!(!router.guard.allows(0,"Relay"),"a relay name cannot reuse its old hop's TCP result");
+    assert!(!router.guard.datagram_allows(0,"Relay","api.chatgpt.com:443"));
+    assert!(router.guard.allows(0,"Good"),"concrete endpoint measurements remain valid");
+}

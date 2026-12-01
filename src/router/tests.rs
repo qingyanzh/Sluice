@@ -982,3 +982,19 @@ fn validation() {
     assert!(bad("[Proxy Group]\nG = select, Ghost\n[Rule]\nFINAL,G\n"));
     assert!(bad("[Proxy Group]\nX = select, Y\nY = select, X\n[Rule]\nFINAL,X\n"));
 }
+
+#[test]
+fn global_nodes_follow_explicit_scope_and_empty_is_not_all() {
+    let text="[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\n[Rule]\nFINAL,DIRECT\n";
+    let all=router(text);assert!(all.global_options().contains(&"B".to_string()));
+    let limited=router(&format!("{text}\n[Node Scope]\nnode=A\n"));
+    assert_eq!(limited.global_options(),vec!["A","DIRECT"]);
+    assert!(limited.select_global("B").is_err());
+    let empty=router(&format!("{text}\n[Node Scope]\n"));
+    assert_eq!(empty.global_options(),vec!["DIRECT"]);
+    all.select_global("B").unwrap();empty.inherit_state(&all);
+    assert_eq!(empty.global_policy(),"DIRECT");
+    let final_node=router(&format!("{}\n[Node Scope]\n",text.replace("FINAL,DIRECT","FINAL,B")));
+    assert_eq!(final_node.global_options(),vec!["DIRECT","REJECT"]);
+    assert_eq!(final_node.global_policy(),"REJECT","removing a proxy from scope must not silently turn its default into DIRECT");
+}

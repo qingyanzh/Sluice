@@ -112,9 +112,60 @@ check "disabling discovery protection reloads without restarting the core" "curl
 
 }
 
+test_protocol_privacy() {
+section "ECH and QUIC fail closed without a usable proxy"
+cp t86.conf t86-before-protocols.conf
+cat >> t86.conf <<'PROTOCOLCONF'
+
+[Proxy]
+NoUDP = http, 127.0.0.1, 9
+[Egress Guard]
+ech = true
+protocol-fixture = domains=ech-privacy.invalid, mode=route, policy=NoUDP, expect-ip=198.51.100.9, udp=quic
+PROTOCOLCONF
+check "ECH and QUIC settings reload together" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
+check "the core distinguishes ECH policy, QUIC permission and unsupported UDP" "api /v1/guard | python3 -I -c 'import json,sys; s=json.load(sys.stdin); g=next(g for g in s[\"guards\"] if g[\"name\"]==\"protocol-fixture\"); assert s[\"privacy\"][\"ech\"]==\"proxy_https\" and g[\"udp_mode\"]==\"quic\" and g[\"nodes\"][0][\"udp_capability\"]==\"unsupported\"'"
+iface=$(physical)
+sudo tcpdump -U -n -i "$iface" '(udp or tcp) and dst port 53' -w logs/privacy-ech.pcap > logs/privacy-ech-capture.txt 2>&1 &
+capture_pid=$!
+sleep 1
+python3 -I - <<'PYDNS'
+import socket, struct, time
+name=b"\x0bech-privacy\x07invalid\x00"
+def ask(kind):
+    wire=struct.pack("!HHHHHH",13000+kind,0x100,1,0,0,0)+name+struct.pack("!HH",kind,1)
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as client:
+        client.settimeout(15)
+        client.sendto(wire,("100.100.0.2",53))
+        reply=client.recv(4096)
+    assert reply[:2]==wire[:2] and reply[3]&15==0
+    return reply
+address=ask(1)
+assert struct.unpack_from("!H",address,6)[0]==1
+fake=socket.inet_ntoa(address[-4:])
+assert fake.startswith("100.100.")
+assert struct.unpack_from("!H",ask(65),6)[0]==0
+with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as client:
+    client.sendto(bytes.fromhex("c0000000010000"),(fake,443))
+time.sleep(1)
+PYDNS
+check "guarded A stays fake and unavailable ECH falls back to no records" "[ '$?' = 0 ]"
+stop_capture
+check "guarded HTTPS lookup never escapes as physical DNS" "python3 -I -c 'from pathlib import Path; assert b\"\\x0bech-privacy\\x07invalid\\x00\" not in Path(\"logs/privacy-ech.pcap\").read_bytes()'"
+check "QUIC through an HTTP-only node is rejected in the tunnel" "api /v1/connections | python3 -I -c 'import json,sys; assert any(c.get(\"target\")==\"ech-privacy.invalid:443\" and c.get(\"outbound\")==\"REJECT\" for c in json.load(sys.stdin))'"
+check "unscoped global candidates contain the configured node" "api /v1/global | python3 -I -c 'import json,sys; assert \"NoUDP\" in json.load(sys.stdin)[\"options\"]'"
+printf '\n[Node Scope]\n' >> t86.conf
+check "an explicit empty node scope reloads" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
+check "global mode no longer offers out-of-scope nodes" "api /v1/global | python3 -I -c 'import json,sys; s=json.load(sys.stdin); assert s[\"options\"]==[\"DIRECT\"] and s[\"selected\"]==\"DIRECT\"'"
+check "the API refuses selecting an out-of-scope global node" "curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H \"Authorization: Bearer $(token)\" 'http://127.0.0.1:$port/v1/global?select=NoUDP' | grep -qx 400"
+mv t86-before-protocols.conf t86.conf
+check "protocol fixture removal reloads cleanly" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
+}
+
 if [ "${1:-}" = --privacy-only ]; then
   check "enhanced mode starts for privacy checks" "start '$here/t86.conf'"
   test_privacy
+  test_protocol_privacy
   kill "$watchdog" 2>/dev/null
   echo "$fails privacy check(s) failed."
   exit "$fails"

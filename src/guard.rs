@@ -43,6 +43,8 @@
 //! - `strict` (default true) asks the app to keep a kill switch: guarded traffic must not
 //!   bypass Sluice when it is not running. The core only reports it.
 
+pub(crate) mod udp;
+
 use anyhow::{anyhow, bail, Context, Result};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -65,6 +67,8 @@ pub struct GuardDef {
     /// An https URL answering with the caller's address (a Cloudflare trace, JSON `{"ip"}` or plain text).
     pub probe: String,
     pub udp: bool,
+    /// Restrict permitted datagrams to QUIC on UDP/443.
+    pub quic_only: bool,
     /// Destination ports an app match is limited to (empty: every port). Domain matches
     /// ignore it. `ports=80,443` guards a mail app's remote content but not its IMAP/SMTP.
     pub ports: Vec<u16>,
@@ -212,8 +216,11 @@ pub struct GuardConfig {
     pub defs: Vec<GuardDef>,
     pub strict: bool,
     pub recheck: Duration,
-    /// Guarded names are answered by the fake-IP DNS for every type, never upstream.
+    /// Guarded names use fake-IP DNS locally; opt-in ECH permits sanitized HTTPS records
+    /// queried through the verified proxy, never through the physical resolver.
     pub local_dns: bool,
+    /// Fetch HTTPS records through a verified exit, preserving fake-IP identity.
+    pub ech: bool,
     /// Strict mode: apps' own DNS over HTTPS/TLS/QUIC is refused.
     pub block_encrypted_dns: bool,
     /// Strict mode: the app keeps a kill switch (pf on the helper backend). Reported only.
@@ -228,7 +235,7 @@ pub struct GuardConfig {
 
 impl Default for GuardConfig {
     fn default() -> Self {
-        GuardConfig { defs: Vec::new(), strict: true, recheck: Duration::from_secs(60), local_dns: true, block_encrypted_dns: true, kill_switch: true,
+        GuardConfig { defs: Vec::new(), strict: true, recheck: Duration::from_secs(60), local_dns: true, ech: false, block_encrypted_dns: true, kill_switch: true,
             block_ipv6_bypass: true, block_webrtc_leak: true }
     }
 }
@@ -311,6 +318,7 @@ impl GuardConfig {
         let (name, value) = (name.trim(), value.trim());
         match name {
             "strict" => { self.strict = flag(name, value)?; return Ok(()); }
+            "ech" => { self.ech = flag(name, value)?; return Ok(()); }
             "local-dns" => { self.local_dns = flag(name, value)?; return Ok(()); }
             "block-encrypted-dns" => { self.block_encrypted_dns = flag(name, value)?; return Ok(()); }
             "kill-switch" => { self.kill_switch = flag(name, value)?; return Ok(()); }
@@ -370,9 +378,10 @@ impl GuardConfig {
         let uri: http::Uri = probe.parse().with_context(|| format!("guard {name:?}: bad probe URL"))?;
         if uri.scheme_str() != Some("https") || uri.host().is_none() { bail!("guard {name:?}: probe must be an https URL"); }
         let udp = match params.get("udp").map(String::as_str) {
-            None | Some("block") => false, Some("allow") => true,
-            Some(other) => bail!("guard {name:?}: udp must be block or allow, not {other:?}"),
+            None | Some("block") => false, Some("allow" | "quic") => true,
+            Some(other) => bail!("guard {name:?}: udp must be block, quic or allow, not {other:?}"),
         };
+        let quic_only = params.get("udp").is_some_and(|mode| mode == "quic");
         let ports = params.get("ports").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty())
             .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}"))).collect::<Result<Vec<_>>>())
             .transpose()?.unwrap_or_default();
@@ -384,7 +393,7 @@ impl GuardConfig {
         if family != ExitFamily::Any && !expect.iter().any(|n| family.admits(&n.addr())) {
             bail!("guard {name:?}: exit-family={} but expect-ip has no {} address", family.name(), family.name());
         }
-        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, ports, route, nodes, companions, ips, teams, family });
+        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, quic_only, ports, route, nodes, companions, ips, teams, family });
         Ok(())
     }
 }
@@ -506,11 +515,23 @@ type NodeKey = (usize, String);
 pub type ProbeFn = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<IpAddr>> + Send>> + Send + Sync>;
 
 /// Runtime state of the configured guards.
+type AddressKey = (String, String, u8);
+struct CachedAddress { ip: IpAddr, at: Instant, asleep: Duration, ttl: Duration }
+impl CachedAddress {
+    fn fresh(&self) -> bool { self.at.elapsed() + crate::netstate::asleep_so_far().saturating_sub(self.asleep) < self.ttl }
+}
+
 pub struct Guard {
     pub config: GuardConfig,
     /// Serializes network invalidation with publication of asynchronous probe results.
     network_epoch: Mutex<u64>,
     exits: Mutex<HashMap<(usize, String), Exit>>,
+    address_cache: Mutex<HashMap<AddressKey, CachedAddress>>,
+    datagrams: Mutex<HashMap<NodeKey, udp::DatagramExit>>,
+    datagram_locks: Mutex<HashMap<NodeKey, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) https_cache: crate::dns::https::Cache,
+    #[cfg(test)]
+    pub(crate) https_probe: Option<crate::dns::https::Probe>,
     locks: Mutex<HashMap<NodeKey, Arc<tokio::sync::Mutex<()>>>>,
     real: Mutex<Option<(Vec<IpAddr>, Instant)>>,
     real_lock: tokio::sync::Mutex<()>,
@@ -550,6 +571,8 @@ pub struct Guard {
     recent: Mutex<Vec<std::collections::VecDeque<Block>>>,
     /// Replaces the network probe in tests: (node, url) -> address.
     pub(crate) probe: Option<ProbeFn>,
+    #[cfg(test)]
+    pub(crate) datagram_probe: Option<udp::Probe>,
 }
 
 /// A refusal only because the exit could not be verified (`Router::guard_reason`), not because
@@ -564,9 +587,11 @@ impl Guard {
         let blocked = config.defs.iter().map(|_| Default::default()).collect();
         let held = config.defs.iter().map(|_| Default::default()).collect();
         let recent = Mutex::new(config_len_queues(&config));
-        Guard { config, network_epoch: Default::default(), exits: Default::default(), locks: Default::default(), real: Default::default(),
+        Guard { config, network_epoch: Default::default(), exits: Default::default(), address_cache: Default::default(), datagrams: Default::default(), datagram_locks: Default::default(), https_cache: Default::default(), locks: Default::default(), real: Default::default(),
                 real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
-                recent, probe: None }
+                recent, probe: None,
+                #[cfg(test)] https_probe: None,
+                #[cfg(test)] datagram_probe: None }
     }
 
     pub fn is_empty(&self) -> bool { self.config.defs.is_empty() }
@@ -738,6 +763,7 @@ impl Guard {
             let bad_exit = |i: usize| self.exit(i, &m.outbound).is_some_and(|e| matches!(e.state, State::Mismatch | State::Unstable | State::Leak));
             let kind = if carried.is_none() { "unguarded" }
                 else if direct(&m.outbound) { "direct" }
+                else if matches!(m.network, "UDP" | "QUIC") && !self.datagram_allows(index, &m.outbound, &m.target) { "udp" }
                 else if bad_exit(index) || expected.is_some_and(|(i, _)| i != index && bad_exit(i)) { "exit" }
                 else { continue };
             conn.close();
@@ -1092,13 +1118,32 @@ impl Guard {
     pub fn invalidate_all(&self) {
         let mut epoch = self.network_epoch.lock();
         *epoch = epoch.wrapping_add(1);
-        let nodes: Vec<(usize, String)> = self.exits.lock().drain().map(|(k, _)| k).collect();
+        self.invalidate_exits(&|_|true);
         *self.real.lock() = None;
-        for (index, node) in nodes { self.close_guarded(index, &node); }
+    }
+
+    /// Relay names are stable while their selected hops can change. Invalidate only
+    /// those measurements, preserving concrete nodes whose endpoints did not change.
+    pub(crate) fn invalidate_nodes(&self, affected: &dyn Fn(&str)->bool) {
+        let mut epoch = self.network_epoch.lock();
+        *epoch = epoch.wrapping_add(1);
+        self.invalidate_exits(affected);
+    }
+
+    fn invalidate_exits(&self, affected: &dyn Fn(&str)->bool) {
+        let mut exits = self.exits.lock();
+        let removed = exits.keys().filter(|(_,node)|affected(node)).cloned().collect::<Vec<_>>();
+        exits.retain(|(_,node),_|!affected(node));
+        drop(exits);
+        self.datagrams.lock().retain(|(_,node),_|!affected(node));
+        self.address_cache.lock().retain(|(node,_,_),_|!affected(node));
+        self.https_cache.clear();
+        for (index,node) in removed { self.close_guarded(index,&node); }
     }
 
     /// Keeps results of nodes whose definition did not change across a reload.
     pub fn inherit(&self, old: &Guard, unchanged: &dyn Fn(&str) -> bool) {
+        let _network = old.network_generation();
         let old_exits = old.exits.lock();
         let mut exits = self.exits.lock();
         for ((index, node), exit) in old_exits.iter() {
@@ -1109,6 +1154,19 @@ impl Guard {
         *self.real.lock() = old.real.lock().clone();
         drop(exits);
         drop(old_exits);
+        // Keep UDP continuity on harmless reloads, but only with the identical guard,
+        // node identity, fresh TCP exit and independent UDP measurement.
+        let old_datagrams = old.datagrams.lock();
+        let mut datagrams = self.datagrams.lock();
+        for ((index,node),exit) in old_datagrams.iter() {
+            let Some(def) = old.config.defs.get(*index) else { continue; };
+            let Some(next) = self.config.defs.iter().position(|d| d == def) else { continue; };
+            if unchanged(node) && old.datagram_is_fresh(exit) && self.allows(next,node)
+                && self.exit(next,node).is_some_and(|tcp| tcp.ips == exit.tcp_ips) {
+                datagrams.insert((next,node.clone()),exit.clone());
+            }
+        }
+        drop(datagrams); drop(old_datagrams);
         // What was learned about programs carries over too, by guard name: suspects, dismissals,
         // recent visits (companions), signatures, and the sweep's findings.
         let by_name = |index: usize| old.config.defs.get(index).and_then(|d| self.config.defs.iter().position(|n| n.name == d.name));
@@ -1400,27 +1458,27 @@ pub struct Measured {
 /// `exit-family`. The query leaves from the node, like the connection, so this Mac's network
 /// never sees the name. `Any` asks for IPv4. Answers are kept for their TTL (30 s to 5 min).
 pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &str, family: ExitFamily) -> Result<IpAddr> {
-    type Cache = Mutex<HashMap<(String, String, u8), (IpAddr, Instant)>>;
-    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let kind: u8 = if family == ExitFamily::V6 { 28 } else { 1 };
     let key = (node.to_string(), name.clone(), kind);
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some((ip, until)) = cache.lock().get(&key) { if Instant::now() < *until { return Ok(*ip); } }
+    let guard = router.guard();
+    let epoch = guard.network_epoch();
+    let cache = &guard.address_cache;
+    {
+        let current = guard.network_generation();
+        if *current != epoch { bail!("network changed before guarded address cache lookup"); }
+        if let Some(answer) = cache.lock().get(&key) { if answer.fresh() { return Ok(answer.ip); } }
+    }
     let record = if kind == 28 { "AAAA" } else { "A" };
-    let google = async {
-        let path = format!("/resolve?name={name}&type={record}");
-        crate::ip_info::fetch_at(router, node, &Target::new("8.8.8.8", 443), "dns.google", &path).await
-    };
-    let cloudflare = async {
-        let path = format!("/dns-query?name={name}&type={record}");
-        crate::ip_info::fetch_accepting(router, node, &Target::new("1.1.1.1", 443), "cloudflare-dns.com", &path, "application/dns-json").await
-    };
-    let body = match google.await { Ok(body) => body, Err(first) => cloudflare.await.map_err(|second| anyhow!("{first:#}; {second:#}"))? };
+    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("name",&name).append_pair("type",record).finish();
+    let body = router.remote_dns(node,family,&query,false).await?;
     let (ip, ttl) = dns_answer(&body, kind).ok_or_else(|| anyhow!("no {record} address for {name}"))?;
+    let current = guard.network_generation();
+    if *current != epoch { bail!("network changed during guarded address lookup"); }
     let mut cache = cache.lock();
-    if cache.len() > 2048 { let now = Instant::now(); cache.retain(|_, (_, until)| now < *until); }
-    cache.insert(key, (ip, Instant::now() + Duration::from_secs(ttl.clamp(30, 300))));
+    if cache.len() > 2048 { cache.retain(|_, answer| answer.fresh()); }
+    if cache.len() > 2048 { cache.clear(); }
+    if ttl > 0 { cache.insert(key, CachedAddress {ip, at:Instant::now(), asleep:crate::netstate::asleep_so_far(), ttl:Duration::from_secs(ttl.min(300))}); }
     Ok(ip)
 }
 
@@ -1428,7 +1486,10 @@ pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &
 fn dns_answer(body: &[u8], kind: u8) -> Option<(IpAddr, u64)> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     value["Answer"].as_array()?.iter().filter(|a| a["type"] == kind)
-        .find_map(|a| Some((a["data"].as_str()?.parse::<IpAddr>().ok()?, a["TTL"].as_u64().unwrap_or(60))))
+        .find_map(|a| {
+            let ip = a["data"].as_str()?.parse::<IpAddr>().ok()?;
+            ((kind == 1 && ip.is_ipv4()) || (kind == 28 && ip.is_ipv6())).then_some((ip,a["TTL"].as_u64().unwrap_or(60)))
+        })
 }
 
 /// The rule name a guarded decision carries.

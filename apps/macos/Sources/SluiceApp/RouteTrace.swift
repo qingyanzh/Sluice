@@ -64,8 +64,9 @@ struct RouteTrace: Decodable, Equatable {
     let server: String?
     let decrypt: Bool
     let http: HTTP?
+    var transport: GuardTransportStatus? = nil
     enum CodingKeys: String, CodingKey {
-        case target, mode, rule, policy, path, outbound, server, decrypt, http
+        case target, mode, rule, policy, path, outbound, server, decrypt, http, transport
         case decidedBy = "decided_by"; case guardName = "guard"
     }
 
@@ -80,6 +81,12 @@ struct RouteTrace: Decodable, Equatable {
         if let guardName { out.append((L("出口守护"), guardName, L("这个请求由出口守护决定或复核"))) }
         out.append((L("策略链"), path.joined(separator: " → "), ""))
         out.append((L("出口"), outbound, server.map { L("服务器 ") + $0 } ?? ""))
+        if let transport {
+            out.append((L("UDP 与 HTTP/3"), transport.udpText,
+                        transport.udpMode == "block" ? L("拦截 UDP，使用 TCP") : transport.udpMode == "quic" ? L("仅 QUIC（HTTP/3）") : ""))
+            out.append((L("ECH"), GuardPrivacyText.ech(transport.ech), ""))
+            out.append((L("TCP 特征"), L(transport.tcpFingerprint == "outbound_managed" ? "由出口决定" : "本机网络栈"), ""))
+        }
         out.append((L("HTTPS 解密"), L(decrypt ? "会解密" : "不解密"), ""))
         if let http {
             let rewrite = http.urlRewrite.map { r in r.kind == "reject" ? String(format: L("拒绝（%@）"), r.answer ?? "") : "\(r.kind) → \(r.to ?? "")" } ?? L("无")

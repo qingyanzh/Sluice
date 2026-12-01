@@ -339,7 +339,7 @@ struct NodeScope: Equatable {
 
     static func read(_ text: String) -> NodeScope? {
         let lines = ConfigText.lines(of: "Node Scope", in: text)
-        guard !lines.isEmpty else { return nil }
+        guard text.components(separatedBy: .newlines).contains(where: { StructuredConfig.trim($0) == "[Node Scope]" }) else { return nil }
         var scope = NodeScope()
         for line in lines {
             guard let eq = line.firstIndex(of: "=") else { continue }
@@ -361,7 +361,7 @@ struct NodeScope: Equatable {
             kept.append(raw)
         }
         var out = kept.joined(separator: "\n")
-        guard let scope, !(scope.subscriptions.isEmpty && scope.nodes.isEmpty) else { return out }
+        guard let scope else { return out }
         let body = scope.subscriptions.map { "subscription = \($0)" } + scope.nodes.map { "node = \($0)" }
         // Before the groups, where a reader looks for what the groups draw on.
         let section = "[Node Scope]\n" + body.joined(separator: "\n") + "\n\n"

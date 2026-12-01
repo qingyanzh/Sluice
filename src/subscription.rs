@@ -1470,6 +1470,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     }
     let all_nodes = AllNodes::new(cfg, &manual)?;
     cfg.node_scope_missing = all_nodes.missing;
+    cfg.scoped_node_options = cfg.node_scope.as_ref().map(|_| all_nodes.nodes.iter().map(|(_,name)|name.clone()).collect());
     for g in &mut cfg.groups {
         let takes_all = g.sources.iter().any(|s| s == ALL_NODES);
         g.sources.retain(|s| s != ALL_NODES);
@@ -1725,6 +1726,16 @@ struct AllNodes {
     nodes: Vec<(SubscriptionNode, String)>,
     /// Single scoped nodes no subscription, manual node or chain has any more.
     missing: usize,
+}
+
+/// Global lists consume the same scope that use=* consumes. Directly constructed
+/// local configs (without subscription expansion) use this same AllNodes implementation.
+pub(crate) fn scoped_node_names(cfg: &Config) -> Result<Option<Vec<String>>> {
+    if cfg.node_scope.is_none() { return Ok(None); }
+    if let Some(names) = &cfg.scoped_node_options { return Ok(Some(names.clone())); }
+    let ids: HashSet<&str> = cfg.subscription_nodes.iter().map(|n|n.id.as_str()).collect();
+    let manual = cfg.proxies.iter().filter(|(name,_)|!ids.contains(name.as_str())).cloned().collect::<Vec<_>>();
+    Ok(Some(AllNodes::new(cfg,&manual)?.nodes.into_iter().map(|(_,name)|name).collect()))
 }
 
 impl AllNodes {
@@ -2215,6 +2226,15 @@ mod tests {
         let cfg = load(&dir, profile).await.unwrap();
         assert_eq!(options(&cfg, "默认出口"), ["@A/日本%2001", "@B/美国%2001", "经新加坡到美国"], "the identity matches whatever the node is called");
         assert_eq!(cfg.node_scope_missing, 1);
+        let router = crate::router::Router::new(&cfg).unwrap();
+        assert_eq!(router.global_options(),vec!["@A/日本%2001","@B/美国%2001","DIRECT","经新加坡到美国","默认出口"]);
+        assert!(router.select_global("@A/香港%2001").is_err());
+        assert!(router.select_global("经新加坡到美国").is_ok());
+        let empty = load(&dir,"[Node Scope]\n[Proxy Group]\nP=select,use=*\n[Rule]\nFINAL,P\n").await.unwrap();
+        assert!(empty.node_scope.is_some());
+        assert_eq!(options(&empty,"P"),vec!["REJECT"]);
+        let router=crate::router::Router::new(&empty).unwrap();
+        assert_eq!(router.global_options(),vec!["DIRECT","P"]);
         assert!(Config::parse("[Node Scope]\nsomething = A\n").is_err());
         let scope = crate::config::NodeScope { subscriptions: vec![], nodes: vec!["HK".into(), "trojan|A2.example|443".into()] };
         assert!(scope.takes_node("HK") && !scope.takes_node("hk"), "manual nodes and chains named apart by case stay apart");

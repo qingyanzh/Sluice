@@ -34,6 +34,8 @@ impl Upstream {
         self
     }
     /// An external node: it listens on this Mac only, so it can only be a chain's first hop.
+    pub fn supports_udp(&self) -> bool { matches!(self.protocol, Protocol::Socks5) }
+
     pub fn runs_program(&self) -> bool { self.program.is_some() }
     async fn program_ready(&self) -> Result<()> {
         match &self.program { Some(program) => program.ensure().await, None => Ok(()) }

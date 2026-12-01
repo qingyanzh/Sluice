@@ -151,7 +151,7 @@ impl Router {
 
     pub(super) fn nodes_udp<'a>(&'a self, nodes: &'a [String], first: &'a Target) -> Pin<Box<dyn Future<Output = Result<crate::udp::UdpPipe>> + Send + 'a>> {
         Box::pin(async move {
-            if nodes.iter().any(|name| self.udp_disabled.contains(name)) { bail!("relay contains a node with UDP disabled"); }
+            self.require_udp_capability(self.udp_chain_capability(nodes,first.port),"relay")?;
             let (last, prefix) = nodes.split_last().ok_or_else(|| anyhow!("empty relay"))?;
             if prefix.is_empty() { return self.open_udp(last, first).await; }
             let endpoint = &self.proxy_targets[last];

@@ -138,6 +138,7 @@ final class Core {
         struct Stamp: Equatable { let path: String; let modified: Date?; let size: Int64? }
         let stamp: Stamp
         let names: [String]
+        let scope: NodeScope?
     }
     private var localProxyNamesCache: LocalProxyNames?
     struct PendingSelection { let option: String; let previous: String; let token: UUID }
@@ -2210,21 +2211,28 @@ final class Core {
         let stamp = LocalProxyNames.Stamp(path: configPath, modified: attributes?[.modificationDate] as? Date,
                                           size: (attributes?[.size] as? NSNumber)?.int64Value)
         if let cached = localProxyNamesCache, cached.stamp == stamp { return cached.names }
-        let names = ConfigText.lines(of: "Proxy", in: readConfig()).compactMap { line in
+        let text = readConfig()
+        let names = ConfigText.lines(of: "Proxy", in: text).compactMap { line in
             line.firstIndex(of: "=").map { String(line[..<$0]).trimmingCharacters(in: .whitespaces) }
         }.filter { !$0.isEmpty && $0 != "REJECT" }
-        localProxyNamesCache = LocalProxyNames(stamp: stamp, names: names)
+        localProxyNamesCache = LocalProxyNames(stamp: stamp, names: names, scope: NodeScope.read(text))
         return names
     }
 
     var menuGlobalRoute: GlobalRoute {
-        if let globalRoute { return globalRoute }
+        if state == .running, let globalRoute { return globalRoute }
         let groups = policyGroups
         let names = MenuPolicyPresentation.testCandidates(groups: groups, nodes: catalogNodes, preferred: [])
         let localNodes = localProxyNames()
-        let options = Array(Set(names + localNodes + ["DIRECT", summary.finalPolicy])).sorted()
+        let scope = localProxyNamesCache?.scope
+        let permitted = scope.map { scope in scope.picked(in: catalogNodes).union(catalogNodes.filter { scope.subscriptions.contains($0.source) }.map(\.id)) }
+        let candidates = (names + localNodes).filter { permitted?.contains($0) ?? true }
+        let final = summary.finalPolicy
+        let finalIsPolicy = groups.contains { $0.group == final && $0.type != "relay" }
+        let fallback = final == "DIRECT" || permitted == nil || permitted?.contains(final) == true || finalIsPolicy ? final : "REJECT"
+        let options = Array(Set(candidates + ["DIRECT", fallback])).sorted()
         let saved = preferences.string(forKey: "routing.global." + configPath)
-        return GlobalRoute(selected: saved.flatMap { options.contains($0) ? $0 : nil } ?? summary.finalPolicy, options: options)
+        return GlobalRoute(selected: saved.flatMap { options.contains($0) ? $0 : nil } ?? fallback, options: options)
     }
 
     func selectGlobal(_ name: String) {

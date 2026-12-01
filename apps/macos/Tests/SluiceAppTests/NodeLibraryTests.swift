@@ -133,6 +133,15 @@ final class NodeLibraryTests: XCTestCase {
 }
 
 final class NodeScopeTests: XCTestCase {
+    func testEmptySelectionIsNotAllNodesAndSurvivesSaving() {
+        let profile = "[Rule]\nFINAL,DIRECT\n"
+        let empty = NodeScope.write(NodeScope(), in: profile)
+        XCTAssertTrue(empty.contains("[Node Scope]"))
+        XCTAssertEqual(NodeScope.read(empty), NodeScope())
+        XCTAssertEqual(NodeScope.read("[Node Scope]\n# no nodes selected\n[Rule]\nFINAL,DIRECT\n"), NodeScope())
+        XCTAssertNil(NodeScope.read(NodeScope.write(nil, in: empty)))
+    }
+
     let catalog = [SubscriptionNode(id: "@A/HK", name: "HK", source: "A", kind: "trojan", server: "HK.example", port: 443),
                    SubscriptionNode(id: "@A/JP", name: "JP", source: "A", kind: "trojan", server: "jp.example", port: 443),
                    SubscriptionNode(id: "@B/US", name: "US", source: "B", kind: "ss", server: "us.example", port: 8388)]

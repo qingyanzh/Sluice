@@ -193,6 +193,18 @@ final class PageSnapshotTests: XCTestCase {
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
             ("diagnostics", AnyView(SendDiagnosticsSheet())),
             ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
+            ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
+            ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
+                Text("UDP 与 HTTP/3").font(DS.label)
+                GuardUDPModePicker(mode: .constant(.quic))
+                Text("UDP 出口独立验证，与 TCP 不一致时拦截").font(DS.caption).foregroundStyle(DS.ink3)
+            }.frame(width: 380).padding(20))),
+            ("guard-protocols", AnyView(Self.guardProtocols(width: 520))),
+            ("guard-protocols-narrow", AnyView(Self.guardProtocols(width: 300))),
+            ("guard-protocols-legacy", AnyView(GuardProtocolSummary(mode: .block,
+                nodes: [GuardStatus.Node(node: "旧版内核", state: "verified", allowed: true, ips: ["203.0.113.9"], checkedMs: nil, error: nil)],
+                ech: L("运行后显示内核的 ECH 策略")).frame(width: 380).padding(20))),
+            ("guard-quic", AnyView(EgressGuardEditor(entry: Self.quicEntry(), isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
         ]
@@ -230,6 +242,24 @@ final class PageSnapshotTests: XCTestCase {
             window.contentView = nil
         }
         }
+    }
+
+    static func quicEntry() -> EgressGuardSettings.Entry {
+        var entry = EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"])
+        entry.udpMode = .quic
+        return entry
+    }
+
+    static func guardProtocols(width: CGFloat) -> some View {
+        var nodes: [GuardStatus.Node] = []
+        for (name, capability, state) in [("已验证出口", "supported", "verified"), ("HTTP 节点", "unsupported", "unchecked"),
+                                          ("出口不一致", "supported", "mismatch"), ("暂时不可用", "supported", "failed")] {
+            var node = GuardStatus.Node(node: name, state: "verified", allowed: true, ips: ["203.0.113.9"], checkedMs: nil, error: nil)
+            node.udpCapability = capability
+            node.udpExit = GuardUDPExit(state: state)
+            nodes.append(node)
+        }
+        return GuardProtocolSummary(mode: .quic, nodes: nodes, ech: GuardPrivacyText.ech("proxy_https")).frame(width: width).padding(20)
     }
 
     /// The activity hero's state mark in every state, each in a hero card beside its title, and the
