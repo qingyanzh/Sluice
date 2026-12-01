@@ -66,44 +66,33 @@ The backup timer keeps 14 daily copies in `/var/lib/sluice/backups`; copy them o
 host too. Restore by stopping `sluice-account`, replacing `/var/lib/sluice/accounts.db`
 with a backup, and starting it again.
 
-### Faster updates
+### Updates
 
-Publish only Apple Silicon and Intel DMGs using explicit file names. A `Sluice-*.dmg`
-glob can accidentally include an old universal package. Keep historical downloads and
-rollback copies. Upload and verify packages before replacing the two native appcasts;
-`appcast.xml` is an empty legacy compatibility feed. Website release notes and gateway
-build announcements read `appcast-arm64.xml`.
+Production updates follow [`UPGRADE-GUIDE.zh.md`](UPGRADE-GUIDE.zh.md). Compare
+against the last released commit and do only what changed:
 
-App-only and website-only updates do not build or restart services. Template releases
-are separate: `site-release.sh` does not download/check/sign GeoSite by default;
-`PUBLISH_TEMPLATES=1` opts in. Use incremental rsync, avoid compression for DMGs that
-are already compressed, and preserve `website/extensions/`.
+- **App release**: upload the two native DMGs by explicit name (a `Sluice-*.dmg`
+  glob can pick up an old universal package), check them with `sha256sum -c`,
+  back up the feeds, sync the website, then upload `SHA256SUMS` and the feeds last.
+- **Website only**: sync `website/` (keeping `website/extensions/`). The gateway
+  reads files from disk, so no restart is needed. Restart `sluice-account` only
+  when `website/guard/presets.json` changed; it merges that file at start.
+- **Templates**: upload `downloads/templates/`, GeoSite before templates.
+- **Server sources**: build with `deploy/build-server.py` on the host, back up the
+  binaries and database, test new migrations on a copy, and install and restart
+  only the binaries that differ.
 
-On the Linux build host run `python3 deploy/build-server.py`. It reuses binaries only
-when source, dependencies, toolchain, Cargo configuration and binary hashes match the
-last successful validation. Otherwise it runs tests, Clippy and release build once,
-under a shared-cache lock. Failures or source edits during validation cannot produce a
-success stamp. `--force` revalidates. Keep the target directory between releases;
-`--target-dir /data/sluice/cargo-target` is supported (install from that same path).
-Compare built and installed binaries and restart only when they differ, after the
-normal database backup and compatibility checks. Sync the website before restarting
-so account startup sees the latest guard presets. Docker builds use locked BuildKit
-registry and target caches; `/out` binaries persist in the image after the mount ends.
+When `server/` is unchanged there is no source upload, build, database backup or
+restart.
 
-### Pre-deployment cleanup
+### Pre-deployment check
 
-Before every server deployment, check `df -h / /data`, inspect large build-cache
-and temporary directories with `du`, and confirm whether any builds or tests are
-running. Remove confirmed obsolete failed-build outputs, old compiler caches and
-completed transfer archives. Keep caches used by active jobs; clean them only
-after those jobs finish. Preserve the current release and rollback releases,
-live databases and backups, published installers, appcasts, and extension files.
-Do not prune downloads or backups by age as part of routine cleanup.
-
-Check disk usage again and confirm `sluice-account` and `sluice-gateway` are
-active before uploading the new release. Report the space reclaimed with the
-release result. Website synchronization must preserve the independently deployed
-`website/extensions/` directory.
+Before a deployment, check free space, the downloads mount, running builds and
+both services in one command (see the guide). Clean up only when the data disk
+has less than 2 GB free, and then only confirmed failed-build outputs and
+transfer leftovers. Never clean a cache a running build uses. Keep the current
+and rollback releases, databases and backups, published installers, feeds and
+`website/extensions/`; do not prune downloads or backups by age.
 
 ### Production data disk
 
