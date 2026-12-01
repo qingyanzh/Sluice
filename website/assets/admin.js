@@ -49,7 +49,7 @@
   const methodName = (m) => (m ? label("pay.", m) : "—");
   const bytes = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : n ? `${n} B` : "—");
   // Service names as the app shows them (EgressGuardPreset titles); reports carry only the id.
-  const GUARD_SERVICES = { chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", grok: "Grok", muse: "Meta Muse", copilot: "GitHub Copilot", cursor: "Cursor", windsurf: "Windsurf",
+  const GUARD_SERVICES = { chatgpt: "ChatGPT", claude: "Claude / Duet", gemini: "Gemini", grok: "Grok", muse: "Meta Muse", copilot: "GitHub Copilot", cursor: "Cursor", windsurf: "Windsurf",
     perplexity: "Perplexity", poe: "Poe", midjourney: "Midjourney", mistral: "Mistral", tiktok: "TikTok", netflix: "Netflix", disney: "Disney+", spotify: "Spotify",
     x: "X", discord: "Discord", telegram: "Telegram" };
   const service = (id) => GUARD_SERVICES[id] || id;

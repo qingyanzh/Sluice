@@ -306,7 +306,9 @@ struct EgressGuardPreset: Identifiable, Equatable {
         // Claude Code ships as its own bundle (`claude.app`, com.anthropic.claude-code); its Datadog
         // telemetry is a companion host, guarded for the CLI right after it reaches Anthropic.
         // Sluice's own Claude and Codex extensions read the signed-in account: the same exit.
-        .init(id: "claude", title: "Claude", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code",
+        // Duet's computer entry is claude.ai and uses the same Claude account:
+        // https://claude.com/product/claude-duet. Keep one guard and exit for both.
+        .init(id: "claude", title: "Claude / Duet", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code",
                                                     "exe:sluiceclaudeextension"],
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),

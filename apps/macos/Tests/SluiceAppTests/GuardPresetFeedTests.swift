@@ -74,6 +74,53 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(GuardPresetFeed.isDomain("chatgpt.com"))
     }
 
+    func testDuetSharesTheClaudeGuardAndPreservesExistingExits() throws {
+        // Anthropic lists claude.ai as Duet's computer entry and says it shares the Claude account:
+        // https://claude.com/product/claude-duet
+        let claude = try XCTUnwrap(EgressGuardPreset.builtIn.first { $0.id == "claude" })
+        XCTAssertTrue(claude.title.contains("Duet"), "Duet is visible in the shared preset")
+        XCTAssertFalse(EgressGuardPreset.builtIn.contains { $0.id == "duet" }, "one account keeps one guard")
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../website/guard/presets.json").standardized
+        let data = try Data(contentsOf: url)
+        let feed = try JSONDecoder().decode(GuardPresetFeed.Feed.self, from: data)
+        let published = try XCTUnwrap(feed.presets["claude"])
+        XCTAssertEqual(Set(published.domains), Set(claude.domains))
+        XCTAssertEqual(Set(published.apps ?? []), Set(claude.apps))
+        XCTAssertEqual(Set(published.companions ?? []), Set(claude.companions))
+        XCTAssertEqual(Set(published.teams ?? []), Set(claude.teams))
+        XCTAssertEqual(Set(published.appPrefixes ?? []), Set(claude.appPrefixes))
+        XCTAssertNil(feed.presets["duet"])
+        GuardPresetFeed.accept(data, remember: false)
+
+        for route in [false, true] {
+            var old = EgressGuardSettings.Entry(name: "claude", domains: ["claude.ai", "anthropic.com"],
+                                                policy: route ? "" : "既有出口", expect: ["203.0.113.9"])
+            old.route = route
+            old.nodes = route ? ["原有节点"] : []
+            old.exitFamily = "ipv4"
+            let next = try XCTUnwrap(GuardPresetFeed.reconciled(old, with: claude, feed: GuardPresetFeed.entry(for: "claude"))).entry
+            XCTAssertEqual(next.name, old.name)
+            XCTAssertEqual(next.title, claude.title)
+            XCTAssertEqual(next.policy, old.policy)
+            XCTAssertEqual(next.expect, old.expect)
+            XCTAssertEqual(next.route, old.route)
+            XCTAssertEqual(next.nodes, old.nodes)
+            XCTAssertEqual(next.exitFamily, old.exitFamily)
+            XCTAssertNil(GuardPresetFeed.reconciled(next, with: claude, feed: GuardPresetFeed.entry(for: "claude")))
+
+            var settings = EgressGuardSettings("")
+            settings.entries = [next]
+            let reloaded = EgressGuardSettings(settings.applied(to: ""))
+            XCTAssertEqual(reloaded.entries, [next])
+            for host in ["claude.ai", "api.anthropic.com", "claudeusercontent.com", "assets.claude.com"] {
+                XCTAssertEqual(reloaded.entry(covering: host)?.name, "claude", host)
+            }
+            for host in ["notclaude.ai", "claude.ai.attacker.example", "duet.example"] {
+                XCTAssertNil(reloaded.entry(covering: host), host)
+            }
+        }
+    }
+
     func testClaudeCodeAndItsTelemetryAreGuarded() {
         let claude = EgressGuardPreset.builtIn.first { $0.id == "claude" }!
         XCTAssertTrue(claude.apps.contains("com.anthropic.claude-code"), "Claude Code is its own app bundle")
