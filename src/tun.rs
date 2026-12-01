@@ -251,7 +251,7 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
         let _ = udp.refuse();
         return Ok(());
     };
-    let mut pipe = match router.open_udp(&decision.outbound, &target).await {
+    let mut pipe = match router.open_udp_decided(&decision, &target).await {
         Ok(pipe) => pipe,
         Err(error) => { let _ = udp.refuse(); return Err(error); }
     };

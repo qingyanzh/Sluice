@@ -239,6 +239,12 @@ impl Router {
                                 Some(e) => e.age() >= Duration::from_secs(15),
                             };
                             if due { router.guard.verify(&router, index, node).await; }
+                            // Warm the independently measured UDP exit without delaying the
+                            // first HTTP/3 attempt. This shares the foreground check's lock.
+                            if def.udp && router.is_proxy(node) && router.udp_capability(node,443) == "supported"
+                                && router.guard.allows(index,node) {
+                                router.guard.refresh_datagram(&router,index,node).await;
+                            }
                         }
                     }
                     drop(router);

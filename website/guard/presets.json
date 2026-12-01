@@ -144,6 +144,9 @@
         "threads.net",
         "oculus.com",
         "oculuscdn.com"
+      ],
+      "apps": [
+        "com.meta.endo"
       ]
     },
     "copilot": {

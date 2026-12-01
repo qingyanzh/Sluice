@@ -437,7 +437,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 }
             }
         }
-        ("GET", "/v1/guard") => ("200 OK", router.guard().status_json(&|policy| router.guard_policy_nodes(policy))),
+        ("GET", "/v1/guard") => ("200 OK", router.guard_status_json()),
         ("POST", "/v1/guard/suspects/dismiss") => match query_param(query, "key") {
             None => ("400 Bad Request", "{\"error\":\"key is required\"}".to_string()),
             Some(key) => { router.guard().dismiss_suspect(&key); ("200 OK", "{}".to_string()) }
@@ -483,9 +483,14 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 loop {
                     let batch: Vec<_> = pending.by_ref().take(4).collect();
                     if batch.is_empty() { break; }
-                    futures_util::future::join_all(batch.iter().map(|(index, node)| guard.recheck_now(&router, *index, node))).await;
+                    futures_util::future::join_all(batch.iter().map(|(index, node)| async {
+                        guard.recheck_now(&router, *index, node).await;
+                        if guard.config.defs[*index].udp && router.udp_capability(node,443) == "supported" && guard.allows(*index,node) {
+                            let _ = guard.recheck_datagram(&router,*index,node).await;
+                        }
+                    })).await;
                 }
-                ("200 OK", guard.status_json(&|policy| router.guard_policy_nodes(policy)))
+                ("200 OK", router.guard_status_json())
             }
         }
         ("POST", "/v1/shutdown") => {

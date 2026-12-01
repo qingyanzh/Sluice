@@ -40,6 +40,7 @@
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
 | 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | `fake_ip.dial_refused` 为 0（规划上报） |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | 已有（`audit`、`sweep` 每 4 秒） |
+| 守护 UDP 发送前独立检测出口并固定地址族，ECH 查询只经已验证代理且不下发真实地址 hints | Router 的 UDP 发送路径、Guard 检测、FakeDns | UDP/STUN 与 HTTPS/SVCB 夹具、T-86 隐私回归 | 过期与网络变化重新检测 |
 | IPv6 受保护状态替换期间不撤空保护；失败保留阻断并重试 | `Ipv6Routes` 的临时 `/2` 阻断、NE 串行设置与 `includeAllNetworks` | `ipv6_stays_covered_at_every_step_and_after_every_failure`、`NetworkSettingsUpdateTests`、T-87 路由连续采样 | 维护循环 |
 | 升级退出不解除已有断网保护；普通退出默认保留 | `KillSwitchPolicy::keepOnQuit`、Sparkle 安装委托、`Core.stopForQuit` | `EgressGuardTests`、`UpdateFeedTests`、T-84 | — |
 | 断网保护只由用户的操作解除 | `KillSwitchPolicy` | `KillSwitchTests`、T-80 | — |
@@ -176,6 +177,9 @@
 
 | 日期 | 问题 | 根因 | 为什么没拦住 | 补的检查 |
 | --- | --- | --- | --- | --- |
+| 2026-12-01 | 检测页暴露 ECH/HTTP3 不兼容、UDP 能力不透明 | 本地 DNS 统一置空 HTTPS；TCP 检测被用于 UDP；出口地址族与逐包路径未统一，relay 换跳仍可复用旧出口结果 | 只验证 TCP 守护和首包路径，没有跨协议/代次与链路身份测试 | HTTPS 线包、STUN 事务与源地址、真实 SOCKS UDP 后续包、换网/换跳/过期/重载；VM 物理抓包与失败回退；结构化能力与 UI 往返 |
+| 2026-12-01 | 已安装 Muse 却显示通用图标 | 预设只带域名，未登记实际 `com.meta.endo` 应用标识 | 缺少已安装 Muse 的包标识和图标查找检查 | 实际 Info.plist/签名核实、预设/共享清单/旧守护升级、系统图标测试与浅深色截图 |
+| 2026-12-01 | 全局出口显示当前配置未选节点，空范围可变成全选 | 全局列表枚举全部出站，未读 use=* 的范围结果；Rust/Swift 把空节与缺省混淆 | 仅测 use=*，未覆盖全局与停机列表，空范围没有往返测试 | 部分/空/缺省、订阅身份与链路、旧选择失效、运行 API/停机预览；VM 重载与拒绝范围外选择 |
 | 2026-11-30 | IP 保护审查发现 IPv6 替换、NE 设置失败、升级退出和 STUN 识别的缺口 | 替换先撤保护；异步请求当成已成功；升级复用解除退出路径；保护挂在 UDP 日志路径且依赖进程与首包 | 旧测试验证了命令列表和正常状态，反而要求失败后清空；没有逐步连续性检查 | 每步故障注入与路由覆盖模型；T-87 连续采样；NE 串行确认与旧回调测试；升级退出和 STUN TCP/未知进程/后续包测试；TCP 真实套接字与虚拟机抓包 |
 | 2026-11-30 | Muse 预设未覆盖 Meta 账号中心与登录资源 | 只列主产品两个域名，没有核对共享账号和资源链 | 预设测试只查条目存在，不查真实账号域名与已有守护升级 | Muse 自有域后缀与反例、无近期访问时的内核匹配及复核一致性、静态清单一致性、旧守护更新测试；上海定位本身仍未归因 |
 | 2026-11-30 | 微信图片在“有 IPv6 路由、没有地址”的网络加载不出来，修了四次 | 三处各自判断 IPv6；启动时决定一次、只有一个方向；系统扩展从不看网络 | 设计前没读用户的真实网络；虚拟机只造了“没有默认路由”的网络；测试只查补丁；“真机未验证”没拦住发布 | `ipv6net` 唯一来源与 `the_ipv6_answer_has_one_source`；IPv6 状态切换测试；T-87 |

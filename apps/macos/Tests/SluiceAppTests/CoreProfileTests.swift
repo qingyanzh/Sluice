@@ -77,6 +77,27 @@ final class CoreProfileTests: XCTestCase {
         XCTAssertEqual(core.menuGlobalRoute.selected, "Standalone")
     }
 
+    @MainActor func testStoppedGlobalOptionsRespectPartialAndEmptyScopes() throws {
+        let text = "[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\n[Rule]\nFINAL,DIRECT\n"
+        try (text + "[Node Scope]\nnode=A\n").write(to: source, atomically: true, encoding: .utf8)
+        let core=Core(defaults: defaults,profilesDirectory: directory.appendingPathComponent("profiles"))
+        XCTAssertEqual(core.menuGlobalRoute.options,["A","DIRECT"])
+        core.selectGlobal("B")
+        XCTAssertEqual(core.menuGlobalRoute.selected,"DIRECT")
+        core.selectGlobal("A")
+        XCTAssertEqual(core.menuGlobalRoute.selected,"A")
+        try (text + "[Node Scope]\n").write(to: URL(fileURLWithPath:core.configPath), atomically:true, encoding:.utf8)
+        XCTAssertEqual(core.menuGlobalRoute.options,["DIRECT"])
+        XCTAssertEqual(core.menuGlobalRoute.selected,"DIRECT")
+        try text.write(to: URL(fileURLWithPath:core.configPath), atomically:true, encoding:.utf8)
+        XCTAssertTrue(core.menuGlobalRoute.options.contains("B"))
+        try (text.replacingOccurrences(of:"FINAL,DIRECT",with:"FINAL,B") + "[Node Scope]\n").write(to: URL(fileURLWithPath:core.configPath),atomically:true,encoding:.utf8)
+        core.globalRoute = nil
+        core.refreshSummary()
+        XCTAssertEqual(core.menuGlobalRoute.options,["DIRECT","REJECT"])
+        XCTAssertEqual(core.menuGlobalRoute.selected,"REJECT")
+    }
+
     @MainActor
     func testMigrationSwitchAndRelaunchUseSelectedFileAndSummary() async throws {
         let core = makeCore()

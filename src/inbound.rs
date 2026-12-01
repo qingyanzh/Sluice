@@ -360,7 +360,8 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
     let relay_loop = async {
         // Destination as the client gave it -> where it goes (`Router::destination`) and through
         // which outbound, and association key -> its association.
-        let mut routes: HashMap<String, Option<(String, crate::live::ConnMeta, Target)>> = HashMap::new();
+        type CachedUdpRoute = (String, crate::live::ConnMeta, Target, Arc<crate::router::Decision>);
+        let mut routes: HashMap<String, Option<CachedUdpRoute>> = HashMap::new();
         let mut assocs: HashMap<String, mpsc::Sender<Packet>> = HashMap::new();
         let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
         let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
@@ -459,7 +460,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     ctx.sniffed_domain = sniffed;
                     ctx.stun = payloads.first().is_some_and(|data| crate::guard::is_stun_request(data));
                     let o = match router.route_udp_decision_with(&resolved, &ctx).await {
-                        Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&resolved, &ctx, &d), resolved.clone())),
+                        Ok(o) => o.map(|d| (d.outbound.clone(), router.udp_meta(&resolved, &ctx, &d), resolved.clone(), Arc::new(d))),
                         Err(e) => {
                             warn!("UDP {target}: {e:#}");
                             continue;
@@ -477,17 +478,17 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     o
                 }
             };
-            let Some((outbound, meta, resolved)) = outbound else { continue };
+            let Some((outbound, meta, resolved, decision)) = outbound else { continue };
             if payloads.is_empty() { continue; }
             let payload_len: usize = payloads.iter().map(Vec::len).sum();
             // Sent somewhere other than the address the client gave (a fake address's name, a
             // guarded name): its replies may come from any address, so this destination has an
             // association of its own and every reply is reported as from the address it used.
             let alias = (resolved.to_string() != target.to_string()).then(|| target.clone());
-            let assoc_key = if alias.is_some() { format!("{outbound}\n{key}") } else { outbound.clone() };
+            let assoc_key = if alias.is_some() || decision.guard.is_some() { format!("{outbound}\n{key}") } else { outbound.clone() };
             let (tx, receiver) = match assocs.get(&assoc_key).filter(|tx| !tx.is_closed()) {
                 Some(tx) => (tx.clone(), None),
-                None => match router.open_udp(&outbound, &resolved).await {
+                None => match router.open_udp_decided(&decision, &resolved).await {
                     Ok(UdpPipe { tx, rx }) => (tx, Some(rx)),
                     Err(e) => {
                         warn!("UDP {target} via {outbound}: {e:#}");

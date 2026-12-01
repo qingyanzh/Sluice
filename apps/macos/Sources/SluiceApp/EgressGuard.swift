@@ -14,6 +14,11 @@ struct EgressGuardSettings: Equatable {
         var expect: [String] = []
         var probe: String?
         var udp = false
+        var quicOnly = false
+        var udpMode: GuardUDPMode {
+            get { udp ? (quicOnly ? .quic : .allow) : .block }
+            set { udp = newValue != .block; quicOnly = newValue == .quic }
+        }
         /// Limits the app match to these destination ports (`ports=80,443`).
         var ports: [Int] = []
         /// Route mode picks the path; watch mode (default) follows the rules and only checks.
@@ -49,7 +54,7 @@ struct EgressGuardSettings: Equatable {
             } else if !policy.isEmpty { parts.append("policy=\(Self.quoted(policy))") }
             parts.append("expect-ip=\"\(expect.joined(separator: ","))\"")
             if let probe, !probe.isEmpty { parts.append("probe=\(Self.quoted(probe))") }
-            if udp { parts.append("udp=allow") }
+            if udp { parts.append(quicOnly ? "udp=quic" : "udp=allow") }
             if !ports.isEmpty, !apps.isEmpty { parts.append("ports=\"\(ports.map(String.init).joined(separator: ","))\"") }
             if !companions.isEmpty, !domains.isEmpty { parts.append("companions=\"\(companions.joined(separator: ","))\"") }
             if !ips.isEmpty { parts.append("ips=\"\(ips.joined(separator: ","))\"") }
@@ -88,6 +93,7 @@ struct EgressGuardSettings: Equatable {
     var recheck: Int?
     /// Guarded names answered by Sluice's DNS for every type, never upstream.
     var localDNS = true
+    var ech = false
     /// Strict mode: apps' own encrypted DNS refused.
     var blockEncryptedDNS = true
     /// Strict mode: the kill switch while Sluice is not carrying traffic.
@@ -108,6 +114,7 @@ struct EgressGuardSettings: Equatable {
             let value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
             switch name {
             case "strict": strict = !["false", "0"].contains(value.lowercased())
+            case "ech": ech = ["true", "1"].contains(value.lowercased())
             case "local-dns": localDNS = !["false", "0"].contains(value.lowercased())
             case "block-encrypted-dns": blockEncryptedDNS = !["false", "0"].contains(value.lowercased())
             case "kill-switch": killSwitch = !["false", "0"].contains(value.lowercased())
@@ -128,7 +135,7 @@ struct EgressGuardSettings: Equatable {
                     case "policy": entry.policy = v
                     case "expect-ip": entry.expect = list
                     case "probe": entry.probe = v
-                    case "udp": entry.udp = v == "allow"
+                    case "udp": entry.udp = v == "allow" || v == "quic"; entry.quicOnly = v == "quic"
                     case "ports": entry.ports = list.compactMap { Int($0) }
                     case "mode": entry.route = v == "route"
                     case "companions": entry.companions = list
@@ -177,6 +184,7 @@ struct EgressGuardSettings: Equatable {
         lines.append("strict = \(strict ? "true" : "false")")
         lines.append("kill-switch = \(killSwitch ? "true" : "false")")
         lines.append("block-encrypted-dns = \(blockEncryptedDNS ? "true" : "false")")
+        if ech { lines.append("ech = true") }
         lines.append("local-dns = \(localDNS ? "true" : "false")")
         lines.append("block-ipv6-bypass = \(blockIPv6Bypass ? "true" : "false")")
         lines.append("block-webrtc-leak = \(blockWebRTCLeak ? "true" : "false")")
@@ -326,7 +334,8 @@ struct EgressGuardPreset: Identifiable, Equatable {
         // Muse shares its account with other Meta products. Meta-owned login, SDK, CDN and
         // short-link hosts belong to the primary guard too: a page's Meta pixel must not
         // reveal the real IP merely because this browser has not visited Muse recently.
-        .init(id: "muse", title: "Meta Muse", apps: [],
+        // Installed Muse.app: Info.plist and Meta's signature both report com.meta.endo.
+        .init(id: "muse", title: "Meta Muse", apps: ["com.meta.endo"],
               domains: ["muse.ai", "meta.ai", "meta.com", "facebook.com", "facebook.net", "fb.com", "fb.me", "fb.watch",
                         "fbcdn.net", "fbsbx.com", "instagram.com", "cdninstagram.com", "ig.me", "messenger.com",
                         "whatsapp.com", "whatsapp.net", "threads.com", "threads.net", "oculus.com", "oculuscdn.com"], probe: nil),
@@ -417,8 +426,10 @@ struct GuardStatus: Decodable, Equatable {
         /// allowed (or over both): `exit-family` or allowing the other address settles it.
         var dualStack = false
         var checking = false
+        var udpCapability: String? = nil
+        var udpExit: GuardUDPExit? = nil
         var id: String { node }
-        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checking, checkedMs = "checked_ms", dualStack = "dual_stack" }
+        enum CodingKeys: String, CodingKey { case node, state, allowed, ips, error, checking, checkedMs = "checked_ms", dualStack = "dual_stack", udpCapability = "udp_capability", udpExit = "udp_exit" }
         init(node: String, state: String?, allowed: Bool, ips: [String], checkedMs: Int64?, error: String?, dualStack: Bool = false) {
             self.node = node; self.state = state; self.allowed = allowed; self.ips = ips; self.checkedMs = checkedMs; self.error = error; self.dualStack = dualStack
         }
@@ -429,6 +440,8 @@ struct GuardStatus: Decodable, Equatable {
             checkedMs = try c.decodeIfPresent(Int64.self, forKey: .checkedMs); error = try c.decodeIfPresent(String.self, forKey: .error)
             dualStack = try c.decodeIfPresent(Bool.self, forKey: .dualStack) ?? false
             checking = try c.decodeIfPresent(Bool.self, forKey: .checking) ?? false
+            udpCapability = try c.decodeIfPresent(String.self, forKey: .udpCapability)
+            udpExit = try c.decodeIfPresent(GuardUDPExit.self, forKey: .udpExit)
         }
     }
     /// One refused request (newest first in `Guard.recent`).
@@ -513,6 +526,7 @@ struct GuardStatus: Decodable, Equatable {
     let guards: [Guard]
     /// Programs that reached a guard's domains without being one of its apps (`suspects`).
     var suspects: [Suspect]? = nil
+    var privacy: GuardPrivacyStatus? = nil
     /// The sweep of every socket on this Mac (`monitor`).
     var monitor: Monitor? = nil
 

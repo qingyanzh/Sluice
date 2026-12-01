@@ -233,8 +233,11 @@ struct EgressGuardView: View {
                 tile("拦截应用内加密 DNS", icon: "lock.shield", detail: "强制使用系统 DNS，确保按域名识别",
                      isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
                 OptionSeparator()
-                tile("DNS 本地应答", icon: "network.badge.shield.half.filled", detail: "受守护域名本地解析，不发往上游",
+                tile("DNS 本地应答", icon: "network.badge.shield.half.filled", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
                      isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+                OptionSeparator()
+                tile("允许 ECH", icon: "lock.shield", detail: "增强模式下，经已验证出口查询加密握手配置",
+                     isOn: settings.ech, enabled: settings.localDNS, trailing: enhancedOnlyBadge(settings.ech)) { s, on in s.ech = on }
                 OptionSeparator()
                 tile("阻止 IPv6 绕行", icon: "arrow.triangle.merge", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
                      isOn: settings.blockIPv6Bypass, enabled: true, trailing: enhancedOnlyBadge(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
@@ -249,6 +252,8 @@ struct EgressGuardView: View {
                 monitorTile
             }
             .glass()
+            Text("TCP 特征与延迟由出口链路决定；浏览器指纹和网站存储由浏览器管理")
+                .font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
         }
         .disabled((settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile)
     }
@@ -521,6 +526,9 @@ struct EgressGuardView: View {
                     }.buttonStyle(.plain).padding(.vertical, 5)
                 }
             }
+            section("协议与隐私") {
+                GuardProtocolSummary(mode: entry.udpMode, nodes: status?.nodes ?? [], ech: echSummary)
+            }
             section("最近拦截", trailing: status.map { $0.held > 0 ? L("共 \($0.blocked) 次") + " · " + L("另有 \($0.held) 次等待验证出口") : L("共 \($0.blocked) 次") }) {
                 BlockFeed(blocks: status?.recent ?? [], running: core.state == .running, networkUnavailable: core.networkHealth.needsAttention)
             }
@@ -580,6 +588,11 @@ struct EgressGuardView: View {
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
         }
         .padding(.vertical, 5)
+    }
+
+    private var echSummary: String {
+        guard core.state == .running, let privacy = state.status?.privacy else { return L("运行后显示内核的 ECH 策略") }
+        return GuardPrivacyText.ech(privacy.ech)
     }
 
     private func summaryBadge(_ status: GuardStatus.Guard?) -> some View {
@@ -895,6 +908,7 @@ struct EgressGuardEditor: View {
         // exits are all in, as recommended; mixed exits leave it to the node.
         if entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily ?? "any" }
         _entry = State(initialValue: entry)
+        _advanced = State(initialValue: entry.udp)
         self.isNew = isNew; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
         _includeMail = State(initialValue: false)
         _probeText = State(initialValue: entry.probe ?? "")
@@ -1469,12 +1483,9 @@ struct EgressGuardEditor: View {
                 field("应用端口", hint: "仅守护发往这些端口的连接，留空为全部") {
                     TextField(L("全部端口"), text: $portsText).textFieldStyle(.sheetCode)
                 }
-                Toggle(isOn: $entry.udp) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("允许 UDP（QUIC、语音通话）").font(DS.small)
-                        Text("默认拦截 UDP，应用将回退至 TCP").font(DS.caption).foregroundStyle(DS.ink3)
-                    }
-                }.toggleStyle(.switch).controlSize(.small).tint(DS.accent)
+                field("UDP 与 HTTP/3", hint: "UDP 出口独立验证，与 TCP 不一致时拦截") {
+                    GuardUDPModePicker(mode: $entry.udpMode)
+                }
             }
             .padding(.top, 10)
         } label: { Text("高级").font(DS.smallStrong).foregroundStyle(DS.ink2) }

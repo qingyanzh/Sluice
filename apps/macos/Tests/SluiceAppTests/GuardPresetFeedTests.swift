@@ -49,16 +49,19 @@ final class GuardPresetFeedTests: XCTestCase {
                      "auth.oculus.com", "www.messenger.com", "web.whatsapp.com", "www.threads.com"] {
             XCTAssertTrue(covered(host, muse.domains), "Meta-owned resource must be protected even without a recent Muse visit: \(host)")
         }
+        XCTAssertTrue(muse.apps.contains("com.meta.endo"), "Muse.app reports com.meta.endo, not its display name")
         XCTAssertFalse(covered("meta.com.attacker.example", muse.domains))
         XCTAssertFalse(covered("notmeta.com", muse.domains))
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../website/guard/presets.json").standardized
         let data = try Data(contentsOf: url)
         let feed = try JSONDecoder().decode(GuardPresetFeed.Feed.self, from: data)
         XCTAssertEqual(Set(feed.presets["muse"]!.domains), Set(muse.domains))
+        XCTAssertEqual(Set(feed.presets["muse"]!.apps ?? []), Set(muse.apps))
         XCTAssertEqual(Set(feed.presets["muse"]!.companions ?? []), Set(muse.companions))
         GuardPresetFeed.accept(data, remember: false)
         let old = EgressGuardSettings("[Egress Guard]\nmuse = domains=\"muse.ai,meta.ai\", policy=Proxy, expect-ip=203.0.113.1\n").entries[0]
         let next = try XCTUnwrap(GuardPresetFeed.reconciled(old, with: muse, feed: GuardPresetFeed.entry(for: "muse"))).entry
+        XCTAssertTrue(next.apps.contains("com.meta.endo"), "a domain-only Muse guard gains desktop protection without a new exit")
         XCTAssertTrue(Set(next.domains).isSuperset(of: muse.domains))
         XCTAssertTrue(Set(next.companions).isSuperset(of: muse.companions))
         XCTAssertEqual(next.policy, old.policy)
@@ -144,11 +147,21 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(gemini.domains.contains("cloudcode-pa.googleapis.com"), "the Gemini CLI's API with a Google sign-in")
     }
 
+    @MainActor func testInstalledMuseUsesItsSystemApplicationIcon() throws {
+        let installed = URL(fileURLWithPath: "/Applications/Muse.app")
+        guard Bundle(url: installed)?.bundleIdentifier == "com.meta.endo" else { throw XCTSkip("Muse is not installed on this Mac") }
+        let preset = try XCTUnwrap(EgressGuardPreset.builtIn.first { $0.id == "muse" })
+        let iconSource = try XCTUnwrap(preset.applicationURL, "the registered Muse bundle must supply the preset's icon")
+        XCTAssertEqual(Bundle(url: iconSource)?.bundleIdentifier, "com.meta.endo")
+        let icon = AppLookup.icon(iconSource.path)
+        XCTAssertGreaterThan(icon.size.width, 0)
+    }
+
     /// On a Mac with these apps installed, each one's real bundle identifier is in its preset.
     func testInstalledServiceAppsAreCoveredByTheirPreset() throws {
         let names = ["ChatGPT": "chatgpt", "Claude": "claude", "Gemini": "gemini", "Telegram": "telegram", "Cursor": "cursor",
                      "Windsurf": "windsurf", "Perplexity": "perplexity", "Comet": "perplexity", "Poe": "poe",
-                     "Spotify": "spotify", "Discord": "discord"]
+                     "Spotify": "spotify", "Discord": "discord", "Muse": "muse"]
         var checked = 0
         for (name, preset) in names {
             let url = URL(fileURLWithPath: "/Applications/\(name).app")

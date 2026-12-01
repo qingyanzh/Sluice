@@ -169,8 +169,19 @@ impl Router {
     /// What no node can carry for a guard: UDP (unless allowed), ICMP, IPv6 without an IPv6 range.
     pub(super) fn guard_precheck(&self, index: usize, target: &Target, ctx: &ConnInfo) -> Option<Decision> {
         let def = &self.guard.config.defs[index];
+        // An ECH outer name must never silently substitute another guard for the
+        // fake-IP origin when both services have distinct protection requirements.
+        if self.guard.config.ech {
+            let original = self.guard.domain_guard(&target.host_str());
+            let outer = ctx.sniffed_domain.as_deref().and_then(|name|self.guard.domain_guard(name));
+            if original.zip(outer).is_some_and(|(a,b)|a != b) {
+                return Some(self.guard_reject(index,target,ctx,&def.policy,None,"conflicting guarded origin and outer server names".into()));
+            }
+        }
         let reason = if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) && !def.udp {
             "guarded UDP is blocked; the app falls back to TCP"
+        } else if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) && def.quic_only && target.port != 443 {
+            "guarded UDP permits only QUIC on port 443"
         } else if ctx.proto == crate::rule::Proto::Icmp {
             "guarded ICMP is blocked"
         } else if matches!(target.host, Host::Ip(IpAddr::V6(_))) && !def.expect.iter().any(|n| matches!(n, ipnet::IpNet::V6(_))) {
@@ -223,6 +234,12 @@ impl Router {
             }
             _ => {}
         }
+        if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) {
+            let capability = self.udp_capability(&node, target.port);
+            if capability != "supported" {
+                return self.guard_reject(index, target, ctx, &chosen.policy, Some(&node), format!("UDP transport {capability}; use TCP"));
+            }
+        }
         if self.guard_ensure(index, &node).await {
             self.guard.note_use(index, &node);
             chosen.notes.push(self.guard_verified_note(index, &node));
@@ -252,7 +269,10 @@ impl Router {
     pub(super) async fn guard_route(&self, index: usize, target: &Target, ctx: &ConnInfo) -> Decision {
         let label = self.guard.config.defs[index].nodes.join(", ");
         let source = ctx.src.map(|address| address.ip());
-        let nodes = self.guard_route_nodes_from(index, target, source);
+        let mut nodes = self.guard_route_nodes_from(index, target, source);
+        if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) {
+            nodes.retain(|(node, _)| self.udp_capability(node, target.port) == "supported");
+        }
         let Some((current, _)) = nodes.first() else { return self.guard_reject(index, target, ctx, &label, None, format!("policy {label} has no node")) };
         self.guard_ensure(index, current).await;
         let def = &self.guard.config.defs[index];

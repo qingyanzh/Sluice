@@ -207,6 +207,17 @@ impl ProxyDef {
             _ => None,
         }
     }
+    /// An explicit user policy remains binding even when a relay hop only carries TCP.
+    /// Protocols that intrinsically lack UDP (HTTP CONNECT, SSH, old Snell) are different:
+    /// they can still be stream prefixes for another node's UDP encapsulation.
+    pub fn udp_disabled_by_user(&self) -> bool {
+        match self {
+            Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.udp_disabled_by_user(),
+            Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. } => true,
+            _ => false,
+        }
+    }
+
     pub fn udp_enabled(&self) -> bool {
         if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } = self { return inner.udp_enabled(); }
         if let Self::Snell(config) = self { return config.supports_udp(); }
@@ -608,6 +619,8 @@ pub struct Config {
     /// `[Node Scope]`: the nodes `use=*` (and a template's `include-all-providers`)
     /// takes in this profile. `None` is every node.
     pub node_scope: Option<NodeScope>,
+    /// Resolved by subscription::AllNodes once; shared by use=* and global candidates.
+    pub scoped_node_options: Option<Vec<String>>,
     /// Chains (`relay` groups) that came from the node library: nodes, not policies,
     /// so `use=*` offers them.
     pub library_chains: Vec<String>,
@@ -1177,6 +1190,7 @@ impl Config {
                     "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope" | "Module" | "Script") {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
+                if section == "Node Scope" { cfg.node_scope.get_or_insert_with(NodeScope::default); }
                 continue;
             }
             // Never echo a whole config line: proxy credentials may be present.

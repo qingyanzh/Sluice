@@ -3412,3 +3412,37 @@
 "移到最后" = "Move to Bottom";
 "将 %lld 条规则移到最前" = "Move %lld Rules to Top";
 "将 %lld 条规则移到最后" = "Move %lld Rules to Bottom";
+
+"拦截 UDP，使用 TCP" = "Block UDP; use TCP";
+"仅 QUIC（HTTP/3）" = "QUIC only (HTTP/3)";
+"允许 UDP（含语音通话）" = "Allow UDP (including voice calls)";
+"节点不支持 UDP" = "Node does not support UDP";
+"节点已禁用 UDP" = "UDP is disabled for this node";
+"节点已禁用 QUIC" = "QUIC is disabled for this node";
+"节点拒绝连接" = "Node rejects connections";
+"内核未提供 UDP 能力" = "Core did not report UDP capability";
+"UDP 出口已验证，与 TCP 一致" = "UDP exit verified; matches TCP";
+"UDP 出口不匹配，已拦截" = "UDP exit does not match; blocked";
+"UDP 出口不稳定，已拦截" = "UDP exit is unstable; blocked";
+"UDP 使用本机出口，已拦截" = "UDP uses this Mac’s exit; blocked";
+"UDP 出口检测失败，使用 TCP" = "UDP exit check failed; use TCP";
+"UDP 出口验证已过期" = "UDP exit verification expired";
+"正在检测 UDP 出口" = "Checking UDP exit";
+"支持 UDP，出口尚未验证" = "UDP supported; exit not yet verified";
+"地址在本地应答，HTTPS 记录经守护出口查询" = "Addresses answered locally; HTTPS records queried through the guarded exit";
+"允许 ECH" = "Allow ECH";
+"增强模式下，经已验证出口查询加密握手配置" = "In enhanced mode, query encrypted handshake configuration through a verified exit";
+"UDP 与 HTTP/3" = "UDP and HTTP/3";
+"UDP 出口独立验证，与 TCP 不一致时拦截" = "Verify UDP exits independently; block when they differ from TCP";
+"协议与隐私" = "Protocols and privacy";
+"TCP 特征与延迟由出口链路决定；浏览器指纹和网站存储由浏览器管理" = "TCP characteristics and latency depend on the exit path; browser fingerprints and website storage are managed by the browser";
+"运行后显示内核的 ECH 策略" = "Run Sluice to see the core’s ECH policy";
+"ECH 配置经守护出口获取；需增强模式、浏览器与网站支持" = "ECH configuration is fetched through the guarded exit; requires enhanced mode, browser and website support";
+"DNS 仅本地应答，未获取 ECH 配置" = "DNS answers locally only; ECH configuration is not fetched";
+"ECH 配置由当前 DNS 与浏览器决定" = "ECH configuration depends on the current DNS and browser";
+
+"TCP 特征" = "TCP characteristics";
+"由出口决定" = "Determined by the exit";
+"本机网络栈" = "This Mac’s network stack";
+
+"此主机启用 HTTPS 解密，未获取 ECH 配置" = "HTTPS decryption is enabled for this host; ECH configuration is not fetched";

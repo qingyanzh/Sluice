@@ -21,6 +21,8 @@ use crate::config::Config;
 use crate::reload::RouterHandle;
 use crate::util::{udp_socket, udp_socket_std, BoxStream, Target};
 
+pub(crate) mod https;
+
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
 const TYPE_OPT: u16 = 41;
@@ -77,7 +79,20 @@ impl FakeDns {
     /// else goes to the real upstream.
     pub async fn handle(&self, query: &[u8]) -> Option<Vec<u8>> {
         let router = current_router();
-        self.handle_guarded(query, router.as_deref().map(crate::router::Router::guard)).await
+        self.handle_routed(query, router.as_deref()).await
+    }
+
+    pub(crate) async fn handle_routed(&self, query: &[u8], router: Option<&crate::router::Router>) -> Option<Vec<u8>> {
+        if let (Some(router), Some(q)) = (router, parse_question(query)) {
+            let guard = router.guard();
+            if q.qtype == 65 && guard.config.ech && guard.config.local_dns && guard.domain_guard(&q.name).is_some() {
+                return Some(match https::answer(router, query, &q).await {
+                    Ok(answer) => answer,
+                    Err(error) => { debug!("guarded HTTPS {}: {error:#}", q.name); build_response(query, &q, &[], FAKE_TTL) }
+                });
+            }
+        }
+        self.handle_guarded(query, router.map(crate::router::Router::guard)).await
     }
 
     pub(crate) async fn handle_guarded(&self, query: &[u8], guard: Option<&crate::guard::Guard>) -> Option<Vec<u8>> {

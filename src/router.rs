@@ -35,6 +35,7 @@ pub(crate) async fn preview_route<T>(future: impl Future<Output = T>) -> T {
 }
 mod destination;
 mod guard;
+mod privacy;
 mod health;
 mod relay;
 mod rules;
@@ -95,7 +96,10 @@ pub struct Router {
     sniff_quic: Vec<crate::rule::PortRange>,
     dns: Arc<crate::dns::Resolver>,
     outbounds: HashMap<String, Outbound>,
+    global_nodes: Option<HashSet<String>>,
+    library_chains: HashSet<String>,
     udp_disabled: HashSet<String>,
+    udp_explicitly_disabled: HashSet<String>,
     /// Nodes with `interface=` (their own connections' binding) or `block-quic=true`.
     node_egress: HashMap<String, (Option<crate::direct::BoundDirect>, bool)>,
     groups: Vec<GroupDef>,
@@ -462,7 +466,10 @@ impl Router {
                 .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
             rule_index: Default::default(),
             outbounds,
+            library_chains: cfg.library_chains.iter().cloned().collect(),
+            global_nodes: crate::subscription::scoped_node_names(cfg)?.map(|names|names.into_iter().collect()),
             udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
+            udp_explicitly_disabled: cfg.proxies.iter().filter(|(_, def)| def.udp_disabled_by_user()).map(|(name, _)| name.clone()).collect(),
             node_egress: cfg.proxies.iter().filter_map(|(name, def)| def.egress().map(|e| (name.clone(), (
                 (!e.interface.interface.is_empty()).then(|| crate::direct::BoundDirect::new(e.interface.clone())), e.block_quic)))).collect(),
             groups: cfg.groups.clone(),
@@ -618,6 +625,9 @@ impl Router {
     /// existed) would otherwise keep its old path for as long as the app keeps it open.
     pub fn reroute_guarded(&self, why: &str) {
         if self.guard.is_empty() { return; }
+        if self.outbounds.values().any(|outbound|matches!(outbound,Outbound::Relay)) {
+            self.guard.invalidate_nodes(&|node|matches!(self.outbounds.get(node),Some(Outbound::Relay)));
+        }
         let mut closed = 0;
         for c in crate::live::active() {
             let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
@@ -676,13 +686,27 @@ impl Router {
     pub fn global_policy(&self) -> String {
         self.global_policy.read().clone().unwrap_or_else(||
             self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
-                .map_or_else(|| "DIRECT".to_string(), |r| r.policy.clone()))
+                .map_or_else(|| "DIRECT".to_string(), |r|
+                    if self.global_candidate(&r.policy) {r.policy.clone()} else {"REJECT".into()}))
+    }
+
+    fn global_candidate(&self, name: &str) -> bool {
+        name == "DIRECT" || self.global_nodes.as_ref().is_none_or(|nodes|nodes.contains(name))
+            || (self.group(name).is_some() && !self.library_chains.contains(name))
     }
 
     pub fn global_options(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.outbounds.keys().filter(|n| n.as_str() != "REJECT").cloned().collect();
+        let mut names: Vec<String> = self.outbounds.keys().filter(|n| n.as_str() != "REJECT" && self.global_candidate(n)).cloned().collect();
+        if let Some(scoped) = &self.global_nodes {
+            for name in scoped {
+                if name != "REJECT" && (self.outbounds.contains_key(name) || self.group(name).is_some()) && !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        }
         if let Some(rule) = self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final)) {
-            if !names.contains(&rule.policy) { names.push(rule.policy.clone()); }
+            let fallback = if self.global_candidate(&rule.policy) { &rule.policy } else { "REJECT" };
+            if !names.iter().any(|name|name == fallback) { names.push(fallback.to_string()); }
         }
         names.sort();
         names
@@ -1006,10 +1030,7 @@ impl Router {
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         self.refuse_fake_dial(outbound, first)?;
-        if self.udp_disabled.contains(outbound) { bail!("UDP disabled for outbound {outbound:?}"); }
-        if first.port == 443 && self.node_egress.get(outbound).is_some_and(|(_, block_quic)| *block_quic) {
-            bail!("QUIC blocked for outbound {outbound:?} (block-quic=true): the client falls back to TCP");
-        }
+        self.require_udp_capability(self.udp_capability(outbound,first.port),outbound)?;
         let binding = self.node_binding(outbound).await?;
         // One absolute deadline for the whole setup (relay hops and protocol handshakes), like
         // opening a TCP stream: a server that accepts TCP and never answers TLS would otherwise
