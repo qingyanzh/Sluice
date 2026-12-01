@@ -53,7 +53,7 @@ git diff --stat $PREV HEAD -- server/ website/ scripts/templates.py
 一条命令看完空间、挂载、构建任务和服务状态：
 
 ```bash
-ssh root@SERVER 'df -h / /data; mountpoint /srv/sluice/downloads; pgrep -fl "cargo|rustc" || echo no-build; systemctl is-active sluice-account sluice-gateway'
+ssh root@SERVER 'df -h / /data; mountpoint /srv/sluice/downloads; pgrep -xl "cargo|rustc" || echo no-build; systemctl is-active sluice-account sluice-gateway'
 ```
 
 预期：下载目录是挂载点，`no-build`，两个服务 `active`。
