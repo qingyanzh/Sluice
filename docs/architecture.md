@@ -44,7 +44,7 @@
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一（`expected_guard` 与路由决定有一致性测试） |
 | 要告诉用户的问题 | 内核 `problem` 代码，应用 `NoticeCatalog` 文案 | `/v1/problems`、事件 `problems` | 已统一 |
-| 断网保护开关 | 应用 `KillSwitchPolicy`，执行在辅助程序 | XPC | 已统一 |
+| 断网保护开关及 NE 全网接管要求 | 应用 `KillSwitchPolicy`，执行在辅助程序或系统扩展 | XPC / NE 连接选项；升级退出保留，IPv6 防绕行也要求全网接管 | 已统一 |
 | 系统代理接管 | 应用 `Core.takeoverSystem`，执行在辅助程序 | XPC | 已统一 |
 | 内核实际能力 | 内核 `capability` | `/v1/status`、`capabilities.json` | 已统一 |
 

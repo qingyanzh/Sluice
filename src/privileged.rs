@@ -111,7 +111,8 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
             let verb = *rest.first().ok_or_else(|| anyhow!("route needs a verb"))?;
             ensure!(matches!(verb, "add" | "delete" | "change"), "route {verb} is not allowed");
             rest = &rest[1..];
-            if let Some(&family) = rest.first().filter(|a| matches!(**a, "-inet" | "-inet6")) { let _ = family; rest = &rest[1..]; }
+            let family = rest.first().copied().filter(|a| matches!(*a, "-inet" | "-inet6"));
+            if family.is_some() { rest = &rest[1..]; }
             let mut scope = None;
             if rest.first() == Some(&"-ifscope") {
                 let name = *rest.get(1).ok_or_else(|| anyhow!("-ifscope needs an interface"))?;
@@ -129,12 +130,12 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
             match rest {
                 [] => ensure!(verb == "delete", "route {verb} needs a gateway or interface"),
                 ["-interface", name] => { ensure!(interface_name(name), "bad interface {name:?}"); utun_ok(name)?; }
-                // IPv6 held back while the network has none (`sysnet::HELD_IPV6`): only those two
-                // halves, only on the tunnel this core opened, only as a blackhole.
+                // IPv6 holds and replacement barriers: only these fixed networks, explicitly
+                // IPv6, on the tunnel this core opened, as a blackhole.
                 ["-interface", name, "-blackhole"] => {
                     ensure!(name.starts_with("utun"), "a blackhole route is only for the tunnel");
                     utun_ok(name)?;
-                    ensure!(verb == "add" && scope.is_none() && crate::sysnet::HELD_IPV6.contains(&dest),
+                    ensure!(family == Some("-inet6") && verb == "add" && scope.is_none() && (crate::sysnet::HELD_IPV6.contains(&dest) || crate::sysnet::IPV6_BARRIER.contains(&dest)),
                             "a blackhole route is only for holding IPv6 back");
                 }
                 [gateway] => ensure!(address(gateway), "bad gateway {gateway:?}"),
@@ -822,13 +823,14 @@ mod tests {
         assert!(check("route", &s(&["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun5"]), None).is_err(), "no tunnel opened yet");
         // IPv6 held back on a network without it: exactly the two halves, on this core's own
         // tunnel, as a blackhole; and their removal.
-        for half in crate::sysnet::HELD_IPV6 {
+        for half in crate::sysnet::HELD_IPV6.into_iter().chain(crate::sysnet::IPV6_BARRIER) {
             check("route", &s(&["-n", "add", "-inet6", "-net", half, "-interface", "utun5", "-blackhole"]), own).unwrap();
             check("route", &s(&["-n", "delete", "-inet6", "-net", half, "-interface", "utun5"]), own).unwrap();
         }
         check("ifconfig", &s(&["utun5", "inet6", crate::sysnet::TUN_LINK6, "prefixlen", "64"]), own).unwrap();
         for (args, why) in [
             (&["-n", "add", "-inet6", "-net", "2000::/3", "-interface", "utun5", "-blackhole"][..], "another network"),
+            (&["-n", "add", "-inet", "-net", "::/2", "-interface", "utun5", "-blackhole"], "wrong address family"),
             (&["-n", "add", "-inet6", "-net", "::/1", "-interface", "utun9", "-blackhole"], "another tunnel"),
             (&["-n", "add", "-inet6", "-net", "::/1", "-interface", "en0", "-blackhole"], "a physical interface"),
             (&["-n", "add", "-inet6", "-net", "::/1", "::1", "-blackhole"], "loopback, which outlives the tunnel"),

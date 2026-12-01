@@ -504,9 +504,9 @@ impl Reloader {
         // Only once the new profile is live: programs of external nodes it no longer has end.
         crate::external::retain(&cfg.proxies.iter().filter_map(|(_, p)| match p.underlying() {
             crate::config::ProxyDef::External(program) => Some(program), _ => None }).collect());
-        // Only when a guarded connection's path could differ now (guards, rules, groups or
-        // nodes changed): toggling a guard's switches or other settings interrupts nothing, and
-        // removing a guard leaves the connections it covered running.
+        // Datagram flows retain their router: privacy toggles must recreate relevant direct
+        // flows even without named guards. Other switches and removed guards keep connections.
+        router.reroute_privacy_changes(&old);
         if !router.routes_like(&old) { router.reroute_after_reload(&old); }
         let mut subscriptions = cfg.subscriptions.clone();
         subscription::mark_changes(&self.subscriptions.read(), &mut subscriptions);

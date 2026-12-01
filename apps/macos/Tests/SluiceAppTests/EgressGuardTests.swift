@@ -2,6 +2,24 @@ import XCTest
 @testable import SluiceApp
 
 final class EgressGuardTests: XCTestCase {
+    func testIPv6ProtectionScopesTheSystemTunnelEvenWithoutNamedGuards() {
+        for strict in [false, true] {
+            for kill in [false, true] {
+                for guards in [false, true] {
+                    XCTAssertTrue(KillSwitchPolicy.networkExtensionIncludesAll(blockIPv6Bypass: true, strict: strict, killSwitch: kill, hasGuards: guards))
+                    XCTAssertEqual(KillSwitchPolicy.networkExtensionIncludesAll(blockIPv6Bypass: false, strict: strict, killSwitch: kill, hasGuards: guards), strict && kill && guards)
+                }
+            }
+        }
+    }
+
+    func testUpdateQuitAndTheDefaultQuitKeepProtectionUntilExplicitRelease() {
+        XCTAssertTrue(KillSwitchPolicy.keepOnQuit(installingUpdate: true, userChoice: nil))
+        XCTAssertTrue(KillSwitchPolicy.keepOnQuit(installingUpdate: true, userChoice: false))
+        XCTAssertTrue(KillSwitchPolicy.keepOnQuit(installingUpdate: false, userChoice: nil))
+        XCTAssertTrue(KillSwitchPolicy.keepOnQuit(installingUpdate: false, userChoice: true))
+        XCTAssertFalse(KillSwitchPolicy.keepOnQuit(installingUpdate: false, userChoice: false))
+    }
     private let config = """
     [General]
     http-listen = 127.0.0.1:6152

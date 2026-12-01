@@ -172,6 +172,7 @@ async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin
         Ok(target) => target,
         Err(error) => { debug!("{raw}: {error:#}"); return Ok(()); }
     };
+    ctx.stun = crate::guard::is_stun_request_prefix(&read);
     ctx.sniffed_domain = name;
     if ctx.url.is_some() { ctx.url = Some(format!("https://{}/", target.host_str())); }
     if let Some(kind) = intercept_for(router, &target) {
@@ -496,6 +497,11 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             };
             let mut sent = true;
             for data in payloads {
+                if router.stun_datagram_would_leak(&outbound, &data)
+                    && ConnInfo::new(Proto::Udp, Some(client), in_port, bound.port()).is_local_client() {
+                    sent = false;
+                    break;
+                }
                 if tx.send(Packet { addr: resolved.clone(), data }).await.is_err() { sent = false; break; }
             }
             if !sent { continue; }

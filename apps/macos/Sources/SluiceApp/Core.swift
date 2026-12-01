@@ -846,7 +846,7 @@ final class Core {
 
     var networkExtensionActive = false
     /// Chosen when quitting: leave the kill switch on, so guarded apps stay offline until Sluice runs again.
-    var keepKillSwitchAfterQuit = false
+    var keepKillSwitchAfterQuit = true
     /// The Network Extension backend carries enhanced mode (it has its own kill switch).
     var networkExtensionUsed: Bool { networkExtensionActive }
     var isActive: Bool { networkExtensionActive || attachment != nil || process != nil || rootPID != nil }
@@ -929,7 +929,8 @@ final class Core {
     /// the kill switch on and something to guard. Read only when the tunnel connects.
     var networkExtensionIncludesAll: Bool {
         let guards = guardSettings
-        return guards.strict && guards.killSwitch && !guards.entries.isEmpty
+        return KillSwitchPolicy.networkExtensionIncludesAll(blockIPv6Bypass: guards.blockIPv6Bypass,
+            strict: guards.strict, killSwitch: guards.killSwitch, hasGuards: !guards.entries.isEmpty)
     }
 
     private func startNetworkExtension() {

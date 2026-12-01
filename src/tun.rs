@@ -126,6 +126,7 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         return;
     }
     let mut ctx = ConnInfo::new(Proto::Tcp, Some(src), None, port);
+    ctx.stun = crate::guard::is_stun_request_prefix(&prefix);
     ctx.sniffed_domain = sniffed_domain;
     match router.dispatch_with(&target, &ctx).await {
         Ok(Some(mut up)) => {
@@ -262,6 +263,10 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     // from `dst` (the app sees a restricted cone, as before).
     let result = async {
         for data in initial {
+            if ctx.is_local_client() && router.stun_datagram_would_leak(&decision.outbound, &data) {
+                let _ = udp.refuse();
+                return Ok(());
+            }
             let length = data.len();
             pipe.tx.send(Packet { addr: target.clone(), data }).await.map_err(|_| anyhow!("UDP outbound closed"))?;
             sent += 1;
@@ -281,6 +286,10 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                 r = udp.read(&mut buf) => {
                     let n = r?;
                     if n == 0 { break Ok(()); }
+                    if ctx.is_local_client() && router.stun_datagram_would_leak(&decision.outbound, &buf[..n]) {
+                        let _ = udp.refuse();
+                        break Ok(());
+                    }
                     last_activity = tokio::time::Instant::now();
                     if pipe.tx.send(Packet { addr: target.clone(), data: buf[..n].to_vec() }).await.is_err() {
                         debug!("TUN UDP {target}: outbound stopped accepting packets");

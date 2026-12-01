@@ -23,7 +23,17 @@ exec > logs/t86-output.txt 2>&1
 
 . ./guest-common.sh
 
-trap 'cleanup; echo "$fails" > logs/done' EXIT
+capture_pid=""
+stop_capture() {
+  [ -z "$capture_pid" ] && return
+  # nohup/background shells can inherit SIGINT ignored; address tcpdump itself with TERM.
+  local child
+  child=$(pgrep -P "$capture_pid" -x tcpdump || true)
+  sudo kill -TERM "${child:-$capture_pid}" 2>/dev/null
+  wait "$capture_pid" 2>/dev/null || true
+  capture_pid=""
+}
+trap 'stop_capture; cleanup; echo "$fails" > logs/done' EXIT
 # A test that hangs must not leave the guest's DNS pointing at a stopped core.
 ( sleep 900; echo "!! watchdog: T-86 took over 15 minutes"; cleanup ) & watchdog=$!
 
@@ -39,6 +49,10 @@ enhanced-mode = true
 api-listen = 127.0.0.1:$port
 fake-ip-range = $fake_range
 dns-server = $upstream
+
+[Egress Guard]
+# Connectivity checks deliberately use direct STUN; privacy is checked separately below.
+block-webrtc-leak = false
 
 [Host]
 sluice-static.test = 10.9.8.7
@@ -68,6 +82,44 @@ compare() {
   done < <(fails_of logs/tun-split.txt)
 }
 
+test_privacy() {
+section "address discovery protection, including cached UDP flows"
+sed -i '' 's/block-webrtc-leak = false/block-webrtc-leak = true/' t86.conf
+check "address discovery protection reloads without named guards" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
+iface=$(physical)
+sudo tcpdump -U -n -i "$iface" 'udp and dst host 203.0.113.10 and dst port 43210' -w logs/privacy-udp.pcap > logs/privacy-capture.txt 2>&1 &
+capture_pid=$!
+sleep 1
+python3 -I - <<'PYPROBE'
+import socket, time
+stun = bytes.fromhex("000100002112a442") + bytes(12)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.sendto(b"ordinary-first-packet", ("203.0.113.10", 43210))
+time.sleep(0.5)
+s.sendto(stun, ("203.0.113.10", 43210))
+s.sendto(stun, ("203.0.113.10", 3478))
+try: socket.create_connection(("203.0.113.10", 3478), timeout=2).close()
+except OSError: pass
+s.close()
+time.sleep(1)
+PYPROBE
+stop_capture
+frames=$(sudo tcpdump -nnr logs/privacy-udp.pcap 2>/dev/null | wc -l | tr -d ' ')
+check "a cached direct UDP flow sends its ordinary packet but never the later STUN" "[ '$frames' = 1 ]" "captured $frames UDP packets"
+check "both native TCP and UDP standard-port discovery are rejected" "api /v1/connections | python3 -I -c 'import json,sys; rows=[c for c in json.load(sys.stdin) if c.get(\"target\") == \"203.0.113.10:3478\" and c.get(\"rule\") == \"WEBRTC\" and c.get(\"outbound\") == \"REJECT\"]; assert {\"TCP\", \"UDP\"} <= {c.get(\"network\") for c in rows}'"
+sed -i '' 's/block-webrtc-leak = true/block-webrtc-leak = false/' t86.conf
+check "disabling discovery protection reloads without restarting the core" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
+
+}
+
+if [ "${1:-}" = --privacy-only ]; then
+  check "enhanced mode starts for privacy checks" "start '$here/t86.conf'"
+  test_privacy
+  kill "$watchdog" 2>/dev/null
+  echo "$fails privacy check(s) failed."
+  exit "$fails"
+fi
+
 section "baseline: the same profile in one root process"
 sudo "$core" run "$here/t86.conf" > logs/root-run.log 2>&1 &
 for _ in $(seq 60); do curl -s -m 2 "http://127.0.0.1:$port/v1/status" | grep -q '"ready":true' && break; sleep 0.5; done
@@ -95,6 +147,8 @@ check "the DNS journal belongs to root" "[ \"\$(stat -f %Su /var/tmp/sluice-dns-
 section "enhanced mode through netops"
 ./tun-check.sh > logs/tun-split.txt 2>&1; cat logs/tun-split.txt
 compare
+
+test_privacy
 
 section "only root sees these"
 sudo curl -s -m 10 -o /dev/null https://www.iana.org/

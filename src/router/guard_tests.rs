@@ -366,6 +366,26 @@ fn toggling_guard_switches_keeps_guarded_connections_while_routing_changes_rerou
 }
 
 #[test]
+fn changing_webrtc_protection_recreates_cached_direct_flows_both_ways_without_named_guards() {
+    for before in [false, true] {
+        let make = |on: bool| Router::new(&Config::parse(&format!("[Egress Guard]\nblock-webrtc-leak = {on}\n[Rule]\nFINAL,DIRECT\n")).unwrap()).unwrap();
+        let old = make(before);
+        let new = make(!before);
+        let live = |network, target: &str, outbound: &str| crate::live::register(crate::live::ConnMeta {
+            network, target: target.into(), src: Some("127.0.0.1:30000".into()), outbound: outbound.into(), ..Default::default()
+        });
+        let udp = live("UDP", "discovery.example:10000", "DIRECT");
+        let tcp = live("TCP", "discovery.example:3478", "DIRECT");
+        let ordinary = live("TCP", "web.example:443", "DIRECT");
+        let proxied = live("UDP", "discovery.example:3478", "SomeProxy");
+        new.reroute_privacy_changes(&old);
+        assert!(udp.is_closed() && tcp.is_closed());
+        assert!(!ordinary.is_closed() && !proxied.is_closed());
+        for c in [udp, tcp, ordinary, proxied] { crate::live::unregister(c.id); }
+    }
+}
+
+#[test]
 fn changing_only_a_rule_policy_reroutes_guarded_connections() {
     let before = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
     let after = Router::new(&Config::parse(&CONFIG.replace("FINAL,DIRECT", "FINAL,AI")).unwrap()).unwrap();

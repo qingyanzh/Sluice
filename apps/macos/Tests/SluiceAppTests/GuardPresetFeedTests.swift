@@ -38,6 +38,33 @@ final class GuardPresetFeedTests: XCTestCase {
         XCTAssertTrue(feed.presets.values.flatMap(\.domains).allSatisfy(GuardPresetFeed.isDomain))
     }
 
+    func testMuseCoversItsAccountLoginAndSharedResourcesAndUpdatesOldGuards() throws {
+        let muse = EgressGuardPreset.builtIn.first { $0.id == "muse" }!
+        let covered = { (host: String, domains: [String]) in domains.contains { host == $0 || host.hasSuffix("." + $0) } }
+        for host in ["muse.ai", "api.muse.ai", "api.meta.ai", "accountscenter.meta.com", "auth.meta.com",
+                     "work.meta.com", "www.facebook.com", "graph.facebook.com", "accountscenter.instagram.com", "auth.oculus.com", "secure.oculus.com"] {
+            XCTAssertTrue(covered(host, muse.domains), host)
+        }
+        for host in ["static.xx.fbcdn.net", "connect.facebook.net", "lookaside.fbsbx.com", "scontent.cdninstagram.com",
+                     "auth.oculus.com", "www.messenger.com", "web.whatsapp.com", "www.threads.com"] {
+            XCTAssertTrue(covered(host, muse.domains), "Meta-owned resource must be protected even without a recent Muse visit: \(host)")
+        }
+        XCTAssertFalse(covered("meta.com.attacker.example", muse.domains))
+        XCTAssertFalse(covered("notmeta.com", muse.domains))
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../website/guard/presets.json").standardized
+        let data = try Data(contentsOf: url)
+        let feed = try JSONDecoder().decode(GuardPresetFeed.Feed.self, from: data)
+        XCTAssertEqual(Set(feed.presets["muse"]!.domains), Set(muse.domains))
+        XCTAssertEqual(Set(feed.presets["muse"]!.companions ?? []), Set(muse.companions))
+        GuardPresetFeed.accept(data, remember: false)
+        let old = EgressGuardSettings("[Egress Guard]\nmuse = domains=\"muse.ai,meta.ai\", policy=Proxy, expect-ip=203.0.113.1\n").entries[0]
+        let next = try XCTUnwrap(GuardPresetFeed.reconciled(old, with: muse, feed: GuardPresetFeed.entry(for: "muse"))).entry
+        XCTAssertTrue(Set(next.domains).isSuperset(of: muse.domains))
+        XCTAssertTrue(Set(next.companions).isSuperset(of: muse.companions))
+        XCTAssertEqual(next.policy, old.policy)
+        XCTAssertEqual(next.expect, old.expect)
+    }
+
     func testAddressesAreNotDomains() {
         // Fake IPs and Google addresses were once reported as hosts for an admin to approve.
         for address in ["198.18.0.46", "142.251.154.1", "10.0.0.1", "::1"] {

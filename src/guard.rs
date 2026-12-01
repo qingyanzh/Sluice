@@ -221,7 +221,7 @@ pub struct GuardConfig {
     /// Enhanced mode routes IPv6 into the tunnel even on a network that has none yet, so IPv6
     /// that appears later (a new Wi-Fi, wake) cannot go around Sluice. Not tied to strict mode.
     pub block_ipv6_bypass: bool,
-    /// WebRTC's STUN/TURN over UDP (how a browser learns its public address) never goes
+    /// WebRTC's STUN/TURN (UDP, or detected/standard-port TCP) (how a browser learns its public address) never goes
     /// DIRECT: it takes the proxy or is refused. Not tied to strict mode.
     pub block_webrtc_leak: bool,
 }
@@ -243,10 +243,16 @@ pub fn is_webrtc_discovery(port: u16) -> bool {
 /// which address it comes from. Sites run STUN and TURN on ports of their own (TURN often on
 /// 443), so the port alone does not tell. Indications and responses are not asked for.
 pub fn is_stun_request(data: &[u8]) -> bool {
+    is_stun_request_prefix(data) && usize::from(u16::from_be_bytes([data[2], data[3]])) == data.len() - 20
+}
+
+/// TCP may contain several STUN messages in a single read. The header alone is sufficient
+/// to refuse address discovery before forwarding any of it; partial headers are not enough.
+pub fn is_stun_request_prefix(data: &[u8]) -> bool {
     if data.len() < 20 || data[0] & 0xC0 != 0 || data[4..8] != [0x21, 0x12, 0xA4, 0x42] { return false; }
     let length = usize::from(u16::from_be_bytes([data[2], data[3]]));
     let kind = u16::from_be_bytes([data[0], data[1]]);
-    length % 4 == 0 && length == data.len() - 20 && kind & 0x0110 == 0
+    length % 4 == 0 && kind & 0x0110 == 0
 }
 
 /// A web browser's process (its helpers and every WebKit view's processes included): where a
@@ -2111,6 +2117,9 @@ mod tests {
         let mut c = GuardConfig::default();
         c.set(r#"claude = apps="exe:claude-tool,com.anthropic.claudefordesktop", domains="anthropic.com,claude.ai", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
         c.set(r#"mail = apps="exe:mail-tool", ports="993", domains="mail.example", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        let presets: serde_json::Value = serde_json::from_str(include_str!("../website/guard/presets.json")).unwrap();
+        let list = |key: &str| presets["presets"]["muse"][key].as_array().map(|v| v.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+        c.set(&format!("muse = domains=\"{}\", companions=\"{}\", policy=P, expect-ip=203.0.113.0/28", list("domains"), list("companions"))).unwrap();
         let g = Guard::new(c);
         let t0 = Instant::now();
         let (tool, mail, browser, other) = ("/Users/x/bin/claude-tool", "/Users/x/bin/mail-tool", "/Users/x/bin/agree-browser", "/Users/x/bin/agree-other");
@@ -2129,6 +2138,10 @@ mod tests {
             g.expected_guard(&meta, t0).map(|(i, _)| i)
         };
         route("claude.ai:443", None, Some(browser)); // the browser has used Claude just now
+        assert_eq!(route("static.xx.fbcdn.net:443", None, Some(browser)), Some(2), "Meta-owned resources do not depend on a recent visit");
+        assert_eq!(route("accountscenter.meta.com:443", None, Some(browser)), Some(2));
+        assert_eq!(route("static.xx.fbcdn.net:443", None, Some(browser)), Some(2));
+        assert_eq!(route("static.xx.fbcdn.net:443", None, Some(other)), Some(2), "another browser must not disclose its IP to Meta either");
         let cases: &[(&str, Option<&str>, Option<&str>)] = &[
             ("claude.ai:443", None, None), ("api.anthropic.com:443", None, Some(other)), ("ANTHROPIC.COM.:443", None, None),
             ("notanthropic.com:443", None, None), ("160.79.104.9:443", None, None), ("160.79.106.1:443", None, None),
@@ -2145,6 +2158,11 @@ mod tests {
             // A domain whose hello names another guarded service: the carried name decides,
             // for the audit too (found by the property test below).
             ("claude.ai:443", Some("mail.example"), None), ("mail.example:993", Some("api.anthropic.com"), Some(mail)),
+            ("accountscenter.meta.com:443", None, Some(browser)), ("auth.meta.com:443", None, None),
+            ("www.instagram.com:443", None, None), ("auth.oculus.com:443", None, None),
+            ("static.xx.fbcdn.net:443", None, Some(browser)), ("static.xx.fbcdn.net:443", None, Some(other)),
+            ("edge.example:443", Some("accountscenter.meta.com"), Some(browser)),
+            ("connect.facebook.net:443", None, Some(browser)), ("meta.com.attacker.example:443", None, None),
         ];
         for (target, name, path) in cases {
             assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");

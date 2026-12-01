@@ -525,6 +525,8 @@ static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = 
 /// The two halves of the IPv6 space: routed into the tunnel while the network has IPv6, held
 /// back as blackholes on it while it has none.
 pub const HELD_IPV6: [&str; 2] = ["::/1", "8000::/1"];
+/// More specific than the normal halves: stay in place throughout a replacement or failure.
+pub const IPV6_BARRIER: [&str; 4] = ["::/2", "4000::/2", "8000::/2", "c000::/2"];
 
 /// What enhanced mode does with IPv6. It follows the physical network (`ipv6net`) for as long
 /// as enhanced mode runs, both ways and in place: the Mac must never look more IPv6-capable
@@ -579,6 +581,8 @@ struct Ipv6Routes {
     /// The egress interface whose scoped IPv6 default route we added (for Sluice's own IPv6).
     scoped: Option<String>,
     held: Vec<String>,
+    barrier: Vec<String>,
+    link_address: bool,
     address: Option<&'static str>,
 }
 
@@ -592,7 +596,7 @@ impl Ipv6Routes {
             tun: tun.to_string(), egress: egress.to_string(), hold_when_absent: plan.capture_ipv6, refuse: plan.refuse_ipv6,
             included: plan.included6.clone(), excluded: plan.excluded6.clone(), mode: Ipv6Mode::Off,
             tracker: Default::default(), gateway: None, captured: Vec::new(), excluded_added: Vec::new(),
-            scoped: None, held: Vec::new(), address: None,
+            scoped: None, held: Vec::new(), barrier: Vec::new(), link_address: false, address: None,
         }
     }
 
@@ -603,7 +607,7 @@ impl Ipv6Routes {
         let reach = self.tracker.observe(on_egress && usable, now);
         let target = Ipv6Mode::for_reach(self.mode, reach, self.hold_when_absent, self.refuse);
         let gateway = if on_egress { physical.router6.clone() } else { None };
-        if target == self.mode && (target != Ipv6Mode::Captured || gateway.is_none() || gateway == self.gateway) { return Ok(None); }
+        if target == self.mode && self.barrier.is_empty() && !(target == Ipv6Mode::Off && self.link_address) && (target != Ipv6Mode::Captured || gateway.is_none() || gateway == self.gateway) { return Ok(None); }
         if target != self.mode {
             info!("IPv6 {} -> {}: the network on {} {}", self.mode.name(), target.name(), self.egress,
                   if target == Ipv6Mode::Captured { "has IPv6" } else if self.refuse && reach != crate::ipv6net::Reach::Absent { "has IPv6, but the profile turns it off" }
@@ -615,44 +619,66 @@ impl Ipv6Routes {
         Ok(Some(target))
     }
 
-    /// Undoes the current mode and puts `mode` in place. On a failure what was done is undone
-    /// and the mode is `Off`, so the next reading tries again.
+    /// Change only under a complete barrier. If any operation fails, keep the barrier and
+    /// the unfinished ownership records: the next maintenance round retries safely.
     fn enter(&mut self, mode: Ipv6Mode, gateway: Option<String>, run: &mut Run) -> Result<()> {
-        self.leave(run);
         let result = (|| -> Result<()> {
-            match mode {
-                Ipv6Mode::Captured => {
-                    let gateway = gateway.clone().ok_or_else(|| anyhow!("IPv6 is usable but has no router"))?;
-                    let tun = self.tun.clone();
-                    run("ifconfig", &[&tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
-                    self.address = Some(TUN_ADDR6);
-                    if scoped_default6(&self.egress, &gateway, &mut *run)? == ScopedRouteChange::Added { self.scoped = Some(self.egress.clone()); }
-                    for net in HELD_IPV6.iter().map(|n| n.to_string()).chain(self.included.clone()) {
-                        run("route", &["-n", "add", "-inet6", "-net", &net, "-interface", &tun])?;
-                        self.captured.push(net);
+            let unfinished_off = mode == Ipv6Mode::Off && (!self.captured.is_empty() || !self.held.is_empty()
+                || !self.excluded_added.is_empty() || self.scoped.is_some() || self.address.is_some());
+            let same = !unfinished_off && mode == self.mode && (mode != Ipv6Mode::Captured || gateway == self.gateway);
+            if !same {
+                if mode != Ipv6Mode::Off {
+                    if !self.link_address {
+                        run("ifconfig", &[&self.tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
+                        self.link_address = true;
                     }
-                    for net in self.excluded.clone() {
-                        run("route", &["-n", "add", "-inet6", "-net", &net, &gateway])?;
-                        self.excluded_added.push(net);
-                    }
-                }
-                Ipv6Mode::Held => {
-                    let tun = self.tun.clone();
-                    run("ifconfig", &[&tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
-                    self.address = Some(TUN_LINK6);
-                    for net in HELD_IPV6 {
-                        run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &tun, "-blackhole"])?;
-                        self.held.push(net.to_string());
+                    for net in IPV6_BARRIER {
+                        if !self.barrier.iter().any(|n| n == net) {
+                            run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &self.tun, "-blackhole"])?;
+                            self.barrier.push(net.to_string());
+                        }
                     }
                 }
-                Ipv6Mode::Off => {}
+                self.mode = Ipv6Mode::Off;
+                self.clear_mode(run)?;
+                match mode {
+                    Ipv6Mode::Captured => {
+                        let gateway = gateway.as_ref().ok_or_else(|| anyhow!("IPv6 is usable but has no router"))?;
+                        run("ifconfig", &[&self.tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
+                        self.address = Some(TUN_ADDR6);
+                        if scoped_default6(&self.egress, gateway, &mut *run)? == ScopedRouteChange::Added { self.scoped = Some(self.egress.clone()); }
+                        for net in HELD_IPV6.iter().map(|n| n.to_string()).chain(self.included.clone()) {
+                            run("route", &["-n", "add", "-inet6", "-net", &net, "-interface", &self.tun])?;
+                            self.captured.push(net);
+                        }
+                        for net in self.excluded.clone() {
+                            run("route", &["-n", "add", "-inet6", "-net", &net, gateway])?;
+                            self.excluded_added.push(net);
+                        }
+                    }
+                    Ipv6Mode::Held => {
+                        for net in HELD_IPV6 {
+                            run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &self.tun, "-blackhole"])?;
+                            self.held.push(net.to_string());
+                        }
+                    }
+                    Ipv6Mode::Off => {}
+                }
+                self.mode = mode;
+                self.gateway = if mode == Ipv6Mode::Captured { gateway } else { None };
+            }
+            while let Some(net) = self.barrier.last() {
+                run("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun])?;
+                self.barrier.pop();
+            }
+            if mode == Ipv6Mode::Off && self.link_address {
+                run("ifconfig", &[&self.tun, "inet6", TUN_LINK6, "delete"])?;
+                self.link_address = false;
             }
             Ok(())
         })();
         match result {
             Ok(()) => {
-                self.mode = mode;
-                self.gateway = if mode == Ipv6Mode::Captured { gateway } else { None };
                 crate::capability::set("ipv6", mode.name(), match mode {
                     Ipv6Mode::Captured => format!("{} via {}", self.egress, self.gateway.as_deref().unwrap_or("-")),
                     Ipv6Mode::Held if self.refuse => "the profile turns IPv6 off; held back so apps use IPv4".to_string(),
@@ -662,20 +688,40 @@ impl Ipv6Routes {
                 Ok(())
             }
             Err(error) => {
-                self.leave(run);
-                self.mode = Ipv6Mode::Off;
-                self.gateway = None;
-                crate::capability::set("ipv6", "error", format!("{error:#}"));
+                crate::capability::set("ipv6", "error", format!("IPv6 replacement failed; existing protection retained: {error:#}"));
                 Err(error.context(format!("IPv6 {}", mode.name())))
             }
         }
+    }
+
+    /// Unlike shutdown, a replacement must retain every failed deletion for the next retry.
+    fn clear_mode(&mut self, run: &mut Run) -> Result<()> {
+        for routes in [&mut self.captured, &mut self.held] {
+            while let Some(net) = routes.last() {
+                run("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun])?;
+                routes.pop();
+            }
+        }
+        while let Some(net) = self.excluded_added.last() {
+            run("route", &["-n", "delete", "-inet6", "-net", net])?;
+            self.excluded_added.pop();
+        }
+        if let Some(iface) = &self.scoped {
+            run("route", &["-n", "delete", "-inet6", "-ifscope", iface, "-net", "default"])?;
+            self.scoped = None;
+        }
+        if let Some(address) = self.address {
+            run("ifconfig", &[&self.tun, "inet6", address, "delete"])?;
+            self.address = None;
+        }
+        Ok(())
     }
 
     /// The `route` arguments that remove every route the current mode added.
     fn route_deletes(&mut self) -> Vec<Vec<String>> {
         let mut commands = Vec::new();
         let own = |net: String, tun: &str| vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net, "-interface".into(), tun.to_string()];
-        for net in self.captured.drain(..).chain(self.held.drain(..)) { commands.push(own(net, &self.tun)); }
+        for net in self.captured.drain(..).chain(self.held.drain(..)).chain(self.barrier.drain(..)) { commands.push(own(net, &self.tun)); }
         for net in self.excluded_added.drain(..) { commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net]); }
         if let Some(iface) = self.scoped.take() {
             commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
@@ -683,18 +729,7 @@ impl Ipv6Routes {
         commands
     }
 
-    /// Removes what the current mode put in place, the tunnel's address included.
-    fn leave(&mut self, run: &mut Run) {
-        for args in self.route_deletes() {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            if let Err(e) = run("route", &args) { warn!("IPv6: route {}: {e:#}", args.join(" ")); }
-        }
-        if let Some(address) = self.address.take() {
-            let tun = self.tun.clone();
-            if let Err(e) = run("ifconfig", &[&tun, "inet6", address, "delete"]) { warn!("IPv6: remove {address} from {tun}: {e:#}"); }
-        }
-        self.mode = Ipv6Mode::Off;
-    }
+
 }
 
 /// Puts enhanced mode's IPv6 in the mode the network calls for now (the first reading counts at
@@ -1133,18 +1168,18 @@ mod tests {
                 Ok(String::new())
             }
             fn take(&mut self) -> Vec<String> { std::mem::take(&mut self.commands) }
+            fn take_mode(&mut self) -> Vec<String> {
+                self.take().into_iter().filter(|c| !c.contains("/2 ") && !c.contains("inet6 fe80::1 ")).collect()
+            }
         }
         fn net(router6: Option<&str>) -> PhysicalNetwork {
             PhysicalNetwork { interface: "en0".into(), router: Some("10.152.0.1".parse().unwrap()), router6: router6.map(String::from), dns: Vec::new() }
         }
         fn plan(hold: bool) -> RoutePlan { RoutePlan { capture_ipv6: hold, ..Default::default() } }
-        const HELD: [&str; 4] = ["ifconfig utun6 inet6 fe80::1 prefixlen 64",
-                                 "route -n add -inet6 -net ::/1 -interface utun6 -blackhole",
-                                 "route -n add -inet6 -net 8000::/1 -interface utun6 -blackhole",
-                                 ""];
-        const UNHOLD: [&str; 3] = ["route -n delete -inet6 -net ::/1 -interface utun6",
-                                   "route -n delete -inet6 -net 8000::/1 -interface utun6",
-                                   "ifconfig utun6 inet6 fe80::1 delete"];
+        const HELD: [&str; 2] = ["route -n add -inet6 -net ::/1 -interface utun6 -blackhole",
+                                 "route -n add -inet6 -net 8000::/1 -interface utun6 -blackhole"];
+        const UNHOLD: [&str; 2] = ["route -n delete -inet6 -net 8000::/1 -interface utun6",
+                                   "route -n delete -inet6 -net ::/1 -interface utun6"];
 
         /// The network WeChat failed on: a router advertising an IPv6 default route but no
         /// prefix. Enhanced mode used to read the route as "has IPv6", capture IPv6 and never
@@ -1161,7 +1196,7 @@ mod tests {
             // Start: a router, no address.
             assert_eq!(state.follow(&net(router), false, at(0), &mut run).unwrap(), Some(Ipv6Mode::Held));
             drop(run);
-            assert_eq!(rec.take(), HELD[..3]);
+            assert_eq!(rec.take_mode(), HELD);
             // An address arrives: nothing until it has held for the settle time.
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(state.follow(&net(router), true, at(2), &mut run).unwrap(), None);
@@ -1173,22 +1208,22 @@ mod tests {
                              "route -n add -inet6 -ifscope en0 -net default fe80::434:cfff:fe2f:2964%en0",
                              "route -n add -inet6 -net ::/1 -interface utun6",
                              "route -n add -inet6 -net 8000::/1 -interface utun6"].map(String::from));
-            assert_eq!(rec.take(), expected);
+            assert_eq!(rec.take_mode(), expected);
             // The router moves (another access point): the routes follow it.
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(state.follow(&net(Some("fe80::777%en0")), true, at(40), &mut run).unwrap(), Some(Ipv6Mode::Captured));
             drop(run);
-            assert!(rec.take().iter().any(|c| c == "route -n add -inet6 -ifscope en0 -net default fe80::777%en0"));
+            assert!(rec.take_mode().iter().any(|c| c == "route -n add -inet6 -ifscope en0 -net default fe80::777%en0"));
             // The address goes (the network now advertises no prefix): held again at once.
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(state.follow(&net(router), false, at(42), &mut run).unwrap(), Some(Ipv6Mode::Held));
             drop(run);
-            let mut expected: Vec<String> = ["route -n delete -inet6 -net ::/1 -interface utun6",
-                                             "route -n delete -inet6 -net 8000::/1 -interface utun6",
+            let mut expected: Vec<String> = ["route -n delete -inet6 -net 8000::/1 -interface utun6",
+                                             "route -n delete -inet6 -net ::/1 -interface utun6",
                                              "route -n delete -inet6 -ifscope en0 -net default",
                                              "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"].map(String::from).to_vec();
-            expected.extend(HELD[..3].iter().map(|c| c.to_string()));
-            assert_eq!(rec.take(), expected);
+            expected.extend(HELD.iter().map(|c| c.to_string()));
+            assert_eq!(rec.take_mode(), expected);
             // Stopping removes the held routes.
             assert_eq!(state.route_deletes().len(), 2);
         }
@@ -1201,7 +1236,7 @@ mod tests {
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Captured));
             drop(run);
-            let commands = rec.take();
+            let commands = rec.take_mode();
             assert!(commands.contains(&"route -n add -inet6 -net 2001:db8::/32 fe80::1%en0".to_string()), "{commands:?}");
             let deletes = state.route_deletes();
             assert_eq!(deletes.len(), 4, "two halves, the excluded route and the scoped default: {deletes:?}");
@@ -1220,7 +1255,7 @@ mod tests {
             assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(60), &mut run).unwrap(), Some(Ipv6Mode::Captured));
             assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(62), &mut run).unwrap(), Some(Ipv6Mode::Off));
             drop(run);
-            assert!(rec.take().last().is_some_and(|c| c == "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"));
+            assert!(rec.take_mode().last().is_some_and(|c| c == "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"));
             assert!(state.route_deletes().is_empty());
         }
 
@@ -1232,7 +1267,7 @@ mod tests {
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Held));
             drop(run);
-            assert_eq!(rec.take(), HELD[..3]);
+            assert_eq!(rec.take_mode(), HELD);
             let mut off = Ipv6Routes::new("utun6", "en0", &RoutePlan { refuse_ipv6: true, ..Default::default() });
             let mut run = |p: &str, a: &[&str]| rec.run(p, a);
             assert_eq!(off.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), None, "bypass blocking off: nothing");
@@ -1267,25 +1302,84 @@ mod tests {
             assert_eq!(state.follow(&other, true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Held));
         }
 
-        /// A command that fails undoes what was done and leaves IPv6 off, so the next reading
-        /// tries again rather than keeping half a mode.
+        /// A failed replacement must retain the complete barrier and retry without claiming
+        /// a partially installed mode is ready.
         #[test]
-        fn a_failed_switch_is_undone_and_tried_again() {
+        fn a_failed_switch_retains_the_barrier_and_is_tried_again() {
             let mut rec = Recorder { commands: Vec::new(), fail_on: Some("8000::/1") };
             let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
             let t0 = Instant::now();
-            {
-                let mut run = |p: &str, a: &[&str]| rec.run(p, a);
-                assert!(state.follow(&net(None), false, t0, &mut run).is_err());
-            }
+            assert!(state.follow(&net(None), false, t0, &mut |p, a| rec.run(p, a)).is_err());
             assert_eq!(state.mode, Ipv6Mode::Off);
-            let commands = rec.take();
-            assert!(commands.ends_with(&["route -n delete -inet6 -net ::/1 -interface utun6".to_string(), "ifconfig utun6 inet6 fe80::1 delete".to_string()]),
-                    "{commands:?}");
+            assert_eq!(state.barrier.len(), 4, "all IPv6 stays blocked after the failure");
+            assert_eq!(state.held, ["::/1"], "partial installation stays owned for cleanup");
             rec.fail_on = None;
-            let mut run = |p: &str, a: &[&str]| rec.run(p, a);
-            assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(2), &mut run).unwrap(), Some(Ipv6Mode::Held));
+            assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(2), &mut |p, a| rec.run(p, a)).unwrap(), Some(Ipv6Mode::Held));
+            assert!(state.barrier.is_empty());
+            assert_eq!(state.held.len(), 2);
         }
+
+        #[test]
+        fn replacing_ipv6_routes_installs_a_barrier_before_removing_any_protection() {
+            let mut rec = Recorder { commands: Vec::new(), fail_on: None };
+            let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+            let at = Instant::now();
+            state.follow(&net(Some("fe80::1%en0")), true, at, &mut |p, a| rec.run(p, a)).unwrap();
+            rec.take();
+            state.follow(&net(None), false, at + Duration::from_secs(1), &mut |p, a| rec.run(p, a)).unwrap();
+            let commands = rec.take();
+            let first_delete = commands.iter().position(|c| c.contains(" delete ")).unwrap();
+            for part in ["::/2", "4000::/2", "8000::/2", "c000::/2"] {
+                let barrier = format!("route -n add -inet6 -net {part} -interface utun6 -blackhole");
+                assert!(commands[..first_delete].contains(&barrier), "{part} unprotected during replacement: {commands:?}");
+            }
+        }
+
+        /// Model the routing table after EVERY successful command, injecting one failure at
+        /// every operation in both directions, including barrier installation and removal.
+        #[test]
+        fn ipv6_stays_covered_at_every_step_and_after_every_failure() {
+            use std::{cell::Cell, collections::HashSet};
+            for from_usable in [false, true] {
+                for fail_at in 0..24 {
+                    let mut state = Ipv6Routes::new("utun6", "en0", &plan(true));
+                    let at = Instant::now();
+                    let router = net(Some("fe80::9%en0"));
+                    let absent = net(None);
+                    let mut routes = HashSet::<String>::new();
+                    let step = Cell::new(0);
+                    let checking = Cell::new(false);
+                    let mut run = |p: &str, a: &[&str]| -> anyhow::Result<String> {
+                        if p == "netstat" { return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into()); }
+                        if checking.get() {
+                            step.set(step.get() + 1);
+                            if step.get() == fail_at { anyhow::bail!("injected failure"); }
+                        }
+                        if p == "route" && a.contains(&"-interface") {
+                            let dest = a[a.iter().position(|s| *s == "-net").unwrap() + 1];
+                            if a.contains(&"add") { assert!(routes.insert(dest.to_string()), "duplicate route: {dest}"); }
+                            if a.contains(&"delete") { assert!(routes.remove(dest), "forgot a deletion: {dest}"); }
+                        }
+                        if checking.get() {
+                            for (half, quarters) in [("::/1", ["::/2", "4000::/2"]), ("8000::/1", ["8000::/2", "c000::/2"])] {
+                                assert!(routes.contains(half) || quarters.iter().all(|q| routes.contains(*q)),
+                                    "gap: from usable {from_usable}, fail at {fail_at}, step {}, {p} {a:?}, routes {routes:?}", step.get());
+                            }
+                        }
+                        Ok(String::new())
+                    };
+                    state.follow(if from_usable { &router } else { &absent }, from_usable, at, &mut run).unwrap();
+                    if !from_usable { state.follow(&router, true, at + Duration::from_secs(1), &mut run).unwrap(); }
+                    checking.set(true);
+                    let _ = state.follow(if from_usable { &absent } else { &router }, !from_usable, at + Duration::from_secs(20), &mut run);
+                    state.follow(if from_usable { &absent } else { &router }, !from_usable, at + Duration::from_secs(22), &mut run).unwrap();
+                    assert_eq!(state.mode, if from_usable { Ipv6Mode::Held } else { Ipv6Mode::Captured });
+                    assert!(state.barrier.is_empty());
+                    assert_eq!(state.route_deletes().len(), if from_usable { 2 } else { 3 });
+                }
+            }
+        }
+
     }
 
     #[test]

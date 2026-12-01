@@ -651,6 +651,19 @@ impl Router {
         if closed > 0 { info!("egress guard: the guards or routing changed; closed {closed} guarded connection(s) to reconnect and be checked again"); }
     }
 
+    /// Existing UDP associations keep their router. Recreate direct discovery-capable flows
+    /// when this option changes, including when there are no named guards at all.
+    pub(crate) fn reroute_privacy_changes(&self, old: &Router) {
+        if self.guard.config.block_webrtc_leak == old.guard.config.block_webrtc_leak { return; }
+        for c in crate::live::active() {
+            if !matches!(old.outbounds.get(&c.meta.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_))) { continue; }
+            let (Ok(target), Some(source)) = (Target::parse_authority(&c.meta.target, 443), c.meta.src.as_deref().and_then(|s| s.parse().ok())) else { continue; };
+            let proto = crate::rule::Proto::parse(c.meta.network).unwrap_or(crate::rule::Proto::Tcp);
+            let discovery = matches!(proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) || crate::guard::is_webrtc_discovery(target.port);
+            if discovery && ConnInfo::new(proto, Some(source), None, target.port).is_local_client() { crate::live::close(c.id); }
+        }
+    }
+
     pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
 
     fn same_rules(&self, old: &Router) -> bool {
@@ -704,8 +717,10 @@ impl Router {
         }
         // The guarded path is boxed: every caller embeds this future, and the checks (probes
         // through a node) are large; the unguarded path stays inline.
-        if self.guard.is_empty() { return self.decide_unguarded(target, ctx).await; }
-        Box::pin(self.decide_guarded(target, ctx)).await
+        let mut d = if self.guard.is_empty() { self.decide_unguarded(target, ctx).await? }
+            else { Box::pin(self.decide_guarded(target, ctx)).await? };
+        self.protect_address_discovery(target, ctx, &mut d);
+        Ok(d)
     }
 
     async fn decide_guarded(&self, target: &Target, ctx: &ConnInfo) -> Result<Decision> {
@@ -756,9 +771,14 @@ impl Router {
         let target = &resolved;
         let started = std::time::Instant::now();
         let mut d = self.decide_with(target, ctx).await?;
-        if self.webrtc_would_leak(target, ctx, &d).await {
-            // A browser asks a STUN/TURN server over UDP which address it comes from, and tells
-            // the page. Sent DIRECT that is the real address; through the proxy it is the node's.
+        d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
+        d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
+        self.log_decision(target, ctx, &mut d).await;
+        Ok(d)
+    }
+
+    fn protect_address_discovery(&self, target: &Target, ctx: &ConnInfo, d: &mut Decision) {
+        if self.webrtc_would_leak(target, ctx, &d.outbound) {
             warn!("refused {} {target} DIRECT: WebRTC address discovery would reveal the real IP (block-webrtc-leak)", ctx.proto.name());
             d.notes.push(crate::conns::Note::new("rejected").detail(format!("{} would have gone DIRECT; WebRTC would learn the real IP from it", d.rule)));
             d.rule = "WEBRTC".into();
@@ -766,10 +786,6 @@ impl Router {
             d.outbound = "REJECT".into();
             d.path = vec!["REJECT".into()];
         }
-        d.timing.rule_ms = Some(started.elapsed().as_millis() as u64);
-        d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
-        self.log_decision(target, ctx, &mut d).await;
-        Ok(d)
     }
 
     async fn log_decision(&self, target: &Target, ctx: &ConnInfo, d: &mut Decision) {
@@ -882,6 +898,8 @@ impl Router {
             candidates.retain(|c| c == "REJECT" || self.guard.allows(index, c));
             if candidates.is_empty() { candidates.push("REJECT".into()); }
         }
+        // A smart group's failed proxy must not turn address discovery into a direct retry.
+        candidates.retain(|candidate| !self.webrtc_would_leak(target, ctx, candidate));
         let smart = d.path.iter().any(|name| self.group(name).is_some_and(|g| matches!(g.kind, GroupKind::Smart { .. })));
         let family = self.exit_family(&d);
         let mut stream = None;
