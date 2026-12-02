@@ -43,7 +43,7 @@
 | 哪些网卡是隧道 | 内核 `policy::is_tunnel` | 系统扩展应改经 FFI | 已删除 NE 前缀副本，FFI 共用 policy |
 | fake IP 与目标还原 | 内核 `fakeip::Pool`、`Router::destination` | 所有入口 | 已统一 |
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
-| 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一（`expected_guard` 与路由决定有一致性测试） |
+| 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一；UDP 的 `DatagramPermit` 在队列同步移交时核对网络、地址族与探测证据；`expected_guard` 与路由决定有一致性测试 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router / Guard，DNS 重建 HTTPS 记录 | `/v1/guard`、路由追踪；应用只显示 | 配置许可、静态能力和实际检测分开 |
 | 当前配置的节点范围 | 内核订阅展开 `AllNodes`，`Config.scoped_node_options` | `use=*`、Router 全局候选；停机预览按 NodeScope 与目录生成 | 缺省全部，空节为空；显式规则/策略引用保留 |
 | 要告诉用户的问题 | 内核 `problem` 代码，应用 `NoticeCatalog` 文案 | `/v1/problems`、事件 `problems` | 已统一 |

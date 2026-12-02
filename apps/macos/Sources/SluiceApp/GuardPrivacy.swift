@@ -52,11 +52,11 @@ enum GuardPrivacyText {
         default: return L("内核未提供 UDP 能力")
         }
         switch exit?.state {
-        case "verified": return L("UDP 出口已验证，与 TCP 一致")
+        case "verified": return L("UDP 探测出口与 TCP 样本一致")
         case "mismatch": return L("UDP 出口不匹配，已拦截")
         case "unstable": return L("UDP 出口不稳定，已拦截")
         case "leak": return L("UDP 使用本机出口，已拦截")
-        case "failed": return L("UDP 出口检测失败，使用 TCP")
+        case "failed": return L("UDP 出口检测失败，已拦截")
         case "expired": return L("UDP 出口验证已过期")
         case "checking": return L("正在检测 UDP 出口")
         default: return L("支持 UDP，出口尚未验证")

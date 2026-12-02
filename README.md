@@ -419,6 +419,18 @@ on the same route retain the previous address, marked as a previous result. Stan
 DIRECT checks bind their probe sockets to the default interface and exclude fake-IP
 DNS, avoiding re-entry into an already running Sluice tunnel. No OS settings change.
 
+The loopback soak benchmark samples Linux resources from `/proc` and macOS resources
+from `ps` and `/dev/fd`. Invalid readings stop the run instead of becoming zero.
+Guarded UDP keeps its own sampled exit evidence and checks a revocable permit after
+asynchronous preparation, at the transport queue handoff. Client closure cancels pending
+preparation. STUN samples describe their probe path, not every business destination;
+UDP remains blocked by default.
+
+The independent protocol matrix includes pinned Hysteria v1, juicity and sing-box
+sing-mux references, records UDP payload sizes, and preserves failed or missing cases.
+Run `cargo test --test soak_sampling` to check the sampler; long-run execution and
+monitoring follow [the Linux handoff](docs/muse-linux-testing.md).
+
 ## Documentation
 
 Start at the [documentation overview](docs/README.md) (Chinese): the map of every document,

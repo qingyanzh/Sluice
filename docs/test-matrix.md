@@ -80,6 +80,8 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立 24／72 小时跟进见 [Linux 执行手册](muse-linux-testing.md)。交接不等于测试已运行。
 
+长跑资源采样回归：`rustc --edition=2021 --test tests/soak_sampling.rs -o /absolute/private/soak-sampling-tests` 后运行该二进制；也随 `cargo test --test soak_sampling` 执行。Linux 主入口核对 `/proc` 状态与 task 目录，macOS 保留 ps；真实子进程资源增量、无效读数与超时回收均有回归。平台和结果分别记录，开发机短测不替代 Muse Linux 原生验收。24/72 小时由 Muse 全程每 15 分钟检查，掉线按执行手册恢复。
+
 **当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮截图与文档工作不重新执行协议矩阵。
 
 | 证据 | 已验证范围 | 不能据此声称 |
@@ -101,6 +103,12 @@ python3 scripts/ci/download_protocol_refs.py --output /absolute/private/test-roo
 python3 scripts/ci/protocol_interop.py --core /absolute/path/sluice --tools /absolute/private/test-root/tools --output /absolute/private/results --ssr-source /absolute/path/original-shadowsocksr
 python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /absolute/private/urls.json --output /absolute/private/live-results --reference /absolute/private/test-root/tools/sing-box
 ```
+
+本轮新参考含 Hysteria v1.3.5（`hysteria1`，同版本 `hashes.txt` 校验）、juicity v0.5.0 及 sing-box 1.14.4 H1/sing-mux。空过滤或全部缺参考非零退出，初始化/清理异常仍保存结果，负向请求失败后再次检查参考存活。每项结果包含 `udp_sizes`；所有正向用例继续验证 32/1024/4096（既有明示参考限制除外），不通过改为小包消除失败。
+
+UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::tests` 与 `inbound::tests`：先占满实际 transport 通道，再撤销 TCP、换网/relay、刷新 TCP/UDP 证据或关闭客户端，恢复等待后旧包不得移交；正常许可仍可发送。挂起 SOCKS 建关联再换网应拒绝并关闭控制连接；过期证据不能提交；两个守护同出口/目标键隔离。它们验证内核移交边界，不证明已提交 OS 数据可撤回，也不证明所有目标公网出口一致。说明文案的浅深色、正常/窄宽度已复用 `guard-protocols` 夹具。
+
+本轮17项新用例13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；旧H1/obfs的大包阻塞和juicity/cubic的2048截断保留FAIL，具体上游源码与恢复条件见 `development.md` 最新记录。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 
 参考版本固定在下载脚本中，明确支持 Linux/amd64 与 macOS/arm64，未知平台拒绝下载；Snell 4/5 没有对应 macOS 资产时记录缺失。`reference-versions.json` 保存该次调用的来源与 SHA-256：有上游发布摘要则核对，没有则明确记为官方 HTTPS 来源与本地摘要，不冒充上游校验；使用 `--only` 重试应另用目录并保留原清单。`test_protocol_refs.py` 覆盖平台映射、摘要不符不覆盖程序、压缩包重名拒绝、弱校验标记及失效正向控制不能产生负向 PASS。
 

@@ -1064,6 +1064,8 @@ impl Guard {
 
     /// A connection through `node` failed: check it again soon, still trusting it meanwhile.
     pub fn mark_stale(&self, index: usize, node: &str) {
+        // The checked instant also identifies in-flight UDP permits.
+        let _generation = self.network_generation();
         if let Some(e) = self.exits.lock().get_mut(&(index, node.to_string())) {
             if let Some(earlier) = Instant::now().checked_sub(self.config.recheck / 2) { e.checked = e.checked.min(earlier); }
         }
