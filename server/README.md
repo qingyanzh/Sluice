@@ -59,6 +59,8 @@ The existing account-service sweeper also enforces analytics retention at startu
 
 Report downloads use an ASCII fallback plus an encoded UTF-8 filename, including for names containing controls. Import-compatibility summaries ignore nonpositive counters and saturate totals. Admin endpoints share one authorization check.
 
+Order CSV exports share the console list's status, search, plan, Beijing date range and sorting rules, with the existing 100,000-record cap. Lifetime-only license edits allow a zero-seat, zero-expiry term; positive term seats still require an expiry.
+
 A full rate-limit identity table is pruned at most once per second. New-identity floods retain live quotas and cannot trigger a full-table scan on every rejected request.
 
 Key hashing and verification run in a shared pool of two blocking workers with at most sixteen queued requests. A full queue returns 429 with a retry hint. Cancelling an HTTP request keeps the worker reservation until its Argon2 computation finishes. The timing-equalization hash is initialized there too.

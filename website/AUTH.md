@@ -160,6 +160,12 @@ Additional admin response fields and list ordering:
 - `GET /v1/admin/orders/find`: `sort=email|amount|status|created` and `dir=asc|desc` apply
   before pagination. Equal values preserve the default newest-first order; unknown columns
   keep the default. Totals still cover the entire filtered match.
+- `GET /v1/admin/orders.csv` uses the same `status`, `q`, `plan`, Beijing `from`/`to`,
+  `sort` and `dir` as `/orders/find`, exporting the matching set rather than one page
+  (the existing 100,000-record limit applies).
+- Admin license edits accept `seats=0, expires=0` for a license with no term, including
+  lifetime-only seats. Positive term seats still require a positive expiry; negative
+  expiry values are rejected.
 
 A device sign-in for a Mac new to the account fails with `seats_full` (403) when every seat
 is taken, and with `trial_used` when the account is on a trial and that Mac already used a trial under another account. Account IDs are never reused after deletion: the transactional identity allocator is migrated above both existing IDs and historical trial markers. Entitlements are computed from an append-only ledger of purchases, admin changes, extensions and refunds. Any recorded purchase can be refunded in any order; remaining purchases replay their original plan/mode and payment time. An absolute admin edit keeps its explicit values; an extension remains relative. Legacy orders whose effects cannot be reconstructed are marked `manual_review: true` in order list/detail responses and the admin console, and automatic refund returns `refund_conflict` (409). Migration preserves the current entitlement for these accounts. Payment/refund state, ledger entries and the projected license commit atomically. Confirming or refunding twice returns `order_state` (409). The license token is `base64url(json).base64url(ed25519 signature)`; the JSON has

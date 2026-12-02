@@ -23,6 +23,34 @@ fn service() -> Arc<Service> {
     })
 }
 
+#[tokio::test]
+async fn admin_review_export_matches_filters_and_lifetime_without_term_is_valid() {
+    let s = service();
+    let key = sign_up(&s, "admin@example.com").await;
+    let token = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
+    let account = s.store.account("admin@example.com").unwrap().unwrap();
+    let start = sluice_server::manage::day_start("2026-11-01").unwrap();
+    for (id, plan, at) in [("MATCH", "year", start), ("OTHER_PLAN", "lifetime", start), ("OLD", "year", start - 1)] {
+        s.store.create_order(id, account.id, plan, "add", 1, 3600, "CNY", at, None).unwrap();
+    }
+    let query = "status=&plan=year&from=2026-11-01&to=2026-11-30";
+    let list = get(&s, &format!("/v1/admin/orders/find?{query}"), &token).await;
+    assert_eq!(list.json["orders"].as_array().unwrap().len(), 1);
+    let (status, bytes, _) = call_raw(&s, "GET", &format!("/v1/admin/orders.csv?{query}"), vec![], Some(&token), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let csv = String::from_utf8(bytes).unwrap();
+    assert!(csv.contains("\"MATCH\""));
+    assert!(!csv.contains("OTHER_PLAN") && !csv.contains("\"OLD\""), "{csv}");
+    let path = "/v1/admin/accounts/admin@example.com/license";
+    let r = call(&s, "POST", path, Some(json!({"kind":"paid", "seats":0, "expires":0, "lifetime_seats":2})), Some(&token), "en").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["lifetime_seats"], 2);
+    assert!(r.json["term"].is_null());
+    for (seats, expires) in [(1, 0), (0, -1)] {
+        assert_eq!(call(&s, "POST", path, Some(json!({"kind":"paid", "seats":seats, "expires":expires})), Some(&token), "en").await.status, StatusCode::BAD_REQUEST);
+    }
+}
+
 struct Reply { status: StatusCode, json: Value, cookie: Option<String>, retry_after: Option<String> }
 
 async fn call(s: &Arc<Service>, method: &str, path: &str, body: Option<Value>, token: Option<&str>, lang: &str) -> Reply {
