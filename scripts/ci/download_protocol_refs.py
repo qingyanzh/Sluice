@@ -3,7 +3,11 @@
 
 Only private task files are written. Unsupported vendor assets are recorded as
 missing, not downloaded for the wrong OS. Each artifact records the verification
-actually available: upstream digest, or official HTTPS with local digest only.
+actually available: upstream release digest, the release's own checksum file, or
+official HTTPS with a local digest only.
+
+Hysteria v1 is installed separately as `hysteria1` and checked against the
+`hashes.txt` published with v1.3.5; it never overwrites the Hysteria v2 reference.
 """
 import argparse
 import concurrent.futures
@@ -13,6 +17,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import tarfile
 import urllib.parse
 import urllib.request
@@ -48,6 +53,14 @@ LINUX_ITEMS = [
         "trusttunnel-v1.1.0-linux-x86_64.tar.gz",
         ["trusttunnel_endpoint"],
     ),
+    # juicity publishes official Linux and macOS builds; the archive ships both the
+    # server (`juicity-server`) and the client. Upstream release assets carry digests.
+    (
+        "juicity/juicity",
+        "v0.5.0",
+        "juicity-linux-x86_64.zip",
+        ["juicity-server"],
+    ),
 ]
 
 DARWIN_ASSETS = {
@@ -60,7 +73,17 @@ DARWIN_ASSETS = {
     "v2fly/v2ray-core": "v2ray-macos-arm64-v8a.zip",
     "shadowsocks/v2ray-plugin": "v2ray-plugin-darwin-arm64-v1.5.0.tar.gz",
     "TrustTunnel/TrustTunnel": "trusttunnel-v1.1.0-macos-universal.tar.gz",
+    "juicity/juicity": "juicity-macos-arm64.zip",
 }
+
+# Hysteria v1: the release's assets have no digests, so the download is checked
+# against the `hashes.txt` published with that same release.
+HYSTERIA1 = dict(
+    repo="apernet/hysteria",
+    tag="v1.3.5",
+    asset={"linux-amd64": "hysteria-linux-amd64", "darwin-arm64": "hysteria-darwin-arm64"},
+    binary="hysteria1",
+)
 
 
 def target(system, machine):
@@ -79,15 +102,21 @@ def items_for(destination):
     raise ValueError("unsupported reference target")
 
 
-def get(url):
-    for attempt in range(3):
+def get(url, attempts=3):
+    last = None
+    for _ in range(attempts):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "Sluice-protocol-verification"})
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return response.read()
-        except Exception:
-            if attempt == 2:
-                raise
+            with urllib.request.urlopen(request, timeout=120) as response:
+                data = response.read()
+                # A truncated transfer surfaces as a short body, not always an exception.
+                length = response.headers.get("Content-Length")
+            if length is not None and len(data) != int(length):
+                raise OSError(f"short read: {len(data)} of {length} bytes")
+            return data
+        except Exception as error:
+            last = error
+    raise last
 
 
 def unpack(asset_name, data, binary):
@@ -114,11 +143,18 @@ def unpack(asset_name, data, binary):
     return files
 
 
-def install(item, tools, fetch=get):
-    repo, tag, asset_name, binaries = item
+def _fetch_asset(repo, tag, asset_name, fetch=get):
     release_url = "https://api.github.com/repos/" + repo + "/releases/tags/" + urllib.parse.quote(tag, safe="")
     release = json.loads(fetch(release_url))
-    asset = next(a for a in release["assets"] if a["name"] == asset_name)
+    assets = {a["name"]: a for a in release.get("assets", [])}
+    if asset_name not in assets:
+        raise ValueError(repo + ": the release has no asset " + asset_name)
+    return assets[asset_name]
+
+
+def install(item, tools, fetch=get):
+    repo, tag, asset_name, binaries = item
+    asset = _fetch_asset(repo, tag, asset_name, fetch)
     data = fetch(asset["browser_download_url"])
     digest = hashlib.sha256(data).hexdigest()
     expected = asset.get("digest")
@@ -142,12 +178,57 @@ def install(item, tools, fetch=get):
                 sha256=digest, verification="upstream_digest" if expected else "official_https_local_digest_only", binaries=list(selected))
 
 
-def snell(version, destination, tools):
+def parse_hashes(text):
+    """`sha256sum`-style checksum file: hex digest, optional `*`, then the file's path."""
+    sums = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            raise ValueError("malformed SHA-256 checksum line")
+        name = PurePosixPath(parts[1].lstrip("*")).name
+        if name in sums:
+            raise ValueError("ambiguous checksum filename: " + name)
+        sums[name] = parts[0].lower()
+    return sums
+
+
+def hysteria1(destination, tools, fetch=get):
+    """The official Hysteria v1 server, checked against its own release's hashes.txt."""
+    if destination not in HYSTERIA1["asset"]:
+        return dict(vendor="apernet/hysteria", version=HYSTERIA1["tag"], status="MISSING_PLATFORM_ASSET",
+                    target=destination)
+    repo, tag, binary = HYSTERIA1["repo"], HYSTERIA1["tag"], HYSTERIA1["binary"]
+    asset_name = HYSTERIA1["asset"][destination]
+    release_url = "https://api.github.com/repos/" + repo + "/releases/tags/" + tag
+    release = json.loads(fetch(release_url))
+    assets = {a["name"]: a for a in release.get("assets", [])}
+    for required in (asset_name, "hashes.txt"):
+        if required not in assets:
+            raise ValueError(f"{repo} {tag}: the release has no {required}")
+    data = fetch(assets[asset_name]["browser_download_url"])
+    digest = hashlib.sha256(data).hexdigest()
+    expected = parse_hashes(fetch(assets["hashes.txt"]["browser_download_url"]).decode()).get(asset_name)
+    if not expected:
+        raise ValueError(f"{repo} {tag}: hashes.txt does not list {asset_name}")
+    if expected != digest:
+        # Never publish bytes the release's own checksum file rejects.
+        raise ValueError(f"{repo} {tag}: {asset_name} sha256 {digest} does not match hashes.txt ({expected})")
+    path = tools / binary
+    path.write_bytes(data)
+    path.chmod(0o700)
+    return dict(repository=repo, tag=tag, asset=asset_name, url=assets[asset_name]["browser_download_url"],
+                sha256=digest, verification="release_hashes_txt", binaries=[binary])
+
+
+
+def snell(version, destination, tools, fetch=get):
     if destination != "linux-amd64":
         return dict(vendor="Surge", version=version, status="MISSING_PLATFORM_ASSET", target=destination)
     name = "snell-server-v" + version + "-linux-amd64.zip"
     url = "https://dl.nssurge.com/snell/" + name
-    data = get(url)
+    data = fetch(url)
     files = unpack(name, data, "snell-server")
     path = tools / ("snell-server-" + version)
     path.write_bytes(files["snell-server"])
@@ -159,18 +240,18 @@ def snell(version, destination, tools):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--only", help="comma-separated repository names; default all")
+    parser.add_argument("--only", help="comma-separated repository names; hysteria1 selects only v1; apernet/hysteria selects both versions")
     args = parser.parse_args()
     destination = target(platform.system(), platform.machine())
     root = args.output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    root.chmod(0o700)
+    root.chmod(mode=0o700)
     tools = root / "tools"
     tools.mkdir(mode=0o700, exist_ok=True)
     items = items_for(destination)
-    if args.only:
-        wanted = set(args.only.split(","))
-        if wanted - {item[0] for item in items}:
+    wanted = set(args.only.split(",")) if args.only else None
+    if wanted:
+        if wanted - {item[0] for item in items} - {"hysteria1"}:
             parser.error("unknown reference repository")
         items = [item for item in items if item[0] in wanted]
     results = []
@@ -191,8 +272,15 @@ def main():
                 result = dict(vendor="Surge", version=version, error=str(error))
             results.append(result)
             print(json.dumps(result), flush=True)
+    if wanted is None or wanted & {"hysteria1", HYSTERIA1["repo"]}:
+        try:
+            result = hysteria1(destination, tools)
+        except Exception as error:
+            result = dict(repository=HYSTERIA1["repo"], version=HYSTERIA1["tag"], error=str(error))
+        results.append(result)
+        print(json.dumps(result), flush=True)
     (root / "reference-versions.json").write_text(json.dumps(dict(target=destination, artifacts=results), indent=2))
-    return 1 if any("error" in row for row in results) else 0
+    return 1 if any("error" in row or row.get("status") == "CONFIG_REJECTED" for row in results) else 0
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Exercise TLS fixture isolation with real loopback sockets, without a proxy."""
 import http.client
 import http.server
+import json
 from pathlib import Path
 import socket
 import ssl
@@ -8,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 import unittest
 
 from protocol_interop import Suite, TLSOrigin
@@ -103,6 +105,144 @@ class TLSOriginTests(unittest.TestCase):
                 for origin in suite.origins:
                     origin.shutdown()
                     origin.server_close()
+
+
+
+def contract_suite(root):
+    suite = object.__new__(Suite)
+    suite.root = root
+    suite.args = SimpleNamespace(output=root, tools=root, filter="")
+    suite.nodes, suite.results, suite.missing = [], [], []
+    suite.processes, suite.logs, suite.forwarders, suite.origins = [], [], [], []
+    suite.reference_processes = {}
+    suite.cert, suite.key = root / "cert.pem", root / "key.pem"
+    suite.env = {}
+    return suite
+
+
+class MatrixContractTests(unittest.TestCase):
+    def testQuicReferencesDoNotWaitForATcpPortAndExitedProcessesFail(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            live = Mock()
+            live.poll.return_value = None
+            dead = Mock(returncode=7)
+            dead.poll.return_value = 7
+            suite.reference_processes = {"live": live, "dead": dead}
+            suite.node("h1", "hysteria, 127.0.0.1, 9", process="live")
+            suite.node("jq", "juicity, 127.0.0.1, 9", process="dead")
+            with patch("protocol_interop.socket.create_connection", side_effect=AssertionError("QUIC was TCP-probed")):
+                suite.wait_references(timeout=0)
+            self.assertNotIn("reference_error", suite.nodes[0])
+            self.assertIn("exited with status 7", suite.nodes[1]["reference_error"])
+
+    def testNewCasesUseTheCoreMatrixAndEveryNegativeHasItsOwnPositive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.binary = lambda name: "/reference/" + name
+            suite.spawn = Mock()
+            with patch("protocol_interop.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout=b"", stderr=b"")):
+                suite.setup_singbox_mux()
+            suite.setup_hysteria_v1()
+            suite.setup_juicity()
+            names = {node["name"] for node in suite.nodes}
+            self.assertEqual(len(names), 15)
+            self.assertEqual(len(names), len(suite.nodes), "duplicate node names would share group selection")
+            self.assertTrue(all(node["udp"] and node["definition"] and node["process"] for node in suite.nodes))
+            from protocol_interop import NEGATIVE_CONTROLS
+            for node in suite.nodes:
+                if node["negative"]:
+                    self.assertIn(NEGATIVE_CONTROLS[node["name"]], names)
+            self.assertEqual({call.args[0] for call in suite.spawn.call_args_list},
+                             {"singbox-mux", "hysteria1", "hysteria1-obfs", "juicity"})
+            config = json.loads((suite.root / "singbox-mux.json").read_text())
+            self.assertTrue(all(inbound["multiplex"]["enabled"] for inbound in config["inbounds"]))
+            self.assertTrue(config["inbounds"][1]["multiplex"]["padding"])
+            self.assertTrue(all(node["udp_sizes"] == (32, 1024, 4096) for node in suite.nodes),
+                            "new references do not silently weaken the common datagram checks")
+
+    def testRejectedActualSingBoxConfigRetainsFailedCases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.binary = lambda name: "/reference/sing-box"
+            suite.spawn = Mock()
+            with patch("protocol_interop.subprocess.run", return_value=SimpleNamespace(returncode=1, stdout=b"", stderr=b"bad config")):
+                suite.setup_singbox_mux()
+            suite.spawn.assert_not_called()
+            self.assertEqual(len(suite.nodes), 8)
+            self.assertTrue(all(suite.reference_problem(node) for node in suite.nodes))
+            self.assertIn("bad config", (suite.root / "singbox-mux-check.log").read_text())
+
+    def testEmptyFilterAndNoReferencesCannotReportSuccess(self):
+        for has_node in (False, True):
+            with self.subTest(has_node=has_node), tempfile.TemporaryDirectory() as directory:
+                suite = contract_suite(Path(directory))
+                if has_node:
+                    suite.node("available", "ss, 127.0.0.1, 9")
+                suite.args.filter = "does-not-match"
+                suite.missing = ["hysteria1"]
+                for name in dir(suite):
+                    if name.startswith("setup_"):
+                        setattr(suite, name, lambda: None)
+                suite.start_core = Mock(side_effect=AssertionError("empty matrix must not start core"))
+                self.assertEqual(suite.run(), 1)
+                suite.start_core.assert_not_called()
+                rows = json.loads((suite.root / "results.json").read_text())
+                self.assertTrue(any(row["result"] == "FAIL" for row in rows))
+                self.assertIn(dict(name="hysteria1", result="MISSING_REFERENCE"), rows)
+
+    def testReferenceCrashAfterThePositiveControlIsNotARefusalPass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.args.filter = "^juicity-wrong-password$"
+            live = Mock(returncode=None)
+            live.poll.return_value = None
+            suite.reference_processes["jq"] = live
+            suite.node("juicity", "juicity, 127.0.0.1, 9", process="jq")
+            suite.node("juicity-wrong-password", "juicity, 127.0.0.1, 9", negative=True, process="jq")
+            for name in dir(suite):
+                if name.startswith("setup_"):
+                    setattr(suite, name, lambda: None)
+            suite.start_core = lambda: None
+            suite.select = lambda name: None
+            def request(path):
+                if suite.current_node["name"] == "juicity":
+                    return b"protocol interop ok"
+                live.returncode = 7
+                live.poll.return_value = 7
+                raise OSError("reference crashed")
+            suite.request = request
+            self.assertEqual(suite.run(), 1)
+            self.assertIn("reference failed during negative check", suite.results[0]["error"])
+            self.assertEqual(suite.results[0]["result"], "FAIL")
+
+    def testCleanupErrorsPreserveResultsAndContinueClosingOtherResources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            origin = Mock()
+            origin.shutdown.side_effect = OSError("shutdown failed")
+            suite.origins = [origin]
+            suite.setup_xray = Mock(side_effect=RuntimeError("setup failed"))
+            self.assertEqual(suite.run(), 1)
+            origin.server_close.assert_called_once()
+            rows = json.loads((suite.root / "results.json").read_text())
+            self.assertEqual([row["result"] for row in rows], ["FAIL", "FAIL"])
+            suite.cleanup = Mock(side_effect=RuntimeError("unexpected cleanup failure"))
+            suite.results = []
+            self.assertEqual(suite.run(), 1)
+            rows = json.loads((suite.root / "results.json").read_text())
+            self.assertEqual(rows[-1]["name"], "cleanup")
+            self.assertIn("unexpected cleanup failure", rows[-1]["error"])
+
+    def testSetupFailureStillSavesEvidenceAndReapsOwnedProcess(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            process = suite.spawn("owned", ["/bin/sh", "-c", "sleep 30"])
+            suite.setup_xray = Mock(side_effect=RuntimeError("broken setup"))
+            self.assertEqual(suite.run(), 1)
+            self.assertIsNotNone(process.poll())
+            rows = json.loads((suite.root / "results.json").read_text())
+            self.assertEqual(rows, [dict(name="suite", result="FAIL", error="broken setup")])
 
 
 if __name__ == "__main__":
