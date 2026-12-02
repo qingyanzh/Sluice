@@ -33,10 +33,12 @@ enum ClaudeDesktopSession {
     }
 
     static func open(profile id: UUID?, replacingCurrent: Bool) async throws {
+        try Task.checkCancellation()
         guard let url = AccountTool.claude.applicationURL else {
             throw Failure(message: "请先安装 Claude 桌面端")
         }
         if replacingCurrent { try await quitAndWait() }
+        try Task.checkCancellation()
         let layout = try layout()
         if !applications.isEmpty {
             // Already open on this account: bring it forward. Another account needs Claude closed.
@@ -63,6 +65,7 @@ enum ClaudeDesktopSession {
         // Every account's Code sessions then move into the folder Claude opens, so a session
         // left when one account ran out continues on this one.
         await gatherCodeSessions(into: opening, in: layout)
+        try Task.checkCancellation()
         let configuration = NSWorkspace.OpenConfiguration()
         if !arguments.isEmpty {
             configuration.arguments = arguments
@@ -80,6 +83,7 @@ enum ClaudeDesktopSession {
             if !app.isTerminated { _ = app.terminate() }
             throw Failure(message: "无法确认 Claude 已打开目标账号，请重试")
         }
+        try Task.checkCancellation()
         _ = app.activate()
     }
 
@@ -89,17 +93,22 @@ enum ClaudeDesktopSession {
     /// the folders as moving them does (nothing runs from them), waiting up to 10 s for what
     /// Claude started to exit.
     private static func gatherCodeSessions(into folder: URL, in layout: ClaudeDataLayout) async {
-        guard applications.isEmpty, ClaudeCodeSessions.enabled else { return }
+        guard !Task.isCancelled, applications.isEmpty, ClaudeCodeSessions.enabled else { return }
         let folders = layout.accountFolders
         let sessions = ClaudeCodeSessions(support: layout.support)
         // Claude's helpers and the Claude Code it started may take a moment to exit after it quits.
         var outcome: Result<ClaudeCodeSessions.Result, Error> = .success(.init())
         for attempt in 0..<20 {
-            outcome = await Task.detached(priority: .userInitiated) {
-                Result { try sessions.gather(into: folder, from: folders) }
-            }.value
+            guard !Task.isCancelled else { return }
+            let task = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                return Result { try sessions.gather(into: folder, from: folders) }
+            }
+            do { outcome = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() }) }
+            catch { return }
+            guard !Task.isCancelled else { return }
             guard case .failure(ClaudeDataLayout.Failure.inUse) = outcome, attempt < 19, applications.isEmpty else { break }
-            try? await Task.sleep(for: .milliseconds(500))
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
         }
         switch outcome {
         case .success(let result):
@@ -113,9 +122,15 @@ enum ClaudeDesktopSession {
     /// Claude Code it started to exit after Claude quits.
     private static func activate(_ id: UUID?, in layout: ClaudeDataLayout) async throws {
         for attempt in 0..<20 {
+            try Task.checkCancellation()
             // The checks before moving run `ps` and `lsof`: off the main thread, or the whole
             // app stops while they run (up to 20 times).
-            let outcome = await Task.detached(priority: .userInitiated) { Result { try layout.activate(id) } }.value
+            let task = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                return Result { try layout.activate(id) }
+            }
+            let outcome = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+            try Task.checkCancellation()
             do { return try outcome.get() }
             catch ClaudeDataLayout.Failure.inUse where attempt < 19 { try await Task.sleep(for: .milliseconds(500)) }
         }
@@ -146,9 +161,10 @@ enum ClaudeDesktopSession {
     /// folders could not be moved (nothing moved then).
     @discardableResult
     static func makeDefault(_ id: UUID?) async -> Bool {
-        guard applications.isEmpty, let layout = try? layout() else { return false }
+        guard !Task.isCancelled, applications.isEmpty, let layout = try? layout() else { return false }
         let moved: Bool
         do { try await activate(id, in: layout); moved = true } catch { moved = false }
+        guard !Task.isCancelled else { return false }
         await gatherCodeSessions(into: layout.claude, in: layout)
         return moved
     }
@@ -163,11 +179,13 @@ enum ClaudeDesktopSession {
     }
 
     private static func quitAndWait() async throws {
+        try Task.checkCancellation()
         for app in applications where !app.terminate() && !app.isTerminated {
             throw Failure(message: "Claude 未退出，请保存工作后重试")
         }
         let deadline = ContinuousClock.now + .seconds(30)
         while !applications.isEmpty {
+            try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {
                 throw Failure(message: "仍在等待 Claude 退出，请检查确认窗口")
             }
@@ -181,10 +199,12 @@ enum ClaudeDesktopSession {
         let locks = ClaudeDesktopPaths.storageDirectories(for: directory).map(storageLock)
         let pid = app.processIdentifier
         for _ in 0..<10 {
+            try Task.checkCancellation()
             guard !app.isTerminated else { return false }
             if await Task.detached(priority: .utility, operation: {
                 locks.contains { holdsLock(pid: pid, at: $0) }
             }).value {
+                try Task.checkCancellation()
                 return !app.isTerminated
             }
             try await Task.sleep(for: .seconds(1))

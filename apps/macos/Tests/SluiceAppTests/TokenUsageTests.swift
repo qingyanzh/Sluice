@@ -15,6 +15,119 @@ final class TokenUsageTests: XCTestCase {
         let data = line(["timestamp": "2026-11-15T10:00:00Z", "type": "event_msg", "payload": ["type": "token_count", "info": ["total_token_usage": ["input_tokens": 0, "cached_input_tokens": Int.max, "cache_write_input_tokens": Int.max]]]])
         XCTAssertEqual(TokenLogParser.codexLine(data, state: &state)?.counts.total, Int.max)
     }
+    func testLegacyMixedAccountBucketSurvivesRestartAndNewUsageIsIndependent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = root.appendingPathComponent("session.jsonl"), ledgerURL = root.appendingPathComponent("ledger.json")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let stamp = { ISO8601DateFormatter().string(from: $0) }
+        let first = now + 1, second = now + 2
+        let raw = line(codexTotal(stamp(first), input: 10, cached: 0, output: 0)) + Data([10])
+            + line(codexTotal(stamp(second), input: 30, cached: 0, output: 0)) + Data([10])
+        try raw.write(to: session)
+        let old = [TokenEvent(date:first, source:"codex", model:"未知模型", account:nil, id:nil, counts:.init(input:10), login:"email:a@test"),
+                   TokenEvent(date:second, source:"codex", model:"未知模型", account:nil, id:nil, counts:.init(input:20), login:"email:b@test")]
+        var file = TokenLedger.file(old, tool:.codex)
+        file.attributions = nil // An actual pre-migration ledger with one bucket, two logins.
+        var ledger = TokenLedger(); ledger.files[TokenLedger.key(session, tool:.codex)] = file
+        ledger.save(ledgerURL)
+        func scanner() -> TokenLogScanner {
+            TokenLogScanner(roots:[.init(tool:.codex,directory:root)], ledgerURL:ledgerURL,
+                            logins:{ .init(codexEmail:"new@test") })
+        }
+        for _ in 0..<2 {
+            let events = await scanner().scan(now:now+10)[.codex] ?? []
+            XCTAssertEqual(events.reduce(0) { $0 + $1.counts.total }, 30)
+            XCTAssertEqual(Set(events.compactMap(\.login)), ["email:a@test", "email:b@test"])
+        }
+        let handle = try FileHandle(forWritingTo:session)
+        try handle.seekToEnd(); try handle.write(contentsOf:line(codexTotal(stamp(now+3),input:35,cached:0,output:0))+Data([10])); try handle.close()
+        let appended = await scanner().scan(now:now+10)[.codex] ?? []
+        XCTAssertEqual(appended.reduce(0) { $0 + $1.counts.total }, 35)
+        XCTAssertEqual(appended.filter { $0.login == nil }.reduce(0) { $0 + $1.counts.total }, 5)
+    }
+
+    func testUnknownAttributionStaysUnknownAfterRestartAndTimelineChanges() async throws {
+        let at = Date(timeIntervalSince1970:1_800_000_000)
+        let original = TokenEvent(date:at,source:"claude-desktop",model:"m",account:nil,id:"msg",counts:.init(input:7))
+        let old = TokenLedger.file([original],tool:.claude)
+        var reread = original; reread.login = "desktop:new"
+        let restored = TokenLedger.preservingAttribution([reread],from:old,tool:.claude)
+        XCTAssertNil(restored.events.first?.login)
+        var replacement = reread
+        replacement = TokenEvent(date:at+1,source:replacement.source,model:replacement.model,account:nil,id:"different",counts:.init(input:3),login:replacement.login)
+        XCTAssertEqual(TokenLedger.preservingAttribution([replacement],from:old,tool:.claude).events.first { $0.id == "different" }?.login,"desktop:new")
+    }
+
+    func testLegacyMessageOwnerWinsOverAnEarlierResumedCopy() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        let original = root.appendingPathComponent("z-original.jsonl"), resumed = root.appendingPathComponent("a-resumed.jsonl")
+        let ledgerURL = root.appendingPathComponent("ledger.json")
+        let data = line(claudeMessage("msg_x",at:ISO8601DateFormatter().string(from:now))) + Data([10])
+        try data.write(to:original); try data.write(to:resumed)
+        var usage = try XCTUnwrap(TokenLogParser.claudeLine(data.dropLast()))
+        usage.login = "email:original@test"
+        var file = TokenLedger.file([usage],tool:.claude); file.attributions = nil
+        var ledger = TokenLedger(); ledger.files[TokenLedger.key(original,tool:.claude)] = file; ledger.save(ledgerURL)
+        for _ in 0..<2 {
+            let scanner = TokenLogScanner(roots:[.init(tool:.claude,directory:root)],ledgerURL:ledgerURL)
+            let events = await scanner.scan(now:now+10)[.claude] ?? []
+            XCTAssertEqual(events.reduce(0) { $0 + $1.counts.total },165)
+            XCTAssertEqual(events.first?.login,"email:original@test")
+        }
+    }
+
+    func testUnresolvedLegacyBucketsKeepTheirOriginalFacts() {
+        let date = Date(timeIntervalSince1970:1_800_000_000)
+        let a = TokenEvent(date:date,source:"cli",model:"m",account:"ws",id:nil,counts:.init(input:10),login:"email:a@test")
+        let b = TokenEvent(date:date+1,source:"cli",model:"m",account:"ws",id:nil,counts:.init(input:20),login:"email:b@test")
+        var legacy = TokenLedger.file([a,b],tool:.codex); legacy.attributions = nil
+        let partial = TokenLedger.preservingAttribution([a],from:legacy,tool:.codex)
+        XCTAssertEqual(partial.legacy,legacy.slots)
+        XCTAssertTrue(partial.events.isEmpty)
+        XCTAssertEqual(partial.pending.count,1)
+        let missing = TokenLedger.preservingAttribution([],from:legacy,tool:.codex)
+        XCTAssertEqual(missing.legacy,legacy.slots)
+        let modern = TokenLedger.file([a],tool:.codex)
+        let replacement = TokenLedger.preservingAttribution([b],from:modern,tool:.codex)
+        XCTAssertEqual(replacement.events.reduce(0) { $0 + $1.counts.total },30)
+        XCTAssertEqual(Set(replacement.events.compactMap(\.login)),["email:a@test","email:b@test"])
+    }
+
+    func testRemovingCodexCounterPrefixDoesNotCountTheSameRawRowAgain() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let session = root.appendingPathComponent("session.jsonl"), ledgerURL = root.appendingPathComponent("ledger.json")
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        let stamp = { ISO8601DateFormatter().string(from:$0) }
+        let first = line(codexTotal(stamp(now),input:100,cached:0,output:0))+Data([10])
+        let last = line(codexTotal(stamp(now+1),input:150,cached:0,output:0))+Data([10])
+        try (first+last).write(to:session)
+        func scanner() -> TokenLogScanner { TokenLogScanner(roots:[.init(tool:.codex,directory:root)],ledgerURL:ledgerURL) }
+        let before = await scanner().scan(now:now+10)[.codex] ?? []
+        XCTAssertEqual(before.map(\.counts.total),[100,50])
+        try last.write(to:session,options:.atomic)
+        for _ in 0..<2 {
+            let after = await scanner().scan(now:now+10)[.codex] ?? []
+            XCTAssertEqual(after.reduce(0) { $0 + $1.counts.total },150)
+            XCTAssertEqual(Set(after.map(\.counts.total)),[100,50])
+        }
+    }
+
+    func testIdenticalMetadataEventsKeepTheirMultiplicityAcrossReconciliation() {
+        let event = TokenEvent(date:Date(timeIntervalSince1970:1_800_000_000),source:"cli",model:"m",account:nil,id:nil,counts:.init(input:5))
+        let old = TokenLedger.file([event,event],tool:.codex)
+        XCTAssertEqual(old.attributions?.count,2)
+        let next = TokenLedger.preservingAttribution([event,event,event],from:old,tool:.codex)
+        XCTAssertEqual(next.events.count,3)
+        XCTAssertEqual(next.events.reduce(0) { $0 + $1.counts.total },15)
+    }
+
     private func line(_ object: [String: Any]) -> Data {
         try! JSONSerialization.data(withJSONObject: object)
     }
@@ -224,7 +337,7 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(cache.bufferedBytes, 0)
         try (line(codexTotal(at, input: 12, cached: 0, output: 0)) + Data([10])).write(to: session)
         events = await scanner.scan(now: now)
-        XCTAssertEqual(events[.codex]?.map(\.counts.total), [12], "truncation resets the offset and cumulative baseline")
+        XCTAssertEqual(events[.codex]?.map(\.counts.total), [12, 100, 80, 20], "truncation resets the parser baseline while the ledger keeps previously counted usage")
     }
 
     func testReportGroupsByDayWeekMonthSourceModelAndAccount() {

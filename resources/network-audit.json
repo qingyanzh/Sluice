@@ -148,9 +148,9 @@
         [
           "async",
           "check",
-          "let found = await Task.detached(priority: .utility) { tail().map { failures(in: $0, since: since) } ?? [] }.value",
+          "let reader = Task.detached(priority: .utility) {",
           1,
-          "9f0a8b46acebcb08d0090af41c381ee2f03fcad5910dbae4cd0d0327b662d231"
+          "693aa23ffcfa261ec770defbdf542cc202e3f0a70950168de1fb55fa73926dd8"
         ]
       ]
     },
@@ -180,31 +180,10 @@
       "sites": [
         [
           "async",
-          "align",
-          "Task { @MainActor in",
+          "run",
+          "tasks[key] = Task { @MainActor in",
           1,
-          "f5d53285003dd4b3699031602c2e4506deb44cee242742800d829f274afe6bb2"
-        ],
-        [
-          "async",
-          "launched",
-          "Task { @MainActor in",
-          1,
-          "8aebf0735d91b6441b398fd91321a2c007e799a1668e9c2937c1eec4718c4306"
-        ],
-        [
-          "async",
-          "start",
-          "Task { @MainActor in",
-          1,
-          "dcee1931cfade7e407417b124c121f6884a9c75247a173d28f9db33cf9e82e30"
-        ],
-        [
-          "async",
-          "start",
-          "Task { @MainActor in await ClaudeSessionSaveLog.check() }",
-          1,
-          "236638d39155c852382c07ce66f54b4681a05802b18db34b10d423d64dd796da"
+          "c25fc317b0194b05babf98f7a724a3553b49e34ecadab6761ec61a63000cd92f"
         ]
       ]
     },
@@ -215,9 +194,9 @@
         [
           "async",
           "activate",
-          "let outcome = await Task.detached(priority: .userInitiated) { Result { try layout.activate(id) } }.value",
+          "let task = Task.detached(priority: .userInitiated) {",
           1,
-          "de3a82a859ed64813f3fadc41ff06f6b27e8bea81251f02b4cb5f20b5294565f"
+          "e2d40b44e99aaed1ce5bbab237563fab97eb413fee5ecd88a8c7f0bc5edbc72b"
         ],
         [
           "async",
@@ -229,9 +208,9 @@
         [
           "async",
           "gatherCodeSessions",
-          "outcome = await Task.detached(priority: .userInitiated) {",
+          "let task = Task.detached(priority: .userInitiated) {",
           1,
-          "384e98a55ab82dfec739e4446cc4cf3d769f3c42808119a64bc9da3e7c828354"
+          "efc02acdad6b3599d4f79eb902e786f6d05212659af266c283819bff9e926369"
         ],
         [
           "async",

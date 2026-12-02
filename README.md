@@ -193,7 +193,7 @@ The main window's sidebar holds only the everyday pages, in three groups:
   flow window), **Nodes** (the node library: subscriptions, manual nodes and chains; add
   subscriptions, pasted nodes or files; usage and expiry), **Rules** (the ordered rule list, first
   match wins) and **Egress Guard** (see below).
-- **Extensions (扩展)**: **Account switching** (ChatGPT and Claude accounts, token usage with a compact headline total).
+- **Extensions (扩展)**: **Account switching** (ChatGPT and Claude accounts, token usage with a compact headline total). Token attribution survives log rereads and restarts; new CLI usage is not attributed from the login observed later. Codex uses the logged workspace and Claude desktop uses the account timeline. Disabling account switching cancels owned restore and delayed log tasks before further side effects.
 
 The profile switcher at the top opens the **Profile** page (edit the file; changes are validated
 with `sluice check` before saving and applied by hot reload; history and bundles). The bottom rows

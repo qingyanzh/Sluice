@@ -90,6 +90,7 @@ enum ClaudeQuotaAdvisor {
         refresher.claudeSuspended = true
         defer { inProgress = false; refresher.claudeSuspended = paused }
         try await ClaudeDesktopSession.open(profile: key == "default" ? nil : UUID(uuidString: key), replacingCurrent: replacingCurrent)
+        try Task.checkCancellation()
         UserDefaults.standard.set(key, forKey: "claudeDesktop.lastOpened")
     }
 

@@ -92,12 +92,14 @@ final class TokenUsageStore: ObservableObject {
     // MARK: accounts
 
     /// The saved ChatGPT account an event belongs to. The login Sluice noted when it read the
-    /// line comes first (the saved account with that email, or the email itself); older lines
-    /// fall back to the session's workspace (`creator_account_id`), which names an account only
+    /// line is retained only when it agrees with the workspace; other lines
+    /// use the session's workspace (`creator_account_id`), which names an account only
     /// when one saved login is in it.
     static func codexAccount(_ event: TokenEvent, accounts: [CodexAccount]) -> String? {
         if let email = TokenLogins.email(event.login) {
-            return accounts.first { !$0.usesAPIKey && $0.email.lowercased() == email }?.label ?? email
+            if let saved = accounts.first(where: { !$0.usesAPIKey && $0.email.lowercased() == email }),
+               event.account == nil || event.account == saved.workspace { return saved.label }
+            if event.account == nil { return email }
         }
         guard let id = event.account, !id.isEmpty else { return nil }
         let matches = accounts.filter { !$0.usesAPIKey && $0.workspace == id }
@@ -107,7 +109,12 @@ final class TokenUsageStore: ObservableObject {
 
     /// Whether an event is this saved ChatGPT account's.
     static func isCodexAccount(_ event: TokenEvent, _ account: CodexAccount, among accounts: [CodexAccount]) -> Bool {
-        if let email = TokenLogins.email(event.login) { return account.email.lowercased() == email }
+        guard !account.usesAPIKey else { return false }
+        if let email = TokenLogins.email(event.login),
+           let saved = accounts.first(where: { !$0.usesAPIKey && $0.email.lowercased() == email }),
+           event.account == nil || event.account == saved.workspace {
+            return account.id == saved.id
+        }
         return !account.workspace.isEmpty && event.account == account.workspace
             && accounts.filter({ !$0.usesAPIKey && $0.workspace == account.workspace }).count == 1
     }
@@ -119,6 +126,7 @@ final class TokenUsageStore: ObservableObject {
     static func claudeAccountKey(_ event: TokenEvent, timeline: ClaudeAccountTimeline, soleAccount: String? = nil) -> String? {
         if let key = TokenLogins.desktopKey(event.login) { return key }
         if let login = event.login, TokenLogins.email(login) != nil { return login }
+        if event.attributionRecorded == true { return nil }
         guard event.source == "claude-desktop" else { return nil }
         return soleAccount ?? timeline.account(at: event.date)
     }
