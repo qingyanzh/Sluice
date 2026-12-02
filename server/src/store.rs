@@ -1002,6 +1002,8 @@ impl Store {
         db.execute("DELETE FROM codes WHERE expires < ?1", [now])?;
         db.execute("DELETE FROM sessions WHERE expires < ?1", [now])?;
         drop(db);
+        self.sweep_visits(now)?;
+        crate::guard::sweep(self, now)?;
         self.sweep_reports(now)?;
         Ok(())
     }

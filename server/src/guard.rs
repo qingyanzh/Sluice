@@ -137,6 +137,19 @@ pub fn normalise(kind: &str, value: &str) -> Option<String> {
 
 // ---------- storage ----------
 
+/// Guard details expire even when installations stop reporting. The account
+/// service's existing sweeper calls this; writes use the same rule in their tx.
+fn sweep_db(db: &Connection, now: i64) -> rusqlite::Result<()> {
+    db.execute("DELETE FROM guard_reports WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    db.execute("DELETE FROM guard_usage WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    Ok(())
+}
+
+pub(crate) fn sweep(store: &Store, now: i64) -> anyhow::Result<()> {
+    sweep_db(&store.db(), now)?;
+    Ok(())
+}
+
 fn bump(db: &Connection, now: i64) -> rusqlite::Result<i64> {
     db.execute("UPDATE guard_revision SET revision = revision + 1, updated = ?1 WHERE id = 1", [now])?;
     db.query_row("SELECT revision FROM guard_revision WHERE id = 1", [], |r| r.get(0))
@@ -271,7 +284,7 @@ pub fn record_reports(store: &Store, device: &str, items: &[ReportItem], now: i6
         }
     }
     if !published.is_empty() { bump(&tx, now)?; }
-    tx.execute("DELETE FROM guard_reports WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    sweep_db(&tx, now)?;
     tx.commit()?;
     Ok(published)
 }
@@ -295,7 +308,7 @@ pub fn record_usage(store: &Store, device: &str, presets: &[UsageItem], now: i64
         tx.execute("INSERT INTO guard_usage (device, preset, route, last_seen) VALUES (?1, ?2, ?3, ?4)",
                    params![device, item.preset, item.route, now])?;
     }
-    tx.execute("DELETE FROM guard_usage WHERE last_seen < ?1", [now - REPORT_WINDOW])?;
+    sweep_db(&tx, now)?;
     tx.commit()?;
     Ok(())
 }
@@ -493,6 +506,19 @@ mod tests {
     use super::*;
 
     fn store() -> Store { Store::open(":memory:").unwrap() }
+
+    #[test]
+    fn scheduled_sweep_expires_inactive_guard_details() {
+        let store = store();
+        record_usage(&store, "old-device", &[UsageItem { preset:"claude".into(),route:true }], 1000).unwrap();
+        record_usage(&store, "new-device", &[UsageItem { preset:"claude".into(),route:false }], 2000).unwrap();
+        record_reports(&store, "old-device", &[ReportItem { preset:"claude".into(),kind:"host".into(),value:"unknown-vendor.example".into() }], 1000).unwrap();
+        store.sweep(1000 + REPORT_WINDOW + 1).unwrap();
+        let count: i64 = store.db().query_row("SELECT COUNT(*) FROM guard_usage", [], |r| r.get(0)).unwrap();
+        assert_eq!(count,1,"keep in-window records, remove only expired details");
+        let reports: i64 = store.db().query_row("SELECT COUNT(*) FROM guard_reports", [], |r| r.get(0)).unwrap();
+        assert_eq!(reports,0);
+    }
 
     #[test]
     fn usage_counts_installations_per_preset_and_a_new_report_replaces_the_old() {

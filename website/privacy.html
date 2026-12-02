@@ -48,6 +48,7 @@
           <li><b>共享发现</b>：守护中的服务新出现的应用标识和访问过的域名，用于更新所有人共用的守护预设。保存 30 天。</li>
           <li><b>使用统计</b>：每天一次，上报你启用了哪些服务的守护（例如 Claude、ChatGPT）以及是否接管路由，不含你自己添加的守护、节点、地址或流量。只用于决定预设的维护优先级，保存 30 天。</li>
         </ul>
+        <p>到期明细由账户服务在启动时及运行期间约每 10 分钟清理，无新上报也会执行；已发布的共享预设与审核决定继续保留。</p>
         <h2>崩溃报告与诊断信息</h2>
         <p>只有在你同意后，Sluice 应用才会发送以下内容：</p>
         <ul>
@@ -61,7 +62,7 @@
         <h2>我们不收集的信息</h2>
         <ul>
           <li>不使用第三方统计、广告或跟踪脚本，不设置除登录会话以外的 Cookie。</li>
-          <li>官网自己统计访问量：每次打开页面和点击下载各记一次，只保存每天的浏览数、访客数、各页面浏览数、来源网站（只记域名）和下载次数。区分访客用当天随机生成的密钥对地址和浏览器标识做摘要，次日连同密钥一并删除，之后无法追溯到任何人。不写 Cookie，不在浏览器里存任何东西。</li>
+          <li>官网自己统计访问量：每次打开页面和点击下载各记一次，聚合统计保存 400 天，包括每天的浏览数、访客数、各页面浏览数、来源网站（只记域名）和下载次数。区分访客用当天随机生成的密钥对地址和浏览器标识做摘要，跨日后连同密钥一并清理；账户服务运行时约每 10 分钟维护一次，无新访问也会清理，停机后在重新启动时维护。删除后无法从这些记录追溯到个人。不写 Cookie，不在浏览器里存任何东西。</li>
           <li>IP 地址只在内存中短暂用于限制请求频率，不写入数据库。</li>
           <li>服务器日志只记录请求路径、状态和耗时，不记录邮箱、密钥、验证码或会话令牌。</li>
         </ul>
@@ -101,6 +102,13 @@
           <li><b>Request records</b>: request IP addresses are kept briefly for rate limiting and are never linked to your network activity.</li>
           <li><b>Usage</b>: when the Sluice app syncs its license (about hourly), we record that this Mac was used that day and its app version, to understand how each version is used and how stable it is.</li>
         </ul>
+        <h2>Egress guard discoveries and usage sharing</h2>
+        <p>You can turn these off separately on the Egress Guard page. Submissions use a random installation ID, without an account, hardware identifier or stored IP address.</p>
+        <ul>
+          <li><b>Discoveries</b>: new application identifiers and contacted domains for guarded services, used to maintain shared guard presets. Details remain for 30 days.</li>
+          <li><b>Usage</b>: once a day, which preset services you guard and whether they take over routing. No custom guards, nodes, addresses or traffic are included. Used to prioritize preset maintenance; details remain for 30 days.</li>
+        </ul>
+        <p>Expired details are removed at account-service startup and about every ten minutes while running, even without new submissions. Published presets and review decisions are retained.</p>
         <h2>Crash reports and diagnostics</h2>
         <p>The Sluice app sends the following only with your consent:</p>
         <ul>
@@ -114,7 +122,7 @@
         <h2>What we don't collect</h2>
         <ul>
           <li>No third-party analytics, advertising or tracking scripts, and no cookies other than the sign-in session.</li>
-          <li>The site counts its own visits: each page opened and each download click is counted once, and only daily totals are kept — page views, visitors, views per page, referring sites (domain only) and downloads. Visitors are told apart by a digest of address and browser under a random key for that day; the key and the digests are deleted the next day, after which nothing leads back to anyone. No cookies, and nothing is stored in your browser.</li>
+          <li>The site counts its own visits: each page opened and each download click is counted once. Daily aggregates remain for 400 days: page views, visitors, views per page, referring sites (domain only) and downloads. Visitors are told apart by a digest of address and browser under a random key for that UTC day. After the day ends, keys and digests are removed by account-service maintenance, which runs about every ten minutes even without new visits, or on restart after downtime. Once removed, these records cannot identify a person. No cookies, and nothing is stored in your browser.</li>
           <li>IP addresses are held briefly in memory for rate limiting and never written to the database.</li>
           <li>Server logs record paths, status codes and timings, never email addresses, keys, codes or session tokens.</li>
         </ul>

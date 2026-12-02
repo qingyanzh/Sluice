@@ -20,6 +20,9 @@ use tower_http::services::{ServeDir, ServeFile};
 use crate::limit::Limiter;
 
 pub const MAX_BODY: usize = 16 * 1024;
+/// Total client-body reception budget, including uploads that keep trickling.
+/// The upstream client's timeout starts later and cannot bound this phase.
+const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 /// The app's version, which the account service records with daily activity.
 const APP_VERSION: &str = "x-sluice-version";
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -212,9 +215,10 @@ async fn proxy(
     // Report uploads (crash reports, diagnostics bundles) are the one large, non-JSON body.
     let report_upload = method == Method::POST && path == "v1/reports";
     let limit = if report_upload { crate::reports::MAX_REPORT } else { MAX_BODY };
-    let body: Bytes = match axum::body::to_bytes(req.into_body(), limit).await {
-        Ok(b) => b,
-        Err(_) => return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
+    let body: Bytes = match tokio::time::timeout(BODY_TIMEOUT, axum::body::to_bytes(req.into_body(), limit)).await {
+        Ok(Ok(b)) => b,
+        Ok(Err(_)) => return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
+        Err(_) => return gateway_error(StatusCode::REQUEST_TIMEOUT, "request_timeout", "Request body timed out"),
     };
     if method == Method::POST && !body.is_empty() && !report_upload
         && !headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"))
@@ -257,4 +261,48 @@ async fn proxy(
         Ok(bytes) => out.body(Body::from(bytes)).unwrap_or_else(|_| gateway_error(StatusCode::BAD_GATEWAY, "server_error", "Bad upstream reply")),
         Err(_) => gateway_error(StatusCode::BAD_GATEWAY, "server_error", "The account service is unavailable; try again later"),
     }
+}
+
+#[cfg(test)]
+mod body_deadline_tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    async fn pending_upload(endpoint: &str, trickle: bool) {
+        let path = std::env::temp_dir().join(format!("sluice-gateway-deadline-{}", crate::crypto::new_token()));
+        let gateway = router(Config {
+            site_dir: path.clone(), downloads_dir: path,
+            upstream: "http://127.0.0.1:9".into(), trust_forwarded: false,
+            https: false, auth_per_minute: 20, api_per_minute: 120,
+        });
+        let (mut sender, body) = http_body_util::Channel::<Bytes, std::convert::Infallible>::new(1);
+        let writer = tokio::spawn(async move {
+            loop {
+                // The quiet body stays pending past the intended 30-second
+                // deadline; the trickle sends progress without ever completing.
+                tokio::time::sleep(Duration::from_secs(if trickle { 2 } else { 35 })).await;
+                if sender.send_data(Bytes::from_static(b" ")).await.is_err() { return; }
+            }
+        });
+        let mut request = Request::builder().method(Method::POST).uri(endpoint)
+            .header(header::CONTENT_TYPE, "application/json").body(Body::new(body)).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127,0,0,1], 12345))));
+        let started = tokio::time::Instant::now();
+        let reply = tokio::time::timeout(Duration::from_secs(60), gateway.oneshot(request)).await
+            .expect("a pending client body must not hold a gateway task indefinitely").unwrap();
+        assert_eq!(reply.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(started.elapsed(), Duration::from_secs(30));
+        let bytes = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["error"], "request_timeout");
+        tokio::time::timeout(Duration::from_secs(6), writer).await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_body_that_never_finishes_has_a_deadline() { pending_upload("/api/v1/auth/session", false).await; }
+
+    #[tokio::test(start_paused = true)]
+    async fn trickling_data_does_not_extend_the_body_deadline() { pending_upload("/api/v1/auth/session", true).await; }
+
+    #[tokio::test(start_paused = true)]
+    async fn report_uploads_have_the_same_total_body_deadline() { pending_upload("/api/v1/reports", false).await; }
 }
