@@ -184,7 +184,8 @@
       case "POST /v1/orders": {
         const a = accounts[session.get("sluice.demo.email")];
         if (!a) throw new ApiError("unauthorized", T("err.session"));
-        const order = { id: "DEMO" + Date.now().toString(36).toUpperCase(), seats: body.seats, amount: { 1: 6000, 2: 10000, 3: 12000 }[body.seats], currency: "CNY", status: "pending", created: new Date().toISOString() };
+        const plan = body.plan || "year";
+        const order = { id: "DEMO" + Date.now().toString(36).toUpperCase(), seats: body.seats, plan, mode: body.mode || "add", amount: PRICES[plan]?.[body.seats], currency: "CNY", status: "pending", created: new Date().toISOString() };
         a.orders = [order, ...(a.orders || [])]; demo.save(accounts);
         return { order, payment_note: "" };
       }

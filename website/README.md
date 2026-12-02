@@ -1,12 +1,12 @@
 # Sluice website
 
 The official site: plain HTML, CSS and JavaScript with no build step, in Chinese and
-English, light and dark. Not deployed yet.
+English, light and dark. Demo orders use the purchase cards' existing price table and retain the selected yearly/lifetime plan.
 
 | Page | Purpose |
 |---|---|
 | `index.html` | Home: a live app window, key facts, features, a scroll-driven walkthrough (subscriptions → groups → rules → outbound), the rule-engine, proxy-chain, request-inspector, command-palette and network-switching demos, system proxy vs enhanced mode, the account extensions, a five-step getting-started timeline, protocols, accounts, FAQ. The demos live in `assets/home.js` and `assets/home.css`, which only this page loads. |
-| `download.html` | The three DMGs, install steps, requirements |
+| `download.html` | Native Apple Silicon and Intel DMGs, install steps, requirements |
 | `signup.html` | Create an account: email → code → account key |
 | `signin.html` | Sign in with email and account key |
 | `recover.html` | Issue a new key by email when the old one is lost |
