@@ -8,15 +8,15 @@ final class TokenLoginTests: XCTestCase {
                    counts: .init(input: 1, cacheRead: 0, cacheWrite: 0, output: 0), login: login)
     }
 
-    func testFreshLinesAreStampedWithTheSignedInAccount() {
+    func testCurrentLoginDoesNotProveWhoWroteTheLine() {
         let now = Date()
         var timeline = ClaudeAccountTimeline()
         _ = timeline.note("A", at: now.addingTimeInterval(-3600))
         let logins = TokenLogins.Snapshot(codexEmail: "x@a.com", claudeEmail: "c@a.com", timeline: timeline)
-        XCTAssertEqual(TokenLogins.stamp(event("cli", at: now.addingTimeInterval(-60)), tool: .claude, logins: logins, now: now), "email:c@a.com")
+        XCTAssertNil(TokenLogins.stamp(event("cli", at: now.addingTimeInterval(-60)), tool: .claude, logins: logins, now: now))
         XCTAssertNil(TokenLogins.stamp(event("cli", at: now.addingTimeInterval(-7200)), tool: .claude, logins: logins, now: now))
         XCTAssertEqual(TokenLogins.stamp(event("claude-desktop", at: now.addingTimeInterval(-600)), tool: .claude, logins: logins, now: now), "desktop:A")
-        XCTAssertEqual(TokenLogins.stamp(event("codex_cli_rs", at: now), tool: .codex, logins: logins, now: now), "email:x@a.com")
+        XCTAssertNil(TokenLogins.stamp(event("codex_cli_rs", at: now), tool: .codex, logins: logins, now: now))
     }
 
     @MainActor func testStampedLoginsDecideTheAccount() {
@@ -28,6 +28,27 @@ final class TokenLoginTests: XCTestCase {
         XCTAssertTrue(TokenUsageStore.isCodexAccount(event("c", at: .now, login: "email:w@a.com"), a, among: [a, b]))
         XCTAssertEqual(TokenUsageStore.claudeAccountKey(event("cli", at: .now, login: "email:c@a.com"), timeline: .init()), "email:c@a.com")
         XCTAssertEqual(TokenUsageStore.claudeAccountKey(event("claude-desktop", at: .now, login: "desktop:B"), timeline: .init()), "B")
+    }
+
+
+    @MainActor func testWorkspaceConflictsOverrideHistoricalEmailGuessesConsistently() {
+        let a = CodexAccount(id: "a", label: "A", email: "a@test", workspace: "ws-a")
+        let b = CodexAccount(id: "b", label: "B", email: "b@test", workspace: "ws-b")
+        let usage = event("cli", at: .now, login: "email:b@test", account: "ws-a")
+        XCTAssertEqual(TokenUsageStore.codexAccount(usage, accounts: [a, b]), "A")
+        XCTAssertTrue(TokenUsageStore.isCodexAccount(usage, a, among: [a, b]))
+        XCTAssertFalse(TokenUsageStore.isCodexAccount(usage, b, among: [a, b]))
+    }
+
+    @MainActor func testRecordedUnknownDoesNotFollowALaterDesktopTimelineOrSoleAccount() {
+        let now = Date(timeIntervalSince1970:1_800_000_000)
+        var timeline = ClaudeAccountTimeline()
+        _ = timeline.note("later",at:now-100)
+        var usage = event("claude-desktop",at:now)
+        usage.attributionRecorded = true
+        XCTAssertNil(TokenUsageStore.claudeAccountKey(usage,timeline:timeline,soleAccount:"only"))
+        let restored = TokenLedger.events(TokenLedger.file([usage],tool:.claude))
+        XCTAssertNil(TokenUsageStore.claudeAccountKey(restored[0],timeline:timeline,soleAccount:"only"))
     }
 
     func testTheLedgerKeepsTheLogin() throws {

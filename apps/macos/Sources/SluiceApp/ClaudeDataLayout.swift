@@ -97,6 +97,7 @@ struct ClaudeDataLayout {
     /// closed; refuses while anything runs from the folders involved. An account never opened
     /// has no folders: Claude creates them.
     func activate(_ id: UUID?) throws {
+        try Task.checkCancellation()
         let previous = current
         let incoming = Self.siblings.map { (sibling(slot(id), $0), sibling(claude, $0)) }.filter { exists($0.0) }
         // Already in place: nothing moves (the usual case each time Claude quits or Sluice starts).
@@ -115,7 +116,9 @@ struct ClaudeDataLayout {
         // A folder waiting under one account's name must carry that account's identity.
         if let waiting = incoming.first?.0, let tag = tag(of: waiting), tag.id != id { throw Failure.conflict(waiting.path) }
 
+        try Task.checkCancellation()
         guard !claudeRunning() else { throw Failure.inUse(claude.path) }
+        try Task.checkCancellation()
         writeTag(previous, in: claude)
         for (from, to) in outgoing { try fm.moveItem(at: from, to: to) }
         if let id { try id.uuidString.write(to: marker, atomically: true, encoding: .utf8) }

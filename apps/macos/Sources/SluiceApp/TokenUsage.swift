@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Tokens the coding tools used, read from their own session logs on this Mac:
 /// Codex (`~/.codex/sessions`, the ChatGPT app and the `codex` command) and Claude Code
@@ -7,7 +8,7 @@ import Foundation
 /// Only the lines that carry usage are decoded; conversation text is never read into a value.
 enum TokenTool: String, Sendable { case codex, claude }
 
-struct TokenCounts: Equatable, Sendable {
+struct TokenCounts: Codable, Equatable, Sendable {
     /// Input not served from the cache.
     var input = 0
     var cacheRead = 0
@@ -28,7 +29,7 @@ struct TokenCounts: Equatable, Sendable {
     static func += (a: inout TokenCounts, b: TokenCounts) { a = a + b }
 }
 
-struct TokenEvent: Equatable, Sendable {
+struct TokenEvent: Codable, Equatable, Sendable {
     let date: Date
     /// The log's own name for where it came from: Codex's `originator`, Claude's `entrypoint`.
     let source: String
@@ -39,23 +40,19 @@ struct TokenEvent: Equatable, Sendable {
     /// history into resumed sessions, so a message is counted once across all files.
     let id: String?
     let counts: TokenCounts
-    /// Who was signed in when Sluice read the line (`TokenLogins`): the logs name no login, so
-    /// Sluice notes it as it reads and keeps it in the ledger. Nil for lines read before Sluice
-    /// did this, or read too long after they were written to be sure.
+    /// Account evidence recorded for this event. New records use the Claude
+    /// desktop timeline; legacy email stamps are retained without reassigning them.
     var login: String? = nil
+    /// Stable raw usage-row identity; Codex deltas depend on preceding rows.
+    var recordID: String? = nil
+    /// nil only for old records whose attribution was never captured.
+    var attributionRecorded: Bool? = nil
 }
 
-/// The login each tool was using when Sluice read its logs. Neither tool writes the account into
-/// its session logs (Claude Code writes none; Codex only the workspace, which several logins can
-/// share), so the account is taken from the tool's own sign-in at the time a line is read: Sluice
-/// reads the appended lines every 5 minutes, so a fresh line was written under that login.
-///
-/// Values: `email:<address>` for a command-line login, `desktop:<key>` for the saved Claude
-/// account open in the Claude app (`ClaudeAccountTimeline`).
+/// Attribution evidence available while scanning. Current CLI sign-ins are
+/// deliberately not treated as evidence of earlier events. Claude desktop uses
+/// its existing account timeline; Codex uses creator_account_id at presentation.
 enum TokenLogins {
-    /// A line written longer ago than this, when first read, may predate a switch: not stamped.
-    static let freshness: TimeInterval = 20 * 60
-
     struct Snapshot: Sendable {
         var codexEmail: String?
         var claudeEmail: String?
@@ -64,9 +61,7 @@ enum TokenLogins {
 
     static func current(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                         defaults: UserDefaults = .standard) -> Snapshot {
-        Snapshot(codexEmail: codexEmail(home.appendingPathComponent(".codex/auth.json")),
-                 claudeEmail: claudeEmail(home.appendingPathComponent(".claude.json")),
-                 timeline: ClaudeAccountTimeline.load(defaults))
+        Snapshot(timeline: ClaudeAccountTimeline.load(defaults))
     }
 
     /// The login an event read now belongs to.
@@ -75,9 +70,9 @@ enum TokenLogins {
             // The Claude app's Code runs under the account open in the app, whenever it was.
             return logins.timeline.account(at: event.date).map { "desktop:" + $0 }
         }
-        guard now.timeIntervalSince(event.date) <= freshness else { return nil }
-        let email = tool == .codex ? logins.codexEmail : logins.claudeEmail
-        return email.map { "email:" + $0 }
+        // A login observed while scanning is not evidence of who wrote an older
+        // line, even within the polling interval. Codex keeps its workspace.
+        return nil
     }
 
     /// `~/.claude.json`: `oauthAccount.emailAddress`, the `claude` command's own login.
@@ -220,6 +215,7 @@ struct TokenLedger: Codable, Equatable, Sendable {
         var account: String?
         /// `TokenEvent.login`; absent in ledgers written before logins were noted.
         var login: String? = nil
+        var attributionRecorded: Bool? = nil
         var input: Int
         var cacheRead: Int
         var cacheWrite: Int
@@ -231,12 +227,85 @@ struct TokenLedger: Codable, Equatable, Sendable {
         var slots: [Slot]
         /// Claude: the message ids this file's tokens were counted under.
         var ids: [String]?
+        /// Exact usage events with their original evidence, including unknown.
+        /// Optional so ledgers from before this field continue to decode.
+        var attributions: [String: TokenEvent]? = nil
+        var legacySlots: [Slot]? = nil
+        var covered: Set<String>? = nil
+        var pendingLegacy: Set<String>? = nil
+        var eventOrder: [String]? = nil
     }
 
     var version = 1
     var files: [String: File] = [:]
 
     static let slotLength = 300
+
+    static func eventKey(_ event: TokenEvent) -> String {
+        if let identity = event.recordID { return String(event.date.timeIntervalSince1970) + "|" + identity }
+        let fields = [String(event.date.timeIntervalSince1970), event.source, event.model,
+                      event.account ?? "", event.id ?? "", String(event.counts.input),
+                      String(event.counts.cacheRead), String(event.counts.cacheWrite), String(event.counts.output)]
+        let data = Data(fields.map { String($0.utf8.count) + ":" + $0 }.joined().utf8)
+        return String(event.date.timeIntervalSince1970) + "|" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func identified(_ events: [TokenEvent]) -> [(key: String, event: TokenEvent)] {
+        var occurrences: [String: Int] = [:]
+        return events.map { event in
+            let key = eventKey(event), index = occurrences[key, default: 0]
+            occurrences[key] = index + 1
+            return (key + "|" + String(index), event)
+        }
+    }
+
+    /// Old aggregate slots are canonical history: their rows cannot be
+    /// attributed safely after the fact. Exact count prefixes mark covered rows;
+    /// unresolved buckets keep the old total and defer ambiguous new rows.
+    struct Attribution {
+        var events: [TokenEvent]
+        var legacy: [Slot] = []
+        var covered: Set<String> = []
+        var pending: Set<String> = []
+    }
+    static func attributionGroup(_ event: TokenEvent, tool: TokenTool) -> String {
+        let time = tool == .claude ? event.date.timeIntervalSince1970
+            : Double(Int(event.date.timeIntervalSince1970) / slotLength * slotLength)
+        let fields = [String(time), event.source, event.model, event.account ?? ""]
+        return fields.map { String($0.utf8.count) + ":" + $0 }.joined()
+    }
+    static func preservingAttribution(_ events: [TokenEvent], from old: File?, tool: TokenTool) -> Attribution {
+        guard let old else { return Attribution(events: events) }
+        let legacy = old.attributions == nil ? old.slots : old.legacySlots ?? []
+        let oldEvents = Self.events(File(tool: old.tool, slots: legacy, ids: nil))
+        let history = Dictionary(grouping: oldEvents, by: { attributionGroup($0, tool: tool) })
+        var migrated = Attribution(events: [], legacy: legacy, covered: old.covered ?? [],
+                                   pending: old.attributions == nil ? Set(history.keys) : old.pendingLegacy ?? [])
+        let identified = Self.identified(events)
+        let parsed = Dictionary(grouping: identified, by: { attributionGroup($0.event, tool: tool) })
+        for key in migrated.pending {
+            guard let saved = history[key], let candidates = parsed[key] else { continue }
+            let expected = saved.reduce(TokenCounts()) { $0 + $1.counts }
+            var total = TokenCounts(), prefix: [String] = []
+            for (identity, event) in candidates {
+                total += event.counts; prefix.append(identity)
+                if total == expected {
+                    migrated.covered.formUnion(prefix)
+                    migrated.pending.remove(key)
+                    break
+                }
+            }
+        }
+        var recorded = old.attributions ?? [:]
+        for (key, event) in identified where !migrated.covered.contains(key)
+            && !migrated.pending.contains(attributionGroup(event, tool: tool)) {
+            if recorded[key] == nil { recorded[key] = event }
+        }
+        var seen = Set<String>()
+        let order = identified.map(\.key) + (old.eventOrder ?? []) + recorded.keys.sorted()
+        migrated.events = order.filter { seen.insert($0).inserted }.compactMap { recorded[$0] }
+        return migrated
+    }
 
     /// A file's ledger key: its tool and name, wherever it lies now.
     static func key(_ url: URL, tool: TokenTool) -> String { tool.rawValue + ":" + url.lastPathComponent }
@@ -252,7 +321,7 @@ struct TokenLedger: Codable, Equatable, Sendable {
             if slots[key] == nil {
                 order.append(key)
                 slots[key] = Slot(t: t, attributionTime: attributionTime, source: event.source, model: event.model, account: event.account,
-                                  login: event.login, input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
+                                  login: event.login, attributionRecorded: event.attributionRecorded, input: 0, cacheRead: 0, cacheWrite: 0, output: 0)
             }
             let slot = slots[key]!
             let counts = TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output) + event.counts
@@ -262,7 +331,9 @@ struct TokenLedger: Codable, Equatable, Sendable {
             slots[key]!.output = counts.output
         }
         let ids = tool == .claude ? events.compactMap(\.id) : nil
-        return File(tool: tool.rawValue, slots: order.compactMap { slots[$0] }, ids: ids)
+        let identified = Self.identified(events)
+        let evidence = Dictionary(uniqueKeysWithValues: identified.map { ($0.key, $0.event) })
+        return File(tool: tool.rawValue, slots: order.compactMap { slots[$0] }, ids: ids, attributions: evidence, eventOrder: identified.map(\.key))
     }
 
     static func events(_ file: File) -> [TokenEvent] {
@@ -270,7 +341,7 @@ struct TokenLedger: Codable, Equatable, Sendable {
             TokenEvent(date: Date(timeIntervalSince1970: slot.attributionTime ?? TimeInterval(slot.t)), source: slot.source, model: slot.model,
                        account: slot.account, id: nil,
                        counts: TokenCounts(input: slot.input, cacheRead: slot.cacheRead, cacheWrite: slot.cacheWrite, output: slot.output),
-                       login: slot.login)
+                       login: slot.login, attributionRecorded: slot.attributionRecorded)
         }
     }
 
@@ -279,6 +350,14 @@ struct TokenLedger: Codable, Equatable, Sendable {
         let cutoff = Int(since.timeIntervalSince1970)
         for (key, var file) in files {
             file.slots.removeAll { $0.t + Self.slotLength <= cutoff }
+            file.legacySlots?.removeAll { $0.t + Self.slotLength <= cutoff }
+            if let legacy = file.legacySlots {
+                let groups = Set(Self.events(File(tool: file.tool, slots: legacy, ids: nil)).map { Self.attributionGroup($0, tool: TokenTool(rawValue: file.tool) ?? .codex) })
+                file.pendingLegacy = file.pendingLegacy?.intersection(groups)
+            }
+            file.attributions = file.attributions?.filter { $0.value.date >= since }
+            if let evidence = file.attributions { file.eventOrder = file.eventOrder?.filter { evidence[$0] != nil } }
+            file.covered = file.covered.map { Set($0.filter { Double($0.split(separator: "|").first ?? "") ?? 0 >= since.timeIntervalSince1970 }) }
             if file.slots.isEmpty { files[key] = nil } else { files[key] = file }
         }
     }
@@ -367,6 +446,13 @@ actor TokenLogScanner {
         // Files gone from disk keep what they counted, ids included.
         var next = TokenLedger()
         var seen = Set<String>()
+        // Ownership predates directory order: a resumed copy encountered first
+        // cannot steal a message from its persisted original (even a deleted one).
+        var owners: [String: String] = [:]
+        for key in stored.files.keys.sorted() {
+            guard let file = stored.files[key] else { continue }
+            for id in file.ids ?? [] where owners[file.tool + id] == nil { owners[file.tool + id] = key }
+        }
         var result: [TokenTool: [TokenEvent]] = [:]
         for (key, file) in stored.files where !present.contains(key) {
             guard let tool = TokenTool(rawValue: file.tool) else { continue }
@@ -376,18 +462,30 @@ actor TokenLogScanner {
         }
         for (root, url, key) in found {
             var counted: [TokenEvent] = []
-            for event in read(url, tool: root.tool, since: since, logins: signedIn, now: now) {
+            let parsed = read(url, tool: root.tool, since: since, logins: signedIn, now: now)
+            let attribution = TokenLedger.preservingAttribution(parsed, from: stored.files[key], tool: root.tool)
+            for event in attribution.events {
                 if let id = event.id {
+                    if let owner = owners[root.tool.rawValue + id], owner != key { continue }
                     guard seen.insert(root.tool.rawValue + id).inserted else { continue }
                 }
                 counted.append(event)
             }
-            result[root.tool, default: []] += counted
-            if counted.isEmpty {
+            var file = TokenLedger.file(counted, tool: root.tool)
+            file.legacySlots = attribution.legacy.isEmpty ? nil : attribution.legacy
+            file.covered = attribution.covered.isEmpty ? nil : attribution.covered
+            file.pendingLegacy = attribution.pending.isEmpty ? nil : attribution.pending
+            file.slots += attribution.legacy
+            if !attribution.legacy.isEmpty {
+                file.ids = Array(Set((file.ids ?? []) + (stored.files[key]?.ids ?? [])))
+                for id in stored.files[key]?.ids ?? [] { seen.insert(root.tool.rawValue + id) }
+            }
+            result[root.tool, default: []] += counted + TokenLedger.events(.init(tool: root.tool.rawValue, slots: attribution.legacy, ids: nil))
+            if file.slots.isEmpty {
                 // A file still on disk with nothing in range: keep what it had, if anything.
                 if let old = stored.files[key] { next.files[key] = old }
             } else {
-                next.files[key] = TokenLedger.file(counted, tool: root.tool)
+                next.files[key] = file
             }
         }
         if next != ledger, let ledgerURL { next.save(ledgerURL) }
@@ -459,6 +557,8 @@ actor TokenLogScanner {
                                 : TokenLogParser.claudeLine(state.partial)
                             // Parsing old totals still advances Codex's cumulative baseline.
                             if var event, event.date >= since {
+                                event.recordID = SHA256.hash(data: state.partial).map { String(format: "%02x", $0) }.joined()
+                                event.attributionRecorded = true
                                 // Noted once, when the line is first read; kept with the event.
                                 event.login = TokenLogins.stamp(event, tool: tool, logins: logins, now: now)
                                 state.events.append(event)

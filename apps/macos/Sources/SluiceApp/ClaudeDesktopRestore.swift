@@ -20,35 +20,38 @@ final class ClaudeDesktopRestore {
     static let enabledKey = "claudeDesktop.restoreLast"
 
     private var observers: [NSObjectProtocol] = []
-    private var restoring = false
+    let work = ClaudeRestoreWork()
 
     func stop() {
         observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         observers.removeAll()
+        work.stop()
     }
 
     func start() {
         guard observers.isEmpty else { return }
+        work.start()
+        work.retired = { [weak self] in self?.align() }
         let center = NSWorkspace.shared.notificationCenter
-        observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { note in
+        observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.bundleIdentifier == Self.bundleID else { return }
             MainActor.assumeIsolated {
-                ClaudeDesktopRestore.shared.launched(app)
+                self?.launched(app)
                 // Claude saves a new Code session within moments of opening it; a refused save
                 // shows in its log well before the session would go missing at a restart.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(60))
+                self?.work.run("log-" + UUID().uuidString) {
+                    do { try await Task.sleep(for: .seconds(60)); try Task.checkCancellation() } catch { return }
                     await ClaudeSessionSaveLog.check()
                 }
             }
         })
-        observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { note in
+        observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   app.bundleIdentifier == Self.bundleID else { return }
             MainActor.assumeIsolated {
-                ClaudeDesktopRestore.shared.align()
-                Task { @MainActor in await ClaudeSessionSaveLog.check() }
+                self?.align()
+                self?.work.run("log-" + UUID().uuidString) { await ClaudeSessionSaveLog.check() }
             }
         })
         align()
@@ -77,18 +80,18 @@ final class ClaudeDesktopRestore {
     /// helpers and Claude Code to exit, and usage reading pauses while folders move.
     func align() {
         let manager = CodexExtensionManager.claude
-        guard manager.installed, manager.enabled, !aligning, !ClaudeDesktopSwitch.shared.inProgress,
+        guard manager.installed, manager.enabled, work.active, !ClaudeDesktopSwitch.shared.inProgress,
               ClaudeDesktopSession.runningPID == nil else { return }
         let id = wanted
-        aligning = true
         let refresher = AccountUsageRefresh.shared
-        refresher.claudeSuspended = true
-        Task { @MainActor in
-            defer { refresher.claudeSuspended = false; aligning = false }
+        work.run("accounts") {
+            guard !Task.isCancelled else { return }
+            let paused = refresher.claudeSuspended
+            refresher.claudeSuspended = true
+            defer { refresher.claudeSuspended = paused }
             await ClaudeDesktopSession.makeDefault(id)
         }
     }
-    private var aligning = false
 
     private func launched(_ app: NSRunningApplication) {
         let defaults = UserDefaults.standard
@@ -96,34 +99,66 @@ final class ClaudeDesktopRestore {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)
         } ?? []).map(\.id)
         let manager = CodexExtensionManager.claude
-        guard !restoring, !ClaudeDesktopSwitch.shared.inProgress, manager.installed, manager.enabled,
+        guard work.active, !ClaudeDesktopSwitch.shared.inProgress, manager.installed, manager.enabled,
               let target = Self.target(lastOpened: defaults.string(forKey: "claudeDesktop.lastOpened"), profiles: profiles,
                                        enabled: defaults.object(forKey: Self.enabledKey) as? Bool ?? true),
               // The usual case: Claude's folder already is that account, nothing to correct.
               !ClaudeDesktopSession.defaultOpens(target) else { return }
-        restoring = true
-        Task { @MainActor in
-            defer { restoring = false }
+        work.run("accounts") {
             // The storage lock tells which directory the new instance opened; it appears within
             // a few seconds of launch. A saved account (opened by Sluice) needs nothing.
             var elsewhere = false
             for _ in 0..<16 {
-                try? await Task.sleep(for: .milliseconds(500))
+                do { try await Task.sleep(for: .milliseconds(500)); try Task.checkCancellation() } catch { return }
                 guard !app.isTerminated, !ClaudeDesktopSwitch.shared.inProgress else { return }
                 if let active = await ClaudeDesktopSession.activeProfile(profiles) {
+                    guard !Task.isCancelled else { return }
                     elsewhere = active.id != target && active.pid == app.processIdentifier
                     break
                 }
             }
-            guard elsewhere, let launched = app.launchDate, Date.now.timeIntervalSince(launched) < 20 else { return }
-            let refresher = AccountUsageRefresh.shared
-            refresher.claudeSuspended = true
-            defer { refresher.claudeSuspended = false }
+            guard !Task.isCancelled, elsewhere, let launched = app.launchDate, Date.now.timeIntervalSince(launched) < 20 else { return }
             do {
                 try await ClaudeDesktopSwitch.shared.open(target.uuidString, replacingCurrent: true)
             } catch {
+                guard !Task.isCancelled else { return }
                 AppEvents.shared.post(NoticeCatalog.claudeRestoreFailed((error as? ClaudeDesktopSession.Failure)?.message))
             }
+        }
+    }
+}
+
+
+/// All automatic restore work belongs to one start/stop lifetime. Retiring tasks
+/// remain registered until their synchronous transaction exits, preventing a new
+/// generation from overlapping their cleanup or touching the same directories.
+@MainActor
+final class ClaudeRestoreWork {
+    private(set) var active = false
+    private var generation = 0
+    private var tasks: [String: Task<Void, Never>] = [:]
+    private var started: [String: Int] = [:]
+    var retired: (() -> Void)?
+    var pending: Int { tasks.count }
+
+    func start() { active = true }
+    func stop() {
+        active = false
+        generation += 1
+        for task in tasks.values { task.cancel() }
+    }
+    func run(_ key: String, operation: @escaping @MainActor () async -> Void) {
+        guard active, tasks[key] == nil, started.values.allSatisfy({ $0 == generation }) else { return }
+        let started = generation
+        self.started[key] = started
+        tasks[key] = Task { @MainActor in
+            defer {
+                tasks[key] = nil
+                self.started[key] = nil
+                if active && generation != started { retired?() }
+            }
+            guard active, generation == started, !Task.isCancelled else { return }
+            await operation()
         }
     }
 }

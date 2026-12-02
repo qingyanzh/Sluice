@@ -125,6 +125,7 @@ struct ClaudeCodeSessions {
     /// opens next), as real folders.
     @discardableResult
     func gather(into folder: URL, from folders: [URL]) throws -> Result {
+        try Task.checkCancellation()
         var result = Result()
         let all = folders.contains { $0.standardizedFileURL.path == folder.standardizedFileURL.path } ? folders : folders + [folder]
         let home = home(in: folder) ?? staging
@@ -136,6 +137,7 @@ struct ClaudeCodeSessions {
         if isFolder(staging), staging.standardizedFileURL.path != homePath { sources.insert(staging, at: 0) }
         guard !sources.isEmpty else { return result }
         try checkClosed((found + [home]).filter { $0.standardizedFileURL.path != staging.standardizedFileURL.path }.map(self.folder(of:)) + [folder])
+        try Task.checkCancellation()
 
         // A whole copy of each list before it is first gathered, the home's included.
         for place in sources + (isFolder(home) ? [home] : []) where !exists(backup(of: place)) {
@@ -346,10 +348,16 @@ enum ClaudeSessionSaveLog {
     /// Posts one notice for failures since the last check, then moves the check forward.
     @MainActor
     static func check() async {
+        guard !Task.isCancelled else { return }
         let defaults = UserDefaults.standard
         let since = defaults.object(forKey: checkedKey) as? Date ?? .now.addingTimeInterval(-86_400)
         let now = Date.now
-        let found = await Task.detached(priority: .utility) { tail().map { failures(in: $0, since: since) } ?? [] }.value
+        let reader = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return [String]() }
+            return tail().map { failures(in: $0, since: since) } ?? []
+        }
+        let found = await withTaskCancellationHandler(operation: { await reader.value }, onCancel: { reader.cancel() })
+        guard !Task.isCancelled else { return }
         defaults.set(now, forKey: checkedKey)
         guard let last = found.last else { return }
         AppEvents.shared.post(NoticeCatalog.claudeSessionsUnsaved(found.count, raw: last))
