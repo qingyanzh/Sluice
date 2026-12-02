@@ -2,12 +2,13 @@ import AppKit
 import SwiftUI
 
 struct RewriteView: View {
+    var certificateState: () -> MitmCertificate.State = MitmCertificate.state
     @Environment(Core.self) private var core
     @State private var text = ""
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                RewriteMitmSection(text: text, reloaded: reload)
+                RewriteMitmSection(text: text, reloaded: reload, certificateState: certificateState)
                 ForEach(RewriteEntry.Kind.allCases) { kind in
                     ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
                 }
@@ -26,6 +27,7 @@ private struct RewriteMitmSection: View {
     @Environment(Core.self) private var core
     let text: String
     let reloaded: () -> Void
+    let certificateState: () -> MitmCertificate.State
     @State private var editing: ProfilePageEdit?
     @State private var certificate = MitmCertificate.State.missing
     @State private var busy = false
@@ -61,18 +63,18 @@ private struct RewriteMitmSection: View {
                     if certificate == .missing {
                         Button(L("生成证书")) {
                             busy = true
-                            Task { error = await core.generateMitmCertificate(); certificate = MitmCertificate.state(); busy = false }
+                            Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }
                         }.glassButton().disabled(busy)
                     } else if certificate == .untrusted {
                         Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }.glassButton()
                             .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
                     }
-                    Button(L("重新检查")) { certificate = MitmCertificate.state() }.glassButton().disabled(busy)
+                    Button(L("重新检查")) { certificate = certificateState() }.glassButton().disabled(busy)
                 }
             }
             if let error { ErrorText(raw: error) }
         }.font(DS.small).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
-        .task(id: core.configPath) { certificate = MitmCertificate.state() }
+        .task(id: core.configPath) { certificate = certificateState() }
         .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
     }
     private func fact(_ title: String, on: Bool) -> some View {

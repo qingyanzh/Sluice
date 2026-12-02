@@ -272,7 +272,8 @@ final class NetworkFeatureTests: XCTestCase {
         let json = #"{"ip":"2001:db8::1","country":"Example","region":"City","city":"City","isp":"Network","policy":"Chain","provider":"ipwho.is"}"#
         let info = try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.utf8))
         XCTAssertEqual(info.ip, "2001:db8::1")
-        XCTAssertEqual(info.location, "Example · City")
+        XCTAssertEqual(info.location(english: true), "Example · City")
+        XCTAssertEqual(info.location(english: false), "Example")
         XCTAssertEqual(info.isp, "Network")
         let unavailable = try JSONDecoder().decode(PublicIPInfo.self, from: Data(#"{"ip":"192.0.2.1","policy":"DIRECT","provider":"ipwho.is"}"#.utf8))
         XCTAssertEqual(unavailable.location, "")

@@ -8,6 +8,11 @@ import XCTest
 final class DialogSnapshotTests: XCTestCase {
     @MainActor func testDialogSnapshots() throws {
         guard SnapshotBaseline.active else { return }
+        if try SnapshotBaseline.runIsolated("DialogSnapshotTests/testDialogSnapshots", in: Self.self) { return }
+        let restore = SnapshotBaseline.prepare()
+        defer { restore() }
+        let appearance = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = appearance }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -28,8 +33,9 @@ final class DialogSnapshotTests: XCTestCase {
             ("library-removal", AnyView(LibraryRemovalSheet(removal: removal, removed: {}))),
         ]
         for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for (name, sheet) in sheets {
-                let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
+                let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host

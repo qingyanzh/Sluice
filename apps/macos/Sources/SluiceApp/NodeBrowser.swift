@@ -454,47 +454,70 @@ struct NodeSectionHeader: View {
     let status: SubscriptionStatus?
 
     var body: some View {
-        let measured = nodes.compactMap(latency)
-        let failed = measured.filter { $0 < 0 }.count
-        let testing = nodes.contains { core.isTesting(node: $0.reference) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                identity.fixedSize()
+                health.fixedSize()
+                Spacer(minLength: 12)
+                quota.fixedSize()
+                testAction
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) { identity; Spacer(minLength: 8); testAction }
+                health.fixedSize(horizontal: true, vertical: false)
+                HStack(spacing: 10) { quota; Spacer(minLength: 0) }
+            }
+            .padding(.vertical, 8)
+        }
+        .padding(.leading, 14).padding(.trailing, 12).frame(minHeight: 38)
+    }
+
+    private var identity: some View {
         HStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.accent).frame(width: 20)
-            Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
-            Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-            // How many answered the last test, and how many did not.
-            if !measured.isEmpty {
-                HStack(spacing: 10) {
-                    Label { Text(String(format: L("%lld 可用"), measured.count - failed)) } icon: { Circle().fill(DS.ok).frame(width: 6, height: 6) }
-                    if failed > 0 {
-                        Label { Text(String(format: L("%lld 失败"), failed)) } icon: { Circle().fill(DS.fail).frame(width: 6, height: 6) }
-                    }
-                }
-                .labelStyle(NodeDotLabelStyle())
-                .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
-                .padding(.leading, 6)
-            }
-            Spacer(minLength: 12)
-            if let status, let fraction = status.usedFraction {
-                Text(plan(status, fraction)).font(DS.caption.monospacedDigit())
-                    .foregroundStyle(fraction >= 0.9 ? DS.warn : DS.ink2).lineLimit(1)
-                Capsule().fill(DS.quotaTrack).frame(width: 72, height: 4)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(fraction >= 0.9 ? DS.warn : DS.accent).frame(width: max(4, 72 * fraction), height: 4)
-                    }
-            } else if let date = status?.expiryDate {
-                Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.caption).foregroundStyle(DS.ink2)
-            }
-            // Test only this source's nodes.
-            // The same quiet header action as a policy group's test (`MoreIconStyle`).
-            Button { core.testNodes(nodes.filter { !$0.isSubscription }.map(\.reference)) } label: {
-                if testing { ProgressView().controlSize(.mini) }
-                else { Image(systemName: "speedometer") }
-            }
-            .buttonStyle(MoreIconStyle())
-            .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
-            .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
+            Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                .lineLimit(1).truncationMode(.middle).appHelp(subscriptionNodeLabel(title))
+            Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
         }
-        .padding(.leading, 14).padding(.trailing, 12).frame(height: 38)
+    }
+
+    @ViewBuilder private var health: some View {
+        let measured = nodes.compactMap(latency)
+        let failed = measured.filter { $0 < 0 }.count
+        if !measured.isEmpty {
+            HStack(spacing: 10) {
+                Label { Text(String(format: L("%lld 可用"), measured.count - failed)) } icon: { Circle().fill(DS.ok).frame(width: 6, height: 6) }
+                if failed > 0 {
+                    Label { Text(String(format: L("%lld 失败"), failed)) } icon: { Circle().fill(DS.fail).frame(width: 6, height: 6) }
+                }
+            }
+            .labelStyle(NodeDotLabelStyle())
+            .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+        }
+    }
+
+    @ViewBuilder private var quota: some View {
+        if let status, let fraction = status.usedFraction {
+            Text(plan(status, fraction)).font(DS.caption.monospacedDigit())
+                .foregroundStyle(fraction >= 0.9 ? DS.warn : DS.ink2)
+            Capsule().fill(DS.quotaTrack).frame(width: 72, height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(fraction >= 0.9 ? DS.warn : DS.accent).frame(width: max(4, 72 * fraction), height: 4)
+                }
+        } else if let date = status?.expiryDate {
+            Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.caption).foregroundStyle(DS.ink2)
+        }
+    }
+
+    private var testAction: some View {
+        let testing = nodes.contains { core.isTesting(node: $0.reference) }
+        return Button { core.testNodes(nodes.filter { !$0.isSubscription }.map(\.reference)) } label: {
+            if testing { ProgressView().controlSize(.mini) }
+            else { Image(systemName: "speedometer") }
+        }
+        .buttonStyle(MoreIconStyle())
+        .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+        .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
     }
 
     private func plan(_ status: SubscriptionStatus, _ fraction: Double) -> String {
