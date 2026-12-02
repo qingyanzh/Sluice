@@ -25,7 +25,7 @@ impl ScriptHost {
         let Some(router)=self.router.read().upgrade() else {return;};
         for script in self.scripts.iter().filter(|s| self.is_enabled(s) && s.kind=="event" && s.event_name.as_deref()==Some(name)) {
             let script=script.clone();let router=router.clone();let data=data.clone();let name=name.to_string();
-            if let Some(handle)=self.runtime.read().clone() {handle.spawn(async move {router.scripts.execute(&script,json!({"$event":{"name":name,"data":data}})).await;});}
+            if let Some(handle)=self.runtime.read().clone() {handle.spawn(async move {router.script_event(&script,json!({"$event":{"name":name,"data":data}})).await;});}
         }
     }
     pub fn start_cron(&self, stopped: &tokio_util::sync::CancellationToken) {

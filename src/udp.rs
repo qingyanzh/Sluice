@@ -499,21 +499,25 @@ where
 {
     let (app, side) = pipe_pair();
     let fallback = first_target.clone();
+    let closed = side.tx.clone();
     tokio::spawn(async move {
-        let UdpPipe { tx, mut rx } = side;
-        let Some(p) = rx.recv().await else { return };
-        let frame = match xudp_frame(true, &p.addr, &p.data) {
-            Ok(f) => f,
-            Err(e) => return debug!("xudp: {e}"),
-        };
-        debug!("UDP XUDP {fallback}: opening stream, first packet to {} ({} payload bytes, {} framed bytes)", p.addr, p.data.len(), frame.len());
-        match connect(frame).await {
-            Ok(stream) => {
-                debug!("UDP XUDP {fallback}: stream open, first packet queued");
-                over_stream(stream, Framing::Xudp(fallback), rx, tx, true)
+        let run = async move {
+            let UdpPipe { tx, mut rx } = side;
+            let Some(p) = rx.recv().await else { return };
+            let frame = match xudp_frame(true, &p.addr, &p.data) {
+                Ok(f) => f,
+                Err(e) => return debug!("xudp: {e}"),
+            };
+            debug!("UDP XUDP {fallback}: opening stream, first packet to {} ({} payload bytes, {} framed bytes)", p.addr, p.data.len(), frame.len());
+            match connect(frame).await {
+                Ok(stream) => {
+                    debug!("UDP XUDP {fallback}: stream open, first packet queued");
+                    over_stream(stream, Framing::Xudp(fallback), rx, tx, true)
+                }
+                Err(e) => log::warn!("UDP {fallback}: {e:#}"),
             }
-            Err(e) => log::warn!("UDP {fallback}: {e:#}"),
-        }
+        };
+        tokio::select! { _ = closed.closed() => {}, _ = run => {} }
     });
     app
 }
@@ -533,6 +537,22 @@ pub fn keep_pipe<T: Send + 'static>(mut pipe: UdpPipe, owner: T) -> UdpPipe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn dropping_xudp_cancels_a_pending_first_connection() {
+        let (started, starting) = tokio::sync::oneshot::channel();
+        let (dropped, dropping) = tokio::sync::oneshot::channel::<()>();
+        let pipe = xudp(&Target::new("fixture.invalid", 53), move |_| async move {
+            let _dropped = dropped;
+            let _ = started.send(());
+            std::future::pending::<Result<BoxStream>>().await
+        });
+        pipe.tx.send(Packet { addr: Target::new("fixture.invalid", 53), data: vec![1] }).await.unwrap();
+        starting.await.unwrap();
+        drop(pipe);
+        tokio::time::timeout(std::time::Duration::from_millis(500), dropping).await
+            .expect("a silent first connection must be cancelled when the association closes").unwrap_err();
+    }
 
     #[test]
     fn direct_udp_prefers_ipv4_when_dns_returns_aaaa_first() {

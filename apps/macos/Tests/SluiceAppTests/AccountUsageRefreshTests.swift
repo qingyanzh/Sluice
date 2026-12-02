@@ -4,6 +4,47 @@ import SluiceCodexShared
 @testable import SluiceApp
 
 final class AccountUsageRefreshTests: XCTestCase {
+    @MainActor func testCancelledAccountDetectionCannotPublishTimelineOrStartStatus() async throws {
+        let name = "AccountCancel.\(UUID().uuidString)", defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        var pending: CheckedContinuation<String?, Never>?
+        var requests = 0
+        let manager = CodexExtensionManager.preview(.init(accounts: [], currentID: nil, desktopRunning: false, credentialWarning: nil))
+        let refresh = AccountUsageRefresh(defaults: defaults, codex: manager, claudeAvailable: { true },
+            activeClaudeKey: { await withCheckedContinuation { pending = $0 } },
+            claudeRequest: { _ in requests += 1; return .init(desktopStatus: .init(loggedIn: true, credentialID: "old")) })
+        let work = Task { await refresh.tick() }
+        while pending == nil { await Task.yield() }
+        work.cancel(); pending?.resume(returning: "default")
+        await work.value
+        XCTAssertNil(refresh.activeClaudeProfile)
+        XCTAssertNil(defaults.data(forKey: ClaudeAccountTimeline.key))
+        XCTAssertEqual(requests, 0)
+        XCTAssertTrue(refresh.errors.isEmpty)
+    }
+
+    @MainActor func testCancelledStatusReplyCannotPublishGateOrError() async throws {
+        let name = "StatusCancel.\(UUID().uuidString)", defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        var pending: CheckedContinuation<ClaudeExtensionReply, Never>?
+        var requests = 0
+        let manager = CodexExtensionManager.preview(.init(accounts: [], currentID: nil, desktopRunning: false, credentialWarning: nil))
+        let refresh = AccountUsageRefresh(defaults: defaults, codex: manager, claudeAvailable: { true }, activeClaudeKey: { "default" },
+            claudeRequest: { _ in
+                requests += 1
+                if requests > 1 { return .init(desktopUsage: .init(snapshot: .init(session: nil, week: nil, checkedAt: .now), email: "old@test.example", plan: "Pro")) }
+                return await withCheckedContinuation { pending = $0 }
+            })
+        let work = Task { await refresh.tick() }
+        while pending == nil { await Task.yield() }
+        work.cancel(); pending?.resume(returning: .init(desktopStatus: .init(loggedIn: true, credentialID: "old")))
+        await work.value
+        XCTAssertTrue(refresh.gates.isEmpty)
+        XCTAssertTrue(refresh.errors.isEmpty)
+        XCTAssertEqual(requests, 1)
+        XCTAssertTrue(refresh.usage.isEmpty)
+    }
+
     func testRefreshScheduleUsesThreeMinutesAndManualOrCachedUpdatesDelayAutomaticRefresh() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var schedule = AccountRefreshSchedule()

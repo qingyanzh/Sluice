@@ -87,6 +87,7 @@ pub struct Router {
     /// directly, never back through a node (`crate::external`).
     external_programs: HashSet<String>,
     maintenance: Arc<Maintenance>,
+    script_retests: parking_lot::Mutex<HashSet<String>>,
     rules: Vec<Rule>,
     rule_index: crate::rule_index::RuleIndex,
     sniff_tls: Vec<crate::rule::PortRange>,
@@ -457,6 +458,7 @@ impl Router {
             }).collect(),
             script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
             maintenance: Arc::new(Maintenance::default()),
+            script_retests: parking_lot::Mutex::new(HashSet::new()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
             lan: crate::inbound::LanPolicy::new(&cfg.general)?,
             sniff_tls: cfg.general.sniff_tls.clone(),
@@ -1486,6 +1488,13 @@ impl Router {
     }
 
     pub(crate) fn retire(&self) { self.maintenance.retire(); }
+
+    /// Background events belong to the active configuration, unlike request hooks
+    /// which may finish on an old connection after a reload.
+    pub(crate) async fn script_event(&self, script: &crate::script::ScriptConfig, globals: serde_json::Value) {
+        use crate::script::ScriptExecutor;
+        self.maintenance.run(self.scripts.execute(script, globals)).await;
+    }
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
     fn watches_network(&self) -> bool {

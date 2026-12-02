@@ -17,12 +17,19 @@ import Foundation
         // A helper just registered or approved takes a moment to start: not a stale
         // registration, and re-registering it could ask for approval again.
         // An older helper answering is certain at once (Sluice was just updated): no wait.
-        do { try await check(); return }
+        try Task.checkCancellation()
+        do { try await check(); try Task.checkCancellation(); return }
+        catch is CancellationError { throw CancellationError() }
         catch where !(error is HelperClient.Outdated) {
-            do { try await settle(check: check, within: first, pause: pause); return } catch {}
+            try Task.checkCancellation()
+            do { try await settle(check: check, within: first, pause: pause); return }
+            catch is CancellationError { throw CancellationError() }
+            catch {}
         } catch {}
+        try Task.checkCancellation()
         try await repair()
         do { try await settle(check: check, within: within, pause: pause) }
+        catch is CancellationError { throw CancellationError() }
         catch { throw APIError(message: "辅助程序已重新注册，但仍无法启动，请在设置中修复辅助程序\n\(error.localizedDescription)") }
     }
 
@@ -33,8 +40,11 @@ import Foundation
         let clock = ContinuousClock()
         let deadline = clock.now + within
         while true {
-            do { try await check(); return }
+            try Task.checkCancellation()
+            do { try await check(); try Task.checkCancellation(); return }
+            catch is CancellationError { throw CancellationError() }
             catch {
+                try Task.checkCancellation()
                 if clock.now + pause >= deadline { throw error }
                 try await Task.sleep(for: pause)
             }

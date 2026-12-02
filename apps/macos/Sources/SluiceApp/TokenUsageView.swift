@@ -26,11 +26,17 @@ final class TokenUsageStore: ObservableObject {
         self.now = { now }
     }
 
+    init(scan: @escaping () async -> [TokenTool: [TokenEvent]], now: @escaping () -> Date = Date.init) {
+        self.scan = scan
+        self.now = now
+    }
+
     func refresh() async {
-        guard !loading else { return }
+        guard !loading, !Task.isCancelled else { return }
         loading = true
         defer { loading = false }
         let found = await scan()
+        guard !Task.isCancelled else { return }
         if found != events { events = found; derivedValues = [:] }
         updatedAt = now()
     }

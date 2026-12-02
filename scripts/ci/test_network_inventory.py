@@ -5,6 +5,23 @@ import unittest
 import network_inventory as ni
 
 class InventoryTests(unittest.TestCase):
+ def test_runtime_spawns_dispatch_callbacks_and_direct_http_are_registered(self):
+  samples = {
+   'handle.spawn(async move { publish(); });': 'async',
+   'DispatchQueue.main.asyncAfter(deadline: .now() + 1) { publish() }': 'callback',
+   'view.task(id: version) { await refresh() }': 'async',
+   '.task { await refresh() }': 'async',
+   'outbox.async { publish() }': 'callback',
+   'session.data(for: request)': 'network-request',
+   'URLSession.sluiceServers.data(for: request)': 'network-request',
+  }
+  for source, kind in samples.items():
+   self.assertIn(kind, [row[0] for row in ni.sites(source)], source)
+ def test_server_background_work_is_in_scope(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);(root/'server/src').mkdir(parents=True)
+   (root/'server/src/account.rs').write_text('fn spawn_sweeper() { tokio::spawn(async { sweep(); }); }')
+   self.assertIn('server/src/account.rs', ni.capture(root)['files'])
  def test_new_or_changed_sites_are_not_silently_accepted(self):
   a={'files':{'src/a.rs':ni.sites('fn active() { tokio::spawn(async {}); }')}}
   b={'files':{'src/a.rs':ni.sites('fn active() { tokio::spawn(async { run(); }); }')}}

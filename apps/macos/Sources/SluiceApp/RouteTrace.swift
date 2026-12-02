@@ -109,6 +109,7 @@ extension APIClient {
 /// A small window per traced request.
 @MainActor enum RouteTraceWindow {
     private static var open: [NSWindow] = []
+    private static var closeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
 
     static func show(_ query: RouteTraceQuery, core: Core) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -119,8 +120,12 @@ extension APIClient {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         open.append(window)
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in
-            MainActor.assumeIsolated { open.removeAll { $0 === note.object as? NSWindow } }
+        let identity = ObjectIdentifier(window)
+        closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in
+            MainActor.assumeIsolated {
+                open.removeAll { $0 === note.object as? NSWindow }
+                if let observer = closeObservers.removeValue(forKey: identity) { NotificationCenter.default.removeObserver(observer) }
+            }
         }
     }
 }

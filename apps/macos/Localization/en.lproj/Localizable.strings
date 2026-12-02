@@ -1290,6 +1290,7 @@
 "安装路径含符号链接，请选择其他位置" = "The path contains a symbolic link; choose another folder";
 "已停用，暂停账号操作与额度刷新" = "Disabled; account operations and quota updates paused";
 "已取消" = "Cancelled";
+"操作已取消" = "Operation cancelled";
 "已移除保存的账号" = "Saved account removed";
 "恢复默认" = "Restore Default";
 "扩展不兼容，请更新" = "Incompatible extension; update it";

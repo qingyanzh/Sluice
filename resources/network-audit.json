@@ -1,6 +1,40 @@
 {
   "scope": "lexical production async/timer/callback/network/process/socket/system-write occurrences and expression fingerprints; declaration labels are contextual, not an AST; not a complete security review",
   "files": {
+    "apps/macos/Sources/SluiceApp/API.swift": {
+      "owner": "API",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "network-request",
+          "events",
+          "(bytes, response) = try await session.bytes(for: req)",
+          1,
+          "eb8d9b7acf50cbbd03d07056e5a4221fd9ebdf15358cf441fa84b72ad766285f"
+        ],
+        [
+          "network-request",
+          "events",
+          "var (bytes, response) = try await session.bytes(for: req)",
+          1,
+          "eb8d9b7acf50cbbd03d07056e5a4221fd9ebdf15358cf441fa84b72ad766285f"
+        ],
+        [
+          "network-request",
+          "testGroupStream",
+          "(bytes, response) = try await probeSession.bytes(for: req)",
+          1,
+          "f9d4f3473b1d93e440ffce6bd0852b26ff7779a04f340078db46128162e73fa6"
+        ],
+        [
+          "network-request",
+          "testGroupStream",
+          "var (bytes, response) = try await probeSession.bytes(for: req)",
+          1,
+          "f9d4f3473b1d93e440ffce6bd0852b26ff7779a04f340078db46128162e73fa6"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/AccountExtensionCard.swift": {
       "owner": "AccountExtensionCard",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -42,6 +76,13 @@
         [
           "async",
           "file",
+          ".task(id: result) {",
+          1,
+          "97d3aa3e9841aac3da2d8b40934226f521eb2d778721bd892c64a55940fc35c0"
+        ],
+        [
+          "async",
+          "file",
           "Task {",
           1,
           "80742f2e83866da16162e5a8931047d447fb1a787fd9ef2918da92634924780e"
@@ -50,21 +91,21 @@
     },
     "apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift": {
       "owner": "AccountUsageRefresh",
-      "lifecycle": "OptionalFeatures starts/stops both tasks; pause and network readiness gate; active-account checks before publication",
+      "lifecycle": "OptionalFeatures starts/stops both tasks; pause and network readiness gate; cancellation and active-account checks before publication",
       "sites": [
         [
           "async",
           "start",
           "codexTask = Task { [weak self] in",
           1,
-          "8950db824833cbb248bae2239a154fbfcdd70ebd23c7da19bc9ba46b60751901"
+          "2c7858fa10dcb45cba723041385b9377edb960e85fc60cc70859f2953971452e"
         ],
         [
           "async",
           "start",
           "task = Task { [weak self] in",
           1,
-          "5b3f0f35803df5c71cadf75b590a6eeb611a30a5e9148413e0bcbc1e8e10985d"
+          "ab02e388d63e433705b578f805370c2fcfe0cdaa0172530e9fda814ccc7adeed"
         ]
       ]
     },
@@ -78,6 +119,20 @@
           "pending = Task { [weak self, delay] in",
           1,
           "b061a44c5db636386ea55d3c27a9682e3c46da828a9e1a12a728af1be1d610af"
+        ],
+        [
+          "callback",
+          "show",
+          "observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in",
+          1,
+          "28d52d204bc4f9c386e53c35ed114c9d1cbd68398abe44ce1dfc9d316c7935ab"
+        ],
+        [
+          "callback",
+          "show",
+          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in",
+          1,
+          "c3fbeb92293fc934e9d9edda9c97e904d75d7be70d7a505909460beb8b53e23e"
         ]
       ]
     },
@@ -85,6 +140,13 @@
       "owner": "ActivityView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "file",
+          ".task {",
+          1,
+          "b45eb66f2e80fd588fbf7ce94e4b2464c06ad8713d9fe80da9f8fdfa95a75b2b"
+        ],
         [
           "system-write",
           "port",
@@ -94,10 +156,30 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/AppEvents.swift": {
+      "owner": "AppEvents",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "shown",
+          ".task(id: items.map(\\.id)) {",
+          1,
+          "744144f0be047dbd0879bc18c3bc129c237bc9b022702ce436c22026a0864647"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/AppPicker.swift": {
       "owner": "AppPicker",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "body",
+          ".task {",
+          1,
+          "d75ce817231b15cddf11c68a7b796fce8809dc6633825c5123c1884c29b34534"
+        ],
         [
           "async",
           "installed",
@@ -111,6 +193,20 @@
       "owner": "ClaudeAccountsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: enabled) {",
+          1,
+          "78d8b425bf336f425fd11b47e70e137ef897ffbfadf28e94f51cad7edd75002e"
+        ],
+        [
+          "async",
+          "file",
+          ".task(id: pendingLogin) {",
+          1,
+          "8bcaedc8d9a3b04f779ab4b3a237bce892f71d1850c0276ac879d6701e2eec0b"
+        ],
         [
           "async",
           "file",
@@ -184,6 +280,20 @@
           "tasks[key] = Task { @MainActor in",
           1,
           "c25fc317b0194b05babf98f7a724a3553b49e34ecadab6761ec61a63000cd92f"
+        ],
+        [
+          "callback",
+          "start",
+          "observers.append(center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in",
+          1,
+          "d25da07a001ae4d2da3f5f546dd6cf5b2d73ac2f63133ea62a27a701f7546939"
+        ],
+        [
+          "callback",
+          "start",
+          "observers.append(center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in",
+          1,
+          "8bfbc16bfa5b6530a9ee6fa95873e0e073d5e3e329e4df413a8a593acb124276"
         ]
       ]
     },
@@ -288,6 +398,20 @@
           "9938f59eae4c1fa244f4b6e2e50cf286c899bcfbfdcbf6c26176ab2921d89a3a"
         ],
         [
+          "callback",
+          "executeClaude",
+          "center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { notification in",
+          1,
+          "f0a59408715a77c56c52637e05b1d7abf162e9cb725ba7b7775f626a9f0e7e59"
+        ],
+        [
+          "network-request",
+          "fetch",
+          "let (bytes, response) = try await session.bytes(from: url)",
+          1,
+          "73e691941f077eb1f4daad4fd7ff4b59556436c3e70bb1b4d67e69afb9037310"
+        ],
+        [
           "process",
           "stream",
           "let process = Process(), input = Pipe(), output = Pipe()",
@@ -342,6 +466,13 @@
           "8649b1cadde983968b5f5801eada0c86fbb0551e5c8fbc27de952fbbd77fce78"
         ],
         [
+          "callback",
+          "filter",
+          "if !cardFrame.contains(flipped) { DispatchQueue.main.async { close() } }",
+          1,
+          "03f07676a39a15856ff9bcec1b6c711fa1c72a5207048c8b78d0759ade2daa4f"
+        ],
+        [
           "system-write",
           "run",
           "case .systemProxy(let on): core.setSystemProxy(on)",
@@ -367,6 +498,20 @@
       "owner": "Components",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in",
+          1,
+          "4b647a486e9d9c835fb3fea8d8eda2339d55113b9398a41565fff932426c10f7"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self, weak window] _ in",
+          1,
+          "eb125d173672ce5a2ec0b8a7e186c402b4794fefe14861fb781779fa14d63652"
+        ],
         [
           "system-write",
           "file",
@@ -427,6 +572,13 @@
           "Task {",
           1,
           "74a211fa1bf494cb60582b97f2d4ce3411109dcf470468ee10cb0c92d72e8ace"
+        ],
+        [
+          "callback",
+          "makeBody",
+          "changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in",
+          1,
+          "dabe5116b8d6f8647f6d8a86fc3e756551290604e65d638d37d742f793a02d8e"
         ]
       ]
     },
@@ -874,6 +1026,20 @@
           "ad46f2f18b80d51063bc9d759b7e1c955e6297abe70fdac31f0484e5b068778b"
         ],
         [
+          "callback",
+          "start",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "73f380f979e7dd28c8c20e7a3cd1cfbb0a0b87e0747d23e3ea96ced5363898ad"
+        ],
+        [
+          "callback",
+          "start",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "bdb50f35cc4086cd3fd267adac9974a00d5c07ae01ccd0be19013cbd583dfc77"
+        ],
+        [
           "process",
           "start",
           "let p = Process()",
@@ -888,6 +1054,13 @@
       "sites": [
         [
           "async",
+          "file",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
+          1,
+          "f0a12d105b34de8bd94ce0dc86ddbeb484c228935d2c0b869757e51d3d8c875c"
+        ],
+        [
+          "async",
           "reload",
           "Task {",
           1,
@@ -899,6 +1072,13 @@
       "owner": "DNSView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {",
+          1,
+          "dc220138942093e173e393de64960f70f183f3980404bf51f08cc5b2803b6cc3"
+        ],
         [
           "system-write",
           "file",
@@ -918,6 +1098,26 @@
           "Button { Task { replayNote = await core.replay(exchange) } } label: { Label(\"重放\", systemImage: \"arrow.clockwise\") }.fixedSize()",
           1,
           "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
+        ],
+        [
+          "async",
+          "flush",
+          ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
+          1,
+          "52a02c5e9988ac9703457fafc68af45a160c86f9d176f231d01b80eaed69dcc2"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/DashboardView.swift": {
+      "owner": "DashboardView",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "requestsTable",
+          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
+          1,
+          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
@@ -925,6 +1125,13 @@
       "owner": "DesktopCards",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "reset",
+          ".task { if store.updatedAt == nil { await store.refresh() } }",
+          1,
+          "e94c2a9a8f41607d9d6d3c873e28e2af01903c21ce2b22f07b8bfb7020108fa2"
+        ],
         [
           "async",
           "switchClaude",
@@ -938,6 +1145,48 @@
           "Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }",
           1,
           "b8b036b80fb820169996f2fd8eb14f3af50ae67e522d28de30bb1fb1471fb43a"
+        ],
+        [
+          "async",
+          "tone",
+          ".task(id: showClaude) {",
+          1,
+          "a181b5134a8b2687abe27af9886ad22800943d527d06f5c4ff2cf0c6c3b11a9c"
+        ],
+        [
+          "async",
+          "tone",
+          ".task(id: showCodex) {",
+          1,
+          "39af6011fbf1b7edb768cd78afb1ba9061034252e34254d0a83acfa634cd89ff"
+        ],
+        [
+          "async",
+          "updateNSView",
+          ".task(id: core.state) {",
+          1,
+          "d0aa9d1a6565804f8c40b519dd74447d5b18113f857c2e3006d8b99c28f1e14c"
+        ],
+        [
+          "callback",
+          "show",
+          "DispatchQueue.main.async {",
+          1,
+          "fae977f65c3b1b1473cd0654687d5779ef3fd3601512459b4175528df01d6b53"
+        ],
+        [
+          "callback",
+          "show",
+          "center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in",
+          1,
+          "ff538719fe8da374dbb8b54eca04d764fa7f2685d4899d221c01c5483eefbc95"
+        ],
+        [
+          "callback",
+          "show",
+          "center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: .main) { [weak self] _ in",
+          1,
+          "7681b27b2f59ace3a9dd37d49196e5c09ed02f4867d26336fdd78cecad4d3a4b"
         ]
       ]
     },
@@ -992,6 +1241,20 @@
           "Task { @MainActor in",
           1,
           "c9f09187249b472ac5e16fa3d347abe6c346052d1f2647ad14c250d00f55191c"
+        ],
+        [
+          "callback",
+          "listenForSnapshots",
+          "DistributedNotificationCenter.default().addObserver(forName: Notification.Name(\"dev.sluice.e2e.snapshot\"), object: nil, queue: .main) { note in",
+          1,
+          "c95717a2123f2dabe9f8b66c32756edcf17d73d39417d6cee006020f410afd2b"
+        ],
+        [
+          "callback",
+          "preferences",
+          "NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in",
+          1,
+          "6c1f318b2d8c18ed8339a1706b983651ff868223e7856c7bcf594f12535dbd27"
         ]
       ]
     },
@@ -1134,6 +1397,13 @@
         [
           "async",
           "file",
+          ".task(id: core.state) {",
+          1,
+          "b870a7c3d8a88b720935b2a2d3fc75c6aa5e4bcefbb771a51dfb9ab2031a76c0"
+        ],
+        [
+          "async",
+          "file",
           "Button(\"加入守护\") { Task { error = await core.confirmSuspect(suspect) } }.glassButton(prominent: true)",
           1,
           "57141e8d30e1f5e65af00d1f53d629ec23fefe44ea3b10a43c7c3d10cf80e0b0"
@@ -1186,6 +1456,13 @@
           "Task {",
           1,
           "93b6f81968fedbff6948627bdb988e1b2b2ab4f665369ace2ce33a1ce00d50fd"
+        ],
+        [
+          "callback",
+          "addMenu",
+          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
+          1,
+          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
         ]
       ]
     },
@@ -1206,6 +1483,20 @@
           "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
           1,
           "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
+        ],
+        [
+          "async",
+          "icon",
+          ".task {",
+          1,
+          "62ccef7b2fba7270de2cc61a642195a81672bed24e20d39448dbaf9106f7f5d0"
+        ],
+        [
+          "async",
+          "icon",
+          ".task(id: tokenFeature) { if tokenFeature { await tokens.keepFresh() } }",
+          1,
+          "a11162d4a02f19c52c01bcca1ffd5219d38545db98f58fa3d78160ef3fe12165"
         ],
         [
           "async",
@@ -1277,8 +1568,8 @@
       ]
     },
     "apps/macos/Sources/SluiceApp/GuardAppScan.swift": {
-      "owner": "Guard feed/scan",
-      "lifecycle": "real app/feature opt-in; NetworkGate; bounded snapshots and refresh",
+      "owner": "GuardAppScan/Reporter",
+      "lifecycle": "process scan; path/control generation before update; reporters wait NetworkGate and recheck consent/cancellation before send/publication; concurrent sends coalesced",
       "sites": [
         [
           "async",
@@ -1300,6 +1591,13 @@
           "task = Task { [weak self] in",
           1,
           "4ed03a67d243b88bde7955acc4583d60287bed5089b201902b2e8d067b784669"
+        ],
+        [
+          "network-request",
+          "displayName",
+          "var transmit: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.sluiceServers.data(for: $0) }",
+          1,
+          "4fe8138f06d7a20e954536b73482a114df534ce6582c893d79e186efcdf960fc"
         ]
       ]
     },
@@ -1354,6 +1652,26 @@
           "Task { [weak self] in",
           1,
           "7bbffc2ed9b5751ceb90ba31b7d6690f5be56310b077ee2bfaeba44ca2b03a94"
+        ],
+        [
+          "network-request",
+          "refresh",
+          "guard let (data, response) = try? await URLSession.sluiceServers.data(for: request), let http = response as? HTTPURLResponse else { continue }",
+          1,
+          "e8a4688e209ac098ce4c1e106559f0a27aa11caac1ccb4f7e10015f768ac95b0"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/HTTPExchange.swift": {
+      "owner": "HTTPExchange",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "network-request",
+          "replay",
+          "let (bytes, response) = try await session.bytes(for: request)",
+          1,
+          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
         ]
       ]
     },
@@ -1454,6 +1772,20 @@
         [
           "async",
           "placeSubviews",
+          ".task(id: \"\\(pageActive)|\\(core.ipInfoRouteKey)\") {",
+          1,
+          "8a8c83b79752fe22eac18e21dca6bedc6ce14870a65231e5ef71e16218cf200f"
+        ],
+        [
+          "async",
+          "placeSubviews",
+          ".task(id: pageActive) {",
+          1,
+          "1be9c453ed003fc759642c76fb56b215a4a30b5ba76e6ee09adfe7b8e9c799e7"
+        ],
+        [
+          "async",
+          "placeSubviews",
           "Task { await core.refreshIPInfo() }",
           1,
           "7f830dc03541f04485108aa415cf42b40862d0f49eb2fd1516c969b62e93a5ed"
@@ -1484,6 +1816,13 @@
           "let task = Task<Outcome, Never> {",
           1,
           "b06936c29ccc44e6ee82ece7ce31f2c291535ca59c87b08f3ab6048992f7ef47"
+        ],
+        [
+          "network-request",
+          "file",
+          "let (data, response) = try await Self.session.data(for: request)",
+          1,
+          "d67c78b6bd7e6cd511ceb1976c4df2c6f8569f70853c904b23098dcc48de9342"
         ]
       ]
     },
@@ -1575,6 +1914,20 @@
           "e236c601d67b84e9f9e6171d77b98f41012619ec050e6c07955f1baece2893af"
         ],
         [
+          "callback",
+          "start",
+          "center.addObserver(forName: name, object: nil, queue: .main) { _ in",
+          1,
+          "539e85547cef7a688c260f3f0446c9c53cef2a22b78c44c339eefbedad31dfd9"
+        ],
+        [
+          "network-request",
+          "request",
+          "(data, response) = try await session.data(for: req)",
+          1,
+          "cbe9d629ff054a6d1b6ce821b2347491276f3dfca19312e72cbdb383a5f1f399"
+        ],
+        [
           "timer",
           "start",
           "Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in",
@@ -1630,6 +1983,13 @@
         [
           "async",
           "revealButton",
+          ".task(id: core.state == .running) { await refresh() }",
+          1,
+          "2d7467215ac08420ed0b85aca5fb0db9f5fb75f9207cc45fdb5f605d8c0d26c9"
+        ],
+        [
+          "async",
+          "revealButton",
           "Button { Task { await refresh() } } label: { Image(systemName: \"arrow.clockwise\") }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
@@ -1676,6 +2036,27 @@
           "b4a3fc11892fbdd86980cba5bb3f32ab301e727eb13caf33290496fd8c9f3bf6"
         ],
         [
+          "callback",
+          "inspectMenu",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "ef07f662dbd40fc4e79fd8de4a029f8011db2f79dc81f20ffa44b8e6f20589f8"
+        ],
+        [
+          "callback",
+          "prefetchSoon",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)",
+          1,
+          "87a9d1790545aec01dc4a701a384645b0348cf810495fb1c03ad21ef48c874ea"
+        ],
+        [
+          "callback",
+          "scheduleRefresh",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "472fc7330699c2177f7d51a097844b381436b8aae99d8d84b4945a12faecd335"
+        ],
+        [
           "system-write",
           "menuNeedsUpdate",
           "checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }",
@@ -1689,11 +2070,52 @@
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
+          "callback",
+          "checkHelper",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "903ec9231daa9247313ce22906a2a310f8ef119c12202f95b93dcef23064a709"
+        ],
+        [
+          "callback",
+          "checkHelper",
+          "outbox.async { [weak self] in",
+          1,
+          "06a76f3ef8ddc69c69c9ae4f8e18104878d56b0f87fc5d8ee7759d454a0d814c"
+        ],
+        [
+          "callback",
+          "receive",
+          "DispatchQueue.main.async { [weak self] in self?.owner?.helperPerform(id, generation: generation) }",
+          1,
+          "6a4eed6ba870f0dccb4ae2398b73c801c16e05538cc41adbecfcce88d43af83a"
+        ],
+        [
+          "callback",
+          "send",
+          "outbox.async { MenuBridgePort.send(data, to: name, timeout: 0.3) }",
+          1,
+          "0099aa89deb282df4180ab54c7c2588604ffc687af02cfe761390ff25dfe8db1"
+        ],
+        [
           "timer",
           "prefetchSoon",
           "watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in",
           1,
           "2c0e4ff8890f036452debc6996a76f9637f5cdb43a9d07509c5078768c353e49"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/MenuBarModel.swift": {
+      "owner": "MenuBarModel",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "file",
+          "DispatchQueue.main.async { [weak self] in self?.refresh() }",
+          1,
+          "e45dbe6627d1991d3c4609bd7d6070c9c9083388f590dac62697b338d00e27ed"
         ]
       ]
     },
@@ -1738,6 +2160,13 @@
         [
           "async",
           "status",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") {",
+          1,
+          "55a388a8db21c1c9b297932d47fc5fe905cadf235d060ecdcefdf5a8d53e806a"
+        ],
+        [
+          "async",
+          "status",
           "Button { Task { await core.refreshModules() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }",
           1,
           "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
@@ -1761,6 +2190,13 @@
           "Task { @MainActor in let continuation = activation; activation = nil; continuation?.resume(throwing: error) }",
           1,
           "308ad41c2a49b811446040135fc349695143eaf583ea78aeac865fbd4727f9e7"
+        ],
+        [
+          "callback",
+          "observe",
+          "statusObserver = NotificationCenter.default.addObserver(forName: .NEVPNStatusDidChange, object: connection, queue: .main) { [weak self] _ in",
+          1,
+          "dacefd0af527e009393f47316427eb2ba56db5141afcb2751170fa2d40ae58dc"
         ]
       ]
     },
@@ -1795,6 +2231,13 @@
           "return await SystemProxy.hasPrimaryService()",
           1,
           "537bc3bd3700e0c48df8f878fa7c1cdf541ba6eb7f447212bee65881242a09fb"
+        ],
+        [
+          "network-request",
+          "check",
+          "let (bytes, response) = try await session.bytes(for: request)",
+          1,
+          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
         ]
       ]
     },
@@ -1815,6 +2258,13 @@
           "Task {",
           1,
           "e146f4528f0b9c11fa910454d34b732c73d663f031b1e4daf8b56a46775d6a8d"
+        ],
+        [
+          "async",
+          "suggested",
+          ".task { if core.catalogNodes.isEmpty { await core.loadNodeCatalog() } }",
+          1,
+          "d57761e83cd762c9d37a210368e747a25f262e74012529fe8042f968b069d996"
         ]
       ]
     },
@@ -1886,6 +2336,13 @@
         [
           "async",
           "block",
+          ".task {",
+          1,
+          "cc4414d918f3881972b027f727238263bdd5c6e6f304bd08eef25754643e8675"
+        ],
+        [
+          "async",
+          "block",
           "Task {",
           1,
           "c5d56a56d57eeef4c3b5a17993f04bcd209edd275b4fe71f8b58046b7d6a943f"
@@ -1914,8 +2371,8 @@
       ]
     },
     "apps/macos/Sources/SluiceApp/NodePicker.swift": {
-      "owner": "NodePicker",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "owner": "ExitMeasurement",
+      "lifecycle": "explicit bounded measurement; current generation alone publishes; cancellation stops queued probes",
       "sites": [
         [
           "async",
@@ -1930,6 +2387,32 @@
           "Task {",
           1,
           "a2441e60eb286fc14abcd732dcd9082042023aedd9d1a1b1b780a79f56afd461"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/NodeQuality.swift": {
+      "owner": "NodeQuality",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "scheduleSave",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in",
+          1,
+          "da9c911854a9a672cdc51fad39918b5abbe18fc21833b582f53fc812d4d58ef9"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/ObservationWatch.swift": {
+      "owner": "ObservationWatch",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "arm",
+          "DispatchQueue.main.async { MainActor.assumeIsolated { self?.fire() } }",
+          1,
+          "a182d597deb9182e7afa457df674cac7d3044538ffabf485537375b873070783"
         ]
       ]
     },
@@ -1953,10 +2436,30 @@
         ],
         [
           "async",
+          "placeSubviews",
+          ".task(id: \"\\(core.configPath)|\\(core.state == .running)\") {",
+          1,
+          "630695df7f671c7c1ee13b0a0d3b6061afcb23e44ff7287152c11d2aef005817"
+        ],
+        [
+          "async",
           "references",
           "Task {",
           1,
           "7c24c2902bb1e9e5dcb1f3d9bb97c7767672abfc2ec997ab7c5c417cf99b40de"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/PolicyFlow.swift": {
+      "owner": "PolicyFlow",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: core.configPath) {",
+          1,
+          "cd293910da1ebef21989a0976d2638d7c2f9c67bf26986f8809a0362ef77e435"
         ]
       ]
     },
@@ -1977,6 +2480,13 @@
           "Task {",
           1,
           "bf935727bea9e9fdb9cb87ba3253ce42a95a264a1aa715302ecf93cc4bb50cb0"
+        ],
+        [
+          "async",
+          "typeExplanation",
+          ".task { await refreshNodes() }",
+          1,
+          "3106a280876ab1ace54ef11435a823d7e86fb38a2aa2ad41102543178836113a"
         ]
       ]
     },
@@ -2010,6 +2520,20 @@
           "Task { @MainActor in changed() }",
           1,
           "7db01a8ee0b4161880b0542e3559a4a247a4b92a885ff304461bb166a3a1be62"
+        ],
+        [
+          "callback",
+          "file",
+          "queue.async { [weak self] in",
+          1,
+          "76dc3854aa83723db1f5e8674a288686a3c9a1c922e79e43b82b419d5ca7e64f"
+        ],
+        [
+          "callback",
+          "scheduleRefresh",
+          "queue.asyncAfter(deadline: .now() + .milliseconds(120), execute: work)",
+          1,
+          "477a47bedf2ccd6b74bbf3a95f8a3f4b1f112b74fe4bb99b64618ebf969cbd9c"
         ]
       ]
     },
@@ -2063,6 +2587,20 @@
       "owner": "ProxyChainView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "make",
+          ".task(id: \"\\(core.configPath)|\\(core.updatingProxyChain)|\\(core.reloading)\") { refresh() }",
+          1,
+          "42110519eae2cf9360962f59511204483f28bd33088fb5fdfec0f0f09e05557b"
+        ],
+        [
+          "async",
+          "reduce",
+          ".task { await load() }",
+          1,
+          "28ab6f2c2f45c3d99096d0917971b0b075c612aa347149bd2e38b8cd2f0e67cc"
+        ],
         [
           "async",
           "save",
@@ -2138,6 +2676,40 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/ResizableSheet.swift": {
+      "owner": "ResizableSheet",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "follow",
+          "DispatchQueue.main.async { [weak self] in self?.apply() }",
+          1,
+          "8ec6cd2bf6a9dbc0c55b41c69c7011280828c8af742692a3ed63244c37e78e8a"
+        ],
+        [
+          "callback",
+          "scheduleConfiguration",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "a9618efa38cfc84bef915bfa0c7c0336d6aa9476acb4ad4015caaaa1423f1811"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.async { [weak self] in self?.apply() }",
+          1,
+          "8ec6cd2bf6a9dbc0c55b41c69c7011280828c8af742692a3ed63244c37e78e8a"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in self?.apply() }",
+          1,
+          "aae39740ce96146318f7e5566d4fcfea0edb1aae66e188a034da2e7ddce6fa3b"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/RewriteView.swift": {
       "owner": "RewriteView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2165,9 +2737,23 @@
         [
           "async",
           "show",
+          ".task { await load() }",
+          1,
+          "28ab6f2c2f45c3d99096d0917971b0b075c612aa347149bd2e38b8cd2f0e67cc"
+        ],
+        [
+          "async",
+          "show",
           "Button { Task { await load() } } label: { Image(systemName: \"arrow.clockwise\") }.glassButton().actionHelp(\"按现在的配置重新追踪\", detail: \"\")",
           1,
           "be8d686f84639733da0bafb714d7dc95870e884be3a0bd40f447b112f1939cd3"
+        ],
+        [
+          "callback",
+          "show",
+          "closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in",
+          1,
+          "2689995960d95886da3ea866fb863f5b409251bdc52ece8782daf4390da49884"
         ]
       ]
     },
@@ -2175,6 +2761,13 @@
       "owner": "RuleSetsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "matches",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { await load() }",
+          1,
+          "782b598388d0158df8cd5b84f70202821d1956b23815e1ac4ea0ca88569a8dd0"
+        ],
         [
           "async",
           "matches",
@@ -2236,6 +2829,13 @@
           ".sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }",
           1,
           "be8d686f84639733da0bafb714d7dc95870e884be3a0bd40f447b112f1939cd3"
+        ],
+        [
+          "async",
+          "same",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") {",
+          1,
+          "a66f499db34326920af9df4fead3f506eb79a7a4c8fa10593ca3122a6868abcc"
         ],
         [
           "async",
@@ -2329,6 +2929,13 @@
         [
           "async",
           "file",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { guard !core.reloading else { return }; await refresh() }",
+          1,
+          "befa3fde7bfadf4dcd0ead74873d6f97b9e6e6326b085a5d76494966e37f194c"
+        ],
+        [
+          "async",
+          "file",
           "Button { Task { await refresh() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }.glassButton().disabled(busy)",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
@@ -2353,6 +2960,19 @@
           "Task { error = await core.setScript(script.name, enabled: on); switches[script.name] = nil; busy = false }",
           1,
           "d4215ac13957bbfa7f6801276b7bad1ff1bce2d5fa22ff827155523d50191c06"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/SettingsViews.swift": {
+      "owner": "SettingsViews",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "row",
+          ".task {",
+          1,
+          "5853c8cb254730650040347752b1027389a70b4f1b05d6c164197ce7eadea93c"
         ]
       ]
     },
@@ -2402,11 +3022,81 @@
           "420c8226b05a48e2e60c4c18eb34d8cd1c59ac5a80816a0c1294372bf7ec8697"
         ],
         [
+          "async",
+          "showMainWindow",
+          ".task { if let launch = E2ELaunch.current { await launch.prepareWindow(core: core) } }",
+          1,
+          "57789ff7f3df82809fe842911b7bf22e21763de959e32a14ee28f165dea4f882"
+        ],
+        [
+          "callback",
+          "applicationDidFinishLaunching",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in",
+          1,
+          "ee6aa448cb55d6bff06b22d085b966dc218e696d4b4b69a0a21862f8672df84d"
+        ],
+        [
+          "callback",
+          "installMenuBar",
+          "DispatchQueue.main.async { MainActor.assumeIsolated { for url in links { URLCommand.handle(url, core: core) } } }",
+          1,
+          "3a3fa89bbbf52f57423ddc2f7e766fa026779c98ec61cb4a3cd48a7c3b174d89"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "a3a1be34e482373d93db037dce3259ee41eb071c16446753b6fb6634c32769e9"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: forget)",
+          1,
+          "640c24c3b2941cb7067061564256d0307c99e072035d0ced4a304a7e51fc2ba0"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in",
+          1,
+          "2b0fdc4035144b964d1c5f7a0f78562766fc1d99909f2e56dd7f3d5d93a5d907"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in",
+          1,
+          "9be0778f1197ffa6bebd694a7b0e07f073ccd0ad2d4efd933a840dee73ab8ac1"
+        ],
+        [
           "callback",
           "observeNetworkChanges",
           "monitor.pathUpdateHandler = { [weak self] path in",
           1,
           "70133c1c1295648c67614a61b254a0d243dc5854694b8f769c23ae3d0f9a8aeb"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(",
+          1,
+          "c2e525f7a6a69b85fce409d9bb4b6fc194d72dad537339cf573fc181dc48a82e"
+        ],
+        [
+          "callback",
+          "observeNetworkChanges",
+          "wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(",
+          1,
+          "40ca530568956ec1249409645ca6f5a34cdcb22021ce7201f7158b9e5d2b2b35"
+        ],
+        [
+          "callback",
+          "onShowRequest",
+          "observer = DistributedNotificationCenter.default().addObserver(forName: showMain, object: nil, queue: .main) { _ in",
+          1,
+          "3706a1d6a420531f11ff6193fa857c8ba59a37ab0f9b5fbae582e0de98822b4e"
         ],
         [
           "network-read",
@@ -2493,15 +3183,15 @@
       ]
     },
     "apps/macos/Sources/SluiceApp/System.swift": {
-      "owner": "SystemProxy",
-      "lifecycle": "read-only status/startup fallback; writes delegated to Helper",
+      "owner": "SystemProxy/runTool",
+      "lifecycle": "proxy status/startup fallback; writes delegated to Helper; command cancellation propagates to child with TERM/KILL and reap",
       "sites": [
         [
           "async",
           "runTool",
-          "await Task.detached(priority: .utility) {",
+          "let worker = Task.detached(priority: .utility) { () -> (Int32, String) in",
           1,
-          "47b77e44b39864ec8eb747049b74ccdfa8b25c353f13f0b70adf9df3755c5d7b"
+          "d6866e2951a17fb0f834ad95264922e16fe974a37c3199d31724165bba2a7f0d"
         ],
         [
           "network-read",
@@ -2537,6 +3227,33 @@
           "send: (Bool, (String, Int)?, (String, Int)?) async throws -> Void = { try await HelperClient.setSystemProxy(enabled: $0, http: $1, socks: $2) }) async throws {",
           1,
           "71ab833c14f1f7f5c7b12f0a32f567b435e2852d367e4674d0fb4f5aab121389"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/TableColumnFit.swift": {
+      "owner": "TableColumnFit",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "apply",
+          "NotificationCenter.default.addObserver(self, selector: #selector(contentResized), name: name, object: scroll.contentView)",
+          1,
+          "2cca74299b3c325eb2f250ed565ecf4d1423d4f9263e1aa5ac02d2f0e140a690"
+        ],
+        [
+          "callback",
+          "schedule",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "e39810b9cdbb42254a52472d42d7dfc20b508ea5c75822a7a670c7433f5fa60a"
+        ],
+        [
+          "callback",
+          "updateNSView",
+          "NotificationCenter.default.addObserver(self, selector: #selector(contentResized),",
+          1,
+          "27f616be7b4aa4616208fd796a21c604078de7bdaf643fee36cc73f0cc961d8a"
         ]
       ]
     },
@@ -2582,8 +3299,8 @@
       ]
     },
     "apps/macos/Sources/SluiceApp/TokenUsageView.swift": {
-      "owner": "TokenUsageView",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "owner": "TokenUsageStore",
+      "lifecycle": "recorder/page task owns refresh; cancellation suppresses late publication; local scan checks cancellation before ledger save",
       "sites": [
         [
           "async",
@@ -2648,9 +3365,29 @@
         [
           "async",
           "undo",
+          ".task(id: offer.id) {",
+          1,
+          "227d3142de5469a6c8bc5357a49dd2cdcf520f14758de8fce05af64fe34be0e4"
+        ],
+        [
+          "async",
+          "undo",
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Updater.swift": {
+      "owner": "Updater",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "updater",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in",
+          1,
+          "0bd90e44e0f15ddd102ca79d578cea6c1cfc2ab11215483fa24c199ba9e4d5dd"
         ]
       ]
     },
@@ -2685,6 +3422,26 @@
           "warning: core.proxyWithoutCore) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
           1,
           "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/WindowVisibility.swift": {
+      "owner": "WindowVisibility",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.async { [weak self] in self?.reportVisibility() }",
+          1,
+          "873708d6fd29641b080b1b709fb69432cd2df215373d71ab9bee70bdd9650bce"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
+          1,
+          "7228b376b874dff6a73e5a51f9808a753939f37eb340260bafbb2c610d66f90d"
         ]
       ]
     },
@@ -2725,6 +3482,13 @@
           "let token = try await Task.detached(priority: .userInitiated) {",
           1,
           "a9c38d53da888bece4bafa015570c2986837dd63197057d32991cb9f905370a9"
+        ],
+        [
+          "network-request",
+          "send",
+          "return try await session.data(for: request)",
+          1,
+          "a166a73eb4c44ca19a479a2ff1045f83ec3a88f6b09bedd102b0de805de14911"
         ]
       ]
     },
@@ -2788,6 +3552,13 @@
         [
           "callback",
           "file",
+          "if kill(pid, 0) != 0 && errno == ESRCH { queue.async(execute: onExit) }",
+          1,
+          "e9022b61ea08efa4588b968bc0231d87fbda216ce1e9f18de5781af2326561cb"
+        ],
+        [
+          "callback",
+          "file",
           "source.setEventHandler(handler: onExit)",
           1,
           "7739e2da3a93802f9c390b0c0f6eb2121423c50bfb1729a5ac911e10bdf7d66e"
@@ -2798,6 +3569,160 @@
       "owner": "Helper",
       "lifecycle": "authenticated owner; checked core identity; proxy lease and kill-switch policy; restore journals",
       "sites": [
+        [
+          "callback",
+          "adopt",
+          "queue.async {",
+          1,
+          "faabc17497147d3563b6e8595b4d3eeec91a5997de58e7e00db7892bdfc761f0"
+        ],
+        [
+          "callback",
+          "adopt",
+          "self.proxyQueue.async { self.proxyLease.adopt(owner: owner, pid: appPID) }",
+          1,
+          "772eb0c10953ab658b1b2b37f6746e607885bb66673af024d12306154ca1f3af"
+        ],
+        [
+          "callback",
+          "attemptDNSRecovery",
+          "killSwitchQueue.async { KillSwitch.restoreAtLaunch() }",
+          1,
+          "21bf5185c46c34e63f96559b3095e08c28c4da9ca509029fd03a1d652efa270c"
+        ],
+        [
+          "callback",
+          "attemptDNSRecovery",
+          "proxyQueue.async { self.proxyLease.recoverOrphanedState() }",
+          1,
+          "1a16a234d3948d00b6f99242b3d3169da0ccfc06b68bb5860ef4041227bd258b"
+        ],
+        [
+          "callback",
+          "attemptDNSRecovery",
+          "queue.async { _ = self.attemptDNSRecovery() }",
+          1,
+          "46912acc8b55b036ef9e5fab4b13c69c6386ef2b4ed2048e1f8255020da70096"
+        ],
+        [
+          "callback",
+          "attemptDNSRecovery",
+          "queue.asyncAfter(deadline: .now() + dnsRetryDelay, execute: retry)",
+          1,
+          "3ecfd42f9b3d31e777027c573bf4b0c615329097cef2a34a2e27e2ba77bf9f3a"
+        ],
+        [
+          "callback",
+          "connectionEnded",
+          "proxyQueue.async { self.proxyLease.connectionEnded(id) }",
+          1,
+          "99d1d6b983596ee7a1086a328b9be0c83dc6408617d3968dbce6f922811c32f9"
+        ],
+        [
+          "callback",
+          "connectionEnded",
+          "queue.async {",
+          1,
+          "59ea644de903e8e13cd258ce71a5357148169496bc74983f60b2ef203e007d4d"
+        ],
+        [
+          "callback",
+          "drainPipe",
+          "self.proxyQueue.asyncAfter(deadline: .now() + delay, execute: action)",
+          1,
+          "c72e61679b3caca0a814ac14dee4a971a5bb3cc99316338026ef74ff973930a0"
+        ],
+        [
+          "callback",
+          "killSwitchStatus",
+          "killSwitchQueue.async { reply(KillSwitch.verification() == .passed) }",
+          1,
+          "0d74ba69d6ce15073780d909fc1310fe70437f39b8e4e11a71c059a06ec30f8a"
+        ],
+        [
+          "callback",
+          "restoreSystemProxy",
+          "proxyQueue.async {",
+          1,
+          "94ddf6c0e0944138ac9261b043bde8f7be8ff26cd18532bbca601535ec2b5215"
+        ],
+        [
+          "callback",
+          "setKillSwitch",
+          "killSwitchQueue.async {",
+          1,
+          "d91b90b48761bf4ad8970ee19145987bd633ba72db278ce3985aaf223a6a5e3d"
+        ],
+        [
+          "callback",
+          "setSystemProxyOwned",
+          "proxyQueue.async {",
+          1,
+          "fb397015af536b2525e8b51cb8410dc302a1221bbb0b8325ee4d06716c98c660"
+        ],
+        [
+          "callback",
+          "startOwned",
+          "queue.async {",
+          1,
+          "671fa9f480be08699571bb1ba30d23a2825375a01e0cf878214aebaa2a7e755d"
+        ],
+        [
+          "callback",
+          "startOwned",
+          "self.killSwitchQueue.async { KillSwitch.adopt(core: nil) }",
+          1,
+          "c75fc256f69f1aaa031f9ed2b08d4013b3f2e44430a7d5d40df6808dc43a7375"
+        ],
+        [
+          "callback",
+          "startOwned",
+          "self.proxyQueue.async { self.proxyLease.coreEnded() }",
+          1,
+          "9f52f9bbf4ef019ca0d639989bf408ce0d21d08f5574898547b65279517130ac"
+        ],
+        [
+          "callback",
+          "startOwned",
+          "self.queue.async {",
+          1,
+          "f5b1a65353e597bc51c0ea706efde72fdffb9f004b6287eadc289c168b786346"
+        ],
+        [
+          "callback",
+          "status",
+          "queue.async { reply(self.process.flatMap { $0.isRunning ? $0.processIdentifier : nil } ?? 0) }",
+          1,
+          "8b83c9b200f975ed00928b7ce7ed1e07b12908dab34946733e86e196d97f05dc"
+        ],
+        [
+          "callback",
+          "stop",
+          "queue.async { self.stopLocked(reply) }",
+          1,
+          "7b7b11a3999364c64beae3bc9b82f54b008fd238a69c60a9301888bd127a5305"
+        ],
+        [
+          "callback",
+          "stopLocked",
+          "self.queue.async {",
+          1,
+          "f66ea67ca83c91a31e6debac29206cc9f31d70b0db97cf6f1171d42d1a62d5d7"
+        ],
+        [
+          "callback",
+          "watchTunnel",
+          "killSwitchQueue.async { KillSwitch.adopt(core: nil) }",
+          1,
+          "4c88a4ee21d1b4b457afb9cc5db7b5fde4bd1e37d4c902fbf424f4226e93f87a"
+        ],
+        [
+          "callback",
+          "watchTunnel",
+          "self.killSwitchQueue.async { if p.isRunning { KillSwitch.adopt(core: found) } }",
+          1,
+          "9ba0766dc59fd08d90c54fc288708836b6114d320c8ecc965cf5778ee151e5f8"
+        ],
         [
           "process",
           "setDNSServers",
@@ -2847,6 +3772,13 @@
           "cbfef7634d222122959322d5a260da86abb6ce76f20f345f54a135ab1d62791b"
         ],
         [
+          "callback",
+          "menuNeedsUpdate",
+          "DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(document) } }",
+          1,
+          "d841ae49b1c06b25804bc065c27de3ea75c75120af2d17cd0315425c066da832"
+        ],
+        [
           "timer",
           "applicationDidFinishLaunching",
           "watchdog = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [appPID] _ in",
@@ -2859,6 +3791,83 @@
       "owner": "PacketTunnelProvider",
       "lifecycle": "lifecycle token; serial confirmed settings; sleep closes runtime; system removes NE settings",
       "sites": [
+        [
+          "callback",
+          "followIPv6",
+          "self.lifecycle.async {",
+          1,
+          "bfc6f6d19d8182a34438b0bfa69682be90fda21b8f0a9feed1e0bf27a6f5d49b"
+        ],
+        [
+          "callback",
+          "handleAppMessage",
+          "lifecycle.async {",
+          1,
+          "0d3bce17803d579aa8635190fb110d9015e881f05dae119a1bf426d73abaa74a"
+        ],
+        [
+          "callback",
+          "readPackets",
+          "self.input.async {",
+          1,
+          "50a680f66e7d9626ea680aa7690406a5e8a796a5abfbd2b35c82dca6f004395a"
+        ],
+        [
+          "callback",
+          "scheduleRecovery",
+          "lifecycle.async { [self] in",
+          1,
+          "eba0ae0281965f34609d2413e8f04654f90b8309f6dcefed428aa5c94f03b227"
+        ],
+        [
+          "callback",
+          "scheduleRecovery",
+          "self.lifecycle.asyncAfter(deadline: .now() + 3, execute: item)",
+          1,
+          "cadf0506f2bce05e5fde551b81d85dbce02a3f80dcbe53e69d5473ed61f5afba"
+        ],
+        [
+          "callback",
+          "sleep",
+          "lifecycle.async { self.sleeping = true; self.recovery?.cancel(); self.closeCore(); completionHandler() }",
+          1,
+          "7fcf8aaa16a47641ec5cf73ac79ab02d16d6bd7568c568f9d40fb9166cc1759c"
+        ],
+        [
+          "callback",
+          "startCore",
+          "output.async { self.readCore(sockets[0], token: token) }",
+          1,
+          "f7b0ca6d815ebbd7479647124dc07487aad2560e28ab5feccbd78d88ceed5da5"
+        ],
+        [
+          "callback",
+          "startTunnel",
+          "lifecycle.async {",
+          1,
+          "6f0b9eb5483ee599bed49f57f458e55ebb83fe0c701cc8099b81beb0e73442d7"
+        ],
+        [
+          "callback",
+          "startTunnel",
+          "self.lifecycle.async {",
+          1,
+          "f123e62f9baf02e541fdf99874eba6c0c911e0231a5a0b79bbcbec00fd9b8161"
+        ],
+        [
+          "callback",
+          "stopTunnel",
+          "lifecycle.async { self.lifecycleToken = UUID(); self.maintenance?.cancel(); self.maintenance = nil; self.settingsUpdate.reset(); coreNetworkReset(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }",
+          1,
+          "47f9f130b73ac2848e1d1fe4ea7ebfc95eceafe4685dab6067362ad06beeeff0"
+        ],
+        [
+          "callback",
+          "wake",
+          "override func wake() { lifecycle.async { self.sleeping = false; self.scheduleRecovery() } }",
+          1,
+          "c45d5004e48e371dba01a91ba8189d8b11ace3fe481e3bc0498635352208f901"
+        ],
         [
           "system-write",
           "followIPv6",
@@ -2882,6 +3891,33 @@
         ]
       ]
     },
+    "server/src/account.rs": {
+      "owner": "Service",
+      "lifecycle": "process sweeper expires through Store; runtime shutdown drops task; password hashing is bounded blocking work and credentials are revalidated after await",
+      "sites": [
+        [
+          "async",
+          "run",
+          "tokio::task::spawn_blocking(move || {",
+          1,
+          "bd587e851acf9f3e7c8908edbb91cdbc37694500a59f51ad8bb9e3fa56d7ac8f"
+        ],
+        [
+          "async",
+          "spawn_sweeper",
+          "tokio::spawn(async move {",
+          1,
+          "dda86419fbe527000c4307033c395281f6837acfe452f2738555b45bc197a4e1"
+        ],
+        [
+          "network-request",
+          "guard_codes",
+          "let reply = reqwest::Client::new().post(&t.verify_url).timeout(Duration::from_secs(10)).form(&form).send().await",
+          1,
+          "8d175299f3fe1c569dde6733b256a8e9616ff32a44307ed8851e2cb0fa6b1c72"
+        ]
+      ]
+    },
     "src/anytls.rs": {
       "owner": "anytls",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -2891,14 +3927,14 @@
           "open_udp",
           "tokio::spawn(async move {",
           1,
-          "771faf5e34a0f781fb0361dd0dbc55eb96d5a11d39b032c701d9c55456ff1819"
+          "0e19129ae75651282acd58f6707ae573aa5faf9f162052abc9e1e5c1c1587413"
         ],
         [
           "async",
           "open_udp_over",
           "tokio::spawn(async move {",
           1,
-          "f79c3eebdf8e2215f6ab7a93901bb5855dfc1d9f69bdea8626db50e9045f591b"
+          "b798a2d4132f0af4ad0cb9d0762f2fc1249ae33508d7e5d173325497cb739f23"
         ],
         [
           "async",
@@ -3000,13 +4036,27 @@
           "tokio::spawn(async move {",
           1,
           "4c0875ce7ad34b0bc9e3b99a8351e41d732cfa41cdd765c388b5d21f4fb8ffeb"
+        ],
+        [
+          "async",
+          "query_upstreams",
+          "set.spawn(async move {",
+          1,
+          "322f3f962e6586fee40fd1d008482b7d0c38165c564ceb93bcb1c4a497e1439c"
         ]
       ]
     },
     "src/external.rs": {
       "owner": "external program manager",
-      "lifecycle": "on-demand trusted local executable; explicit node lifecycle; signals restored and children retained only after config install",
+      "lifecycle": "trusted local executable; installed config owns lifetime; nonreaping exit check reserves group identity; bounded TERM/KILL and reap outside manager lock",
       "sites": [
+        [
+          "async",
+          "start",
+          "let mut child = command.spawn().with_context(|| format!(\"start external program {}\", program.exec))?;",
+          1,
+          "de643b9d5124417e046d333c03a90d995e9fc70aa9382c5e24d07a606ae7fd23"
+        ],
         [
           "async",
           "start",
@@ -3023,6 +4073,26 @@
         ]
       ]
     },
+    "src/h2_connect.rs": {
+      "owner": "h2_connect",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "request_tunnel",
+          "let driver = tasks.spawn(async move {",
+          1,
+          "a17860c0970b6ecd97c6b012974766c3026331d22f07a9a82071ccc9e7cafb9a"
+        ],
+        [
+          "async",
+          "request_tunnel",
+          "tasks.spawn(async move {",
+          1,
+          "b08861817a89e183889f1e51af0ddada96f56671dcc30193c6344e43715cb2a8"
+        ]
+      ]
+    },
     "src/h3_tunnel.rs": {
       "owner": "h3_tunnel",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -3033,6 +4103,13 @@
           "let task = tokio::spawn(async move {",
           1,
           "4dd2d75362893b209edee63a1f8c9a1bc3d9621185ea4dc72b456def04312566"
+        ],
+        [
+          "async",
+          "open",
+          "tasks.spawn(async move {",
+          1,
+          "a7a10925b8eccd2c35495ff8ade000ce526b28571a8a6903378b1a7332c458c8"
         ]
       ]
     },
@@ -3149,6 +4226,19 @@
         ]
       ]
     },
+    "src/live.rs": {
+      "owner": "live",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "drop",
+          "runtime.spawn(async move {",
+          1,
+          "33ad53b4efb932fd9b37ff0838248ccc13736513884de783190b672a41055217"
+        ]
+      ]
+    },
     "src/main.rs": {
       "owner": "main",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -3170,9 +4260,44 @@
         [
           "async",
           "run",
+          "tasks.spawn(api::serve(addr, reloader.clone()));",
+          1,
+          "72cdad297fd5b8a12da6d79af0aab9bac8c08d29b655b76b8b37270d8f24a382"
+        ],
+        [
+          "async",
+          "run",
+          "tasks.spawn(inbound::serve(\"HTTP\", addr, handle.clone(), inbound::Protocol::Http));",
+          1,
+          "6cb926ef17ae03e5a11316c8b341508511605644c0cb829fdafdd91b2f4a37b7"
+        ],
+        [
+          "async",
+          "run",
+          "tasks.spawn(inbound::serve(\"SOCKS5\", addr, handle.clone(), inbound::Protocol::Socks5));",
+          1,
+          "93044083d821209cd434e0067fa9558883014aa27f00a1a0f12ddfac364c0825"
+        ],
+        [
+          "async",
+          "run",
           "tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await??;",
           1,
           "1e26009877d5578b21e69301de01f896ec1777032656cfbac9db4ec77816f25b"
+        ],
+        [
+          "async",
+          "start_tun",
+          "tasks.spawn(tun::serve(dev, mtu, handle, fake));",
+          1,
+          "30f652f6a7b2bd63299016b51570f484d529f48362a85df6c3cd091a7b84db31"
+        ],
+        [
+          "async",
+          "start_tun",
+          "tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));",
+          1,
+          "5c235bb501ccc37403b77454ac9fc0f778dc2ce4a9636d2cdcb619d485f59849"
         ],
         [
           "socket-create",
@@ -3204,6 +4329,13 @@
         [
           "async",
           "open_udp",
+          "incoming.spawn(async move {",
+          1,
+          "97f1dbdfcc9c7a097b8ae333d11d712656f942cbb49bae0878cf2b9ac0e91b31"
+        ],
+        [
+          "async",
+          "open_udp",
           "tokio::spawn(async move {",
           1,
           "357ec76f4a8845155432a5e50ab1fecd18cb77fac4e7bdc788c2bd2c71535c34"
@@ -3214,6 +4346,13 @@
       "owner": "mieru",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "into_stream",
+          "tasks.spawn(async move {",
+          1,
+          "fba785ebeb772df2a060d3b8d4c82c54862756178b8b2f44f8f7c57d0ffb74ee"
+        ],
         [
           "async",
           "open_udp",
@@ -3269,6 +4408,13 @@
       "sites": [
         [
           "async",
+          "probe_once",
+          "attempts.spawn(async move { tokio::time::timeout(PROBE_TIMEOUT, crate::util::connect_tcp(host, 443)).await.is_ok_and(|r| r.is_ok()) });",
+          1,
+          "8517a1da7cf383beed05e8653f305dbfacb62f77a372154be391006241bf4b63"
+        ],
+        [
+          "async",
           "spawn_monitor",
           "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
           1,
@@ -3294,6 +4440,40 @@
           "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
           1,
           "d871314a7acd3e590541f287bbc11d5d7d07c953c2d391a2ee9eff1380445639"
+        ]
+      ]
+    },
+    "src/obfs.rs": {
+      "owner": "obfs",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "mux_cool",
+          "tasks.spawn(async move {",
+          1,
+          "183ed3a572065e637d25417ec98a7f04bc51dcad2018b405da8128a7ceb102fd"
+        ],
+        [
+          "async",
+          "mux_cool",
+          "tasks.spawn(async move {",
+          1,
+          "fe0f8d6d96afa6b22c7ae305634d69b9fc9e2c505327a5185e7b88cc288b25cc"
+        ],
+        [
+          "async",
+          "simple_obfs",
+          "tasks.spawn(async move {",
+          1,
+          "1852c6ec3f13d06ce9caecee1c47b3685fd5166756b0f25b8110875283d3c5bb"
+        ],
+        [
+          "async",
+          "simple_obfs",
+          "tasks.spawn(async move {",
+          1,
+          "890520a7542f8b73263674f7879a840e12b2ed8b668d4d9b557239aa2eb0975e"
         ]
       ]
     },
@@ -3352,6 +4532,13 @@
         [
           "async",
           "split",
+          "let mut core = command.spawn().context(\"start the core\")?;",
+          1,
+          "de643b9d5124417e046d333c03a90d995e9fc70aa9382c5e24d07a606ae7fd23"
+        ],
+        [
+          "async",
+          "split",
           "std::thread::spawn(move || loop {",
           1,
           "406b7f1dcf59a481a0d9bfa5cb4c054d31454f3cb057acf599de91602031a7ff"
@@ -3402,6 +4589,26 @@
           "tokio::spawn(async move {",
           1,
           "61c5bc222f5c9a6390750ac2e70d7f2fc95eecd5bde82e61df7878c428c74248"
+        ]
+      ]
+    },
+    "src/reality.rs": {
+      "owner": "reality",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "protected_stream",
+          "let reader = tasks.spawn(async move {",
+          1,
+          "ab599d9a0be8ef3274bdd9b3bdf4101c18636e3f86edc284d1ec79c0467fccc2"
+        ],
+        [
+          "async",
+          "protected_stream",
+          "let writer = tasks.spawn(async move {",
+          1,
+          "bc9982451d3bae9b21daeb8c0d8d71106caf9d3dd554a980f8cf14b1a4dfadb5"
         ]
       ]
     },
@@ -3462,8 +4669,22 @@
     },
     "src/router/health.rs": {
       "owner": "Router.Maintenance",
-      "lifecycle": "active router; retire cancels and waits synchronous polls; no old publication",
+      "lifecycle": "background work retires with synchronous poll barrier; data-plane tasks live with streams",
       "sites": [
+        [
+          "async",
+          "check_group_inner",
+          "set.spawn(async move {",
+          1,
+          "79620b0d94c8385a6b87e45e8ee8da1037b8b381c9ccfb22a00e8e3d363abefc"
+        ],
+        [
+          "async",
+          "drop",
+          "runtime.spawn(async move {",
+          1,
+          "19c483eb80abe6a23e3104f13ff176ddd5f3cf615a141a042158763f2f9a76da"
+        ],
         [
           "async",
           "spawn_health_checks",
@@ -3497,34 +4718,41 @@
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "705031e825f5768c1d6a6aabb79299a6bf67f881fa298371f26ad2c446f02629"
+          "66d6896e7ec9b34f9658ec2a9b37d96e5d8d4c9921f001f702273aa8960dd386"
         ],
         [
           "async",
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "bcd030182981656e81a9a8dd5209fd7762072da125e43e8f2ce49a59983d2668"
+          "68cab2402e824ed50cae708bb3df75f417ace8c10e872a0d55586a1ad7fc7038"
         ],
         [
           "async",
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "c8fbc6322c68953fd7668f7767f77bf2290e8a198795a98624271027e7337efc"
+          "c9dfbec946bf9bc5708e43e419b411026809fc2147e57e9ec9e6769cd8204a1d"
         ],
         [
           "async",
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "dfcff9508618791e2efaa5f84bcb3e9553cdf84c036c9cdcf68e3833d11bdac1"
+          "eb3fd7de6b0d3557dfe00f32ab5c306b2f1d993f2f9671623c08304b5d39e4a1"
+        ],
+        [
+          "async",
+          "spawn_health_checks",
+          "tasks.spawn(async move {",
+          1,
+          "d143ad763bc7f39793e64f68b2fb6146740055fb37e0a9e24883af29c1f42bff"
         ]
       ]
     },
     "src/router/privacy.rs": {
       "owner": "Router.Maintenance",
-      "lifecycle": "active router; retire cancels and waits synchronous polls; no old publication",
+      "lifecycle": "background work retires with synchronous poll barrier; data-plane tasks live with streams",
       "sites": [
         [
           "async",
@@ -3537,7 +4765,7 @@
     },
     "src/router/relay.rs": {
       "owner": "Router.Maintenance",
-      "lifecycle": "active router; retire cancels and waits synchronous polls; no old publication",
+      "lifecycle": "background work retires with synchronous poll barrier; data-plane tasks live with streams",
       "sites": [
         [
           "async",
@@ -3585,7 +4813,7 @@
           "spawn_rule_set_refresh",
           "self.maintenance.spawn(crate::ruleset::refresh_task(self.rule_sets(),interval,path.to_string()));",
           1,
-          "b6d1057b06cc4097c08f3c6df083deca700bf81144c73c61db61623076a2ca6e"
+          "c4f23d806044ccb1a0f371f7173bdbcc8135493c842d9aacf9bb1d260dd88bc3"
         ],
         [
           "async",
@@ -3616,10 +4844,30 @@
         ]
       ]
     },
-    "src/script/events.rs": {
-      "owner": "events",
-      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+    "src/ruleset.rs": {
+      "owner": "Router.Maintenance/RuleSet",
+      "lifecycle": "refresh future bound to active router maintenance; retired configuration cannot publish old resource problems",
       "sites": [
+        [
+          "async",
+          "http_exchange",
+          "driver.spawn(connection);",
+          1,
+          "7542f311350125ebc6fb81b113b5a32c16c9cbc3d78d660fa89bfb5652ad6a67"
+        ]
+      ]
+    },
+    "src/script/events.rs": {
+      "owner": "ScriptHost/Router.Maintenance",
+      "lifecycle": "event work retires with active router; cron follows stop token; request hooks live with their requests",
+      "sites": [
+        [
+          "async",
+          "fire_event",
+          "if let Some(handle)=self.runtime.read().clone() {handle.spawn(async move {router.script_event(&script,json!({\"$event\":{\"name\":name,\"data\":data}})).await;});}",
+          1,
+          "c21d6f97e262c107697026b6b53462b42d080631f94d0e082dfe07303e7b3725"
+        ],
         [
           "async",
           "start_cron",
@@ -3648,6 +4896,13 @@
       "sites": [
         [
           "async",
+          "http",
+          "let task = self.handle.spawn(async move {",
+          1,
+          "4831f852f575d730ca84f0f2d12f5a7215d90b9fa7bc342b00bec9a056e31418"
+        ],
+        [
+          "async",
           "over",
           "std::thread::spawn(move || {",
           1,
@@ -3669,10 +4924,44 @@
         ]
       ]
     },
+    "src/shadowtls.rs": {
+      "owner": "shadowtls",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "relay",
+          "tasks.spawn(async move {",
+          1,
+          "166bd9e63e44fbd13804027180a518b11448e7bc1f059140f2e5fa56d975858e"
+        ],
+        [
+          "async",
+          "relay",
+          "tasks.spawn(async move {",
+          1,
+          "bd00cdb13ee8f35fa4cf9a55cce59680a906441e7eb2a75ec96c99b2661547af"
+        ]
+      ]
+    },
     "src/singmux.rs": {
       "owner": "singmux",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "h2_bridge",
+          "tasks.spawn(async move {",
+          1,
+          "e4078628cf18139c4caf41d5ba0a816048ade22c7f65ff83a92c9fa113ba8188"
+        ],
+        [
+          "async",
+          "open",
+          "tasks.spawn(async move {",
+          1,
+          "9cfe33e3e1c42e657db5470c9686d9fae98e1804f17ac69460a56443aab5b776"
+        ],
         [
           "async",
           "start",
@@ -3700,6 +4989,13 @@
       "owner": "snell",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "ecdd303ac6563494cf33cb53cc998f0e443588fddc031ec0df6297a9f386a155"
+        ],
         [
           "async",
           "open_udp_tcp",
@@ -3736,6 +5032,48 @@
       "sites": [
         [
           "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "4b6bba876ed528f13d3df9497846fd1fba42c87711e587454dc60c1e9e67c1a0"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "6c8e867fb65aa9eeadfc18ac5a4de531ca691e0feb17442403e2af239ffaa7d8"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "be0e2e7417b42a7015594748b9b4c435d0f3e2fcc26d5f2c73858c9218edfd37"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "cf24af9eeae62171a31af7cf008d68d507c8dd0d4b5c9904c2abc65ec999816c"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "d968ee026081c33410761e2fd104288d359e9b56c1f423d621514f1d7ef5d625"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "fd208c8a5d3ca24a55d96def8e8a0713aacc8bf14a6302caa8aa5273e3521fd7"
+        ],
+        [
+          "async",
           "open_udp",
           "tokio::spawn(async move {",
           1,
@@ -3760,6 +5098,20 @@
       "owner": "ssr",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "44f4e55d3f9499fe538c2f11d6d3e4e328984d5a148b6bb83146a60f2813c534"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "8946dd20390250cdc0b16ebb938aee87be2a16143c96cbdf59c78bce30d9b94c"
+        ],
         [
           "async",
           "open_udp",
@@ -3822,10 +5174,24 @@
       "sites": [
         [
           "async",
+          "delete_routes",
+          "scope.spawn(move || {",
+          1,
+          "9cb6202c999d6a0233133540af05131911e24121bf21e51bec4c4b680e61d135"
+        ],
+        [
+          "async",
           "drain",
           "std::thread::spawn(move || { let mut data = Vec::new(); pipe.read_to_end(&mut data)?; Ok(data) })",
           1,
           "4bd6e15aa1d088ce4f57000cd9efd32f86780c4d71f125f4cb1525eeaabf42a5"
+        ],
+        [
+          "async",
+          "restore_dns_services",
+          "let workers: Vec<_> = backup.iter().map(|(service, servers)| scope.spawn(move || {",
+          1,
+          "4d0b4b707a1f1123c7b0a450a012084b3e5b5ac15cd22b9e475ace55f3fdfa45"
         ],
         [
           "network-read",
@@ -3898,10 +5264,108 @@
       "sites": [
         [
           "async",
+          "frame_stream",
+          "tasks.spawn(async move {",
+          1,
+          "a7e3a562eb20e7f837ecbcea33452d0013a673dfadbcd002416536b30ddeed2f"
+        ],
+        [
+          "async",
+          "frame_stream",
+          "tasks.spawn(async move {",
+          1,
+          "f48ee6897e354de2773cfc3b31efe2103c4792544fe36517e09598d5c8650a6f"
+        ],
+        [
+          "async",
+          "grpc",
+          "tasks.spawn(async move {",
+          1,
+          "2c83bc61c205e7b704da208b7117dd95e97933b507c78433b95452cac28c300f"
+        ],
+        [
+          "async",
+          "grpc",
+          "tasks.spawn(async move {",
+          1,
+          "8c22172c3f02e5fc4459c4309c7aca9f61c4a2c4fed6465f7c2175e7af68534c"
+        ],
+        [
+          "async",
+          "grpc",
+          "tasks.spawn(async move {",
+          1,
+          "a449422c64ac4eef41f053548a72c8447a5fe2e11112ecf0557c151f5c6d282d"
+        ],
+        [
+          "async",
+          "http2_stream",
+          "tasks.spawn(async move {",
+          1,
+          "2d84f769e826d70071046104bf6352bb71a1350e797a1bc1dc2de0703d3213e3"
+        ],
+        [
+          "async",
+          "http2_stream",
+          "tasks.spawn(async move {",
+          1,
+          "a3ad561bb329f0d74e5481e282e428868b38747d182d4986ebcd80b0a3026b73"
+        ],
+        [
+          "async",
+          "http2_stream",
+          "tasks.spawn(async move {",
+          1,
+          "c3adf603a1794efeb9b5af61243dd98ef38d71c59e80ede94d2c23fabcf31303"
+        ],
+        [
+          "async",
+          "http_upgrade",
+          "tasks.spawn(async move {",
+          1,
+          "7d065b9ea85cbd2735858e16655a1739a4170f75c4483976b5ce47f3e2108db2"
+        ],
+        [
+          "async",
+          "http_upgrade",
+          "tasks.spawn(async move {",
+          1,
+          "c6aedf9c7f42aa21b8a90399dcfac0630d6ae0c538e13916d083b6791da5659b"
+        ],
+        [
+          "async",
           "spawn",
           "self.0.push(tokio::spawn(worker));",
           1,
           "5bc9835101e5e0a259a0dc7b5b8aa78a7bea565c2146a5ac825cc2c4bbe83dd6"
+        ],
+        [
+          "async",
+          "xhttp",
+          "tasks.spawn(async move {",
+          1,
+          "5ca41a08435d1c0f5c45fa70c66cceb3241088565be6ba68fe9ce3b5105ae48c"
+        ],
+        [
+          "async",
+          "xhttp",
+          "tasks.spawn(async move {",
+          1,
+          "6ffddb892baacf9ccf6fac532ea77c8d04034b3289214cc1eddb36184c2b4ab3"
+        ],
+        [
+          "async",
+          "xhttp",
+          "tasks.spawn(async move {",
+          1,
+          "9126d8a0cdd0e254b13289c7248dccf25d686a035f720be08b8c5c98d84eb691"
+        ],
+        [
+          "async",
+          "xhttp",
+          "tasks.spawn(async move {",
+          1,
+          "d9843286edfab22dd0a1115187956ac78ba1860e4fc2b84f343a2bbb52c787e9"
         ]
       ]
     },
@@ -3928,6 +5392,13 @@
           "tokio::spawn(async move {",
           1,
           "52792bbc7abfcb53b19cb7316b34a68b3aa9c9731dfb129510a130b273179b98"
+        ],
+        [
+          "async",
+          "drop",
+          "if let Ok(runtime) = tokio::runtime::Handle::try_current() { runtime.spawn(close); }",
+          1,
+          "a65b63309f6e6dfb6c2cc7cc7877eaaea3995998bb8057c705eec1f537b38341"
         ],
         [
           "async",
@@ -3993,6 +5464,27 @@
         [
           "async",
           "sluice_tunnel_start",
+          "tasks.spawn(async move {",
+          1,
+          "59f51c12565e3c868dc193560da45cd7162ffbdd64ecb4e12f972f6e8917a1dd"
+        ],
+        [
+          "async",
+          "sluice_tunnel_start",
+          "tasks.spawn(crate::api::serve_listener(listener, reloader.clone()));",
+          1,
+          "5b22e38fb9eb7d284eebef48687096e7f373409831309026269c4def42619d6b"
+        ],
+        [
+          "async",
+          "sluice_tunnel_start",
+          "tasks.spawn(crate::tun::serve(crate::packet_bridge::PacketBridge::new(wire), mtu, reloader.handle.clone(), fake));",
+          1,
+          "b1c43bc6c1100b47fb03c0b2d42b9a9b77ded5fe7d2f1b877f14add21867b2bb"
+        ],
+        [
+          "async",
+          "sluice_tunnel_start",
           "tokio::spawn(async move { let _ = if name == \"HTTP\" { crate::inbound::http_conn(socket, router).await } else { crate::inbound::socks5_conn(socket, router).await }; });",
           1,
           "4501511656823ee5594eaf1f5574828693b08dd698fc82250eff626b197c8a46"
@@ -4050,7 +5542,7 @@
           "xudp",
           "tokio::spawn(async move {",
           1,
-          "0c5ff3d858c37099a7c3629220fbebfde17c6e146fdb737bcb7056faef4b18c5"
+          "f7996b1731ca23391420043709286c7b3cb296314d3c15d7db3f0be410c09e0c"
         ]
       ]
     },
@@ -4071,6 +5563,13 @@
       "owner": "util",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "connect_tcp_addresses",
+          "attempts.spawn(with_binding(binding(), async move {",
+          1,
+          "5a547a64b89958dbdbbe9c30cd666447c6c2d618b0050998010ba254ce4e4425"
+        ],
         [
           "socket-create",
           "egress_socket",
@@ -4094,6 +5593,46 @@
         ]
       ]
     },
+    "src/vision.rs": {
+      "owner": "vision",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "035bcf52bdc6f8b7b0d02ee7c464b018cb83067873bb139cefc56148376c604f"
+        ],
+        [
+          "async",
+          "connect",
+          "tasks.spawn(async move {",
+          1,
+          "7e4be1f7bdbdff5bb8836a02a112bd227095eea966183f49521ee104bc2b6270"
+        ]
+      ]
+    },
+    "src/vmess.rs": {
+      "owner": "vmess",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "connect_cmd",
+          "tasks.spawn(async move {",
+          1,
+          "613c7ab975ee44fe193e341dc0f7672cac3d7c6ca034bf670c9218323c348b7f"
+        ],
+        [
+          "async",
+          "connect_cmd",
+          "tasks.spawn(async move {",
+          1,
+          "b406f00361ccae89cbc035f0a0abe6641e36cc8db184d641091584d2f28793cd"
+        ]
+      ]
+    },
     "src/wireguard.rs": {
       "owner": "wireguard",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -4104,6 +5643,13 @@
           "let task = tokio::spawn(async move {",
           1,
           "3c1cc0f0de29d920704cce36fa59385609595f559b6460766c50884d872607f9"
+        ],
+        [
+          "async",
+          "open_udp",
+          "incoming.spawn(async move {",
+          1,
+          "7e5003df7deaa073e32cf427e2c7c0e2ac1834fb56cbc6ad029f3984c8eaf815"
         ],
         [
           "async",

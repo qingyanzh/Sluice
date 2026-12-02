@@ -2,6 +2,26 @@
 use super::*;
 
 impl Router {
+    /// A script requests a background check, owned by this active configuration.
+    pub(crate) fn request_script_retest(self: &Arc<Self>, name: &str, runtime: &tokio::runtime::Handle) -> bool {
+        if self.group(name).is_none() || self.maintenance.stopped.is_cancelled() { return false; }
+        if !self.script_retests.lock().insert(name.to_string()) { return true; }
+        struct Pending { router: Arc<Router>, group: String }
+        impl Drop for Pending {
+            fn drop(&mut self) { self.router.script_retests.lock().remove(&self.group); }
+        }
+        let pending = Pending { router: self.clone(), group: name.to_string() };
+        let maintenance = self.maintenance.clone();
+        runtime.spawn(async move {
+            maintenance.run(async move {
+                let _pending = pending;
+                crate::netstate::wait_ready().await;
+                _pending.router.check_group_inner(&_pending.group, 4, |_, _| {}, true).await;
+            }).await;
+        });
+        true
+    }
+
     pub fn test_url(&self, name: &str) -> &str {
         let group = self.group(name).or_else(|| self.groups.iter().find(|g| g.kind != GroupKind::Select && g.options.iter().any(|o| o == name)))
             .or_else(|| self.groups.iter().find(|g| g.options.iter().any(|o| o == name)));

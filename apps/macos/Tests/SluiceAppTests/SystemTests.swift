@@ -2,6 +2,20 @@ import XCTest
 @testable import SluiceApp
 
 final class SystemTests: XCTestCase {
+    func testCancellingToolStopsTheActualChildEvenWhenTermIsIgnored() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tool-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let work = Task { await runTool("/bin/sh", ["-c", "trap '' TERM; echo $$ > \"$1\"; exec /bin/sleep 6", "fixture", file.path], timeout: 20) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: file.path), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let pid = try XCTUnwrap(Int32(String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let before = ContinuousClock.now
+        work.cancel()
+        let (status, _) = await work.value
+        XCTAssertEqual(status, 130)
+        XCTAssertLessThan(before.duration(to: .now), .seconds(3))
+        XCTAssertNotEqual(kill(pid, 0), 0, "cancel must reach the child rather than just the waiting Task")
+    }
     private func proxy(_ kind: String, _ host: String, _ port: Int, enabled: Bool = true) -> String {
         "  \(kind)Enable : \(enabled ? 1 : 0)\n  \(kind)Proxy : \(host)\n  \(kind)Port : \(port)\n"
     }

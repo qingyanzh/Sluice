@@ -410,8 +410,13 @@ final class ExitMeasurement: ObservableObject {
     @Published var chosen: Set<String> = []
     /// The core checks a node in about 8 seconds at most; past this the row says it timed out.
     nonisolated static let deadline: Duration = .seconds(25)
+    private var generation = UUID()
 
-    func measure(_ nodes: [String], api: APIClient, guardName: String?, family: String?, allowed: [String]) async {
+    func measure(_ nodes: [String], api: APIClient, guardName: String?, family: String?, allowed: [String],
+                 lookup: (@MainActor @Sendable (String) async -> (String, NodeExit?, String?))? = nil) async {
+        guard !Task.isCancelled else { return }
+        let mine = UUID()
+        generation = mine
         results = nodes.map { Result(node: $0) }
         chosen = []
         phase = .measuring
@@ -420,10 +425,14 @@ final class ExitMeasurement: ObservableObject {
         await withTaskGroup(of: (String, NodeExit?, String?).self) { group in
             func next() {
                 guard !Task.isCancelled, let node = queue.popFirst() else { return }
-                group.addTask { await Self.exits(of: node, api: api, guardName: guardName) }
+                group.addTask {
+                    if let lookup { return await lookup(node) }
+                    return await Self.exits(of: node, api: api, guardName: guardName)
+                }
             }
             for _ in 0..<4 { next() }
             for await (node, exit, error) in group {
+                guard !Task.isCancelled, generation == mine else { group.cancelAll(); return }
                 if let index = results.firstIndex(where: { $0.node == node }) {
                     results[index].ip = exit?.ip; results[index].v4 = exit?.v4; results[index].v6 = exit?.v6
                     results[index].error = exit?.error ?? error ?? (exit == nil ? L("内核未返回该节点") : nil)
@@ -433,6 +442,7 @@ final class ExitMeasurement: ObservableObject {
                 next()
             }
         }
+        guard !Task.isCancelled, generation == mine else { return }
         phase = .results
     }
 

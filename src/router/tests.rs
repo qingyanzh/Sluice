@@ -125,6 +125,31 @@ fn direct_in_a_manual_group_is_tested_against_a_directly_reachable_site() {
 }
 
 use super::*;
+
+#[tokio::test]
+async fn script_retest_is_deduplicated_and_retires_without_publishing_late_health() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = Config::parse(&format!("[Proxy Group]\nG = select, DIRECT, url=http://{}/check\n[Rule]\nFINAL,DIRECT\n", listener.local_addr().unwrap())).unwrap();
+    let router = Arc::new(Router::new(&config).unwrap());
+    router.network_initialized.store(true, std::sync::atomic::Ordering::Release);
+    let runtime = tokio::runtime::Handle::current();
+    assert!(!router.request_script_retest("missing", &runtime));
+    assert!(router.request_script_retest("G", &runtime));
+    assert!(router.request_script_retest("G", &runtime));
+    assert_eq!(router.script_retests.lock().len(), 1);
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(3), listener.accept()).await.unwrap().unwrap();
+    let mut head = [0; 512];
+    assert!(stream.read(&mut head).await.unwrap() > 0);
+    router.retire();
+    assert!(!router.request_script_retest("G", &runtime));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !router.script_retests.lock().is_empty() { tokio::task::yield_now().await; }
+    }).await.unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut head)).await.unwrap();
+    assert!(matches!(closed, Ok(0) | Err(_)), "retirement closes the old probe");
+    assert!(router.latency.read().is_empty(), "a retired check must not publish a failure or result");
+    assert!(tokio::time::timeout(Duration::from_millis(30), listener.accept()).await.is_err());
+}
 use crate::rule::Proto;
 
 /// A dispatched connection records how long the rules and the connect took, and

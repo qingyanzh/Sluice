@@ -16,44 +16,51 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 REGISTER=ROOT/'resources/network-audit.json'
 PATTERNS={
- 'async':r'\b(?:tokio::(?:task::spawn_blocking|spawn)|(?:std::)?thread::spawn|Task(?:\.detached)?(?:<[^>\n]+>)?|maintenance\.spawn)\s*(?:\(|\{)',
+ 'async':r'(?:\b(?:tokio::(?:task::spawn_blocking|spawn)|(?:std::)?thread::spawn|Task(?:\.detached)?(?:<[^>\n]+>)?|[A-Za-z_][\w.]*\.spawn)|\.task)\s*(?:\(|\{)',
  'timer':r'\b(?:Timer\.[A-Za-z_]+|DispatchSource\.makeTimerSource|tokio::time::interval|spawn_monitor|spawn_refresh)\s*\(',
  'network-read':r'\b(?:NWPathMonitor|SCDynamicStore[A-Za-z_]*|physical_network|read_physical_network|hasPrimaryService)\s*\(',
  'process':r'\b(?:Command::new|Process)\s*\(',
  'system-write':r'\b(?:sysnet::sh|privileged::exec|takeoverSystem|setKillSwitch|setTunnelNetworkSettings|setSystemProxy|pfctl)\s*\(',
  'socket-create':r'\b(?:TcpSocket::new(?:_v[46])?|UdpSocket::bind|socket2::Socket::new|libc::socket)\s*\(',
- 'callback':r'\b(?:pathUpdateHandler\s*=\s*\{|setEventHandler\s*\()',
+ 'callback':r'\b(?:pathUpdateHandler\s*=\s*\{|setEventHandler\s*\(|[A-Za-z_][\w.]*\.(?:asyncAfter|async)\s*(?:\(|\{)|addObserver\s*\()',
+ 'network-request':r'(?:\b[\w.]+\.(?:data|bytes|upload|download)\s*\(\s*(?:for|from|with):|\b(?:reqwest::)?Client::new\s*\()',
 }
 OWNERS={
+ 'server/src/account.rs':('Service','process sweeper expires through Store; runtime shutdown drops task; password hashing is bounded blocking work and credentials are revalidated after await'),
+ 'server/src/':('server request/resource owner','authenticated request lifetime; mail/HTTP deadlines; Store transactions own durable changes; process tasks end with runtime'),
  'src/sysnet.rs':('sysnet','enhanced mode owns routes/DNS/forwarding; periodic repair; SystemGuard and netops restore'),
  'src/privileged.rs':('netops','root whitelist; owned descriptors/routes; ledger restores after disconnect'),
  'src/policy.rs':('policy','read-only physical snapshot; unknown retains prior reading; no system mutation'),
  'src/netstate.rs':('netstate','process monitor; physical generation and sleep gate; probe workers are bounded'),
- 'src/router/':('Router.Maintenance','active router; retire cancels and waits synchronous polls; no old publication'),
+ 'src/router/':('Router.Maintenance','background work retires with synchronous poll barrier; data-plane tasks live with streams'),
  'src/router.rs':('Router.Maintenance','background router work retires; connection tasks live with their streams'),
  'src/reload.rs':('Reloader','control/config generation; startup cache and network readiness; failed build retains live state'),
  'src/tunnel_ffi.rs':('TunnelState','serialized start/stop; runtime joins; physical fact FFI is read-only'),
  'apps/macos/Sources/SluiceTunnel/':('PacketTunnelProvider','lifecycle token; serial confirmed settings; sleep closes runtime; system removes NE settings'),
  'apps/macos/Sources/SluiceHelper/BoundedTool.swift':('BoundedTool','one synchronous bounded invocation; nonblocking pipe I/O; deadline TERM/KILL; input/output caps'),
- 'apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift':('AccountUsageRefresh','OptionalFeatures starts/stops both tasks; pause and network readiness gate; active-account checks before publication'),
+ 'apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift':('AccountUsageRefresh','OptionalFeatures starts/stops both tasks; pause and network readiness gate; cancellation and active-account checks before publication'),
  'apps/macos/Sources/SluiceApp/License.swift':('LicenseManager','real-app startup and hourly/foreground sync; credential generation guards; local expiry timer does no networking'),
  'apps/macos/Sources/SluiceApp/Reports.swift':('ReportCenter','consented crash/diagnostic uploads; automatic-entry network gate; payload caps and redaction'),
  'apps/macos/Sources/SluiceApp/GuardFlowFeed.swift':('GuardFlowFeed','core/control generation; collect only when core cannot inspect user sockets; payload is local authenticated API'),
  'apps/macos/Sources/SluiceApp/TokenUsage.swift':('TokenUsageStore','OptionalFeatures recording gate; bounded horizon; append-only local ledger, no network'),
+ 'apps/macos/Sources/SluiceApp/TokenUsageView.swift':('TokenUsageStore','recorder/page task owns refresh; cancellation suppresses late publication; local scan checks cancellation before ledger save'),
+ 'apps/macos/Sources/SluiceApp/NodePicker.swift':('ExitMeasurement','explicit bounded measurement; current generation alone publishes; cancellation stops queued probes'),
  'apps/macos/Sources/SluiceApp/NetworkExtensionController.swift':('NetworkExtensionController','explicit tunnel operations; wait for acknowledged NE lifecycle; no independent physical-network judgment'),
  'src/sysconfig.rs':('sysconfig','read-only FFI storage adapter; release CoreFoundation values; no routing policy'),
  'src/ipv6net.rs':('ipv6net','single IPv6 reach owner; unknown observation preserves prior state; settled gain and immediate loss'),
  'src/fakeip.rs':('fakeip::Installed','one shared pool; periodic persistence lives with installed pool; final write on drop'),
- 'src/external.rs':('external program manager','on-demand trusted local executable; explicit node lifecycle; signals restored and children retained only after config install'),
+ 'src/external.rs':('external program manager','trusted local executable; installed config owns lifetime; nonreaping exit check reserves group identity; bounded TERM/KILL and reap outside manager lock'),
+ 'src/script/events.rs':('ScriptHost/Router.Maintenance','event work retires with active router; cron follows stop token; request hooks live with their requests'),
  'src/ruleset.rs':('Router.Maintenance/RuleSet','refresh future bound to active router maintenance; retired configuration cannot publish old resource problems'),
  'apps/macos/Sources/SluiceHelper/':('Helper','authenticated owner; checked core identity; proxy lease and kill-switch policy; restore journals'),
  'apps/macos/Sources/SluiceApp/Core':('Core','control/config generation; takeover state machine; background requests use NetworkGate'),
  'apps/macos/Sources/SluiceApp/NetworkHealth.swift':('Core.NetworkHealth','real-app opt-in; control/config/network evidence; cancel on stop/sleep'),
- 'apps/macos/Sources/SluiceApp/System.swift':('SystemProxy','read-only status/startup fallback; writes delegated to Helper'),
+ 'apps/macos/Sources/SluiceApp/System.swift':('SystemProxy/runTool','proxy status/startup fallback; writes delegated to Helper; command cancellation propagates to child with TERM/KILL and reap'),
  'apps/macos/Sources/SluiceApp/TakeoverKeeper.swift':('Core.TakeoverKeeper','claimed proxy only; paced restoration; user controls release'),
  'apps/macos/Sources/SluiceApp/SluiceApp.swift':('AppDelegate','real app only; NWPath startup/old-core fallback; monitors cancelled at termination'),
  'apps/macos/Sources/SluiceApp/OptionalFeatures.swift':('OptionalFeatures','feature-specific background work starts/stops with feature settings'),
  'apps/macos/Sources/SluiceApp/EgressGuard':('Core.Guard','config/control generation; network readiness; strict mode via KillSwitchPolicy'),
+ 'apps/macos/Sources/SluiceApp/GuardAppScan.swift':('GuardAppScan/Reporter','process scan; path/control generation before update; reporters wait NetworkGate and recheck consent/cancellation before send/publication; concurrent sends coalesced'),
  'apps/macos/Sources/SluiceApp/Guard':('Guard feed/scan','real app/feature opt-in; NetworkGate; bounded snapshots and refresh'),
  'apps/macos/Sources/SluiceApp/':('app command or feature owner','UI command/page or explicit feature lifecycle; no direct network-system mutation'),
  'apps/macos/Sources/':('helper/extension lifecycle owner','process or message lifecycle; signed peer identity; scoped streams and cleanup'),
@@ -148,7 +155,8 @@ def sites(text):
             line_start=text.rfind('\n',0,match.start())+1
             line_end=text.find('\n',match.start());line_end=len(text) if line_end<0 else line_end
             call=text[line_start:line_end].strip()
-            opening=match.end()-1
+            # Request patterns also consume the Swift argument label (`for:`).
+            opening=max(mask.rfind(c,match.start(),match.end()) for c in '({')
             end=balanced_end(mask,opening)
             # Swift calls may put their async/event handler in a trailing closure.
             if mask[opening]=='(':
@@ -161,7 +169,7 @@ def sites(text):
 
 def capture(root=ROOT):
     result={}
-    paths=sorted([*root.joinpath('src').rglob('*.rs'),*root.joinpath('apps/macos/Sources').rglob('*.swift')])
+    paths=sorted([*root.joinpath('src').rglob('*.rs'),*root.joinpath('server/src').rglob('*.rs'),*root.joinpath('apps/macos/Sources').rglob('*.swift')])
     for path in paths:
         name=path.relative_to(root).as_posix()
         if path.name=='tests.rs' or path.stem.endswith('_tests') or '/tests/' in name:continue

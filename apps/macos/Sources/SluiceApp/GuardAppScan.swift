@@ -156,20 +156,45 @@ import Foundation
 /// bundle identifiers of a guarded vendor's apps and hosts guarded apps reached outside the
 /// list. Only those, under a random installation id with no account; each item at most once a
 /// day. Off when “共享发现” is turned off (`guard.shareFindings`).
+@MainActor struct GuardReportDelivery {
+    var waitForNetwork: () async -> Void = { await NetworkGate.shared.wait() }
+    var transmit: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.sluiceServers.data(for: $0) }
+
+    func send(_ request: URLRequest, allowed: () -> Bool) async -> (Data, URLResponse)? {
+        guard !Task.isCancelled, allowed() else { return nil }
+        await waitForNetwork()
+        guard !Task.isCancelled, allowed() else { return nil }
+        guard let reply = try? await transmit(request), !Task.isCancelled, allowed() else { return nil }
+        return reply
+    }
+}
+
 @MainActor final class GuardReporter {
     static let shared = GuardReporter()
     static let enabledKey = "guard.shareFindings"
     private static let installKey = "guard.installID"
     private static let sentKey = "guard.reportedAt"
+    private let defaults: UserDefaults
+    private let delivery: GuardReportDelivery
+    private var sending = false
+    private var allowed: Bool { E2ELaunch.current == nil && (defaults.object(forKey: Self.enabledKey) as? Bool ?? true) }
+
+    init(defaults: UserDefaults = .standard, delivery: GuardReportDelivery? = nil) {
+        self.defaults = defaults; self.delivery = delivery ?? .init()
+    }
 
     struct Item: Hashable, Encodable { let preset: String; let kind: String; let value: String }
 
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 
     static var installID: String {
-        if let id = UserDefaults.standard.string(forKey: installKey) { return id }
+        installationID(in: .standard)
+    }
+
+    static func installationID(in defaults: UserDefaults) -> String {
+        if let id = defaults.string(forKey: installKey) { return id }
         let id = UUID().uuidString.lowercased()
-        UserDefaults.standard.set(id, forKey: installKey)
+        defaults.set(id, forKey: installKey)
         return id
     }
 
@@ -180,8 +205,9 @@ import Foundation
     }
 
     func send(_ items: [Item]) async {
-        guard Self.enabled, !items.isEmpty else { return }
-        let defaults = UserDefaults.standard
+        guard !Task.isCancelled, allowed, !sending, !items.isEmpty else { return }
+        sending = true
+        defer { sending = false }
         var sent = defaults.dictionary(forKey: Self.sentKey) as? [String: Double] ?? [:]
         let now = Date().timeIntervalSince1970
         sent = sent.filter { now - $0.value < 86400 }
@@ -192,8 +218,8 @@ import Foundation
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
-        request.httpBody = try? JSONEncoder().encode(Body(device: Self.installID, items: batch))
-        guard let (data, response) = try? await URLSession.sluiceServers.data(for: request),
+        request.httpBody = try? JSONEncoder().encode(Body(device: Self.installationID(in: defaults), items: batch))
+        guard let (data, response) = await delivery.send(request, allowed: { self.allowed }),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return }
         // A different send may have finished while this one awaited HTTP.
         var latest = defaults.dictionary(forKey: Self.sentKey) as? [String: Double] ?? [:]
@@ -216,6 +242,14 @@ import Foundation
     static let shared = GuardUsageReporter()
     static let enabledKey = "guard.shareUsage"
     private static let sentKey = "guard.usageSentAt"
+    private let defaults: UserDefaults
+    private let delivery: GuardReportDelivery
+    private var sending = false
+    private var allowed: Bool { E2ELaunch.current == nil && (defaults.object(forKey: Self.enabledKey) as? Bool ?? true) }
+
+    init(defaults: UserDefaults = .standard, delivery: GuardReportDelivery? = nil) {
+        self.defaults = defaults; self.delivery = delivery ?? .init()
+    }
 
     struct Item: Equatable, Encodable { let preset: String; let route: Bool }
 
@@ -234,15 +268,16 @@ import Foundation
     }
 
     func sendIfDue(_ entries: [EgressGuardSettings.Entry], now: Date = .now) async {
-        let defaults = UserDefaults.standard
-        guard Self.enabled, now.timeIntervalSince1970 - defaults.double(forKey: Self.sentKey) >= 86400 else { return }
+        guard !Task.isCancelled, allowed, !sending, now.timeIntervalSince1970 - defaults.double(forKey: Self.sentKey) >= 86400 else { return }
+        sending = true
+        defer { sending = false }
         struct Body: Encodable { let device: String; let presets: [Item] }
         var request = URLRequest(url: LicenseManager.shared.apiBase.appendingPathComponent("v1/guard/usage"), timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(LicenseManager.appVersion, forHTTPHeaderField: "X-Sluice-Version")
-        request.httpBody = try? JSONEncoder().encode(Body(device: GuardReporter.installID, presets: Self.items(entries)))
-        guard let (_, response) = try? await URLSession.sluiceServers.data(for: request),
+        request.httpBody = try? JSONEncoder().encode(Body(device: GuardReporter.installationID(in: defaults), presets: Self.items(entries)))
+        guard let (_, response) = await delivery.send(request, allowed: { self.allowed }),
               (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) else { return }
         defaults.set(now.timeIntervalSince1970, forKey: Self.sentKey)
     }

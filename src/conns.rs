@@ -192,7 +192,11 @@ pub fn header_pairs(headers: &http::HeaderMap) -> Vec<(String, String)> {
 /// Stores or replaces the HTTP details of connection `id` (0 means "not recorded").
 pub fn attach_http(id: u64, exchange: HttpExchange) {
     if id == 0 { return; }
-    let mut q = HTTP.lock();
+    attach_http_to(&mut HTTP.lock(), id, exchange);
+}
+
+fn attach_http_to(q: &mut VecDeque<(u64, HttpExchange)>, id: u64, exchange: HttpExchange) {
+    if id == 0 { return; }
     if let Some(slot) = q.iter_mut().find(|(known, _)| *known == id) {
         slot.1 = exchange;
         return;
@@ -305,26 +309,30 @@ mod tests {
     #[test]
     fn a_panic_while_holding_a_table_leaves_it_usable() {
         // With std locks this poisoned the table and every later request failed.
-        let id = u64::MAX - 7;
-        let _ = std::thread::spawn(|| {
-            let _held = HTTP.lock();
+        // A private table must not inject an entry into another API test's missing id.
+        let table = Arc::new(Mutex::new(VecDeque::new()));
+        let worker_table = table.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = worker_table.lock();
             panic!("panicked while holding the HTTP table");
         }).join();
-        attach_http(id, HttpExchange { method: "GET".into(), ..Default::default() });
-        assert_eq!(http(id).map(|e| e.method), Some("GET".to_string()));
+        attach_http_to(&mut table.lock(), 1, HttpExchange { method: "GET".into(), ..Default::default() });
+        assert_eq!(table.lock()[0].1.method, "GET");
     }
 
     #[test]
     fn http_details_are_replaced_per_connection_bounded_and_truncate_huge_values() {
         let base = 9_000_000_000u64;
-        attach_http(0, HttpExchange::default());
-        assert!(!has_http(0), "id 0 means the decision was never logged");
-        attach_http(base, HttpExchange { method: "GET".into(), ..Default::default() });
-        attach_http(base, HttpExchange { method: "GET".into(), status: Some(204), ..Default::default() });
-        assert_eq!(http(base).unwrap().status, Some(204), "the response replaces the pending entry");
-        for i in 1..=KEEP_HTTP as u64 { attach_http(base + i, HttpExchange::default()); }
-        assert!(!has_http(base), "the oldest entry is dropped once the log is full");
-        assert!(HTTP.lock().len() <= KEEP_HTTP);
+        // Capacity tests must not evict HTTP fixtures owned by parallel API/MITM tests.
+        let mut table = VecDeque::new();
+        attach_http_to(&mut table, 0, HttpExchange::default());
+        assert!(table.is_empty(), "id 0 means the decision was never logged");
+        attach_http_to(&mut table, base, HttpExchange { method: "GET".into(), ..Default::default() });
+        attach_http_to(&mut table, base, HttpExchange { method: "GET".into(), status: Some(204), ..Default::default() });
+        assert_eq!((table.len(), table[0].1.status), (1, Some(204)), "the response replaces the pending entry");
+        for i in 1..=KEEP_HTTP as u64 { attach_http_to(&mut table, base + i, HttpExchange::default()); }
+        assert!(!table.iter().any(|(id, _)| *id == base), "the oldest entry is dropped once the log is full");
+        assert_eq!(table.len(), KEEP_HTTP);
 
         let capture = BodyCapture::default();
         capture.push(&vec![1u8; BODY_PREVIEW - 10]);

@@ -710,10 +710,9 @@ JP = ssr, jp.example, 8388, encrypt-method=aes-256-cfb, password=pw, protocol=au
 - 在应用里用“节点 → 添加节点 → 外部程序”添加（选择程序、填参数和端口），节点详情里可以编辑；粘贴导入和订阅里的外部程序节点会被拒绝。只能作为链路的第一跳；系统扩展方式下不能启动程序，需要辅助程序方式。
 - `exec` 是程序的绝对路径，`args` 按 shell 的方式分隔（空格分隔，引号保留空格，反斜杠转义，不展开变量），`socks-port` 是程序在 `127.0.0.1` 上开的 SOCKS5 端口；`udp=false` 可关闭 UDP。
 - 第一次用到这个节点时 Sluice 启动程序，等它的端口可连（最多 10 秒），之后经它转发；程序的输出写进 Sluice 日志。程序启动 5 秒内就退出的，不会立即重启，连接报错。
-- 配置里去掉这个节点（重新载入后）或 Sluice 内核退出时，程序和它启动的子进程一起结束。内核被强制结束时程序可能留下，下次启动会直接用占着这个端口的实例。
+- 配置里去掉这个节点（新配置成功生效后）或 Sluice 内核退出时，先通知程序退出，再限时强制结束它创建的进程组并回收直属子进程，忽略退出通知也不会一直留下。内核被强制结束时程序可能留下，下次启动会直接用占着这个端口的实例。
 - 程序以内核的身份运行（增强模式下是配置文件所属的用户）。程序之后的协议和兼容性由你负责。
 - 程序自己发出的连接（连它的远端服务器）由 Sluice 直接发出，不经任何节点，否则在增强模式下会绕回它自己；请求列表里这类连接的规则显示 `EXTERNAL-PROGRAM`，开着断网保护也能连通。Sluice 按可执行文件识别它，所以 `exec` 要写真正联网的程序，不要写启动脚本或解释器包装。
-- 用系统扩展（Network Extension）后端时能否启动外部程序尚未验证。
 - 只能写在自己的配置或节点库里：订阅、粘贴导入和模块都不能带入外部程序节点，网上取得的内容不会让 Sluice 运行程序。
 
 其他参数如 REALITY、gRPC、XHTTP、Vision 和 Hysteria2 端口跳跃，在当前解析器和对应协议实现中已有支持。高级组合应按服务端参数核对 [config.rs](../src/config.rs) 和[互通脚本](../scripts/ci/interop.sh)；**本文未验证你的服务端组合是否兼容**，不要仅凭协议名称套用其他客户端的参数。
@@ -1356,6 +1355,8 @@ $done();
 | `$httpAPI` | 有限的进程内子集：GET `/v1/policies`（也接受 `/v1/policy_groups`）、`/v1/mode`（也接受 `/v1/outbound`）、`/v1/guard`；POST `/v1/mode`/`/v1/outbound` 的 `{mode}`、`/v1/policies/select` 的 `{group,policy}`。可用第四个 callback 接收结果，不通过本机控制端口。其他路径返回 unsupported。 |
 
 `$httpClient` 拒绝回环、链路本地、未指定和多播地址以及内核监听端口，允许普通局域网地址。每次重定向都重新校验，实际连接固定到校验过的 IP；脚本自己的 HTTP、路由和 DNS 不会再触发脚本或 MITM。宿主不提供文件系统、进程、`require`、`fetch` 或 WebView；`$task`、`$prefs`、`$notify`、`$loon` 不提供。每次执行默认 5 秒（可配置至 300 秒），每个 worker 内存 32 MiB、NE 为 16 MiB，栈 512 KiB；两个 worker、等待队列最多 256 项。子进程超过时限 2 秒仍未结束时会被结束并重建。
+
+配置重载后，旧配置的后台事件和脚本发起的策略组测速会停止；仍在处理的连接，其请求脚本随该请求完成。同一策略组的脚本测速请求会合并，等待网络就绪后再执行。
 
 控制 API：`GET /v1/scripts` 返回全局开关和脚本状态，`GET /v1/scripts/notifications` 返回缓冲通知；`POST /v1/scripts/<名称>/run` 手动运行 cron，`POST /v1/scripts/<名称>/enabled?enabled=true|false` 修改本次内核的开关。名称按 URL 路径编码，POST 需要控制 API 的 Bearer token。HTTP 详情的 `scripts` 含 name/type/time_ms/ms/outcome/error/notes。
 

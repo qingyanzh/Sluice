@@ -290,6 +290,8 @@ in `<config>.selections.json` and shared by user/root cores. Listen/TUN changes 
 rejected by hot reload and require a restart. `SIGINT`, `SIGTERM`, and `SIGHUP` shut down
 the core and restore routes/DNS; shutdown is bounded to eight seconds.
 
+Background script events and script-triggered group checks retire with their configuration; existing request hooks remain tied to their requests. Closing a UDP association also cancels a pending XUDP/AnyTLS first connection. Disabling account or token recording suppresses cancelled refresh results, and cancelling an app command stops its child process. Guard reports wait for network readiness and recheck sharing consent before sending.
+
 ## Enhanced mode (macOS)
 
 Runtime self-checks expose confirmed route and guard evidence through authenticated `/v1/status.self_checks` and diagnostics. The helper continuously verifies pf enforcement, including interface skip flags. A skipped interface other than `lo0` is reported as a conflict, without changing another program's skip settings; a saved preference alone is not reported as active protection.

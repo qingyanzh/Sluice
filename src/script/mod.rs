@@ -392,6 +392,17 @@ mod phase_two_tests {
         tokio::time::timeout(Duration::from_secs(2),async{loop{if router.scripts.last.lock().get("listener").is_some(){break;}tokio::task::yield_now().await;}}).await.unwrap();
         assert!(router.scripts.last.lock()["listener"].error.is_some());
     }
+
+    #[tokio::test]
+    async fn retired_router_cannot_start_an_event_script() {
+        let router=router("[Script]\nnotify=type=event,script-path=event.js,event-name=engine-started,timeout=0.1\n[Rule]\nFINAL,DIRECT\n", &["$done();"]);
+        router.retire();
+        router.scripts.fire_event("engine-started",json!({}));
+        let executed=tokio::time::timeout(Duration::from_millis(300),async {
+            while router.scripts.status()["scripts"][0]["last"].is_null() { tokio::time::sleep(Duration::from_millis(5)).await; }
+        }).await;
+        assert!(executed.is_err(), "a retired configuration cannot begin event work");
+    }
     #[test]
     fn script_references_must_exist_and_have_the_right_type() {
         for text in ["[Rule]\nSCRIPT,missing,REJECT\nFINAL,DIRECT\n","[Host]\na=script:missing\n[Rule]\nFINAL,DIRECT\n"]{assert!(Router::new(&crate::config::Config::parse(text).unwrap()).is_err());}
