@@ -66,6 +66,8 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 ### 独立协议服务端与真实订阅
 
+Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立 24／72 小时跟进见 [Linux 执行手册](muse-linux-testing.md)。交接不等于测试已运行。
+
 服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
 
 本地配置与配置包的故障检查使用临时文件（`ProfileStoreTests`、`ProfileBundleTests`）：复制目标遗留 sidecar 拒绝覆盖；复制/删除逐步写入失败后原配置与选择文件保留；恢复校验期间当前或输入文件集合、字节改变时拒绝覆盖；同一秒连续恢复产生独立 UUID 备份；替换失败保留备份，撤回失败不得宣称已还原。不得操作实际用户配置或节点库。
