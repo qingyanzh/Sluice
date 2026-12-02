@@ -76,6 +76,7 @@ fn is_degradable_option(kind: &str, key: &str, value: &Value) -> bool {
 const NESTED: &[(&str, &[&str])] = &[
     ("ws-opts", &["path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name"]),
     ("grpc-opts", &["grpc-service-name"]),
+    ("h2-opts", &["path", "host"]),
     ("http-opts", &["method", "path", "headers"]),
     ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"]),
     ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"]),
@@ -216,6 +217,11 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
         }
         Some("h2") => {
             let opts = v.get("h2-opts");
+            if opts.is_some_and(|o| !o.is_null() && !o.is_mapping()) { bail!("h2-opts must be a mapping"); }
+            let path = match opts.and_then(|o| o.get("path")) {
+                None => "/".to_string(),
+                Some(value) => value.as_str().ok_or_else(|| anyhow!("h2-opts path must be text"))?.to_string(),
+            };
             let hosts = match opts.and_then(|o| o.get("host")) {
                 None => Vec::new(),
                 Some(value) => match value.as_sequence() {
@@ -224,7 +230,7 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                 },
             };
             if hosts.iter().any(|h| h.contains(['|', ',', '"'])) { bail!("h2-opts host contains | , or \""); }
-            Ok(Some(Layer::H2(crate::transport::H2Opts { path: opts.and_then(|o| s(o, "path")).unwrap_or_else(|| "/".into()), hosts })))
+            Ok(Some(Layer::H2(crate::transport::H2Opts { path, hosts })))
         }
         Some("grpc") => Ok(Some(Layer::Grpc {
             service: v.get("grpc-opts").and_then(|o| s(o, "grpc-service-name")).unwrap_or_default(),
@@ -729,6 +735,21 @@ pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(Nodes, Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn h2_options_are_typed_and_unknown_keys_are_reported() {
+        for bad in ["garbage", "[]", "{path: 123}", "{host: 123}", "{host: [ok, 42]}"] {
+            let value = super::load(&format!("name: H2\ntype: vmess\nserver: h.example\nport: 443\nuuid: 00000000-0000-0000-0000-000000000001\nnetwork: h2\nh2-opts: {bad}\n")).unwrap();
+            assert!(super::proxy(&value).is_err(), "{bad}");
+        }
+        let value = super::load("name: H2\ntype: vmess\nserver: h.example\nport: 443\nuuid: 00000000-0000-0000-0000-000000000001\nnetwork: h2\nh2-opts: {path: /rpc, host: [a.example, b.example], unknown: value}\n").unwrap();
+        let (_, definition, ignored) = super::import(&value).unwrap();
+        assert!(ignored.contains(&"h2-opts.unknown".to_string()));
+        let line = definition.to_line("H2");
+        assert!(line.contains("h2-path=/rpc"), "{line}");
+        assert!(line.contains("a.example|b.example"), "{line}");
+        let (_, roundtrip) = crate::config::parse_proxy(&line).unwrap();
+        assert_eq!(format!("{roundtrip:?}"), format!("{definition:?}"));
+    }
     use super::*;
 
     fn assert_parses_and_roundtrips(yaml: &str, expected: ProxyDef) {
