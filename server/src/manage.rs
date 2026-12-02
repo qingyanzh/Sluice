@@ -53,7 +53,7 @@ pub fn day_start(date: &str) -> Option<i64> {
 }
 
 #[derive(Deserialize, Default)]
-struct FindQuery {
+pub(crate) struct FindQuery {
     #[serde(default)] status: String,
     #[serde(default)] q: String,
     #[serde(default)] plan: String,
@@ -77,6 +77,23 @@ impl FindQuery {
             to: day_start(&self.to).map(|t| t + 86400),
         }
     }
+
+    /// The list and CSV export share the same matching and ordering rules.
+    pub(crate) fn matching(&self, store: &crate::store::Store) -> anyhow::Result<Vec<crate::store::Order>> {
+        let mut all = store.search_orders_in(&self.filter(), 100_000, 0)?;
+        if matches!(self.sort.as_str(), "email" | "amount" | "status" | "created") {
+            all.sort_by(|a, b| {
+                let order = match self.sort.as_str() {
+                    "email" => a.email.cmp(&b.email),
+                    "amount" => a.amount.cmp(&b.amount),
+                    "status" => a.status.cmp(&b.status),
+                    _ => a.created.cmp(&b.created),
+                };
+                if self.dir == "asc" { order } else { order.reverse() }
+            });
+        }
+        Ok(all)
+    }
 }
 
 /// Orders in a period, with totals for the whole match (not just the page).
@@ -84,19 +101,7 @@ async fn find_orders(State(s): State<AppState>, headers: HeaderMap, Query(q): Qu
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
     let e = |err| ApiError::internal(lang, err);
-    let mut all = s.store.search_orders_in(&q.filter(), 100_000, 0).map_err(e)?;
-    // Sorted before the page is cut; the store returns newest first, which breaks ties.
-    if matches!(q.sort.as_str(), "email" | "amount" | "status" | "created") {
-        all.sort_by(|a, b| {
-            let order = match q.sort.as_str() {
-                "email" => a.email.cmp(&b.email),
-                "amount" => a.amount.cmp(&b.amount),
-                "status" => a.status.cmp(&b.status),
-                _ => a.created.cmp(&b.created),
-            };
-            if q.dir == "asc" { order } else { order.reverse() }
-        });
-    }
+    let all = q.matching(&s.store).map_err(e)?;
     let total = |status: &str| all.iter().filter(|o| o.status == status).map(|o| o.amount).sum::<i64>();
     let count = |status: &str| all.iter().filter(|o| o.status == status).count();
     let page: Vec<_> = all.iter().skip(q.offset.max(0) as usize).take(50).cloned().collect();

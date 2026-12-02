@@ -139,7 +139,8 @@ async fn set_license(State(s): State<AppState>, headers: HeaderMap, Path(email):
     let lang = lang(&headers);
     let me = admin(&s, &headers, lang)?;
     let req: LicenseBody = parse(&body, lang)?;
-    if !matches!(req.kind.as_str(), "trial" | "paid") || !(0..=20).contains(&req.seats) || req.expires <= 0
+    if !matches!(req.kind.as_str(), "trial" | "paid") || !(0..=20).contains(&req.seats)
+        || req.expires < 0 || (req.seats > 0 && req.expires == 0)
         || req.lifetime_seats.is_some_and(|n| !(0..=50).contains(&n)) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
     }
@@ -245,11 +246,10 @@ async fn end_sessions(State(s): State<AppState>, headers: HeaderMap, Path(email)
 }
 
 /// Every order matching the filter, as CSV for bookkeeping.
-async fn orders_csv(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
+async fn orders_csv(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<crate::manage::FindQuery>) -> ApiResult {
     let lang = lang(&headers);
     admin(&s, &headers, lang)?;
-    let status = q.status.filter(|v| !v.is_empty());
-    let orders = s.store.search_orders(status.as_deref(), q.q.trim(), 100_000, 0).map_err(|e| ApiError::internal(lang, e))?;
+    let orders = q.matching(&s.store).map_err(|e| ApiError::internal(lang, e))?;
     let cell = |v: &str| {
         // Quote, and defuse spreadsheet formulas.
         let v = if v.starts_with(['=', '+', '-', '@']) { format!("'{v}") } else { v.to_string() };
