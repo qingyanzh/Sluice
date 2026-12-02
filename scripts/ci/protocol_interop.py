@@ -14,6 +14,7 @@ import http.server
 import ipaddress
 import json
 import os
+import pwd
 import re
 from pathlib import Path
 import signal
@@ -113,6 +114,23 @@ class Origin(http.server.BaseHTTPRequestHandler):
         self.respond(hashlib.sha256(data).hexdigest().encode())
 
 
+class TLSOrigin(http.server.ThreadingHTTPServer):
+    """A stalled TLS peer must not block accepting every subsequent test case."""
+
+    def __init__(self, address, handler, context):
+        self.context = context
+        super().__init__(address, handler)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(8)
+            secure = self.context.wrap_socket(request, server_side=True)
+        except OSError:
+            request.close()
+            return
+        super().process_request_thread(secure, client_address)
+
+
 class UDPPortForward:
     """User-space port range redirect; never changes host NAT/firewall state."""
 
@@ -199,6 +217,8 @@ class Suite:
                 "basicConstraints=critical,CA:TRUE",
                 "-addext",
                 "keyUsage=critical,keyCertSign,cRLSign",
+                "-addext",
+                "subjectKeyIdentifier=hash",
             ],
             check=True,
             capture_output=True,
@@ -223,7 +243,7 @@ class Suite:
         )
         extension = self.file(
             "server.ext",
-            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:test.local,IP:127.0.0.1\n",
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\nsubjectAltName=DNS:test.local,IP:127.0.0.1\n",
         )
         subprocess.run(
             [
@@ -249,18 +269,14 @@ class Suite:
         )
         self.origins = []
         for secure in (False, True):
-            origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
             if secure:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                # REALITY needs a TLS 1.3 target. macOS's system Python (LibreSSL) cannot pin
-                # the minimum; the other cases still run there, REALITY's do not succeed.
-                try:
-                    context.minimum_version = ssl.TLSVersion.TLSv1_3
-                except ValueError:
-                    print("note: this Python cannot require TLS 1.3; REALITY cases will fail")
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
                 context.set_alpn_protocols(["h2", "http/1.1"])
                 context.load_cert_chain(self.cert, self.key)
-                origin.socket = context.wrap_socket(origin.socket, server_side=True)
+                origin = TLSOrigin(("127.0.0.1", 0), Origin, context)
+            else:
+                origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
             threading.Thread(target=origin.serve_forever, daemon=True).start()
             self.origins.append(origin)
         self.socks_port, self.api_port = port(), port()
@@ -1048,6 +1064,7 @@ class Suite:
             return
         host = self.root / "ssh-host"
         user = self.root / "ssh-user"
+        username = pwd.getpwuid(os.geteuid()).pw_name
         for path in (host, user):
             subprocess.run(
                 ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
@@ -1065,12 +1082,12 @@ class Suite:
         self.spawn("sshd", [str(binary), "-D", "-e", "-f", str(path)])
         self.node(
             "ssh-openssh",
-            f"ssh, 127.0.0.1, {server_port}, username=root, private-key={user}, host-key={fingerprint}",
+            f"ssh, 127.0.0.1, {server_port}, username={username}, private-key={user}, host-key={fingerprint}",
             udp=False,
         )
         self.node(
             "ssh-wrong-host-key",
-            f"ssh, 127.0.0.1, {server_port}, username=root, private-key={user}, host-key=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            f"ssh, 127.0.0.1, {server_port}, username={username}, private-key={user}, host-key=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             udp=False,
             negative=True,
         )
@@ -1293,7 +1310,7 @@ class Suite:
             capture_output=True,
         )
         ext = self.file(
-            "client.ext", "extendedKeyUsage=clientAuth\nbasicConstraints=CA:FALSE\n"
+            "client.ext", "extendedKeyUsage=clientAuth\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n"
         )
         subprocess.run(
             [
@@ -1524,10 +1541,7 @@ class Suite:
         )
         wire, _ = socks_connect(self.socks_port, (host, target_port))
         context = ssl.create_default_context(cafile=str(self.ca))
-        try:
-            context.minimum_version = ssl.TLSVersion.TLSv1_3
-        except ValueError:
-            pass  # LibreSSL (macOS system Python): see the origin set-up
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
         conn = http.client.HTTPConnection(host, target_port, timeout=12)
         conn.sock = context.wrap_socket(wire, server_hostname="test.local")
         try:
@@ -1744,6 +1758,8 @@ def main():
         "--ssr-source", type=Path, help="Pinned original ShadowsocksR source checkout"
     )
     args = parser.parse_args()
+    if not ssl.HAS_TLSv1_3:
+        parser.error("protocol verification requires a Python runtime with TLS 1.3 support")
     return Suite(args).run()
 
 

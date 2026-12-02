@@ -266,6 +266,7 @@ impl Router {
                     let live = crate::live::active();
                     let direct = |name: &str| matches!(router.outbounds.get(name), Some(Outbound::Direct | Outbound::BoundDirect(_)));
                     let violations = router.guard.audit(&live, &direct, Instant::now());
+                    crate::capability::record_check("guard-routing",live.len(),violations.len(),0,0);
                     if !violations.is_empty() { crate::live::publish("guard", "{\"audit\":true}"); }
                     let Ok(flows) = tokio::task::spawn_blocking(crate::process::flows).await else { continue };
                     // Inside the system extension's sandbox the core sees only itself; the app,
@@ -273,13 +274,17 @@ impl Router {
                     let processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
                     router.guard.note_own_view(processes, Instant::now());
                     let blind = flows.iter().all(|f| f.pid == own);
-                    if blind && router.guard.fed_recently(Instant::now()) { continue; }
+                    if blind && router.guard.fed_recently(Instant::now()) {
+                        crate::capability::record_check("guard-sockets",flows.len(),0,1,0);
+                        continue;
+                    }
                     let fake = router.guard.fake_range;
                     if let Ok(elsewhere) = tokio::task::spawn_blocking(move || crate::sysnet::tunnel_addresses_held_elsewhere(fake)).await {
                         router.guard.note_tunnel_addresses_elsewhere(elsewhere);
                     }
                     let carried = crate::live::carried_ports();
                     let leaks = router.guard.sweep(&flows, &carried, own, crate::process::sees_all_processes(), &crate::process::path_of, Instant::now());
+                    crate::capability::record_check("guard-sockets",flows.len(),leaks.len(),usize::from(!crate::process::sees_all_processes()),0);
                     if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
                 }
             });
@@ -306,7 +311,10 @@ impl Router {
                     // puts it back when the network returns: every proxy connection then fails
                     // with "Network is unreachable" until someone asks. Check it after each
                     // change, and every 30 s in case a drop was too short to show as one.
-                    if changed || rounds.is_multiple_of(15) { repair_pinned_route().await; }
+                    if changed || rounds.is_multiple_of(15) {
+                        repair_pinned_route().await;
+                        let _=tokio::task::spawn_blocking(crate::sysnet::reconcile_owned_settings).await;
+                    }
                     // IPv6 follows the network both ways (`sysnet::reconcile_ipv6`): a router that
                     // starts or stops handing out addresses changes no interface or router, so it
                     // is read every round, not only after a change.

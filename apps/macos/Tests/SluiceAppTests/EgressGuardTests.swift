@@ -164,6 +164,10 @@ final class EgressGuardTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
         var disabled = false
+        state.killSwitchOn = false
+        await core.releaseKillSwitch(disable: { _ in disabled = true }, readStatus: { false })
+        XCTAssertTrue(disabled,"explicit release must clear persisted intent even if no enforcement was confirmed")
+        disabled = false
         state.killSwitchOn = true
         await core.releaseKillSwitch(disable: { _ in disabled = true }, readStatus: { true })
         XCTAssertTrue(disabled)

@@ -64,7 +64,9 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 ### 独立协议服务端与真实订阅
 
-`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
+本地配置与配置包的故障检查使用临时文件（`ProfileStoreTests`、`ProfileBundleTests`）：复制目标遗留 sidecar 拒绝覆盖；复制/删除逐步写入失败后原配置与选择文件保留；恢复校验期间当前或输入文件集合、字节改变时拒绝覆盖；同一秒连续恢复产生独立 UUID 备份；替换失败保留备份，撤回失败不得宣称已还原。不得操作实际用户配置或节点库。
+
+`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。 本机也可使用相同固定版本的原生参考程序，但必须使用支持 TLS 1.3 的 Python；旧 LibreSSL 运行时会在启动前拒绝。源站逐连接握手并限时，测试 CA/服务端/客户端证书带 AKI/SKI 等完整扩展，保持严格校验。OpenSSH 用实际 UID 对应的用户，不以 root 身份运行日用机器的测试。`test_protocol_interop.py` 验证半握手不能堵住后续连接、坏握手隔离及证书严格校验。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
 
 ```sh
 python3 scripts/ci/download_protocol_refs.py --output /absolute/private/test-root
@@ -79,9 +81,13 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 **macOS 本机对照（2026-11-27）**：用 Homebrew 的 Xray 26.11.9、mihomo 1.19.34、Hysteria 2.13.0 作参考实现（`--tools` 目录放这三个程序的链接），去掉 REALITY 与 Vision 的 57 个用例中 55 个通过。本次新增并通过真实服务端互通：VMess TCP + HTTP 头伪装（Xray `tcpSettings.header`，`vmess-http-header`）、sing-mux 的 h2mux、smux、带填充三种（mihomo Shadowsocks 监听）和 VMess + sing-mux（mihomo），mieru TCP 与会话内 UDP（mihomo `type: mieru` 监听）以及错误密码被拒。两个未通过的是环境原因：`ssh-openssh` 在 macOS 上以普通用户运行的 sshd 无法切换到测试用户（认证已成功）；`snell-v2-obfs-tls` 三次中两次通过，失败的一次 TCP 已通过、出错在测试源站。macOS 自带的 Python 3.9（LibreSSL）不能要求 TLS 1.3，REALITY 用例在它上面必然失败并会拖住测试源站，要在本机跑 REALITY 需另装 Python。Hysteria v1、juicity、sing-box 服务端本机没有，仍只在 CI 的 interop 任务或 Linux 矩阵里验证。
 
+**macOS 本轮复核（2026-12-01，本地未发布）**：使用支持 TLS1.3 的 Python 3.13 与按官方摘要核对的原生参考程序；最终 WebSocket 修补内核的独立矩阵 **102 PASS、0 FAIL**，另有 6 类缺失参考（原版 SSR、protocol-peer、Snell 4/5、TrustTunnel、v2ray-plugin），未记为通过。涵盖 REALITY/Vision、Shadowsocks、VMess/VLESS/Trojan、TUIC、AnyTLS、Hysteria2、Snell 1/2/3、SSH 与三条链路等现有用例。先前一轮链式 WebSocket 读超时在单独和整批重跑未复现，缺 flush 另由 BufStream 确定复现并修复，不将两者强行归因。该结果不代替六类缺口、旧 Linux 矩阵的本轮重跑或真实公网验证。
+
 已执行的独立 Linux 矩阵为 **138/138 通过**，包含上述协议、SSR 20 个组合、VMess none/zero 与 legacy、Snell v5 HTTP/3、IPv4/IPv6 大包、mTLS 及五条链式出口。每个用例只采用修复后最后一次结果；初次失败不计作通过。内核 Linux 回归 400 通过、1 个特权所有权用例保持忽略；3 个依赖 macOS `ditto` / 扩展属性的用例在 Linux 过滤，macOS 的诊断测试 14 项全部通过。相关 Swift 测试执行 57 项、1 项跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过。
 
 订阅只取节点（2026-11-28 起不再有完整配置导入）。各协议节点的读取与构建由 `yaml_nodes::tests`、`subscription::tests` 覆盖。
+
+`transport::tests::websocket_commits_short_data_and_pong_over_a_buffered_wire` 用带缓冲的双工流验证短数据与 Ping/Pong 不依赖下一次写入，修复前会确定超时。
 
 `yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。Hysteria v1：`hysteria::peer_tests::relays_tcp_and_fragmented_udp_with_and_without_xplus` 用内存 QUIC 链路和按上游 v1.3.5 `core/cs` 逐字节实现的服务端，验证版本 3 握手、速率字段、TCP 请求、UDP 会话与分片、xplus 混淆；`wrong_auth_and_wrong_obfs_fail` 验证认证失败（含服务端回复后立刻以代码 2 关闭的竞争）和混淆密码不符；`hysteria::parse_tests` 验证原生行、Clash YAML、`hysteria://` 链接和 sing-box 四种写法得到同一个节点，以及端口跳跃、非 udp 的 `protocol` 和缺少速率时的拒绝；`salamander::tests::xplus_matches_the_v1_layout` 按上游 `XPlusObfuscator` 核对混淆格式。与官方 v1.3.5 服务端的真实互通在 CI 的 interop 任务里（`Hysteria1`、`Hy1-Obfs` 节点，`scripts/ci/install-hysteria1.sh` 按发布的 hashes.txt 校验后安装）；本机没有运行过官方服务端。 `profile_import::tests::template_rules_expand_sub_rules_inline_providers_and_mrs_sets` 覆盖模板规则里的 `SUB-RULE`、inline 规则集和 meta-rules-dat 的 `.mrs`；`rule::tests` 覆盖 `DOMAIN-WILDCARD` 等规则的匹配与回写。
 
@@ -107,6 +113,7 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 - `scripts/vm/prepare.sh`：第一次运行时安装 Tart、下载 macOS 镜像（约 25 GB，默认 `ghcr.io/cirruslabs/macos-tahoe-base`），建虚拟机 `sluice-test`（默认 20 GB 内存、10 核、80 GB 磁盘，可用 `SLUICE_VM_MEMORY_GB`、`SLUICE_VM_CPUS`、`SLUICE_VM_DISK_GB` 调整），经 Tart 的 guest agent 放入 `~/.ssh/sluice-vm` 公钥（不输入密码），关掉休眠，最后复制一份干净的 `sluice-test-clean`。
 - `scripts/vm/run-t86.sh --test privacy`：只运行 T-86 的出口隐私检查，不要求公网可达。虚拟机 en0 抓包验证普通 UDP 后追加的 STUN 不外发，API 验证未知/原生客户端 TCP 与 UDP 的标准端口探测均拒绝；同时验证无具体守护时热重载开关。基础转发夹具显式关闭 STUN 防护，以免把预期拒绝误当成 UDP 故障。
+- `scripts/vm/run-t86.sh --test network`：测试虚拟机内运行最简与守护两份配置，真实改变 DNS、断开并恢复 en0，核对内核网络代次、离线/恢复及结构化主服务状态；出口不依赖公网可达。退出恢复网卡与原 DNS，不安装或启动宿主机 Helper。脚本需 runner 显式提供 guest 标记。此用例不是 Linux 路由器的丢包/MTU/强制门户实验室，也不替代 NE 验收。
 - `scripts/vm/run-t86.sh --test ipv6`：T-87（`scripts/vm/ipv6.sh`），用手动 IPv6 配置与 `ifconfig` 增删地址造出几种 IPv6 网络，检查增强模式的 IPv6 跟随网络。“断开后外网可用”一项在虚拟机里总是失败（宿主机的代理给虚拟机的 DNS 返回 fake IP，不开 Sluice 时也连不上外网），不算改动的失败。计划中的网络实验室见 `engineering.md` 第 6 节。
 - `scripts/vm/run-t86.sh [--fresh] [--no-build]`：在宿主机构建内核和 Helper（不打包），复制进虚拟机，在虚拟机里后台运行 `scripts/vm/t86.sh`（SSH 断开也不中断，15 分钟看门狗会恢复虚拟机网络），日志取回到 `ci-logs/vm-t86/`，退出码是失败项数。`--fresh` 从干净副本开始。
 - 虚拟机只有一块 NAT 虚拟网卡：Wi-Fi 换网、SSID、真实休眠唤醒和 Network Extension 仍要真机。
@@ -138,6 +145,20 @@ FINAL,REJECT
 - GUI 单节点测速没有 URL 输入，会使用 API 默认公网地址 `http://www.gstatic.com/generate_204`；即使组 URL 已改为 loopback，也不能据此把单节点成功测试列为纯本地。组测速可以使用配置内的 loopback URL。API 单节点测速必须显式传 `url=` 才能本地成功测试。
 - 本地读界面可参考 E2E 附着模式，它不拥有内核且抑制部分系统操作，因此不能验证真实启动/停止、更新、系统代理、TUN 或 helper 成功。不要设置伪造的 CI 环境变量运行仓库限定 CI 的网络脚本。
 - 增强模式启动当前会尝试 `apple.com` 的出站自检（`src/main.rs` `egress_self_test`）；本表该类功能本身不要求公网成功，因此标“否”，在需无其他代理软件的机器上允许自检失败并核对警告；如需验证自检成功则需外网。
+
+### 隔离 Linux 路由器实验室
+
+部署预检入口为 `scripts/network-lab/preflight.py <隔离配置.json>`：默认只生成依赖、拓扑和 root-owned marker 的可审阅计划，不联网；`--apply` 仅通过 SSH 读取两端实际状态，不安装依赖、不创建 marker、不改网桥、地址、路由或 forwarding。预检核对独立管理路径、数据路由、IPv4/IPv6 forwarding、原始 qdisc、服务/控制端口冲突、内核摘要与现存会话；失败须先完成隔离 guest 配置。生成的 marker 脚本只能在明确指定的专用 guest 上显式执行。预检通过不代表故障矩阵通过。
+
+控制器在 `scripts/network-lab/lab.py`，配置示例为同目录 `example.json`。默认 dry-run，`plan` 不连接 SSH、不改网络。`python3 -I scripts/network-lab/lab.py <隔离配置.json> matrix --apply --core target/release/sluice --output <临时结果.json>` 才运行两份配置的场景矩阵：最简，以及本轮涉及的守护/脚本/模块同时开启（不是全部产品功能）。场景为 baseline、断网、DNS 超时/劫持、20% 丢包、200 ms 延迟、1280 MTU、只通告路由不通告前缀、HTTP 强制门户。每个用例先在 baseline 启动内核并取得 `core_ready` 检查点，再施加故障并确认 `fault_observed`，最后在同一个运行中的内核恢复 baseline 并确认业务恢复；不能先断网再把启动失败当作运行中故障验收。
+
+先准备专用 Linux 路由器和独立 macOS 测试机，两者必须有独立管理通道。macOS 的数据接口只连路由器 LAN，默认网关为配置的 gateway；不得桥接宿主机正在使用的网卡。Linux 需已启用 IPv4/IPv6 转发并安装 `ip`、`tc`、`nft`、`dnsmasq`、`radvd`，LAN 是无其他业务、无自定义 qdisc 的专用接口。控制器不安装软件、不配置宿主桥接、不修改路由器上联网卡/默认路由或全局防火墙。
+
+两端的 `/etc/sluice-network-lab.json` 必须为 root 所有且非组/其他人可写的普通文件。路由器标记为 `{"role":"router","interface":"eth1","wan":"eth0"}`；macOS 标记为 `{"role":"client","interface":"en1","service":"Lab","core":"/opt/sluice-lab/sluice","uid":501}`，与实际配置一致。测试内核为 root 所有不可由普通用户改写、摘要与本地 `--core` 一致；客户端已有 Sluice 进程时拒绝操作。示例里的文档网段、接口名与 DNS 均为占位，须在隔离拓扑中配置后使用。
+
+控制器读取真实接口、qdisc、防火墙，客户端核对 DNS 回答、IPv6 地址/路由器和经真实内核的 HTTP 正文/门户重定向，再通过检查点允许撤回故障；不能把“命令返回成功”当验收。`prepare` 保存原 MTU/链路及本次新增地址归属，手动后续操作需同一 `--session`；异常先撤故障再收客户端，恢复失败保留归属记录。输出的 passed 只代表实际跑过的矩阵；Python mock/生成器测试不代表 Linux/NE 实测。无专用拓扑时该矩阵仍为待执行。
+
+路由持续复核追加到 T-87：删除 Held 的 IPv6 半区后，维护器应在无网络变化时恢复并保留 BLACKHOLE；状态中的 `self_checks.tunnel-routes` 不得仍报告旧的通过。T-86 隐私入口应验 pf 关闭、锚点清空、父规则失去调用时的报告与恢复；另注入非 `lo0` 接口 skip，核对不误报生效、不擅自修改他方 skip，撤回夹具后再确认正常。未知或不完整接口输出不计为通过；明确 release 后不能自行重开。新增 skip 场景的实际结果以开发记录为准，不以静态解析测试代替 VM 验收。
 
 ## 3. 发版前手工验证
 

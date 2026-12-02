@@ -375,7 +375,8 @@ struct CoreStatus: Decodable {
     var capabilities: [String: CoreCapability]? = nil
     /// The core's account of the network (`netstate`); older cores have none.
     var connectivity: CoreConnectivity? = nil
-    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity; case enhancedMode = "enhanced_mode" }
+    var primaryService: Bool? = nil
+    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity; case enhancedMode = "enhanced_mode", primaryService = "primary_service" }
 }
 
 /// Whether the network works, as the core judges it for its own background work (`netstate`):
@@ -406,6 +407,11 @@ struct CoreCapability: Decodable, Equatable {
         case "dns-upstream": "上游 DNS"
         case "fake-ip": "虚拟地址表"
         case "ipv6": "IPv6"
+        case "check/system-dns": "系统 DNS 自检"
+        case "check/gateway-forwarding": "网关转发自检"
+        case "check/tunnel-routes": "隧道路由自检"
+        case "check/guard-routing": "守护转发自检"
+        case "check/guard-sockets": "守护套接字自检"
         default: name
         }
     }
@@ -420,6 +426,10 @@ struct CoreCapability: Decodable, Equatable {
         case "forwarding": "已开启"
         case "ready": "已就绪"
         case "error": "出错"
+        case "passed": "自检通过"
+        case "degraded": "自检未通过"
+        case "unknown": "尚无法确认"
+        case "not_applicable": "当前不适用"
         case "off": "未开启"
         case "follows-dhcp": "跟随 DHCP"
         case "fixed": "固定"
@@ -432,7 +442,7 @@ struct CoreCapability: Decodable, Equatable {
     }
     /// States worth a second look: a fallback or an error (a fake-IP table that cannot be kept
     /// across restarts is one: apps that cached an answer lose it when the core restarts).
-    var needsAttention: Bool { state == "error" || state == "in-process" || state == "memory" }
+    var needsAttention: Bool { state == "error" || state == "degraded" || state == "unknown" || state == "in-process" || state == "memory" }
 }
 
 struct GlobalRoute: Codable, Equatable {

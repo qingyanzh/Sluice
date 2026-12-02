@@ -2965,6 +2965,19 @@
 "这不是 Sluice 配置包" = "This is not a Sluice profile bundle";
 "配置包来自更新版本的 Sluice，请先更新" = "The bundle comes from a newer Sluice; update first";
 "配置包里没有配置" = "The bundle holds no profiles";
+"配置包里的配置与清单不符或名称冲突" = "The profiles do not match the bundle manifest or have conflicting names";
+"配置包里的状态文件不属于清单中的配置" = "A state file does not belong to a profile in the bundle manifest";
+"配置包在检查前已改变" = "The bundle changed before validation";
+"检查期间配置集合已改变，没有覆盖" = "The profile set changed during validation; nothing was replaced";
+"检查期间配置已改变，没有覆盖：" = "A profile changed during validation; nothing was replaced: ";
+"检查期间配置包已改变，没有覆盖：" = "The bundle changed during validation; nothing was replaced: ";
+"检查期间订阅文件已改变，没有覆盖：" = "A subscription file changed during validation; nothing was replaced: ";
+"订阅文件夹不是普通目录" = "The subscription folder is not a regular directory";
+"节点库不是 UTF-8 文件" = "The node library is not a UTF-8 file";
+"配置包与当前配置的文件名大小写冲突，没有覆盖" = "The bundle and current profiles have conflicting filename capitalization; nothing was replaced";
+"目标状态文件已存在且不属于当前配置，没有覆盖：" = "The destination state file already exists outside the current profile set; nothing was replaced: ";
+"恢复未完成，原配置备份在：" = "Restore did not complete. The original profiles are backed up at: ";
+"配置或状态文件存在重复目标" = "The profile or state files contain duplicate destinations";
 "配置包缺少配置「%@」" = "The bundle is missing profile “%@”";
 "配置「%@」没有通过检查，什么都没有改动：%@" = "Profile “%1$@” did not pass the check; nothing was changed: %2$@";
 "恢复失败，已放回原来的配置：" = "Restore failed; the previous profiles were put back: ";
@@ -3446,3 +3459,6 @@
 "本机网络栈" = "This Mac’s network stack";
 
 "此主机启用 HTTPS 解密，未获取 ECH 配置" = "HTTPS decryption is enabled for this host; ECH configuration is not fetched";
+
+"\U7f51\U7edc\U4fdd\U62a4\U81ea\U68c0\U672a\U901a\U8fc7" = "Network protection check failed";
+"\U5185\U6838\U6b63\U5728\U91cd\U8bd5\U4fee\U590d\Uff0c\U8be6\U60c5\U89c1\U8bca\U65ad" = "The core is retrying repairs; check diagnostic details";

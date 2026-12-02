@@ -202,6 +202,58 @@ pub unsafe extern "C" fn sluice_tunnel_error(buffer: *mut c_char, capacity: usiz
     count
 }
 
+/// The extension's network recovery decision is owned here, alongside the core's
+/// physical-network reader. Unknown readings never turn into a disconnect.
+#[derive(Default)]
+struct PhysicalRecovery {
+    previous: Option<crate::policy::PhysicalNetwork>,
+    disconnected: bool,
+}
+impl PhysicalRecovery {
+    fn observe(&mut self, reading: Option<crate::policy::PhysicalNetwork>) -> bool {
+        let Some(mut network) = reading else { return false; };
+        network.dns.sort(); network.dns.dedup();
+        if network.interface.is_empty() {
+            self.disconnected = self.previous.is_some();
+            return false;
+        }
+        let changed = self.previous.as_ref().is_some_and(|old| old != &network) || self.disconnected;
+        self.previous = Some(network);
+        self.disconnected = false;
+        changed
+    }
+}
+static PHYSICAL_RECOVERY: Mutex<PhysicalRecovery> = Mutex::new(PhysicalRecovery { previous: None, disconnected: false });
+
+/// Reset at extension lifecycle boundaries, not during an internal recovery.
+#[no_mangle]
+pub extern "C" fn sluice_network_reset() { *PHYSICAL_RECOVERY.lock() = PhysicalRecovery::default(); }
+
+/// 1 requests recovery; 0 means unchanged, disconnected or unreadable. This does
+/// not execute system commands or start/stop the runtime.
+#[no_mangle]
+pub extern "C" fn sluice_network_changed() -> i32 {
+    PHYSICAL_RECOVERY.lock().observe(crate::policy::read_physical_network()) as i32
+}
+
+/// Physical service DNS only. No shell or fake/system resolver fallback in NE.
+/// Returns required byte count; a short buffer receives no partial DNS list.
+/// # Safety
+/// A non-null buffer must have capacity writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sluice_physical_dns(buffer: *mut c_char, capacity: usize) -> usize {
+    let dns = crate::policy::physical_network().dns.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+    let bytes = dns.as_bytes();
+    if !buffer.is_null() && capacity > 0 {
+        *buffer = 0;
+        if capacity > bytes.len() {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer.cast(), bytes.len());
+            *buffer.add(bytes.len()) = 0;
+        }
+    }
+    bytes.len()
+}
+
 /// The physical network's settled IPv6 (`ipv6net::settled_now`) for the system extension, which
 /// sets the tunnel's IPv6 itself: 0 none (no IPv6 settings, so apps fall back to IPv4 at once as
 /// on the network itself), 1 usable but still settling (keep what is set, ask again after
@@ -219,6 +271,51 @@ pub extern "C" fn sluice_ipv6_reach() -> i32 {
 mod tests {
     use super::*;
     use std::os::fd::IntoRawFd;
+
+    #[test]
+    fn physical_recovery_preserves_unknown_and_reacts_in_both_directions() {
+        let a = crate::policy::PhysicalNetwork { interface: "en0".into(), dns: vec!["192.0.2.1".parse().unwrap()], ..Default::default() };
+        let mut tracker = PhysicalRecovery::default();
+        assert!(!tracker.observe(None));
+        assert!(!tracker.observe(Some(a.clone())));
+        assert!(!tracker.observe(None));
+        assert!(!tracker.observe(Some(a.clone())));
+        assert!(!tracker.observe(Some(Default::default())));
+        assert!(!tracker.observe(None));
+        assert!(tracker.observe(Some(a.clone())));
+        assert!(!tracker.observe(Some(a.clone())));
+        let mut b = a.clone(); b.dns = vec!["192.0.2.2".parse().unwrap()];
+        assert!(tracker.observe(Some(b)));
+        assert!(tracker.observe(Some(a.clone())));
+        let mut b = a.clone(); b.interface = "en7".into();
+        assert!(tracker.observe(Some(b)));
+        assert!(tracker.observe(Some(a)));
+    }
+
+    #[test]
+    fn physical_dns_never_publishes_a_truncated_list() {
+        let mut buffer = [42i8; 1];
+        unsafe { sluice_physical_dns(buffer.as_mut_ptr(), buffer.len()); }
+        assert_eq!(buffer[0],0);
+        unsafe { sluice_physical_dns(std::ptr::null_mut(),0); }
+    }
+
+    #[test]
+    fn extension_network_facts_have_one_source() {
+        let swift = include_str!("../apps/macos/Sources/SluiceTunnel/PacketTunnelProvider.swift");
+        for duplicate in ["SCDynamicStore", "NWPathMonitor", "interface.hasPrefix", "physicalSignature"] {
+            assert!(!swift.contains(duplicate), "extension must read core facts: {duplicate}");
+        }
+        let app = include_str!("../apps/macos/Sources/SluiceApp/SluiceApp.swift");
+        assert!(app.contains("core.coreConnectivity != nil { return }"), "path monitoring is fallback only");
+        for file in [include_str!("../apps/macos/Sources/SluiceApp/TakeoverKeeper.swift"),
+                     include_str!("../apps/macos/Sources/SluiceApp/Core+SystemProxy.swift")] {
+            assert!(!file.contains("SystemProxy.hasPrimaryService()"), "runtime decisions read the core's primary service");
+        }
+        for api in ["sluice_physical_dns", "sluice_network_changed", "sluice_network_reset"] {
+            assert!(swift.contains(api));
+        }
+    }
 
     #[test]
     fn stopping_blocks_restart_until_the_worker_has_finished_without_running_a_tunnel() {

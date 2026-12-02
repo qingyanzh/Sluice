@@ -204,7 +204,7 @@ extension Core {
                     var watch = WakeProxyWatch()
                     for _ in 0..<120 {
                         guard !systemSleeping, networkRecoveryID == recovery else { return }
-                        let hasPrimary = await SystemProxy.hasPrimaryService()
+                        let hasPrimary = await hasPrimaryNetworkService()
                         status = await read()
                         let verdict = watch.observe(sluice: status.hasSluiceProxy, primary: hasPrimary)
                         if verdict == .restored { break }

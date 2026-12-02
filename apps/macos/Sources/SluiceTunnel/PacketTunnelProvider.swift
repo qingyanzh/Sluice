@@ -1,14 +1,16 @@
 import Darwin
 import Foundation
-import Network
 import NetworkExtension
-import SystemConfiguration
 import SluiceHelperShared
 
 @_silgen_name("sluice_tunnel_start") private func coreStart(_ fd: Int32, _ path: UnsafePointer<CChar>, _ dns: UnsafePointer<CChar>) -> Int32
 @_silgen_name("sluice_tunnel_stop") private func coreStop()
 @_silgen_name("sluice_tunnel_error") private func coreError(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int) -> Int
 @_silgen_name("sluice_ipv6_reach") private func coreIPv6Reach() -> Int32
+
+@_silgen_name("sluice_physical_dns") private func corePhysicalDNS(_ buffer: UnsafeMutablePointer<CChar>, _ capacity: Int) -> Int
+@_silgen_name("sluice_network_changed") private func coreNetworkChanged() -> Int32
+@_silgen_name("sluice_network_reset") private func coreNetworkReset()
 
 @objc(PacketTunnelProvider)
 final class PacketTunnelProvider: NEPacketTunnelProvider {
@@ -18,8 +20,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let lock = NSLock()
     private var descriptor: Int32 = -1
     private var generation = UUID()
-    private var monitors: [NWPathMonitor] = []
-    private var physicalPaths: [String: String] = [:]
     private var lifecycleToken = UUID()
     private var path: String?
     private var upstream = ""
@@ -35,6 +35,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let configuration = (self.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
                       let path = configuration["configPath"] as? String else { throw self.failure("Missing profile path") }
                 self.path = path
+                coreNetworkReset()
+                _ = coreNetworkChanged()
                 let token = UUID(); self.lifecycleToken = token
                 let text = try String(contentsOfFile: path, encoding: .utf8)
                 let settings = try TunnelSettings(text: text)
@@ -51,7 +53,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             guard self.settingsUpdate.complete(request, succeeded: error == nil) else { throw self.failure("Tunnel settings superseded") }
                             if let error { throw error }
                             try self.startCore(path: path)
-                            self.observePhysicalPaths()
                             self.startMaintenance()
                             completionHandler(nil)
                         } catch { self.closeCore(); completionHandler(error) }
@@ -184,27 +185,18 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
     override func wake() { lifecycle.async { self.sleeping = false; self.scheduleRecovery() } }
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        lifecycle.async { self.lifecycleToken = UUID(); self.maintenance?.cancel(); self.maintenance = nil; self.settingsUpdate.reset(); self.monitors.forEach { $0.cancel() }; self.monitors.removeAll(); self.physicalPaths.removeAll(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }
+        lifecycle.async { self.lifecycleToken = UUID(); self.maintenance?.cancel(); self.maintenance = nil; self.settingsUpdate.reset(); coreNetworkReset(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }
     }
     private func failure(_ message: String) -> NSError { NSError(domain: "dev.sluice.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
-    private func observePhysicalPaths() {
-        for type in [NWInterface.InterfaceType.wifi, .wiredEthernet] {
-            let monitor = NWPathMonitor(requiredInterfaceType: type)
-            let key = String(describing: type)
-            monitor.pathUpdateHandler = { [weak self] path in
-                guard let self else { return }
-                let signature = "\(path.status):\(path.availableInterfaces.map(\.name).joined(separator: ",")):\(path.supportsIPv4):\(path.supportsIPv6):\(path.supportsDNS):\(self.physicalSignature())"
-                let previous = self.physicalPaths.updateValue(signature, forKey: key)
-                if previous != nil && previous != signature { self.followIPv6(); self.scheduleRecovery() }
-            }
-            monitor.start(queue: lifecycle); monitors.append(monitor)
-        }
-    }
     private func startMaintenance() {
         maintenance?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: lifecycle)
         timer.schedule(deadline: .now() + 2, repeating: 2)
-        timer.setEventHandler { [weak self] in self?.followIPv6() }
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.sleeping else { return }
+            self.followIPv6()
+            if coreNetworkChanged() != 0 { self.scheduleRecovery() }
+        }
         maintenance = timer
         timer.resume()
     }
@@ -226,30 +218,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
         }
     }
-    private func physicalSignature() -> String {
-        guard let store = SCDynamicStoreCreate(nil, "SluiceTunnel" as CFString, nil, nil),
-              let keys = SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/IPv[46]" as CFString) as? [String] else { return "" }
-        return keys.sorted().compactMap { key -> String? in
-            guard let state = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
-                  let interface = state["InterfaceName"] as? String,
-                  !["utun", "tun", "ppp", "ipsec"].contains(where: { interface.hasPrefix($0) }) else { return nil }
-            return "\(interface):\(state["Addresses"] ?? ""): \(state["Router"] ?? "")"
-        }.joined(separator: "|") + ":" + systemDNS()
-    }
     private func systemDNS() -> String {
-        guard let store = SCDynamicStoreCreate(nil, "SluiceTunnel" as CFString, nil, nil),
-              let keys = SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/DNS" as CFString) as? [String] else { return "" }
-        var result: [String] = []
-        for key in keys.sorted() {
-            let prefix = String(key.dropLast(3))
-            let state = SCDynamicStoreCopyValue(store, (prefix + "IPv4") as CFString) as? [String: Any]
-                ?? SCDynamicStoreCopyValue(store, (prefix + "IPv6") as CFString) as? [String: Any]
-            guard let interface = state?["InterfaceName"] as? String,
-                  !["utun", "tun", "ppp", "ipsec"].contains(where: { interface.hasPrefix($0) }),
-                  let dns = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
-                  let servers = dns["ServerAddresses"] as? [String] else { continue }
-            for server in servers where !result.contains(server) { result.append(server) }
-        }
-        return result.joined(separator: ",")
+        // Bounded complete list; Rust owns physical service and tunnel identification.
+        var buffer = [CChar](repeating: 0, count: 8192)
+        let size = corePhysicalDNS(&buffer, buffer.count)
+        guard size < buffer.count else { return "" }
+        return String(cString: buffer)
     }
 }

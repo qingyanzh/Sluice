@@ -159,3 +159,52 @@ extension LicenseRefreshTests {
         XCTAssertThrowsError(try Keychain.persist("fixture", "new", update: { _, _ in errSecItemNotFound }, add: { _ in errSecAuthFailed }))
     }
 }
+
+extension LicenseRefreshTests {
+    func testAutomaticSyncWaitsAndDiscardsAChangedAccountOrCancelledTask() async throws {
+        for cancel in [false, true] {
+            let key = Curve25519.Signing.PrivateKey()
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [LicenseResponseStub.self]
+            let session = URLSession(configuration: config)
+            defer { session.invalidateAndCancel(); LicenseResponseStub.started = nil }
+            let tokens = Tokens()
+            let manager = LicenseManager(info: ["SluiceLicensePublicKey": key.publicKey.rawRepresentation.base64EncodedString()],
+                                         defaults: LicenseMemoryDefaults(),
+                                         credentials: .init(read: { tokens.token }, write: { tokens.token = $0 }, remove: { tokens.token = nil }),
+                                         session: session, device: "test-mac")
+            var requests = 0
+            LicenseResponseStub.started = { stub in
+                requests += 1
+                try! stub.respond(401, body: [:])
+            }
+            var gate: CheckedContinuation<Void, Never>?
+            let task = Task { await manager.refreshAutomatically(waitForNetwork: {
+                await withCheckedContinuation { gate = $0 }
+            }) }
+            for _ in 0..<1000 where gate == nil { await Task.yield() }
+            XCTAssertNotNil(gate)
+            XCTAssertEqual(requests, 0)
+            if cancel { task.cancel() } else { tokens.token = "replacement" }
+            gate?.resume()
+            await task.value
+            XCTAssertEqual(requests, 0)
+            XCTAssertEqual(tokens.token, cancel ? "old" : "replacement")
+        }
+    }
+
+    func testAutomaticSyncDoesLocalSignedOutWorkWithoutWaiting() async {
+        let key = Curve25519.Signing.PrivateKey()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LicenseResponseStub.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let manager = LicenseManager(info: ["SluiceLicensePublicKey": key.publicKey.rawRepresentation.base64EncodedString()],
+                                     defaults: LicenseMemoryDefaults(), credentials: .init(read: { nil }, write: { _ in }, remove: {}),
+                                     session: session, device: "test-mac")
+        var waited = false
+        await manager.refreshAutomatically(waitForNetwork: { waited = true })
+        XCTAssertFalse(waited)
+        XCTAssertEqual(manager.status, .signedOut)
+    }
+}

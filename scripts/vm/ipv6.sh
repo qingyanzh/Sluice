@@ -106,6 +106,20 @@ check "the tunnel holds only fe80::1" "tunnel_has fe80::1 && ! tunnel_has fdfe:d
 check "no interface claims IPv6" "[ -z \"\$(claimed_ipv6)\" ]" "$(claimed_ipv6)"
 check "IPv6 TCP and UDP get 'no route to host' at once" "unreachable_at_once"
 
+section "the running coordinator repairs a removed IPv6 barrier"
+sudo route -n delete -inet6 -net ::/1 -interface "$(tunnel)"
+repaired=0
+for _ in $(seq 10); do
+  if [ "$(held_routes)" = 2 ]; then repaired=1; break; fi
+  sleep 1
+done
+check "a removed blocking half is recreated without a network change" "[ '$repaired' = 1 ]"
+check "restored blocking still refuses TCP and UDP immediately" "unreachable_at_once"
+route_check_healthy() {
+  api /v1/status | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["self_checks"]["tunnel-routes"]; assert c["checked"] >= 5 and c["state"] == "passed" and not c["failed"] and not c["unknown"]'
+}
+check "route self-check is structured and no failure is hidden" route_check_healthy
+
 # Observe the real routing table throughout BOTH transition directions. A generic internet
 # connectivity test cannot detect a brief default-route escape. This needs no reachable peer.
 rm -f logs/stop-ipv6-watch

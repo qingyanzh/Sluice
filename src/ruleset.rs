@@ -921,19 +921,25 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
 
 /// Re-downloads remote sets every `interval`.
 /// Stops once the sets are dropped (their router was replaced by a reload).
-pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration, path: &str) {
-    let path = path.to_string();
+pub(crate) async fn refresh_task(sets: Vec<Arc<RuleSet>>, interval: Duration, path: String) {
+    refresh_loop(sets,interval,path,|| async {
+        crate::netstate::wait_ready().await;
+        tokio::time::sleep(crate::netstate::stagger()).await;
+    }).await;
+}
+
+pub(crate) async fn refresh_loop<F, Fut>(sets: Vec<Arc<RuleSet>>, interval: Duration, path: String, ready: F)
+where F: Fn() -> Fut, Fut: std::future::Future<Output=()> {
     let remote: Vec<std::sync::Weak<RuleSet>> = sets.iter().filter(|s| s.is_remote()).map(Arc::downgrade).collect();
     let local: Vec<std::sync::Weak<RuleSet>> = sets.iter().filter(|s| !s.is_remote()).map(Arc::downgrade).collect();
     if remote.is_empty() {
         return;
     }
-    tokio::spawn(async move {
-        loop {
+    drop(sets);
+    loop {
             tokio::time::sleep(interval).await;
             // Due, but only downloaded once the network works (`netstate`).
-            crate::netstate::wait_ready().await;
-            tokio::time::sleep(crate::netstate::stagger()).await;
+            ready().await;
             let live: Vec<Arc<RuleSet>> = remote.iter().filter_map(std::sync::Weak::upgrade).collect();
             if live.is_empty() {
                 return;
@@ -949,8 +955,7 @@ pub fn spawn_refresh(sets: Vec<Arc<RuleSet>>, interval: Duration, path: &str) {
             }
             let every: Vec<Arc<RuleSet>> = live.iter().cloned().chain(local.iter().filter_map(std::sync::Weak::upgrade)).collect();
             crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&every));
-        }
-    });
+    }
 }
 
 pub const DEFAULT_USER_AGENT: &str = concat!("clash.meta mihomo/1.18.10 Sluice/", env!("SLUICE_VERSION"));

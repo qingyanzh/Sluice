@@ -1331,16 +1331,19 @@ extension Core {
 
     /// Turns it off: the user stopped Sluice or enhanced mode, or nothing is guarded strictly.
     func releaseKillSwitch(
-        disable: (String) async throws -> Void = { try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0) },
-        readStatus: () async throws -> Bool = { try await HelperClient.killSwitchStatus() }
+        disable: (String) async throws -> Void = {
+            guard HelperClient.bundled else { return }
+            try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)
+        },
+        readStatus: () async throws -> Bool = {
+            guard HelperClient.bundled else { return false }
+            return try await HelperClient.killSwitchStatus()
+        }
     ) async {
         guard E2ELaunch.current == nil else { return }
-        var on = EgressGuardState.shared.killSwitchOn
-        if !on, HelperClient.bundled {
-            do { on = try await readStatus() }
-            catch { EgressGuardState.shared.killSwitchError = error.localizedDescription; return }
-        }
-        guard on else { EgressGuardState.shared.killSwitchError = nil; return }
+        // Current enforcement can be false while persisted intent is still armed
+        // (pf disabled or rules cleared). An explicit release must always reach
+        // the owner; otherwise its maintenance timer would turn protection back on.
         do {
             try await disable(tunnelSource)
             guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，请重试")) }

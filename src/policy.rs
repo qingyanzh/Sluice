@@ -168,6 +168,21 @@ pub fn physical_network() -> PhysicalNetwork {
     }
 }
 
+/// The presence of macOS's primary service, not an inference from a router.
+/// None means unreadable or unsupported; the shell may use its startup fallback.
+pub fn primary_service() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let store = crate::sysconfig::Store::open()?;
+        use crate::sysconfig::{Source, text};
+        Some(["IPv4", "IPv6"].iter().any(|family| {
+            text(store.get(&format!("State:/Network/Global/{family}")).as_ref(), "PrimaryService").is_some_and(|s| !s.is_empty())
+        }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    { None }
+}
+
 /// None when the store cannot be read.
 pub fn read_physical_network() -> Option<PhysicalNetwork> {
     #[cfg(target_os = "macos")]
@@ -193,7 +208,6 @@ fn physical_from(source: &impl crate::sysconfig::Source) -> PhysicalNetwork {
     let Some((id, interface)) = service else { return PhysicalNetwork::default() };
     let ipv4 = source.get(&format!("State:/Network/Service/{id}/IPv4"));
     let ipv6 = source.get(&format!("State:/Network/Service/{id}/IPv6"));
-    let dns = source.get(&format!("State:/Network/Service/{id}/DNS"));
     let router = text(ipv4.as_ref(), "Router").or_else(|| (!id.is_empty() && text(global.as_ref(), "PrimaryService").as_deref() == Some(&id)).then(|| text(global.as_ref(), "Router")).flatten());
     // The service's router comes from router advertisements; a manually configured service
     // records its router only in the global IPv6 state, when it is the primary IPv6 service.
@@ -205,9 +219,25 @@ fn physical_from(source: &impl crate::sysconfig::Source) -> PhysicalNetwork {
     PhysicalNetwork {
         router6: router6.map(|r| if r.starts_with("fe80") && !r.contains('%') { format!("{r}%{interface}") } else { r }),
         router: router.and_then(|r| r.parse().ok()),
-        dns: list(dns.as_ref(), "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect(),
+        dns: service_dns(source, &id),
         interface,
     }
+}
+
+/// Manual DNS lives in Setup, while DHCP DNS lives in State. Ignore only this
+/// runtime's own fake DNS before choosing the manual list, so installing our
+/// service override cannot turn it into the physical upstream resolver.
+fn service_dns(source: &impl crate::sysconfig::Source, id: &str) -> Vec<IpAddr> {
+    service_dns_allowed(source, id, |ip| !crate::fakeip::is_ours(ip))
+}
+fn service_dns_allowed(source: &impl crate::sysconfig::Source, id: &str, allowed: impl Fn(&IpAddr) -> bool) -> Vec<IpAddr> {
+    for root in ["Setup", "State"] {
+        let state = source.get(&format!("{root}:/Network/Service/{id}/DNS"));
+        let servers: Vec<IpAddr> = crate::sysconfig::list(state.as_ref(), "ServerAddresses").iter()
+            .filter_map(|a| a.split('%').next()?.parse().ok()).filter(|ip| allowed(ip)).collect();
+        if !servers.is_empty() { return servers; }
+    }
+    Vec::new()
 }
 
 /// DNS servers of the network service on `interface` (a VPN's pushed servers for its
@@ -221,11 +251,11 @@ pub fn interface_dns(interface: &str) -> Vec<IpAddr> {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn interface_dns_from(source: &impl crate::sysconfig::Source, interface: &str) -> Vec<IpAddr> {
-    use crate::sysconfig::{list, text};
+    use crate::sysconfig::text;
     source.keys("State:/Network/Service/[^/]+/IPv4").into_iter().find_map(|key| {
         (text(source.get(&key).as_ref(), "InterfaceName").as_deref() == Some(interface)).then(|| {
-            let dns = source.get(&(key.trim_end_matches("IPv4").to_string() + "DNS"));
-            list(dns.as_ref(), "ServerAddresses").iter().filter_map(|a| a.split('%').next()?.parse().ok()).collect::<Vec<IpAddr>>()
+            let id = key.trim_start_matches("State:/Network/Service/").trim_end_matches("/IPv4");
+            service_dns(source, id)
         })
     }).unwrap_or_default()
 }
@@ -490,6 +520,19 @@ mod tests {
         assert!(interface_dns_from(&store, "utun6").is_empty());
         for name in ["utun6", "ipsec0", "ppp0"] { assert!(is_tunnel(name), "{name}"); }
         for name in ["en0", "en7", "pdp_ip0", "bridge100"] { assert!(!is_tunnel(name), "{name}"); }
+    }
+
+    #[test]
+    fn manual_dns_overrides_dhcp_and_removal_restores_it() {
+        let mut store = store_behind_a_tunnel();
+        let dhcp = physical_from(&store).dns;
+        store.insert("Setup:/Network/Service/WIFI/DNS".into(), dict(&[("ServerAddresses",lst(&["192.0.2.53"]))]));
+        assert_eq!(physical_from(&store).dns,vec!["192.0.2.53".parse::<IpAddr>().unwrap()]);
+        assert_eq!(interface_dns_from(&store,"en0"),physical_from(&store).dns);
+        assert_eq!(service_dns_allowed(&store,"WIFI",|ip|ip.to_string() != "192.0.2.53"),dhcp,
+            "our manual fake DNS must not replace the physical DHCP upstream");
+        store.remove("Setup:/Network/Service/WIFI/DNS");
+        assert_eq!(physical_from(&store).dns,dhcp);
     }
 
     /// Where the IPv6 router is recorded: under the service for router advertisements, only in

@@ -172,6 +172,35 @@ extension Core {
         networkHealth.invalidateEvidence()
     }
 
+    /// The running core is authoritative. A failed request keeps the last reading;
+    /// the epoch includes the control generation so replacement cores cannot look stale.
+    func refreshCoreNetwork(_ api: APIClient) async {
+        let control = controlGeneration, path = configPath
+        guard let status = try? await api.status(), !Task.isCancelled,
+              controlGeneration == control, configPath == path, state == .running else { return }
+        if status.connectivity == nil { coreConnectivity = nil; coreNetworkEpoch = nil }
+        else { receiveCoreConnectivity(status.connectivity) }
+    }
+
+    func receiveCoreConnectivity(_ reading: CoreConnectivity?) {
+        guard let reading else { return }
+        let next = CoreNetworkEpoch(control: controlGeneration, generation: reading.generation)
+        guard next.accepts(after: coreNetworkEpoch) else { return }
+        let changed = next.changed(from: coreNetworkEpoch)
+        coreNetworkEpoch = next
+        coreConnectivity = reading
+        if reading.state != "unknown" { physicalNetworkAvailabilityChanged(reading.state != "offline") }
+        if changed {
+            networkEnvironmentChanged()
+            networkChangedForGuard()
+        }
+    }
+
+    func hasPrimaryNetworkService() async -> Bool {
+        if state == .running, let api, let status = try? await api.status(), let primary = status.primaryService { return primary }
+        return await SystemProxy.hasPrimaryService()
+    }
+
     func physicalNetworkAvailabilityChanged(_ connected: Bool) {
         guard !networkHealthSleeping, networkHealth.physicalConnected != connected else { return }
         invalidateNetworkHealth()
@@ -188,7 +217,7 @@ extension Core {
         // While the core says the network has not settled (just woke, interface coming up),
         // a failed probe says nothing: wait for it instead of counting failures.
         if state == .running, let api {
-            coreConnectivity = (try? await api.status())?.connectivity
+            await refreshCoreNetwork(api)
             guard !Task.isCancelled, revision == networkHealthRevision, !networkHealthSleeping else { return }
             if let connectivity = coreConnectivity, !connectivity.settled { return }
         } else {
@@ -291,5 +320,18 @@ struct NetworkHealthNotice: View {
                 }.glassButton().disabled(core.networkHealthChecking || core.networkHealth.physicalConnected == false)
             }
         }
+    }
+}
+
+/// First reading (including a replacement core) establishes a baseline. Only the
+/// same core's generation change denotes a network transition.
+struct CoreNetworkEpoch: Equatable {
+    let control: UUID
+    let generation: UInt64
+    func accepts(after previous: Self?) -> Bool {
+        previous.map { $0.control != control || generation >= $0.generation } ?? true
+    }
+    func changed(from previous: Self?) -> Bool {
+        previous.map { $0.control == control && $0.generation < generation } ?? false
     }
 }

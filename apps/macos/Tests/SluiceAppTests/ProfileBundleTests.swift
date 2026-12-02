@@ -135,3 +135,122 @@ final class ProfileBundleTests: XCTestCase {
         XCTAssertThrowsError(try ProfileBundle.read(folder), "a link is not followed")
     }
 }
+
+extension ProfileBundleTests {
+    func testRestoreRejectsEditsAndNewProfilesThatArriveWhileChecking() async throws {
+        for add in [false, true] {
+            let target = try store("target-\(add)", profiles: ["Main": "original"], library: nil)
+            let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "incoming"], active: "Main"))
+            do {
+                try await ProfileBundle.restore(bundle, into: target) { _ in
+                    if add { try! target.create(name: "Concurrent", contents: "preserve concurrent") }
+                    else { try! "external edit".write(to: target.url(for: "Main"), atomically: true, encoding: .utf8) }
+                    return nil
+                }
+                XCTFail("a stale restore must not publish")
+            } catch {}
+            XCTAssertEqual(try target.read("Main"), add ? "original" : "external edit")
+            if add { XCTAssertEqual(try target.read("Concurrent"), "preserve concurrent") }
+        }
+    }
+
+    func testRestoreFailureAtEachFileRestoresOriginalSetAndPreservesUnrelatedFiles() async throws {
+        for failureAt in 1...4 {
+            let target = try store("target-fail-\(failureAt)", profiles: ["Main": "original", "Old": "old"], library: "old library")
+            try Data("old choices".utf8).write(to: target.selectionsURL(for: "Main"))
+            let unrelated = target.baseDirectory.appendingPathComponent("notes.txt")
+            try Data("keep notes".utf8).write(to: unrelated)
+            let originals = try Dictionary(uniqueKeysWithValues: ProfileBundle.currentFiles(target).map { ($0, try Data(contentsOf: $0)) })
+            let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "incoming", "Work": "new work"], active: "Work"))
+            var writes = 0
+            do {
+                try await ProfileBundle.restore(bundle, into: target, publish: { data, url in
+                    writes += 1
+                    try ProfileFileEdits.write(data, to: url)
+                    if writes == failureAt { throw APIError(message: "injected restore failure") }
+                }) { _ in nil }
+                XCTFail("injected write must fail")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains(".backup-"), error.localizedDescription)
+            }
+            XCTAssertEqual(Set(try ProfileBundle.currentFiles(target)), Set(originals.keys))
+            for (url, bytes) in originals { XCTAssertEqual(try Data(contentsOf: url), bytes) }
+            XCTAssertEqual(try Data(contentsOf: unrelated), Data("keep notes".utf8))
+        }
+    }
+
+    func testManifestRejectsUnlistedProfilesAndDuplicateOrCaseConflictingNames() throws {
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        for names in [["Main", "Main"], ["Main", "main"], ["Main"]] {
+            let folder = try bundleFolder(profiles: ["Main": "main"], active: "Main")
+            if names == ["Main"] { try "unlisted".write(to: folder.appendingPathComponent("Extra.conf"), atomically: true, encoding: .utf8) }
+            try encoder.encode(ProfileBundle.Manifest(created: Date(), profiles: names, active: "Main")).write(to: folder.appendingPathComponent(ProfileBundle.manifestName))
+            XCTAssertThrowsError(try ProfileBundle.read(folder))
+        }
+    }
+
+    func testRepeatedRestoreUsesDistinctBackupsAndPreservesOriginalBackup() async throws {
+        let target = try store("repeat-target", profiles: ["Main": "original"], library: nil)
+        let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "incoming"], active: "Main"))
+        let first = try await ProfileBundle.restore(bundle, into: target) { _ in nil }
+        let second = try await ProfileBundle.restore(bundle, into: target) { _ in nil }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(try String(contentsOf: first.appendingPathComponent("Main.conf"), encoding: .utf8), "original")
+        XCTAssertEqual(try String(contentsOf: second.appendingPathComponent("Main.conf"), encoding: .utf8), "incoming")
+        XCTAssertEqual(try target.read("Main"), "incoming")
+    }
+}
+
+extension ProfileBundleTests {
+    func testRestoreRejectsCrossSetCaseAliasesAndExistingOrphanedState() async throws {
+        let aliasTarget = try store("case-target", profiles: ["Main": "preserve case"], library: nil)
+        let aliasBundle = try ProfileBundle.read(try bundleFolder(profiles: ["main": "incoming"], active: "main"))
+        do { try await ProfileBundle.restore(aliasBundle, into: aliasTarget) { _ in nil }; XCTFail("cross-set case alias must be refused") }
+        catch {}
+        XCTAssertEqual(try aliasTarget.read("Main"), "preserve case")
+
+        let target = try store("orphan-target", profiles: ["Old": "preserve old"], library: nil)
+        let orphan = target.baseDirectory.appendingPathComponent("New.conf.selections.json")
+        try Data("unrelated orphan".utf8).write(to: orphan)
+        let folder = try bundleFolder(profiles: ["New": "incoming"], active: "New")
+        try Data("new state".utf8).write(to: folder.appendingPathComponent(orphan.lastPathComponent))
+        let bundle = try ProfileBundle.read(folder)
+        do { try await ProfileBundle.restore(bundle, into: target) { _ in nil }; XCTFail("orphan belongs to the user") }
+        catch {}
+        XCTAssertEqual(try target.read("Old"), "preserve old")
+        XCTAssertEqual(try Data(contentsOf: orphan), Data("unrelated orphan".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.url(for: "New").path))
+    }
+}
+
+extension ProfileBundleTests {
+    func testRollbackFailureIsReportedAndTheIndependentBackupRemainsComplete() async throws {
+        let target = try store("rollback-failure", profiles: ["Main": "original", "Old": "old"], library: "old library")
+        let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "incoming"], active: "Main"))
+        var writes = 0
+        do {
+            try await ProfileBundle.restore(bundle, into: target, publish: { data, url in
+                writes += 1
+                try ProfileFileEdits.write(data, to: url)
+                if writes == 2 {
+                    // Simulate an independent filesystem obstruction to undoing the first write.
+                    let first = target.url(for: "Main")
+                    try FileManager.default.removeItem(at: first)
+                    try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+                    throw APIError(message: "injected publish failure")
+                }
+            }) { _ in nil }
+            XCTFail("a failed rollback must be reported")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains(".backup-"), error.localizedDescription)
+            XCTAssertTrue(error.localizedDescription.contains("Main.conf"), error.localizedDescription)
+        }
+        let backups = try FileManager.default.contentsOfDirectory(at: target.baseDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(".backup-") }
+        XCTAssertEqual(backups.count, 1)
+        let backup = try XCTUnwrap(backups.first)
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Main.conf"), encoding: .utf8), "original")
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Old.conf"), encoding: .utf8), "old")
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("nodes.library"), encoding: .utf8), "old library")
+    }
+}

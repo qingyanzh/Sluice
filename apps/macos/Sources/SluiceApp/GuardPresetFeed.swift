@@ -14,6 +14,17 @@ import Foundation
     static let interval: TimeInterval = 600
     private static let etagKey = "guard.presetFeed.etag"
     private var refreshing = false
+    private let waitForNetwork: () async -> Void
+    private let automaticRefresh: (() async -> Bool)?
+    private let automaticAllowed: () -> Bool
+
+    init(waitForNetwork: @escaping () async -> Void = { await NetworkGate.shared.wait() },
+         automaticAllowed: @escaping () -> Bool = { E2ELaunch.current == nil },
+         automaticRefresh: (() async -> Bool)? = nil) {
+        self.waitForNetwork = waitForNetwork
+        self.automaticAllowed = automaticAllowed
+        self.automaticRefresh = automaticRefresh
+    }
 
     /// The answer's shape:
     /// `{"version":1,"presets":{"chatgpt":{"domains":["…"],"apps":["…"],"companions":["…"],
@@ -98,8 +109,7 @@ import Foundation
                 let elapsed = Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.fetchedKey)
                 var wait = Self.interval - elapsed
                 if elapsed >= Self.interval {
-                    await NetworkGate.shared.wait()
-                    wait = await self?.refresh() == true ? Self.interval : 120
+                    wait = await self?.refreshAutomatically() == true ? Self.interval : 120
                 }
                 try? await Task.sleep(for: .seconds(max(30, wait)))
             }
@@ -107,8 +117,18 @@ import Foundation
     }
 
     /// Asks for the list now (a network change, a report that published something).
-    func refreshNow() {
-        Task { await refresh() }
+    @discardableResult
+    func refreshNow() -> Task<Void, Never> {
+        Task { [weak self] in _ = await self?.refreshAutomatically() }
+    }
+
+    @discardableResult
+    func refreshAutomatically() async -> Bool {
+        guard !Task.isCancelled, automaticAllowed() else { return false }
+        await waitForNetwork()
+        guard !Task.isCancelled, automaticAllowed() else { return false }
+        if let automaticRefresh { return await automaticRefresh() }
+        return await refresh()
     }
 
     /// Fetches the list from the server, or the static copy when the server cannot answer;

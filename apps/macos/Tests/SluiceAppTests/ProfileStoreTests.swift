@@ -283,3 +283,40 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("profiles").path), [])
     }
 }
+
+extension ProfileStoreTests {
+    func testDuplicatePreservesAnExistingOrphanedDestinationSidecar() throws {
+        let store = try makeStore()
+        let source = store.selectionsURL(for: "Default")
+        let orphan = store.selectionsURL(for: "Copy")
+        try Data("source state".utf8).write(to: source)
+        try Data("unrelated existing state".utf8).write(to: orphan)
+        XCTAssertThrowsError(try store.duplicate("Default", as: "Copy"))
+        XCTAssertEqual(try Data(contentsOf: orphan), Data("unrelated existing state".utf8))
+        XCTAssertEqual(try Data(contentsOf: source), Data("source state".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url(for: "Copy").path))
+    }
+
+    func testDeleteAndDuplicateRollBackEveryAttemptedWrite() throws {
+        let store = try makeStore()
+        try store.create(name: "Work", contents: "work")
+        for (index, url) in store.stateURLs(for: "Work").enumerated() { try Data("state \(index)".utf8).write(to: url) }
+        let originals = try Dictionary(uniqueKeysWithValues: ([store.url(for: "Work")] + store.stateURLs(for: "Work")).map { ($0, try Data(contentsOf: $0)) })
+        for failureAt in 1...4 {
+            var count = 0
+            XCTAssertThrowsError(try store.delete("Work") { data, url in
+                count += 1
+                try ProfileFileEdits.write(data, to: url)
+                if count == failureAt { throw APIError(message: "injected delete failure") }
+            })
+            for (url, bytes) in originals { XCTAssertEqual(try Data(contentsOf: url), bytes) }
+            count = 0
+            XCTAssertThrowsError(try store.duplicate("Work", as: "Copy") { data, url in
+                count += 1
+                try ProfileFileEdits.write(data, to: url)
+                if count == failureAt { throw APIError(message: "injected duplicate failure") }
+            })
+            for url in [store.url(for: "Copy")] + store.stateURLs(for: "Copy") { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+        }
+    }
+}

@@ -10,6 +10,11 @@
 
 # 开发说明
 
+- 网络自检只收所有者证据：sysnet 比较自有路由（接口及 BLACKHOLE/REJECT）、SystemGuard 的 DNS 与 ForwardingGuard 的转发值；`capability::record_check` 提供鉴权状态和诊断，不再造策略判断。先 add 再 change，避免精确路由丢失时修改 fallback；停止先撤当前会话审计令牌。规则集后台刷新必须经 Router.Maintenance 运行，连接保留旧资源也不能让旧任务继续发布。Helper 断网保护意图文件不代表 pf 生效，串行检查 Enabled/规则/local 表/父挂载；pfctl 走 BoundedTool 限时读写；显式解除必须送达 Helper，即使当时 enforcement=false。
+- 网络任务审查门禁：`scripts/ci/network_inventory.py` 对生产异步/定时/网络/系统操作登记归属与闭包指纹；变更须先复核生命周期再更新 `resources/network-audit.json`。它是审查索引，不能冒充全部安全证明。Linux 实验室见 `docs/test-matrix.md`，默认只生成计划，只有显式 apply 且两端标记匹配才改专用测试网络。
+
+- 网络事实统一：NE 的物理 DNS 经 `sluice_physical_dns`，恢复决定经 `sluice_network_changed`，生命周期首尾调 `sluice_network_reset`；不要新增 NE 动态存储或网卡前缀副本。应用运行时读 connectivity 事件与 netstate 代次，NWPath 仅为启动/旧内核后备；主服务经 `primary_service`，API 不可用时才读 SystemProxy 后备。手动 DNS 在 Setup，DHCP DNS 在 State，由 policy 共用读取；自身 fake DNS 不能成为上游。
+
 ## 产品定位
 
 Sluice 是功能强大的专业网络代理软件。主线是自定义配置，策略组、规则、DNS、MITM、重写等能力按专业用户的需要做完整；智能配置是给新手的兼容选项（规则由 Sluice 托管，可取消托管）。导入只取节点，节点全局共享。详见 `docs/development.md`。

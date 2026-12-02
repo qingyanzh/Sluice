@@ -261,8 +261,10 @@ fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&router.rule_sets()));
     // The rules that refused an encrypted DNS server may have changed; a refusal reports again.
     crate::problem::clear_prefix("dns-refused:");
+    crate::capability::record_check("guard-routing",0,0,0,0);
+    crate::capability::record_check("guard-sockets",0,0,0,0);
     router.spawn_health_checks();
-    ruleset::spawn_refresh(router.rule_sets(), rule_set_interval(cfg), path);
+    router.spawn_rule_set_refresh(rule_set_interval(cfg), path);
 }
 
 /// Starts watching the network, before anything that waits for it. `SLUICE_NETSTATE=off`

@@ -29,5 +29,6 @@ tun.interface_gone
 vpn.present
 fakeip.memory_only
 gateway.needs_helper
+network.protection_failed
 network.restore_failed
 failed

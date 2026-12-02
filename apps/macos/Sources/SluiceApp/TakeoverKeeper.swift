@@ -204,7 +204,7 @@ extension Core {
             // readings, half a second apart, with one. Pointing at another program's address
             // is taken back at once: guarded apps would be sending there meanwhile.
             try? await Task.sleep(for: .milliseconds(500))
-            guard keepsProxy, await SystemProxy.hasPrimaryService() else { return true }
+            guard keepsProxy, await hasPrimaryNetworkService() else { return true }
             status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: true)
             guard status.isAvailable, !status.isSluice else { return true }
         }

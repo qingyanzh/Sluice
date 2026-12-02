@@ -338,3 +338,57 @@ extension ReportCenterTests {
         XCTAssertEqual(uploads.count, 2)
     }
 }
+
+extension ReportCenterTests {
+    func testAutomaticCrashUploadsRecheckConsentAndCancellationAfterNetworkWait() async throws {
+        for cancel in [false, true] {
+            var sent = 0
+            var gate: CheckedContinuation<Void, Never>?
+            let center = ReportCenter(defaults: defaults, waitForNetwork: {
+                await withCheckedContinuation { gate = $0 }
+            }, uploader: { _, _ in sent += 1; return "mock" })
+            center.autoSendCrashes = true
+            defaults.set(Date(timeIntervalSinceNow: -60), forKey: ReportCenter.lastScanKey)
+            _ = try write("crash-gated.txt", "Sluice crash report\npanic: fixture\n", modified: Date())
+            let task = Task { await center.checkForCrashes(directories: [dir]) }
+            for _ in 0..<1000 where gate == nil { await Task.yield() }
+            XCTAssertNotNil(gate)
+            XCTAssertEqual(sent, 0)
+            if cancel { task.cancel() } else { center.autoSendCrashes = false }
+            gate?.resume()
+            await task.value
+            XCTAssertEqual(sent, 0, "a disabled or cancelled automatic upload cannot leave after waiting")
+        }
+    }
+
+    func testManualCrashActionDoesNotWaitForAutomaticNetworkGate() async throws {
+        let events = AppEvents()
+        var gates = 0, sent = 0
+        let center = ReportCenter(defaults: defaults, events: events,
+                                  waitForNetwork: { gates += 1 }, uploader: { _, _ in sent += 1; return "mock" })
+        defaults.set(Date(timeIntervalSinceNow: -60), forKey: ReportCenter.lastScanKey)
+        _ = try write("crash-manual-gate.txt", "Sluice crash report\npanic: fixture\n", modified: Date())
+        await center.checkForCrashes(directories: [dir])
+        try XCTUnwrap(events.items.first?.custom).perform()
+        for _ in 0..<100 where sent == 0 { await Task.yield() }
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(gates, 0)
+    }
+
+    func testAutomaticCoreExitWaitsAndRechecksConsent() async {
+        var gate: CheckedContinuation<Void, Never>?
+        var sent = 0
+        let center = ReportCenter(defaults: defaults, waitForNetwork: {
+            await withCheckedContinuation { gate = $0 }
+        }, uploader: { _, _ in sent += 1; return "mock" })
+        center.autoSendCrashes = true
+        center.coreExited(status: 101, reason: "fixture panic")
+        for _ in 0..<1000 where gate == nil { await Task.yield() }
+        XCTAssertNotNil(gate)
+        XCTAssertEqual(sent, 0)
+        center.autoSendCrashes = false
+        gate?.resume()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(sent, 0)
+    }
+}

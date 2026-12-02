@@ -120,13 +120,23 @@ final class LicenseManager: ObservableObject {
         }
     }
 
+    /// Automatic work waits for connectivity, then checks that it still belongs
+    /// to the same signed-in account. Local expiry/sign-out remains immediate.
+    func refreshAutomatically(waitForNetwork: () async -> Void = { await NetworkGate.shared.wait() }) async {
+        recompute()
+        guard isChecked, let token = credentials.read(), !Task.isCancelled else { return }
+        await waitForNetwork()
+        guard !Task.isCancelled, isChecked, credentials.read() == token else { return }
+        await refresh()
+    }
+
     /// Starts the daily sync. Call once at launch.
     func start() {
         guard isChecked else { return }
         timer?.invalidate()
         // Hourly, so a Mac removed or an account disabled on the server stops soon after.
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
-            Task { @MainActor in await NetworkGate.shared.wait(); await LicenseManager.shared.refresh() }
+            Task { @MainActor in await LicenseManager.shared.refreshAutomatically() }
         }
         // Also when the Mac wakes or Sluice comes to the front, at most every ten minutes.
         for (center, name) in [(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
@@ -136,8 +146,7 @@ final class LicenseManager: ObservableObject {
                     let manager = LicenseManager.shared
                     guard manager.lastSync.map({ Date().timeIntervalSince($0) > 600 }) ?? true else { return }
                     // Right after a wake the network is not back yet: sync once it is.
-                    await NetworkGate.shared.wait()
-                    await manager.refresh()
+                    await manager.refreshAutomatically()
                 }
             }
         }
@@ -145,11 +154,10 @@ final class LicenseManager: ObservableObject {
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             Task { @MainActor in LicenseManager.shared.recompute() }
         }
-        Task {
-            await refresh()
-            // Not signed in: ask right away instead of when the proxy is first switched on.
-            if status == .signedOut { AccountWindow.show() }
-        }
+        // Local credentials and expiry do not wait behind an unavailable network.
+        recompute()
+        if status == .signedOut { AccountWindow.show() }
+        Task { await refreshAutomatically() }
     }
 
     // MARK: device identity

@@ -46,6 +46,41 @@ pub fn snapshot() -> Value {
     serde_json::to_value(&*STATES.lock()).unwrap_or(Value::Null)
 }
 
+/// Evidence supplied by a subsystem's existing audit, not a second policy engine.
+#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
+pub struct Check {
+    pub checked: usize,
+    pub failed: usize,
+    pub unknown: usize,
+    pub repaired: usize,
+    pub checked_ms: u64,
+}
+impl Check {
+    pub fn state(&self) -> &'static str {
+        if self.failed > 0 { "degraded" } else if self.unknown > 0 { "unknown" }
+        else if self.checked == 0 { "not_applicable" } else { "passed" }
+    }
+}
+static CHECKS: Mutex<BTreeMap<String, Check>> = Mutex::new(BTreeMap::new());
+
+pub fn record_check(name: &'static str, checked: usize, failed: usize, unknown: usize, repaired: usize) {
+    let report = Check { checked, failed, unknown, repaired, checked_ms: crate::live::now_ms() };
+    CHECKS.lock().insert(name.to_string(), report.clone());
+    // Persist stable evidence through the existing capability file and diagnostic path.
+    // checked_ms remains live-only; identical checks do not rewrite the file every round.
+    set(&format!("check/{name}"), report.state(), format!("checked={checked}; failed={failed}; unknown={unknown}; repaired={repaired}"));
+    let key = format!("selfcheck/{name}");
+    crate::problem::set(&key, (failed > 0).then(|| crate::problem::Problem::new(crate::problem::Code::NetworkProtectionFailed).about("selfcheck",name).count(failed)));
+}
+
+pub fn checks() -> Value {
+    let checks = CHECKS.lock();
+    serde_json::to_value(checks.iter().map(|(name, check)| (name, serde_json::json!({
+        "state":check.state(), "checked":check.checked, "failed":check.failed,
+        "unknown":check.unknown, "repaired":check.repaired, "checked_ms":check.checked_ms
+    }))).collect::<BTreeMap<_,_>>()).unwrap_or(Value::Null)
+}
+
 /// The state of one capability, if recorded.
 pub fn get(name: &str) -> Option<Capability> {
     STATES.lock().get(name).cloned()
@@ -73,6 +108,21 @@ pub fn record_process() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn self_check_distinguishes_failure_unknown_repair_and_inapplicability() {
+        let report = |checked,failed,unknown,repaired| Check {checked,failed,unknown,repaired,checked_ms:0};
+        assert_eq!(report(0,0,0,0).state(),"not_applicable");
+        assert_eq!(report(3,0,0,1).state(),"passed");
+        assert_eq!(report(3,0,1,0).state(),"unknown");
+        assert_eq!(report(3,1,1,0).state(),"degraded");
+        record_check("test-check",3,1,0,0);
+        assert_eq!(checks()["test-check"]["state"],"degraded");
+        record_check("test-check",3,0,0,1);
+        assert_eq!(checks()["test-check"]["repaired"],1);
+        record_check("test-check",0,0,0,0);
+        assert_eq!(checks()["test-check"]["state"],"not_applicable");
+    }
 
     #[test]
     fn states_are_kept_by_name_and_unchanged_ones_keep_their_time() {

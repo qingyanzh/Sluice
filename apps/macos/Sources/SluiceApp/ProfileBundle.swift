@@ -172,6 +172,18 @@ enum ProfileBundle {
             throw Failure(errorDescription: L("配置包里的订阅文件与清单不符"))
         }
         guard !manifest.profiles.isEmpty else { throw Failure(errorDescription: L("配置包里没有配置")) }
+        let expectedProfiles = Set(manifest.profiles.map { $0 + ".conf" })
+        let actualProfiles = Set(items.filter { $0.pathExtension.lowercased() == "conf" }.map(\.lastPathComponent))
+        guard expectedProfiles == actualProfiles,
+              Set(manifest.profiles.map { $0.lowercased() }).count == manifest.profiles.count,
+              Set(items.map { $0.lastPathComponent.lowercased() }).count == items.count,
+              manifest.active.map({ manifest.profiles.contains($0) }) ?? true else {
+            throw Failure(errorDescription: L("配置包里的配置与清单不符或名称冲突"))
+        }
+        let allowed = expectedProfiles.union([libraryName, manifestName]).union(expectedProfiles.flatMap { [$0 + ".selections.json", $0 + ".selection-nodes.json", $0 + ".node-regions.json"] })
+        guard items.allSatisfy({ $0.lastPathComponent == localFilesFolder || allowed.contains($0.lastPathComponent) }) else {
+            throw Failure(errorDescription: L("配置包里的状态文件不属于清单中的配置"))
+        }
         for name in manifest.profiles {
             try ProfileStore.validateName(name)
             guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(name + ".conf").path) else {
@@ -185,55 +197,98 @@ enum ProfileBundle {
     /// error message stops everything), then the current files go to `.backup-<time>`.
     /// Returns the backup folder.
     @discardableResult
-    static func restore(_ bundle: Opened, into store: ProfileStore, check: (URL) async -> String?) async throws -> URL {
+    static func restore(_ bundle: Opened, into store: ProfileStore,
+                        publish: (Data?, URL) throws -> Void = { try ProfileFileEdits.write($0, to: $1) },
+                        check: (URL) async -> String?) async throws -> URL {
+        // Snapshot both sets before the first suspension. A check validates these
+        // bytes only; later edits or additions must abort without replacing them.
+        let checkedBundle = try read(bundle.folder)
+        guard checkedBundle.manifest == bundle.manifest else { throw Failure(errorDescription: L("配置包在检查前已改变")) }
+        let current = try currentFiles(store)
+        let original = try Dictionary(uniqueKeysWithValues: current.map { ($0, try ProfileFileEdits.read($0)) })
+        let entries = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
+        let incomingFiles = entries.filter { $0.lastPathComponent != manifestName && $0.lastPathComponent != localFilesFolder }
+        var incoming = try Dictionary(uniqueKeysWithValues: incomingFiles.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+        let localData = try Dictionary(uniqueKeysWithValues: Set((bundle.manifest.localFiles ?? [:]).values).map { name in
+            (name, try Data(contentsOf: bundle.folder.appendingPathComponent(localFilesFolder).appendingPathComponent(name)))
+        })
         for name in bundle.manifest.profiles {
             if let problem = await check(bundle.folder.appendingPathComponent(name + ".conf")) {
                 throw Failure(errorDescription: String(format: L("配置「%@」没有通过检查，什么都没有改动：%@"), name, problem))
             }
         }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let backup = store.baseDirectory.appendingPathComponent(".backup-\(stamp)", isDirectory: true)
-        let current = try currentFiles(store)
-        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for file in current { try FileManager.default.copyItem(at: file, to: backup.appendingPathComponent(file.lastPathComponent)) }
-        let incoming = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent != manifestName && $0.lastPathComponent != localFilesFolder }
-        // Local subscription files join this set's own folder; files already there stay, and a
-        // name taken by different content gets a number. Only the files added here are undone.
+        let checkedEntries = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
+        guard Set(try currentFiles(store)) == Set(current), Set(checkedEntries) == Set(entries),
+              try read(bundle.folder).manifest == bundle.manifest else { throw Failure(errorDescription: L("检查期间配置集合已改变，没有覆盖")) }
+        for (url, bytes) in original where try ProfileFileEdits.read(url) != bytes {
+            throw Failure(errorDescription: L("检查期间配置已改变，没有覆盖：") + url.lastPathComponent)
+        }
+        for (name, bytes) in incoming where try Data(contentsOf: bundle.folder.appendingPathComponent(name)) != bytes {
+            throw Failure(errorDescription: L("检查期间配置包已改变，没有覆盖：") + name)
+        }
+        for (name, bytes) in localData where try Data(contentsOf: bundle.folder.appendingPathComponent(localFilesFolder).appendingPathComponent(name)) != bytes {
+            throw Failure(errorDescription: L("检查期间订阅文件已改变，没有覆盖：") + name)
+        }
         let localFolder = store.baseDirectory.appendingPathComponent(localFilesFolder, isDirectory: true)
-        var added: [URL] = []
-        do {
-            var moved: [String: URL] = [:]
-            for (path, name) in (bundle.manifest.localFiles ?? [:]).sorted(by: { $0.key < $1.key }) {
-                let data = try Data(contentsOf: bundle.folder.appendingPathComponent(localFilesFolder).appendingPathComponent(name))
-                try FileManager.default.createDirectory(at: localFolder, withIntermediateDirectories: true)
-                let existing = { (candidate: String) -> Bool in FileManager.default.fileExists(atPath: localFolder.appendingPathComponent(candidate).path) }
-                let same = existing(name) && (try? Data(contentsOf: localFolder.appendingPathComponent(name))) == data
-                let target = localFolder.appendingPathComponent(same ? name : uniqueName(for: name, taken: [], exists: existing))
-                if !same { try data.write(to: target, options: .withoutOverwriting); added.append(target) }
-                moved[path] = target
+        if FileManager.default.fileExists(atPath: localFolder.path) {
+            let values = try localFolder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else { throw Failure(errorDescription: L("订阅文件夹不是普通目录")) }
+        }
+        var changes: [ProfileFileEdits.Change] = []
+        var moved: [String: URL] = [:]
+        var reserved = Set<String>()
+        var carriedTargets: [String: URL] = [:]
+        for (path, name) in (bundle.manifest.localFiles ?? [:]).sorted(by: { $0.key < $1.key }) {
+            if let target = carriedTargets[name] { moved[path] = target; continue }
+            let data = localData[name]!
+            let existing = { (candidate: String) in
+                if reserved.contains(candidate.lowercased()) { return true }
+                let url = localFolder.appendingPathComponent(candidate)
+                guard FileManager.default.fileExists(atPath: url.path) else { return false }
+                return (try? ProfileFileEdits.read(url)) != data
             }
-            for file in current { try FileManager.default.removeItem(at: file) }
-            for file in incoming {
-                let destination = store.baseDirectory.appendingPathComponent(file.lastPathComponent)
-                if file.lastPathComponent == libraryName, !moved.isEmpty {
-                    let library = try String(contentsOf: file, encoding: .utf8)
-                    try relocating(library, moved: moved).write(to: destination, atomically: true, encoding: .utf8)
-                } else {
-                    try FileManager.default.copyItem(at: file, to: destination)
-                }
+            let target = localFolder.appendingPathComponent(uniqueName(for: name, taken: [], exists: existing))
+            if try ProfileFileEdits.read(target) == nil {
+                changes.append(.init(url: target, original: nil, updated: data))
             }
-        } catch {
-            for file in added { try? FileManager.default.removeItem(at: file) }
-            // Put the previous set back as it was.
-            for file in (try? FileManager.default.contentsOfDirectory(at: store.baseDirectory, includingPropertiesForKeys: nil)) ?? [] where admits(file.lastPathComponent) && file.lastPathComponent != manifestName {
-                try? FileManager.default.removeItem(at: file)
+            reserved.insert(target.lastPathComponent.lowercased())
+            moved[path] = target
+            carriedTargets[name] = target
+        }
+        if let data = incoming[libraryName], !moved.isEmpty {
+            guard let library = String(data: data, encoding: .utf8) else { throw Failure(errorDescription: L("节点库不是 UTF-8 文件")) }
+            incoming[libraryName] = Data(relocating(library, moved: moved).utf8)
+        }
+        let targets = Set(current.map(\.lastPathComponent)).union(incoming.keys)
+        guard Set(targets.map { $0.lowercased() }).count == targets.count else {
+            throw Failure(errorDescription: L("配置包与当前配置的文件名大小写冲突，没有覆盖"))
+        }
+        for name in targets.sorted() {
+            let url = store.baseDirectory.appendingPathComponent(name)
+            let previous = try ProfileFileEdits.read(url)
+            guard previous == nil || original.keys.contains(url) else {
+                throw Failure(errorDescription: L("目标状态文件已存在且不属于当前配置，没有覆盖：") + name)
             }
-            for file in current { try? FileManager.default.copyItem(at: backup.appendingPathComponent(file.lastPathComponent), to: file) }
-            throw Failure(errorDescription: L("恢复失败，已放回原来的配置：") + error.localizedDescription)
+            changes.append(.init(url: url, original: previous, updated: incoming[name]))
+        }
+        // Unique backups also work for repeated restores in the same second.
+        let backup = store.baseDirectory.appendingPathComponent(".backup-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for (url, bytes) in original {
+            if let bytes { try bytes.write(to: backup.appendingPathComponent(url.lastPathComponent), options: .withoutOverwriting) }
+        }
+        if !localData.isEmpty {
+            try FileManager.default.createDirectory(at: localFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        do { try ProfileFileEdits.apply(changes, publish: publish) }
+        catch {
+            // ProfileFileEdits reports rollback failures rather than claiming success;
+            // this independent complete snapshot remains available in either case.
+            throw Failure(errorDescription: L("恢复未完成，原配置备份在：") + backup.path + "\n" + error.localizedDescription)
         }
         return backup
     }
+
 }
 
 import SwiftUI

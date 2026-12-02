@@ -296,7 +296,9 @@ pub fn spawn_monitor() {
 /// usable IPv6 (an IPv6 router alone, with no address beyond link-local, carries nothing).
 fn signature(network: &crate::policy::PhysicalNetwork) -> Option<String> {
     if network.interface.is_empty() || (network.router.is_none() && !crate::ipv6net::usable(network)) { return None; }
-    Some(format!("{}|{:?}|{:?}", network.interface, network.router, network.router6))
+    let mut dns = network.dns.clone();
+    dns.sort(); dns.dedup();
+    Some(format!("{}|{:?}|{:?}|{:?}", network.interface, network.router, network.router6, dns))
 }
 
 /// A TCP handshake with any of `PROBES` (success reaches `note_success` through `util`).
@@ -412,6 +414,17 @@ mod tests {
     fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
     const NET: Option<Option<String>> = None;
     fn net(sig: &str) -> Option<Option<String>> { Some(Some(sig.to_string())) }
+
+    #[test]
+    fn physical_dns_changes_advance_the_same_network_identity() {
+        let mut network = crate::policy::PhysicalNetwork { interface: "en0".into(), router: Some("192.0.2.1".parse().unwrap()),
+            dns: vec!["192.0.2.2".parse().unwrap(), "192.0.2.3".parse().unwrap()], ..Default::default() };
+        let before = signature(&network);
+        network.dns.reverse();
+        assert_eq!(signature(&network),before,"resolver enumeration order is not a network change");
+        network.dns = vec!["192.0.2.4".parse().unwrap()];
+        assert_ne!(signature(&network),before);
+    }
 
     #[test]
     fn work_waits_for_the_monitors_first_reading() {
