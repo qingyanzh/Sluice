@@ -778,7 +778,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         let (k, v) = split_kv(p)?;
         params.insert(k.to_ascii_lowercase(), value(v)?);
     }
-    for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "grpc", "http-header", "http-upgrade", "xhttp"] {
+    for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "h2", "grpc", "http-header", "http-upgrade", "xhttp"] {
         if params.get(key).is_some_and(|value| !matches!(value.as_str(), "true" | "false" | "1" | "0")) { bail!("{key} must be true or false"); }
     }
     if matches!(parts[0].to_ascii_lowercase().as_str(), "http" | "https" | "http2" | "ssh") && params.get("udp").is_some_and(|value| matches!(value.as_str(), "true" | "1")) { bail!("this proxy type does not support UDP"); }
@@ -1367,6 +1367,15 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn h2_switch_is_a_strict_boolean() {
+        for bad in ["garbage", "yes", "2"] {
+            assert!(super::parse_proxy(&format!("N = vmess, h.example, 443, uuid=00000000-0000-0000-0000-000000000001, h2={bad}")).is_err());
+        }
+        for good in ["true", "false", "1", "0"] {
+            assert!(super::parse_proxy(&format!("N = vmess, h.example, 443, uuid=00000000-0000-0000-0000-000000000001, h2={good}")).is_ok());
+        }
+    }
     use super::*;
 
     #[test]
