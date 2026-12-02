@@ -4,6 +4,8 @@
 
 源码列写“文件 · 符号”（类型.成员或函数名），不写行号；移动或重命名代码时同步更新。手工清单的“结果”栏在每次发版前执行后填写结果和日期，未执行的保持空白，不以编译、扫描或帮助输出代替。
 
+本轮归属/生命周期回归：`TokenLoginTests`、`TokenUsageTests` 验证旧聚合多账号、磁盘日志保留时重启、未知证据稳定、workspace 冲突、续接副本排序、Codex 截去累计前缀与事件重数；`ClaudeRestoreLifetimeTests` 用挂起点和临时目录验证 stop 后无延迟动作、旧代退出前不开始新 key、检查进程后取消不会写身份或移动目录。H2 的 `config::tests::h2_switch_is_a_strict_boolean` 和 `yaml_nodes::tests::h2_options_are_typed_and_unknown_keys_are_reported` 覆盖严格类型及报告/往返。仅本地夹具，未运行真实账号切换。
+
 ## 1. 自动化测试
 
 | 命令 | 范围 |
@@ -64,9 +66,11 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 ### 独立协议服务端与真实订阅
 
+服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
+
 本地配置与配置包的故障检查使用临时文件（`ProfileStoreTests`、`ProfileBundleTests`）：复制目标遗留 sidecar 拒绝覆盖；复制/删除逐步写入失败后原配置与选择文件保留；恢复校验期间当前或输入文件集合、字节改变时拒绝覆盖；同一秒连续恢复产生独立 UUID 备份；替换失败保留备份，撤回失败不得宣称已还原。不得操作实际用户配置或节点库。
 
-`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。 本机也可使用相同固定版本的原生参考程序，但必须使用支持 TLS 1.3 的 Python；旧 LibreSSL 运行时会在启动前拒绝。源站逐连接握手并限时，测试 CA/服务端/客户端证书带 AKI/SKI 等完整扩展，保持严格校验。OpenSSH 用实际 UID 对应的用户，不以 root 身份运行日用机器的测试。`test_protocol_interop.py` 验证半握手不能堵住后续连接、坏握手隔离及证书严格校验。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
+`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。本机也可使用相同固定版本的原生参考程序，但必须使用支持 TLS 1.3 的 Python；旧 LibreSSL 运行时会在启动前拒绝。源站逐连接握手并限时，测试 CA/服务端/客户端证书带 AKI/SKI 等完整扩展，保持严格校验。OpenSSH 用实际 UID 对应的用户，不以 root 身份运行日用机器的测试。`test_protocol_interop.py` 验证半握手不能堵住后续连接、坏握手隔离及证书严格校验。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。每个负向用例立即先确认同一服务的正确凭据能返回预期内容，控制路径失败不得计作拒绝成功。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
 
 ```sh
 python3 scripts/ci/download_protocol_refs.py --output /absolute/private/test-root
@@ -75,13 +79,19 @@ python3 scripts/ci/protocol_interop.py --core /absolute/path/sluice --tools /abs
 python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /absolute/private/urls.json --output /absolute/private/live-results --reference /absolute/private/test-root/tools/sing-box
 ```
 
-参考版本固定在下载脚本中，`reference-versions.json` 保存来源与 SHA-256；Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，只在启动器内兼容 Python 的 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
+参考版本固定在下载脚本中，明确支持 Linux/amd64 与 macOS/arm64，未知平台拒绝下载；Snell 4/5 没有对应 macOS 资产时记录缺失。`reference-versions.json` 保存该次调用的来源与 SHA-256：有上游发布摘要则核对，没有则明确记为官方 HTTPS 来源与本地摘要，不冒充上游校验；使用 `--only` 重试应另用目录并保留原清单。`test_protocol_refs.py` 覆盖平台映射、摘要不符不覆盖程序、压缩包重名拒绝、弱校验标记及失效正向控制不能产生负向 PASS。
+
+Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，子进程使用运行矩阵的 Python；只在启动器内兼容 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。macOS 的系统 libcrypto 是终止进程的兼容桩，须通过 `--ssr-libcrypto /absolute/path/libcrypto.dylib` 显式指定可用的 OpenSSL 共享库；原版 ChaCha20 另需 libsodium，可用 `--ssr-libsodium /absolute/path/libsodium.dylib` 指定。记录库版本/来源与实际摘要，不修改上游协议源码，不自动搜宿主路径。启动器回归用真实 Python 子进程确认选库生效、源文件不变。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
+
+结果目录须为空，已有证据不会被覆盖。重复探测用 `--filter '^anytls-go$' --udp-rounds 180 --core-log sluice=debug`；每次建立新的 UDP 关联，出现一次失败即失败，不自动重试为 PASS。UDP 负载每关联带独立 nonce，`udp-evidence.jsonl` 记录发送、源站收发地址、回包来源与超时；只记录回环测试数据。完整矩阵单次通过不等于重复探测稳定。
 
 真实订阅输入是权限 `0600` 的 URL JSON 数组，输出只写来源编号和节点编号，不写真实 URL、节点名或凭据。每个来源独立缓存并逐节点选择，验证 HTTPS 内容、1 MiB 下载和并发；来源的 `udp=false` 如实保留，不把禁用 UDP 计作成功转发。JSON 出站可另用 sing-box 原始配置对照；其官方版本不接受供应商自定义 AnyTLS `padding_scheme` 时，对照会明确记录去掉该扩展，不能据此声称完整配置被无损转换。测试后停止所属进程、删除私有临时配置，并比较网关 PID/健康、监听、路由和防火墙基线。
 
 **macOS 本机对照（2026-11-27）**：用 Homebrew 的 Xray 26.11.9、mihomo 1.19.34、Hysteria 2.13.0 作参考实现（`--tools` 目录放这三个程序的链接），去掉 REALITY 与 Vision 的 57 个用例中 55 个通过。本次新增并通过真实服务端互通：VMess TCP + HTTP 头伪装（Xray `tcpSettings.header`，`vmess-http-header`）、sing-mux 的 h2mux、smux、带填充三种（mihomo Shadowsocks 监听）和 VMess + sing-mux（mihomo），mieru TCP 与会话内 UDP（mihomo `type: mieru` 监听）以及错误密码被拒。两个未通过的是环境原因：`ssh-openssh` 在 macOS 上以普通用户运行的 sshd 无法切换到测试用户（认证已成功）；`snell-v2-obfs-tls` 三次中两次通过，失败的一次 TCP 已通过、出错在测试源站。macOS 自带的 Python 3.9（LibreSSL）不能要求 TLS 1.3，REALITY 用例在它上面必然失败并会拖住测试源站，要在本机跑 REALITY 需另装 Python。Hysteria v1、juicity、sing-box 服务端本机没有，仍只在 CI 的 interop 任务或 Linux 矩阵里验证。
 
 **macOS 本轮复核（2026-12-01，本地未发布）**：使用支持 TLS1.3 的 Python 3.13 与按官方摘要核对的原生参考程序；最终 WebSocket 修补内核的独立矩阵 **102 PASS、0 FAIL**，另有 6 类缺失参考（原版 SSR、protocol-peer、Snell 4/5、TrustTunnel、v2ray-plugin），未记为通过。涵盖 REALITY/Vision、Shadowsocks、VMess/VLESS/Trojan、TUIC、AnyTLS、Hysteria2、Snell 1/2/3、SSH 与三条链路等现有用例。先前一轮链式 WebSocket 读超时在单独和整批重跑未复现，缺 flush 另由 BufStream 确定复现并修复，不将两者强行归因。该结果不代替六类缺口、旧 Linux 矩阵的本轮重跑或真实公网验证。
+
+**macOS 补齐参考（2026-12-02，本地未发布）**：SSR、用户态 WireGuard/MASQUE、TrustTunnel 与 v2ray-plugin 已实际运行；完整矩阵两轮均 **140 PASS、0 FAIL**，仅 Snell 4/5 缺参考。另做重复关联时 AnyTLS UDP 仍失败；逐包证据证明首包已到源站并回送，官方 v0.0.13 客户端源码对照（未启动 Sluice）也在第 39 次超时。参考实现/共享夹具/本机回环条件根因未定，不能据此彻底排除独立内核问题，或以单次完整矩阵通过代替稳定性验收，保留独立 Linux 复核。工具身份、各轮失败与取证范围见 `development.md` 最新记录。
 
 已执行的独立 Linux 矩阵为 **138/138 通过**，包含上述协议、SSR 20 个组合、VMess none/zero 与 legacy、Snell v5 HTTP/3、IPv4/IPv6 大包、mTLS 及五条链式出口。每个用例只采用修复后最后一次结果；初次失败不计作通过。内核 Linux 回归 400 通过、1 个特权所有权用例保持忽略；3 个依赖 macOS `ditto` / 扩展属性的用例在 Linux 过滤，macOS 的诊断测试 14 项全部通过。相关 Swift 测试执行 57 项、1 项跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过。
 

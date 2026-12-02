@@ -21,6 +21,7 @@ import signal
 import selectors
 import socket
 import ssl
+import sys
 import struct
 import subprocess
 import threading
@@ -30,6 +31,16 @@ import urllib.request
 
 UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
 PAYLOAD = bytes(range(256)) * 4096
+NEGATIVE_CONTROLS = {
+    "trojan-wrong-password": "trojan-tls",
+    "trojan-untrusted-certificate": "trojan-tls",
+    "vless-reality-wrong-shortid": "vless-reality",
+    "ss-shadowtls-wrong-password": "ss-shadowtls-v3",
+    "anytls-wrong-password": "anytls-singbox",
+    "mieru-mihomo-wrong-password": "mieru-mihomo",
+    "ssh-wrong-host-key": "ssh-openssh",
+    "masque-mtls-missing-identity": "masque-h3-mtls",
+}
 
 
 def port(udp=False):
@@ -181,10 +192,28 @@ class UDPPortForward:
         self.selector.close()
 
 
+def ssr_launcher(source, libcrypto=None, libsodium=None):
+    launcher = "import collections,collections.abc,runpy,sys\ncollections.MutableMapping=collections.abc.MutableMapping\n"
+    libraries = {}
+    if libcrypto is not None:
+        # macOS's system libcrypto is an aborting compatibility stub. Select only
+        # the explicitly supplied library; leave upstream protocol code intact.
+        libraries.update(crypto=str(libcrypto), libcrypto=str(libcrypto))
+    if libsodium is not None:
+        libraries.update(sodium=str(libsodium), libsodium=str(libsodium))
+    if libraries:
+        launcher += ("import ctypes.util\n_find_library=ctypes.util.find_library\n"
+                     "_libraries=" + repr(libraries) + "\n"
+                     "ctypes.util.find_library=lambda name: _libraries[name] if name in _libraries else _find_library(name)\n")
+    return launcher + "sys.path.insert(0," + repr(str(source)) + ")\nrunpy.run_path(" + repr(str(source / "shadowsocks/server.py")) + ",run_name='__main__')\n"
+
+
 class Suite:
     def __init__(self, args):
         self.args = args
         self.root = args.output.resolve()
+        if self.root.exists() and any(self.root.iterdir()):
+            raise ValueError("protocol output directory must be empty; preserve previous evidence")
         self.root.mkdir(parents=True, exist_ok=True)
         self.root.chmod(0o700)
         self.processes = []
@@ -1099,11 +1128,7 @@ class Suite:
         source = self.args.ssr_source.resolve()
         launcher = self.file(
             "ssr-launcher.py",
-            "import collections,collections.abc,runpy,sys\ncollections.MutableMapping=collections.abc.MutableMapping\nsys.path.insert(0,"
-            + repr(str(source))
-            + ")\nrunpy.run_path("
-            + repr(str(source / "shadowsocks/server.py"))
-            + ",run_name='__main__')\n",
+            ssr_launcher(source, self.args.ssr_libcrypto, self.args.ssr_libsodium),
         )
         openssl = self.file(
             "openssl-legacy.cnf",
@@ -1122,7 +1147,7 @@ class Suite:
                 self.spawn(
                     name,
                     [
-                        "python3",
+                        sys.executable,
                         str(launcher),
                         "-s",
                         "127.0.0.1",
@@ -1150,7 +1175,7 @@ class Suite:
         self.spawn(
             "ss-chacha20-original",
             [
-                "python3",
+                sys.executable,
                 str(launcher),
                 "-s",
                 "127.0.0.1",
@@ -1504,7 +1529,7 @@ class Suite:
         self.core = self.spawn(
             "sluice",
             [str(self.args.core.resolve()), "run", str(config)],
-            {"RUST_LOG": "sluice=info,sluice::vision=debug,sluice::masque=debug"},
+            {"RUST_LOG": self.args.core_log},
         )
         for _ in range(100):
             if self.core.poll() is not None:
@@ -1555,6 +1580,13 @@ class Suite:
             conn.close()
 
     def udp(self):
+        nonce = os.urandom(16)
+
+        def evidence(event, **facts):
+            row = dict(event=event, case=self.current_node["name"], nonce=nonce.hex(), **facts)
+            with (self.root / "udp-evidence.jsonl").open("a") as log:
+                log.write(json.dumps(row) + "\n")
+
         origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         origin.bind(("127.0.0.1", 0))
         origin.settimeout(1)
@@ -1564,6 +1596,7 @@ class Suite:
             while not stop.is_set():
                 try:
                     data, peer = origin.recvfrom(65535)
+                    evidence("echo", peer=peer, origin=origin.getsockname(), size=len(data), prefix=data[:16].hex())
                     origin.sendto(data, peer)
                 except socket.timeout:
                     pass
@@ -1594,17 +1627,20 @@ class Suite:
         )
         try:
             for size in self.current_node["udp_sizes"]:
-                payload = PAYLOAD[:size]
+                payload = (nonce + PAYLOAD)[:size]
                 sock.sendto(header + payload, relay)
+                evidence("send", relay=relay, client=sock.getsockname(), origin=origin.getsockname(), size=size)
                 try:
-                    reply, _ = sock.recvfrom(65535)
+                    reply, reply_peer = sock.recvfrom(65535)
                 except socket.timeout as error:
+                    evidence("timeout", relay=relay, client=sock.getsockname(), origin=origin.getsockname(), size=size)
                     raise TimeoutError(
                         f"UDP {size}-byte packet did not return"
                     ) from error
+                evidence("reply", peer=reply_peer, relay=relay, client=sock.getsockname(), size=len(reply), prefix=reply[:26].hex())
                 if reply != header + payload:
                     raise ValueError(
-                        f"UDP {size}-byte packet changed: wanted {len(header + payload)} bytes, received {len(reply)}; expected header {header.hex()}, actual prefix {reply[:20].hex()}"
+                        f"UDP {size}-byte packet changed: wanted {len(header + payload)} bytes, received {len(reply)}; expected header {header.hex()}, actual prefix {reply[:20].hex()}; relay={relay}, client={sock.getsockname()}, origin={origin.getsockname()}, reply_peer={reply_peer}"
                     )
         finally:
             control.close()
@@ -1612,6 +1648,20 @@ class Suite:
             stop.set()
             thread.join(timeout=2)
             origin.close()
+
+    def verify_negative_control(self, node):
+        name = NEGATIVE_CONTROLS.get(node["name"])
+        control = next((candidate for candidate in self.nodes if candidate["name"] == name), None)
+        if control is None or control.get("reference_error"):
+            raise RuntimeError("negative test has no usable positive control: " + str(name))
+        try:
+            self.current_node = control
+            self.select(control["name"])
+            if self.request("/health") != b"protocol interop ok":
+                raise ValueError("positive control content mismatch")
+        finally:
+            self.current_node = node
+            self.select(node["name"])
 
     def run(self):
         try:
@@ -1674,6 +1724,10 @@ class Suite:
                     continue
                 try:
                     if node["negative"]:
+                        # An unavailable server or broken fixture is not evidence
+                        # that credentials were refused. Verify its valid path now.
+                        self.verify_negative_control(node)
+                        row["positive_control"] = NEGATIVE_CONTROLS[node["name"]]
                         try:
                             self.request("/health")
                         except (
@@ -1712,7 +1766,11 @@ class Suite:
                         if responses != [b"protocol interop ok"] * 4:
                             raise ValueError("concurrent stream content mismatch")
                         if node["udp"]:
-                            self.udp()
+                            for association in range(getattr(self.args, "udp_rounds", 1)):
+                                self.udp()
+                                if getattr(self.args, "udp_rounds", 1) > 1:
+                                    print(json.dumps(dict(name=node["name"], udp_association=association + 1,
+                                                          result="UDP_PROBE_PASS")), flush=True)
                             row["udp"] = "PASS"
                         row["result"] = "PASS"
                 except Exception as error:
@@ -1749,6 +1807,10 @@ def main():
     parser.add_argument("--core", required=True, type=Path)
     parser.add_argument("--tools", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--core-log", default="sluice=info,sluice::vision=debug,sluice::masque=debug",
+                        help="Rust log filter for isolated core diagnostics")
+    parser.add_argument("--udp-rounds", type=int, default=1,
+                        help="Fresh UDP associations per positive case (use --filter for stress checks)")
     parser.add_argument(
         "--filter",
         default="",
@@ -1757,7 +1819,24 @@ def main():
     parser.add_argument(
         "--ssr-source", type=Path, help="Pinned original ShadowsocksR source checkout"
     )
+    parser.add_argument(
+        "--ssr-libcrypto", type=Path,
+        help="Explicit OpenSSL shared library for the original SSR loader (needed on macOS)",
+    )
+    parser.add_argument(
+        "--ssr-libsodium", type=Path,
+        help="Explicit libsodium shared library for the original SSR ChaCha20 reference",
+    )
     args = parser.parse_args()
+    if not 1 <= args.udp_rounds <= 10000:
+        parser.error("--udp-rounds must be between 1 and 10000")
+    for name in ("ssr_libcrypto", "ssr_libsodium"):
+        path = getattr(args, name)
+        if path is not None:
+            path = path.resolve(strict=True)
+            if not path.is_file():
+                parser.error("--" + name.replace("_", "-") + " must be a shared-library file")
+            setattr(args, name, path)
     if not ssl.HAS_TLSv1_3:
         parser.error("protocol verification requires a Python runtime with TLS 1.3 support")
     return Suite(args).run()
