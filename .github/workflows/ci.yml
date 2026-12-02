@@ -119,6 +119,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # The soak sampler is std-only: validate Linux /proc against a real child
+      # without building the macOS core or running a long stress test.
+      - name: Linux soak resource sampling
+        run: |
+          rustc --edition=2021 --test ../tests/soak_sampling.rs -o "$RUNNER_TEMP/soak-sampling-tests"
+          "$RUNNER_TEMP/soak-sampling-tests"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
