@@ -344,6 +344,18 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct UdpAssociationKey {
+    outbound: String,
+    guard: Option<usize>,
+    target: Option<String>,
+}
+impl UdpAssociationKey {
+    fn new(outbound: &str, target: &str, alias: bool, guard: Option<usize>) -> Self {
+        Self { outbound: outbound.into(), guard, target: (alias || guard.is_some()).then(||target.into()) }
+    }
+}
+
 /// UDP ASSOCIATE: relays `RSV(2) FRAG ATYP addr port data` datagrams until the TCP
 /// control connection closes. Each destination is routed on its first packet; all that go
 /// through one outbound share its association, and replies carry their real source, so
@@ -362,7 +374,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         // which outbound, and association key -> its association.
         type CachedUdpRoute = (String, crate::live::ConnMeta, Target, Arc<crate::router::Decision>);
         let mut routes: HashMap<String, Option<CachedUdpRoute>> = HashMap::new();
-        let mut assocs: HashMap<String, mpsc::Sender<Packet>> = HashMap::new();
+        let mut assocs: HashMap<UdpAssociationKey, mpsc::Sender<Packet>> = HashMap::new();
         let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
         let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
         // Rejected destinations, routed again after `REJECTED_UDP_RETRY`: a guard that
@@ -485,7 +497,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             // guarded name): its replies may come from any address, so this destination has an
             // association of its own and every reply is reported as from the address it used.
             let alias = (resolved.to_string() != target.to_string()).then(|| target.clone());
-            let assoc_key = if alias.is_some() || decision.guard.is_some() { format!("{outbound}\n{key}") } else { outbound.clone() };
+            let assoc_key = UdpAssociationKey::new(&outbound,&key,alias.is_some(),decision.guard);
             let (tx, receiver) = match assocs.get(&assoc_key).filter(|tx| !tx.is_closed()) {
                 Some(tx) => (tx.clone(), None),
                 None => match router.open_udp_decided(&decision, &resolved).await {
@@ -661,6 +673,20 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
+    #[test]
+    fn udp_associations_keep_guard_ownership_while_plain_flows_share() {
+        let first=super::UdpAssociationKey::new("P","service:443",false,Some(0));
+        let second=super::UdpAssociationKey::new("P","service:443",false,Some(1));
+        let mut associations=std::collections::HashMap::new();
+        associations.insert(first.clone(),"guard zero");
+        associations.insert(second.clone(),"guard one");
+        assert_eq!(associations.len(),2);
+        assert_eq!(associations[&first],"guard zero");
+        assert_eq!(associations[&second],"guard one");
+        assert_ne!(first,super::UdpAssociationKey::new("P","service:443",true,None));
+        assert_eq!(super::UdpAssociationKey::new("P","a:443",false,None),super::UdpAssociationKey::new("P","b:53",false,None));
+        assert_ne!(super::UdpAssociationKey::new("P","a:443",true,None),super::UdpAssociationKey::new("P","b:443",true,None));
+    }
     #[tokio::test]
     async fn socks5_rejects_invalid_request_version_and_reserved_byte() {
         for (version, reserved) in [(4, 0), (5, 1)] {

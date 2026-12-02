@@ -116,6 +116,27 @@ impl Router {
         }
     }
 
+    async fn forward_guarded_datagram(&self, index: usize, node: &str, packet: crate::udp::Packet,
+        network: &tokio::sync::mpsc::Sender<crate::udp::Packet>, client: &tokio::sync::mpsc::Sender<crate::udp::Packet>, association: (u64,crate::guard::ExitFamily)) -> Result<()> {
+        tokio::select! {
+            biased;
+            _ = client.closed() => bail!("UDP client closed"),
+            result = async {
+                self.guard.ensure_datagram(self,index,node).await?;
+                let permit = self.guard.datagram_permit(index,node).ok_or_else(||anyhow!("UDP exit permission expired"))?;
+                if (permit.epoch,permit.family) != association { bail!("UDP association network, relay or exit family changed"); }
+                self.require_udp_capability(self.udp_capability(node,packet.addr.port),node)?;
+                let addr = self.guarded_udp_target(node,&packet.addr,permit.family).await?;
+                let slot = network.reserve().await.map_err(|_|anyhow!("UDP transport closed"))?;
+                self.guard.with_datagram_permit(index,node,permit,|| {
+                    if client.is_closed() { bail!("UDP client closed before transport handoff"); }
+                    slot.send(crate::udp::Packet {addr,data:packet.data});
+                    Ok(())
+                })?
+            } => result,
+        }
+    }
+
     /// All local-client UDP inbounds must use this; open_udp is the raw transport used
     /// by probes and relay hops. Each returned association belongs to exactly one guard.
     pub async fn open_udp_decided(self: &Arc<Self>, decision: &Decision, first: &Target) -> Result<crate::udp::UdpPipe> {
@@ -125,15 +146,18 @@ impl Router {
         if !def.udp || !self.is_proxy(node) { bail!("guarded UDP is not permitted"); }
         let capability = self.udp_capability(node, first.port);
         if capability != "supported" { bail!("guarded UDP transport: {capability}"); }
-        let family = match self.guard.ensure_datagram(self,index,node).await {
-            Ok(family) => family,
+        match self.guard.ensure_datagram(self,index,node).await {
+            Ok(_) => (),
             Err(error) => {
                 self.guard.record_block(index,first,Some(node),&format!("{error:#}"),None,"UDP");
                 return Err(error);
             }
         };
-        let target = self.guarded_udp_target(node,first,family).await?;
+        let permit = self.guard.datagram_permit(index,node).ok_or_else(||anyhow!("UDP exit permission expired"))?;
+        let target = self.guarded_udp_target(node,first,permit.family).await?;
         let mut network = self.open_udp(node,&target).await?;
+        self.guard.with_datagram_permit(index,node,permit,||())?;
+        let association = (permit.epoch,permit.family);
         let router = self.clone(); let node = node.clone(); let quic_only = def.quic_only;
         let (client, mut side) = crate::udp::pipe_pair();
         tokio::spawn(async move {
@@ -144,10 +168,7 @@ impl Router {
                     packet = side.rx.recv() => {
                         let Some(packet) = packet else { break; };
                         if !datagram_permitted(quic_only, &packet.addr, &packet.data, first) { break; }
-                        let family = match router.guard.ensure_datagram(&router,index,&node).await { Ok(family)=>family, Err(_)=>break };
-                        if router.udp_capability(&node,packet.addr.port) != "supported" { break; }
-                        let addr = match router.guarded_udp_target(&node,&packet.addr,family).await { Ok(addr)=>addr,Err(_)=>break };
-                        if network.tx.send(crate::udp::Packet {addr,data:packet.data}).await.is_err() { break; }
+                        if router.forward_guarded_datagram(index,&node,packet,&network.tx,&side.tx,association).await.is_err() { break; }
                         first = false;
                     },
                     reply = network.rx.recv() => match reply {
@@ -192,4 +213,89 @@ mod tests {
         assert!(datagram_permitted(true,&target,&[0x40,1],false));
         assert!(datagram_permitted(false,&target,&stun,true));
     }
+    #[tokio::test]
+    async fn queued_guarded_datagrams_recheck_revocation_and_client_closure() {
+        for transition in ["unchanged", "tcp", "network", "relay", "udp-renewed", "tcp-renewed", "stale", "close"] {
+            let config=Config::parse("[Proxy]\nP=socks5,127.0.0.1,1\n[Egress Guard]\ns=ips=203.0.113.0/24,mode=route,policy=P,expect-ip=198.51.100.9,udp=allow\n[Rule]\nFINAL,DIRECT\n").unwrap();
+            let mut router=Router::new(&config).unwrap();
+            router.set_guard_probe(Arc::new(|node,_|Box::pin(async move {Ok(if node=="DIRECT" {"192.0.2.8"} else {"198.51.100.9"}.parse().unwrap())})));
+            router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.9".parse().unwrap();3])));
+            router.guard.ensure_datagram(&router,0,"P").await.unwrap();
+            let (network,mut received)=tokio::sync::mpsc::channel(1);
+            let (client,receiver)=tokio::sync::mpsc::channel(1);
+            let packet=||crate::udp::Packet {addr:Target::new("203.0.113.2",443),data:vec![7]};
+            let epoch=router.guard.network_epoch();
+            if transition=="unchanged" {
+                assert!(router.forward_guarded_datagram(0,"P",packet(),&network,&client,(epoch,crate::guard::ExitFamily::V6)).await.is_err(),"a transport cannot change its pinned exit family");
+                assert!(received.try_recv().is_err());
+            }
+            network.send(packet()).await.unwrap(); // occupy the actual transport queue
+            let work=router.forward_guarded_datagram(0,"P",packet(),&network,&client,(epoch,crate::guard::ExitFamily::V4));
+            tokio::pin!(work);
+            // Prior checks are cached and this target is an IP: the first poll reaches
+            // the full queue deterministically, without scheduler/timer assumptions.
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(work.as_mut(),cx).is_pending());
+                std::task::Poll::Ready(())
+            }).await;
+            match transition {
+                "unchanged"=>(),
+                "tcp"=>router.guard.record_exit_for_test(0,"P",crate::guard::State::Mismatch),
+                "network"=>router.guard.invalidate_all(),
+                "relay"=>router.guard.invalidate_nodes(&|node|node=="P"),
+                "udp-renewed"=>{router.guard.recheck_datagram(&router,0,"P").await.unwrap();},
+                "tcp-renewed"=>router.guard.record_exit_ips_for_test(0,"P",&["198.51.100.9"]),
+                "stale"=>router.guard.mark_stale(0,"P"),
+                _=>{
+                    drop(receiver);
+                    assert!(tokio::time::timeout(Duration::from_secs(1),&mut work).await.unwrap().is_err(),"closed client still waited for transport capacity");
+                    received.recv().await.unwrap();
+                    assert!(received.try_recv().is_err());
+                    continue;
+                },
+            }
+            received.recv().await.unwrap(); // resume the wait after revoking permission
+            let result=tokio::time::timeout(Duration::from_secs(1),&mut work).await.unwrap();
+            if transition=="unchanged" {
+                result.unwrap();assert_eq!(received.try_recv().unwrap().data,vec![7]);
+            } else {
+                assert!(result.is_err(),"{transition} allowed a late packet");
+                assert!(received.try_recv().is_err(),"{transition} forwarded a revoked packet");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn guarded_udp_setup_cannot_return_an_old_network_association() {
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port=listener.local_addr().unwrap().port();
+        let (started,ready)=tokio::sync::oneshot::channel();
+        let (release,released)=tokio::sync::oneshot::channel();
+        let peer=tokio::spawn(async move {
+            let (mut wire,_)=listener.accept().await.unwrap();
+            let mut hello=[0;3];wire.read_exact(&mut hello).await.unwrap();wire.write_all(&[5,0]).await.unwrap();
+            let mut request=[0;10];wire.read_exact(&mut request).await.unwrap();
+            assert_eq!(&request[..4],&[5,3,0,1]);
+            started.send(()).unwrap();released.await.unwrap();
+            wire.write_all(&[5,0,0,1,127,0,0,1,0x30,0x39]).await.unwrap();
+            let ended=tokio::time::timeout(Duration::from_secs(2),wire.read_u8()).await;
+            assert!(ended.unwrap().is_err(),"old SOCKS association remained alive");
+        });
+        let config=Config::parse(&format!("[Proxy]\nP=socks5,127.0.0.1,{port}\n[Egress Guard]\ns=ips=203.0.113.0/24,mode=route,policy=P,expect-ip=198.51.100.9,udp=allow\n[Rule]\nFINAL,DIRECT\n")).unwrap();
+        let mut router=Router::new(&config).unwrap();
+        router.set_guard_probe(Arc::new(|node,_|Box::pin(async move {Ok(if node=="DIRECT" {"192.0.2.8"} else {"198.51.100.9"}.parse().unwrap())})));
+        router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.9".parse().unwrap();3])));
+        let router=Arc::new(router);let target=Target::new("203.0.113.2",443);
+        let decision=router.route_udp_decision_with(&target,&ConnInfo::new(crate::rule::Proto::Udp,None,None,0)).await.unwrap().unwrap();
+        let opening=router.open_udp_decided(&decision,&target);tokio::pin!(opening);
+        tokio::select! {
+            result=&mut opening=>panic!("setup finished before reference replied: {}",result.is_ok()),
+            _=ready=>(),
+        }
+        router.guard.invalidate_all();release.send(()).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(2),&mut opening).await.unwrap().is_err());
+        peer.await.unwrap();
+    }
+
 }

@@ -13,6 +13,8 @@
 - 网络自检只收所有者证据：sysnet 比较自有路由（接口及 BLACKHOLE/REJECT）、SystemGuard 的 DNS 与 ForwardingGuard 的转发值；`capability::record_check` 提供鉴权状态和诊断，不再造策略判断。先 add 再 change，避免精确路由丢失时修改 fallback；停止先撤当前会话审计令牌。规则集后台刷新必须经 Router.Maintenance 运行，连接保留旧资源也不能让旧任务继续发布。Helper 断网保护意图文件不代表 pf 生效，串行检查 Enabled/规则/local 表/父挂载；pfctl 走 BoundedTool 限时读写；显式解除必须送达 Helper，即使当时 enforcement=false。
 - 网络任务审查门禁：`scripts/ci/network_inventory.py` 对生产异步/定时/网络/系统操作登记归属与闭包指纹；变更须先复核生命周期再更新 `resources/network-audit.json`。它是审查索引，不能冒充全部安全证明。Linux 实验室见 `docs/test-matrix.md`，默认只生成计划，只有显式 apply 且两端标记匹配才改专用测试网络。
 - 后台任务归属盘点见 `docs/engineering.md` 10.3。脚本事件与脚本发起的异步测速归 Router.Maintenance，连接内钩子随请求；新增 detached 工作须把取消传到实际入口，并在 await 后复核取消/许可/代次。外部程序清理不能先回收 leader 再向旧组号发信号；限时 TERM/KILL 与回收不得占全局管理锁。
+- UDP 守护许可只由 `guard::udp::DatagramPermit` 持有：异步解析/建关联后复核证据，每包先 reserve，再在 `with_datagram_permit` 的代次锁内同步移交通道；不得检查后再 await send。包准备须监听客户端关闭，SOCKS 关联键含守护身份，不能跨守护/旧网络复用。已移交 transport/OS 的数据不能追溯撤回；STUN 采样不代表所有业务目标的出口证明。
+
 
 - 网络事实统一：NE 的物理 DNS 经 `sluice_physical_dns`，恢复决定经 `sluice_network_changed`，生命周期首尾调 `sluice_network_reset`；不要新增 NE 动态存储或网卡前缀副本。应用运行时读 connectivity 事件与 netstate 代次，NWPath 仅为启动/旧内核后备；主服务经 `primary_service`，API 不可用时才读 SystemProxy 后备。手动 DNS 在 Setup，DHCP DNS 在 State，由 policy 共用读取；自身 fake DNS 不能成为上游。
 

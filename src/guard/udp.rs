@@ -5,6 +5,16 @@ use crate::udp::{Packet, UdpPipe};
 #[cfg(test)]
 pub(crate) type Probe = Arc<dyn Fn(&str, ExitFamily) -> Result<Vec<IpAddr>> + Send + Sync>;
 
+/// A revocable observation, kept inside the core. It authorizes a synchronous
+/// handoff only while the same network and TCP/UDP evidence still hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DatagramPermit {
+    pub family: ExitFamily,
+    pub epoch: u64,
+    tcp_checked: Instant,
+    udp_checked: Instant,
+}
+
 #[derive(Clone)]
 pub(crate) struct DatagramExit {
     pub state: State,
@@ -91,17 +101,38 @@ impl Guard {
         exit.state == State::Verified && exit.age() < self.config.recheck
     }
 
-    fn datagram_family(&self, index: usize, node: &str) -> Option<ExitFamily> {
+    fn datagram_proof(&self, index: usize, node: &str, epoch: u64) -> Option<DatagramPermit> {
+        let tcp = self.exit(index,node)?;
+        if tcp.state != State::Verified || tcp.age() >= self.config.recheck { return None; }
         let cache = self.datagrams.lock();
         let exit = cache.get(&(index,node.to_string()))?;
-        if !self.datagram_is_fresh(exit) || !self.allows(index,node) { return None; }
-        let tcp = self.exit(index,node)?;
-        if tcp.ips != exit.tcp_ips { return None; }
-        Some(match self.config.defs[index].family {
+        if !self.datagram_is_fresh(exit) || tcp.ips != exit.tcp_ips { return None; }
+        let family = match self.config.defs[index].family {
             ExitFamily::Any if tcp.ips.first().is_some_and(IpAddr::is_ipv6) => ExitFamily::V6,
             ExitFamily::Any => ExitFamily::V4,
             family => family,
-        })
+        };
+        Some(DatagramPermit { epoch, family, tcp_checked: tcp.checked, udp_checked: exit.checked })
+    }
+
+    pub(crate) fn datagram_permit(&self, index: usize, node: &str) -> Option<DatagramPermit> {
+        let epoch = self.network_generation();
+        self.datagram_proof(index,node,*epoch)
+    }
+
+    pub(crate) fn with_datagram_permit<T>(&self, index: usize, node: &str, expected: DatagramPermit,
+        action: impl FnOnce() -> T) -> Result<T> {
+        // record(), invalidation and UDP publication take this same lock. There must
+        // be no await between this check and the handoff to the transport queue.
+        let epoch = self.network_generation();
+        if self.datagram_proof(index,node,*epoch) != Some(expected) {
+            bail!("UDP exit permission changed before transport handoff");
+        }
+        Ok(action())
+    }
+
+    fn datagram_family(&self, index: usize, node: &str) -> Option<ExitFamily> {
+        self.datagram_permit(index,node).map(|permit|permit.family)
     }
 
     pub(crate) fn datagram_allows(&self, index: usize, node: &str, target: &str) -> bool {
@@ -205,6 +236,21 @@ mod tests {
         }
         assert_eq!(mapped(&reply(&id,"127.0.0.1".parse().unwrap()),&id),None);
     }
+    #[tokio::test]
+    async fn expired_udp_evidence_cannot_commit_an_earlier_permit() {
+        let config=crate::config::Config::parse("[Proxy]\nP=socks5,127.0.0.1,1\n[Egress Guard]\ns=domains=service.example,policy=P,expect-ip=198.51.100.9,udp=allow\n[Rule]\nFINAL,P\n").unwrap();
+        let mut router=crate::router::Router::new(&config).unwrap();
+        router.set_guard_probe(Arc::new(|node,_|Box::pin(async move {Ok(if node=="DIRECT" {"192.0.2.8"} else {"198.51.100.9"}.parse().unwrap())})));
+        router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.9".parse().unwrap();3])));
+        let guard=router.guard();guard.ensure_datagram(&router,0,"P").await.unwrap();
+        let permit=guard.datagram_permit(0,"P").unwrap();
+        guard.with_datagram_permit(0,"P",permit,||()).unwrap();
+        guard.datagrams.lock().get_mut(&(0,"P".to_string())).unwrap().checked=Instant::now()-guard.config.recheck;
+        let committed=std::sync::atomic::AtomicBool::new(false);
+        assert!(guard.with_datagram_permit(0,"P",permit,||committed.store(true,std::sync::atomic::Ordering::SeqCst)).is_err());
+        assert!(!committed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
     #[tokio::test]
     async fn renewal_never_stalls_packets_with_a_fresh_verified_exit() {
         let config=crate::config::Config::parse("[Proxy]\nP=socks5,127.0.0.1,1\n[Egress Guard]\ns=domains=service.example,policy=P,expect-ip=198.51.100.9,udp=quic\n[Rule]\nFINAL,P\n").unwrap();

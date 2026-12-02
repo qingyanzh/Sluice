@@ -27,8 +27,8 @@ final class GuardPrivacyTests: XCTestCase {
         let supported = try node(",\"udp_capability\":\"supported\"")
         XCTAssertEqual(supported.udpText, L("支持 UDP，出口尚未验证"))
         let verified = try node(",\"udp_capability\":\"supported\",\"udp_exit\":{\"state\":\"verified\",\"ips\":[\"203.0.113.9\"]}")
-        XCTAssertEqual(verified.udpText, L("UDP 出口已验证，与 TCP 一致"))
-        for (state, text) in [("mismatch", "UDP 出口不匹配，已拦截"), ("failed", "UDP 出口检测失败，使用 TCP"), ("expired", "UDP 出口验证已过期")] {
+        XCTAssertEqual(verified.udpText, L("UDP 探测出口与 TCP 样本一致"))
+        for (state, text) in [("mismatch", "UDP 出口不匹配，已拦截"), ("failed", "UDP 出口检测失败，已拦截"), ("expired", "UDP 出口验证已过期")] {
             let value = try node(",\"udp_capability\":\"supported\",\"udp_exit\":{\"state\":\"" + state + "\"}")
             XCTAssertEqual(value.udpText, L(text))
         }
