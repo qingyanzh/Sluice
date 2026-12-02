@@ -13,7 +13,7 @@ browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (
 | Binary | Role |
 |---|---|
 | `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices, licenses and orders, app crash/diagnostics reports, the shared egress guard presets, and the admin analytics. Listens on localhost. |
-| `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB (8 MB for `POST /api/v1/reports`), adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
+| `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB (8 MB for `POST /api/v1/reports`) with a 30-second total body reception deadline, adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
 
 ## Run locally
 
@@ -54,6 +54,8 @@ account service's log. The website notices the gateway and stops using demo mode
 | `AUTH_PER_MINUTE` / `API_PER_MINUTE` | `20` / `120` | Per client IP. |
 
 An admin confirming an existing guard entry takes ownership of that decision even if its status is unchanged, so seed updates cannot undo it. Automatic app reports must match complete vendor bundle components.
+
+The existing account-service sweeper also enforces analytics retention at startup and about every ten minutes, without waiting for another visit or guard report. Visitor keys and digests expire after their UTC day; aggregate site counts remain for 400 days, and guard report/usage details for 30 days. Downtime delays cleanup until the service restarts; published presets and admin decisions are retained.
 
 Report downloads use an ASCII fallback plus an encoded UTF-8 filename, including for names containing controls. Import-compatibility summaries ignore nonpositive counters and saturate totals. Admin endpoints share one authorization check.
 

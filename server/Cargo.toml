@@ -39,4 +39,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-http-body-util = "0.1"
+http-body-util = { version = "0.1", features = ["channel"] }
+tokio = { version = "1", features = ["test-util"] }

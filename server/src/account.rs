@@ -145,7 +145,8 @@ pub fn router(service: AppState) -> Router {
 }
 
 /// Expires unpaid quotes every minute, so the console's payments to confirm are payable;
-/// drops expired codes and sessions every ten minutes.
+/// drops expired codes, sessions, visit identifiers and guard details every ten
+/// minutes (also on startup), using each data owner's retention rule.
 pub fn spawn_sweeper(service: AppState) {
     tokio::spawn(async move {
         let mut round = 0u64;

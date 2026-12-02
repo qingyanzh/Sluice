@@ -77,18 +77,29 @@ pub fn automated(user_agent: &str) -> bool {
         .iter().any(|w| ua.contains(w))
 }
 
+/// Both ingestion and the existing service sweeper use the same retention rule.
+fn sweep_db(db: &rusqlite::Connection, now: i64) -> rusqlite::Result<()> {
+    let day = now.div_euclid(86400);
+    db.execute("DELETE FROM site_salt WHERE day <> ?1", [day])?;
+    db.execute("DELETE FROM site_seen WHERE day <> ?1", [day])?;
+    db.execute("DELETE FROM site_days WHERE day < ?1", [day - KEEP_DAYS])?;
+    db.execute("DELETE FROM site_pages WHERE day < ?1", [day - KEEP_DAYS])?;
+    db.execute("DELETE FROM site_sources WHERE day < ?1", [day - KEEP_DAYS])?;
+    Ok(())
+}
+
 impl Store {
+    pub(crate) fn sweep_visits(&self, now: i64) -> anyhow::Result<()> {
+        sweep_db(&self.db(), now)?;
+        Ok(())
+    }
+
     /// Counts one beacon. `who` is the address and browser of the visitor (never stored).
     pub fn record_visit(&self, now: i64, who: &str, path: &str, source: Option<&str>, download: bool) -> anyhow::Result<()> {
         let day = now.div_euclid(86400);
         let mut db = self.db();
         let tx = db.transaction()?;
-        // Yesterday's key and digests go: from now on no stored value leads back to anyone.
-        tx.execute("DELETE FROM site_salt WHERE day < ?1", [day])?;
-        tx.execute("DELETE FROM site_seen WHERE day < ?1", [day])?;
-        tx.execute("DELETE FROM site_days WHERE day < ?1", [day - KEEP_DAYS])?;
-        tx.execute("DELETE FROM site_pages WHERE day < ?1", [day - KEEP_DAYS])?;
-        tx.execute("DELETE FROM site_sources WHERE day < ?1", [day - KEEP_DAYS])?;
+        sweep_db(&tx, now)?;
         let salt: Vec<u8> = match tx.query_row("SELECT salt FROM site_salt WHERE day = ?1", [day], |r| r.get(0)).optional()? {
             Some(salt) => salt,
             None => {
@@ -168,6 +179,24 @@ async fn visit(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<B
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_sweep_expires_identifiers_without_a_new_visit() {
+        let store = Store::open(":memory:").unwrap();
+        let now = 20_000 * 86400;
+        store.record_visit(now, "address/browser", "/", None, false).unwrap();
+        store.sweep(now + 10).unwrap();
+        let today: i64 = store.db().query_row("SELECT COUNT(*) FROM site_salt", [], |r| r.get(0)).unwrap();
+        assert_eq!(today, 1, "the current day's key remains valid");
+        store.sweep(now + 86400).unwrap();
+        for table in ["site_salt", "site_seen"] {
+            let count: i64 = store.db().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+            assert_eq!(count, 0, "{table} must expire without a new beacon");
+        }
+        assert_eq!(store.site_days(20_000).unwrap()[&20_000], (1, 1, 0), "daily aggregates survive identifier expiry");
+        store.sweep(now + (KEEP_DAYS + 1) * 86400).unwrap();
+        assert!(store.site_days(20_000).unwrap().is_empty(), "expired aggregates also leave without another visit");
+    }
 
     #[test]
     fn pages_and_sources_are_normalised() {
