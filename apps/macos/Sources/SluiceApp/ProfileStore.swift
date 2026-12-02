@@ -102,19 +102,19 @@ final class ProfileStore {
         try Data(contents.utf8).write(to: url(for: name), options: .withoutOverwriting)
     }
 
-    func duplicate(_ name: String, as newName: String) throws {
+    func duplicate(_ name: String, as newName: String,
+                   publish: (Data?, URL) throws -> Void = { try ProfileFileEdits.write($0, to: $1) }) throws {
         let source = try existingURL(name)
         try validateAvailableName(newName)
-        try files.copyItem(at: source, to: url(for: newName))
-        do {
-            for (from, to) in zip(stateURLs(for: name), stateURLs(for: newName)) where files.fileExists(atPath: from.path) {
-                try files.copyItem(at: from, to: to)
-            }
-        } catch {
-            try? files.removeItem(at: url(for: newName))
-            for url in stateURLs(for: newName) { try? files.removeItem(at: url) }
-            throw error
+        let pairs = [(source, url(for: newName))] + Array(zip(stateURLs(for: name), stateURLs(for: newName)))
+        // Even an orphaned target sidecar belongs to the user, not this operation.
+        // Refuse all conflicts before writing rather than deleting targets during rollback.
+        let changes = try pairs.compactMap { from, to -> ProfileFileEdits.Change? in
+            guard try ProfileFileEdits.read(to) == nil else { throw StoreError.duplicateName }
+            guard let data = try ProfileFileEdits.read(from) else { return nil }
+            return .init(url: to, original: nil, updated: data)
         }
+        try ProfileFileEdits.apply(changes, publish: publish)
     }
 
     func read(_ name: String) throws -> String {
@@ -155,16 +155,15 @@ final class ProfileStore {
         }
     }
 
-    func delete(_ name: String) throws {
+    func delete(_ name: String,
+                publish: (Data?, URL) throws -> Void = { try ProfileFileEdits.write($0, to: $1) }) throws {
         let source = try existingURL(name)
         guard name != activeName else { throw StoreError.activeProfile }
-        let backups = stateURLs(for: name).map { ($0, try? Data(contentsOf: $0)) }
-        for (url, _) in backups where files.fileExists(atPath: url.path) { try files.removeItem(at: url) }
-        do { try files.removeItem(at: source) }
-        catch {
-            for (url, backup) in backups { if let backup { try? backup.write(to: url, options: .atomic) } }
-            throw error
+        let changes = try (stateURLs(for: name) + [source]).compactMap { url -> ProfileFileEdits.Change? in
+            guard let original = try ProfileFileEdits.read(url) else { return nil }
+            return .init(url: url, original: original, updated: nil)
         }
+        try ProfileFileEdits.apply(changes, publish: publish)
     }
 
     func activate(_ name: String) throws {
@@ -258,6 +257,9 @@ enum ProfileFileEdits {
         else if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
     static func apply(_ changes: [Change], publish: (Data?, URL) throws -> Void = { try write($0, to: $1) }) throws {
+        guard Set(changes.map { $0.url.standardizedFileURL }).count == changes.count else {
+            throw APIError(message: L("配置或状态文件存在重复目标"))
+        }
         for change in changes {
             guard try read(change.url) == change.original else {
                 throw APIError(message: L("配置或状态文件已被其他操作修改：") + change.url.lastPathComponent)
@@ -266,6 +268,9 @@ enum ProfileFileEdits {
         var attempted: [Change] = []
         do {
             for change in changes {
+                guard try read(change.url) == change.original else {
+                    throw APIError(message: L("配置或状态文件已被其他操作修改：") + change.url.lastPathComponent)
+                }
                 attempted.append(change)
                 try publish(change.updated, change.url)
             }

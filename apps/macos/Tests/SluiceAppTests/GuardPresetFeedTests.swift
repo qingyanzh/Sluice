@@ -409,3 +409,37 @@ final class GettingStartedTests: XCTestCase {
                        "writing rules oneself is a choice too")
     }
 }
+
+extension GuardPresetFeedTests {
+    @MainActor func testAutomaticRefreshWaitsThenRechecksPermissionAndCancellation() async {
+        for cancel in [false, true] {
+            var allowed = true, refreshes = 0
+            var gate: CheckedContinuation<Void, Never>?
+            let feed = GuardPresetFeed(waitForNetwork: {
+                await withCheckedContinuation { gate = $0 }
+            }, automaticAllowed: { allowed }, automaticRefresh: { refreshes += 1; return true })
+            let task = feed.refreshNow()
+            for _ in 0..<1000 where gate == nil { await Task.yield() }
+            XCTAssertNotNil(gate)
+            XCTAssertEqual(refreshes, 0)
+            if cancel { task.cancel() } else { allowed = false }
+            gate?.resume()
+            await task.value
+            XCTAssertEqual(refreshes, 0)
+        }
+    }
+
+    @MainActor func testAutomaticRefreshRunsOnlyAfterNetworkGateAndSkipsDisabledWork() async {
+        var allowed = false, waits = 0, refreshed = 0
+        let feed = GuardPresetFeed(waitForNetwork: { waits += 1 }, automaticAllowed: { allowed },
+                                   automaticRefresh: { refreshed += 1; return true })
+        let disabled = await feed.refreshAutomatically()
+        XCTAssertFalse(disabled)
+        XCTAssertEqual(waits, 0)
+        allowed = true
+        let active = await feed.refreshAutomatically()
+        XCTAssertTrue(active)
+        XCTAssertEqual(waits, 1)
+        XCTAssertEqual(refreshed, 1)
+    }
+}

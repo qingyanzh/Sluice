@@ -32,6 +32,7 @@ final class ReportCenter: ObservableObject {
     private let defaults: UserDefaults
     private let events: AppEvents
     private var pendingCrashes: [(Report, Data)] = []
+    private let waitForNetwork: () async -> Void
     private let uploader: Uploader
 
     typealias Uploader = (Report, Data) async throws -> String
@@ -47,11 +48,13 @@ final class ReportCenter: ObservableObject {
         var contact = ""
     }
 
-    init(defaults: UserDefaults = .standard, events: AppEvents? = nil, uploader: Uploader? = nil) {
+    init(defaults: UserDefaults = .standard, events: AppEvents? = nil, waitForNetwork: (() async -> Void)? = nil, uploader: Uploader? = nil) {
         self.defaults = defaults
         self.events = events ?? .shared
         autoSendCrashes = defaults.bool(forKey: Self.autoKey)
         self.uploader = uploader ?? Self.upload
+        // A supplied uploader is an isolated transport; tests never consult the real core.
+        self.waitForNetwork = waitForNetwork ?? (uploader == nil ? { await NetworkGate.shared.wait() } : {})
     }
 
     // MARK: crashes
@@ -73,15 +76,20 @@ final class ReportCenter: ObservableObject {
                 guard let self, !pendingCrashes.isEmpty else { return }
                 let reports = pendingCrashes
                 pendingCrashes = []
-                Task { await self.sendCrashes(reports) }
+                Task { await self.sendCrashes(reports, automatic: false) }
             })
             return
         }
-        await sendCrashes(found)
+        await sendCrashes(found, automatic: true)
     }
 
-    private func sendCrashes(_ reports: [(Report, Data)]) async {
+    private func sendCrashes(_ reports: [(Report, Data)], automatic: Bool) async {
         for (report, data) in reports {
+            if automatic {
+                guard autoSendCrashes, !Task.isCancelled else { return }
+                await waitForNetwork()
+                guard autoSendCrashes, !Task.isCancelled else { return }
+            }
             _ = try? await uploader(report, data)
         }
     }
@@ -242,7 +250,10 @@ final class ReportCenter: ObservableObject {
         let report = Report(kind: "core", summary: (status.map { "core exited with status \($0)" } ?? "core process ended; exit status unavailable") + (reason.map { ": \(Self.redact($0).prefix(120))" } ?? ""))
         // Automatic crash consent does not include routing history. Logs are only shared
         // through an explicit diagnostics export, whose description asks for inspection.
-        Task { _ = try? await uploader(report, Data()) }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.sendCrashes([(report, Data())], automatic: true)
+        }
     }
 
     /// A start that failed because of this Mac's network or another app, not because of Sluice:

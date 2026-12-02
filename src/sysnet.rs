@@ -3,6 +3,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
 use std::process::Command;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use anyhow::{anyhow, bail, Context, Result};
 use ipnet::IpNet;
@@ -12,6 +13,9 @@ static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 pub fn request_shutdown() {
     STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(owned) = OWNED_ROUTES.lock().as_ref() {
+        owned.reclaim_cancelled.store(true, Ordering::Release);
+    }
 }
 
 fn check_startup() -> Result<()> {
@@ -363,6 +367,8 @@ fn restore_stale_backup_locked() {
 pub struct SystemGuard {
     routes: Vec<String>,
     tun: String,
+    /// A fresh token per enhanced-mode lifetime; cancellation never crosses into a new run.
+    reclaim_cancelled: Arc<AtomicBool>,
     dns_backup: Vec<(String, Vec<String>)>,
     dns_journal: Option<String>,
     /// `None` when netops holds it for this core.
@@ -777,8 +783,9 @@ pub fn set_ipv6_policy(hold_when_absent: bool, refuse: bool) {
 }
 
 /// The IPv6 routes enhanced mode has routed into its tunnel now (for `reclaim_routes`).
-fn captured_ipv6() -> Vec<String> {
-    IPV6.lock().as_ref().map(|s| s.captured.clone()).unwrap_or_default()
+fn owned_ipv6(state: Option<&Ipv6Routes>) -> Vec<(String, bool)> {
+    state.map(|s| s.captured.iter().cloned().map(|net|(net,false))
+        .chain(s.held.iter().chain(&s.barrier).cloned().map(|net|(net,true))).collect()).unwrap_or_default()
 }
 
 /// What a network change means for a running enhanced mode.
@@ -896,7 +903,8 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
 }
 
 /// The tunnel routes enhanced mode installed, while it runs.
-struct OwnedRoutes { tun: String, v4: Vec<String> }
+struct OwnedRoutes { tun: String, v4: Vec<String>, reclaim_cancelled: Arc<AtomicBool> }
+static ROUTE_RECLAIM: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 static OWNED_ROUTES: parking_lot::Mutex<Option<OwnedRoutes>> = parking_lot::Mutex::new(None);
 
 /// One of enhanced mode's tunnel routes found pointing at another interface.
@@ -928,12 +936,6 @@ fn route_probe(net: &str) -> Option<IpAddr> {
     })
 }
 
-fn route_interface(probe: IpAddr) -> Option<String> {
-    let family = if probe.is_ipv4() { "-inet" } else { "-inet6" };
-    let out = sh("route", &["-n", "get", family, &probe.to_string()]).ok()?;
-    parse_route_interface(&out)
-}
-
 fn parse_route_interface(out: &str) -> Option<String> {
     out.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
 }
@@ -941,25 +943,82 @@ fn parse_route_interface(out: &str) -> Option<String> {
 /// Puts enhanced mode's tunnel routes back where another program moved them (another VPN
 /// adding the same /1 routes over Sluice's), and lists what it found. Nothing outside
 /// enhanced mode. The kill switch keeps traffic in meanwhile; this keeps Sluice working.
-pub fn reclaim_routes() -> Vec<RouteTakeover> {
-    static ONE_AT_A_TIME: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock();
-    let Some((tun, nets)) = OWNED_ROUTES.lock().as_ref()
-        .map(|o| (o.tun.clone(), o.v4.iter().map(|n| (n.clone(), false)).chain(captured_ipv6().into_iter().map(|n| (n, true))).collect::<Vec<_>>())) else { return Vec::new() };
-    let mut found = Vec::new();
-    for (net, v6) in nets {
-        let Some(probe) = route_probe(&net) else { continue };
-        let Some(interface) = route_interface(probe) else { continue };
-        if interface == tun { continue; }
-        let family = if v6 { "-inet6" } else { "-inet" };
-        if sh("route", &["-n", "change", family, "-net", &net, "-interface", &tun]).is_err() {
-            let _ = sh("route", &["-n", "add", family, "-net", &net, "-interface", &tun]);
-        }
-        let restored = route_interface(probe).as_deref() == Some(tun.as_str());
-        if restored { warn!("{interface} had taken enhanced mode's route {net}; pointed it back at {tun}"); }
-        else { warn!("{interface} holds a route more specific than enhanced mode's {net}; traffic there does not reach {tun}"); }
-        found.push(RouteTakeover { net, interface, restored });
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RouteObservation { interface: String, blackhole: bool, reject: bool }
+impl RouteObservation {
+    fn matches(&self, tun: &str, blackhole: bool) -> bool {
+        self.interface == tun && self.blackhole == blackhole && !self.reject
     }
+}
+fn observe_route(output: &str) -> Option<RouteObservation> {
+    let interface = parse_route_interface(output)?;
+    let flags = output.lines().find_map(|line|line.trim().strip_prefix("flags:"))?;
+    let has = |wanted: &str| flags.split(|c: char| !c.is_ascii_alphabetic()).any(|flag| flag == wanted);
+    Some(RouteObservation { interface, blackhole: has("BLACKHOLE"), reject: has("REJECT") })
+}
+
+/// The route owner supplies expectations; this routine only compares, repairs and
+/// confirms. A failed query is unknown, never successful evidence.
+fn audit_routes(tun: &str, nets: &[(String,bool)], cancelled: &AtomicBool, commands: &mut Run) -> (Vec<RouteTakeover>, usize, usize, usize) {
+    // Stop may arrive while one external command is running. Every subsequent
+    // query and mutation is refused, so cleanup waits at most that one command,
+    // not a whole N-routes round. The existing tool runner bounds it to two seconds.
+    let mut guarded = |program: &str, args: &[&str]| -> Result<String> {
+        if cancelled.load(Ordering::Acquire) { bail!("route audit cancelled"); }
+        commands(program, args)
+    };
+    let run: &mut Run<'_> = &mut guarded;
+    let mut found = Vec::new();
+    let (mut failed,mut unknown,mut repaired) = (0,0,0);
+    for (net,blackhole) in nets {
+        if cancelled.load(Ordering::Acquire) { break; }
+        let Some(probe) = route_probe(net) else { unknown += 1; continue; };
+        let family = if probe.is_ipv6() { "-inet6" } else { "-inet" };
+        let read = |run: &mut Run|run("route", &["-n","get",family,&probe.to_string()]).ok().and_then(|out|observe_route(&out));
+        let Some(before) = read(run) else {
+            // An absent route may have no fallback to query. Reassert only the
+            // exact already-owned route, without deleting unknown system state.
+            let mut add=vec!["-n","add",family,"-net",net.as_str(),"-interface",tun];
+            if *blackhole { add.push("-blackhole"); }
+            let _ = run("route",&add);
+            match read(run) {
+                Some(after) if after.matches(tun, *blackhole) => repaired += 1,
+                Some(_) => failed += 1,
+                None => unknown += 1,
+            }
+            continue;
+        };
+        if before.matches(tun, *blackhole) { continue; }
+        // Add first: `route change` can otherwise match the fallback default
+        // when the exact route vanished, and mutate a route we never owned.
+        let mut args = vec!["-n","add",family,"-net",net.as_str(),"-interface",tun];
+        if *blackhole { args.push("-blackhole"); }
+        if run("route",&args).is_err() { args[1] = "change"; let _ = run("route",&args); }
+        let restored = match read(run) {
+            Some(after) => after.matches(tun, *blackhole),
+            None => { unknown += 1; false },
+        };
+        if restored { repaired += 1; } else { failed += 1; }
+        if before.interface != tun {
+            found.push(RouteTakeover {net:net.clone(),interface:before.interface,restored});
+        }
+    }
+    (found,failed,unknown,repaired)
+}
+
+pub fn reclaim_routes() -> Vec<RouteTakeover> {
+    let _turn = ROUTE_RECLAIM.lock();
+    // Keep the expected IPv6 mode fixed through confirmation. A concurrent
+    // Held/Captured switch must not be repaired back to an obsolete snapshot.
+    let ipv6 = IPV6.lock();
+    let Some((tun,nets,cancelled)) = OWNED_ROUTES.lock().as_ref().map(|o| (o.tun.clone(),
+        o.v4.iter().cloned().map(|n|(n,false)).chain(owned_ipv6(ipv6.as_ref())).collect::<Vec<_>>(), o.reclaim_cancelled.clone())) else {
+        crate::capability::record_check("tunnel-routes",0,0,0,0);
+        return Vec::new();
+    };
+    let (found,failed,unknown,repaired) = audit_routes(&tun,&nets,&cancelled,&mut sh);
+    if cancelled.load(Ordering::Acquire) { return Vec::new(); }
+    crate::capability::record_check("tunnel-routes",nets.len(),failed,unknown,repaired);
     found
 }
 
@@ -988,6 +1047,66 @@ pub fn tunnel_addresses_held_elsewhere(range: Option<IpNet>) -> std::collections
     out
 }
 
+/// Expected values belong to the guards that installed them, not to the audit.
+struct OwnedDns { services: Vec<String>, server: String }
+static OWNED_DNS: parking_lot::Mutex<Option<OwnedDns>> = parking_lot::Mutex::new(None);
+static FORWARDING_AUDIT: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
+
+fn audit_value<T: PartialEq>(expected: &T, mut read: impl FnMut() -> Result<T>, mut write: impl FnMut() -> Result<()>) -> (usize,usize,usize) {
+    match read() {
+        Err(_) => (0,1,0),
+        Ok(actual) if actual == *expected => (0,0,0),
+        Ok(_) => {
+            let _=write();
+            match read() {
+                Ok(actual) if actual == *expected => (0,0,1),
+                Ok(_) => (1,0,0),
+                Err(_) => (1,1,0),
+            }
+        }
+    }
+}
+
+/// Slow maintenance: these are the exact services/keys this runtime took over.
+/// Neither an unreadable moment nor a stopped session can generate a mutation.
+pub fn reconcile_owned_settings() {
+    let _turn=ROUTE_RECLAIM.lock();
+    let Some(cancelled)=OWNED_ROUTES.lock().as_ref().map(|o|o.reclaim_cancelled.clone()) else { return; };
+    let dns=OWNED_DNS.lock();
+    if let Some(dns)=dns.as_ref() {
+        let (mut failed,mut unknown,mut repaired)=(0,0,0);
+        let expected=vec![dns.server.clone()];
+        for service in &dns.services {
+            if cancelled.load(Ordering::Acquire) { return; }
+            let check=audit_value(&expected,|| {
+                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+                get_dns(service)
+            },|| {
+                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+                set_dns(service,&expected)
+            });
+            failed+=check.0;unknown+=check.1;repaired+=check.2;
+        }
+        if !cancelled.load(Ordering::Acquire) { crate::capability::record_check("system-dns",dns.services.len(),failed,unknown,repaired); }
+    }
+    if cancelled.load(Ordering::Acquire) { return; }
+    let forwarding=FORWARDING_AUDIT.lock();
+    if *forwarding {
+        let (mut failed,mut unknown,mut repaired)=(0,0,0);
+        for key in ["net.inet.ip.forwarding","net.inet6.ip6.forwarding"] {
+            let check=audit_value(&"1".to_string(),|| {
+                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+                Ok(sh("/usr/sbin/sysctl",&["-n",key])?.trim().to_string())
+            },|| {
+                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+                set_forwarding(key,"1")
+            });
+            failed+=check.0;unknown+=check.1;repaired+=check.2;
+        }
+        if !cancelled.load(Ordering::Acquire) { crate::capability::record_check("gateway-forwarding",2,failed,unknown,repaired); }
+    }
+}
+
 /// Gateway mode: IP forwarding on (IPv4 and IPv6) while enhanced mode runs, so devices
 /// that use this Mac as their router reach the tunnel. Dropping it puts back what was there.
 pub struct ForwardingGuard {
@@ -1002,13 +1121,17 @@ impl ForwardingGuard {
         )?;
         log::info!("gateway mode: IP forwarding on");
         crate::capability::set("gateway", "forwarding", "IP forwarding on");
+        *FORWARDING_AUDIT.lock()=true;
         Ok(ForwardingGuard { previous })
     }
 }
 
 impl Drop for ForwardingGuard {
     fn drop(&mut self) {
+        let mut active=FORWARDING_AUDIT.lock();
+        *active=false;
         restore_forwarding(&self.previous, &set_forwarding);
+        crate::capability::record_check("gateway-forwarding",0,0,0,0);
         crate::capability::set("gateway", "off", "");
     }
 }
@@ -1047,6 +1170,7 @@ impl SystemGuard {
         let mut guard = SystemGuard {
             routes: Vec::new(),
             tun: tun.to_string(),
+            reclaim_cancelled: Arc::new(AtomicBool::new(false)),
             dns_backup: Vec::new(),
             dns_journal: None,
             _dns_lock: journal::lock()?,
@@ -1092,15 +1216,23 @@ impl SystemGuard {
         }
         check_startup()?;
         info!("system routes -> {tun}, DNS -> {dns_ip} on {} network services", services.len());
-        *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone() });
+        *OWNED_DNS.lock()=Some(OwnedDns {services: services.clone(), server:dns_ip.to_string()});
+        *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), reclaim_cancelled: guard.reclaim_cancelled.clone() });
         Ok(guard)
     }
 }
 
 impl Drop for SystemGuard {
     fn drop(&mut self) {
+        // Cancel before waiting for the audit mutex: otherwise a slow audit's
+        // remaining commands could consume the entire shutdown deadline.
+        self.reclaim_cancelled.store(true, Ordering::Release);
+        let _reclaim = ROUTE_RECLAIM.lock();
         *PINNED.lock() = None;
         *OWNED_ROUTES.lock() = None;
+        *OWNED_DNS.lock() = None;
+        crate::capability::record_check("system-dns",0,0,0,0);
+        crate::capability::record_check("tunnel-routes",0,0,0,0);
         self.forwarding = None;
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
@@ -1128,6 +1260,117 @@ impl Drop for SystemGuard {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, SocketAddr};
+
+    #[test]
+    fn owned_setting_audit_confirms_changes_and_never_writes_on_unknown_readings() {
+        use std::cell::Cell;
+        let current=Cell::new(0);let writes=Cell::new(0);
+        assert_eq!(super::audit_value(&1,||Ok(current.get()),|| { writes.set(writes.get()+1);current.set(1);Ok(()) }),(0,0,1));
+        assert_eq!(writes.get(),1);
+        assert_eq!(super::audit_value(&1,||Ok(1),||panic!("no write when correct")),(0,0,0));
+        assert_eq!(super::audit_value(&1,||anyhow::bail!("unreadable"),||panic!("unknown must not overwrite")),(0,1,0));
+        assert_eq!(super::audit_value(&1,||Ok(0),||anyhow::bail!("write failed")),(1,0,0));
+        let calls=Cell::new(0);
+        assert_eq!(super::audit_value(&1,|| {calls.set(calls.get()+1);if calls.get()==1 {Ok(0)} else {anyhow::bail!("confirmation failed")}},||Ok(())),(1,1,0));
+    }
+
+    #[test]
+    fn route_audit_checks_blocking_flags_repairs_and_confirms_without_guessing() {
+        use super::*;
+        let cancelled = AtomicBool::new(false);
+        let nets = vec![("::/1".to_string(),true),("8000::/1".to_string(),true)];
+        let mut calls=Vec::new(); let mut first=true;
+        let result=audit_routes("utun6",&nets,&cancelled,&mut |p,a| {
+            calls.push(format!("{p} {}",a.join(" ")));
+            if a.contains(&"get") {
+                if first { first=false; return Ok("interface: en0\nflags: <UP,STATIC>".into()); }
+                return Ok("interface: utun6\nflags: <UP,BLACKHOLE,STATIC>".into());
+            }
+            Ok(String::new())
+        });
+        assert_eq!((result.1,result.2,result.3),(0,0,1));
+        assert!(calls.iter().any(|c|c.contains("add -inet6 -net ::/1 -interface utun6 -blackhole")));
+        let (_,failed,unknown,_)=audit_routes("utun6",&nets,&cancelled,&mut |_,_|anyhow::bail!("query unavailable"));
+        assert_eq!((failed,unknown),(0,2));
+        let (_,failed,unknown,_)=audit_routes("utun6",&nets,&cancelled,&mut |_,a| {
+            if a.contains(&"get") {Ok("interface: en0\nflags: <UP>".into())} else {anyhow::bail!("refused")}
+        });
+        assert_eq!((failed,unknown),(2,0));
+        let (_,failed,_,repaired)=audit_routes("utun6",&nets,&cancelled,&mut |_,_|Ok("interface: utun6\nflags: <UP>".into()));
+        assert_eq!((failed,repaired),(2,0),"same interface with missing blocking flag is not healthy");
+        assert!(observe_route("interface: utun6").is_none());
+    }
+
+    #[test]
+    fn a_reject_route_on_the_right_interface_is_not_reported_as_capture() {
+        use super::*;
+        let cancelled = AtomicBool::new(false);
+        let nets = vec![("0.0.0.0/1".to_string(),false)];
+        let mut calls = Vec::new();
+        let (_,failed,unknown,repaired) = audit_routes("utun6",&nets,&cancelled,&mut |p,a| {
+            calls.push(format!("{p} {}",a.join(" ")));
+            if a.contains(&"add") { anyhow::bail!("File exists"); }
+            Ok("interface: utun6\nflags: <UP,REJECT,STATIC>".into())
+        });
+        assert_eq!((failed,unknown,repaired),(1,0,0));
+        assert!(calls.iter().any(|line| line.contains(" change ")), "the rejected route needs repair");
+        let mut rejecting = true;
+        let (_,failed,unknown,repaired) = audit_routes("utun6",&nets,&cancelled,&mut |_,a| {
+            if a.contains(&"get") {
+                Ok(format!("interface: utun6\nflags: <UP,STATIC{}>",if rejecting {",REJECT"} else {""}))
+            } else { rejecting = false; Ok(String::new()) }
+        });
+        assert_eq!((failed,unknown,repaired),(0,0,1));
+    }
+
+    #[test]
+    fn cancelling_a_route_session_waits_only_for_the_inflight_command_and_does_not_poison_the_next() {
+        use super::*;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let audit_turn = Arc::new(parking_lot::Mutex::new(()));
+        let (entered_tx,entered_rx) = mpsc::channel();
+        let (release_tx,release_rx) = mpsc::channel();
+        let (cancelled_tx,cancelled_rx) = mpsc::channel();
+        let (cleaned_tx,cleaned_rx) = mpsc::channel();
+        let worker_cancelled = cancelled.clone();
+        let worker_turn = audit_turn.clone();
+        let worker = std::thread::spawn(move || {
+            let _turn = worker_turn.lock();
+            let nets = vec![("::/1".to_string(),true); 100];
+            let mut commands = 0;
+            audit_routes("utun6",&nets,&worker_cancelled,&mut |_,_| {
+                commands += 1;
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                Ok("interface: en0\nflags: <UP>".into())
+            });
+            commands
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let stopping = cancelled.clone();
+        let stop = std::thread::spawn(move || {
+            stopping.store(true,Ordering::Release);
+            cancelled_tx.send(()).unwrap();
+            let _turn = audit_turn.lock();
+            cleaned_tx.send(()).unwrap();
+        });
+        cancelled_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(cleaned_rx.try_recv(),Err(mpsc::TryRecvError::Empty)), "cleanup must wait for the current command");
+        release_tx.send(()).unwrap();
+        cleaned_rx.recv_timeout(Duration::from_secs(2)).expect("cleanup must not wait for all remaining routes");
+        assert_eq!(worker.join().unwrap(),1,"no repair or query can follow cancellation");
+        stop.join().unwrap();
+        let fresh = Arc::new(AtomicBool::new(false));
+        assert!(!Arc::ptr_eq(&fresh,&cancelled));
+        let mut commands = 0;
+        let (_,failed,unknown,repaired) = audit_routes("utun7",&[("::/1".into(),true)],&fresh,&mut |_,_| {
+            commands += 1;
+            Ok("interface: utun7\nflags: <UP,BLACKHOLE>".into())
+        });
+        assert_eq!((commands,failed,unknown,repaired),(1,0,0,0),"the next session has its own active token");
+    }
 
     #[test]
     fn same_interface_change_follows_the_new_dhcp_dns_but_never_our_fake_dns() {

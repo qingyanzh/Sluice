@@ -20,11 +20,11 @@ while [ $# -gt 0 ]; do
     --fresh) fresh=1 ;;
     --no-build) build=0 ;;
     --test) test=${2:-}; shift ;;
-    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network]" >&2; exit 2 ;;
   esac
   shift
 done
-case $test in t86|ipv6|privacy) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
+case $test in t86|ipv6|privacy|network) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
 
 command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
 vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
@@ -68,7 +68,7 @@ vm_ssh "echo '$host_ip' > ~/$remote/host-ip"
 echo "== running $test in the guest (about 3 minutes)"
 # Detached in the guest: the test changes the guest's routes and DNS while it runs, and an SSH
 # session that drops must not stop it half way.
-vm_ssh "cd ~/$remote && nohup bash $source_test.sh $test_args > /dev/null 2>&1 < /dev/null &"
+vm_ssh "cd ~/$remote && nohup env SLUICE_VM_GUEST=1 bash $source_test.sh $test_args > /dev/null 2>&1 < /dev/null &"
 deadline=$((SECONDS + 1200))
 until vm_ssh "test -e ~/$remote/logs/done" 2>/dev/null; do
   if (( SECONDS > deadline )); then echo "$test did not finish within 20 minutes" >&2; break; fi

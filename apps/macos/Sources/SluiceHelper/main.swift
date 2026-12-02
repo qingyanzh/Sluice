@@ -303,9 +303,15 @@ final class CoreRunner: NSObject {
             proxyQueue.async { self.proxyLease.recoverOrphanedState() }
             // A kill switch that was on stays on after a reboot.
             killSwitchQueue.async { KillSwitch.restoreAtLaunch() }
+            let timer = DispatchSource.makeTimerSource(queue: killSwitchQueue)
+            timer.schedule(deadline: .now() + 2, repeating: 2)
+            timer.setEventHandler { KillSwitch.reconcile() }
+            killSwitchTimer = timer
+            timer.resume()
         }
     }
 
+    private var killSwitchTimer: DispatchSourceTimer?
     private let killSwitchQueue = DispatchQueue(label: "kill-switch")
 
     func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
@@ -319,7 +325,7 @@ final class CoreRunner: NSObject {
     }
 
     func killSwitchStatus(reply: @escaping (Bool) -> Void) {
-        killSwitchQueue.async { reply(KillSwitch.engaged) }
+        killSwitchQueue.async { reply(KillSwitch.verification() == .passed) }
     }
 
     func hello(reply: @escaping (String, Int32) -> Void) {

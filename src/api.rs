@@ -521,8 +521,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     "pid": crate::privileged::launcher_pid(), "enhanced_mode": reloader.enhanced_mode(), "ready": reloader.ready(),
                     "config": reloader.path(), "uid": unsafe { libc::geteuid() },
                     "capabilities": crate::capability::snapshot(),
+                    "self_checks": crate::capability::checks(),
                     "fake_ip": crate::fakeip::current().map(|pool| pool.status_json()),
                     "connectivity": crate::netstate::status_json(),
+                    "primary_service": crate::policy::primary_service(),
                 })
             } else {
                 serde_json::json!({ "pid": crate::privileged::launcher_pid(), "ready": reloader.ready() })

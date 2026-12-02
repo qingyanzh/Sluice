@@ -121,6 +121,7 @@ final class Core {
     var networkHealthRevision = UUID()
     var networkHealthSleeping = false
     /// The core's account of the network at the last reading (`netstate`), while it runs.
+    var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?
@@ -1498,6 +1499,8 @@ final class Core {
         let data = Data(frame.data.utf8)
         let decoder = JSONDecoder()
         switch frame.event {
+        case "connectivity":
+            await refreshCoreNetwork(api)
         case "notification":
             if let note = try ScriptNotification.decode(frame) { receiveScriptNotification(note) }
         case "script_updated":
@@ -1628,6 +1631,10 @@ final class Core {
                     exited(code: stopping ? 0 : 1, statusKnown: stopping)
                     return
                 }
+            }
+            // Keep network recovery working while all windows and the event stream are closed.
+            if let api, state == .running, tick % 2 == 0 {
+                await refreshCoreNetwork(api)
             }
             let maintenanceDue = MonitoringPolicy.maintenanceDue(windowVisible: windowVisible, tick: tick)
             if let api, state == .starting, let status = try? await api.status(),

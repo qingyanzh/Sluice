@@ -37,9 +37,10 @@
 | --- | --- | --- | --- |
 | 网络是否可用（离线、已连接、已联网、代次、暗唤醒） | 内核 `netstate` | `/v1/status` 的 `connectivity`；应用后台请求经 `NetworkGate` | 已统一。内核不运行时 `NetworkGate` 看物理连接（后备） |
 | 网络是否有可用 IPv6 | 内核 `ipv6net` | 增强模式 `Ipv6Routes`；系统扩展 `sluice_ipv6_reach` | 已统一（2026-11-30），有自动检查 |
-| 物理网络（网卡、路由器、DNS） | 内核 `policy::physical_network` | 内核内部；系统扩展应改经 FFI | 系统扩展另读 DNS 与网卡，待收回 |
-| 网络发生了变化 | 内核（维护循环每 2 秒读一次） | 事件 `/v1/events` | 应用与系统扩展各自检测并触发刷新，待收成“内核判定、其他订阅” |
-| 哪些网卡是隧道 | 内核 `policy::is_tunnel` | 系统扩展应改经 FFI | 系统扩展另有一份，待收回 |
+| 主网络服务是否存在 | 内核 `policy::primary_service` | 鉴权 `/v1/status` 的 `primary_service` | API 不可用、旧内核或启动前由 SystemProxy 后备 |
+| 物理网络（网卡、路由器、DNS） | 内核 `policy::physical_network` | 内核内部；系统扩展应改经 FFI | NE 经 `sluice_physical_dns` 读取 DNS；接口/路由/DNS 恢复决定由 Rust FFI 提供 |
+| 网络发生了变化 | 内核（维护循环每 2 秒读一次） | 事件 `/v1/events` | 应用订阅 connectivity 并轮询 netstate 代次；NWPath 只供启动/旧内核后备；NE 定时读取 Rust 恢复决定 |
+| 哪些网卡是隧道 | 内核 `policy::is_tunnel` | 系统扩展应改经 FFI | 已删除 NE 前缀副本，FFI 共用 policy |
 | fake IP 与目标还原 | 内核 `fakeip::Pool`、`Router::destination` | 所有入口 | 已统一 |
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一（`expected_guard` 与路由决定有一致性测试） |
@@ -81,6 +82,10 @@
 ### 4.4 运行中自检
 
 内核按不变量表（`engineering.md` 第 3 节）定期自检，不成立就上报问题，并写进诊断包。这把“用户发现问题”变成“内核先发现问题”。
+
+已实现的证据入口是 `capability::record_check`，只接收所有者检查结果：sysnet 比较实际路由的接口与阻断/拒绝标志、SystemGuard 接管服务的手动 DNS、ForwardingGuard 的转发值，Guard 提供既有 audit/sweep 结果。鉴权 `/v1/status.self_checks` 给出 checked/failed/unknown/repaired 与采样时刻；稳定结果写入 `capabilities.json`，沿用诊断脱敏。不存在、未知、失败分别报告，不自动推导为通过。NE 的路由归系统管理，没有原生实测时不提供 Helper 路由检查的通过结论。
+
+Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，实际对照 Enabled、规范规则快照、local 表和父规则挂载；失效重载且确认，未知保留并重试；用户明确解除总传达到 Helper。工具运行有时间和输入/输出上限，停止路由审计的取消令牌限制在当前会话，避免旧维护在还原后重新添路由。完整 macOS/NE 生命周期验收仍见开发文档。
 
 ### 4.5 应用的 `Core`
 

@@ -262,7 +262,7 @@ final class CodexExtensionTests: XCTestCase {
 
 /// Only shell fixtures in temporary directories; never starts account extensions or desktops.
 final class CodexWorkerPipeTests: XCTestCase {
-    private func fixture(_ body: String, run: (URL, URL) async throws -> Void) async throws {
+    private func fixture(_ body: String, requireStarted: Bool = true, run: (URL, URL) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -271,18 +271,48 @@ final class CodexWorkerPipeTests: XCTestCase {
         try script.write(to: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
         try await run(binary, pid)
+        // Process.run does not promise that the child has executed its first
+        // instruction. An already-expired deadline may legitimately leave no pid file.
+        if !requireStarted && !FileManager.default.fileExists(atPath: pid.path) { return }
         let value = try String(contentsOf: pid, encoding: .utf8)
         let processID = try XCTUnwrap(Int32(value))
-        XCTAssertEqual(kill(processID, 0), -1, "the fixture must be reaped before returning")
-        XCTAssertEqual(errno, ESRCH)
+        let probe = kill(processID, 0), code = errno
+        XCTAssertEqual(probe, -1, "the fixture must be reaped before returning")
+        XCTAssertEqual(code, ESRCH)
     }
     func testDeadlineKillsAndReapsAWorkerThatIgnoresTermination() async throws {
-        try await fixture("trap '' TERM\nwhile :; do :; done\n") { binary, _ in
+        var ready = false
+        // A cold spawn may expire before its first instruction. Only retry that
+        // case; every attempt must still meet the same deadline and reap its PID.
+        for _ in 0..<3 {
+            try await fixture("trap '' TERM\nprintf '{\"ready\":1}\\n'\nwhile :; do :; done\n", requireStarted: false) { binary, _ in
+                let started = ContinuousClock.now
+                do {
+                    let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 1) { (reply: [String: Int]) in
+                        XCTAssertEqual(reply["ready"], 1)
+                        ready = reply["ready"] == 1
+                        return nil
+                    }
+                    XCTFail("a silent worker must time out")
+                } catch {
+                    XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
+                    XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+                }
+            }
+            if ready { break }
+        }
+        XCTAssertTrue(ready, "at least one worker must install its TERM trap before the deadline; a cold spawn is not this assertion's evidence")
+    }
+    func testAnImmediateDeadlineDoesNotRequireTheScriptToHaveStarted() async throws {
+        try await fixture("while :; do :; done\n", requireStarted: false) { binary, _ in
             let started = ContinuousClock.now
             do {
-                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 1) { (_: [String: Int]) in nil }
-                XCTFail("a silent worker must time out")
-            } catch { XCTAssertLessThan(started.duration(to: .now), .seconds(4)) }
+                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 0) { (_: [String: Int]) in nil }
+                XCTFail("an expired deadline must fail")
+            } catch {
+                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
+                XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+            }
         }
     }
     func testCancellationStopsAWorkerEvenAfterAProgressFrame() async throws {

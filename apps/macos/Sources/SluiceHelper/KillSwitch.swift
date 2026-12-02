@@ -71,8 +71,111 @@ enum KillSwitch {
 
     static var engaged: Bool { FileManager.default.fileExists(atPath: stateFile) }
 
+    enum Verification: String { case passed, unknown, degraded, notApplicable }
+    nonisolated(unsafe) private static var expectedRules: String?
+    nonisolated(unsafe) private static var lastVerification: Verification?
+    nonisolated(unsafe) private static var lastRepairError: String?
+
+    static func normalized(_ text: String) -> String {
+        text.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }.joined(separator: "\n")
+    }
+
+    static func normalizedTable(_ text: String) -> Set<String> {
+        Set(text.split(separator: "\n").map { $0.trimmingCharacters(in:.whitespaces).lowercased() }
+            .filter { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isHexDigit || ":./".contains($0)) } }
+            .map { value in
+                if value.hasSuffix("/32") || value.hasSuffix("/128") { return String(value[..<value.lastIndex(of:"/")!]) }
+                return value
+            })
+    }
+
+    /// Only a first filter anchor with an unconditional stock wildcard/direct call
+    /// proves the parent mount. Earlier filter policies cannot be guessed safe.
+    static func parentMount(_ text: String) -> Bool? {
+        let lines=normalized(text).split(separator:"\n").map(String.init).filter {
+            $0.hasPrefix("anchor ") || $0.hasPrefix("pass ") || $0.hasPrefix("block ") || $0.hasPrefix("match ")
+        }
+        let mounts=[#"anchor "com.apple/*" all"#, #"anchor "\#(anchor)" all"#]
+        guard let index=lines.firstIndex(where: { mounts.contains($0) }) else { return false }
+        return index == 0 ? true : nil
+    }
+
+    /// `pfctl -v -s Interfaces` lists every interface and appends `(skip)` to
+    /// interfaces excluded from filtering. Rule/anchor queries cannot prove this.
+    /// Refuse unfamiliar or incomplete output rather than reporting enforcement.
+    static func interfaceFiltering(_ text: String) -> Bool? {
+        var names = Set<String>(), skipped = false
+        for line in text.split(separator: "\n") {
+            let value = line.trimmingCharacters(in: .whitespaces)
+            if value == "No ALTQ support in kernel" || value == "ALTQ related functions disabled" { continue }
+            let parts = value.split(whereSeparator: \.isWhitespace)
+            guard let first = parts.first, parts.count == 1 || (parts.count == 2 && parts[1] == "(skip)"),
+                  first.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_.:-".contains($0)) }),
+                  names.insert(String(first)).inserted else { return nil }
+            if parts.count == 2 && first != "lo0" { skipped = true }
+        }
+        guard names.contains("ALL"), names.contains("lo0") else { return nil }
+        return !skipped
+    }
+
+    static func verification(wanted: Bool, expected: String?, info: (Int32,String), rules: (Int32,String),
+                             table: (Int32,String), root: (Int32,String), interfaces: (Int32,String)) -> Verification {
+        guard wanted else { return .notApplicable }
+        guard info.0 == 0, rules.0 == 0, table.0 == 0, root.0 == 0, interfaces.0 == 0 else { return .unknown }
+        guard info.1.contains("Status: Enabled") else { return .degraded }
+        guard let expected, !expected.isEmpty else { return .unknown }
+        guard let parent=parentMount(root.1) else { return .unknown }
+        guard let filtering=interfaceFiltering(interfaces.1) else { return .unknown }
+        guard parent, filtering, normalized(rules.1) == expected,
+              normalizedTable(table.1) == normalizedTable(localNetworks.joined(separator:"\n")) else { return .degraded }
+        return .passed
+    }
+
+    static func verification() -> Verification {
+        guard engaged else { expectedRules = nil; return .notApplicable }
+        let info=pfctl(["-s","info"],input:nil)
+        guard info.0 == 0 else { return .unknown }
+        guard info.1.contains("Status: Enabled") else { return .degraded }
+        let rules=pfctl(["-a",anchor,"-sr"],input:nil)
+        guard rules.0 == 0 else { return .unknown }
+        let table=pfctl(["-a",anchor,"-t","sluice_local","-T","show"],input:nil)
+        guard table.0 == 0 else { return .unknown }
+        let root=pfctl(["-sr"],input:nil)
+        let interfaces=pfctl(["-v","-s","Interfaces"],input:nil)
+        return verification(wanted:true,expected:expectedRules,info:info,rules:rules,table:table,root:root,interfaces:interfaces)
+    }
+
+    /// The persisted intent survives failures. Only explicit release removes it.
+    /// All callers, including the timer, run on the helper's kill-switch queue.
+    static func reconcile() {
+        var state = verification()
+        if state == .unknown || state == .degraded {
+            do { try engage(); state = verification(); lastRepairError = nil }
+            catch {
+                if lastRepairError != error.localizedDescription {
+                    lastRepairError = error.localizedDescription
+                    log("kill switch self-check repair failed: \(error.localizedDescription)")
+                }
+            }
+        }
+        if lastVerification != state {
+            lastVerification = state
+            log("kill switch self-check: \(state.rawValue)")
+        }
+    }
+
     static func engage() throws {
         try engage(tunnel: core?.tunnel, group: core?.group, directory: directory, boot: bootIdentifier, run: pfctl)
+        let actual = pfctl(["-a",anchor,"-sr"],input:nil)
+        guard actual.0 == 0, !normalized(actual.1).isEmpty else {
+            expectedRules = nil
+            throw Failure(message: "pf rules could not be confirmed; intent retained for retry")
+        }
+        expectedRules = normalized(actual.1)
+        guard verification() == .passed else {
+            throw Failure(message: "pf enforcement could not be confirmed; protection intent retained")
+        }
     }
 
     /// The helper core's utun or group appeared or went away: reload the rules if the switch
@@ -172,21 +275,7 @@ enum KillSwitch {
     }
 
     private static func pfctl(_ arguments: [String], input: String? = nil) -> (Int32, String) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/sbin/pfctl")
-        p.arguments = arguments
-        let output = Pipe(), stdin = Pipe()
-        p.standardOutput = output
-        p.standardError = output
-        if input != nil { p.standardInput = stdin }
-        do { try p.run() } catch { return (-1, error.localizedDescription) }
-        if let input {
-            stdin.fileHandleForWriting.write(Data(input.utf8))
-            try? stdin.fileHandleForWriting.close()
-        }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return (p.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        BoundedTool.run(executable: URL(fileURLWithPath:"/sbin/pfctl"), arguments:arguments, input:input, timeout:2)
     }
 }
 

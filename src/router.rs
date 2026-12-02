@@ -1479,6 +1479,12 @@ impl Router {
 
 
     /// Stops background enforcement and sampling without touching existing streams.
+    /// Rule downloads share the same retirement barrier as audits and probes: a
+    /// long-lived old data-plane connection must not keep its refresh job active.
+    pub(crate) fn spawn_rule_set_refresh(self: &Arc<Self>, interval: Duration, path: &str) {
+        self.maintenance.spawn(crate::ruleset::refresh_task(self.rule_sets(),interval,path.to_string()));
+    }
+
     pub(crate) fn retire(&self) { self.maintenance.retire(); }
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.

@@ -1033,7 +1033,10 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if out.lock().await.write_all(&encode_frame(2, &buf[..n])).await.is_err() {
+            let mut w = out.lock().await;
+            // AsyncWrite may accept a complete frame into a TLS/transport
+            // buffer. Commit it before waiting for the next application write.
+            if w.write_all(&encode_frame(2, &buf[..n])).await.is_err() || w.flush().await.is_err() {
                 return;
             }
         }
@@ -1052,7 +1055,10 @@ fn frame_stream(stream: BoxStream, leftover: Vec<u8>) -> BoxStream {
                     }
                 }
                 Ok((9, payload)) => {
-                    let _ = wr.lock().await.write_all(&encode_frame(10, &payload)).await;
+                    let mut w = wr.lock().await;
+                    if w.write_all(&encode_frame(10, &payload)).await.is_err() || w.flush().await.is_err() {
+                        break;
+                    }
                 }
                 Ok((8, _)) | Err(_) => break,
                 Ok(_) => {}
@@ -1392,6 +1398,28 @@ mod tests {
         assert_eq!(&bytes, b"leftover");
         drop(app);
         tokio::time::timeout(std::time::Duration::from_secs(1), released).await.unwrap().unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn websocket_commits_short_data_and_pong_over_a_buffered_wire() {
+        for ping in [false, true] {
+            let (local, mut peer) = tokio::io::duplex(4096);
+            let buffered = tokio::io::BufStream::new(local);
+            let mut app = frame_stream(Box::new(buffered), Vec::new());
+            if ping {
+                // A server Ping is unmasked; the client must flush its Pong even
+                // when the application has nothing to write.
+                peer.write_all(b"\x89\x03hey").await.unwrap();
+            } else {
+                app.write_all(b"hey").await.unwrap();
+                app.flush().await.unwrap();
+            }
+            let (opcode, payload) = tokio::time::timeout(
+                std::time::Duration::from_secs(1), read_frame(&mut peer)
+            ).await.expect("a complete WebSocket frame must reach the peer without another application write").unwrap();
+            assert_eq!(opcode, if ping { 10 } else { 2 });
+            assert_eq!(payload, b"hey");
+        }
     }
 
     #[tokio::test]

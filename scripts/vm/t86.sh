@@ -33,7 +33,7 @@ stop_capture() {
   wait "$capture_pid" 2>/dev/null || true
   capture_pid=""
 }
-trap 'stop_capture; cleanup; echo "$fails" > logs/done' EXIT
+trap 'test ! -f logs/pf-root-before.txt || sudo pfctl -f logs/pf-root-before.txt >/dev/null 2>&1; stop_capture; cleanup; echo "$fails" > logs/done' EXIT
 # A test that hangs must not leave the guest's DNS pointing at a stopped core.
 ( sleep 900; echo "!! watchdog: T-86 took over 15 minutes"; cleanup ) & watchdog=$!
 
@@ -162,10 +162,80 @@ mv t86-before-protocols.conf t86.conf
 check "protocol fixture removal reloads cleanly" "curl -s -m 5 -X POST -H \"Authorization: Bearer $(token)\" http://127.0.0.1:$port/v1/reload | grep -q '\"reloaded\":true'"
 }
 
+test_dns_reconciliation() {
+section "the DNS coordinator restores its already-owned service"
+local service
+service=$(networksetup -listallnetworkservices | sed -n 2p)
+sudo networksetup -setdnsservers "$service" 192.0.2.53
+local restored=0
+for _ in $(seq 80); do
+  if networksetup -getdnsservers "$service" | grep -q '^100.100.0.2$'; then restored=1; break; fi
+  sleep .5
+done
+check "replaced fake DNS is restored without app intervention" "[ '$restored' = 1 ]"
+check_dns_evidence() {
+ api /v1/status | python3 -I -c 'import json,sys; s=json.load(sys.stdin)["self_checks"]["system-dns"]; assert s["state"] == "passed" and s["checked"] > 0'
+}
+check "DNS self-check confirms actual restoration" check_dns_evidence
+}
+
+kill_switch_is() { [ "$("$helper" client killswitch status)" = "$1" ]; }
+test_killswitch_reconciliation() {
+section "the kill-switch coordinator confirms actual pf enforcement"
+check "test kill switch engages" "'$helper' client killswitch on fixture"
+check "status confirms loaded and enabled rules" "kill_switch_is on"
+sudo pfctl -a com.apple/250.SluiceGuard -F rules > /dev/null 2>&1
+restored=0
+for _ in $(seq 12); do
+  if sudo pfctl -a com.apple/250.SluiceGuard -sr 2>/dev/null | grep -q 'block return out quick'; then restored=1; break; fi
+  sleep .5
+done
+check "cleared anchor is restored without a new app command" "[ '$restored' = 1 ]"
+sudo pfctl -d > /dev/null 2>&1
+restored=0
+for _ in $(seq 12); do
+  if sudo pfctl -s info 2>/dev/null | grep -q 'Status: Enabled'; then restored=1; break; fi
+  sleep .5
+done
+check "externally disabled pf is enabled again" "[ '$restored' = 1 ]"
+# Preserve root filtering byte-for-byte before temporarily removing its anchor call.
+sudo pfctl -sr 2>/dev/null > logs/pf-root-before.txt
+sudo pfctl -f - > /dev/null 2>&1 <<'PFROOT'
+pass out quick all
+PFROOT
+sleep 3
+check "missing parent mount is never reported as enforced" "kill_switch_is off"
+sudo pfctl -f logs/pf-root-before.txt > /dev/null 2>&1
+restored=0
+for _ in $(seq 12); do
+  if kill_switch_is on; then restored=1; break; fi
+  sleep .5
+done
+check "restoring the parent mount restores confirmed enforcement" "[ '$restored' = 1 ]"
+# Skip is a pf option, absent from -sr. Do not call loaded rules enforced on a
+# skipped data interface; the helper must not undo another owner's global option.
+{ printf 'set skip on %s\n' "$(physical)"; cat logs/pf-root-before.txt; } | sudo pfctl -f - > /dev/null 2>&1
+sleep 3
+check "a skipped data interface is never reported as enforced" "kill_switch_is off"
+check "the coordinator preserves another owner's interface skip" "sudo pfctl -v -s Interfaces 2>/dev/null | grep -qxF '$(physical) (skip)'"
+sudo pfctl -f logs/pf-root-before.txt > /dev/null 2>&1
+restored=0
+for _ in $(seq 12); do
+  if kill_switch_is on; then restored=1; break; fi
+  sleep .5
+done
+check "removing interface skip restores confirmed enforcement" "[ '$restored' = 1 ]"
+check "explicit release succeeds" "'$helper' client killswitch off"
+sleep 3
+check "released intent is not re-engaged by the coordinator" "kill_switch_is off"
+}
+
 if [ "${1:-}" = --privacy-only ]; then
   check "enhanced mode starts for privacy checks" "start '$here/t86.conf'"
   test_privacy
   test_protocol_privacy
+  test_dns_reconciliation
+  test_killswitch_reconciliation
   kill "$watchdog" 2>/dev/null
   echo "$fails privacy check(s) failed."
   exit "$fails"

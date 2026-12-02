@@ -149,3 +149,48 @@ extension KillSwitchTests {
         XCTAssertTrue(enabled)
     }
 }
+
+extension KillSwitchTests {
+    func testPersistedIntentDoesNotProveThatPfEnforcesTheRules() {
+        let expected = KillSwitch.normalized("block return out quick proto tcp all\nblock return out quick proto udp all")
+        let info: (Int32,String) = (0,"Status: Enabled")
+        let rules: (Int32,String) = (0,expected)
+        let table: (Int32,String) = (0,KillSwitch.localNetworks.joined(separator:"\n"))
+        let root: (Int32,String) = (0,#"anchor "com.apple/*" all"#)
+        func verify(wanted:Bool, expected:String?, info:(Int32,String), rules:(Int32,String)) -> KillSwitch.Verification {
+            KillSwitch.verification(wanted:wanted,expected:expected,info:info,rules:rules,table:table,root:root,interfaces:(0,"ALL\nlo0\nen0"))
+        }
+        XCTAssertEqual(verify(wanted:true,expected:expected,info:info,rules:rules),.passed)
+        XCTAssertEqual(verify(wanted:true,expected:expected,info:(0,"Status: Disabled"),rules:rules),.degraded)
+        XCTAssertEqual(verify(wanted:true,expected:expected,info:info,rules:(0,"")),.degraded)
+        XCTAssertEqual(verify(wanted:true,expected:expected,info:info,rules:(0,"pass out all")),.degraded)
+        XCTAssertEqual(verify(wanted:true,expected:expected,info:(1,""),rules:rules),.unknown)
+        XCTAssertEqual(verify(wanted:true,expected:nil,info:info,rules:rules),.unknown)
+        XCTAssertEqual(verify(wanted:false,expected:expected,info:info,rules:rules),.notApplicable)
+        XCTAssertEqual(KillSwitch.verification(wanted:true,expected:expected,info:info,rules:rules,table:(0,"0.0.0.0/0"),root:root,interfaces:(0,"ALL\nlo0\nen0")),.degraded)
+        XCTAssertEqual(KillSwitch.verification(wanted:true,expected:expected,info:info,rules:rules,table:table,root:(0,""),interfaces:(0,"ALL\nlo0\nen0")),.degraded)
+        XCTAssertEqual(KillSwitch.verification(wanted:true,expected:expected,info:info,rules:rules,table:table,root:(0,"pass out quick all\n"+root.1),interfaces:(0,"ALL\nlo0\nen0")),.unknown)
+        XCTAssertEqual(KillSwitch.normalized(" # comment\n block   out   all \n"),"block out all")
+    }
+}
+
+
+extension KillSwitchTests {
+    func testInterfaceSkipCannotMasqueradeAsEnforcement() {
+        let expected = "block out all"
+        func verify(_ output: String, status: Int32 = 0) -> KillSwitch.Verification {
+            KillSwitch.verification(wanted:true, expected:expected, info:(0,"Status: Enabled"), rules:(0,expected),
+                table:(0,KillSwitch.localNetworks.joined(separator:"\n")), root:(0,#"anchor "com.apple/*" all"#), interfaces:(status,output))
+        }
+        XCTAssertEqual(verify("ALL\nlo0\nen0\nutun7"), .passed)
+        XCTAssertEqual(verify("No ALTQ support in kernel\nALTQ related functions disabled\nALL\nlo0 (skip)\nen0"), .passed)
+        for name in ["en0", "utun7", "bridge0"] {
+            XCTAssertEqual(verify("ALL\nlo0\n" + name + " (skip)"), .degraded)
+        }
+        XCTAssertEqual(verify("ALL (skip)\nlo0\nen0"), .degraded)
+        for bad in ["", "ALL\nen0", "lo0\nen0", "ALL\nlo0\nen0 (unknown)", "ALL\nlo0\nen0 (skip) extra", "ALL\nlo0\nlo0", "ALL\nlo0\nwarning: truncated"] {
+            XCTAssertEqual(verify(bad), .unknown, bad)
+        }
+        XCTAssertEqual(verify("ALL\nlo0\nen0", status:1), .unknown)
+    }
+}

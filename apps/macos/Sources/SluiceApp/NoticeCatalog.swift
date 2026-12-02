@@ -15,6 +15,7 @@ enum NoticeCode: String, CaseIterable {
     case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", dnsServerRefused = "dns.server_refused"
     case networkNotReady = "network.not_ready", tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
     case vpnPresent = "vpn.present", fakeIpMemoryOnly = "fakeip.memory_only", gatewayNeedsHelper = "gateway.needs_helper"
+    case networkProtectionFailed = "network.protection_failed"
     case networkRestoreFailed = "network.restore_failed", failed = "failed"
 
     // The app's own.
@@ -143,6 +144,8 @@ enum NoticeCatalog {
             notice.set(.warning, L("虚拟地址表仅保存在内存"), L("内核重启后已分配的虚拟地址失效"), nil)
         case .gatewayNeedsHelper:
             notice.set(.warning, L("网关模式需要辅助程序后端"), L("系统扩展无法开启 IP 转发"), .showProxyService)
+        case .networkProtectionFailed:
+            notice.set(.critical, L("网络保护自检未通过"), L("内核正在重试修复，详情见诊断"), .showLogs)
         case .networkRestoreFailed:
             notice.set(.critical, L("网络设置尚未恢复"), L("系统代理或 DNS 仍指向 Sluice，已保留备份"), .showLogs)
         default:

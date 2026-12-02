@@ -66,6 +66,7 @@ codes! {
     VpnPresent = "vpn.present",
     FakeIpMemoryOnly = "fakeip.memory_only",
     GatewayNeedsHelper = "gateway.needs_helper",
+    NetworkProtectionFailed = "network.protection_failed",
     NetworkRestoreFailed = "network.restore_failed",
     Failed = "failed",
 }

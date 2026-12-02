@@ -40,6 +40,8 @@
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
 | 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | `fake_ip.dial_refused` 为 0（规划上报） |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | 已有（`audit`、`sweep` 每 4 秒） |
+| 维护中的 Held 路由与替换屏障始终保持 BLACKHOLE，接管路由没有 REJECT；查不到不能报告健康 | sysnet 的路由预期与 `audit_routes`；停止先撤销审计代次 | 故障/取消并发夹具、T-87 删除阻断路由恢复 | `self_checks.tunnel-routes`，失败为结构化问题 |
+| 断网保护“已开启”须确认 pf Enabled、锚点规则、local 表、主规则调用及非 lo0 接口未 skip；状态文件只表示意图 | Helper KillSwitch 的串行维护器、限时工具运行器 | 纯验证表、超时/满管道、VM 清空锚点/关闭 pf/移除父调用/非 lo0 skip | Helper 每 2 秒对照，失败保留意图并重试；他方 skip 仅报告，不擅自撤销 |
 | 守护 UDP 发送前独立检测出口并固定地址族，ECH 查询只经已验证代理且不下发真实地址 hints | Router 的 UDP 发送路径、Guard 检测、FakeDns | UDP/STUN 与 HTTPS/SVCB 夹具、T-86 隐私回归 | 过期与网络变化重新检测 |
 | IPv6 受保护状态替换期间不撤空保护；失败保留阻断并重试 | `Ipv6Routes` 的临时 `/2` 阻断、NE 串行设置与 `includeAllNetworks` | `ipv6_stays_covered_at_every_step_and_after_every_failure`、`NetworkSettingsUpdateTests`、T-87 路由连续采样 | 维护循环 |
 | 升级退出不解除已有断网保护；普通退出默认保留 | `KillSwitchPolicy::keepOnQuit`、Sparkle 安装委托、`Core.stopForQuit` | `EgressGuardTests`、`UpdateFeedTests`、T-84 | — |
@@ -58,10 +60,12 @@
 | 虚拟地址表跨重启保留 | 支持 | 支持 |
 | 隧道路由被占时夺回 | 支持 | 由系统管理，不适用 |
 | 限定网卡的默认路由、换网修复 | 支持 | 由系统管理，不适用 |
-| 上游 DNS 跟随网络 | 内核读取 | Swift 读取后传给内核（待收回内核，`architecture.md` 第 3 节） |
+| 上游 DNS 跟随网络 | 内核读取 | Rust FFI 读取物理 DNS；配置显式 DNS 仍优先 |
 | 脚本子进程沙盒 | 支持 | 在进程内执行 |
 | 守护的全机监测 | 内核读取（经 netops） | 应用把套接字送给内核（`GuardFlowFeed`） |
-| 其余行为（路由例外、ICMP、MITM、局域网共享） | — | 待逐项核对，填满后删去这一行 |
+| 路由例外 | sysnet 增删路由 | TunnelSettings included/excludedRoutes，IPv6 仅在接管时设置；真实行为待验 |
+| ICMP | tun 共用处理，特权原始套接字经 netops | tun 共用处理；受 NE 沙盒原始套接字权限限制，真实行为待验 |
+| MITM 与 HTTP/SOCKS 局域网监听 | 共用内核 | 共用内核；监听地址权限依赖扩展沙盒，真实行为待验 |
 
 ## 4. 问题排查流程
 
@@ -136,6 +140,8 @@
 | 节点兼容 | 与 mihomo 的参数对照、真实服务端互通 | `node-compat.yml` 每周；`test-matrix.md` 的独立服务端部分 |
 | 真机 | Wi-Fi 换网、真实休眠、系统扩展、签名与安装 | 测试矩阵按发布轮次执行并记录结果 |
 
+实验室部署先运行 `scripts/network-lab/preflight.py` 生成可审阅计划；其 `--apply` 仅做两端只读 SSH 预检。实际矩阵必须先在 baseline 启动内核并确认 `core_ready`，再施加故障、确认实际条件，最后恢复 baseline；管理网不能经过故障网口。预检、Python mock 与真实场景分别记录，不能互相替代。
+
 **网络实验室的目标形态**（`architecture.md` 路线第 2 阶段）：再开一台 Linux 虚拟机当路由器（`radvd`、`dnsmasq`、`tc`），测试用的 macOS 虚拟机只连它。按脚本造出：
 
 - IPv6：只给路由不给前缀、时有时无；
@@ -177,6 +183,13 @@
 
 | 日期 | 问题 | 根因 | 为什么没拦住 | 补的检查 |
 | --- | --- | --- | --- | --- |
+| 2026-12-01 | 传输审查发现 WebSocket 短帧可留在底层缓冲 | 数据/Pong 只 write_all，未在等下一事件前 flush | 原内存与 TCP 夹具没有带缓冲的底层，未覆盖 write 已接受但尚未提交 | BufStream 短数据/Pong 红绿回归，同 writer 锁内提交帧；互通原偶发超时保持独立证据 |
+| 2026-12-01 | 验证设施把冷启动或共享 TLS 源站异常当成产品失败 | 一秒内假定脚本首行必已执行；在 accept 线程做阻塞握手；测试证书缺少 AKI/SKI | 原夹具没有 ready 证据、半握手隔离与严格证书验证 | 保持 deadline 阈值并要求 ready 后回收；真实 TLS 慢连接/坏握手与严格证书回归；TLS1.3 前置检查 |
+| 2026-12-01 | 配置复制/删除或整包恢复在失败、校验并发下可能损失状态 | 多文件顺序写入缺少完整变更与校验后复核；按秒备份可能重名 | 只测正常迁移与单文件结果 | 配置/sidecar 逐步写入失败、校验窗口冲突、UUID 独立备份及撤回失败显式报告 |
+| 2026-12-01 | 自检盘点发现 Held/屏障未复核，删除半区后恢复失败 | 只检查 Captured；缺失精确路由时 change 可命中 fallback 路由；同接口忽略 REJECT | 旧检查只看接口、没删除真实阻断路由 | add 优先、REJECT/BLACKHOLE 确认、停止取消并发夹具、VM 故障注入 |
+| 2026-12-01 | Helper 状态文件可在 pf 失效时仍报开启 | 意图被当成执行结果，未检查规则表、主规则挂载及接口 skip | 只测 engage/release 成功路径 | 限时查询与串行协调器，pf disabled/锚点清空/父调用丢失/非 lo0 skip 与显式解除回归 |
+| 2026-12-01 | 旧规则集刷新与自动联网入口的生命周期缺口 | 资源 Weak 不等于活动配置；初次/即时自动入口绕过主循环闸门 | 原测试没保留旧 Router 连接，也没让自动入口等待时撤回许可 | 刷新绑定 Router.Maintenance，回环延迟回复退休测试；自动 gate 的等待/撤权/取消测试 |
+| 2026-12-01 | 网络实验室发现手动 DNS 改变未触发网络代次 | 物理网络只读取 State 的 DHCP DNS，未读 Setup 的手动 DNS | 原有夹具仅含 DHCP DNS | 手动覆盖与移除的单元测试、VM 最简/守护双配置 DNS 改变；只过滤本运行时 fake DNS，避免自身覆盖成为上游 |
 | 2026-12-01 | 检测页暴露 ECH/HTTP3 不兼容、UDP 能力不透明 | 本地 DNS 统一置空 HTTPS；TCP 检测被用于 UDP；出口地址族与逐包路径未统一，relay 换跳仍可复用旧出口结果 | 只验证 TCP 守护和首包路径，没有跨协议/代次与链路身份测试 | HTTPS 线包、STUN 事务与源地址、真实 SOCKS UDP 后续包、换网/换跳/过期/重载；VM 物理抓包与失败回退；结构化能力与 UI 往返 |
 | 2026-12-01 | 已安装 Muse 却显示通用图标 | 预设只带域名，未登记实际 `com.meta.endo` 应用标识 | 缺少已安装 Muse 的包标识和图标查找检查 | 实际 Info.plist/签名核实、预设/共享清单/旧守护升级、系统图标测试与浅深色截图 |
 | 2026-12-01 | 全局出口显示当前配置未选节点，空范围可变成全选 | 全局列表枚举全部出站，未读 use=* 的范围结果；Rust/Swift 把空节与缺省混淆 | 仅测 use=*，未覆盖全局与停机列表，空范围没有往返测试 | 部分/空/缺省、订阅身份与链路、旧选择失效、运行 API/停机预览；VM 重载与拒绝范围外选择 |
@@ -209,17 +222,17 @@
 
 | 类别 | 内容 | 状态 |
 | --- | --- | --- |
-| 同一判断多处写 | 网络变化在内核、应用、系统扩展三处各自检测 | 已核实，待收成内核判定 |
-| 同一判断多处写 | 隧道网卡前缀：内核 7 种，系统扩展 4 种 | 已核实，待收回内核 |
-| 同一判断多处写 | 上游 DNS 在系统扩展里由 Swift 读取 | 已核实，待收回内核 |
-| 同一判断多处写 | 应用直接读主网络服务（`SystemProxy.hasPrimaryService`） | 已核实，待评估是否改读内核或登记为后备 |
+| 同一判断多处写 | 网络变化在内核、应用、系统扩展三处各自检测 | 已收归：应用读 netstate 事件/轮询，NWPath 仅后备；NE 恢复决定在 Rust |
+| 同一判断多处写 | 隧道网卡前缀：内核 7 种，系统扩展 4 种 | 已收归，NE FFI 与源码唯一来源检查 |
+| 同一判断多处写 | 上游 DNS 在系统扩展里由 Swift 读取 | 已收归，NE FFI 与源码唯一来源检查 |
+| 同一判断多处写 | 应用直接读主网络服务（`SystemProxy.hasPrimaryService`） | 已收归，运行时读 primary_service，API 不可用/旧内核/启动前后备 |
 | 挂在无关条件上 | 维护循环 | 已修（2026-11-30） |
-| 挂在无关条件上 | 其余定时任务与后台工作 | 待盘点 |
-| 两后端差异 | 第 3.2 节最后一行的各项 | 待核对 |
+| 挂在无关条件上 | 其余定时任务与后台工作 | 扫描登记见 `resources/network-audit.json`；闭包指纹变更门禁 `scripts/ci/network_inventory.py`。本轮修复规则刷新退休与三个自动入口，索引不是全仓安全证明 |
+| 两后端差异 | 第 3.2 节的路由例外、ICMP、MITM、局域网监听 | 已按所有者核对代码路径，沙盒/系统实际效果保留专用机验收 |
 | 生命周期与收尾 | 崩溃、强制结束、休眠时系统网络是否还原 | 虚拟机验证了一部分（T-86），真机待验 |
 | 时机与并发 | 唤醒瞬间、多个定时任务同时到期、重载与换网同时发生 | 待在网络实验室里造 |
 | 平台行为 | 手动配置 IPv6 的路由器只在全局 IPv6 状态里（已处理）；本地网络隐私；沙盒；macOS 升级后的变化 | 只能实测，进网络实验室 |
-| 显示与实际不一致 | 界面上的“已生效”类状态 | 待盘点；自检上线后由内核实际状态对照 |
+| 显示与实际不一致 | 界面上的“已生效”类状态 | capability/self_checks 接收所有者证据；Helper 不再以意图文件报告生效；未实测后端仍标 unknown，不以偏好冒充实际 |
 | 权限与安全边界 | 辅助程序、netops 白名单、降权 | 有审查记录，真机待验 |
 | 发布与升级 | 未公证；配置与节点库的版本迁移缺成套测试 | 待做 |
 | 验证能力 | CI 自 2026-11-07 停止；测试矩阵未执行；没有可控的网络环境 | `architecture.md` 路线第 0、2 阶段 |

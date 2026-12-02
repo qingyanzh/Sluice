@@ -998,3 +998,26 @@ fn global_nodes_follow_explicit_scope_and_empty_is_not_all() {
     assert_eq!(final_node.global_options(),vec!["DIRECT","REJECT"]);
     assert_eq!(final_node.global_policy(),"REJECT","removing a proxy from scope must not silently turn its default into DIRECT");
 }
+
+    #[tokio::test]
+    async fn retiring_a_router_cancels_inflight_rule_refresh_even_when_the_old_set_is_owned() {
+        use tokio::io::AsyncWriteExt;
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let text=format!("[Rule]\nRULE-SET,http://{}/rules,DIRECT\nFINAL,DIRECT\n",listener.local_addr().unwrap());
+        let cfg=Config::parse(&text).unwrap();
+        let router=Arc::new(Router::new(&cfg).unwrap());
+        let set=router.rule_sets()[0].clone();
+        let root=crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-rule-retirement-{}",rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let path=root.join("profile.conf");std::fs::write(&path,&text).unwrap();
+        router.maintenance.spawn(crate::ruleset::refresh_loop(router.rule_sets(),Duration::from_millis(10),
+            path.to_string_lossy().into_owned(),|| async {}));
+        let (mut stream,_)=tokio::time::timeout(Duration::from_secs(2),listener.accept()).await.unwrap().unwrap();
+        router.retire();
+        let body="DOMAIN,retired.invalid\n";
+        let _=stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await;
+        drop(stream);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(set.status.lock().entries,0,"a reply after retirement must not publish into the retained old resource");
+        assert!(tokio::time::timeout(Duration::from_millis(80),listener.accept()).await.is_err(),"retired jobs must not start another download");
+    }

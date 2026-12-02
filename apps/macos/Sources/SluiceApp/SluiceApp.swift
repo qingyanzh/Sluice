@@ -129,6 +129,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 let satisfied = path.status == .satisfied
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    // NWPath is only the startup/old-core fallback. The running core
+                    // owns network changes, including DNS and physical-interface state.
+                    if let core = self.core, core.state == .running, core.coreConnectivity != nil { return }
                     let previous = self.physicalPaths[name]
                     self.physicalPaths[name] = signature
                     if let connected = self.physicalAvailability.update(name, connected: satisfied) {
