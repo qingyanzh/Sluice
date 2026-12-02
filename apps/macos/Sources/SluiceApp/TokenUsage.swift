@@ -429,6 +429,7 @@ actor TokenLogScanner {
     /// Every event of the last `horizon`, per tool, with Claude's repeated messages counted once:
     /// from the logs still on disk, and from the ledger for logs that are gone.
     func scan(now: Date = .now) -> [TokenTool: [TokenEvent]] {
+        guard !Task.isCancelled else { return [:] }
         let since = now.addingTimeInterval(-horizon)
         let signedIn = logins()
         var stored = ledger ?? ledgerURL.map(TokenLedger.load) ?? TokenLedger()
@@ -436,6 +437,7 @@ actor TokenLogScanner {
         var found: [(root: Root, url: URL, key: String)] = []
         var present = Set<String>()
         for root in roots {
+            guard !Task.isCancelled else { return [:] }
             for url in logs(in: root.directory, since: since) {
                 let key = TokenLedger.key(url, tool: root.tool)
                 // The same session in two places (moved while being read): the first one counts.
@@ -461,6 +463,7 @@ actor TokenLogScanner {
             result[tool, default: []] += TokenLedger.events(file)
         }
         for (root, url, key) in found {
+            guard !Task.isCancelled else { return [:] }
             var counted: [TokenEvent] = []
             let parsed = read(url, tool: root.tool, since: since, logins: signedIn, now: now)
             let attribution = TokenLedger.preservingAttribution(parsed, from: stored.files[key], tool: root.tool)
@@ -488,6 +491,7 @@ actor TokenLogScanner {
                 next.files[key] = file
             }
         }
+        guard !Task.isCancelled else { return [:] }
         if next != ledger, let ledgerURL { next.save(ledgerURL) }
         ledger = next
         // The ledger owns historical usage; parser state is needed only for current paths.
@@ -508,6 +512,7 @@ actor TokenLogScanner {
                                                         options: [.skipsHiddenFiles]) else { return [] }
         var found: [URL] = []
         for case let url as URL in walk where url.pathExtension == "jsonl" {
+            guard !Task.isCancelled else { return [] }
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   (values.contentModificationDate ?? .distantPast) >= since else { continue }
             found.append(url)
@@ -535,6 +540,7 @@ actor TokenLogScanner {
             let markers = tool == .codex ? TokenLogParser.codexMarkers : TokenLogParser.claudeMarkers
             // Stop at the size observed above, even if a busy session keeps growing.
             while state.offset < size {
+                guard !Task.isCancelled else { return [] }
                 guard let chunk = try handle.read(upToCount: min(Self.readChunkSize, size - state.offset)), !chunk.isEmpty else { break }
                 var start = chunk.startIndex
                 while start < chunk.endIndex {

@@ -293,36 +293,40 @@ impl AnyTlsServer {
         }
         let (app, mut side) = pipe_pair();
         let server = self.clone();
+        let closed = side.tx.clone();
         tokio::spawn(async move {
-            let packet = loop {
-                let packet = tokio::select! {
-                    _ = side.tx.closed() => return,
-                    packet = side.rx.recv() => match packet { Some(p) => p, None => return },
+            let run = async move {
+                let packet = loop {
+                    let packet = tokio::select! {
+                        _ = side.tx.closed() => return,
+                        packet = side.rx.recv() => match packet { Some(p) => p, None => return },
+                    };
+                    if packet.data.len() > u16::MAX as usize {
+                        continue;
+                    }
+                    break packet;
                 };
-                if packet.data.len() > u16::MAX as usize {
-                    continue;
+                let result = async {
+                    let mut stream = server
+                        .connect(&Target::new("sp.v2.udp-over-tcp.arpa", 0))
+                        .await?;
+                    // The request uses SOCKS address tags; subsequent packets use UoT tags.
+                    let mut header = vec![0]; // isConnect=false
+                    packet.addr.write_socks_addr(&mut header)?;
+                    stream.write_all(&header).await?;
+                    stream
+                        .write_all(&crate::udp::uot_frame(&packet.addr, &packet.data)?)
+                        .await?;
+                    stream.flush().await?;
+                    crate::udp::over_stream(stream, crate::udp::Framing::Uot, side.rx, side.tx, true);
+                    Ok::<_, anyhow::Error>(())
                 }
-                break packet;
+                .await;
+                if let Err(e) = result {
+                    log::debug!("AnyTLS UDP {}: {e:#}", packet.addr);
+                }
             };
-            let result = async {
-                let mut stream = server
-                    .connect(&Target::new("sp.v2.udp-over-tcp.arpa", 0))
-                    .await?;
-                // The request uses SOCKS address tags; subsequent packets use UoT tags.
-                let mut header = vec![0]; // isConnect=false
-                packet.addr.write_socks_addr(&mut header)?;
-                stream.write_all(&header).await?;
-                stream
-                    .write_all(&crate::udp::uot_frame(&packet.addr, &packet.data)?)
-                    .await?;
-                stream.flush().await?;
-                crate::udp::over_stream(stream, crate::udp::Framing::Uot, side.rx, side.tx, true);
-                Ok::<_, anyhow::Error>(())
-            }
-            .await;
-            if let Err(e) = result {
-                log::debug!("AnyTLS UDP {}: {e:#}", packet.addr);
-            }
+            tokio::select! { _ = closed.closed() => {}, _ = run => {} }
         });
         Ok(app)
     }
@@ -334,24 +338,28 @@ impl AnyTlsServer {
         let server = self.isolated();
         let mut stream = crate::transport::through(wire, server.connect(&Target::new("sp.v2.udp-over-tcp.arpa", 0))).await?;
         let (app, mut side) = pipe_pair();
+        let closed = side.tx.clone();
         tokio::spawn(async move {
-            let packet = loop {
-                let packet = tokio::select! {
-                    _ = side.tx.closed() => return,
-                    packet = side.rx.recv() => match packet { Some(p) => p, None => return },
+            let run = async move {
+                let packet = loop {
+                    let packet = tokio::select! {
+                        _ = side.tx.closed() => return,
+                        packet = side.rx.recv() => match packet { Some(p) => p, None => return },
+                    };
+                    if packet.data.len() <= u16::MAX as usize { break packet; }
                 };
-                if packet.data.len() <= u16::MAX as usize { break packet; }
+                let result = async {
+                    let mut header = vec![0];
+                    packet.addr.write_socks_addr(&mut header)?;
+                    stream.write_all(&header).await?;
+                    stream.write_all(&crate::udp::uot_frame(&packet.addr, &packet.data)?).await?;
+                    stream.flush().await?;
+                    crate::udp::over_stream(stream, crate::udp::Framing::Uot, side.rx, side.tx, true);
+                    Ok::<_, anyhow::Error>(())
+                }.await;
+                if let Err(e) = result { log::debug!("AnyTLS relay UDP {}: {e:#}", packet.addr); }
             };
-            let result = async {
-                let mut header = vec![0];
-                packet.addr.write_socks_addr(&mut header)?;
-                stream.write_all(&header).await?;
-                stream.write_all(&crate::udp::uot_frame(&packet.addr, &packet.data)?).await?;
-                stream.flush().await?;
-                crate::udp::over_stream(stream, crate::udp::Framing::Uot, side.rx, side.tx, true);
-                Ok::<_, anyhow::Error>(())
-            }.await;
-            if let Err(e) = result { log::debug!("AnyTLS relay UDP {}: {e:#}", packet.addr); }
+            tokio::select! { _ = closed.closed() => {}, _ = run => {} }
         });
         Ok(app)
     }
@@ -1036,6 +1044,24 @@ mod tests {
         assert!(PaddingScheme::parse(&vec![b'x'; MAX_PADDING_SCHEME + 1]).is_err());
         let scheme = PaddingScheme::parse(plan(&["65535-65535"; 3].join(",")).as_bytes()).unwrap();
         assert!(scheme.apply(1, b"payload").iter().map(Vec::len).sum::<usize>() <= MAX_PADDING_WRITE);
+    }
+
+    #[tokio::test]
+    async fn closing_udp_cancels_a_silent_initial_tls_handshake() {
+        let (wires, mut incoming) = mpsc::unbounded_channel::<BoxStream>();
+        let transport = Transport::anytls("127.0.0.1".into(), 443, Some("localhost".into()), true, &[], false, None)
+            .unwrap().with_test_wire(wires);
+        let server = AnyTlsServer::new(transport, "secret", true);
+        let pipe = server.open_udp().await.unwrap();
+        pipe.tx.send(Packet { addr: Target::new("fixture.invalid", 53), data: vec![1] }).await.unwrap();
+        let mut remote = incoming.recv().await.unwrap();
+        let mut bytes = [0; 4096];
+        assert!(remote.read(&mut bytes).await.unwrap() > 0, "TLS handshake began");
+        drop(pipe);
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while remote.read(&mut bytes).await.unwrap() != 0 {}
+        }).await.expect("closing the association must close its pending TLS socket");
+        assert!(server.client.sessions.lock().is_empty());
     }
 
     struct Peer {

@@ -8,7 +8,8 @@ func shellQuote(_ s: String) -> String {
 
 /// Runs a command and returns (status, combined output).
 func runTool(_ path: String, _ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil) async -> (Int32, String) {
-    await Task.detached(priority: .utility) {
+    let cancellation = ToolCancellation()
+    let worker = Task.detached(priority: .utility) { () -> (Int32, String) in
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -17,7 +18,7 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
         p.standardOutput = pipe
         p.standardError = pipe
         do {
-            try p.run()
+            try cancellation.launch(p)
             let expiry = ToolExpiry()
             let watchdog = DispatchWorkItem {
                 guard p.isRunning else { return }
@@ -33,12 +34,43 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
             // deadlock once check/diagnostics output fills the pipe buffer.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
+            if cancellation.cancelled { return (130, "操作已取消") }
             if expiry.expired { return (124, "操作超时，已停止配置检查，请检查订阅或规则集是否可访问后重试") }
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch {
+            if cancellation.cancelled { return (130, "操作已取消") }
             return (Int32(-1), error.localizedDescription)
         }
-    }.value
+    }
+    return await withTaskCancellationHandler {
+        await worker.value
+    } onCancel: {
+        cancellation.cancel()
+        worker.cancel()
+    }
+}
+
+private final class ToolCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var process: Process?
+    var cancelled: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func launch(_ process: Process) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped else { throw CancellationError() }
+        self.process = process
+        try process.run()
+    }
+    func cancel() {
+        lock.lock(); stopped = true
+        let child = process
+        lock.unlock()
+        guard let child, child.isRunning else { return }
+        child.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
+    }
 }
 
 private final class ToolExpiry: @unchecked Sendable {

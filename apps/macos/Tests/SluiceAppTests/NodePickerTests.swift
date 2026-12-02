@@ -4,6 +4,28 @@ import XCTest
 @testable import SluiceApp
 
 @MainActor final class NodePickerTests: XCTestCase {
+    func testRetiredExitMeasurementCannotFinishOrOverwriteItsReplacement() async {
+        let measurement = ExitMeasurement()
+        var replies: [CheckedContinuation<(String, NodeExit?, String?), Never>] = []
+        let lookup: @MainActor @Sendable (String) async -> (String, NodeExit?, String?) = { _ in
+            await withCheckedContinuation { replies.append($0) }
+        }
+        let api = APIClient(port: 1)
+        let first = Task { await measurement.measure(["same"], api: api, guardName: nil, family: nil, allowed: [], lookup: lookup) }
+        while replies.count < 1 { await Task.yield() }
+        first.cancel()
+        let second = Task { await measurement.measure(["same"], api: api, guardName: nil, family: nil, allowed: [], lookup: lookup) }
+        while replies.count < 2 { await Task.yield() }
+        replies[0].resume(returning: ("same", nil, "old error"))
+        await first.value
+        XCTAssertEqual(measurement.phase, .measuring)
+        XCTAssertTrue(measurement.results[0].running)
+        XCTAssertNil(measurement.results[0].error)
+        replies[1].resume(returning: ("same", nil, "new error"))
+        await second.value
+        XCTAssertEqual(measurement.phase, .results)
+        XCTAssertEqual(measurement.results[0].error, "new error")
+    }
     private let config = """
     [General]
     http-listen = 127.0.0.1:6152

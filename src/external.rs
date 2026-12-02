@@ -84,12 +84,50 @@ struct Running {
     started: Instant,
 }
 
+impl Running {
+    /// Observe exit without reaping: the group id must remain ours until Drop has
+    /// signalled every descendant, including when a launcher exits before them.
+    fn status(&self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        use std::os::unix::process::ExitStatusExt;
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let result = unsafe { libc::waitid(libc::P_PID, self.child.id(), &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+        if result != 0 { return Err(std::io::Error::last_os_error()); }
+        if info.si_signo == 0 { return Ok(None); }
+        #[cfg(target_os = "macos")]
+        let status = info.si_status;
+        #[cfg(not(target_os = "macos"))]
+        let status = unsafe { info.si_status() };
+        let raw = match info.si_code {
+            libc::CLD_EXITED => status << 8,
+            libc::CLD_DUMPED => status | 0x80,
+            _ => status,
+        };
+        Ok(Some(std::process::ExitStatus::from_raw(raw)))
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         // Its whole group: a launcher script and what it started.
         let pid = self.child.id() as libc::pid_t;
         unsafe { libc::killpg(pid, libc::SIGTERM); }
-        let _ = self.child.try_wait();
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < deadline {
+            // Keep the child's identity reserved until the group has been signalled:
+            // reaping early could let the OS reuse its PID for an unrelated group.
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Descendants may still hold the SOCKS port or output pipes even when the
+        // group leader accepted TERM. End the entire owned group before reaping.
+        unsafe { libc::killpg(pid, libc::SIGKILL); }
+        let reap_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < reap_deadline => std::thread::sleep(Duration::from_millis(10)),
+                result => { warn!("external program {pid} did not reap after KILL: {result:?}"); break; }
+            }
+        }
     }
 }
 
@@ -99,12 +137,18 @@ static RUNNING: LazyLock<Mutex<HashMap<Program, Running>>> = LazyLock::new(Defau
 fn start(program: &Program) -> Result<bool> {
     let mut running = RUNNING.lock();
     if let Some(r) = running.get_mut(program) {
-        match r.child.try_wait() {
-            Ok(None) => return Ok(false),
-            Ok(Some(status)) if r.started.elapsed() < QUICK_EXIT => {
+        match r.status().with_context(|| format!("inspect external program {}", program.exec))? {
+            None => return Ok(false),
+            Some(status) if r.started.elapsed() < QUICK_EXIT => {
                 bail!("external program {} exited ({status}) right after starting; not starting it again yet", program.exec);
             }
-            _ => { running.remove(program); }
+            _ => {
+                let stale = running.remove(program);
+                drop(running);
+                drop(stale);
+                // Another request may have started it while cleanup waited.
+                return start(program);
+            }
         }
     }
     let mut command = Command::new(&program.exec);
@@ -139,7 +183,7 @@ fn start(program: &Program) -> Result<bool> {
 }
 
 fn exited(program: &Program) -> Option<std::process::ExitStatus> {
-    RUNNING.lock().get_mut(program).and_then(|r| r.child.try_wait().ok().flatten())
+    RUNNING.lock().get(program).and_then(|r| r.status().ok().flatten())
 }
 
 /// Ends the programs no node of the new profile names.
@@ -186,6 +230,28 @@ fn join_arg(arg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_reaps_a_program_that_ignores_term() {
+        use std::io::BufRead;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"])
+            .stdout(Stdio::piped()).stderr(Stdio::null());
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        // A real readiness message proves TERM was ignored before Drop runs.
+        let mut ready = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let before = Instant::now();
+        drop(Running { child, started: before });
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        // Always reclaim the test process, also when the pre-fix assertion fails.
+        unsafe { libc::killpg(pid, libc::SIGKILL); libc::waitpid(pid, std::ptr::null_mut(), 0); }
+        assert!(!alive, "retired programs must be terminated and reaped, even if TERM is ignored");
+        assert!(before.elapsed() < Duration::from_secs(3));
+    }
 
     #[test]
     fn args_split_like_a_shell_without_expansion() {

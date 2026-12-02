@@ -2,6 +2,15 @@ import XCTest
 @testable import SluiceApp
 
 @MainActor final class HelperRecoveryTests: XCTestCase {
+    func testCancellationIsNotAReasonToRepairHelperRegistration() async {
+        var repairs = 0
+        do {
+            try await HelperRecovery.ensure(check: { throw CancellationError() }, repair: { repairs += 1 },
+                first: .zero, within: .zero, pause: .zero)
+            XCTFail("cancellation must propagate")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(repairs, 0)
+    }
     func testTimedOutRequestDoesNotCancelOtherRepliesAndIgnoresItsLateReply() async throws {
         async let slow: Int = HelperClient.awaitReply(timeout: 0.02) { reply in
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.08) { reply(.success(1)) }
