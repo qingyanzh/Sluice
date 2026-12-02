@@ -2723,10 +2723,24 @@
         ],
         [
           "async",
-          "reload",
-          "Task { error = await core.generateMitmCertificate(); certificate = MitmCertificate.state(); busy = false }",
+          "file",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
           1,
-          "e972f1e4f6b64eb1d4531499f17fc9911c8f56cb34bd7d9be3993f1149f33a8a"
+          "f0a12d105b34de8bd94ce0dc86ddbeb484c228935d2c0b869757e51d3d8c875c"
+        ],
+        [
+          "async",
+          "reload",
+          ".task(id: core.configPath) { certificate = certificateState() }",
+          1,
+          "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
+        ],
+        [
+          "async",
+          "reload",
+          "Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }",
+          1,
+          "e887ad6ea339e49e96e83a86a010ce932629dbccb0d815eed5599e0a86fddbe6"
         ]
       ]
     },

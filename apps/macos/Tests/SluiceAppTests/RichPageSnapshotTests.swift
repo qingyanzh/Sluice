@@ -7,7 +7,12 @@ import XCTest
 /// nodes, a handful of groups), written as images when SLUICE_ACTION_SNAPSHOTS names a folder.
 final class RichPageSnapshotTests: XCTestCase {
     @MainActor func testRichPageSnapshots() throws {
-        guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTION_SNAPSHOTS"] else { return }
+        guard SnapshotBaseline.exportFolder != nil || SnapshotBaseline.retinaFolder != nil else { return }
+        if try SnapshotBaseline.runIsolated("RichPageSnapshotTests/testRichPageSnapshots", in: Self.self) { return }
+        let restore = SnapshotBaseline.prepare()
+        defer { restore() }
+        let appearance = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = appearance }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -83,17 +88,17 @@ final class RichPageSnapshotTests: XCTestCase {
         ]
         let width = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 1100
         for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for (name, page) in pages where filter.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
-                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).foregroundStyle(DS.ink).background(DS.page))
+                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 760),
                                       styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host
-                for _ in 0..<8 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                SnapshotBaseline.settle(host)
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
-                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("page-\(name)\(dark ? "-dark" : "").png"))
+                try SnapshotBaseline.check(bitmap, name: "page-\(name)-width-\(Int(width))\(dark ? "-dark" : "")", compare: false)
                 window.contentView = nil
             }
         }

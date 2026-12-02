@@ -2,6 +2,22 @@ import XCTest
 @testable import SluiceApp
 
 final class ConfigurationPagesLocalizationTests: XCTestCase {
+    func testEnglishLanguageDecisionRequiresTheAppsEnglishResources() {
+        if Localization.isEnglish {
+            XCTAssertNotEqual(L("系统代理"), "系统代理", "English metadata from a test host must not make Chinese pages use English-only derived labels")
+        }
+    }
+
+    func testAnEnglishAppBundleStillUsesItsTranslation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("en.lproj"), withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": "test.sluice.\(UUID().uuidString)", "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en"]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: root.appendingPathComponent("Info.plist"))
+        try PropertyListSerialization.data(fromPropertyList: ["系统代理": "System Proxy"], format: .xml, options: 0)
+            .write(to: root.appendingPathComponent("en.lproj/Localizable.strings"))
+        XCTAssertTrue(Localization.usesEnglish(in: try XCTUnwrap(Bundle(url: root))))
+    }
     func testEnglishConfigurationPageCopyIsAvailable() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

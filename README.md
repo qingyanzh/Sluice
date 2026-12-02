@@ -139,6 +139,10 @@ ECH-hidden SNI and native QUIC v2 termination remain outside this support.
 
 ## macOS app
 
+Node source summaries keep their node count, health totals and subscription quota readable
+in narrow windows by moving the details onto separate rows. Unbundled development builds
+use Chinese derived labels unless the app's English translation resources are available.
+
 Dialog text fields, multiline inputs and selectors share a quiet cool-grey surface in light
 and dark mode. Hover strengthens the edge, keyboard focus uses a sapphire outline, and
 disabled controls dim consistently. Field-specific validation keeps its explanation and

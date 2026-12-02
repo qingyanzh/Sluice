@@ -9,13 +9,9 @@ import SluiceCodexShared
 final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
         guard SnapshotBaseline.active else { return }
-        // Match SluiceApp.init: legacy scrollers otherwise reserve 17 pt and reflow grids.
-        // Use a process-only domain so this fixture never changes the user's preferences.
-        let scrollPreferences = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        var snapshotPreferences = scrollPreferences
-        snapshotPreferences["AppleShowScrollBars"] = "WhenScrolling"
-        UserDefaults.standard.setVolatileDomain(snapshotPreferences, forName: UserDefaults.argumentDomain)
-        defer { UserDefaults.standard.setVolatileDomain(scrollPreferences, forName: UserDefaults.argumentDomain) }
+        if try SnapshotBaseline.runIsolated("PageSnapshotTests/testPageSnapshots", in: Self.self) { return }
+        let restore = SnapshotBaseline.prepare()
+        defer { restore() }
         let appearance = NSApplication.shared.appearance
         defer { NSApplication.shared.appearance = appearance }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -72,6 +68,8 @@ final class PageSnapshotTests: XCTestCase {
         _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: morning)
         _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: morning.addingTimeInterval(60))
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
+        let pageWidth = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 820
+        let widthSuffix = pageWidth == 820 ? "" : "-width-\(Int(pageWidth))"
         func included(_ name: String) -> Bool {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
         }
@@ -86,6 +84,11 @@ final class PageSnapshotTests: XCTestCase {
             ("guard", AnyView(EgressGuardPage())),
             ("logs", AnyView(LogsView())),
             ("dns", AnyView(DNSView())),
+            ("rule-sets", AnyView(RuleSetsView())),
+            ("modules", AnyView(ModulesView())),
+            ("scripts", AnyView(ScriptsView())),
+            ("rewrite", AnyView(RewriteView(certificateState: { .missing }))),
+            ("proxy-service", AnyView(ProxyServicePage())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
             // Not the extension installed on this Mac, nor its token logs: no extension at a fixed
@@ -101,7 +104,7 @@ final class PageSnapshotTests: XCTestCase {
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
             ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620))),
-        ] + (SnapshotBaseline.retinaFolder == nil ? [] : [
+        ] + (SnapshotBaseline.retinaFolder == nil || pageWidth != 820 ? [] : [
             // The whole window, for review only (it shows this Mac's own network, so it is never
             // recorded or compared): the sidebar, the page and how they sit together.
             ("window", AnyView(MainView().frame(width: 1180, height: 760))),
@@ -213,7 +216,7 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environment(core).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
+            let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
             let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
@@ -230,15 +233,15 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
-            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640),
+            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(dark ? "-dark" : "")", compare: name != "window")
+            try SnapshotBaseline.check(bitmap, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")", compare: name != "window")
             window.contentView = nil
         }
         }

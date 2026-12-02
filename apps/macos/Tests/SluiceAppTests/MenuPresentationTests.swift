@@ -94,10 +94,11 @@ final class MenuPresentationTests: XCTestCase {
     func testApplicationFilterCountsAndUnknownApplication() {
         let names: [String?] = ["WeChat", " WeChat ", "Safari", nil, "  "]
         let counts = ApplicationRequestFilter.counts(names)
-        XCTAssertEqual(counts.first { $0.id == "WeChat" }?.count, 2)
+        let weChat = Localization.isEnglish ? "WeChat" : "微信"
+        XCTAssertEqual(counts.first { $0.id == weChat }?.count, 2)
         XCTAssertEqual(counts.first { $0.id == "未识别应用" }?.count, 2)
-        XCTAssertTrue(ApplicationRequestFilter.admits(" WeChat ", selected: "WeChat"))
-        XCTAssertFalse(ApplicationRequestFilter.admits("Safari", selected: "WeChat"))
+        XCTAssertTrue(ApplicationRequestFilter.admits(" WeChat ", selected: weChat))
+        XCTAssertFalse(ApplicationRequestFilter.admits("Safari", selected: weChat))
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: "未识别应用"))
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: nil))
     }

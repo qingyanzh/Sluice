@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 import XCTest
 
@@ -40,6 +41,56 @@ enum SnapshotBaseline {
         recording || exportFolder != nil || retinaFolder != nil || FileManager.default.fileExists(atPath: directory.path)
     }
 
+    /// AppKit and SwiftUI cache scroll metrics on first use. Render in a fresh XCTest
+    /// process so unrelated layout tests cannot choose a different adaptive grid width.
+    @MainActor static func runIsolated(_ test: String, in testCase: AnyClass,
+                                       file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
+        let marker = "SLUICE_SNAPSHOT_RENDER \(test)"
+        if ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_CHILD"] == "1" {
+            print(marker)
+            return false
+        }
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-snapshot-\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["xctest", "-AppleShowScrollBars", "WhenScrolling", "-XCTest", "SluiceAppTests.\(test)",
+                             Bundle(for: testCase).bundleURL.path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["SLUICE_SNAPSHOT_CHILD"] = "1"
+        process.environment = environment
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let deadline = Date().addingTimeInterval(120)
+        while process.isRunning && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        if process.isRunning {
+            process.terminate()
+            let grace = Date().addingTimeInterval(1)
+            while process.isRunning && Date() < grace { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+            XCTFail("snapshot renderer timed out; see \(log.path)", file: file, line: line)
+        } else {
+            XCTAssertEqual(process.terminationStatus, 0, "snapshot renderer failed; see \(log.path)", file: file, line: line)
+            XCTAssertTrue(try String(contentsOf: log, encoding: .utf8).contains(marker),
+                          "snapshot test was not selected; see \(log.path)", file: file, line: line)
+        }
+        return true
+    }
+
+    /// Install before the first AppKit control, including dialog-only test runs.
+    @MainActor static func prepare() -> () -> Void {
+        let defaults = UserDefaults.standard
+        let previous = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        var values = previous
+        values["AppleShowScrollBars"] = "WhenScrolling"
+        defaults.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
+        return { defaults.setVolatileDomain(previous, forName: UserDefaults.argumentDomain) }
+    }
+
     /// No animations: an image taken halfway through a fade or a move differs on every run.
     static func still(_ transaction: inout Transaction) {
         transaction.disablesAnimations = true
@@ -49,8 +100,16 @@ enum SnapshotBaseline {
     /// Lays `view` out until its fitting size stays the same for two rounds (text views settle
     /// their height over a few run-loop turns), at most about three seconds.
     @MainActor static func settle(_ view: NSView) {
+        // AppKit caches the preferred style when the first scroll view is created.
+        // Another test may get there before this fixture's volatile defaults. Match
+        // the app's overlay setting on these private views, never on system preferences.
+        func overlays(_ node: NSView) {
+            if let scroll = node as? NSScrollView { scroll.scrollerStyle = .overlay }
+            node.subviews.forEach(overlays)
+        }
         var last = NSSize.zero, steady = 0
         for _ in 0..<60 {
+            overlays(view)
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             let size = view.fittingSize

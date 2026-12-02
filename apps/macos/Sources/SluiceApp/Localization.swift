@@ -9,8 +9,15 @@ enum Localization {
     /// The language the app was launched in.
     /// An unbundled development build has no localizations and would read as English while
     /// every string stays Chinese; only a bundle that ships English can be English.
-    static let isEnglish = Bundle.main.localizations.contains { $0.hasPrefix("en") }
-        && Bundle.main.preferredLocalizations.first?.hasPrefix("en") == true
+    static let isEnglish = usesEnglish(in: .main)
+
+    static func usesEnglish(in bundle: Bundle) -> Bool {
+        bundle.localizations.contains { $0.hasPrefix("en") }
+            && bundle.preferredLocalizations.first?.hasPrefix("en") == true
+            // An XCTest host has English metadata without the app's translations.
+            // Derived labels must use the same language as the page's actual strings.
+            && bundle.localizedString(forKey: "系统代理", value: nil, table: "Localizable") != "系统代理"
+    }
 
     private static let table: [String: String] = {
         guard isEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),

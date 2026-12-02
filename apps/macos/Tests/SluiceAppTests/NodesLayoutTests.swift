@@ -17,6 +17,17 @@ final class NodesLayoutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        let nodes = (0..<28).map { NodeRecord(line: "HK\($0) = trojan, example.com, 443, password=x", id: "node\($0)", section: "Proxy") }
+        let status = SubscriptionStatus(group: "RESIP", url: "x", download: 223_870_000_000, total: 378_170_000_000, expire: 1_830_000_000)
+        let summary = NodeSectionHeader(title: "RESIP", nodes: nodes,
+                                        latency: { $0.id == "node0" ? -1 : 120 }, icon: "globe", status: status)
+            .environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN"))
+        let header = NSHostingController(rootView: summary)
+        let wide = header.sizeThatFits(in: CGSize(width: 900, height: 1000))
+        let narrow = header.sizeThatFits(in: CGSize(width: 330, height: 1000))
+        XCTAssertLessThanOrEqual(narrow.width, 330)
+        XCTAssertGreaterThan(narrow.height, wide.height + 20, "health and quota must wrap rather than collapse into dots")
+        XCTAssertFalse(core.isMeasuringLatency)
         let view = NodesView(intent: .constant(nil)).environment(core).foregroundStyle(DS.ink).background(DS.page)
         for width in [900 - DS.sidebarWidth, 1000] {
             // Offered exactly this width, the page must not come back wider.

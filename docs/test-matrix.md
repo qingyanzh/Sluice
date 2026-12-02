@@ -15,12 +15,24 @@
 | `cd apps/macos && swift test` | 应用逻辑：接管事务（`TakeoverTransitionTests`、`TakeoverLifecycleTests`、`TakeoverInteractionTests`）、系统代理状态（`SystemTests`）、辅助程序提示与恢复（`HelperPromptTests`、`HelperRecoveryTests`）、菜单布局与测速状态（`MenuColumnLayoutTests`、`MenuPresentationTests`、`MenuLatencyControlTests`、`MenuBarTests`）、配置编辑与往返（`StructuredConfigTests`、`StructuredEditorRoundTripTests`、`ConfigBatchEditingTests`）、本地配置管理（`ProfileStoreTests`、`ProfileDirectoryMonitorTests`）、订阅与策略组、链式节点（`ProxyChainTests`）、IP 检测与 IPv6（`NetworkFeatureTests`）、应用可见性、许可证、问题提示、性能与大列表（`AppPerformanceTests`、`RulesLogsPageTests`）。 |
 | 属性测试（`cargo test` 内，`proptest`） | 随机输入对照简单模型：规则索引与逐条检查（`the_rule_index_agrees_with_checking_in_order_on_random_rules`）、fake IP 表与最近最少使用映射（`the_table_is_a_least_recently_used_map`）、守护复核与路由判断（`the_audit_agrees_with_routing_on_random_connections`）。`PROPTEST_CASES` 可加大用例数。 |
 | `scripts/fuzz.sh [秒数] [语料目录]` | 模糊测试 `fuzz/` 的六个目标：订阅正文与粘贴文本、分享链接（接受的再打印成配置行读回）、YAML 节点、配置与节点行、模块、`.mrs`/`.srs` 规则集。需 nightly 与 `cargo-fuzz`；关闭 ASan（QuickJS 的 C 代码由 Apple clang 编译，其 ASan 运行时与 Rust 的不匹配），panic、调试断言溢出与超时照样能发现；崩溃输入留在 `fuzz/artifacts/<目标>/`。 |
-| 截图对照（`swift test` 内，`PageSnapshotTests`、`DialogSnapshotTests`） | 全部页面与表单，浅色和深色，与本机录下的基准图比较（`SnapshotBaseline`）：改界面前在 `apps/macos` 里运行 `SLUICE_RECORD_SNAPSHOTS=1 swift test --filter 'PageSnapshotTests\|DialogSnapshotTests'` 录基准，改完后普通的 `swift test` 就会对照，超过 0.06% 像素不同即失败，实际图与差异图写进临时目录 `sluice-snapshots/`。基准按 macOS 大版本分目录、只存在本机（`.gitignore`），1 倍像素；没有基准时不渲染。样例数据的时间固定、渲染时关闭动画，两次运行之间只剩输入框焦点约 0.04% 的抖动；一个字的标题改动约 0.24%。`SLUICE_ACTION_SNAPSHOTS=<目录>` 照旧导出图片。 |
+| 截图对照（`swift test` 内，`PageSnapshotTests`、`DialogSnapshotTests`） | 现有页面与表单的浅深色固定样例，对照本机 `Snapshots/macos-<大版本>/` 中的 1x 基准（目录已忽略）。容差为 0.1%，单通道差值 24 以内视为抗锯齿；失败时实际图和差异图写入临时 `sluice-snapshots/`。无基准时默认不渲染；显式导出仍渲染。先保留旧基准、看原始 2x 图并确认差异原因，才用 `SLUICE_RECORD_SNAPSHOTS=1` 重录；不能只为测试通过而提高容差或重录。 |
 | `python3 -I scripts/ci/icon_buttons.py` | 只有图标的按钮、菜单、开关必须有无障碍名称（`accessibilityLabel`、`actionHelp` 或 `adaptiveAction`；`appHelp` 只给提示）。CI 与 `scripts/local-check.sh`（`a11y`）都跑。 |
 | `cd server && cargo test` | 账户服务与网关：注册登录、验证码、设备与席位、许可证令牌签名、订单与退款、管理后台、限流、数据库升级。 |
 | `scripts/local-check.sh` | 离线综合检查，依赖须已缓存；`--help` 列出各项。 |
 
-CI（`.github/workflows/ci.yml`）每次推送运行内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria（v2 和 v1.3.5）、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3、原版 Python ShadowsocksR、shadowsocks-rust 的 Shadowsocks 2022 与流加密，以及 Xray 的 Shadowsocks 2022 多用户服务端）、tun、helper、rules、mitm、subscription 套件。
+
+截图在 `apps/macos` 中运行，输出目录由调用者创建；以下路径均为隔离临时目录：
+
+```sh
+mkdir -p /tmp/sluice-ui /tmp/sluice-ui-narrow /tmp/sluice-ui-states
+SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui swift test --filter '^SluiceAppTests.(PageSnapshotTests|DialogSnapshotTests)/'
+SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-narrow SLUICE_SNAPSHOT_WIDTH=620 swift test --filter '^SluiceAppTests.PageSnapshotTests/'
+SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-states swift test --filter 'AcceptanceSnapshotTests|RichPageSnapshotTests'
+```
+
+`SLUICE_SNAPSHOT_FILTER` 可按逗号分隔的夹具名限制页面/表单。普通页面默认为 820 pt，多数据节点/策略页默认为 1100 pt，可用同一宽度变量检查 620 pt；设置窗口保留自己的 860 pt 最小宽度。`AcceptanceSnapshotTests` 导出节点/策略的空、加载、错误状态，以及请求、日志、订阅、DNS 缓存空状态，组合 620/820 pt 与浅深色。多数据与状态图仅供原图验收，AppKit 动画进度不作为确定性基准；整窗图含部分系统读数，也只导出。页面/对话框渲染通过独立 XCTest 子进程隔离全量测试的 AppKit/SwiftUI 缓存及偏好，父测试核对执行标记与退出状态，超时终止并保留日志。`SnapshotEnvironmentTests` 验证传统滚动条先初始化后的布局及偏好恢复，`NodesLayoutTests` 验证窄来源摘要分行；语言资源回归见 `ConfigurationPagesLocalizationTests`。夹具使用私有配置、偏好和固定数据，MITM 页注入证书状态，不运行真实代理/账号操作。
+
+CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试；实际启用与运行状态见 `development.md`“当前状态”，有工作流不代表已执行通过。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria（v2 和 v1.3.5）、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3、原版 Python ShadowsocksR、shadowsocks-rust 的 Shadowsocks 2022 与流加密，以及 Xray 的 Shadowsocks 2022 多用户服务端）、tun、helper、rules、mitm、subscription 套件。
 
 发布流程回归：`python3 scripts/ci/test-appcasts.py` 检查仅有两份原生安装包、空旧源及后续签名失败时保留全部旧源；`python3 scripts/ci/test-server-build.py` 检查服务端缓存复用、源码/依赖/工具链/产物变化时重验、强制重验、失败与验证中源码变化不写成功记录。`python3 scripts/ci/test-site-release.py` 用伪安装包与签名器验证实际发布脚本默认不发布模板、不拷通用包、缺少原生包时不发布更新源；官网 Node 测试确认只有 Apple 芯片与 Intel 下载入口、更新日志读取原生源。
 
@@ -67,6 +79,15 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 ### 独立协议服务端与真实订阅
 
 Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立 24／72 小时跟进见 [Linux 执行手册](muse-linux-testing.md)。交接不等于测试已运行。
+
+**当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮截图与文档工作不重新执行协议矩阵。
+
+| 证据 | 已验证范围 | 不能据此声称 |
+| --- | --- | --- |
+| macOS 2026-12-02，内核 SHA-256 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` | 两轮各 140 PASS；SSR、用户态 WireGuard/MASQUE、TrustTunnel、v2ray-plugin 等已补；该矩阵内 Snell 4/5 缺本机参考 | 优先级 1、2 修改后的工作区已重跑；Hysteria v1、juicity、sing-box 服务端的 sing-mux 或 Brutal 吞吐已由这 140 项覆盖 |
+| AnyTLS UDP 追加重复关联 | 有超时及逐包证据，官方客户端源码对照不启动 Sluice 也复现 | 稳定性已通过，或已排除独立内核问题；仍待独立 Linux 复核 |
+| 此前 Linux 138/138 | 仅证明下述历史批次与当时的参考集合 | 本轮源码、Linux 专用网络拓扑或公网环境已验收 |
+| 当前工作区 | 最新本地单元、API 与生命周期回归见 `development.md` 最新记录 | 单元夹具等同独立参考互通、原生 NE 或 24/72 小时长跑 |
 
 服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
 
