@@ -40,6 +40,12 @@ NEGATIVE_CONTROLS = {
     "mieru-mihomo-wrong-password": "mieru-mihomo",
     "ssh-wrong-host-key": "ssh-openssh",
     "masque-mtls-missing-identity": "masque-h3-mtls",
+    "hysteria1-auth-wrong": "hysteria1",
+    "hysteria1-singbox-auth-wrong": "hysteria1-singbox",
+    "hysteria1-obfs-auth-wrong": "hysteria1-obfs",
+    "juicity-wrong-password": "juicity",
+    "ss-singmux-wrong-password-singbox": "ss-singmux-padding-singbox",
+    "vmess-singmux-wrong-uuid-singbox": "vmess-singmux-h2mux-singbox",
 }
 
 
@@ -222,6 +228,7 @@ class Suite:
         self.logs = []
         self.results = []
         self.forwarders = []
+        self.reference_processes = {}
         self.cert = self.root / "cert.pem"
         self.key = self.root / "key.pem"
         self.ca = self.root / "ca.pem"
@@ -353,6 +360,7 @@ class Suite:
             start_new_session=True,
         )
         self.processes.append(process)
+        self.reference_processes[name] = process
         self.logs.append(log)
         return process
 
@@ -365,6 +373,7 @@ class Suite:
         origin=None,
         udp_origin=None,
         udp_sizes=(32, 1024, 4096),
+        process=None,
     ):
         self.nodes.append(
             dict(
@@ -375,6 +384,7 @@ class Suite:
                 origin=origin,
                 udp_origin=udp_origin,
                 udp_sizes=udp_sizes,
+                process=process,
             )
         )
 
@@ -769,6 +779,7 @@ class Suite:
         binary = self.binary("sing-box")
         if binary:
             anytls, tuic, hy, vmess = port(), port(True), port(True), port()
+            hy1 = port(True)
             cert = {
                 "enabled": True,
                 "certificate_path": str(self.cert),
@@ -784,6 +795,15 @@ class Suite:
                             "listen": "127.0.0.1",
                             "listen_port": anytls,
                             "users": [{"password": "test-secret"}],
+                            "tls": cert,
+                        },
+                        {
+                            "type": "hysteria",
+                            "listen": "127.0.0.1",
+                            "listen_port": hy1,
+                            "users": [{"auth_str": "test-secret"}],
+                            "up_mbps": 500,
+                            "down_mbps": 500,
                             "tls": cert,
                         },
                         {
@@ -811,6 +831,9 @@ class Suite:
                 },
             )
             self.spawn("singbox", [binary, "run", "-c", str(path)])
+            definition = f"hysteria, 127.0.0.1, {hy1}, auth=test-secret, up=100, down=200, sni=test.local, skip-cert-verify=true"
+            self.node("hysteria1-singbox", definition, process="singbox")
+            self.node("hysteria1-singbox-auth-wrong", definition.replace("auth=test-secret", "auth=wrong"), negative=True, process="singbox")
             self.node(
                 "hysteria2-singbox-large-udp",
                 f"hysteria2, 127.0.0.1, {hy}, password=test-secret, sni=test.local, skip-cert-verify=true",
@@ -902,6 +925,89 @@ class Suite:
                         udp_sizes=(32, 1024, 3072),
                     )
                     self.nodes[-1]["round_delay"] = 1.1
+
+    def setup_singbox_mux(self):
+        binary = self.binary("sing-box")
+        if not binary:
+            return
+        plain, padded, vmess = port(), port(), port()
+        inbounds = []
+        for name, server_port, padding in (("ss-mux", plain, False), ("ss-mux-padding", padded, True)):
+            inbounds.append(dict(type="shadowsocks", tag=name, listen="127.0.0.1",
+                                 listen_port=server_port, method="aes-256-gcm", password="test-secret",
+                                 multiplex=dict(enabled=True, padding=padding)))
+        inbounds.append(dict(type="vmess", tag="vmess-mux", listen="127.0.0.1", listen_port=vmess,
+                             users=[dict(uuid=UUID)], multiplex=dict(enabled=True)))
+        path = self.file("singbox-mux.json", dict(log=dict(level="warn"), inbounds=inbounds,
+                                                 outbounds=[dict(type="direct")]))
+        process = "singbox-mux"
+        ss = f"ss, 127.0.0.1, {plain}, encrypt-method=aes-256-gcm, password=test-secret"
+        for protocol in ("h2mux", "smux"):
+            self.node(f"ss-singmux-{protocol}-singbox", ss + f", smux=true, smux-protocol={protocol}", process=process)
+        self.node("ss-singmux-only-tcp-singbox", ss + ", smux=true, smux-only-tcp=true", process=process)
+        ss_padding = f"ss, 127.0.0.1, {padded}, encrypt-method=aes-256-gcm, password=test-secret, smux=true, smux-padding=true"
+        self.node("ss-singmux-padding-singbox", ss_padding, process=process)
+        self.node("ss-singmux-wrong-password-singbox", ss_padding.replace("password=test-secret", "password=wrong"),
+                  negative=True, process=process)
+        vm = f"vmess, 127.0.0.1, {vmess}, uuid={UUID}, smux=true"
+        for protocol in ("h2mux", "smux"):
+            self.node(f"vmess-singmux-{protocol}-singbox", vm + f", smux-protocol={protocol}", process=process)
+        self.node("vmess-singmux-wrong-uuid-singbox", vm.replace(UUID, "0f9f7b8e-2c1d-4b7a-9e43-6b8d5a1c2e77"),
+                  negative=True, process=process)
+        # Validate the actual config used, preserving the rejection as failed cases.
+        check = subprocess.run([binary, "check", "-c", str(path)], capture_output=True, timeout=15)
+        self.file("singbox-mux-check.log", (check.stdout + check.stderr).decode(errors="replace"))
+        if check.returncode:
+            for node in self.nodes:
+                if node.get("process") == process:
+                    node["reference_error"] = "sing-box rejected config; inspect singbox-mux-check.log"
+            return
+        self.spawn(process, [binary, "run", "-c", str(path)])
+
+    def setup_hysteria_v1(self):
+        binary = self.binary("hysteria1")
+        if not binary:
+            return
+        for obfs in (False, True):
+            name = "hysteria1" + ("-obfs" if obfs else "")
+            server_port = port(True)
+            config = dict(listen=f"127.0.0.1:{server_port}", cert=str(self.cert), key=str(self.key),
+                          auth=dict(mode="password", config=dict(password="test-secret")), up_mbps=500, down_mbps=500)
+            if obfs:
+                config["obfs"] = "obfs-secret"
+            path = self.file(name + ".json", config)
+            self.spawn(name, [binary, "server", "-c", str(path)])
+            definition = (f"hysteria, 127.0.0.1, {server_port}, auth=test-secret, up=100, down=200, "
+                          "sni=test.local, skip-cert-verify=true" + (", obfs=obfs-secret" if obfs else ""))
+            self.node(name, definition, process=name)
+            self.node(name + "-auth-wrong", definition.replace("auth=test-secret", "auth=wrong"), negative=True, process=name)
+
+    def setup_juicity(self):
+        binary = self.binary("juicity-server")
+        if not binary:
+            return
+        server_port = port(True)
+        config = dict(listen=f"127.0.0.1:{server_port}", users={UUID: "test-secret"}, certificate=str(self.cert),
+                      private_key=str(self.key), congestion_control="bbr", disable_outbound_udp443=False, log_level="info")
+        path = self.file("juicity-server.json", config)
+        self.spawn("juicity", [binary, "run", "-c", str(path)])
+        definition = (f"juicity, 127.0.0.1, {server_port}, uuid={UUID}, password=test-secret, "
+                      "sni=test.local, skip-cert-verify=true")
+        self.node("juicity", definition, process="juicity")
+        self.node("juicity-cubic", definition + ", congestion-controller=cubic", process="juicity")
+        self.node("juicity-wrong-password", definition.replace("password=test-secret", "password=wrong"), negative=True, process="juicity")
+
+    def reference_problem(self, node):
+        if node.get("reference_error"):
+            return node["reference_error"]
+        name = node.get("process")
+        if name:
+            process = self.reference_processes.get(name)
+            if process is None:
+                return "reference process was not started: " + name
+            if process.poll() is not None:
+                return f"reference {name} exited with status {process.returncode}"
+        return None
 
     def setup_mihomo(self):
         binary = self.binary("mihomo")
@@ -1489,14 +1595,17 @@ class Suite:
             if target.get("round_delay"):
                 self.nodes[-1]["round_delay"] = target["round_delay"]
 
-    def wait_references(self):
+    def wait_references(self, timeout=90):
         # Startup can take seconds under a bounded CPU budget, especially SSR.
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + timeout
         for node in self.nodes:
+            if problem := self.reference_problem(node):
+                node["reference_error"] = problem
+                continue
             if node.get("relay_hops"):
                 continue
             kind, host, server_port, *_ = map(str.strip, node["definition"].split(","))
-            if kind in ("wireguard", "masque", "hysteria2", "tuic"):
+            if kind in ("wireguard", "masque", "hysteria", "juicity", "hysteria2", "tuic"):
                 continue
             while True:
                 try:
@@ -1505,8 +1614,9 @@ class Suite:
                     ):
                         break
                 except OSError:
-                    if time.monotonic() >= deadline:
-                        node["reference_error"] = "reference listener did not start"
+                    problem = self.reference_problem(node)
+                    if problem or time.monotonic() >= deadline:
+                        node["reference_error"] = problem or "reference listener did not start"
                         break
                     time.sleep(0.1)
 
@@ -1652,7 +1762,7 @@ class Suite:
     def verify_negative_control(self, node):
         name = NEGATIVE_CONTROLS.get(node["name"])
         control = next((candidate for candidate in self.nodes if candidate["name"] == name), None)
-        if control is None or control.get("reference_error"):
+        if control is None or self.reference_problem(control):
             raise RuntimeError("negative test has no usable positive control: " + str(name))
         try:
             self.current_node = control
@@ -1662,6 +1772,43 @@ class Suite:
         finally:
             self.current_node = node
             self.select(node["name"])
+
+    def cleanup(self):
+        # One broken cleanup must not suppress the remaining resources or the evidence.
+        def attempt(label, action):
+            try:
+                action()
+            except Exception as error:
+                self.results.append(dict(name="cleanup:" + label, result="FAIL", error=str(error)))
+
+        def terminate(process):
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+
+        def reap(process):
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait(timeout=3)
+
+        for process in reversed(self.processes):
+            attempt(f"terminate-{process.pid}", lambda process=process: terminate(process))
+        for process in self.processes:
+            attempt(f"reap-{process.pid}", lambda process=process: reap(process))
+        for index, log in enumerate(self.logs):
+            attempt(f"log-{index}", log.close)
+        for index, forwarder in enumerate(self.forwarders):
+            attempt(f"forwarder-{index}", forwarder.close)
+        for index, origin in enumerate(self.origins):
+            attempt(f"origin-{index}-shutdown", origin.shutdown)
+            attempt(f"origin-{index}-close", origin.server_close)
 
     def run(self):
         try:
@@ -1676,7 +1823,12 @@ class Suite:
             self.setup_userspace_peers()
             self.setup_snell()
             self.setup_trusttunnel()
+            self.setup_singbox_mux()
+            self.setup_hysteria_v1()
+            self.setup_juicity()
             self.setup_relays()
+            if not any(not self.args.filter or re.search(self.args.filter, node["name"]) for node in self.nodes):
+                raise ValueError("no cases match the filter or no references are available")
             self.wait_references()
             self.start_core()
             for node in self.nodes:
@@ -1688,9 +1840,10 @@ class Suite:
                     "name": node["name"],
                     "tcp": "NOT_RUN",
                     "udp": "NOT_SUPPORTED" if not node["udp"] else "NOT_RUN",
+                    "udp_sizes": list(node["udp_sizes"]) if node["udp"] and not node["negative"] else [],
                 }
-                if node.get("reference_error"):
-                    row.update(result="FAIL", error=node["reference_error"])
+                if problem := self.reference_problem(node):
+                    row.update(result="FAIL", error=problem)
                     self.results.append(row)
                     print(json.dumps(row), flush=True)
                     continue
@@ -1736,6 +1889,8 @@ class Suite:
                             EOFError,
                             http.client.HTTPException,
                         ):
+                            if problem := self.reference_problem(node):
+                                raise RuntimeError("reference failed during negative check: " + problem)
                             row.update(
                                 result="PASS",
                                 tcp="REFUSED_AS_EXPECTED",
@@ -1779,26 +1934,17 @@ class Suite:
                 row["seconds"] = round(time.monotonic() - started, 2)
                 self.results.append(row)
                 print(json.dumps(row), flush=True)
+        except Exception as error:
+            self.results.append(dict(name="suite", result="FAIL", error=str(error)))
+        finally:
             for missing in sorted(set(self.missing)):
                 self.results.append({"name": missing, "result": "MISSING_REFERENCE"})
-        finally:
-            for process in reversed(self.processes):
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGTERM)
-            for process in self.processes:
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    process.wait(timeout=3)
-            for log in self.logs:
-                log.close()
-            for forwarder in self.forwarders:
-                forwarder.close()
-            for origin in self.origins:
-                origin.shutdown()
-                origin.server_close()
-            (self.root / "results.json").write_text(json.dumps(self.results, indent=2))
+            try:
+                self.cleanup()
+            except Exception as error:
+                self.results.append(dict(name="cleanup", result="FAIL", error=str(error)))
+            finally:
+                (self.root / "results.json").write_text(json.dumps(self.results, indent=2))
         return 1 if any(r["result"] == "FAIL" for r in self.results) else 0
 
 
