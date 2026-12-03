@@ -358,13 +358,27 @@ impl UdpAssociationKey {
 }
 
 type CachedUdpRoute = (String, crate::live::ConnMeta, Target, Arc<crate::router::Decision>);
+/// What an association's reply task knows of one destination: its listed
+/// connection, and when it last carried traffic in either direction.
+#[derive(Clone)]
+struct SocksUdpMarker {
+    live: Arc<crate::live::LiveConn>,
+    activity: Arc<Mutex<tokio::time::Instant>>,
+}
+type SocksUdpMarkers = Mutex<HashMap<String, SocksUdpMarker>>;
 struct SocksUdpFlow {
     live: crate::live::UdpLive,
     association: UdpAssociationKey,
-    last_sent: tokio::time::Instant,
+    /// Shared with the reply task, which records delivered replies: a flow that
+    /// only receives stays listed, so the guard audit and the API can close it.
+    activity: Arc<Mutex<tokio::time::Instant>>,
 }
 impl SocksUdpFlow {
-    fn active(&self) -> bool { !self.live.is_closed() && self.last_sent.elapsed() < UDP_FLOW_IDLE }
+    fn new(live: crate::live::UdpLive, association: UdpAssociationKey) -> Self {
+        Self { live, association, activity: Arc::new(Mutex::new(tokio::time::Instant::now())) }
+    }
+    fn marker(&self) -> SocksUdpMarker { SocksUdpMarker { live: self.live.0.clone(), activity: self.activity.clone() } }
+    fn active(&self) -> bool { !self.live.is_closed() && self.activity.lock().elapsed() < UDP_FLOW_IDLE }
 }
 struct SocksUdpAssociation {
     tx: mpsc::Sender<Packet>,
@@ -383,7 +397,7 @@ fn retire_socks_udp_associations(
     flows: &mut HashMap<String, SocksUdpFlow>,
     assocs: &mut HashMap<UdpAssociationKey, SocksUdpAssociation>,
     routes: &mut HashMap<String, Option<CachedUdpRoute>>,
-    live_flows: &Mutex<HashMap<String, Arc<crate::live::LiveConn>>>,
+    live_flows: &SocksUdpMarkers,
 ) {
     let mut explicitly_closed = std::collections::HashSet::new();
     let closed: Vec<_> = flows.iter().filter(|(_, flow)| !flow.active()).map(|(key, _)| key.clone()).collect();
@@ -402,7 +416,7 @@ fn retire_socks_udp_associations(
     assocs.retain(|key, assoc| !assoc.tx.is_closed()
         && (used.contains(key) || (!explicitly_closed.contains(key) && assoc.activity.lock().elapsed() < UDP_FLOW_IDLE)));
     let mut markers = live_flows.lock();
-    if markers.len() > 2 * MAX_UDP_FLOWS { markers.retain(|_, flow| !flow.is_closed()); }
+    if markers.len() > 2 * MAX_UDP_FLOWS { markers.retain(|_, flow| !flow.live.is_closed()); }
 }
 
 /// UDP ASSOCIATE: relays `RSV(2) FRAG ATYP addr port data` datagrams until the TCP
@@ -435,7 +449,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         let sniff_quic = |target: &Target| router.needs_name(target) || (matches!(target.host, crate::util::Host::Ip(_))
             && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2));
         let mut udp_peer = None;
-        let live_flows: Arc<Mutex<HashMap<String, Arc<crate::live::LiveConn>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let live_flows: Arc<SocksUdpMarkers> = Arc::new(Mutex::new(HashMap::new()));
         let mut buf = vec![0u8; MAX_PACKET];
         let mut cleanup = tokio::time::interval(std::time::Duration::from_millis(250));
         loop {
@@ -567,13 +581,13 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             }
             if !sent { continue; }
             let flow = flows.entry(key.clone()).or_insert_with(|| {
-                let flow = crate::live::UdpLive::new(meta);
-                live_flows.lock().insert(key.clone(), flow.0.clone());
-                SocksUdpFlow { live: flow, association: assoc_key.clone(), last_sent: tokio::time::Instant::now() }
+                let flow = SocksUdpFlow::new(crate::live::UdpLive::new(meta), assoc_key.clone());
+                live_flows.lock().insert(key.clone(), flow.marker());
+                flow
             });
             flow.live.add(payload_len, 0);
             flow.association = assoc_key.clone();
-            flow.last_sent = tokio::time::Instant::now();
+            *flow.activity.lock() = tokio::time::Instant::now();
             let Some(mut rx) = receiver else { continue };
             let relay = relay.clone();
             let live_flows = live_flows.clone();
@@ -585,12 +599,13 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                 while let Some(p) = rx.recv().await {
                     let from = alias.clone().unwrap_or(p.addr);
                     debug!("SOCKS5 UDP reply {} bytes from {from} to {client}", p.data.len());
-                    if live_flows.lock().get(&from.to_string()).is_some_and(|flow| flow.is_closed()) {
+                    let marker = live_flows.lock().get(&from.to_string()).cloned();
+                    if marker.as_ref().is_some_and(|flow| flow.live.is_closed()) {
                         continue;
                     }
                     crate::stats::add_down(p.data.len());
-                    if let Some(flow) = live_flows.lock().get(&from.to_string()) {
-                        flow.add(0, p.data.len());
+                    if let Some(flow) = &marker {
+                        flow.live.add(0, p.data.len());
                     }
                     let mut out = vec![0u8, 0, 0];
                     if from.write_socks_addr(&mut out).is_err() {
@@ -599,7 +614,9 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                     out.extend_from_slice(&p.data);
                     match relay.send_to(&out, client).await {
                         Ok(sent) if sent == out.len() => {
-                            *reply_activity.lock() = tokio::time::Instant::now();
+                            let now = tokio::time::Instant::now();
+                            *reply_activity.lock() = now;
+                            if let Some(flow) = &marker { *flow.activity.lock() = now; }
                             debug!("SOCKS5 UDP delivered {sent} bytes from {from} to {client}");
                         },
                         Ok(sent) => debug!("SOCKS5 UDP short reply from {from} to {client}: {sent} of {} bytes", out.len()),
@@ -765,9 +782,11 @@ mod tests {
             let target = format!("guard-reference-{index}:443");
             let live = crate::live::UdpLive::new(crate::live::ConnMeta { target: target.clone(), ..Default::default() });
             if index == 0 { live.0.close(); }
-            markers.lock().insert(target.clone(), live.0.clone());
             let last_sent = tokio::time::Instant::now() - if index == 2 { UDP_FLOW_IDLE } else { Duration::ZERO };
-            flows.insert(target.clone(), SocksUdpFlow { live, association: key.clone(), last_sent });
+            let flow = SocksUdpFlow::new(live, key.clone());
+            *flow.activity.lock() = last_sent;
+            markers.lock().insert(target.clone(), flow.marker());
+            flows.insert(target.clone(), flow);
             routes.insert(target, None);
             let (app, peer) = crate::udp::pipe_pair();
             let UdpPipe { tx, rx } = app;
@@ -801,8 +820,9 @@ mod tests {
         for index in 0..2 {
             let name = format!("shared-close-{index}:443");
             let live = crate::live::UdpLive::new(crate::live::ConnMeta { target: name.clone(), ..Default::default() });
-            markers.lock().insert(name.clone(), live.0.clone());
-            flows.insert(name, SocksUdpFlow { live, association: key.clone(), last_sent: tokio::time::Instant::now() });
+            let flow = SocksUdpFlow::new(live, key.clone());
+            markers.lock().insert(name.clone(), flow.marker());
+            flows.insert(name, flow);
         }
         let (app, peer) = crate::udp::pipe_pair();
         let UdpPipe { tx, rx } = app;
@@ -970,6 +990,22 @@ mod tests {
         let (source, offset) = parse_socks_addr(&buf[3..n]).unwrap();
         assert_eq!(source.to_string(), destinations[1].to_string());
         assert_eq!(&buf[3 + offset..n], b"downstream only");
+        // A flow that still receives must stay listed: the guard audit and the
+        // API can close only listed flows, and closing it must stop its replies.
+        let active_name = if alias { format!("socks-idle-{port}-two.test:{port}") } else { destinations[1].to_string() };
+        let listed = crate::live::active().into_iter().find(|flow| flow.meta.target == active_name)
+            .expect("a downstream-only flow must stay listed while its replies are delivered");
+        advance_clock(30).await;
+        peers[active].tx.send(Packet { addr: destinations[1].clone(), data: b"still flowing".to_vec() }).await.unwrap();
+        let (n, _) = tokio::time::timeout(Duration::from_secs(1), client.recv_from(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(&buf[3 + parse_socks_addr(&buf[3..n]).unwrap().1..n], b"still flowing");
+        advance_clock(31).await;
+        assert!(crate::live::active().iter().any(|flow| flow.id == listed.id),
+            "downstream delivered 31 seconds ago keeps the flow listed");
+        listed.close();
+        peers[active].tx.send(Packet { addr: destinations[1].clone(), data: b"after close".to_vec() }).await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(200), client.recv_from(&mut buf)).await.is_err(),
+            "a closed flow must not deliver further replies");
         advance_clock(61).await;
         tokio::time::timeout(Duration::from_millis(100), peers[active].tx.closed()).await
             .expect("the final idle reference must retire the association while TCP stays open");
