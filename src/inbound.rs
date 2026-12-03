@@ -375,6 +375,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         type CachedUdpRoute = (String, crate::live::ConnMeta, Target, Arc<crate::router::Decision>);
         let mut routes: HashMap<String, Option<CachedUdpRoute>> = HashMap::new();
         let mut assocs: HashMap<UdpAssociationKey, mpsc::Sender<Packet>> = HashMap::new();
+        let mut replies = tokio::task::JoinSet::new();
         let mut flows: HashMap<String, crate::live::UdpLive> = HashMap::new();
         let mut last_sent: HashMap<String, tokio::time::Instant> = HashMap::new();
         // Rejected destinations, routed again after `REJECTED_UDP_RETRY`: a guard that
@@ -394,6 +395,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             let (n, client) = tokio::select! {
                 packet = relay.recv_from(&mut buf) => packet?,
                 _ = cleanup.tick() => {
+                    while replies.try_join_next().is_some() {}
                     let closed: Vec<String> = flows.iter().filter(|(key, flow)| {
                         flow.is_closed() || last_sent.get(*key).is_some_and(|seen| seen.elapsed() >= std::time::Duration::from_secs(60))
                     }).map(|(key, _)| key.clone()).collect();
@@ -529,7 +531,10 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             assocs.insert(assoc_key, tx);
             let relay = relay.clone();
             let live_flows = live_flows.clone();
-            tokio::spawn(async move {
+            while replies.try_join_next().is_some() {}
+            // A reply receiver owns the pipe's receiving half. Retire it with
+            // this control connection so blocked protocol sends can cancel too.
+            replies.spawn(async move {
                 while let Some(p) = rx.recv().await {
                     let from = alias.clone().unwrap_or(p.addr);
                     debug!("SOCKS5 UDP reply {} bytes from {from} to {client}", p.data.len());
@@ -1093,6 +1098,56 @@ mod tests {
         assert_eq!(live.down.load(std::sync::atomic::Ordering::Relaxed), 4);
         drop(control);
         tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task() {
+        let (network, mut remote) = crate::udp::pipe_pair();
+        let capacity = network.tx.max_capacity();
+        for _ in 0..capacity {
+            network.tx.send(Packet { addr: Target::new("127.0.0.1", 9), data: vec![0] }).await.unwrap();
+        }
+        let ss = crate::ss2022::Ss2022::new(crate::ss2022::Kind::Aes256, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
+        let app = ss.open_udp(network, Target::new("127.0.0.1", 12345));
+        let observed = app.tx.clone();
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());
+        *router.test_datagrams.lock() = Some(std::collections::VecDeque::from([("DIRECT".into(), app)]));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut control = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            socks5_udp_associate(socket, router).await.unwrap();
+        });
+        let mut head = [0; 3];
+        control.read_exact(&mut head).await.unwrap();
+        assert_eq!(head, [5, 0, 0]);
+        let bound = crate::udp::read_socks_addr(&mut control).await.unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let destination = Target::from(client.local_addr().unwrap());
+        let mut packet = vec![0, 0, 0];
+        destination.write_socks_addr(&mut packet).unwrap();
+        packet.extend_from_slice(b"queued payload");
+        client.send_to(&packet, bound.to_string()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            // The live flow is installed only after sending to the protocol pipe;
+            // restored input capacity then proves its worker consumed the packet.
+            while !crate::live::active().iter().any(|flow| flow.meta.target == destination.to_string())
+                || observed.capacity() != observed.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("SOCKS packet must reach the blocked protocol worker");
+        drop(observed);
+        drop(control);
+        tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_millis(100), remote.tx.closed()).await
+            .expect("closing control must retire the reply task and release the blocked worker");
+        assert!(remote.rx.is_closed());
+        let mut received = 0;
+        while let Some(packet) = remote.rx.recv().await {
+            assert_eq!(packet.data, [0], "old SOCKS payload must not escape after closure");
+            received += 1;
+        }
+        assert_eq!(received, capacity);
     }
 
     #[tokio::test]

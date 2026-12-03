@@ -111,6 +111,9 @@ python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /
 
 UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::tests` 与 `inbound::tests`：先占满实际 transport 通道，再撤销 TCP、换网/relay、刷新 TCP/UDP 证据或关闭客户端，恢复等待后旧包不得移交；正常许可仍可发送。挂起 SOCKS 建关联再换网应拒绝并关闭控制连接；过期证据不能提交；两个守护同出口/目标键隔离。它们验证内核移交边界，不证明已提交 OS 数据可撤回，也不证明所有目标公网出口一致。说明文案的浅深色、正常/窄宽度已复用 `guard-protocols` 夹具。
 
+SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上游通道，确认当前线程runtime中的worker已消费业务包并等待发送，再关闭整个app或仅接收端（保留发送端）。不释放队列空间也须100ms内结束，排空只能见原占位包；覆盖普通AEAD/旧流、2022三个kind及SSR五种protocol。它们验证协议worker的关闭传播，不证明历史TUIC握手超时或外网稳定性已修。
+`inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
+
 早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `development.md` 最新记录，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 
 模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。地区筛选不证明公网服务解锁。H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。

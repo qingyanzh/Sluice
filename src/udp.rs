@@ -41,6 +41,45 @@ pub fn pipe_pair() -> (UdpPipe, UdpPipe) {
     (UdpPipe { tx: a_tx, rx: a_rx }, UdpPipe { tx: b_tx, rx: b_rx })
 }
 
+#[cfg(test)]
+pub(crate) async fn assert_owner_close_cancels_blocked_udp_send<F, Fut>(open: F)
+where
+    F: Fn(UdpPipe) -> Fut,
+    Fut: std::future::Future<Output = UdpPipe>,
+{
+    use std::time::Duration;
+    for keep_sender in [false, true] {
+        let (network, mut remote) = pipe_pair();
+        let capacity = network.tx.max_capacity();
+        for _ in 0..capacity {
+            network.tx.send(Packet { addr: Target::new("127.0.0.1", 9), data: vec![0] }).await.unwrap();
+        }
+        let app = open(network).await;
+        app.tx.send(Packet { addr: Target::new("127.0.0.1", 443), data: b"queued payload".to_vec() }).await.unwrap();
+        // These tests use a current-thread runtime. Observing the input consumed
+        // after yielding means the synchronous codec reached the blocked send.
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while app.tx.capacity() != app.tx.max_capacity() {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("worker must consume the business packet before closure");
+        assert!(!app.tx.is_closed());
+        let UdpPipe { tx, rx } = app;
+        let held_sender = keep_sender.then_some(tx);
+        drop(rx);
+        tokio::time::timeout(Duration::from_millis(100), remote.tx.closed()).await
+            .expect("owner closure must cancel a send without releasing queue capacity");
+        assert!(remote.rx.is_closed(), "worker must release its upstream sender");
+        let mut received = 0;
+        while let Some(packet) = remote.rx.recv().await {
+            assert_eq!(packet.data, [0], "a queued business packet escaped after owner closure");
+            received += 1;
+        }
+        assert_eq!(received, capacity);
+        drop(held_sender);
+    }
+}
+
 /// Bounded, expiring fragment storage for protocols that repeat the address in every fragment.
 /// Only feed packets belonging to a live association.
 pub(crate) struct DatagramFragments<K> {

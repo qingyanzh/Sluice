@@ -272,28 +272,32 @@ impl Ss2022 {
             let mut packet_id: u64 = 0;
             let sender = Cipher::new(this.kind, &derive(SESSION_CONTEXT, this.user_psk(), &session.to_be_bytes(), this.kind.key_len()));
             let mut replay = Replay::default();
-            loop {
-                tokio::select! {
-                    _ = side.tx.closed() => break,
-                    p = side.rx.recv() => match p {
-                        Some(p) => {
-                            let mut addr = Vec::new();
-                            if p.addr.write_socks_addr(&mut addr).is_err() { continue }
-                            let data = this.seal_udp(&sender, session, packet_id, &addr, &p.data);
-                            packet_id += 1;
-                            if network.tx.send(Packet { addr: server.clone(), data }).await.is_err() { break; }
-                        }
-                        None => break,
-                    },
-                    r = network.rx.recv() => match r {
-                        Some(packet) => match this.open_udp_reply(session, &packet.data, &mut replay) {
-                            Ok((addr, data)) => if side.tx.send(Packet { addr, data }).await.is_err() { break },
-                            Err(e) => debug!("ss2022 UDP: {e:#}"),
+            let closed = side.tx.clone();
+            let run = async move {
+                loop {
+                    tokio::select! {
+                        p = side.rx.recv() => match p {
+                            Some(p) => {
+                                let mut addr = Vec::new();
+                                if p.addr.write_socks_addr(&mut addr).is_err() { continue }
+                                let data = this.seal_udp(&sender, session, packet_id, &addr, &p.data);
+                                packet_id += 1;
+                                if network.tx.send(Packet { addr: server.clone(), data }).await.is_err() { break; }
+                            }
+                            None => break,
                         },
-                        None => break,
-                    },
+                        r = network.rx.recv() => match r {
+                            Some(packet) => match this.open_udp_reply(session, &packet.data, &mut replay) {
+                                Ok((addr, data)) => if side.tx.send(Packet { addr, data }).await.is_err() { break },
+                                Err(e) => debug!("ss2022 UDP: {e:#}"),
+                            },
+                            None => break,
+                        },
+                    }
                 }
-            }
+            };
+            // The owner must cancel awaits inside either selected branch too.
+            tokio::select! { biased; _ = closed.closed() => {}, _ = run => {} }
         });
         app
     }
@@ -395,6 +399,16 @@ impl Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn owner_close_cancels_blocked_udp_send() {
+        for kind in [Kind::Aes128, Kind::Aes256, Kind::Chacha20] {
+            let client = Ss2022::new(kind, &key(kind.key_len(), 7)).unwrap();
+            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
+                client.open_udp(network, Target::new("127.0.0.1", 12345))
+            }).await;
+        }
+    }
 
     fn key(len: usize, fill: u8) -> String {
         base64::engine::general_purpose::STANDARD.encode(vec![fill; len])

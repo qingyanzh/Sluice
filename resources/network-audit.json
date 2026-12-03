@@ -4181,9 +4181,9 @@
         [
           "async",
           "socks5_udp_associate",
-          "tokio::spawn(async move {",
+          "replies.spawn(async move {",
           1,
-          "e48125b54e554d26e0af09e260e5b482db966ea69830bbbf86e40d60f09e7a1d"
+          "c25e9118ca074517dc788caf5d2ce1a8d038417138a086ea7179bf430f92c9ed"
         ],
         [
           "socket-create",
@@ -5091,7 +5091,7 @@
           "open_udp",
           "tokio::spawn(async move {",
           1,
-          "dd8d82e34988b54b3ef6a6f70fd7232ff45ef2a0698e47ab10f59becc7a67afd"
+          "62a613a08a2757d0e8043e5e4803231f04609525d13a9ed616039d824eb1a99c"
         ]
       ]
     },
@@ -5104,7 +5104,7 @@
           "open_udp",
           "tokio::spawn(async move {",
           1,
-          "d8741de94bbaf8d293b33e2d31191cd80745ec205a64f0103fe42a6667f3e2c5"
+          "167845666f6874e9af33c4647106f86ae2273349c57cbdd5f288bc61e86f8147"
         ]
       ]
     },
@@ -5131,7 +5131,7 @@
           "open_udp",
           "tokio::spawn(async move {",
           1,
-          "3ace9dddafbaf839601cd8756a9b0aa482f132ad919b321b4ea429de3234d098"
+          "801c970df03bdbaba5da6886bcf70d6083aab26de285699133837a01718cd4cb"
         ]
       ]
     },

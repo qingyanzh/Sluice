@@ -916,38 +916,42 @@ impl SsrServer {
         let (app, mut side) = pipe_pair();
         tokio::spawn(async move {
             let iv_len = iv_len(&method);
-            loop {
-                tokio::select! {
-                    _ = side.tx.closed() => break,
-                    p = side.rx.recv() => match p {
-                        Some(p) => {
-                            let mut plain = Vec::with_capacity(p.data.len() + 64);
-                            if p.addr.write_socks_addr(&mut plain).is_err() { continue }
-                            plain.extend_from_slice(&p.data);
-                            let mut body = proto.encode(&plain);
-                            let iv = random_bytes(iv_len);
-                            stream_cipher(&method, &key, &iv, true)(&mut body);
-                            if network.tx.send(Packet { addr: server.clone(), data: [iv, body].concat() }).await.is_err() { break; }
-                        }
-                        None => break,
-                    },
-                    r = network.rx.recv() => match r {
-                        Some(packet) if packet.data.len() > iv_len => {
-                            let mut body = packet.data[iv_len..].to_vec();
-                            stream_cipher(&method, &key, &packet.data[..iv_len], false)(&mut body);
-                            match proto.decode(body) {
-                                Ok(plain) => {
-                                    let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
-                                    if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
-                                }
-                                Err(e) => debug!("SSR UDP: {e:#}"),
+            let closed = side.tx.clone();
+            let run = async move {
+                loop {
+                    tokio::select! {
+                        p = side.rx.recv() => match p {
+                            Some(p) => {
+                                let mut plain = Vec::with_capacity(p.data.len() + 64);
+                                if p.addr.write_socks_addr(&mut plain).is_err() { continue }
+                                plain.extend_from_slice(&p.data);
+                                let mut body = proto.encode(&plain);
+                                let iv = random_bytes(iv_len);
+                                stream_cipher(&method, &key, &iv, true)(&mut body);
+                                if network.tx.send(Packet { addr: server.clone(), data: [iv, body].concat() }).await.is_err() { break; }
                             }
-                        }
-                        Some(_) => {}
-                        None => break,
-                    },
+                            None => break,
+                        },
+                        r = network.rx.recv() => match r {
+                            Some(packet) if packet.data.len() > iv_len => {
+                                let mut body = packet.data[iv_len..].to_vec();
+                                stream_cipher(&method, &key, &packet.data[..iv_len], false)(&mut body);
+                                match proto.decode(body) {
+                                    Ok(plain) => {
+                                        let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
+                                        if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
+                                    }
+                                    Err(e) => debug!("SSR UDP: {e:#}"),
+                                }
+                            }
+                            Some(_) => {}
+                            None => break,
+                        },
+                    }
                 }
-            }
+            };
+            // The owner must cancel awaits inside either selected branch too.
+            tokio::select! { biased; _ = closed.closed() => {}, _ = run => {} }
         });
         Ok(app)
     }
@@ -1056,6 +1060,17 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn owner_close_cancels_blocked_udp_send() {
+        for protocol in PROTOCOLS {
+            let config = Config::new("127.0.0.1".into(), 12345, "aes-256-cfb", "pw", protocol, "7:userkey", "plain", "").unwrap();
+            let client = SsrServer::new(config).unwrap();
+            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
+                crate::quic_pipe::through(network, client.open_udp()).await.unwrap()
+            }).await;
+        }
+    }
 
     #[tokio::test]
     async fn dropping_the_app_stream_releases_a_silent_peer_for_every_protocol() {
