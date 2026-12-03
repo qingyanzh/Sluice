@@ -6,6 +6,8 @@
 
 ## 当前状态（2026-12-03）
 
+- **Snell TCP诊断与参考端拆帧缺陷已取证**：新增匿名trace、读写/帧阶段及数字拒绝码，不改协议行为。完整Rust812+采样7、Clippy/bin、独立Snell6项与登记通过。自然EOF捕获服务端Command2/code101及目标正文0字节；不启动Sluice、随机盐独立客户端的完整帧4/4成功、合法拆帧4/4拒绝，独立监督另2+2确认。固定参考端的预读取消与记录进度缺失已定位，仍保留FAIL；需要健康参考或官方服务端重验。UDP首包与其他握手故障未因此结案，见最新记录。
+
 - **SOCKS UDP闲置关联回收已验收**：关联按完整flow引用和实际双向活动回收，map硬限4096；持续下行不被上行记录期限切断，显式关闭最后引用优先于近期活动，共享其他活跃目标保留。真实SOCKS虚拟时钟原2红及下行兼容红已转绿；独立入站23PASS，完整Rust811+采样7、Clippy、正式bin与登记通过。最终矩阵154PASS/3FAIL/2缺参考：juicity截断两项，另一relay顺序TCP失败有本次休眠恢复主动关闭的精确证据；6类协议短重复35PASS/1FAIL（Snell EOF），历史其他超时/首包异常仍未结案，见最新记录；本项按授权合并推送，源码2.1.9未发布。
 
 - **SS/SS2022/SSR与SOCKS关闭链路已验收**：真实满队列证明顶层select无法取消分支send，已改外层关闭覆盖整个worker；SOCKS回复任务归关联JoinSet，避免持rx阻断底层关闭。3类协议及真实SOCKS控制4项先红后绿，完整Rust804+采样7、Clippy、正式bin与独立监督通过。最终协议矩阵154PASS/3FAIL/2缺参考，其中Trojan UDP32仍超时，现有echo_sent确认源站OS完整发送，但未见协议首回包解码/SOCKS发送；该旧异常未结案。源码未发布。
@@ -66,6 +68,12 @@
 - **Surge 只作参考**（2026-11-25 定）：按对 Sluice 用户的价值决定做不做，不为兼容而做。取舍清单见“规划 → 已定不做”。
 
 ## 关键设计（改动前先看）
+
+### Snell TCP错误阶段诊断（2026-12-03，L2诊断）
+
+- **证据**：新短批Snell TLS在0.02秒sequential阶段EOF，窗口无恢复主动关闭；独立Mihomo客户端也有EOF，但共享reference/源站条件未排除。Snell TCP worker把try_join错误结果仅用is_ok判断复用，实际帧认证/截断/拒绝原因被丢掉，TLS客户只能见EOF，确定缺少诊断但不是已确定协议根因。临时参考→源站tap40case39PASS/1plain Snell UDP32超时，TCP未复现；tap会改调度不能覆盖原FAIL。
+- **归属与规则**：每个Snell TCP worker分配单调匿名trace，日志只记version、obfs模式、静态阶段及错误链；不记PSK、salt、nonce、正文或配置路径。帧读取依原Framing所有者标盐/长度/正文读取与认证阶段，upload/download静态Context区分方向，原try_join的取消/成功复用条件不变。无新增任务/重试/阈值，不把日志当路由或许可事实。
+- **验证**：先注入盐/长度帧/正文截断以及长度/正文认证破坏，确认原代码缺阶段证据，再补Context保持同样拒绝；原全版本正常认证、重用、关闭与互通负控保留。独立监督复核闭包行为和日志字段后更新该worker指纹；重建正式bin、目标短重复获取实际失败阶段，不以一次PASS结案。
 
 ### SOCKS UDP关联引用与回收（2026-12-02，L2）
 
@@ -539,7 +547,7 @@
 
 - SOCKS长寿控制关联的引用/双向空闲/4096硬限已完成并验收，详见最新记录；不再列为未开发。
 
-- Snell的TLS EOF、SS2022→TUIC的握手/并发超时：已有短重复复现及独立客户端对照，仍需取得根因并加对应红绿回归。
+- Snell TCP已有自然Command2/code101与不启动Sluice的合法拆帧独立控制，固定参考端缺陷证实，健康参考验收另按条件恢复；其他未取得该证据的历史EOF不能一概追认同因。SS2022→TUIC握手/并发超时及AEAD错误仍需继续定位（精确恢复主动关闭批次已单独分类）。
 - 完整矩阵中新出现的VLESS/Trojan gRPC TLS、Trojan TLS、Snell v3 UDP32回包丢失和SS2022并发RST：源站已有收包证据（旧echo在sendto之前记录，不能证明回送），须继续定位返回链与连接关闭；不能以一次单测/重跑通过结案。
 - WireGuard历史并发失败：参考身份隔离已修，最终两轮通过，但旧26秒竞争控制未失败，不能追认历史根因。后续保留阶段证据与独立Linux对照。
 
@@ -549,7 +557,7 @@
 | --- | --- | --- |
 | Linux原生采样与独立24/72小时 | 开发机是macOS，没有Linux执行环境；长跑已由用户交Muse | Muse在Linux电脑取得本轮明确源码SHA或补丁，先std-only回归/两分钟烟测，再独立长跑；每15分钟看守、掉线核对身份后继续或新批次恢复，交回完整证据 |
 | juicity v0.5.0大包 | 独立官方参考的出站缓冲已实测截2048 | 上游升级/修正参考并重新固定身份，原4096用例重验；不改上游协议源码或缩包冒充通过 |
-| Snell 4/5及跨平台矩阵 | 本机缺对应官方macOS资产 | Muse的Linux固定参考，两轮逐项结果；不以历史138/140替代 |
+| Snell健康参考及跨平台矩阵 | 4/5缺官方macOS资产；现有mihomo v3参考独立控制确认合法拆帧缺陷 | Muse的Linux固定官方服务端，或修正缺陷并重新固定身份的独立参考；完整/拆帧控制与原负载逐项重验，不改上游协议源码迁就，不以历史138/140替代 |
 | 原生NE、系统接管、休眠/升级与公网UDP | 需要系统权限、专用Mac、可控网络/业务出口证据；日常开发机禁止改系统网络 | 无其他代理的专用Mac/拓扑，两后端按矩阵；公网STUN可达与实际业务目的出口分别测量，不能以回环注入替代 |
 | GitHub CI | 工作流仍disabled_manually，历史账单限制未解决 | 账户处理Billing/消费限额后启用，实际跑通；本地检查不宣称远端通过 |
 | J新增协议/参数的排序与独立验收 | 尚未取得当前后台导入兼容上报统计；公开示例基线不是用户需求排序，含已定不做与不同协议语义 | 取得脱敏协议/参数频次并选定下一项，固定可运行的独立服务端/文档；不得把接受参数当实现，MASQUE private-key不能冒充PEM client-key别名，TrustTunnel health-check仍是待选兼容功能 |
@@ -659,6 +667,14 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-12-03：Snell错误阶段与独立拆帧控制（L2诊断，已验收）
+
+- **诊断根因与实现**：TCP try_join错误原本只经is_ok决定复用，内部认证/截断/服务端拒绝被丢弃，TLS客户端只见EOF。先以盐截断红例确认缺阶段，再给Framing标盐/长度/正文读取与认证Context；TCP worker匿名单调trace、version/obfs枚举、upload/download及数字command/errorcode记录错误链，不输出远端原始错误文字、key/salt/nonce/payload/path。原try_join取消、成功复用条件/容量、阈值和重试均不变；UDP同用Framing阶段，但其worker错误传播不在本项验收范围，客户端drop没有结束日志也不能反推成功。
+- **自然失败证据**：snell-stage-repeat两类25轮49PASS/1FAIL/3缺参考，TLS obfs首轮0.01秒顺序EOF对应Snell TCP9 download server rejected tunnel。数字码版snell-origin-tap-codes两类20轮39PASS/1FAIL/3缺参考，TLS obfs第13轮并发EOF，TCP205收到Command2/error101；通过origin_peer55957、单调时间与阶段对齐，tap flow205向源站完整转发0字节即EOF，源站回7字节TLS alert后关闭。后续tap shutdown的ENOTCONN发生在两侧EOF之后，不是最初关闭原因；两个205编号相同本身不作为强身份。其他3并发等待barrier超时属于同项传播，不删原结果。
+- **独立机制控制（未启动Sluice）**：固定当前mihomo参考，经受控loopback SOCKS上游，raw Snell v3客户端发目的头后等reference开始上游握手；完整帧在放行上游前发送时目标ping/返回pong；合法拆分先发18字节认证长度，再放行握手、最后发原正文时，参考Command2/code101 RemoteEOF，目标0字节。每次随机salt、独立临时二进制，主侧4完整/4拆分与独立监督2完整/2拆分结果一致，无fixture错误。pinned源码tunnel/tunnel.go在dial成功后SetReadDeadline(now)取消预读；shadowaead.Reader.read已认证length并推进nonce后，正文ReadFull超时直接退出而不保存长度/部分正文，下次从新length重来，不能恢复该读取进度。证实固定参考对合法拆帧失败，不需要修改Sluice合包或延时；自然失败同拒绝路径有证据，但不泛化所有旧EOF、UDP或其他握手超时。需要健康参考/官方服务端完成互通结案，原FAIL仍保留。
+- **控制边界与保留批次**：最初主侧固定salt full/split/full/split均满足前置并同样2成功/2拒绝；监督最初固定salt批次只有首项有效、另3项协调超时，明确是fixture前置FAIL，不能追认重放或协议失败。随机盐/独立编译的新批次才作监督确认。额外完整帧在SOCKS完成后延迟50ms控制三类4轮12PASS，只说明简单延迟不稳定复现；不能以此修改正式用例。先前tap-1为39PASS/1plain Snell UDP32超时，TCP320连接均握手完成，该UDP源站echo_sent有效、仍未解回包，不用TCP拆帧缺陷解释。tap只取初次recv前12字节不能普遍当完整TLS记录；sendall错误时计数仅已确认完整转发量，不估算部分字节。参考build revision0455d0d28c4526937380505153e65a843d8612e8，保留buildinfo与实际二进制摘要，不把dirty标记推断为已知补丁内容。
+- **验证与交付**：5类帧错误（盐/头/体截断，头/体认证破坏）及既有全版本认证/复用/关闭共Snell6PASS，独立监督两次6PASS。最终全量812PASS/1既有忽略、采样7PASS/1子进程入口，Clippy all-targets、正式bin与登记/diff通过；只更新已复核TCP worker闭包指纹。按授权提交、合并并push，2.1.9源码仍不打包/部署。原始脚本/日志、独立raw客户端、pinned上游源码与私有测试身份在/tmp/sluice-local-completion/snell-*及reference-source/pinned；测试私钥目录不上传。健康参考、Linux/NE/公网及Muse长跑条件见规划，余下UDP/握手本机调查继续，不标全部完成。
 
 ### 2026-12-03：SOCKS UDP关联回收与仅下行兼容（L2，已验收）
 

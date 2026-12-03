@@ -8,12 +8,16 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes128Gcm,
 };
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
+use log::debug;
 use chacha20poly1305::ChaCha20Poly1305;
 use rand::RngCore;
 use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -155,7 +159,11 @@ impl Snell {
         let (app, inner) = tokio::io::duplex(65536);
         let (mut input, mut output) = tokio::io::split(inner);
         let mut tasks = tokio::task::JoinSet::new();
+        let trace = NEXT_TRACE.fetch_add(1, Ordering::Relaxed);
+        let version = self.config.version;
+        let obfs = self.config.obfs.as_ref().map_or("none", |(tls, _)| if *tls { "tls" } else { "http" });
         tasks.spawn(async move {
+            debug!("Snell TCP {trace}: v{version}, obfs={obfs}, opened");
             let upload = async {
                 let mut bytes = [0; 0x3fff];
                 loop {
@@ -177,7 +185,12 @@ impl Snell {
                         break;
                     }
                     if first {
-                        if bytes[0] != 0 { bail!("Snell server rejected tunnel"); }
+                        if bytes[0] != 0 {
+                            if bytes[0] == 2 {
+                                bail!("Snell server rejected tunnel (command 2, error code {:?})", bytes.get(1));
+                            }
+                            bail!("Snell server rejected tunnel (command {})", bytes[0]);
+                        }
                         bytes.remove(0);
                         first = false;
                     }
@@ -186,12 +199,18 @@ impl Snell {
                 output.shutdown().await?;
                 Ok::<_, anyhow::Error>(())
             };
-            if tokio::try_join!(upload, download).is_ok() && reusable && uses < 2 {
+            let result = tokio::try_join!(
+                async { upload.await.context("Snell TCP upload") },
+                async { download.await.context("Snell TCP download") },
+            );
+            if let Err(error) = &result { debug!("Snell TCP {trace}: {error:#}"); }
+            if result.is_ok() && reusable && uses < 2 {
                 // Both zero chunks were observed; no bytes from this request may
                 // leak into the next one. Bound age, pool size and server reuse.
                 let mut pool = pool.lock();
                 if pool.len() < 10 { pool.push(IdleSession { read, write, since: Instant::now(), uses }); }
             }
+            debug!("Snell TCP {trace}: worker ended");
         });
         Ok(crate::util::keep_stream(Box::new(app), tasks))
     }
@@ -519,12 +538,12 @@ impl<T: AsyncRead + Unpin> Framing<T> {
     async fn read_frame(&mut self) -> Result<Vec<u8>> {
         if self.cipher.is_none() {
             let mut salt = [0; 16];
-            self.io.read_exact(&mut salt).await?;
-            self.init(&salt)?;
+            self.io.read_exact(&mut salt).await.context("Snell response salt")?;
+            self.init(&salt).context("Snell response key initialization")?;
         }
         let mut header = vec![0; if self.version >= 4 { 23 } else { 18 }];
-        self.io.read_exact(&mut header).await?;
-        let header = self.crypt(&header, false)?;
+        self.io.read_exact(&mut header).await.context("Snell frame header")?;
+        let header = self.crypt(&header, false).context("Snell frame header authentication")?;
         let (padding, length) = if self.version >= 4 {
             if header[0] != 4 {
                 bail!("invalid Snell frame version");
@@ -543,18 +562,40 @@ impl<T: AsyncRead + Unpin> Framing<T> {
             return Ok(Vec::new());
         }
         let mut frame = vec![0; padding + length + 16];
-        self.io.read_exact(&mut frame).await?;
+        self.io.read_exact(&mut frame).await.context("Snell frame body")?;
         let (pad, encrypted) = frame.split_at_mut(padding);
         for index in (0..padding.min(encrypted.len())).step_by(2) {
             std::mem::swap(&mut pad[index], &mut encrypted[index]);
         }
-        self.crypt(encrypted, false)
+        self.crypt(encrypted, false).context("Snell frame body authentication")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn frame_errors_retain_the_read_and_authentication_stage() {
+        let mut cfg = config(1, false);
+        cfg.version = 3;
+        let mut writer = Framing::new(Vec::new(), &cfg);
+        writer.write_frame(b"payload").await.unwrap();
+        let encoded = writer.io;
+        for (length, stage) in [(15, "Snell response salt"), (33, "Snell frame header"), (encoded.len() - 1, "Snell frame body")] {
+            let mut reader = Framing::new(&encoded[..length], &cfg);
+            let error = reader.read_frame().await.unwrap_err();
+            assert!(format!("{error:#}").contains(stage), "missing {stage}: {error:#}");
+        }
+        for (offset, stage) in [(16, "Snell frame header authentication"), (34, "Snell frame body authentication")] {
+            let mut corrupt = encoded.clone();
+            corrupt[offset] ^= 1;
+            let mut reader = Framing::new(corrupt.as_slice(), &cfg);
+            let error = reader.read_frame().await.unwrap_err();
+            assert!(format!("{error:#}").contains(stage), "missing {stage}: {error:#}");
+            assert!(format!("{error:#}").contains("Snell frame authentication failed"));
+        }
+    }
 
     #[tokio::test]
     async fn dropped_tcp_streams_release_silent_servers_in_all_versions() {

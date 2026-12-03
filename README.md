@@ -436,6 +436,8 @@ The independent protocol matrix includes pinned Hysteria v1, juicity and sing-bo
 sing-mux references, records UDP payload sizes, and preserves failed or missing cases.
 UDP origin evidence distinguishes receipt from a complete echo send; origin worker
 and evidence-writing failures fail the case explicitly as fixture errors.
+`sluice::snell=debug` records anonymous TCP connection IDs, frame failure stages and
+numeric rejection codes without logging keys or payloads.
 Run `cargo test --test soak_sampling` to check the sampler; long-run execution and
 monitoring follow [the Linux handoff](docs/muse-linux-testing.md).
 
