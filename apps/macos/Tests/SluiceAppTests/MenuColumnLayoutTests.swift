@@ -7,7 +7,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     @MainActor func testMenuMinimumsKeepOrdinaryRatesAndLatenciesAtOneWidth() throws {
         var rootWidths: [CGFloat] = []
         var policyWidths: [CGFloat] = []
-        for (speed, latency) in [("0 KB/s", "未测试"), ("999 KB/s", "287 ms"), ("1 MB/s", "99999 ms"), ("0 KB/s", "测试中…")] {
+        for (speed, latency) in [("0 KB/s", "未测试"), ("999 KB/s", "287 ms"), ("1 MB/s", "99999 ms"), ("0 KB/s", "正在测试…")] {
             let root = NSMenu(); root.autoenablesItems = false
             root.minimumWidth = MenuBarStatusItem.mainMinimumWidth
             let process = NSMenuItem(title: "Google Chrome Helper (Aperitif)", action: nil, keyEquivalent: "")

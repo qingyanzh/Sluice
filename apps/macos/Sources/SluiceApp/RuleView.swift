@@ -334,7 +334,7 @@ struct RuleView: View {
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
-                Button(testing ? "测试中…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
+                Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
                 Spacer(minLength: 8)
                 // How the answer is reached, as a status chip rather than a loose caption.

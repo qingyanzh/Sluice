@@ -191,38 +191,118 @@ enum SnapshotBaseline {
             try png.write(to: baseline)
             return
         }
-        guard let data = try? Data(contentsOf: baseline), let expected = NSBitmapImageRep(data: data) else { return }
+        let out = reviewFolder
+        guard let data = try? Data(contentsOf: baseline), let expected = NSBitmapImageRep(data: data) else {
+            // No baseline yet: a new view. Not a failure, but listed for review (and `--accept`).
+            guard FileManager.default.fileExists(atPath: directory.path) else { return }
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            try png.write(to: out.appendingPathComponent("\(name)-actual.png"))
+            try comparison(before: nil, after: rendered, box: nil)?.write(to: out.appendingPathComponent("\(name)-change.png"))
+            try note("new\t\(name)\t1\t-", in: out)
+            return
+        }
         let result = difference(expected, bitmap)
         guard result.share > tolerance else { return }
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-snapshots", isDirectory: true)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         try png.write(to: out.appendingPathComponent("\(name)-actual.png"))
         if let diff = result.image?.representation(using: .png, properties: [:]) { try diff.write(to: out.appendingPathComponent("\(name)-diff.png")) }
+        // Only the changed region, before and after, at the display's full resolution: what a
+        // reviewer needs to look at, without re-reading the unchanged rest of the page.
+        try comparison(before: expected, after: rendered, box: result.box)?.write(to: out.appendingPathComponent("\(name)-change.png"))
+        let box = result.box.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))" } ?? "size"
+        try note(String(format: "changed\t%@\t%.5f\t%@", name, result.share, box), in: out)
         XCTFail(String(format: "snapshot %@ differs from its baseline: %.3f%% of pixels (allowed %.3f%%); see %@", name,
                        result.share * 100, tolerance * 100, out.path), file: file, line: line)
     }
 
-    /// The share of pixels that differ, and an image marking them (nil when the sizes differ:
-    /// every pixel counts as changed).
-    static func difference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> (share: Double, image: NSBitmapImageRep?) {
+    /// Where differing images and the review list go: `SLUICE_REVIEW_DIR`, else a temporary folder.
+    static var reviewFolder: URL {
+        ProcessInfo.processInfo.environment["SLUICE_REVIEW_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("sluice-snapshots", isDirectory: true)
+    }
+
+    /// One line of `changes.tsv` (kind, name, share, box in points), read by `scripts/ui/review.py`.
+    /// Each renderer runs in its own process, so lines are appended, never rewritten.
+    private static func note(_ line: String, in folder: URL) throws {
+        let list = folder.appendingPathComponent("changes.tsv")
+        if !FileManager.default.fileExists(atPath: list.path) { FileManager.default.createFile(atPath: list.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: list)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((line + "\n").utf8))
+    }
+
+    /// The changed region of `before` (a one-pixel-per-point baseline, enlarged) beside the same
+    /// region of `after` as rendered, with some surroundings for context; the whole images when
+    /// `box` is nil. `before` nil: only `after`, for a view without a baseline.
+    static func comparison(before: NSBitmapImageRep?, after: NSBitmapImageRep, box: NSRect?) -> Data? {
+        let points = after.size
+        guard points.width > 0, points.height > 0 else { return nil }
+        let scale = CGFloat(after.pixelsWide) / points.width
+        let margin: CGFloat = 32
+        var region = NSRect(origin: .zero, size: points)
+        if let box, before != nil {
+            region = box.insetBy(dx: -margin, dy: -margin).intersection(NSRect(origin: .zero, size: points))
+        }
+        // Images are drawn bottom-up; the box was measured top-down.
+        let source = NSRect(x: region.minX, y: points.height - region.maxY, width: region.width, height: region.height)
+        let gap: CGFloat = 24, label: CGFloat = 28
+        let panels = before == nil ? 1 : 2
+        let width = Int(region.width * scale) * panels + Int(gap * scale) * (panels - 1)
+        let height = Int((region.height + label) * scale)
+        guard let canvas = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                            bytesPerRow: width * 4, bitsPerPixel: 32),
+              let context = NSGraphicsContext(bitmapImageRep: canvas) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        NSColor(white: 0.5, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13 * scale, weight: .semibold),
+                                                         .foregroundColor: NSColor.white]
+        let panelWidth = region.width * scale
+        for (index, image) in [before, after].compactMap({ $0 }).enumerated() {
+            let x = CGFloat(index) * (panelWidth + gap * scale)
+            let imagePoints = image.size.width > 0 ? image.size : points
+            // The baseline may be a different size when the layout changed: take what overlaps.
+            let from = source.intersection(NSRect(origin: .zero, size: imagePoints))
+            // `from` is in the image's points, whatever its pixel density.
+            image.draw(in: NSRect(x: x, y: (region.height - from.height) * scale, width: from.width * scale, height: from.height * scale), from: from,
+                       operation: .copy, fraction: 1, respectFlipped: false, hints: nil)
+            let title = panels == 1 ? "新增（无基线）" : (index == 0 ? "之前" : "之后")
+            (title as NSString).draw(at: NSPoint(x: x + 6 * scale, y: region.height * scale + 6 * scale), withAttributes: attributes)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        canvas.size = NSSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
+        return canvas.representation(using: .png, properties: [:])
+    }
+
+    /// The share of pixels that differ, an image marking them and the box around them in points
+    /// from the top left (image and box nil when the sizes differ: every pixel counts as changed).
+    static func difference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> (share: Double, image: NSBitmapImageRep?, box: NSRect?) {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh,
-              let a = rgba(a), let b = rgba(b) else { return (1, nil) }
+              let a = rgba(a), let b = rgba(b) else { return (1, nil, nil) }
         let width = a.pixelsWide, height = a.pixelsHigh
         guard let marks = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                            bytesPerRow: width * 4, bitsPerPixel: 32),
-              let pa = a.bitmapData, let pb = b.bitmapData, let pm = marks.bitmapData else { return (1, nil) }
-        var changed = 0
+              let pa = a.bitmapData, let pb = b.bitmapData, let pm = marks.bitmapData else { return (1, nil, nil) }
+        var changed = 0, minX = width, minY = height, maxX = -1, maxY = -1
         for y in 0..<height {
             for x in 0..<width {
                 let i = y * a.bytesPerRow + x * 4, j = y * b.bytesPerRow + x * 4, k = y * width * 4 + x * 4
                 let differs = (0..<4).contains { abs(Int(pa[i + $0]) - Int(pb[j + $0])) > channelSlack }
-                if differs { changed += 1 }
+                if differs {
+                    changed += 1
+                    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                }
                 pm[k] = differs ? 255 : pa[i] / 4; pm[k + 1] = differs ? 0 : pa[i + 1] / 4
                 pm[k + 2] = differs ? 0 : pa[i + 2] / 4; pm[k + 3] = 255
             }
         }
-        return (Double(changed) / Double(max(1, width * height)), marks)
+        let box = maxX < 0 ? nil : NSRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        return (Double(changed) / Double(max(1, width * height)), marks, box)
     }
 
     /// The image as 8-bit RGBA, whatever layout it was drawn in.

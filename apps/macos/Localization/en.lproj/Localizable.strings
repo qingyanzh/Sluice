@@ -55,7 +55,7 @@
 "45 秒" = "45 s";
 "@Airport/香港 01" = "@Airport/HK 01";
 "DNS 缓存" = "DNS Cache";
-"HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=你的密码" = "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=your-password";
+"HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=密码" = "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=password";
 "HTTP" = "HTTP";
 "HTTP 状态" = "HTTP Status";
 "SOCKS5" = "SOCKS5";
@@ -179,10 +179,8 @@
 "切换到 %@" = "Switch to %@";
 "切换到 %@ " = "Switch to %@";
 "切换失败，正在恢复…" = "Switch failed, restoring…";
-"切换配置" = "Switch Profile";
 "切换配置会放弃当前未保存的修改" = "Switching profiles discards unsaved changes";
 "列表已暂停 · 网络流量继续运行" = "List paused · Network traffic keeps flowing";
-"创建配置" = "Create Profile";
 "删除" = "Delete";
 "删除…" = "Delete…";
 "删除「%@」？" = "Delete \"%@\"?";
@@ -197,7 +195,6 @@
 "刷新 DNS 缓存" = "Refresh DNS Cache";
 "刷新列表" = "Refresh List";
 "刷新状态" = "Refresh Status";
-"刷新中…" = "Refreshing…";
 "已刷新" = "Refreshed";
 "已检查" = "Checked";
 "刷新失败" = "Refresh failed";
@@ -231,7 +228,7 @@
 "名称「%@」已被使用" = "The name \"%@\" is already in use.";
 "名称不能为空、以点开头或结尾、包含路径或特殊字符，也不能以 .conf 结尾（扩展名会自动添加）" = "Names cannot be empty, start or end with a dot, contain paths or special characters, or end in .conf (the extension is added for you)";
 "名称过滤" = "Name Filter";
-"启动中…" = "Starting…";
+"正在启动…" = "Starting…";
 "启动后可查看和清空 DNS 缓存" = "Start the core to view and clear the DNS cache";
 "启动后显示" = "Shown after starting";
 "启动后显示实时流量" = "Live traffic appears after starting";
@@ -247,7 +244,6 @@
 "增强模式" = "Enhanced Mode";
 "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）" = "Enhanced mode runs the core as root to capture apps that ignore the system proxy (the helper needs approval the first time)";
 "增强模式启动失败：%@" = "Enhanced mode failed to start: %@";
-"处理中…" = "Working…";
 "复制…" = "Copy…";
 "复制为本地策略组…" = "Copy as Local Group…";
 "复制名称" = "Copy Name";
@@ -389,7 +385,6 @@
 "新增 3 个节点，移除 1 个节点" = "3 nodes added, 1 node removed";
 "新建策略组" = "New Group";
 "新建策略组，从任意订阅挑选节点" = "Create a group and pick nodes from any subscription";
-"新建配置…" = "New Profile…";
 "方向" = "Direction";
 "无 · 直连" = "None · direct";
 "无效的辅助程序安装参数" = "Invalid helper install parameters";
@@ -462,8 +457,7 @@
 "根据规则系统判定处理方式" = "Requests are handled as the rules decide";
 "格式不正确" = "Invalid format";
 "检查" = "Check";
-"检查中…" = "Checking…";
-"添加中…" = "Adding…";
+"正在添加…" = "Adding…";
 "检查更新…" = "Check for Updates…";
 "检查通过后保存，并让运行中的内核重新加载 (⌘S)" = "Check, save, and let the running core reload (⌘S)";
 "检测到运行中的内核，但无法确定其 PID，请停止现有内核后重试" = "A running core was detected but its PID is unknown. Stop the existing core and try again";
@@ -527,9 +521,9 @@
 "测试" = "Test";
 "测试 %@ 失败：" = "Test %@ failed:";
 "测试 %@ 失败：%@" = "Test %@ failed: %@";
-"测试中…" = "Testing…";
-"测试中… %lld/%lld" = "Testing… %lld/%lld";
-"测试中… 请稍候" = "Testing… please wait";
+"正在测试…" = "Testing…";
+"正在测试… %lld/%lld" = "Testing… %lld/%lld";
+"正在测试… 请稍候" = "Testing… please wait";
 "测试主机" = "Test Host";
 "测试主机，如 www.google.com" = "Test host, e.g. www.google.com";
 "测试全部" = "Test All";
@@ -546,7 +540,6 @@
 "添加" = "Add";
 "添加策略组，将节点组合为手动或自动策略" = "Create groups that combine nodes into manual or automatic policies";
 "添加节点" = "Add Node";
-"添加规则" = "Add Rule";
 "添加规则后，流量将按从上到下的顺序匹配" = "After you add rules, traffic is matched from top to bottom";
 "添加订阅" = "Add Subscription";
 "添加订阅批量导入节点，或粘贴单个分享链接" = "Add a subscription to import nodes in bulk, or paste a single share link";
@@ -589,7 +582,6 @@
 "策略组存在循环引用，请调整成员关系" = "Groups refer to each other in a loop; adjust the members";
 "策略链" = "Policy Chain";
 "管理订阅…" = "Manage Subscriptions…";
-"管理配置…" = "Manage Profiles…";
 "类型" = "Type";
 "系统代理" = "System Proxy";
 "系统代理与增强模式共用辅助程序，首次批准后，切换模式无需重复输入管理员密码" = "System proxy and enhanced mode share one helper. After the first approval, switching modes needs no administrator password";
@@ -609,7 +601,6 @@
 "编辑" = "Edit";
 "编辑…" = "Edit…";
 "编辑策略组" = "Edit Group";
-"编辑规则" = "Edit Rule";
 "网络接管" = "Network Capture";
 "网络质量" = "Network Quality";
 "自上而下匹配，命中即停止" = "Matched top to bottom; the first match wins";
@@ -651,7 +642,6 @@
 "订阅内容为空，或节点过滤条件过严" = "The subscription is empty, or the node filter is too strict";
 "订阅只导入节点，以及流量和到期信息" = "Subscriptions import only nodes, plus traffic and expiry";
 "订阅名称" = "Subscription Name";
-"订阅地址" = "Subscription URL";
 "订阅地址需要以 http://、https:// 或 file:// 开头" = "Subscription URLs start with http://, https:// or file://";
 "订阅已保存，但部分选择未能恢复\n%@" = "The subscription was saved, but some selections could not be restored.\n%@";
 "订阅已被修改，请关闭表单并重新打开" = "The subscription changed; close the form and open it again";
@@ -789,7 +779,6 @@
 
 "Sluice 面板" = "Sluice Dashboard";
 
-"打开面板" = "Open Dashboard";
 
 "最近请求" = "Recent Requests";
 
@@ -1699,7 +1688,6 @@
 "请添加至少一个允许的出口 IP" = "Add at least one allowed exit IP";
 "%lld 条未读" = "%lld unread";
 "没有新通知" = "No new notices";
-"另有 %lld 条" = "%lld more";
 "查看全部事件" = "Show all events";
 "未设置守护" = "Not Set Up";
 "出口异常" = "Exit Problem";
@@ -1758,7 +1746,6 @@
 "隐藏此卡片" = "Hide This Card";
 "另有 %lld 个服务" = "%lld more services";
 "账号切换" = "Account switching";
-"读取中…" = "Loading…";
 "当前账号未保存" = "Current account not saved";
 "管理账号…" = "Manage Accounts…";
 "打开" = "Open";
@@ -1799,7 +1786,7 @@
 "直连 %@" = "Send %@ direct";
 "未安装 · %@" = "Not installed · %@";
 "搜索节点或策略组" = "Search nodes or groups";
-"配置里还没有节点" = "The profile has no nodes yet";
+"配置里暂无节点" = "The profile has no nodes yet";
 "全选 %lld 个" = "Select All %lld";
 "已加入" = "Added";
 "检测出口 IP" = "Find Exit IPs";
@@ -2176,7 +2163,7 @@
 "取消「%@」的托管" = "Cancel management of “%@”?";
 "取消托管" = "Cancel Management";
 "策略组和规则将写入这份配置，转为自定义配置后可自由修改，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销" = "Sluice's policy groups and rules become this profile's own and it becomes a custom profile you can edit freely, but it no longer follows the template. Nodes and node choices stay as they are. This cannot be undone";
-"节点库里还没有节点，请填写一个订阅地址" = "The node library has no nodes yet; enter a subscription address";
+"节点库暂无节点，请填写一个订阅地址" = "The node library has no nodes yet; enter a subscription address";
 "起点" = "Start From";
 "空白" = "Blank";
 "节点库已有 %lld 个订阅或节点，可以留空" = "The node library already has %lld subscriptions or nodes; you can leave this empty";
@@ -2649,7 +2636,6 @@
 "例如 工作" = "e.g. Work";
 "例如“域名后缀 example.com”且“目标端口 443”" = "e.g. “Domain suffix example.com” and “Destination port 443”";
 "信任证书…" = "Trust Certificate…";
-"兜底规则" = "Fallback Rule";
 "入站端口" = "Inbound Port";
 "关键词不能包含空格" = "Keywords cannot contain spaces";
 "内置域名库中的一类网站" = "A category of sites in the built-in domain database";
@@ -2834,7 +2820,7 @@
 "第 %lld 层成员" = "Members, Level %lld";
 "成员策略组" = "Member Groups";
 "%lld 条规则选中它" = "Chosen by %lld rules";
-"，含兜底规则" = ", including the final rule";
+"，含最终规则" = ", including the final rule";
 "本机代理与局域网共享" = "Local Proxies and LAN Sharing";
 "搜索设置" = "Search Settings";
 "没有匹配的设置" = "No matching settings";
@@ -3336,7 +3322,7 @@
 "粘贴节点" = "Paste Nodes";
 "添加方式" = "How to add";
 "运行自己的代理程序作为节点。节点存入节点库，由所有配置共用" = "Run a proxy program of your own as a node. Nodes go into the node library, shared by every profile";
-"用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。程序的协议与兼容性由你负责。" = "Use a proxy program of your own as a node: Sluice starts it when the node is used and hands the node’s connections to the SOCKS5 port it opens on this Mac, and ends it when Sluice quits or the node is deleted. The program’s protocol and compatibility are yours to look after.";
+"用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。Sluice 不检查程序的协议与兼容性。" = "Use a proxy program of your own as a node: Sluice starts it when the node is used and hands the node’s connections to the SOCKS5 port it opens on this Mac, and ends it when Sluice quits or the node is deleted. Sluice does not check the program’s protocol or compatibility.";
 "节点名称" = "Node Name";
 "例如 我的工具" = "e.g. My Tool";
 "程序" = "Program";
@@ -3463,3 +3449,8 @@
 
 "\U7f51\U7edc\U4fdd\U62a4\U81ea\U68c0\U672a\U901a\U8fc7" = "Network protection check failed";
 "\U5185\U6838\U6b63\U5728\U91cd\U8bd5\U4fee\U590d\Uff0c\U8be6\U60c5\U89c1\U8bca\U65ad" = "The core is retrying repairs; check diagnostic details";
+"不撤销" = "Keep the change";
+"筛选" = "Filter";
+"用这个请求的域名、IP、端口或应用新建规则，排在规则开头" = "Create a rule from this request’s domain, IP, port or app, placed at the top of the rules";
+"测试这组节点" = "Test these nodes";
+"只测试这个来源里的节点" = "Tests only the nodes from this source";

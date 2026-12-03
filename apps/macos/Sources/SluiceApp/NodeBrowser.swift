@@ -133,9 +133,9 @@ struct NodesView: View {
                 .adaptiveAction("刷新列表", help: refreshing ? "正在刷新…" : "重新下载订阅并读取全部节点")
                 .disabled(refreshing)
             Button { core.testNodes(all.map(\.reference)) } label: {
-                Label(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
+                Label(core.testingNodes.isEmpty ? "测试延迟" : "正在测试…", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
             }
-            .adaptiveAction(core.testingNodes.isEmpty ? "测试延迟" : "测试中…", help: "测试全部节点的延迟，无需启动代理")
+            .adaptiveAction(core.testingNodes.isEmpty ? "测试延迟" : "正在测试…", help: "测试全部节点的延迟，无需启动代理")
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
             if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom {
                 Menu {
@@ -350,7 +350,7 @@ struct NodesView: View {
                     if node.isChain { open(node) } else { selected.wrappedValue = node }
                 }
                 let testing = core.isTesting(node: node.reference)
-                menu.addAction(testing ? "测试中…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
+                menu.addAction(testing ? "正在测试…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
                     core.test(node: node.reference)
                 }
                 menu.addAction("复制名称") { copyText(node.name) }
@@ -517,7 +517,7 @@ struct NodeSectionHeader: View {
         }
         .buttonStyle(MoreIconStyle())
         .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
-        .actionHelp(testing ? "测试中…" : "测试这组节点", detail: "只测试这个来源里的节点")
+        .actionHelp(testing ? "正在测试…" : "测试这组节点", detail: "只测试这个来源里的节点")
     }
 
     private func plan(_ status: SubscriptionStatus, _ fraction: Double) -> String {
@@ -744,7 +744,7 @@ struct NodeDetailSheet: View {
                     if let endpoint = node.copyableEndpoint {
                         Button("复制服务器") { copyText(endpoint) }.glassButton()
                     }
-                    Button(core.isTesting(node: node.reference) ? "测试中…" : "测试节点") { core.test(node: node.reference) }
+                    Button(core.isTesting(node: node.reference) ? "正在测试…" : "测试节点") { core.test(node: node.reference) }
                         .glassButton().disabled(!core.canTestNodes || core.isTesting(node: node.reference))
                 }
                 Spacer()

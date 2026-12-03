@@ -325,4 +325,50 @@ final class DesignTokenLintTests: XCTestCase {
         }
         XCTAssertEqual(found, [], "use .reveal, .float or .opacity")
     }
+
+    /// The copy glossary (docs/design-language.md, "Copy"): one term per concept and a tool's
+    /// neutral voice. Checked in every interface string of the app and the menu kit; comments
+    /// are not interface text. A new exception means the glossary or the text is wrong.
+    func testCopyFollowsTheGlossary() throws {
+        let banned = ["走代理", "走默认出口", "兜底", "最前面", "最后面", "精确域名", "域名及子域名", "网址正则", "反激活",
+                      "知道了", "推荐新手", "开箱即用", "试试", "帮你", "我们", "您", "你"]
+        // "保存中…" is "正在保存…".
+        let progressive = try NSRegularExpression(pattern: #"\p{Han}中…"#)
+        let literal = try NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
+        var found: [String] = []
+        for folder in ["SluiceApp", "SluiceMenuKit"] {
+            let directory = root.appendingPathComponent(folder)
+            for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                for (number, line) in text.components(separatedBy: "\n").enumerated() {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    if code.hasPrefix("//") { continue }
+                    for match in literal.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                        guard let range = Range(match.range(at: 1), in: line) else { continue }
+                        let words = String(line[range])
+                        let hit = banned.first(where: words.contains)
+                            ?? (progressive.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)) != nil ? "…中…" : nil)
+                        if let hit { found.append("\(file.lastPathComponent):\(number + 1) 「\(hit)」 \(words.prefix(30))") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "follow the copy glossary in docs/design-language.md")
+    }
+
+    /// A key written twice in the English table: the later line silently wins, so a fix to the
+    /// first one never shows (two keys already disagreed: "Edit Rule" / "Edit Rules").
+    func testTranslationKeysAreWrittenOnce() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Localization/en.lproj/Localizable.strings").standardized
+        let key = try NSRegularExpression(pattern: #"^"((?:[^"\\]|\\.)*)"\s*="#, options: .anchorsMatchLines)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        var seen = Set<String>(), repeated: [String] = []
+        for match in key.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range(at: 1), in: text) else { continue }
+            if !seen.insert(String(text[range])).inserted { repeated.append(String(text[range])) }
+        }
+        XCTAssertEqual(repeated, [], "write each key once in en.lproj/Localizable.strings")
+    }
 }

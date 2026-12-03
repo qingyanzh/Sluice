@@ -119,8 +119,8 @@ public struct MenuLatencyBadge {
         let name = MenuKitText.translate(name), detail = detail.map(MenuKitText.translate)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         var detailWidth = detail.map { ($0 as NSString).size(withAttributes: [.font: detailFont]).width } ?? 0
-        if MenuLatencyBadge(detail) != nil || detail == MenuKitText.translate("测试中…") || detail == "测试中…" {
-            let testingWidth = (MenuKitText.translate("测试中…") as NSString).size(withAttributes: [.font: detailFont]).width
+        if MenuLatencyBadge(detail) != nil || detail == MenuKitText.translate("正在测试…") || detail == "正在测试…" {
+            let testingWidth = (MenuKitText.translate("正在测试…") as NSString).size(withAttributes: [.font: detailFont]).width
             detailWidth = max(detailWidth, MenuLatencyBadge("99999 ms")!.size.width, testingWidth)
         } else if let detail, detail.hasSuffix("B/s") {
             detailWidth = max(detailWidth, ("999 KB/s" as NSString).size(withAttributes: [.font: detailFont]).width)

@@ -365,7 +365,7 @@ struct PolicyFlowCanvas: View {
         var lines = [box.names.count > 1 ? box.title : (box.names.first.map(subscriptionNodeLabel) ?? box.title), box.detail]
         if box.rules > 0 {
             let types = box.ruleTypes.prefix(4).joined(separator: L("、")) + (box.ruleTypes.count > 4 ? L(" 等") : "")
-            lines.append(String(format: L("%lld 条规则选中它"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含兜底规则") : ""))
+            lines.append(String(format: L("%lld 条规则选中它"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含最终规则") : ""))
         }
         if box.names.count > 1 { lines.append(box.names.prefix(8).map(subscriptionShortLabel).joined(separator: L("、")) + (box.names.count > 8 ? L(" 等") : "")) }
         return lines.joined(separator: "\n")

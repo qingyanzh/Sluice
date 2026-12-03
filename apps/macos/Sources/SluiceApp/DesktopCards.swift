@@ -1045,7 +1045,7 @@ struct AccountsDesktopCard: View {
             ?? snapshot?.credentialWarning.map { (L($0), DS.warn) }
         return AccountSummary(
             tool: .chatGPT, name: "ChatGPT",
-            account: current?.label ?? L(snapshot == nil ? "读取中…" : "当前账号未保存"),
+            account: current?.label ?? L(snapshot == nil ? "正在读取…" : "当前账号未保存"),
             detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.blocksInput,
             choices: (snapshot?.accounts ?? []).map { account in
                 .init(id: account.id, label: account.label,

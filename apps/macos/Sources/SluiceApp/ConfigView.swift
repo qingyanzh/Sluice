@@ -104,8 +104,8 @@ struct ConfigView: View {
                     }
                     Spacer()
                     Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
-                    Button(draft.busy ? "检查中…" : "检查") { run(save: false) }.disabled(draft.busy)
-                    Button(draft.busy ? "处理中…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
+                    Button(draft.busy ? "正在检查…" : "检查") { run(save: false) }.disabled(draft.busy)
+                    Button(draft.busy ? "正在处理…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
                         .appHelp(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
                         .glassButton(prominent: true)
                 }

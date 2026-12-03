@@ -307,7 +307,7 @@ struct TestAllLatencyButton: View {
             HStack(spacing: 6) {
                 if core.isMeasuringLatency {
                     ProgressView().controlSize(.small)
-                    Text(core.automaticLatencyTotal > 0 ? "测试中… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "测试中…")
+                    Text(core.automaticLatencyTotal > 0 ? "正在测试… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "正在测试…")
                         .monospacedDigit().frame(minWidth: 100, alignment: .trailing)
                 } else {
                     Label("测试延迟", systemImage: "speedometer")

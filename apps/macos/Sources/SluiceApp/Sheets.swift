@@ -327,8 +327,8 @@ struct AddNodeSheet: View {
                     if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
                 }
             }
-            SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=你的密码",
-                        primary: busy ? L("读取中…") : result == nil ? L("添加") : L("完成"), enabled: !busy && (!input.isEmpty || result != nil), cancel: { dismiss() }) {
+            SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=密码",
+                        primary: busy ? L("正在读取…") : result == nil ? L("添加") : L("完成"), enabled: !busy && (!input.isEmpty || result != nil), cancel: { dismiss() }) {
                 if result != nil, input.isEmpty { dismiss(); return }
                 busy = true
                 Task {
@@ -414,7 +414,7 @@ struct AddSubscriptionSheet: View {
             }
             // Saving writes the shared node library and cannot be called back: no cancelling
             // (button, Esc or closing the sheet) once it started. Checking only reads.
-            SheetFooter(error: error, primary: saving ? L("添加中…") : busy ? L("检查中…") : checked ? L("添加") : L("检查订阅"),
+            SheetFooter(error: error, primary: saving ? L("正在添加…") : busy ? L("正在检查…") : checked ? L("添加") : L("检查订阅"),
                         enabled: !busy && !url.trimmingCharacters(in: .whitespaces).isEmpty,
                         cancelEnabled: !saving, cancel: { dismiss() }) {
                 busy = true

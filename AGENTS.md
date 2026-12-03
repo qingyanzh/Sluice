@@ -32,7 +32,7 @@ Sluice 是功能强大的专业网络代理软件。主线是自定义配置，�
 | `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。`entitlement.rs` 保存只追加的授权流水与重放，`licenses` 是事务内更新的投影；旧订单不能可靠重建时标 `manual_review`，不能自动退款。 |
 | `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。后台逻辑在 `assets/admin.js`，仅 `admin.html` 加载；通过 `window.SluiceSite` 复用站点工具。后台样式独立在 `assets/admin.css`，不加载 `site.css`；不要再往 `site.js` / `site.css` 加后台页面逻辑或规则。 |
 | `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
-| `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）。 |
+| `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）；界面改动的影响清单、截图比对与 Stop hook 门禁在 `scripts/ui/`（流程见 `docs/engineering.md` 5.5 节）。 |
 | `vendor/h3/`、`vendor/h3-quinn/`、`vendor/ipstack/`、`vendor/quinn-proto/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传）、ipstack（先连上游再回 SYN-ACK，丢弃即 RST，UDP 可回 ICMP 不可达）、quinn-proto（H1独立DATAGRAM广告上限，保留大接收队列；其他协议默认不变），补丁说明见各自的 `SLUICE-PATCH.md`。 |
 | `resources/` | 内置 GeoIP 数据库与 Sparkle 公钥，来源和校验值见 `resources/README.md`。 |
 | `docs/` | 用户指南、Helper、发布、测试矩阵、设计语言。 |
@@ -93,6 +93,8 @@ scripts/fuzz.sh 300                   # 六个解析器的模糊测试，各 300
 (cd server && cargo test && cargo clippy --all-targets -- -D warnings)
 scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
 python3 -I scripts/perf-check.py      # 性能基线对比（benches/perf.rs；--save 记录本机基线）
+python3 -I scripts/ui/impact.py       # 界面改动影响清单（受影响快照、未覆盖视图、旧文案副本、缺英文）
+python3 -I scripts/ui/review.py       # 只渲染受影响快照并列出变化裁剪图；--accept / --waive "理由" 记录核对
 cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 127.0.0.1）
 ```
 
