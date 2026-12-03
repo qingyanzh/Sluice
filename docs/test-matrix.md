@@ -113,6 +113,7 @@ UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::test
 
 SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上游通道，确认当前线程runtime中的worker已消费业务包并等待发送，再关闭整个app或仅接收端（保留发送端）。不释放队列空间也须100ms内结束，排空只能见原占位包；覆盖普通AEAD/旧流、2022三个kind及SSR五种protocol。它们验证协议worker的关闭传播，不证明历史TUIC握手超时或外网稳定性已修。
 `inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
+SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒上行记录到期仍可持续下行，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
 
 早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `development.md` 最新记录，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 

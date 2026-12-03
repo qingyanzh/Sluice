@@ -4181,9 +4181,9 @@
         [
           "async",
           "socks5_udp_associate",
-          "replies.spawn(async move {",
+          "let reply = replies.spawn(async move {",
           1,
-          "c25e9118ca074517dc788caf5d2ce1a8d038417138a086ea7179bf430f92c9ed"
+          "0cb41cf181dadf646e8cd4434f317ddf5dd2d8b147506fdbc1a857967090aa5d"
         ],
         [
           "socket-create",
