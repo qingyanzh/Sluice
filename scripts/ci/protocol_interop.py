@@ -134,16 +134,31 @@ class Origin(http.server.BaseHTTPRequestHandler):
 class TLSOrigin(http.server.ThreadingHTTPServer):
     """A stalled TLS peer must not block accepting every subsequent test case."""
 
-    def __init__(self, address, handler, context):
+    def __init__(self, address, handler, context, evidence=None, trace_context=None):
         self.context = context
+        self.evidence = evidence
+        self.trace_context = trace_context
         super().__init__(address, handler)
 
     def process_request_thread(self, request, client_address):
+        secure = None
+        facts = dict(peer=client_address, started=time.monotonic(), context_source="handler-start",
+                     **(self.trace_context() if self.trace_context else {}))
+
+        def record(event, **extra):
+            if self.evidence:
+                self.evidence(dict(facts, event=event, monotonic=time.monotonic(), **extra))
+
         try:
+            record("accepted")
             request.settimeout(8)
             secure = self.context.wrap_socket(request, server_side=True)
-        except OSError:
-            request.close()
+            record("tls_ready")
+        except OSError as error:
+            try:
+                record("tls_failed", error=f"{type(error).__name__}: {error}")
+            finally:
+                (secure if secure is not None else request).close()
             return
         super().process_request_thread(secure, client_address)
 
@@ -304,13 +319,15 @@ class Suite:
             capture_output=True,
         )
         self.origins = []
+        self.tls_evidence_lock = threading.Lock()
         for secure in (False, True):
             if secure:
                 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 context.minimum_version = ssl.TLSVersion.TLSv1_3
                 context.set_alpn_protocols(["h2", "http/1.1"])
                 context.load_cert_chain(self.cert, self.key)
-                origin = TLSOrigin(("127.0.0.1", 0), Origin, context)
+                origin = TLSOrigin(("127.0.0.1", 0), Origin, context,
+                                   evidence=self.record_tls_evidence, trace_context=self.tls_trace_context)
             else:
                 origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
             threading.Thread(target=origin.serve_forever, daemon=True).start()
@@ -374,6 +391,7 @@ class Suite:
         udp_origin=None,
         udp_sizes=(32, 1024, 4096),
         process=None,
+        udp_parallel=1,
     ):
         self.nodes.append(
             dict(
@@ -385,6 +403,7 @@ class Suite:
                 udp_origin=udp_origin,
                 udp_sizes=udp_sizes,
                 process=process,
+                udp_parallel=udp_parallel,
             )
         )
 
@@ -979,7 +998,7 @@ class Suite:
             self.spawn(name, [binary, "server", "-c", str(path)])
             definition = (f"hysteria, 127.0.0.1, {server_port}, auth=test-secret, up=100, down=200, "
                           "sni=test.local, skip-cert-verify=true" + (", obfs=obfs-secret" if obfs else ""))
-            self.node(name, definition, process=name)
+            self.node(name, definition, process=name, udp_sizes=(32, 1024, 4096, 32), udp_parallel=4)
             self.node(name + "-auth-wrong", definition.replace("auth=test-secret", "auth=wrong"), negative=True, process=name)
 
     def setup_juicity(self):
@@ -1327,40 +1346,17 @@ class Suite:
                 public + "="
             )
 
-        server_private, server_public = keys()
-        client_private, client_public = keys()
-        server_port = port(True)
-        self.spawn(
-            "wireguard-go",
-            [
-                binary,
-                "-mode",
-                "wireguard",
-                "-listen",
-                str(server_port),
-                "-private-key",
-                server_private.hex(),
-                "-peer-key",
-                client_public.hex(),
-                "-cert",
-                str(self.cert),
-                "-key",
-                str(self.key),
-            ],
-        )
-        definition = f"wireguard, 127.0.0.1, {server_port}, private-key={base64.b64encode(client_private).decode()}, public-key={base64.b64encode(server_public).decode()}, local-address=10.53.0.2/32|fd53::2/128"
-        self.node(
-            "wireguard-go",
-            definition,
-            origin=("10.53.0.1", 8443),
-            udp_origin=("10.53.0.1", 9053),
-        )
-        self.node(
-            "wireguard-go-ipv6",
-            definition,
-            origin=("fd53::1", 8443),
-            udp_origin=("fd53::1", 9053),
-        )
+        # Distinct nodes must not share a WireGuard peer identity: retained
+        # keepalives from one node would roam the server away from another route.
+        for name, address in (("wireguard-go", "10.53.0.1"), ("wireguard-go-ipv6", "fd53::1")):
+            server_private, server_public = keys()
+            client_private, client_public = keys()
+            server_port = port(True)
+            self.spawn(name, [binary, "-mode", "wireguard", "-listen", str(server_port),
+                              "-private-key", server_private.hex(), "-peer-key", client_public.hex(),
+                              "-cert", str(self.cert), "-key", str(self.key)])
+            definition = f"wireguard, 127.0.0.1, {server_port}, private-key={base64.b64encode(client_private).decode()}, public-key={base64.b64encode(server_public).decode()}, local-address=10.53.0.2/32|fd53::2/128"
+            self.node(name, definition, origin=(address, 8443), udp_origin=(address, 9053), process=name)
         server_port = port(True)
         self.spawn(
             "connect-ip-go",
@@ -1654,6 +1650,13 @@ class Suite:
                 time.sleep(0.1)
         raise TimeoutError("control API did not start")
 
+    def tls_trace_context(self):
+        return dict(case=getattr(self, "current_node", {}).get("name"), phase=getattr(self, "current_phase", None))
+
+    def record_tls_evidence(self, row):
+        with self.tls_evidence_lock, (self.root / "tls-origin-evidence.jsonl").open("a") as log:
+            log.write(json.dumps(row) + "\n")
+
     def select(self, name):
         token = (
             (self.root / "tokens" / f"api-token-{self.api_port}").read_text().strip()
@@ -1670,6 +1673,7 @@ class Suite:
                 raise RuntimeError("node selection failed")
 
     def request(self, path, upload=None):
+        self.current_phase = ("upload:" if upload is not None else "download:") + path
         host, target_port = self.current_node.get("origin") or (
             "127.0.0.1",
             self.origins[1].server_port,
@@ -1831,7 +1835,8 @@ class Suite:
                 raise ValueError("no cases match the filter or no references are available")
             self.wait_references()
             self.start_core()
-            for node in self.nodes:
+            cases = self.nodes * getattr(self.args, "case_rounds", 1)
+            for case_index, node in enumerate(cases):
                 if self.args.filter and not re.search(self.args.filter, node["name"]):
                     continue
                 self.current_node = node
@@ -1839,8 +1844,12 @@ class Suite:
                 row = {
                     "name": node["name"],
                     "tcp": "NOT_RUN",
+                    "tcp_parallel": "NOT_RUN",
+                    "phase": "reference",
+                    "case_round": case_index // len(self.nodes) + 1,
                     "udp": "NOT_SUPPORTED" if not node["udp"] else "NOT_RUN",
                     "udp_sizes": list(node["udp_sizes"]) if node["udp"] and not node["negative"] else [],
+                    "udp_parallel": node.get("udp_parallel", 1),
                 }
                 if problem := self.reference_problem(node):
                     row.update(result="FAIL", error=problem)
@@ -1849,6 +1858,7 @@ class Suite:
                     continue
                 self.select(node["name"])
                 if node.get("h3_origin"):
+                    row["phase"] = "http3"
                     try:
                         subprocess.run(
                             [
@@ -1877,6 +1887,7 @@ class Suite:
                     continue
                 try:
                     if node["negative"]:
+                        row["phase"] = "negative_control"
                         # An unavailable server or broken fixture is not evidence
                         # that credentials were refused. Verify its valid path now.
                         self.verify_negative_control(node)
@@ -1901,6 +1912,7 @@ class Suite:
                                 "invalid credentials or certificate unexpectedly accepted"
                             )
                     else:
+                        row["phase"] = "sequential_tcp"
                         for _ in range(2):
                             if node.get("round_delay"):
                                 time.sleep(node["round_delay"])
@@ -1912,6 +1924,7 @@ class Suite:
                             ):
                                 raise ValueError("upload content mismatch")
                         row["tcp"] = "PASS"
+                        row["phase"] = "parallel_tcp"
                         with concurrent.futures.ThreadPoolExecutor(
                             max_workers=4
                         ) as pool:
@@ -1920,9 +1933,15 @@ class Suite:
                             )
                         if responses != [b"protocol interop ok"] * 4:
                             raise ValueError("concurrent stream content mismatch")
+                        row["tcp_parallel"] = "PASS"
                         if node["udp"]:
+                            row["phase"] = "udp"
                             for association in range(getattr(self.args, "udp_rounds", 1)):
-                                self.udp()
+                                if node.get("udp_parallel", 1) > 1:
+                                    with concurrent.futures.ThreadPoolExecutor(max_workers=node["udp_parallel"]) as pool:
+                                        list(pool.map(lambda _: self.udp(), range(node["udp_parallel"])))
+                                else:
+                                    self.udp()
                                 if getattr(self.args, "udp_rounds", 1) > 1:
                                     print(json.dumps(dict(name=node["name"], udp_association=association + 1,
                                                           result="UDP_PROBE_PASS")), flush=True)
@@ -1957,6 +1976,8 @@ def main():
                         help="Rust log filter for isolated core diagnostics")
     parser.add_argument("--udp-rounds", type=int, default=1,
                         help="Fresh UDP associations per positive case (use --filter for stress checks)")
+    parser.add_argument("--case-rounds", type=int, default=1,
+                        help="Repeat filtered cases against the same references and core; retain every result")
     parser.add_argument(
         "--filter",
         default="",
@@ -1976,6 +1997,8 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.udp_rounds <= 10000:
         parser.error("--udp-rounds must be between 1 and 10000")
+    if not 1 <= args.case_rounds <= 1000:
+        parser.error("--case-rounds must be between 1 and 1000")
     for name in ("ssr_libcrypto", "ssr_libsodium"):
         path = getattr(args, name)
         if path is not None:
