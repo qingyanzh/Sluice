@@ -92,6 +92,10 @@ fn transport(brutal: Arc<crate::brutal::BrutalConfig>) -> Result<quinn::Transpor
     transport.max_idle_timeout(Some(Duration::from_secs(20).try_into()?));
     transport.receive_window(quinn::VarInt::from_u32(15_728_640));
     transport.stream_receive_window(quinn::VarInt::from_u32(6_291_456));
+    // Hysteria v1's old quic-go fragments only when the peer's advertised limit rejects
+    // a message. Keep room in a minimum-sized QUIC packet without shrinking the queue
+    // that must hold all fragments until the receive task can consume them.
+    transport.datagram_receive_frame_size(Some(quinn::VarInt::from_u32(1100)));
     transport.congestion_controller_factory(brutal);
     Ok(transport)
 }
