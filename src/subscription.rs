@@ -289,7 +289,7 @@ fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::
             || option.as_str() == Some("") || option.as_i64() == Some(0);
         match key {
             "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority" | "strategy" |
-            "default-selected" | "use" | "filter" | "exclude-filter" | "exclude-type" | "sluice-region" |
+            "default-selected" | "use" | "filter" | "exclude-filter" | "exclude-type" | "sluice-region" | "sluice-exclude-regions" | "sluice-exclude-region-filter" |
             "include-all" | "include-all-proxies" | "include-all-providers" => {}
             key if GROUP_COSMETIC.contains(&key) => {}
             key if GROUP_DEGRADABLE.contains(&key) => degraded.push(issue_key("group-degraded", key)),
@@ -340,6 +340,19 @@ fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::
         let region = region.as_str().map(str::to_ascii_uppercase).filter(|r| r == "OTHER" || (r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic())))
             .ok_or("group-option:sluice-region")?;
         group.node_region = Some(region);
+    }
+    if let Some(regions) = item.get("sluice-exclude-regions") {
+        group.node_exclude_regions = regions.as_sequence().ok_or("group-option:sluice-exclude-regions")?.iter()
+            .map(|r| r.as_str().map(str::to_ascii_uppercase)
+                .filter(|r| r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))
+                .ok_or("group-option:sluice-exclude-regions"))
+            .collect::<std::result::Result<_, _>>()?;
+    }
+    if let Some(filter) = item.get("sluice-exclude-region-filter") {
+        group.node_exclude_region_filter = clash_patterns(filter)?;
+    }
+    if group.node_exclude_regions.is_empty() != group.node_exclude_region_filter.is_none() {
+        return Err("group-option:sluice-exclude-regions".into());
     }
     if let Some(types) = item.get("exclude-type") {
         let types: Vec<_> = types.as_str().ok_or("group-option:exclude-type")?.split('|').map(str::trim).filter(|t| !t.is_empty()).map(str::to_ascii_lowercase).collect();
@@ -1476,6 +1489,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         g.sources.retain(|s| s != ALL_NODES);
         let filter = g.node_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         let exclude = g.node_exclude_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
+        let exclude_region = g.node_exclude_region_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
         // A region group's name filter only guesses; a confirmed exit region decides.
         let region_of = |n: &SubscriptionNode| cfg.node_regions.get(&node_identity(n));
         let in_region = |n: &SubscriptionNode| match (&g.node_region, region_of(n)) {
@@ -1484,6 +1498,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             _ => None,
         };
         let wanted = |n: &SubscriptionNode| in_region(n).unwrap_or_else(|| filter.as_ref().is_none_or(|re| re.is_match(&n.name)))
+            && !region_of(n).map_or_else(|| exclude_region.as_ref().is_some_and(|re| re.is_match(&n.name)), |r| g.node_exclude_regions.contains(r))
             && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))
             && !g.node_exclude_type.iter().any(|kind| node_is_type(n, kind));
         if takes_all {
@@ -2251,6 +2266,44 @@ mod tests {
         assert_eq!(group("新加坡"), ["新加坡 自建"], "a manual node joins its region by name");
         assert_eq!(group("美国"), ["@B/美国%2001", "经新加坡到美国"], "a chain joins the region it leaves from");
         assert!(group("全部节点").contains(&"@A/香港%2001".to_string()));
+        for service in ["AI", "TikTok"] {
+            let allowed = group(&format!("{service} 自动"));
+            assert!(allowed.contains(&"新加坡 自建".to_string()));
+            assert!(allowed.contains(&"经新加坡到美国".to_string()));
+            assert!(!allowed.contains(&"@A/香港%2001".to_string()));
+        }
+    }
+
+    #[tokio::test]
+    async fn service_filters_apply_to_confirmed_relay_exits_and_empty_node_scopes() {
+        let dir = library_dir(LIBRARY);
+        let text = crate::profile_import::smart_profile("", "smart-cn", &[]).unwrap();
+        let mut cfg = Config::parse(&text).unwrap();
+        cfg.node_regions.insert("trojan|b1.example|443".into(), "HK".into());
+        cfg.node_regions.insert("trojan|sg.example|443".into(), "HK".into());
+        merge_node_library(&mut cfg, &dir).unwrap();
+        expand(&mut cfg, &dir, true).await.unwrap();
+        for service in ["AI", "TikTok"] {
+            let key = group_reference(crate::profile_import::SMART_TEMPLATE_NAME, &format!("{service} 自动"));
+            assert_eq!(options(&cfg, &key), ["@A/日本%2001"]);
+        }
+        let mut cfg = Config::parse(&format!("{text}\n[Node Scope]\n")).unwrap();
+        merge_node_library(&mut cfg, &dir).unwrap();
+        expand(&mut cfg, &dir, true).await.unwrap();
+        let router = crate::router::Router::new(&cfg).unwrap();
+        for service in ["AI", "TikTok"] {
+            let key = group_reference(crate::profile_import::SMART_TEMPLATE_NAME, service);
+            assert_eq!(router.resolve(&key).unwrap(), "REJECT");
+        }
+    }
+
+    #[test]
+    fn yaml_region_exclusions_reject_malformed_or_unpaired_metadata() {
+        let sources = GroupSources::default();
+        for extra in ["sluice-exclude-regions: HK", "sluice-exclude-regions: [HKG], sluice-exclude-region-filter: HK", "sluice-exclude-region-filter: HK", "sluice-exclude-regions: [HK], sluice-exclude-region-filter: 42", "sluice-exclude-regions: [HK], sluice-exclude-region-filter: '['"] {
+            let doc = crate::yaml_nodes::load(&format!("{{name: Service, type: select, proxies: [REJECT], {extra}}}")).unwrap();
+            assert!(parse_yaml_group(&doc, &sources).is_err(), "{extra}");
+        }
     }
 
     use base64::engine::general_purpose::STANDARD;

@@ -749,6 +749,8 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
     if let Some(filter) = &group.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
     if !group.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", group.node_exclude_type.join("|"))); }
     if let Some(region) = &group.node_region { parts.push(format!("node-region={region}")); }
+    if !group.node_exclude_regions.is_empty() { parts.push(format!("node-exclude-regions={}", group.node_exclude_regions.join("|"))); }
+    if let Some(filter) = &group.node_exclude_region_filter { parts.push(format!("node-exclude-region-filter=\"{filter}\"")); }
     format!("{} = {}", local(&group.name), parts.join(", "))
 }
 
@@ -787,7 +789,7 @@ mod tests {
         for (index, (name, nodes)) in subscriptions.iter().enumerate() {
             let file = dir.join(format!("{name}.yaml"));
             let list: String = nodes.iter().enumerate().map(|(i, n)| format!("  - {{name: \"{n}\", type: trojan, server: n{i}.s{index}.example, port: 443, password: x}}\n")).collect();
-            std::fs::write(&file, format!("proxies:\n{list}")).unwrap();
+            std::fs::write(&file, if list.is_empty() { "proxies: []\n".to_string() } else { format!("proxies:\n{list}") }).unwrap();
             subs.push((name.to_string(), url::Url::from_file_path(&file).unwrap().to_string()));
         }
         let text = smart_profile(BASE, variant, &subs).unwrap();
@@ -807,6 +809,88 @@ mod tests {
         let reference = group_reference(SMART_TEMPLATE_NAME, name);
         cfg.groups.iter().find(|g| g.name == reference).unwrap().options.iter()
             .map(|o| o.strip_prefix('@').and_then(|r| r.split_once('/')).map_or_else(|| o.clone(), |(_, rest)| unescape(rest.strip_prefix("group/").unwrap_or(rest)))).collect()
+    }
+
+    #[tokio::test]
+    async fn service_templates_offer_only_region_eligible_nodes_and_reject_unsafe_selections() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-service-regions-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let (cfg, router) = smart(&dir, variant, &[("A", &["香港 01", "中国 回国", "美国 01", "日本 2x"])]).await;
+            for service in ["AI", "TikTok"] {
+                let automatic = format!("{service} 自动");
+                assert_eq!(members(&cfg, &automatic), ["美国 01"]);
+                assert_eq!(members(&cfg, service), [automatic.as_str(), "美国 01"]);
+                let group = group_reference(SMART_TEMPLATE_NAME, service);
+                assert!(router.select(&group, &group_reference(SMART_TEMPLATE_NAME, "默认出口")).is_err());
+                assert!(router.select(&group, &group_reference(SMART_TEMPLATE_NAME, "全部节点")).is_err());
+                assert!(router.select(&group, "@A/香港%2001").is_err());
+                router.restore_selections(&[(group.clone(), "@A/香港%2001".to_string())].into());
+                assert_ne!(router.resolve(&group).unwrap(), "@A/香港%2001");
+                assert!(router.select(&group, "@A/美国%2001").is_ok());
+            }
+            assert!(members(&cfg, "流媒体").contains(&"香港".to_string()));
+        }
+    }
+
+    #[tokio::test]
+    async fn service_region_exclusions_prefer_confirmed_exits_over_names() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-service-proof-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let (cfg, _) = smart_with_regions(&dir, variant,
+                &[("A", &["香港 01", "美国 01", "中国 回国", "日本 2x", "New Zealand"])],
+                &[(0, 0, "US"), (0, 1, "HK"), (0, 2, "JP"), (0, 3, "US")]).await;
+            for service in ["AI", "TikTok"] {
+                assert_eq!(members(&cfg, &format!("{service} 自动")), ["香港 01", "中国 回国", "New Zealand"]);
+                let def = cfg.groups.iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, service)).unwrap();
+                let line = group_line(def, &str::to_owned);
+                let reparsed = crate::config::parse_group(&line).unwrap();
+                assert_eq!(reparsed.node_exclude_regions, ["CN", "HK"]);
+                assert_eq!(reparsed.node_exclude_region_filter, def.node_exclude_region_filter);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn service_templates_with_no_eligible_nodes_do_not_fall_back_to_default_exit() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-service-empty-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            for nodes in [&["香港 01", "中国 回国"][..], &[][..]] {
+                let (cfg, router) = smart(&dir, variant, &[("A", nodes)]).await;
+                for service in ["AI", "TikTok"] {
+                    let group = group_reference(SMART_TEMPLATE_NAME, service);
+                    assert_eq!(members(&cfg, service), ["REJECT"]);
+                    assert!(router.select(&group, "DIRECT").is_err());
+                    assert!(router.select(&group, &group_reference(SMART_TEMPLATE_NAME, "默认出口")).is_err());
+                    assert_eq!(router.resolve(&group).unwrap(), "REJECT");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn detached_service_templates_keep_region_filters_on_dynamic_sources() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-service-detach-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&*dir).unwrap();
+        for variant in ["smart-cn", "smart-global"] {
+            let (original, _) = smart_with_regions(&dir, variant, &[("A", &["香港 01", "美国 01", "日本 01"])], &[(0, 0, "US"), (0, 1, "HK")]).await;
+            let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap().to_string())].into();
+            let subs = [("A".to_string(), url::Url::from_file_path(dir.join("A.yaml")).unwrap().to_string())];
+            let detached = detach_reserving(&smart_profile(BASE, variant, &subs).unwrap(), &sources, &HashSet::new()).unwrap();
+            let mut cfg = Config::parse(&detached.text).unwrap();
+            cfg.node_regions = original.node_regions;
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            let router = crate::router::Router::new(&cfg).unwrap();
+            for service in ["AI", "TikTok"] {
+                let def = cfg.groups.iter().find(|g| g.name == service).unwrap();
+                assert_eq!(def.node_exclude_regions, ["CN", "HK"]);
+                assert!(def.options.contains(&"@A/香港%2001".to_string()));
+                assert!(!def.options.contains(&"@A/美国%2001".to_string()));
+                assert!(router.select(service, "@A/美国%2001").is_err());
+            }
+        }
     }
 
     #[tokio::test]
@@ -949,17 +1033,16 @@ mod tests {
         let (cfg, _) = smart(&dir, "smart-cn", &[("单个", &["节点 1"])]).await;
         assert_eq!(group_names(&cfg).iter().filter(|g| ["香港", "日本", "美国"].contains(&g.as_str())).count(), 0);
         assert_eq!(members(&cfg, "其他地区"), ["节点 1"]);
-        assert_eq!(members(&cfg, "AI"), ["AI 自动", "其他地区", "默认出口"]);
+        assert_eq!(members(&cfg, "AI"), ["AI 自动", "节点 1"]);
         let note = |cfg: &Config, name: &str| cfg.groups.iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, name)).unwrap().note;
         assert_eq!(note(&cfg, "AI"), None, "an unknown region still leaves AI a region to pick");
-        // Every node in Hong Kong: AI keeps only the default egress and says so; the
-        // groups that still reach a region (社交 via 香港) carry no note.
+        // Without eligible nodes the service rejects; general groups still offer HK.
         let (cfg, router) = smart(&dir, "smart-cn", &[("香港机场", &["🇭🇰 香港 01", "HK 02", "香港 03 x2"])]).await;
-        assert_eq!(members(&cfg, "AI"), ["默认出口"]);
-        assert_eq!(note(&cfg, "AI"), Some("regions-unavailable"));
+        assert_eq!(members(&cfg, "AI"), ["REJECT"]);
+        assert_eq!(note(&cfg, "AI"), None);
         assert!(cfg.groups.iter().filter(|g| !g.name.ends_with("/AI")).all(|g| g.note.is_none()));
         let ai = router.groups().into_iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, "AI")).unwrap();
-        assert_eq!(ai.note, Some("regions-unavailable"));
+        assert_eq!(ai.note, None);
         let many: Vec<String> = (0..1000).map(|i| format!("{} {i:03}", ["香港", "日本", "美国", "Node"][i % 4])).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let (cfg, router) = smart(&dir, "smart-global", &[("大机场", &many)]).await;
