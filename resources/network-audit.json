@@ -4183,7 +4183,7 @@
           "socks5_udp_associate",
           "tokio::spawn(async move {",
           1,
-          "0d0bf1990fa995709be615af9b1cf829bf31e0a9570abd0e215f75643eb5bd7f"
+          "e48125b54e554d26e0af09e260e5b482db966ea69830bbbf86e40d60f09e7a1d"
         ],
         [
           "socket-create",
@@ -5295,6 +5295,13 @@
           "grpc",
           "tasks.spawn(async move {",
           1,
+          "1d5e60e80192f65729b8450e8c3cc1b33a4d13efc3fb7815f991a591489dd7a9"
+        ],
+        [
+          "async",
+          "grpc",
+          "tasks.spawn(async move {",
+          1,
           "2c83bc61c205e7b704da208b7117dd95e97933b507c78433b95452cac28c300f"
         ],
         [
@@ -5302,14 +5309,7 @@
           "grpc",
           "tasks.spawn(async move {",
           1,
-          "8c22172c3f02e5fc4459c4309c7aca9f61c4a2c4fed6465f7c2175e7af68534c"
-        ],
-        [
-          "async",
-          "grpc",
-          "tasks.spawn(async move {",
-          1,
-          "a449422c64ac4eef41f053548a72c8447a5fe2e11112ecf0557c151f5c6d282d"
+          "ab3b59e85b5bfc53f688ae98c434fb179284251dbd6475a04439a057ff540285"
         ],
         [
           "async",
