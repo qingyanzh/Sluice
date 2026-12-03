@@ -3,7 +3,7 @@ use crate::{
     udp::{pipe_pair, Packet, UdpPipe},
     util::{BoxStream, Host, Target},
 };
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use bytes::Bytes;
 use std::{
     collections::HashMap,
@@ -220,7 +220,7 @@ impl Tuic {
             self.request_timeout,
             endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?,
         )
-        .await??;
+        .await.context("TUIC QUIC handshake timed out")?.context("TUIC QUIC handshake failed")?;
         let mut token = [0; 32];
         connection
             .export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
@@ -234,7 +234,7 @@ impl Tuic {
             auth.finish()?;
             Ok::<_, anyhow::Error>(())
         })
-        .await??;
+        .await.context("TUIC authentication timed out")?.context("TUIC authentication failed")?;
         let heartbeat = connection.clone();
         let heartbeat_interval = self.heartbeat;
         tokio::spawn(async move {
@@ -257,7 +257,7 @@ impl Tuic {
             send.write_all(&header).await?;
             Ok::<_, anyhow::Error>((send, recv))
         })
-        .await??;
+        .await.context("TUIC TCP stream setup timed out")?.context("TUIC TCP stream setup failed")?;
         // The connection is this stream's own (one per request): it is closed once the stream
         // is dropped, which also ends its heartbeat (that otherwise keeps it alive for good).
         // A short grace lets the last data written before the drop reach the server.
@@ -731,7 +731,8 @@ mod tests {
             crate::quic_pipe::through(path, node.open_udp()),
         )
         .await;
-        assert!(result.unwrap().is_err());
+        let Err(error) = result.unwrap() else { panic!("unresponsive QUIC handshake succeeded") };
+        assert!(error.to_string().contains("TUIC QUIC handshake timed out"), "{error:#}");
     }
 
     #[test]

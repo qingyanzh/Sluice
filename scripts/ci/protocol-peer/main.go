@@ -16,6 +16,7 @@ import (
 	"os"
 
 	connectip "github.com/quic-go/connect-ip-go"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/yosida95/uritemplate/v3"
 	"golang.zx2c4.com/wireguard/device"
@@ -183,7 +184,11 @@ func masque(listen, cert, key, clientCA string) error {
 		}
 		bridge(connection, dev)
 	})
-	server := http3.Server{Addr: listen, Handler: mux, EnableDatagrams: true, TLSConfig: tlsConfig}
+	// CONNECT-IP needs room for a 1280-byte IP packet and HTTP/3/QUIC overhead.
+	// Match connect-ip-go's own Transport default; quic-go's generic 1200-byte
+	// initial packet can otherwise drop the first TLS flight inside the tunnel.
+	server := http3.Server{Addr: listen, Handler: mux, EnableDatagrams: true, TLSConfig: tlsConfig,
+		QUICConfig: &quic.Config{EnableDatagrams: true, InitialPacketSize: 1350}}
 	fmt.Println("connect-ip-go ready")
 	return server.ListenAndServe()
 }

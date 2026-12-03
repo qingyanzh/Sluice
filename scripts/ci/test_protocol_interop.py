@@ -45,13 +45,22 @@ class TLSOriginTests(unittest.TestCase):
         context.load_cert_chain(self.cert, self.key)
         self.entered = threading.Event()
         entered = self.entered
+        self.failed = threading.Event()
+        self.events = []
+        self.case = "first"
+
+        def evidence(row):
+            self.events.append(row)
+            if row["event"] == "tls_failed":
+                self.failed.set()
 
         class ObservedContext:
             def wrap_socket(self, *args, **kwargs):
                 entered.set()
                 return context.wrap_socket(*args, **kwargs)
 
-        self.server = TLSOrigin(("127.0.0.1", 0), Handler, ObservedContext())
+        self.server = TLSOrigin(("127.0.0.1", 0), Handler, ObservedContext(), evidence=evidence,
+                                trace_context=lambda: dict(case=self.case, phase="TLS fixture"))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -85,6 +94,23 @@ class TLSOriginTests(unittest.TestCase):
             peer.sendall(b"this is not a TLS client hello\n")
         self.assertTrue(self.entered.wait(timeout=2))
         self.response()
+
+    def testLateHandshakeFailureRetainsTheObservedCaseAtHandshakeStartAndRecordsRecovery(self):
+        with socket.create_connection(self.server.server_address, timeout=2) as peer:
+            self.assertTrue(self.entered.wait(timeout=2))
+            self.case = "next"
+            peer.sendall(b"invalid TLS handshake\n")
+        self.assertTrue(self.failed.wait(timeout=2), "the actual TLS failure must be recorded")
+        self.response()
+        failed = next(row for row in self.events if row["event"] == "tls_failed")
+        ready = next(row for row in self.events if row["event"] == "tls_ready")
+        self.assertEqual(failed["case"], "first")
+        self.assertEqual(ready["case"], "next")
+        self.assertEqual(failed["phase"], "TLS fixture")
+        self.assertEqual(failed["context_source"], "handler-start")
+        self.assertTrue(failed["error"])
+        self.assertGreaterEqual(failed["monotonic"], failed["started"])
+        self.assertEqual(failed["peer"][0], "127.0.0.1")
 
     def testSuiteCertificatePassesStrictVerification(self):
         with tempfile.TemporaryDirectory(prefix="sluice-cert-fixture-") as directory:
@@ -121,6 +147,60 @@ def contract_suite(root):
 
 
 class MatrixContractTests(unittest.TestCase):
+    def testDistinctWireGuardNodesNeverShareAnEndpointIdentity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.binary = lambda name: "/reference/" + name
+            suite.spawn = Mock()
+            suite.ca = Path(directory) / "ca.pem"
+            import base64
+            keys = []
+            for index in range(4):
+                private = base64.urlsafe_b64encode(bytes([index + 1]) * 32).decode().rstrip("=")
+                public = base64.urlsafe_b64encode(bytes([index + 5]) * 32).decode().rstrip("=")
+                keys.append(f"PrivateKey: {private}\nPublicKey: {public}\n")
+            with patch("protocol_interop.subprocess.check_output", side_effect=keys), patch("protocol_interop.subprocess.run"):
+                suite.setup_userspace_peers()
+            wireguards = [node for node in suite.nodes if node["name"] in ("wireguard-go", "wireguard-go-ipv6")]
+            definitions = [dict(part.strip().split("=", 1) for part in node["definition"].split(",")[3:]) for node in wireguards]
+            self.assertEqual(len(wireguards), 2)
+            self.assertNotEqual(definitions[0]["private-key"], definitions[1]["private-key"])
+            self.assertNotEqual(definitions[0]["public-key"], definitions[1]["public-key"])
+            self.assertNotEqual(wireguards[0]["definition"].split(",")[2], wireguards[1]["definition"].split(",")[2])
+            self.assertEqual({call.args[0] for call in suite.spawn.call_args_list if call.args[0].startswith("wireguard-go")}, {"wireguard-go", "wireguard-go-ipv6"})
+
+    def testRepeatedCaseFailuresRetainTheirPhaseAndNeverRunLaterChecks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.args.case_rounds = 2
+            suite.node("stream", "ss, 127.0.0.1, 9")
+            suite.node("parallel", "ss, 127.0.0.1, 9")
+            for name in dir(suite):
+                if name.startswith("setup_"):
+                    setattr(suite, name, lambda: None)
+            suite.wait_references = Mock()
+            suite.start_core = Mock()
+            suite.select = Mock()
+            suite.udp = Mock(side_effect=AssertionError("failed TCP must not reach UDP"))
+
+            def request(path, upload=None):
+                if suite.current_node["name"] == "stream":
+                    raise TimeoutError("sequential failure")
+                if path == "/parallel":
+                    raise TimeoutError("parallel failure")
+                from protocol_interop import PAYLOAD
+                import hashlib
+                return PAYLOAD if upload is None else hashlib.sha256(PAYLOAD).hexdigest().encode()
+
+            suite.request = request
+            self.assertEqual(suite.run(), 1)
+            rows = json.loads((suite.root / "results.json").read_text())
+            self.assertEqual([row["case_round"] for row in rows], [1, 1, 2, 2])
+            self.assertEqual([row["phase"] for row in rows], ["sequential_tcp", "parallel_tcp"] * 2)
+            self.assertEqual([row["tcp"] for row in rows], ["NOT_RUN", "PASS"] * 2)
+            self.assertTrue(all(row["tcp_parallel"] == "NOT_RUN" and row["udp"] == "NOT_RUN" for row in rows))
+            suite.udp.assert_not_called()
+
     def testQuicReferencesDoNotWaitForATcpPortAndExitedProcessesFail(self):
         with tempfile.TemporaryDirectory() as directory:
             suite = contract_suite(Path(directory))
@@ -158,8 +238,12 @@ class MatrixContractTests(unittest.TestCase):
             config = json.loads((suite.root / "singbox-mux.json").read_text())
             self.assertTrue(all(inbound["multiplex"]["enabled"] for inbound in config["inbounds"]))
             self.assertTrue(config["inbounds"][1]["multiplex"]["padding"])
-            self.assertTrue(all(node["udp_sizes"] == (32, 1024, 4096) for node in suite.nodes),
+            self.assertTrue(all(node["udp_sizes"][:3] == (32, 1024, 4096) for node in suite.nodes),
                             "new references do not silently weaken the common datagram checks")
+            for node in suite.nodes:
+                if node["name"] in ("hysteria1", "hysteria1-obfs"):
+                    self.assertEqual(node["udp_sizes"], (32, 1024, 4096, 32))
+                    self.assertEqual(node["udp_parallel"], 4)
 
     def testRejectedActualSingBoxConfigRetainsFailedCases(self):
         with tempfile.TemporaryDirectory() as directory:
