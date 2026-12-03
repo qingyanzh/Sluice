@@ -6,6 +6,8 @@
 
 ## 当前状态（2026-12-02）
 
+- **UDP互通源站证据已验收**：旧echo在发送前记录、线程发送故障未传播，已用ENOBUFS/短写红控制确认；现拆received/sent/failed，初始化及主/子线程证据错误明确fixture，并发保留全部异常。39项设施回归及独立监督通过；6类协议短重复36PASS、H1四路并发与认证正负4PASS。诊断内核完整批次155PASS/2FAIL（juicity截断）/2缺参考；历史Snell/TUIC/UDP首包失败仍未结案，不以本轮通过覆盖。
+
 - **暗唤醒测试隔离已验收、返回链诊断已补**：宿主Maintenance/System Capabilities9时，原后台6项超时且1项无限accept已留证；单元power输入隔离、真实电源门闸不变，夹具accept加2秒deadline。宿主仍暗唤醒时完整Rust800+采样7、Clippy和正式bin构建通过，独立监督两项回归及登记通过。新增gRPC/SOCKS返回链debug不记正文/凭据，最终四类协议短重复32PASS，不覆盖此前完整矩阵失败，也不宣称首包丢失已修；见最新记录。
 
 - **本轮可实施功能收尾（已合并推送，源码2.1.9未发布）**：模板AI/TikTok共享地区排除、确认地区优先、空候选拒绝及取消托管参数保留已实现；H1独立DATAGRAM广告/接收上限保留大队列，官方plain/obfs大包及四路并发通过；MASQUE参考对齐1350初始QUIC包后认证正负控通过。最新Rust799+采样7、vendor317、Swift应用939（11既有跳过）/Helper65/扩展23、Clippy及依赖审计通过。参考设施当前28项回归通过，完整批次与剩余失败见最新开发记录，不声称全部协议稳定性已验收。
@@ -60,6 +62,12 @@
 - **Surge 只作参考**（2026-11-25 定）：按对 Sluice 用户的价值决定做不做，不为兼容而做。取舍清单见“规划 → 已定不做”。
 
 ## 关键设计（改动前先看）
+
+### UDP互通源站回送证据（2026-12-02，L2测试设施）
+
+- **证据与边界**：独立监督确认原UDP夹具在sendto之前记echo，发送异常只发生在线程且未传播；历史echo只证明收到，不能证明成功回送。尚无证据将历史首包超时归因此缺口，保留原FAIL。
+- **归属与规则**：UDP测试源站独占接收/回送证据和线程错误；每次收包分别记录echo_received、成功完整回送后echo_sent（字节数）、失败echo_failed。错误传回主用例，不允许子线程退出后用例仍PASS；主线程证据写入同样归类设施错误，并发关联收集全部future结果，任一设施错误必须标明且保留其他异常；固定用例/轮次/nonce，避免迟到证据归到下一项。正文只保留既有随机nonce前缀，不增加用户数据。
+- **状态与验证**：正常回送精确原包；创建/bind/超时设置/线程启动失败、ENOBUFS/其他OSError、短写、证据写入失败均显式设施FAIL并关闭控制/UDP资源；仅正常接收超时继续等，关闭时先停止/join再关socket。原5秒业务阈值、32/1024/4096负载及不重试规则保持。先以注入发送异常/短写证明旧夹具不能正确失败，再做真实回环及协议短验证；不改变生产内核或宿主网络。
 
 ### 隔离测试的宿主暗唤醒输入（2026-12-02，L2测试隔离）
 
@@ -512,7 +520,7 @@
 本机仍可继续排查的未结案项（不是客观条件暂缓，也没有标为已完成）：
 
 - Snell的TLS EOF、SS2022→TUIC的握手/并发超时：已有短重复复现及独立客户端对照，仍需取得根因并加对应红绿回归。
-- 完整矩阵中新出现的VLESS/Trojan gRPC TLS、Trojan TLS、Snell v3 UDP32回包丢失和SS2022并发RST：源站已有回包证据，须继续定位返回链与连接关闭；不能以一次单测/重跑通过结案。
+- 完整矩阵中新出现的VLESS/Trojan gRPC TLS、Trojan TLS、Snell v3 UDP32回包丢失和SS2022并发RST：源站已有收包证据（旧echo在sendto之前记录，不能证明回送），须继续定位返回链与连接关闭；不能以一次单测/重跑通过结案。
 - WireGuard历史并发失败：参考身份隔离已修，最终两轮通过，但旧26秒竞争控制未失败，不能追认历史根因。后续保留阶段证据与独立Linux对照。
 
 本轮暂缓与恢复条件（开发和环境验收分开，未取得外部证据不推断已运行/未运行）：
@@ -632,6 +640,14 @@
 
 ## 开发记录
 
+### 2026-12-02：UDP互通源站错误传播与证据纠正（L2测试设施，已验收）
+
+- **取证与根因**：独立只读监督注入origin.sendto ENOBUFS，旧夹具仍只记send/echo/timeout，真实OSError泄漏在线程；short send同样不能正确归类。该机制证明设施缺陷，不能证明历史协议FAIL就由ENOBUFS造成。旧echo只证明收到，已更正文档中“源站已回送”的过度结论。
+- **实现与归属**：源站完整发送后才记echo_sent，echo_received/echo_failed独立；冻结case/round/nonce并记单调时间。创建/bind/timeout/启动线程与运行错误统一由源站清理和上报；主线程证据写入同样标UDPFixtureError。并发收集全部future，任何fixture错误均明确标failure_kind=fixture，同时保留其他关联异常，不把首个协议错误盖过设施原因。业务5秒阈值、全部负载、严格校验及不重试保持，生产内核未修改。
+- **红绿验收**：发送异常/短写2红、主线程证据写入红、并发混合错误红、初始化四场景4红均保留。最终test_protocol*.py共39PASS，覆盖真实32/1024/4096/32回环、发送/证据/初始化错误、ASSOCIATE拒绝回收和并发混合/纯协议错误。网络登记及diff检查通过，独立监督同运行时39PASS、无阻断。只改测试设施与已有文档，无需重复未改Rust/Swift全量，无打包/部署。
+- **协议验证与未结案**：追加边界日志的完整批次matrix-return-traced-1为155PASS/2FAIL/2缺参考，仅juicity两个4096截2048及Snell4/5缺参考；该批运行于旧夹具，不能声称有echo_sent证据。修正后的udp-fixture-accepted六类协议各6轮共36PASS，udp-fixture-parallel-accepted官方H1 plain/obfs四关联与两项认证负控4PASS，均保留32/1024/4096负载。之后只补初始化异常保护且39单测通过。历史Snell EOF、SS2022→TUIC超时、跨协议UDP首包与SS2022并发RST继续调查，未列为客观暂缓。
+- **交付与客观条件**：本项按授权独立提交、合并并推送main；2.1.9仍为未发布源码。juicity须修正的独立上游参考，Snell4/5须Linux官方程序，NE/真实换网与公网须专用机；24/72小时及15分钟看守仍由Muse在其Linux执行。本批原始日志位于/tmp/sluice-local-completion/udp-fixture-*与matrix-return-traced-1，含测试私钥的原始目录不上传。
+
 ### 2026-12-02：暗唤醒输入隔离与UDP返回链证据
 
 - **先取证**：返回链只加debug时一次完整Rust出现6个后台维护/探测FAIL，profile_switch_cancels_pending_startup_retry超过60秒；sample定位listener.accept无截止，IORegistry只读采样Wake Type=Maintenance、System Capabilities=9。保留`cargo-return-diagnostic.log`、`cargo-return-sample.txt`、`dark-power-evidence.txt`；采样后只终止本次自有挂起test进程，未唤醒/解锁或修改系统。
@@ -649,7 +665,7 @@
 - **诊断与设施**：TLS源站写处理开始时固定的case/phase观察标签、回环peer、单调时间及握手结果，不含正文/密钥，不作为请求强归属；TUIC错误链标握手/认证/开流，时限不变。每项结果增加tcp_parallel、phase、case_round，case-rounds可短重复且保留每次失败。WireGuard两节点原共享peer身份已通过失败回归证实，改独立client/server key及参考进程，不能把未取得的确定性现场根因写为已修。
 - **自动验收**：Rust799通过/1既有忽略，采样7通过/1子进程入口；vendor317通过；Clippy、cargo deny、网络登记通过；Python设施28通过。完整Swift应用939（11既有跳过）、Helper65、扩展23及普通截图对照通过。新增行为无Swift布局修改，不重录基准。独立只读子代理分别重跑E、vendor与诊断，并复核上述边界。
 - **未结案证据**：本轮较早完整159行155PASS/2FAIL(juicity)/2缺参考；诊断版完整两轮分别154PASS/3FAIL/2缺参考、153PASS/4FAIL/2缺参考。除了juicity2048截断，分别有SOCKS→WireGuard和SS2022→TUIC并发超时。短重复24case中22PASS/2FAIL；调试再测23PASS/1FAIL。Snell独立mihomo客户端20轮17PASS/3EOF（确认UDP走Snell），不启动Sluice；纯TLS源站直接400与800请求均通过，Sluice四层Snell/SS对照48PASS。它们缩小范围，不证明根治。更早独立客户端脚本缺psk字段或UDP回落的失败批次也保留，不作为有效正控。
-- **隔离后最终完整矩阵**：当前同一内核、同一已提交设施，两轮各159行：`matrix-isolated-1`为153PASS/4FAIL/2缺参考（vless-grpc-tls、trojan-grpc-tls在UDP32无回包，juicity两项4096截2048）；`matrix-isolated-2`为152PASS/5FAIL/2缺参考（trojan-tls、snell-v3-mihomo在UDP32无回包，SS2022 AES256在四并发RST，juicity两项截断）。两轮H1 plain/obfs、MASQUE mTLS正负与SOCKS→WG均通过，不把这些PASS覆盖旧批次。新UDP失败的回环源站已见nonce并回送，仍需定位返回链，不能推断上游/内核无误。未结案发现是继续开发验证项，不列为客观条件暂缓。全部原始结果、阶段证据及失败退出保留，未修改阈值、负载或以筛选后数量冒充全量。
+- **隔离后最终完整矩阵**：当前同一内核、同一已提交设施，两轮各159行：`matrix-isolated-1`为153PASS/4FAIL/2缺参考（vless-grpc-tls、trojan-grpc-tls在UDP32无回包，juicity两项4096截2048）；`matrix-isolated-2`为152PASS/5FAIL/2缺参考（trojan-tls、snell-v3-mihomo在UDP32无回包，SS2022 AES256在四并发RST，juicity两项截断）。两轮H1 plain/obfs、MASQUE mTLS正负与SOCKS→WG均通过，不把这些PASS覆盖旧批次。新UDP失败的回环源站已见nonce；旧echo记于sendto之前，不能证明回送成功，仍需定位源站发送与返回链，不能推断上游/内核无误。未结案发现是继续开发验证项，不列为客观条件暂缓。全部原始结果、阶段证据及失败退出保留，未修改阈值、负载或以筛选后数量冒充全量。
 - **提交与监督**：H1/vendor、模板地区和协议设施分别为64ee3be、e49eaa4、34ea1a8，验收文档为4c892b8，已快进纳入main并push至origin/main，工作分支已清理。监督最终独立28项Python、模板一致性、提交diff通过，无新增代码阻断；其结论不等于协议稳定性全过。原26秒WireGuard竞争控制通过、未取得确定性红例，隔离修复不作为历史超时已定根因。短四层对照48PASS与独立客户端失败均保留。
 - **材料与分工**：本轮原始日志/结果在临时目录`/tmp/sluice-local-completion/`，含私有测试密钥/令牌，不整体上传。juicity最新正式参考仍v0.5.0，上游main仍使用EthernetMtu池缓冲；大包截断须有效独立参考重验。J新增兼容任务须实际频次与对应协议/服务端证据，不能把不同MASQUE密钥机制当别名；商业回调需渠道/账号。24/72小时由Muse负责；本轮不改宿主代理/Helper/DNS/pf，不打包部署，不纳入宣传视频。
 
@@ -674,7 +690,7 @@
 
 - **实现**：新增官方 Hysteria v1.3.5（独立名 hysteria1，按同版本 hashes.txt 校验）、juicity v0.5.0（上游 digest）、sing-box 的 Shadowsocks/VMess sing-mux（h2mux、smux、padding、only-tcp）和 H1 交叉对照；真实配置先经参考自身检查。保留原 results.json 列表格式并增加每项 UDP 包大小。QUIC 参考不再等待 TCP；空过滤/无可用参考明确失败；负向检查要求正确凭据先通且失败后参考仍活着；清理逐资源继续，最外层 finally 保证保存错误和结果。
 - **监督验收**：独立子代理指出并复核清理失败丢证据、负向时参考崩溃误判等边界，25 项设施/下载回归由主代理与监督分别通过。新下载两项实测校验通过，网络调用登记及差异检查通过；生产内核无代码改动，诊断打印已还原。第二轮当时内核 SHA-256 `b6fdb9ede55347554a49ff8e5f4754b0d35955ecb917cebecb68716cd40a79da`，17 项中 13 PASS/4 FAIL，另 3 MISSING_REFERENCE（Snell 4/5 与未提供 SSR 源）；H1-singbox 含 4096 UDP、8 项 sing-mux 与所有新增拒绝用例通过。材料在前条长跑记录同一临时根目录的 new-reviewed-1/2、download-reviewed、protocol-unit-final.log；第一次失败不覆盖。
-- **客观暂缓及恢复条件**：旧官方 H1/obfs 完整 4096 请求已到源站并回送，客户端未收到 datagram；固定 quic-go ec008b7e8473 的 SendMessage 只查对端 max_datagram_frame_size，超路径 MTU 帧进入出包队头后不能发送，也不触发 H1 的分片回退。Quinn 当前把广告上限与接收队列大小绑在一起，简单降队列会丢多片，不能当修复；须上游修正或在另行专项设计中取得独立帧上限/充足队列并完成多片并发验收后再结案。juicity v0.5.0 的 EthernetMtu=1500 经 pool.GetFullCap 得 2048 缓冲，独立源站只收到 2048，须修正/升级的独立上游参考再验大包；不改上游源码迁就、不以缩包标通过。Linux 本机无运行环境、Snell 无 macOS 参考，待 Muse 的 Linux 独立批次；原生 NE、真实公网与长跑继续独立待验。
+- **客观暂缓及恢复条件**：旧官方 H1/obfs 完整 4096 请求已到源站（旧echo不能证明回送），客户端未收到 datagram；固定 quic-go ec008b7e8473 的 SendMessage 只查对端 max_datagram_frame_size，超路径 MTU 帧进入出包队头后不能发送，也不触发 H1 的分片回退。Quinn 当前把广告上限与接收队列大小绑在一起，简单降队列会丢多片，不能当修复；须上游修正或在另行专项设计中取得独立帧上限/充足队列并完成多片并发验收后再结案。juicity v0.5.0 的 EthernetMtu=1500 经 pool.GetFullCap 得 2048 缓冲，独立源站只收到 2048，须修正/升级的独立上游参考再验大包；不改上游源码迁就、不以缩包标通过。Linux 本机无运行环境、Snell 无 macOS 参考，待 Muse 的 Linux 独立批次；原生 NE、真实公网与长跑继续独立待验。
 - **当前源码基线限制**：补齐前使用当前内核的整批 142 行结果为 136 PASS/4 FAIL/2 缺参考，失败为 Snell v3 obfs-tls、MASQUE mTLS 两项、SS2022→TUIC 链路，均保留原日志；它们不能用历史 140 PASS 替代，尚未定因不能归于本次夹具或环境。未将完整矩阵标为通过。
 - **边界**：测试设施及13项明确范围可验收，四项大包和完整协议矩阵未通过；未提交、推送、打包、部署。后续按用户要求最后处理 UDP 出口守护论证，Muse 单独负责 24/72 小时与每15分钟看守。
 
@@ -734,7 +750,7 @@
 - **实际审查范围**：本轮完整阅读访问统计生产路径、守护存储/上报/使用/审核路径和网关转发/安全头/正文接收；核对 Store.sweep 与账户服务维护器；读取脚本 HTTP 客户端、Cookie、重定向和 MITM 钩子的生产边界。后台只抽查入口、绘制代次、对话框、报告/守护渲染，发布脚本沿前轮审查并重跑既有夹具；不代表整个 admin.js、全部服务端或原约 2.7 万行历史余项审完。
 - **两项实质修复**：访问密钥/摘要及守护明细原只在新上报时清理，2 个无流量回归先失败，现由既有 sweeper 调数据所有者，写入/维护共用规则，启动及约每十分钟执行，停机延后；当日/窗口内数据保留，聚合 400 天、守护明细 30 天。独立监督另发现正文接收只限大小，reqwest 时限不覆盖入站，3 个 pending/持续小块/报告正文回归先失败；增加唯一 30 秒总期限，超时 408/request_timeout，原超限 413 与静态下载保持原路径。schema 不变，未部署；中英隐私、后台提示及 API 文档同步。
 - **参考与验证设施**：下载器明确映射 Linux/amd64 与 macOS/arm64，记录上游 digest 或仅官方 HTTPS/本地摘要；固定版本未升级。补齐官方 v2ray-plugin、TrustTunnel、原版 SSR 和按 lockfile 构建的用户态 peer；Python 3.13.18/TLS1.3、Go 1.27.4，SSR 显式使用 OpenSSL 4.1.0、隔离构建的 libsodium 1.0.22，库/源/二进制均记录摘要。SSR 默认在 macOS 加载系统兼容桩退出、ChaCha20 缺库均真实记录后修测试启动器；原始 48 个 Python 文件逐字节不变。8 个负向用例先验证正确凭据同路径内容，控制失败不得 PASS。
-- **互通结果及限制**：同一 release 内核 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` 的完整矩阵两轮均 **140 PASS、0 FAIL、2 MISSING_REFERENCE**，覆盖本轮补齐的四类与五条链路；Snell 4/5 无本机官方资产，保持缺失。初轮参考启动失败及第二轮 AnyTLS UDP 超时均保留，未改成通过。追加 AnyTLS 重复关联确实复现首包超时/一次裸包；带 nonce 逐包取证有一轮 60 次通过，另一轮第 88 次失败，首包到达回环源站并回送，但内核未收到 UoT 回包。用未改的官方 v0.0.13 客户端源码、只读 Go 依赖构建并直接连接同版官方服务端（该测试未启动 Sluice），38 次通过后第 39 次同样超时。超时无需 Sluice 也能复现，参考实现/共享夹具/本机回环条件仍须调查；不能把裸包与超时假定为同因，也不能彻底排除独立内核问题，UDP 稳定性未验收；正式入口提供 `--udp-rounds`、nonce 与逐包来源证据，无失败重试或来源过滤。
+- **互通结果及限制**：同一 release 内核 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` 的完整矩阵两轮均 **140 PASS、0 FAIL、2 MISSING_REFERENCE**，覆盖本轮补齐的四类与五条链路；Snell 4/5 无本机官方资产，保持缺失。初轮参考启动失败及第二轮 AnyTLS UDP 超时均保留，未改成通过。追加 AnyTLS 重复关联确实复现首包超时/一次裸包；带 nonce 逐包取证有一轮 60 次通过，另一轮第 88 次失败，首包到达回环源站，但旧echo记于sendto之前，不能证明回送成功；内核未收到 UoT 回包。用未改的官方 v0.0.13 客户端源码、只读 Go 依赖构建并直接连接同版官方服务端（该测试未启动 Sluice），38 次通过后第 39 次同样超时。超时无需 Sluice 也能复现，参考实现/共享夹具/本机回环条件仍须调查；不能把裸包与超时假定为同因，也不能彻底排除独立内核问题，UDP 稳定性未验收；正式入口提供 `--udp-rounds`、nonce 与逐包来源证据，无失败重试或来源过滤。
 - **检查与独立监督**：服务端 45 单元 + 37 集成、Clippy 通过；协议平台/校验/正向控制/启动器及 TLS 夹具共 11 项、网站 16 项、更新源 4 项、服务构建 6 项、官网发布 4 项通过；网络登记匹配 143 文件，差异检查通过。监督独立核对真实红绿、源文件未改、各轮计数，抓出重复探测失败并要求保留。材料在 `/tmp/sluice-history-interop/`（`verification-inputs.json` 按轮记录 harness、结果、工具及源码身份），其余日志为 `/tmp/sluice-history-*.log`；未新增进度报告。
 - **边界**：本轮未改内核协议实现，无新增 Swift 行为，不重复整套 Swift/内核回归；沿用上一条已验证修改，release 普通构建通过。未打包、提交/合并/推送或部署，未接管宿主网络、改 Helper/DNS/pf、运行真实账号或订阅，宣传视频未动。Snell 4/5、Linux 本轮矩阵、AnyTLS 参考异常及原生 NE/真实网络长跑保留待验；历史积压继续分块。
 
