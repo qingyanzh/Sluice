@@ -337,30 +337,34 @@ impl SsServer {
         };
         let (app, mut side) = pipe_pair();
         tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = side.tx.closed() => break,
-                    p = side.rx.recv() => match p {
-                        Some(p) => {
-                            let mut plain = Vec::with_capacity(p.data.len() + 32);
-                            if p.addr.write_socks_addr(&mut plain).is_err() { continue }
-                            plain.extend_from_slice(&p.data);
-                            if network.tx.send(Packet { addr: server.clone(), data: seal(&plain) }).await.is_err() { break; }
-                        }
-                        None => break,
-                    },
-                    r = network.rx.recv() => match r {
-                        Some(packet) => match open(&packet.data) {
-                            Ok(plain) => {
-                                let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
-                                if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
+            let closed = side.tx.clone();
+            let run = async move {
+                loop {
+                    tokio::select! {
+                        p = side.rx.recv() => match p {
+                            Some(p) => {
+                                let mut plain = Vec::with_capacity(p.data.len() + 32);
+                                if p.addr.write_socks_addr(&mut plain).is_err() { continue }
+                                plain.extend_from_slice(&p.data);
+                                if network.tx.send(Packet { addr: server.clone(), data: seal(&plain) }).await.is_err() { break; }
                             }
-                            Err(e) => debug!("ss UDP: {e}"),
+                            None => break,
                         },
-                        None => break
-                    },
+                        r = network.rx.recv() => match r {
+                            Some(packet) => match open(&packet.data) {
+                                Ok(plain) => {
+                                    let Some((addr, off)) = parse_socks_addr(&plain) else { continue };
+                                    if side.tx.send(Packet { addr, data: plain[off..].to_vec() }).await.is_err() { break }
+                                }
+                                Err(e) => debug!("ss UDP: {e}"),
+                            },
+                            None => break
+                        },
+                    }
                 }
-            }
+            };
+            // The owner must cancel awaits inside either selected branch too.
+            tokio::select! { biased; _ = closed.closed() => {}, _ = run => {} }
         });
         Ok(app)
     }
@@ -618,6 +622,16 @@ mod tests {
         let pkt = udp_seal(Method::Chacha20Poly1305, &key, b"hello");
         assert_eq!(udp_open(Method::Chacha20Poly1305, &key, &pkt).unwrap(), b"hello");
         assert!(udp_open(Method::Chacha20Poly1305, &evp_bytes_to_key(b"x", 32), &pkt).is_err());
+    }
+
+    #[tokio::test]
+    async fn owner_close_cancels_blocked_udp_send() {
+        for method in ["aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "aes-256-cfb", "chacha20", "rc4-md5"] {
+            let client = SsServer::new("127.0.0.1".into(), 12345, method, "pw", None).unwrap();
+            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
+                crate::quic_pipe::through(network, client.open_udp()).await.unwrap()
+            }).await;
+        }
     }
 
     #[tokio::test]

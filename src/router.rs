@@ -81,6 +81,8 @@ pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, St
 pub struct Router {
     #[cfg(test)]
     pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
+    #[cfg(test)]
+    pub(crate) test_datagrams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,crate::udp::UdpPipe)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
     pub(crate) script_ports: Vec<u16>,
     /// The programs behind external nodes (canonical paths): their own connections leave
@@ -451,6 +453,8 @@ impl Router {
         let mut router = Router {
             #[cfg(test)]
             test_streams: parking_lot::Mutex::new(None),
+            #[cfg(test)]
+            test_datagrams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
             external_programs: cfg.proxies.iter().filter_map(|(_, def)| match def.underlying() {
                 ProxyDef::External(program) => Some(std::fs::canonicalize(&program.exec).map_or_else(|_| program.exec.clone(), |p| p.to_string_lossy().into_owned())),
@@ -1033,6 +1037,15 @@ impl Router {
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         self.refuse_fake_dial(outbound, first)?;
         self.require_udp_capability(self.udp_capability(outbound,first.port),outbound)?;
+        #[cfg(test)]
+        {
+            let mut datagrams = self.test_datagrams.lock();
+            if let Some(datagrams) = datagrams.as_mut() {
+                let (expected, pipe) = datagrams.pop_front().ok_or_else(|| anyhow!("test datagram queue empty"))?;
+                anyhow::ensure!(expected == outbound, "unexpected test datagram outbound {outbound}");
+                return Ok(pipe);
+            }
+        }
         let binding = self.node_binding(outbound).await?;
         // One absolute deadline for the whole setup (relay hops and protocol handshakes), like
         // opening a TCP stream: a server that accepts TCP and never answers TLS would otherwise

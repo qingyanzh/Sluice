@@ -183,6 +183,7 @@
 
 | 日期 | 问题 | 根因 | 为什么没拦住 | 补的检查 |
 | --- | --- | --- | --- | --- |
+| 2026-12-02 | SS/SS2022/SSR UDP在满队列等待时忽略客户端关闭，SOCKS独立回复任务保留接收端 | 顶层select不覆盖已进入分支的await；SOCKS控制关闭只drop上传tx，独立回复rx形成等待环 | 旧正常关闭/流消失测试没有在满队列且不释放槽时确认任务和通道结束 | 外层关闭取消整个run；回复任务归关联JoinSet并回收完成句柄；3类协议满队列全关闭/仅rx关闭、真实SOCKS控制关闭与未移交旧包回归 |
 | 2026-12-02 | UDP互通源站失败被报成协议无回包、echo被误读成已发送 | sendto之前写echo；线程异常未传回；并发map只暴露首个异常 | 旧夹具只测正常回包，未注入发送/证据写入错误与并发混合失败 | received/sent/failed分开；发送异常、短写、线程/主线程ENOSPC、ASSOCIATE拒绝清理、并发混合错误及真实32/1024/4096回环回归；旧echo结论更正但不替历史FAIL归因 |
 | 2026-12-02 | 宿主暗唤醒导致回环后台回归超时与无限等待 | 单元测试读取真实电源输入；启动刷新取消夹具accept无截止 | 平时显示器亮时通过，没有覆盖宿主Maintenance | 单元电源输入隔离、显式dark/settled与惰性读取、50ms实际wait_ready、accept截止；正式IOKit路径不变，真实休眠仍单列 |
 | 2026-12-02 | H1兼容补丁审查发现帧广告与接收校验未同时约束 | 只限制发送API与广告，接收仍只查大队列 | 合法对端不会越过自己的发送API，普通互通测不到恶意超限 | 实际帧编码长度校验；LEN/非最短长度/1100与1101边界；加密peer绕过发送API注入，超限PROTOCOL_VIOLATION且不交付；接收队列突发保留 |
@@ -265,7 +266,7 @@
 | --- | --- | --- |
 | netstate、sysnet、netops、Helper、NE | 网络事实沿原所有者；Helper 队列串行；NE 生命周期代次与设置确认器 | 原路由/DNS/转发 journal、pf 实际复核与 NE stop/reset；实网效果仍按矩阵验收 |
 | Router.Maintenance、RuleSet、ScriptHost | 活动配置维护、联网门闸；脚本异步测速按组原子去重 | 退休取消事件/测速/规则刷新，释放去重槽；已有连接及请求钩子仍随连接 |
-| 协议 StreamTasks、JoinSet、UDP 关联 | 按连接/关联按需建立；DNS/Happy Eyeballs 子任务受调用者拥有 | 流 Drop 中止配套任务；JoinSet Drop 取消分支；XUDP/AnyTLS 关闭覆盖首包建连 |
+| 协议 StreamTasks、JoinSet、UDP 关联 | 按连接/关联按需建立；DNS/Happy Eyeballs 子任务受调用者拥有 | 流 Drop 中止配套任务；JoinSet Drop 取消分支；XUDP/AnyTLS 关闭覆盖首包建连；SS/SS2022/SSR关闭覆盖队列等待，SOCKS回复JoinSet随控制结束并回收完成句柄 |
 | Core、NetworkHealth、GuardFlowFeed、订阅/规则/出口读取 | 配置、控制与网络代次；后台网络经 NetworkGate，页面读取按任务身份 | 只接收匹配代次；停止/隐藏按页面或 Core 所有者取消；明确提交的保存/导入操作允许完成并由写入入口复核 |
 | OptionalFeatures、AccountUsageRefresh、TokenUsageStore、ClaudeRestoreWork | 扩展开关持有任务；账号请求复核登录，扫描本地日志 | 停止传取消；await 后不发布旧用量/门闸/时间线/错误；扫描分块检查取消并在保存前复核 |
 | GuardPresetFeed、GuardAppScan、两个 Reporter、License、ReportCenter | 原功能许可与网络门闸；上报发送合并 | 等待后重查许可，撤回或取消不发送/记成功；许可证保留凭据代次、报告保留同意范围 |

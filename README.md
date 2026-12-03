@@ -426,6 +426,8 @@ Guarded UDP keeps its own sampled exit evidence and checks a revocable permit af
 asynchronous preparation, at the transport queue handoff. Client closure cancels pending
 preparation. STUN samples describe their probe path, not every business destination;
 UDP remains blocked by default.
+Shadowsocks, Shadowsocks 2022 and ShadowsocksR cancel a pending UDP queue send
+when the client closes its association, releasing the old transport.
 
 The independent protocol matrix includes pinned Hysteria v1, juicity and sing-box
 sing-mux references, records UDP payload sizes, and preserves failed or missing cases.
