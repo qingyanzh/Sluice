@@ -80,6 +80,8 @@ declare -p SLUICE_LAB_ROOT SLUICE_RUN_ID SLUICE_RUN CARGO_BUILD_JOBS GOMAXPROCS 
 ```bash
 cd "$SLUICE_RUN/source"
 cargo build --release --locked -j 2 > "$SLUICE_RUN/build.log" 2>&1
+cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib \
+  > "$SLUICE_RUN/test-quinn.log" 2>&1
 mkdir -p "$SLUICE_RUN/bin"
 cp target/release/sluice "$SLUICE_RUN/bin/sluice"
 sha256sum "$SLUICE_RUN/bin/sluice" > "$SLUICE_RUN/core.sha256"
@@ -101,7 +103,9 @@ git -C "$SLUICE_RUN/upstream/shadowsocksr" rev-parse HEAD > "$SLUICE_RUN/ssr-com
 
 本次先执行上面的设施回归。下载脚本为 Linux/amd64 选固定版本，包含官方 Snell 4.1.1、5.0.1；检查 `reference-versions.json` 中每个条目，缺失、下载失败或校验失败都保留。无上游摘要的资产只有“官方 HTTPS 来源＋本地摘要”，不能写成已核对上游 digest。SSR 加载失败时明确定位真实 `libcrypto`／`libsodium`，通过 `--ssr-libcrypto`／`--ssr-libsodium` 传入绝对路径，不能换成其他实现后仍声称原版通过。
 
-不要把旧 138／140 的历史数量当目标，实际数量以本次 `results.json` 为准。当前矩阵已加入 Hysteria v1 官方服务端、juicity、sing-box 服务端 H1/sing-mux；逐项读取本次实际结果。开发机已发现旧 H1 与 juicity 大包参考限制，不能以缩包或略过 FAIL 宣布通过；源码证据与恢复条件见 development.md。Brutal 实际吞吐仍未由本矩阵覆盖。
+不要把旧 138／140 的历史数量当目标，实际数量以本次 `results.json` 为准。当前矩阵已加入 Hysteria v1 官方服务端、juicity、sing-box 服务端 H1/sing-mux；逐项读取本次实际结果。H1单独广告/接收帧上限补强保留大接收队列，plain/obfs保留4096后32字节并四路并发关联；juicity大包参考截断继续保留FAIL，不能缩包。两个独立WireGuard节点必须生成不同peer身份。Brutal实际吞吐仍未由本矩阵覆盖，最新结论见development.md。
+
+排查重复异常时使用 `--filter '用例正则' --case-rounds 12 --udp-rounds 3`，每批新目录；控制为短验证，完整矩阵与长跑分别执行。读取每条 `phase`、`tcp_parallel`、`udp` 与 `case_round`，不能从 `tcp=PASS` 推断四并发已过，也不能把 `udp=NOT_RUN` 当UDP失败。TLS源站观察证据在 `tls-origin-evidence.jsonl`，case/phase是处理开始时固定标签，需结合peer/时间；TUIC错误链给出握手、认证或开流阶段。原始失败不得被下一轮PASS覆盖，独立客户端对照也须证明没有DIRECT回退。
 
 ## 4. 两轮完整协议矩阵
 
