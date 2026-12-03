@@ -1,4 +1,5 @@
 /target
+/vendor/quinn-proto/target/
 .DS_Store
 ci-logs/
 dist/

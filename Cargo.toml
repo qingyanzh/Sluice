@@ -1,6 +1,6 @@
 [package]
 name = "sluice"
-version = "2.1.8"
+version = "2.1.9"
 edition = "2021"
 description = "Rule-based network proxy"
 publish = false
@@ -99,6 +99,8 @@ tokio = { version = "1", features = ["full", "test-util"] }
 proptest = "1"
 
 [patch.crates-io]
+# H1 needs a small advertised DATAGRAM frame limit without shrinking its receive queue.
+quinn-proto = { path = "vendor/quinn-proto" }
 # h3 0.0.8 exposes only connect-udp/webtransport; RFC 9484 needs connect-ip.
 h3 = { path = "vendor/h3" }
 # h3-quinn 0.0.10 completes `finish` before the peer acknowledged the upload (see SLUICE-PATCH.md).
