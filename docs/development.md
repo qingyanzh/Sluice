@@ -668,6 +668,14 @@
 
 ## 开发记录
 
+### 2026-12-03：测试脚本夹具的首次执行移出时限（L1测试设施，已验收）
+
+- **取证**：`CodexWorkerPipeTests.testCancellingAndTimingOutAWorkerKillsItsTermIgnoringDescendant` 在全量 `swift test` 偶发“worker did not initialize”。加临时计时后跑 4 轮全量（均通过，未自然复现失败），从 `Process.run` 到 Python 脚本执行第一行用了 0.03～1.61 秒（8 次，多数 0.5～1.3 秒），而脚本自身从第一行到写出子进程标记只要 2～3 ms，单独执行 `/usr/bin/python3 -c pass` 也只要 0.02 秒。
+- **根因（实验确认）**：新写出的可执行文件带 `com.apple.provenance`（不能移除），macOS 在它第一次执行时做安全评估；同一脚本第一次执行 0.3～1.1 秒、第二次 0.00～0.03 秒，内容相同的新文件仍要重新评估，把脚本交给解释器当参数则不触发（0.02 秒）。测试的 2 秒时限从启动算起，把这段随系统负载变化的评估也算了进去：评估超过约 2 秒时，时限先到，子进程还没 fork，标记文件也不存在。12-01 的“冷启动”重试和 `testClosedWorkerInput` 的 30 秒时限是同一原因的补丁。
+- **设计**：新增测试支持库 `Tests/SluiceTestSupport`（`SluiceTestSupport` 目标，只给测试用）。`FixtureExecutable.write` 是测试创建可执行脚本的唯一入口：写入后在 shebang 下插入只响应 `--sluice-fixture-prepare` 的退出行，先在任何时限之外执行一次，确认正常退出才返回（不正常即测试准备失败，而不是被测结论）。之后的计时只包含已评估文件的普通启动。时限阈值、被测代码和“取消与超时都要结束忽略 TERM 的子孙进程”的断言都不变；`testDeadlineKillsAndReaps…` 去掉三次重试，改为必须在时限内到达 TERM 陷阱。同类夹具一并改用：`CodexWorkerPipeTests`、`GroupTestStreamTests`、`SystemTests`（配置检查）、`CodexRPCTests`、`CodexServerLifecycleTests`。
+- **自动检查**：`FixtureExecutableLintTests` 扫描全部测试源码，写入文本后三行内设置执行权限即报错；临时还原 `SystemTests`、`CodexRPCTests` 旧写法时报出 `SystemTests.swift:127`、`CodexRPCTests.swift:30`。另测 sh 与 python 夹具准备时不运行正文、真正启动时运行一次。
+- **验证**：修复后带计时连跑 6 轮全量 `swift test`，941 项（11 项既有跳过）全部通过，启动间隔 0.022～0.037 秒（修复前 0.03～1.61 秒）。相关 6 个测试类单独通过。用 28 个占满 CPU 的进程加 12 路新脚本首次执行做合成压力，旧写法 4 次仍通过（评估只拉长到 0.5～1.1 秒），所以旧失败本身没有在本机复现，结论依据是上面的计时与对照实验。只改测试，未改生产代码；未改本机网络。
+
 ### 2026-12-03：Snell错误阶段与独立拆帧控制（L2诊断，已验收）
 
 - **诊断根因与实现**：TCP try_join错误原本只经is_ok决定复用，内部认证/截断/服务端拒绝被丢弃，TLS客户端只见EOF。先以盐截断红例确认缺阶段，再给Framing标盐/长度/正文读取与认证Context；TCP worker匿名单调trace、version/obfs枚举、upload/download及数字command/errorcode记录错误链，不输出远端原始错误文字、key/salt/nonce/payload/path。原try_join取消、成功复用条件/容量、阈值和重试均不变；UDP同用Framing阶段，但其worker错误传播不在本项验收范围，客户端drop没有结束日志也不能反推成功。
