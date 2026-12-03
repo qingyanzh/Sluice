@@ -1,6 +1,8 @@
 """Exercise TLS fixture isolation with real loopback sockets, without a proxy."""
 import http.client
 import http.server
+import errno
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -12,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 
-from protocol_interop import Suite, TLSOrigin
+from protocol_interop import PAYLOAD, Suite, TLSOrigin, UDPFixtureError
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -146,7 +148,205 @@ def contract_suite(root):
     return suite
 
 
+class UDPOriginTests(unittest.TestCase):
+    def testOriginSetupFailuresAreFixtureFailuresAndCloseAnyCreatedSocket(self):
+        for stage in ("create", "bind", "settimeout", "thread"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                suite = contract_suite(Path(directory))
+                suite.current_node = dict(name="setup-failure", udp_sizes=(32,))
+                origin = Mock()
+                thread = Mock()
+                failure = OSError(errno.ENOBUFS, "injected origin " + stage + " failure")
+                if stage in ("bind", "settimeout"):
+                    getattr(origin, stage).side_effect = failure
+                if stage == "thread":
+                    thread.start.side_effect = failure
+                with patch("protocol_interop.socket.socket", side_effect=failure if stage == "create" else None,
+                           return_value=origin), patch("protocol_interop.threading.Thread", return_value=thread), \
+                        patch("protocol_interop.socks_connect") as connect:
+                    with self.assertRaisesRegex(UDPFixtureError, "injected origin " + stage):
+                        suite.udp()
+                connect.assert_not_called()
+                if stage != "create":
+                    origin.close.assert_called_once()
+                thread.join.assert_not_called()
+
+    def run_udp(self, mode, sizes=(32,)):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.socks_port = 1
+            suite.current_node = dict(name="test-udp", udp_sizes=sizes)
+            suite.current_case_round = 7
+            origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            relay.bind(("127.0.0.1", 0))
+            relay.settimeout(2)
+            control = Mock()
+            thread_errors = []
+            original_open = Path.open
+            main_thread = threading.current_thread()
+
+            class OriginSocket:
+                def __getattr__(self, name):
+                    return getattr(origin, name)
+
+                def settimeout(self, seconds):
+                    origin.settimeout(0.05)
+
+                def sendto(self, data, peer):
+                    if mode == "short":
+                        return len(data) - 1
+                    if mode == "send_error":
+                        raise OSError(errno.ENOBUFS, "injected origin send failure")
+                    return origin.sendto(data, peer)
+
+            class ClientSocket:
+                def __getattr__(self, name):
+                    return getattr(client, name)
+
+                def settimeout(self, seconds):
+                    self.requested_timeout = seconds
+                    client.settimeout(0.2)
+
+            def evidence_open(path, *args, **kwargs):
+                if mode == "evidence_error" and threading.current_thread() is not main_thread:
+                    raise OSError(errno.ENOSPC, "injected evidence write failure")
+                if mode == "main_evidence_error" and threading.current_thread() is main_thread:
+                    raise OSError(errno.ENOSPC, "injected main evidence write failure")
+                return original_open(path, *args, **kwargs)
+
+            def forward():
+                for _ in sizes:
+                    data, peer = relay.recvfrom(65535)
+                    destination = (socket.inet_ntoa(data[4:8]), int.from_bytes(data[8:10], "big"))
+                    relay.sendto(data[10:], destination)
+                    if mode == "ok":
+                        reply, _ = relay.recvfrom(65535)
+                        relay.sendto(data[:10] + reply, peer)
+
+            worker = threading.Thread(target=forward)
+            worker.start()
+            client_socket = ClientSocket()
+            outcome = None
+            try:
+                with patch("protocol_interop.socket.socket", side_effect=[OriginSocket(), client_socket]), \
+                        patch("protocol_interop.socks_connect", return_value=(control, relay.getsockname())), \
+                        patch("threading.excepthook", side_effect=lambda args: thread_errors.append(args.exc_value)), \
+                        patch.object(Path, "open", evidence_open):
+                    try:
+                        suite.udp()
+                    except RuntimeError as error:
+                        outcome = error
+                log = suite.root / "udp-evidence.jsonl"
+                events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+                self.assertFalse(thread_errors, "worker failures must be propagated, not leaked")
+                control.close.assert_called_once()
+                self.assertEqual(origin.fileno(), -1)
+                self.assertEqual(client.fileno(), -1)
+                self.assertEqual(client_socket.requested_timeout, 5, "production deadline stays unchanged")
+                self.assertTrue(all(row["case"] == "test-udp" and row["case_round"] == 7 for row in events))
+            finally:
+                worker.join(timeout=3)
+                relay.close()
+                origin.close()
+                client.close()
+            self.assertFalse(worker.is_alive())
+            return outcome, events
+
+    def testSendErrorIsReportedByTheMainTestWithoutClaimingSuccessfulEcho(self):
+        outcome, events = self.run_udp("send_error")
+        self.assertIsNotNone(outcome)
+        self.assertIn("UDP echo fixture failed", str(outcome))
+        failed = next(row for row in events if row["event"] == "echo_failed")
+        self.assertEqual(failed["errno"], errno.ENOBUFS)
+        self.assertNotIn("echo_sent", [row["event"] for row in events])
+
+    def testShortSendIsAFixtureFailure(self):
+        outcome, events = self.run_udp("short")
+        self.assertIsNotNone(outcome)
+        self.assertIn("short UDP echo send", str(outcome))
+        self.assertIn("echo_received", [row["event"] for row in events])
+        self.assertNotIn("echo_sent", [row["event"] for row in events])
+
+    def testEvidenceWriteFailureIsPropagatedEvenWhenItsFailureCannotBeLogged(self):
+        outcome, events = self.run_udp("evidence_error")
+        self.assertIsNotNone(outcome)
+        self.assertIn("injected evidence write failure", str(outcome))
+        self.assertNotIn("echo_sent", [row["event"] for row in events])
+
+    def testMainThreadEvidenceFailureIsAlsoClassifiedAsAFixtureFailure(self):
+        outcome, _ = self.run_udp("main_evidence_error")
+        self.assertIsInstance(outcome, UDPFixtureError)
+        self.assertIn("injected main evidence write failure", str(outcome))
+
+    def testRealLoopbackEchoRecordsEachCompleteSendAndRetainsAllPayloadSizes(self):
+        outcome, events = self.run_udp("ok", (32, 1024, 4096, 32))
+        self.assertIsNone(outcome)
+        self.assertEqual([row["size"] for row in events if row["event"] == "echo_sent"], [32, 1024, 4096, 32])
+        self.assertEqual(len([row for row in events if row["event"] == "reply"]), 4)
+        self.assertNotIn("echo_failed", [row["event"] for row in events])
+
+    def testAssociateRefusalStopsTheOriginWithoutLeakingItsSocket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.socks_port = 1
+            suite.current_node = dict(name="refused", udp_sizes=(32,))
+            origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                with patch("protocol_interop.socket.socket", return_value=origin), \
+                        patch("protocol_interop.socks_connect", side_effect=OSError("associate refused")):
+                    with self.assertRaisesRegex(OSError, "associate refused"):
+                        suite.udp()
+                self.assertEqual(origin.fileno(), -1)
+            finally:
+                origin.close()
+
+
 class MatrixContractTests(unittest.TestCase):
+    def testParallelUdpPreservesAllFailuresAndCannotHideTheFixtureError(self):
+        suite = object.__new__(Suite)
+        suite.udp = Mock(side_effect=[TimeoutError("first protocol timeout"), UDPFixtureError("second origin failed")])
+        with self.assertRaisesRegex(UDPFixtureError, "second origin failed") as raised:
+            suite.run_udp_associations(2)
+        self.assertIn("first protocol timeout", str(raised.exception))
+        self.assertEqual(suite.udp.call_count, 2)
+
+    def testParallelUdpRetainsMultipleProtocolErrorsWithoutCallingThemFixtureErrors(self):
+        suite = object.__new__(Suite)
+        suite.udp = Mock(side_effect=[TimeoutError("first timeout"), ValueError("second corrupt reply")])
+        with self.assertRaisesRegex(RuntimeError, "first timeout") as raised:
+            suite.run_udp_associations(2)
+        self.assertNotIsInstance(raised.exception, UDPFixtureError)
+        self.assertIn("second corrupt reply", str(raised.exception))
+        self.assertEqual(suite.udp.call_count, 2)
+
+    def testParallelUdpCompletesEveryAssociation(self):
+        suite = object.__new__(Suite)
+        suite.udp = Mock()
+        suite.run_udp_associations(4)
+        self.assertEqual(suite.udp.call_count, 4)
+
+    def testOriginFailureIsClassifiedAsFixtureFailureInTheActualMatrix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            suite = contract_suite(Path(directory))
+            suite.node("udp-test", "socks5, 127.0.0.1, 9")
+            for name in dir(suite):
+                if name.startswith("setup_"):
+                    setattr(suite, name, lambda: None)
+            suite.start_core = suite.wait_references = lambda: None
+            suite.select = lambda name: None
+            suite.request = lambda path, upload=None: (PAYLOAD if path == "/data" else
+                hashlib.sha256(upload).hexdigest().encode() if upload is not None else b"protocol interop ok")
+            suite.udp = Mock(side_effect=UDPFixtureError("injected origin failure"))
+            self.assertEqual(suite.run(), 1)
+            row, = json.loads((suite.root / "results.json").read_text())
+            self.assertEqual(row["result"], "FAIL")
+            self.assertEqual(row["failure_kind"], "fixture")
+            self.assertEqual(row["phase"], "udp")
+            self.assertEqual(row["udp"], "NOT_RUN")
+            self.assertEqual(row["tcp_parallel"], "PASS")
+
     def testDistinctWireGuardNodesNeverShareAnEndpointIdentity(self):
         with tempfile.TemporaryDirectory() as directory:
             suite = contract_suite(Path(directory))

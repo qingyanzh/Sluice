@@ -163,6 +163,10 @@ class TLSOrigin(http.server.ThreadingHTTPServer):
         super().process_request_thread(secure, client_address)
 
 
+class UDPFixtureError(RuntimeError):
+    """An origin failure is not evidence that the protocol lost a packet."""
+
+
 class UDPPortForward:
     """User-space port range redirect; never changes host NAT/firewall state."""
 
@@ -1695,51 +1699,69 @@ class Suite:
 
     def udp(self):
         nonce = os.urandom(16)
+        case = self.current_node["name"]
+        case_round = getattr(self, "current_case_round", None)
+        failure = concurrent.futures.Future()
 
         def evidence(event, **facts):
-            row = dict(event=event, case=self.current_node["name"], nonce=nonce.hex(), **facts)
-            with (self.root / "udp-evidence.jsonl").open("a") as log:
-                log.write(json.dumps(row) + "\n")
+            row = dict(event=event, case=case, case_round=case_round, nonce=nonce.hex(),
+                       monotonic=time.monotonic(), **facts)
+            try:
+                with (self.root / "udp-evidence.jsonl").open("a") as log:
+                    log.write(json.dumps(row) + "\n")
+            except Exception as error:
+                raise UDPFixtureError(f"UDP evidence write failed: {type(error).__name__}: {error}") from error
 
-        origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        origin.bind(("127.0.0.1", 0))
-        origin.settimeout(1)
+        origin = thread = control = sock = None
+        thread_started = False
         stop = threading.Event()
 
         def echo():
-            while not stop.is_set():
+            try:
+                while not stop.is_set():
+                    try:
+                        data, peer = origin.recvfrom(65535)
+                    except socket.timeout:
+                        continue
+                    evidence("echo_received", peer=peer, origin=origin.getsockname(),
+                             size=len(data), prefix=data[:16].hex())
+                    sent = origin.sendto(data, peer)
+                    if sent != len(data):
+                        raise OSError(f"short UDP echo send: {sent} of {len(data)} bytes")
+                    evidence("echo_sent", peer=peer, origin=origin.getsockname(), size=sent)
+            except Exception as error:
+                failure.set_result(error)
                 try:
-                    data, peer = origin.recvfrom(65535)
-                    evidence("echo", peer=peer, origin=origin.getsockname(), size=len(data), prefix=data[:16].hex())
-                    origin.sendto(data, peer)
-                except socket.timeout:
+                    evidence("echo_failed", error=f"{type(error).__name__}: {error}",
+                             errno=getattr(error, "errno", None))
+                except Exception:
+                    # Preserve the original failure even when the evidence sink itself failed.
                     pass
 
-        thread = threading.Thread(target=echo, daemon=True)
-        thread.start()
         try:
+            try:
+                origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                origin.bind(("127.0.0.1", 0))
+                origin.settimeout(1)
+                thread = threading.Thread(target=echo, daemon=True)
+                thread.start()
+                thread_started = True
+            except Exception as error:
+                raise UDPFixtureError(f"UDP echo fixture setup failed: {type(error).__name__}: {error}") from error
+            destination = self.current_node.get("udp_origin") or (
+                "127.0.0.1",
+                origin.getsockname()[1],
+            )
+            target_ip = ipaddress.ip_address(destination[0])
+            header = (
+                b"\0\0\0"
+                + bytes([1 if target_ip.version == 4 else 4])
+                + target_ip.packed
+                + struct.pack("!H", destination[1])
+            )
             control, relay = socks_connect(self.socks_port, ("0.0.0.0", 0), command=3)
-        except BaseException:
-            # A node that refuses UDP ASSOCIATE must not leave the echo thread and its socket
-            # running through the rest of the suite.
-            stop.set()
-            thread.join(timeout=2)
-            origin.close()
-            raise
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(5)
-        destination = self.current_node.get("udp_origin") or (
-            "127.0.0.1",
-            origin.getsockname()[1],
-        )
-        target_ip = ipaddress.ip_address(destination[0])
-        header = (
-            b"\0\0\0"
-            + bytes([1 if target_ip.version == 4 else 4])
-            + target_ip.packed
-            + struct.pack("!H", destination[1])
-        )
-        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(5)
             for size in self.current_node["udp_sizes"]:
                 payload = (nonce + PAYLOAD)[:size]
                 sock.sendto(header + payload, relay)
@@ -1757,11 +1779,40 @@ class Suite:
                         f"UDP {size}-byte packet changed: wanted {len(header + payload)} bytes, received {len(reply)}; expected header {header.hex()}, actual prefix {reply[:20].hex()}; relay={relay}, client={sock.getsockname()}, origin={origin.getsockname()}, reply_peer={reply_peer}"
                     )
         finally:
-            control.close()
-            sock.close()
+            if control is not None:
+                control.close()
+            if sock is not None:
+                sock.close()
             stop.set()
-            thread.join(timeout=2)
-            origin.close()
+            if thread_started:
+                thread.join(timeout=2)
+            if origin is not None:
+                origin.close()
+            if failure.done():
+                error = failure.result()
+                raise UDPFixtureError(f"UDP echo fixture failed: {type(error).__name__}: {error}") from error
+            if thread_started and thread.is_alive():
+                raise UDPFixtureError("UDP echo fixture failed: worker did not stop")
+
+    def run_udp_associations(self, count):
+        if count == 1:
+            return self.udp()
+        errors = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=count) as pool:
+            futures = [pool.submit(self.udp) for _ in range(count)]
+            for index, future in enumerate(futures):
+                try:
+                    future.result()
+                except Exception as error:
+                    errors.append((index + 1, error))
+        if errors:
+            detail = "; ".join(f"association {index}: {type(error).__name__}: {error}" for index, error in errors)
+            fixture_error = next((error for _, error in errors if isinstance(error, UDPFixtureError)), None)
+            if fixture_error is not None:
+                raise UDPFixtureError("UDP association fixture failure; " + detail) from fixture_error
+            if len(errors) == 1:
+                raise errors[0][1]
+            raise RuntimeError("UDP associations failed; " + detail)
 
     def verify_negative_control(self, node):
         name = NEGATIVE_CONTROLS.get(node["name"])
@@ -1840,6 +1891,7 @@ class Suite:
                 if self.args.filter and not re.search(self.args.filter, node["name"]):
                     continue
                 self.current_node = node
+                self.current_case_round = case_index // len(self.nodes) + 1
                 started = time.monotonic()
                 row = {
                     "name": node["name"],
@@ -1937,11 +1989,7 @@ class Suite:
                         if node["udp"]:
                             row["phase"] = "udp"
                             for association in range(getattr(self.args, "udp_rounds", 1)):
-                                if node.get("udp_parallel", 1) > 1:
-                                    with concurrent.futures.ThreadPoolExecutor(max_workers=node["udp_parallel"]) as pool:
-                                        list(pool.map(lambda _: self.udp(), range(node["udp_parallel"])))
-                                else:
-                                    self.udp()
+                                self.run_udp_associations(node.get("udp_parallel", 1))
                                 if getattr(self.args, "udp_rounds", 1) > 1:
                                     print(json.dumps(dict(name=node["name"], udp_association=association + 1,
                                                           result="UDP_PROBE_PASS")), flush=True)
@@ -1949,6 +1997,8 @@ class Suite:
                         row["result"] = "PASS"
                 except Exception as error:
                     row.update(result="FAIL", error=str(error))
+                    if isinstance(error, UDPFixtureError):
+                        row["failure_kind"] = "fixture"
                     Origin.barrier.reset()
                 row["seconds"] = round(time.monotonic() - started, 2)
                 self.results.append(row)

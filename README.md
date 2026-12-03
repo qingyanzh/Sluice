@@ -429,6 +429,8 @@ UDP remains blocked by default.
 
 The independent protocol matrix includes pinned Hysteria v1, juicity and sing-box
 sing-mux references, records UDP payload sizes, and preserves failed or missing cases.
+UDP origin evidence distinguishes receipt from a complete echo send; origin worker
+and evidence-writing failures fail the case explicitly as fixture errors.
 Run `cargo test --test soak_sampling` to check the sampler; long-run execution and
 monitoring follow [the Linux handoff](docs/muse-linux-testing.md).
 

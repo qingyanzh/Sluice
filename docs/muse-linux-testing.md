@@ -156,6 +156,8 @@ python3 -I scripts/ci/protocol_interop.py \
 
 失败后保留 `udp-evidence.jsonl`、内核/官方客户端和参考服务端日志，定位“客户端发送→源站收到→源站回送→客户端收到”停在哪一步。关联序号、nonce、端口、包大小和超时必须能对应。可对专用回环端口抓包；仅在具备抓包权限时执行，不抓其他业务，也不为抓包改防火墙。测试证书、私钥、API 令牌和 TLS keylog 仅放私有原始目录，不上传 GitHub。
 
+源站收到看 `echo_received`，完整交给OS发送看 `echo_sent`；后者不证明对端收到。`echo_failed` 或 `failure_kind=fixture` 应先排查源站/证据写入错误，保留原失败。旧批次 `echo` 记于sendto之前，只能证明收到，不能证明回送。
+
 结论区分：Sluice 独有失败、两客户端均失败、Linux 未复现、参考/夹具无法建立正向控制。官方也失败不证明 Sluice 一定没有独立问题；Linux 未复现不抹掉 macOS 已有失败。
 
 ## 6. Linux 长跑采样适配是启动门槛
