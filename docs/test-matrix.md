@@ -82,13 +82,14 @@ Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立
 
 长跑资源采样回归：`rustc --edition=2021 --test tests/soak_sampling.rs -o /absolute/private/soak-sampling-tests` 后运行该二进制；也随 `cargo test --test soak_sampling` 执行。Linux 主入口核对 `/proc` 状态与 task 目录，macOS 保留 ps；真实子进程资源增量、无效读数与超时回收均有回归。平台和结果分别记录，开发机短测不替代 Muse Linux 原生验收。24/72 小时由 Muse 全程每 15 分钟检查，掉线按执行手册恢复。
 
-**当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮截图与文档工作不重新执行协议矩阵。
+**当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮新增完整协议批次与早期截图批次分开记账，最新结果见development.md开发记录。
 
 | 证据 | 已验证范围 | 不能据此声称 |
 | --- | --- | --- |
 | macOS 2026-12-02，内核 SHA-256 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` | 两轮各 140 PASS；SSR、用户态 WireGuard/MASQUE、TrustTunnel、v2ray-plugin 等已补；该矩阵内 Snell 4/5 缺本机参考 | 优先级 1、2 修改后的工作区已重跑；Hysteria v1、juicity、sing-box 服务端的 sing-mux 或 Brutal 吞吐已由这 140 项覆盖 |
 | AnyTLS UDP 追加重复关联 | 有超时及逐包证据，官方客户端源码对照不启动 Sluice 也复现 | 稳定性已通过，或已排除独立内核问题；仍待独立 Linux 复核 |
 | 此前 Linux 138/138 | 仅证明下述历史批次与当时的参考集合 | 本轮源码、Linux 专用网络拓扑或公网环境已验收 |
+| 本轮已提交源码2.1.9，当前内核身份见最新开发记录 | 最终两轮159行：153PASS/4FAIL/2缺参考、152PASS/5FAIL/2缺参考；H1/MASQUE正负及隔离后WG通过 | 所有协议稳定性已过；juicity大包与其他UDP/并发异常仍待结案，完整失败见development.md |
 | 当前工作区 | 最新本地单元、API 与生命周期回归见 `development.md` 最新记录 | 单元夹具等同独立参考互通、原生 NE 或 24/72 小时长跑 |
 
 服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
@@ -104,13 +105,19 @@ python3 scripts/ci/protocol_interop.py --core /absolute/path/sluice --tools /abs
 python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /absolute/private/urls.json --output /absolute/private/live-results --reference /absolute/private/test-root/tools/sing-box
 ```
 
-本轮新参考含 Hysteria v1.3.5（`hysteria1`，同版本 `hashes.txt` 校验）、juicity v0.5.0 及 sing-box 1.14.4 H1/sing-mux。空过滤或全部缺参考非零退出，初始化/清理异常仍保存结果，负向请求失败后再次检查参考存活。每项结果包含 `udp_sizes`；所有正向用例继续验证 32/1024/4096（既有明示参考限制除外），不通过改为小包消除失败。
+本轮新参考含 Hysteria v1.3.5（`hysteria1`，同版本 `hashes.txt` 校验）、juicity v0.5.0 及 sing-box 1.14.4 H1/sing-mux。空过滤或全部缺参考非零退出，初始化/清理异常仍保存结果，负向请求失败后再次检查参考存活。每项结果包含 `udp_sizes`、`udp_parallel`、`tcp_parallel`、`phase` 与 `case_round`；默认一轮，`--case-rounds N`对同一内核/参考重复并保存每项结果（不覆盖失败）；所有正向用例继续验证 32/1024/4096（既有明示参考限制除外），不通过改为小包消除失败。
 
 UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::tests` 与 `inbound::tests`：先占满实际 transport 通道，再撤销 TCP、换网/relay、刷新 TCP/UDP 证据或关闭客户端，恢复等待后旧包不得移交；正常许可仍可发送。挂起 SOCKS 建关联再换网应拒绝并关闭控制连接；过期证据不能提交；两个守护同出口/目标键隔离。它们验证内核移交边界，不证明已提交 OS 数据可撤回，也不证明所有目标公网出口一致。说明文案的浅深色、正常/窄宽度已复用 `guard-protocols` 夹具。
 
-本轮17项新用例13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；旧H1/obfs的大包阻塞和juicity/cubic的2048截断保留FAIL，具体上游源码与恢复条件见 `development.md` 最新记录。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
+早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `development.md` 最新记录，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
+
+模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。地区筛选不证明公网服务解锁。H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。
+
+TLS源站阶段证据写入 `tls-origin-evidence.jsonl`：接受处理、握手成功/失败、单调时间、回环peer与处理开始时冻结的case/phase观察标签（不单独证明请求归属）。TUIC错误链区分QUIC握手、认证、TCP开流，原时限不变；历史偶发的根因仍按实际证据结案。
 
 参考版本固定在下载脚本中，明确支持 Linux/amd64 与 macOS/arm64，未知平台拒绝下载；Snell 4/5 没有对应 macOS 资产时记录缺失。`reference-versions.json` 保存该次调用的来源与 SHA-256：有上游发布摘要则核对，没有则明确记为官方 HTTPS 来源与本地摘要，不冒充上游校验；使用 `--only` 重试应另用目录并保留原清单。`test_protocol_refs.py` 覆盖平台映射、摘要不符不覆盖程序、压缩包重名拒绝、弱校验标记及失效正向控制不能产生负向 PASS。
+
+WireGuard的IPv4/IPv6两个独立节点必须使用独立peer密钥与参考服务器，防止旧节点keepalive抢同一服务器endpoint；来源参数隔离回归先红后绿，实际完整矩阵另验。
 
 Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，子进程使用运行矩阵的 Python；只在启动器内兼容 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。macOS 的系统 libcrypto 是终止进程的兼容桩，须通过 `--ssr-libcrypto /absolute/path/libcrypto.dylib` 显式指定可用的 OpenSSL 共享库；原版 ChaCha20 另需 libsodium，可用 `--ssr-libsodium /absolute/path/libsodium.dylib` 指定。记录库版本/来源与实际摘要，不修改上游协议源码，不自动搜宿主路径。启动器回归用真实 Python 子进程确认选库生效、源文件不变。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
 
@@ -130,7 +137,7 @@ Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b3
 
 `transport::tests::websocket_commits_short_data_and_pong_over_a_buffered_wire` 用带缓冲的双工流验证短数据与 Ping/Pong 不依赖下一次写入，修复前会确定超时。
 
-`yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。Hysteria v1：`hysteria::peer_tests::relays_tcp_and_fragmented_udp_with_and_without_xplus` 用内存 QUIC 链路和按上游 v1.3.5 `core/cs` 逐字节实现的服务端，验证版本 3 握手、速率字段、TCP 请求、UDP 会话与分片、xplus 混淆；`wrong_auth_and_wrong_obfs_fail` 验证认证失败（含服务端回复后立刻以代码 2 关闭的竞争）和混淆密码不符；`hysteria::parse_tests` 验证原生行、Clash YAML、`hysteria://` 链接和 sing-box 四种写法得到同一个节点，以及端口跳跃、非 udp 的 `protocol` 和缺少速率时的拒绝；`salamander::tests::xplus_matches_the_v1_layout` 按上游 `XPlusObfuscator` 核对混淆格式。与官方 v1.3.5 服务端的真实互通在 CI 的 interop 任务里（`Hysteria1`、`Hy1-Obfs` 节点，`scripts/ci/install-hysteria1.sh` 按发布的 hashes.txt 校验后安装）；本机没有运行过官方服务端。 `profile_import::tests::template_rules_expand_sub_rules_inline_providers_and_mrs_sets` 覆盖模板规则里的 `SUB-RULE`、inline 规则集和 meta-rules-dat 的 `.mrs`；`rule::tests` 覆盖 `DOMAIN-WILDCARD` 等规则的匹配与回写。
+`yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。Hysteria v1：`hysteria::peer_tests::relays_tcp_and_fragmented_udp_with_and_without_xplus` 用内存 QUIC 链路和按上游 v1.3.5 `core/cs` 逐字节实现的服务端，验证版本 3 握手、速率字段、TCP 请求、UDP 会话与分片、xplus 混淆；`wrong_auth_and_wrong_obfs_fail` 验证认证失败（含服务端回复后立刻以代码 2 关闭的竞争）和混淆密码不符；`hysteria::parse_tests` 验证原生行、Clash YAML、`hysteria://` 链接和 sing-box 四种写法得到同一个节点，以及端口跳跃、非 udp 的 `protocol` 和缺少速率时的拒绝；`salamander::tests::xplus_matches_the_v1_layout` 按上游 `XPlusObfuscator` 核对混淆格式。与官方 v1.3.5 服务端的真实互通在 CI 的 interop 任务里（`Hysteria1`、`Hy1-Obfs` 节点，`scripts/ci/install-hysteria1.sh` 按发布的 hashes.txt 校验后安装）；该句所属早期批次未运行本机官方服务端；当前H1官方参考结果见本节最新覆盖与开发记录。 `profile_import::tests::template_rules_expand_sub_rules_inline_providers_and_mrs_sets` 覆盖模板规则里的 `SUB-RULE`、inline 规则集和 meta-rules-dat 的 `.mrs`；`rule::tests` 覆盖 `DOMAIN-WILDCARD` 等规则的匹配与回写。
 
 节点与 mihomo 对照：`scripts/ci/node_compat.py <目录> <工作目录> [--baseline scripts/ci/node-compat-baseline.json]`，需要本机安装 mihomo，只用 Python 标准库。每个文件交给 `sluice import-nodes`，同时把 `proxies:` 的每个条目单独交给 `mihomo -t`，再把 mihomo 接受的条目整体载入、从 Unix 套接字读取 `/proxies`，逐节点比较：mihomo 接受而 Sluice 跳过（`skipped`）、Sluice 接受而 mihomo 拒绝（`lenient`）、协议不同（`type`）、`dialer-proxy` 没有变成链路（`chain`）。除了 `scripts/ci/node-compat-corpus.json` 列出的公开文件（`fetch_compat_corpus.py` 下载，含 mihomo 官方 `docs/config.yaml`），总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法，文档地址段，不连接任何地方）。分享链接列表另走一条路：语料目录里的 `*.txt` 和 `scripts/ci/node-compat-links.txt`（按 V2Board、Xboard、SSPanel 常见写法自备的 30 条链接，含 SIP002、旧式 base64 SS、SSR、VMess JSON、VLESS、Trojan、Hysteria v1/v2、TUIC、AnyTLS、SOCKS、HTTP），以及它的 base64 形式（面板常这样返回），由 mihomo 作为文件型 proxy provider 读入，逐节点与 `sluice import-nodes` 比较；mihomo 读不了的链接直接不出现。只忽略了部分参数、节点照常使用的条目（`kept`）不算差异。2026-11-27 首次加入时找到并修复：TUIC 链接写作 `udp_relay_mode` 等带下划线的参数被丢掉（`subscription::tests::share_link_parameters_match_what_mihomo_reads`）；YAML 节点里 mihomo 认作同一键的 `skip_cert_verify` 这类下划线写法被整个跳过（`yaml_nodes::dash_keys`）；Trojan 的 `security=tls` 与 gRPC 的 `mode=gun` 被误报为忽略；不支持的 SS 插件（jls、shadow-tls v2）和传输被报成 `client-fingerprint` 或 `node:invalid`。有基线时只在出现新差异时失败，消失的差异列为已修复；`.github/workflows/node-compat.yml` 每周一和手动触发时用最新的 Homebrew mihomo 运行，产物里的 `baseline-now.json` 用来更新基线。同一工作流先取 mihomo `Meta` 分支源码运行 `scripts/ci/mihomo_options.py --check resources/mihomo-node-options.json`：mihomo 各类节点读取的参数（顶层和各选项表）有任何增减都会失败，在 Sluice 里归类（实现、作为性能参数、或保持“暂不支持”）后用 `--write` 更新文件。2026-11-21 用 mihomo 1.19.34 运行：自备样本 24 个条目全部一致；官方示例 55 个条目中 mihomo 接受 47 个，Sluice 取 22 个，其余 25 个是 Sluice 不支持的协议或选项（tailscale、openvpn、SSR `auth_sha1_v4`、VMess `h2-opts`/`mkcp` 等），记入基线。这次对照修好了文字形式的 VMess/VLESS `uuid`（`vless::tests`）和 VMess `network: http`（`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`，链接写法在 `subscription::tests::to_line_roundtrips`）。
 
