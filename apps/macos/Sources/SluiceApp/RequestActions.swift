@@ -300,7 +300,7 @@ struct RequestMenuItems: View {
             case .action(let title, let enabled, let intent):
                 Button(L(title)) { perform(intent) }.disabled(!enabled)
             case .submenu(let title, let children):
-                Menu(L(title)) { RequestMenuItems(entries: children, perform: perform) }
+                Menu(L(title)) { RequestMenuItems(entries: children, perform: perform) } // submenu
             case .separator:
                 Divider()
             }

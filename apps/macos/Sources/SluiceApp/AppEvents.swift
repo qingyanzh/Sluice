@@ -175,15 +175,15 @@ struct AppEventsButton: View {
     @State private var shown = false
     @State private var hovering = false
 
-    /// A bell the size of the toolbar pills; unread events show as a small count on its corner,
-    /// red when one needs attention.
+    /// A bell the size of the buttons in the dashboard's header row (the system's regular 24 pt,
+    /// a circle); unread events show as a small count on its corner, red when one needs attention.
     var body: some View {
         let unread = events.unreadCount
         let urgent = events.items.contains { $0.unread && ($0.level == .error || $0.level == .critical) }
         Button { shown.toggle() } label: {
-            Image(systemName: "bell").font(.system(size: 11.5, weight: .semibold))
+            Image(systemName: "bell").font(.body)
                 .foregroundStyle(shown ? DS.accent : DS.ink)
-                .frame(width: DS.compactControlHeight + 2, height: DS.compactControlHeight)
+                .frame(width: DS.controlHeight, height: DS.controlHeight)
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), lifted: hovering)
                 .overlay(alignment: .topTrailing) {
                     if unread > 0 {
@@ -195,7 +195,7 @@ struct AppEventsButton: View {
                             .transition(.float)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                .contentShape(ControlShape())
                 .animation(DS.spring, value: unread)
         }
         .buttonStyle(.plain)
@@ -391,7 +391,7 @@ struct NoticeStrip: View {
     /// The bell alone, the size of the search button beside it; a dot when something is unread.
     private func bell(unread: Bool) -> some View {
         Image(systemName: "bell").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink)
-            .frame(width: 18, height: DS.compactControlHeight)
+            .frame(width: 18, height: DS.toolbarControlHeight)
             .padding(.horizontal, 10)
             .controlSurface(Capsule())
             .overlay(alignment: .topTrailing) {
@@ -417,12 +417,13 @@ struct NoticeStrip: View {
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
+                    .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
             }
         }
-        .padding(.horizontal, 12).frame(height: DS.compactControlHeight)
-        // The state's wash on the toolbar's neutral control fill; no outline.
-        .background { ZStack { Capsule().fill(DS.controlFill(onCard: false)); Capsule().fill(tone.opacity(0.10)) } }
+        .padding(.horizontal, 12).frame(height: DS.toolbarControlHeight)
+        // The system's glass, faintly tinted with the state, as a toolbar item; before macOS 26
+        // the state's wash on the toolbar's neutral control fill.
+        .toolbarGlass(tint: tone.opacity(0.10))
         .fixedSize(horizontal: false, vertical: true)
     }
 

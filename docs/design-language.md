@@ -224,9 +224,14 @@ reads the app's effective appearance, and `themeRoot()` applies the 外观 setti
 **light is Clear** (`minimal`, 清澈) — everything this document describes below — and **dark is
 Dark Cards** (`vivid`, 深色卡片), in the manner of iOS Wallet. There is no separate style setting.
 
-Both keep the system's **Liquid Glass for the navigation layer only**: the sidebar (a thin wash of
-the page tone, `DS.sidebarWash`, over the system glass), the toolbar items, buttons, segmented
-controls, popovers. Content — cards, tables, text — is solid in both, so information stays crisp.
+Both follow Apple's Liquid Glass (Human Interface Guidelines → Materials, Buttons, Segmented
+controls, Popovers): **glass for the control and navigation layer only** — the sidebar (a thin
+wash of the page tone, `DS.sidebarWash`, over the system glass), toolbar items, buttons,
+pull-downs, segmented controls, search fields and popovers. Content — cards, tables, text — is
+solid in both, so information stays crisp. On macOS 26 these controls are **the system's own**
+(`SystemGlass.swift`): Sluice picks a role and a size, never redraws the glass, so height,
+font, capsule shape, hover, press and the inactive-window look are exactly Finder's. Dark mode
+uses the same system glass; only content surfaces are matte.
 
 Dark mode is **墨蓝石板 (ink-blue slate)**, chosen by the user from three palettes on 2026-11-24.
 Dark is not black, and dark mode changes colours, never layout: every page, card and control is
@@ -295,7 +300,8 @@ which pushed the sidebar under the title bar).
   hovered or selected row of a list is lifted on Liquid Glass, and a selected one gets an
   accent edge (`rowHighlight(selected:hovering:in:)`). Every other glass control (segmented tracks, the settings bar, toolbar pills and
   the bell, round icon buttons, search fields, accent-worded buttons) uses one surface,
-  `controlSurface`: its context's fill (the warm page tone `#F5F5F3` on the page, white on a
+  `controlSurface`: on macOS 26 the system's regular Liquid Glass in a capsule, with no fill or
+  edge of ours (as Finder's toolbar groups and search field); before macOS 26 its context's fill (the warm page tone `#F5F5F3` on the page, white on a
   card), the secondary button's 1 pt edge and clear Liquid Glass (the regular kind lays a white
   sheen over the fill), so every control on one background looks the same. A selection is in
   tune with its background but not the same (`DS.selectionFill`): soft warm white `#FAFAF8`
@@ -326,10 +332,10 @@ which pushed the sidebar under the title bar).
   trailing controls. Any other scroll view whose rows run to its trailing edge (a sidebar
   with counts, a palette with shortcuts, a sheet's list with buttons) takes
   `scrollBarRoom()`, a 12 pt lane the overlay bar runs in; pages keep their gutter inside the
-  scroll view and need none. Scroll areas end on a
-  clean edge: no fade, no mask, and the system's progressive edge blur is turned off
-  (`sharpScrollEdges()` on each window and sheet root), because text passing under any of
-  them reads as smeared. Keep the page-to-card
+  scroll view and need none. Scroll areas end on the
+  system's hard scroll edge (`sharpScrollEdges()` → `scrollEdgeEffectStyle(.hard)` on each window
+  and sheet root, the style HIG gives dense text and tables): no fade or mask of our own, and
+  not the soft progressive blur, under which text reads as smeared. Keep the page-to-card
   colour step small.
   The window toolbar draws no band of its own; the page colour runs up behind the title. Text is a soft
   ink, never pure black or white. Glass belongs on interactive controls.
@@ -469,29 +475,58 @@ Surfaces, from back to front:
 | Icon tile | The symbol beside a title or option | `glassTile(in:)` |
 | Input | Dialog fields and choices | `DS.field`, `DS.fieldStroke`, `DS.smallRadius` |
 | Selected / hovered row | The chosen or pointed-at option of a set | `rowHighlight(selected:hovering:in:)` |
-| Popover | Lists, pickers and details that open from a control | `solidPopover(isPresented:)`: the sheet surface, never the system's frosted material |
+| Popover | Lists, pickers and details that open from a control | `solidPopover(isPresented:)`: the system's glass popover on macOS 26 (the sheet surface before) |
 
 Never put a card inside a card; inside a card, group rows in a hairline panel. Radii come from
 `DS.radius`, `DS.smallRadius`, `DS.controlRadius` and `DS.tagRadius` (tags, chips, key caps),
 never from literals; only bars and thumbnails under 5 pt keep their own. `DesignTokenLintTests`
 fails on a literal radius, a system button style or a point size on text.
 
+Sizes and type follow the system (measured from AppKit on macOS 26, the values Finder uses):
+regular controls are 24 pt high, large 28 pt, window toolbar items 36 pt; every button, menu,
+segmented and search-field title is the system font at 13 pt regular (`.font(.body)`), never
+medium or semibold. `DS.controlHeight`, `largeControlHeight` and `toolbarControlHeight` carry
+these sizes for the few custom controls (fields, the notice strip); the `legacy…` heights keep
+the pre-macOS 26 hand-drawn buttons as they were. Shapes are capsules (circles when icon-only),
+with no stroke or fill of Sluice's own. `DesignTokenLintTests.testGlassComesFromTheSystemStyles`
+fails when a page picks a glass style itself, calls a `Legacy…` style or draws `glassEffect`
+outside the shared surfaces.
+
+What is unified and what is not: the **control layer** (anything that acts, opens a menu or
+switches a view — buttons, pull-downs, segmented controls, search fields, toolbar items, the
+notice strip and bell, "…" menus, popovers) is the system's; the **content layer** keeps Sluice's
+own design and takes no glass (cards, whole-row and tile buttons, the rule editor's choice tiles,
+status badges, the quota quick-pick chips, inline links, dialog fields and field-style pickers).
+`StateOrb` stays the drawn `GlassLens`: the system's glass tint is greyed in an inactive window,
+and a state mark must keep its colour. Chips and fields that stand in a control row take the
+system height (24 pt) and 13 pt title so the row lines up (the node page's region chips).
+Every window sets `.tint(DS.accent)` at its root (switches, segmented selection); the system
+tints `.glass` with an inherited tint, so clear glass buttons reset it (`.tint(nil)`) and glass
+menus set their title colour by role. Snapshot fixtures carry the same root tint
+(`SnapshotEnvironmentTests.testFixtureRootsCarryTheAppTint`). Anything drawn on a control's edge
+(a focus or filter ring, a hit shape) uses `ControlShape`, the capsule on macOS 26. An icon-only
+inline action (remove a row, clear a field, dismiss a hint) is `InlineIconStyle`: at least the
+20 × 20 pt hit area macOS asks of a control (`testIconButtonsHaveAHitArea`). Every SwiftUI
+`Menu` declares its style (`testMenusDeclareTheirStyle`): left bare it is the system's grey
+filled pop-up.
+
 Controls, from strongest to quietest:
 
 1. **Primary** — `glassButton(prominent: true)`: the one action that moves the page or
    sheet forward (Add, Save, Turn on enhanced mode). At most one per card, sheet or header.
-   Its fill is one sapphire lit from above (`DS.accentGradient`, lighter at the top, never
-   drifting into indigo) with a tight contact shadow, not a glow.
-2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel).
+   The system's `.glassProminent`, tinted `DS.accentSolid` (large size for a page's or a
+   dialog's main action). Before macOS 26: one sapphire lit from above (`DS.accentGradient`).
+2. **Secondary** — `glassButton()`: every other push button (Check, Edit, Copy, Cancel), the
+   system's clear `.glass`.
    An icon-only button (remove a row, copy) is the round glass icon button
    (`RoundIconStyle`) and carries `actionHelp` or `appHelp`; a row's "…" menu is the same round button
    (`roundMenu()`). Never `.bordered`, `.borderless` or `.borderlessButton`.
-3. **Tinted** — `tintedButton()` / `tintedMenu()`: accent text on a soft accent wash, for an
+3. **Tinted** — `tintedButton()` / `tintedMenu()`: accent words on the system's clear glass, for an
    accent-coloured action that is not the single main one, where several sit side by side
    (each account's "Switch" on the account card).
 4. **Pull-down** — `glassMenu()` (or `glassMenu(prominent: true)` when the menu is the
-   primary action, such as "添加守护"): a menu beside buttons looks like those buttons, with
-   a small down chevron after its title so it reads as one that opens a list.
+   primary action, such as "添加守护"): the system's glass pull-down with its own indicator,
+   so a menu beside buttons looks like those buttons.
    Never leave a bare `.menuStyle(.button)` next to glass buttons. A choice list that redraws with live data or nests
    groups (such as “添加守护” with “更多服务”) is a `solidPopover` list instead of a system menu:
    a system menu is rebuilt on every redraw (its submenus close) and is always frosted.
@@ -506,7 +541,8 @@ Controls, from strongest to quietest:
    a slight sink when pressed). A whole card or tile that opens something (a guard preset)
    is `TileButtonStyle`: under the pointer it lifts 1 pt, its shadow deepens and it takes a
    faint accent rim. Static and tappable cards look the same until the pointer arrives.
-Segmented choices (`GlassSegmented`) answer the pointer on unchosen segments with a faint well;
+Segmented choices (`GlassSegmented`) are the system's segmented control on macOS 26 (its glass
+track and grey selection, as Finder's view switcher). Before macOS 26 they answer the pointer on unchosen segments with a faint well;
 when disabled the words fade and the chosen one loses its accent, and the reason is given in its
 help (“启动内核后可切换出站模式”). A control that cannot be used never looks like one that ignores
 the click.
@@ -551,7 +587,8 @@ Colour by role, never by taste:
 - Accent: selection, the primary action, switches and inline links only.
 - Category: `DS.Hue` washes behind symbols (see above), never on text.
 
-Hover, by control: every control answers the pointer visibly in both appearances. Secondary,
+Hover, by control: system glass controls answer the pointer and press themselves. For the
+hand-drawn controls (and every button before macOS 26): secondary,
 round and menu buttons lift (a stronger edge and a soft shadow in light; the stronger well and
 a faint light edge on dark matte cards, where a shadow does not show); the primary brightens and
 its glow grows. Check hover in the `interaction-states` snapshot (`previewHover` draws every style

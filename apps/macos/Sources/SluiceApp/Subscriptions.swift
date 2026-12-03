@@ -243,7 +243,7 @@ private struct SubscriptionNoticeBanner: View {
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
-                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if notice.newNodesLeftOut {
                 Text(L(SubscriptionNotice.leftOutHint)).font(DS.small).foregroundStyle(DS.ink2)

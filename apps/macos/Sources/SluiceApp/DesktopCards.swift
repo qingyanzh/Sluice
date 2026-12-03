@@ -311,18 +311,11 @@ struct DesktopCardRoot: View {
             if hovering || floating {
                 Button { floating.toggle() } label: {
                     Image(systemName: floating ? "pin.fill" : "pin")
-                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(floating ? DS.accent : DS.ink2)
                         .rotationEffect(.degrees(45))
-                        .frame(width: 22, height: 22)
-                        // The glass control surface of a card; the shadow is cast by a shape
-                        // behind it, so the pin stands off the card's corner.
-                        .controlSurface(Circle())
-                        .background(Circle().fill(DS.controlOnCard).shadow(color: .black.opacity(0.12), radius: 3, y: 1))
-                        .environment(\.onCard, true)
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                // The system's round glass button, as every icon-only control.
+                .buttonStyle(RoundIconStyle())
                 .actionHelp(floating ? "固定在窗口上方，点按放回桌面" : "放在桌面，点按固定到窗口上方", detail: "")
                 // On the card's corner, in the shadow margin, so it never covers the content.
                 .offset(x: 7, y: -7)

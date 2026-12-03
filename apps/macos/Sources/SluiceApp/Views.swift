@@ -362,7 +362,7 @@ struct MainView: View {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
             // Below this width the words would push the modes into the overflow menu.
             Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold)).frame(width: 18)
+                Image(systemName: "magnifyingglass")
             }
             .buttonStyle(SecondaryCapsuleStyle(compact: true))
             .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
@@ -378,7 +378,7 @@ struct MainView: View {
     private var modePills: some View {
         HStack(spacing: 8) {
             TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                       warning: core.proxyWithoutCore) { core.setSystemProxy(!core.displayedSystemProxyOn) }
+                       warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }
                 .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
                 .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
                 .guideAnchor(.systemProxy)

@@ -35,7 +35,7 @@ final class DialogSnapshotTests: XCTestCase {
         for dark in [false, true] {
             NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for (name, sheet) in sheets {
-                let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
+                let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.sheet).transaction(SnapshotBaseline.still))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host

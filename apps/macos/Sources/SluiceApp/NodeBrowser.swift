@@ -618,11 +618,12 @@ struct NodeRegionFilter: View {
         let on = selection == code
         return Button { withAnimation(DS.spring) { selection = code } } label: {
             HStack(spacing: 5) {
-                Text(title).font(on ? DS.labelStrong : DS.label)
+                Text(title).font(DS.small)
                 Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.accent : DS.ink3)
             }
             .foregroundStyle(on ? DS.accent : DS.ink2)
-            .padding(.horizontal, 11).frame(height: 28)
+            // The system control height and title size, level with the menus in its row.
+            .padding(.horizontal, 10).frame(height: DS.controlHeight)
             .background(on ? DS.accent.opacity(0.12) : DS.ink3.opacity(0.07), in: Capsule())
             .overlay(Capsule().strokeBorder(on ? DS.accent.opacity(0.3) : .clear, lineWidth: 0.75))
             .contentShape(Capsule())

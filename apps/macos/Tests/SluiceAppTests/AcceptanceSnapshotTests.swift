@@ -41,7 +41,7 @@ final class AcceptanceSnapshotTests: XCTestCase {
                     for (name, view) in views {
                         let host = NSHostingView(rootView: view.environment(core).defaultAppStorage(defaults)
                             .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
-                            .foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
+                            .foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
                         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 640),
                                               styleMask: [.titled], backing: .buffered, defer: false)
                         window.appearance = NSApplication.shared.appearance

@@ -444,6 +444,18 @@ struct CompactSegmented<T: Hashable>: View {
     @Binding var selection: T
 
     var body: some View {
+        if #available(macOS 26, *) {
+            // The system's segmented control, as every other switch between views.
+            Picker("", selection: $selection.animation(DS.spring)) {
+                ForEach(options, id: \.0) { value, title in Text(title).tag(value) }
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+        } else {
+            legacy
+        }
+    }
+
+    private var legacy: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title in
                 let on = value == selection

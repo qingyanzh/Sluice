@@ -99,6 +99,56 @@ enum SnapshotBaseline {
 
     /// Lays `view` out until its fitting size stays the same for two rounds (text views settle
     /// their height over a few run-loop turns), at most about three seconds.
+    /// `SLUICE_LIVE_CAPTURE=<folder>`: also shows each window on screen and captures it with
+    /// `screencapture`, the only way to see Liquid Glass: the window server composites the
+    /// glass, so `cacheDisplay` draws it as nothing. Review only; never compared.
+    static let liveFolder: URL? = ProcessInfo.processInfo.environment["SLUICE_LIVE_CAPTURE"].map { URL(fileURLWithPath: $0) }
+
+    /// One window for every held capture: accessibility-based capture tools enumerate a test
+    /// process's windows once, so in live mode every fixture is laid out in this same window.
+    @MainActor private static var reviewWindow: NSWindow?
+
+    /// The window a fixture is laid out in: a new one, or in live mode the shared review window.
+    @MainActor static func window(width: CGFloat, height: CGFloat) -> NSWindow {
+        let rect = NSRect(x: -10000, y: -10000, width: width, height: height)
+        guard liveFolder != nil else { return NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false) }
+        let review = reviewWindow ?? NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        review.isReleasedWhenClosed = false
+        review.setContentSize(NSSize(width: width, height: height))
+        reviewWindow = review
+        return review
+    }
+
+    @MainActor static func liveCapture(_ window: NSWindow, name: String) {
+        guard let folder = liveFolder, let screen = NSScreen.main else { return }
+        window.title = name
+        window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 40))
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", folder.appendingPathComponent("\(name).png").path]
+        try? process.run()
+        process.waitUntilExit()
+        // Without Screen Recording permission screencapture writes nothing: hold the window
+        // on screen, named in `current`, until a reviewer's capture tool writes `<name>.done`.
+        if process.terminationStatus != 0 {
+            try? "\(name) \(window.windowNumber)".write(to: folder.appendingPathComponent("current"), atomically: true, encoding: .utf8)
+            let done = folder.appendingPathComponent("\(name).done")
+            // Pump events while held, so a person can click the window to make it the active
+            // one (accent and glass then show as in the running app), hover and press.
+            NSApp.setActivationPolicy(.regular)
+            NSApp.finishLaunching()
+            let deadline = Date().addingTimeInterval(1800)
+            while Date() < deadline, !FileManager.default.fileExists(atPath: done.path) {
+                if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.2), inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+            }
+        }
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    }
+
     @MainActor static func settle(_ view: NSView) {
         // AppKit caches the preferred style when the first scroll view is created.
         // Another test may get there before this fixture's volatile defaults. Match

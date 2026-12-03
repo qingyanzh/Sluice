@@ -578,7 +578,7 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(.system(size: 10))
                         Text("整个订阅 · \(item)").font(DS.caption)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                            .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
+                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     .foregroundStyle(DS.accent)

@@ -45,6 +45,74 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use a DS radius token")
     }
 
+    /// Liquid Glass comes from one place. On macOS 26 every push button and pull-down is the
+    /// system's own glass control, chosen in `SystemGlass.swift` (so height, font and shape are
+    /// the system's, as in Finder); the hand-drawn `Legacy…` styles only stand in before
+    /// macOS 26, and raw `glassEffect` is used only by the shared surfaces. A page that draws
+    /// its own glass button or calls a legacy style directly drifts from the system look.
+    func testGlassComesFromTheSystemStyles() throws {
+        let owners: [String: [String]] = [
+            #"\.buttonStyle\(\.glass"#: ["SystemGlass.swift"],
+            "Legacy(Primary|Secondary|Tinted)CapsuleStyle|LegacyRoundIconStyle": ["SystemGlass.swift", "Components.swift"],
+            #"\.glassEffect\("#: ["SystemGlass.swift", "Components.swift"],
+        ]
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() {
+                for (pattern, allowed) in owners where line.range(of: pattern, options: .regularExpression) != nil && !allowed.contains(name) {
+                    found.append("\(name):\(number + 1) \(pattern)")
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "use glassButton / glassMenu / the shared surfaces (SystemGlass.swift)")
+    }
+
+    /// A SwiftUI `Menu` left with no style of its own is drawn as the system's filled grey
+    /// pop-up, not as the glass buttons beside it (the request details' 复制 / 新建规则 / 筛选
+    /// were). Every menu says what it is (a submenu among a menu's items is marked `// submenu`): `glassMenu`, `tintedMenu`, `roundMenu`, or an explicit
+    /// `menuStyle` for a row that is itself the menu.
+    func testMenusDeclareTheirStyle() throws {
+        let menu = try NSRegularExpression(pattern: #"(^|[^A-Za-z.])Menu\s*(\(|\{)"#)
+        var found: [String] = []
+        for (name, text) in try sources() {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                // A submenu inside a menu's items is drawn by the menu it opens from: marked `// submenu`.
+                guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("let "), !trimmed.hasPrefix("var "), !line.hasSuffix("// submenu"),
+                      menu.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil else { continue }
+                let following = lines[number..<min(lines.count, number + 25)].joined(separator: "\n")
+                if following.range(of: #"glassMenu|tintedMenu|roundMenu|menuStyle"#, options: .regularExpression) == nil {
+                    found.append("\(name):\(number + 1)")
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "give the menu glassMenu / tintedMenu / roundMenu")
+    }
+
+    /// An icon-only button is `InlineIconStyle` (or a round glass button), never `.plain`: a plain
+    /// one can be hit only on its glyph, below the 20 × 20 pt macOS asks of a control (the
+    /// guard editor's 13 pt "minus" was).
+    func testIconButtonsHaveAHitArea() throws {
+        var found: [String] = []
+        for (name, text) in try sources() {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where line.contains(".buttonStyle(.plain)") {
+                var start = number
+                while start > max(0, number - 8), !lines[start].contains("Button") { start -= 1 }
+                let block = lines[start...number].joined(separator: "\n")
+                guard block.contains("Button") else { continue }
+                let label = block.components(separatedBy: "label:").dropFirst().joined(separator: "label:")
+                let body = label.isEmpty ? block : label
+                if body.contains("Image(systemName"),
+                   body.range(of: #"Text\(|Label\(|HStack|VStack|rowHighlight|padding\(\.horizontal, *1[0-9]"#, options: .regularExpression) == nil {
+                    found.append("\(name):\(number + 1)")
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "use InlineIconStyle for an icon-only button")
+    }
+
     /// Buttons use the app's styles (`glassButton`, `RoundIconStyle`, `inlineLink`, …); `.plain`
     /// stays for whole-row taps.
     func testNoSystemButtonStyles() throws {

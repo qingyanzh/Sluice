@@ -595,7 +595,7 @@ struct RuleConfigSheet: View {
                     QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? ""))
                         .textFieldStyle(.sheetCode)
                     Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("移除条件", detail: "")
+                        .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除条件", detail: "")
                         .disabled(conditions.count <= 1)
                 }
                 .padding(.vertical, 8)

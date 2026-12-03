@@ -141,7 +141,7 @@ private struct GlobalOutboundPicker: View {
                     TextField("搜索节点或策略组", text: $filter).textFieldStyle(.plain)
                     if !filter.isEmpty {
                         Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                            .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
+                            .buttonStyle(InlineIconStyle()).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
                     }
                 }
                 .font(DS.label).padding(.horizontal, 12).frame(height: 32)
