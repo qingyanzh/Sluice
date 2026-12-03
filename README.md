@@ -428,6 +428,9 @@ preparation. STUN samples describe their probe path, not every business destinat
 UDP remains blocked by default.
 Shadowsocks, Shadowsocks 2022 and ShadowsocksR cancel a pending UDP queue send
 when the client closes its association, releasing the old transport.
+SOCKS UDP reclaims transports after their targets expire and both directions become
+idle, preserves active downstream traffic and shared transports still in use, and
+limits each control connection to 4,096 transports.
 
 The independent protocol matrix includes pinned Hysteria v1, juicity and sing-box
 sing-mux references, records UDP payload sizes, and preserves failed or missing cases.
