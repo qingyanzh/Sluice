@@ -1,5 +1,6 @@
 import XCTest
 @testable import SluiceApp
+import SluiceTestSupport
 
 final class SystemTests: XCTestCase {
     func testCancellingToolStopsTheActualChildEvenWhenTermIsIgnored() async throws {
@@ -123,8 +124,7 @@ extension SystemTests {
         printf 'error: line 4: invalid rule in %s\\n' "$2" >&2
         exit 2
         """
-        try script.write(to: binary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        try FixtureExecutable.write(script, to: binary)
         let message = await ConfigValidation.check(binary: binary, path: "/tmp/invalid config.conf")
         XCTAssertEqual(message, "error: line 4: invalid rule in /tmp/invalid config.conf")
         let missing = await ConfigValidation.check(binary: nil, path: "")

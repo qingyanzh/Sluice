@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import SluiceCodexShared
 @testable import SluiceCodexExtension
+import SluiceTestSupport
 
 final class CodexRPCTests: XCTestCase {
     private var root: URL!
@@ -26,9 +27,7 @@ final class CodexRPCTests: XCTestCase {
             elif method == "initialized":
                 pass
         """ + "\n" + body.components(separatedBy: "\n").map { "    " + $0 }.joined(separator: "\n") + "\n"
-        try script.write(to: file, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        return file
+        return try FixtureExecutable.write(script, to: file)
     }
 
     func testLoginUsesOfficialBrowserURLAndWaitsForCompletion() throws {

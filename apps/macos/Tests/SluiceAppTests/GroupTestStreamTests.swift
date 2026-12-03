@@ -1,5 +1,6 @@
 import XCTest
 @testable import SluiceApp
+import SluiceTestSupport
 
 final class GroupTestStreamTests: XCTestCase {
     func testSplitUTF8FramesPublishEachResultAndKeepFinalConfigOrder() throws {
@@ -39,8 +40,7 @@ extension GroupTestStreamTests {
             defer { try? FileManager.default.removeItem(at: root) }
             let binary = root.appendingPathComponent("probe"), pidFile = root.appendingPathComponent("pid")
             let script = "#!/bin/sh\ntrap '' TERM\nprintf '%s' \"$$\" > '\(pidFile.path)'\nwhile :; do :; done\n"
-            try script.write(to: binary, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+            try FixtureExecutable.write(script, to: binary)
             let started = ContinuousClock.now
             let task = Task { try await GroupProbeStream.run(binary: binary, config: "unused", group: "unused", timeout: cancel ? 10 : 2) { _ in } }
             while !FileManager.default.fileExists(atPath: pidFile.path), started.duration(to: .now) < .seconds(2) { try await Task.sleep(for: .milliseconds(10)) }
