@@ -532,6 +532,7 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             tokio::spawn(async move {
                 while let Some(p) = rx.recv().await {
                     let from = alias.clone().unwrap_or(p.addr);
+                    debug!("SOCKS5 UDP reply {} bytes from {from} to {client}", p.data.len());
                     if live_flows.lock().get(&from.to_string()).is_some_and(|flow| flow.is_closed()) {
                         continue;
                     }
@@ -544,7 +545,10 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                         continue;
                     }
                     out.extend_from_slice(&p.data);
-                    let _ = relay.send_to(&out, client).await;
+                    match relay.send_to(&out, client).await {
+                        Ok(sent) => debug!("SOCKS5 UDP delivered {sent} bytes from {from} to {client}"),
+                        Err(error) => debug!("SOCKS5 UDP reply from {from} to {client} failed: {error}"),
+                    }
                 }
             });
         }

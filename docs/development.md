@@ -6,6 +6,8 @@
 
 ## 当前状态（2026-12-02）
 
+- **暗唤醒测试隔离已验收、返回链诊断已补**：宿主Maintenance/System Capabilities9时，原后台6项超时且1项无限accept已留证；单元power输入隔离、真实电源门闸不变，夹具accept加2秒deadline。宿主仍暗唤醒时完整Rust800+采样7、Clippy和正式bin构建通过，独立监督两项回归及登记通过。新增gRPC/SOCKS返回链debug不记正文/凭据，最终四类协议短重复32PASS，不覆盖此前完整矩阵失败，也不宣称首包丢失已修；见最新记录。
+
 - **本轮可实施功能收尾（已合并推送，源码2.1.9未发布）**：模板AI/TikTok共享地区排除、确认地区优先、空候选拒绝及取消托管参数保留已实现；H1独立DATAGRAM广告/接收上限保留大队列，官方plain/obfs大包及四路并发通过；MASQUE参考对齐1350初始QUIC包后认证正负控通过。最新Rust799+采样7、vendor317、Swift应用939（11既有跳过）/Helper65/扩展23、Clippy及依赖审计通过。参考设施当前28项回归通过，完整批次与剩余失败见最新开发记录，不声称全部协议稳定性已验收。
 - **继续定位的互通发现**：短重复已复现Snell EOF与SS2022→TUIC握手/并发超时；独立mihomo客户端的Snell也复现，纯TLS源站800请求通过，尚不能排除独立内核问题。完整批次另见SOCKS→WireGuard并发超时，原结果不能误写成UDP阶段。现已补分段结果、TLS观察证据、TUIC阶段及case-rounds入口，WireGuard两测试节点改为独立peer身份；隔离后的完整矩阵两轮153PASS/4FAIL/2缺参考、152PASS/5FAIL/2缺参考；详细失败见最新记录，未结案不归为环境限制。
 
@@ -59,6 +61,12 @@
 
 ## 关键设计（改动前先看）
 
+### 隔离测试的宿主暗唤醒输入（2026-12-02，L2测试隔离）
+
+- **证据与根因**：仅追加返回链debug后重跑全量，后台规则刷新、守护/策略探测等6项超时，profile_switch_cancels_pending_startup_retry无限停在listener.accept；保留原日志与sample线程栈。只读IORegistry显示Wake Type=Maintenance、System Capabilities=9（无graphics位），netstate::ready实际读宿主dark()并阻止所有测试后台工作。不能把这次验证挂起归因debug或重跑洗掉。
+- **规则与归属**：电源事实仍只归netstate，正式macOS二进制继续同一IOKit读取和暗唤醒门闸。cfg(test)的power适配器提供确定的awake输入，纯状态门闸以显式dark输入覆盖可用/不可用两方向；不写IORegistry、不唤醒/解锁主机、不改用户代理。Linux/其他正式平台原后备不变，集成二进制仍读真实环境，不能用单元模式证明真实休眠。
+- **状态与验证**：宿主awake/dark时隔离用例都可进行；显式dark门闸禁止、显式awake按原settled条件；原无限accept加2秒deadline，服务没来须失败而不是无限等。保留当前红批次/电源采样，在宿主仍Maintenance条件下完整回归绿后验收，正式bin编译检查macOS读电源路径。
+
 ### 本机协议收尾与模板服务地区（2026-12-02，L2）
 
 - **证据与规则**：MASQUE mTLS复现时独立connect-ip-go返回IP1244字节过大，而参考服务器使用默认1200 QUIC初始包，低于库自身Transport为CONNECT-IP配置的1350。先将本地参考启动配置与库推荐容量对齐，保留TLS认证、1280 IP MTU和4096 UDP测试，不缩负载、不改上游源码。Snell/relay波动保留首次证据，短重复已复现；只有完成根因及独立对照后才结案。
@@ -89,6 +97,7 @@
 - **实现规则与归属**：互通夹具记录TLS接受/握手成功/失败的单调时间、回环peer、开始时的case与请求阶段，不记录负载或密钥；上下文在处理线程开始时固定，迟到失败不能被后续case改写；它是观察标签，不是请求的强关联，仍需按peer与时间交叉核对。TLS与TUIC原时限、负载、正负控及取消/资源归属不变。TUIC仅在原错误链上附加三个阶段的上下文，不增加重试、放宽时限或联网工作。
 - **验证**：真实坏TLS握手后切换case并保留原case失败证据，正常后续请求仍通；既有20ms无应答TUIC仍及时失败且标为QUIC握手阶段。完整矩阵保留所有旧、新结果，诊断增强不记成偶发问题已修复。
 - **分段结果**：每项明确sequential_tcp/parallel_tcp/udp阶段，tcp_parallel独立记录，不能从tcp=PASS、udp=NOT_RUN误判已到UDP；case-rounds在同一core/reference上重复用例并保留每次结果，用于短故障复现，不重试抹除失败。
+- **返回链定位**：完整矩阵的VLESS/Trojan gRPC等UDP首包已有源站echo而无clientreply；相同四类32次短重复全部通过，现有生命周期阅读尚无可确认缺陷。追加debug边界证据：gRPC响应/body块/完整gun消息计数以单调流编号关联，SOCKS消费回包及send_to结果只记目标、客户端、大小/错误，不记录正文、凭据或证书；不改变时限、队列、重试和任务归属。三gRPC工作仍由返回流的StreamTasks持有，SOCKS接收仍沿原关联通道生命周期。复核闭包生命周期后更新调用登记；这些诊断不是丢包问题已修。
 
 ### WireGuard参考身份隔离（2026-12-02，L2测试设施）
 
@@ -622,6 +631,15 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-12-02：暗唤醒输入隔离与UDP返回链证据
+
+- **先取证**：返回链只加debug时一次完整Rust出现6个后台维护/探测FAIL，profile_switch_cancels_pending_startup_retry超过60秒；sample定位listener.accept无截止，IORegistry只读采样Wake Type=Maintenance、System Capabilities=9。保留`cargo-return-diagnostic.log`、`cargo-return-sample.txt`、`dark-power-evidence.txt`；采样后只终止本次自有挂起test进程，未唤醒/解锁或修改系统。
+- **确认机制与修复**：隔离单元的netstate::ready读真实宿主dark，所有依赖等待的后台夹具均被挂起。仅cfg(test)电源适配器改确定awake，正式macOS IOKit读取/释放与平台后备不变；lazy门闸保持先settled后dark。新异步回归验证50ms内可等待、显式dark与settled四格、settled=false不读power；原取消夹具accept加2秒deadline。不是关闭正式暗唤醒保护，也不是修复协议丢包。
+- **返回链证据**：gRPC流以单调编号关联响应、body/message/pending计数与错误；SOCKS记录收到回包和send_to实际结果。仅debug元数据，无正文/凭据/证书或opaque service路径；没有新增任务/等待/重试/时限/队列，原StreamTasks与关联持有关系不变。先复核闭包生命周期后仅更新对应登记指纹。
+- **验收**：宿主仍Maintenance9时完整Rust800通过/1既有忽略、采样7通过/1显式子进程入口，Clippy(all-targets)与正式bin构建通过；监督独立新电源隔离和原profile-switch取消两项通过，登记与diff检查通过。带诊断最终32个正向case均PASS（四类×8轮，各两轮1MiB/四并发/UDP32/1024/4096），另3缺参考；前一诊断批次同样32PASS。不改负载、重试或用通过覆盖之前的失败。
+- **剩余与交付**：上一条完整矩阵的UDP首回包、Snell EOF、TUIC握手/并发、SS2022 RST仍未结案；juicity参考截断仍是已证上游限制。真实暗唤醒、NE和Linux分工沿原清单。前轮已push main204cfb8；本条补强按用户原授权另行提交同步，不打包或部署，不动宣传视频与本机代理/Helper。
+
 
 ### 2026-12-02：模板服务地区、H1大包与独立互通收尾（功能验收完成，协议稳定性未结案）
 

@@ -526,11 +526,14 @@ fn append_gun_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> std::io::Result<Vec<
 
 /// Opens the gun call and bridges it to a plain byte stream.
 async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> Result<BoxStream> {
+    static NEXT_TRACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let trace = NEXT_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    debug!("grpc stream {trace}: opening {authority}");
     let (client, conn) = h2::client::handshake(stream).await?;
     let mut tasks = StreamTasks::default();
     tasks.spawn(async move {
         if let Err(e) = conn.await {
-            debug!("grpc connection closed: {e}");
+            debug!("grpc stream {trace}: connection closed: {e}");
         }
     });
     let scheme = if tls { "https" } else { "http" };
@@ -573,25 +576,33 @@ async fn grpc(stream: BoxStream, service: &str, authority: &str, tls: bool) -> R
     tasks.spawn(async move {
         let result: Result<()> = async {
             let resp = response.await?;
+            debug!("grpc stream {trace}: response {}", resp.status());
             if resp.status() != 200 {
                 bail!("grpc call refused: HTTP {} (check grpc-service-name)", resp.status());
             }
             let mut body = resp.into_body();
             let mut pending = Vec::new();
+            let mut received = 0usize;
+            let mut messages = 0usize;
             while let Some(chunk) = body.data().await {
                 let chunk = chunk?;
+                received = received.saturating_add(chunk.len());
                 let _ = body.flow_control().release_capacity(chunk.len());
                 for part in chunk.chunks(MAX_FRAME) {
                     for msg in append_gun_chunk(&mut pending, part)? {
+                        messages = messages.saturating_add(1);
+                        debug!("grpc stream {trace}: message {messages}, {} bytes ({received} body bytes)", msg.len());
                         iwr.write_all(&msg).await?;
                     }
                 }
+                debug!("grpc stream {trace}: {} pending bytes after {} byte body chunk", pending.len(), chunk.len());
             }
+            debug!("grpc stream {trace}: body ended after {messages} messages, {received} bytes, {} pending", pending.len());
             Ok(())
         }
         .await;
         if let Err(e) = result {
-            debug!("grpc stream ended: {e:#}");
+            debug!("grpc stream {trace}: ended: {e:#}");
         }
         let _ = iwr.shutdown().await;
     });
