@@ -127,6 +127,10 @@ WireGuard的IPv4/IPv6两个独立节点必须使用独立peer密钥与参考服�
 
 Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，子进程使用运行矩阵的 Python；只在启动器内兼容 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。macOS 的系统 libcrypto 是终止进程的兼容桩，须通过 `--ssr-libcrypto /absolute/path/libcrypto.dylib` 显式指定可用的 OpenSSL 共享库；原版 ChaCha20 另需 libsodium，可用 `--ssr-libsodium /absolute/path/libsodium.dylib` 指定。记录库版本/来源与实际摘要，不修改上游协议源码，不自动搜宿主路径。启动器回归用真实 Python 子进程确认选库生效、源文件不变。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
 
+Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿名trace、version/obfs模式、上传/下载方向、盐/长度帧/正文读取及认证阶段和数字拒绝码；不记密钥、盐、nonce、正文或远端错误文字。客户端drop可以直接取消任务，没有worker-ended日志不能反推成功；UDP的worker错误传播仍需单独定位。帧截断与认证破坏的阶段回归在 `snell::tests::frame_errors_retain_the_read_and_authentication_stage`。
+
+当前固定mihomo参考（build revision `0455d0d28c4526937380505153e65a843d8612e8`）已在不启动Sluice的独立控制中证实合法拆帧缺陷：raw Snell v3客户端随机盐，参考端经受控SOCKS上游拨号；完整加密帧先到再放行拨号时ping/pong成功，若先发18字节认证长度、在预读等待正文时放行拨号、再发原正文，服务端返回Command2/code101，目标收到0字节。两组独立编译控制均复现；原矩阵FAIL保留，不靠合包、延时、缩负载或修改上游代码改PASS。源码的预读取消deadline与AEAD记录读取进度丢失是具体机制证据；仍需健康的独立参考/官方服务端重新验收，并不能据此解释UDP首包或其他协议握手。各批身份和失败前置控制见 `development.md` 最新记录。
+
 结果目录须为空，已有证据不会被覆盖。重复探测用 `--filter '^anytls-go$' --udp-rounds 180 --core-log sluice=debug`；每次建立新的 UDP 关联，出现一次失败即失败，不自动重试为 PASS。UDP 负载每关联带独立 nonce，`udp-evidence.jsonl` 固定用例、轮次并记录单调时间、发送、源站地址、回包来源与超时；`echo_received` 只证明收到，`echo_sent` 才证明完整交给源站OS发送，仍不证明对端收到。源站异常、短写或证据写入失败传回主用例，结果标 `failure_kind=fixture`，不得充作协议丢包或PASS。旧 `echo` 在sendto之前记录，仅证明源站收到。只记录回环测试数据。完整矩阵单次通过不等于重复探测稳定。
 
 真实订阅输入是权限 `0600` 的 URL JSON 数组，输出只写来源编号和节点编号，不写真实 URL、节点名或凭据。每个来源独立缓存并逐节点选择，验证 HTTPS 内容、1 MiB 下载和并发；来源的 `udp=false` 如实保留，不把禁用 UDP 计作成功转发。JSON 出站可另用 sing-box 原始配置对照；其官方版本不接受供应商自定义 AnyTLS `padding_scheme` 时，对照会明确记录去掉该扩展，不能据此声称完整配置被无损转换。测试后停止所属进程、删除私有临时配置，并比较网关 PID/健康、监听、路由和防火墙基线。
