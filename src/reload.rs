@@ -102,7 +102,10 @@ pub fn load_node_regions(cfg: &mut Config, config: &str) {
     name.push(".node-regions.json");
     if let Ok(data) = std::fs::read(std::path::PathBuf::from(name)) {
         match serde_json::from_slice::<std::collections::HashMap<String, String>>(&data) {
-            Ok(regions) => cfg.node_regions = regions.into_iter().map(|(k, v)| (k, v.to_ascii_uppercase())).collect(),
+            Ok(regions) => cfg.node_regions = regions.into_iter().filter_map(|(k, v)| {
+                let region = v.trim().to_ascii_uppercase();
+                (region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic())).then_some((k, region))
+            }).collect(),
             Err(e) => warn!("invalid node regions for {config}: {e}"),
         }
     }
@@ -657,6 +660,19 @@ impl Reloader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmed_regions_normalize_codes_and_ignore_invalid_evidence() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-region-input-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let profile = root.join("profile.conf");
+        std::fs::write(root.join("profile.conf.node-regions.json"), r#"{"valid":" hk ","bad":"Hong Kong","empty":"","other":"US"}"#).unwrap();
+        let mut cfg = Config::parse("").unwrap();
+        load_node_regions(&mut cfg, profile.to_str().unwrap());
+        assert_eq!(cfg.node_regions.len(), 2);
+        assert_eq!(cfg.node_regions["valid"], "HK");
+        assert_eq!(cfg.node_regions["other"], "US");
+    }
 
     #[test]
     fn gateway_mode_needs_a_restart_like_the_other_startup_settings() {

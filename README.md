@@ -2,7 +2,7 @@
 
 Rule-based network proxy (command-line core and macOS TUN mode).
 
-The current stable release is 2.1.8. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
+The current stable release is 2.1.8. Source development is preparing 2.1.9; it has not been released. Installers are available from [the official download page](https://sluice.top/download.html). The macOS app uses ad-hoc signing and has not yet been notarized by Apple.
 
 Server deployments do only what changed since the last release: app-only and website-only updates never rebuild or restart services; see [deployment](deploy/README.md#updates).
 
@@ -78,6 +78,7 @@ Then point the system or app proxy at `127.0.0.1:6252` (HTTP) or `127.0.0.1:6253
 - `GET /v1/trace` and the request menu's “路由追踪…” show what decides one request: outbound mode, the rule and its position, egress guard, the group chain, the node's server, decryption, and for a URL the rewrite, local map and scripts. Node details show 24-hour availability, with 14 days of daily availability and latency from the results the app received. A LAN device can be routed on its own with one `SRC-IP` rule from the proxy-service page.
 - The policy page folds groups by profile and subscription source, with read-only previews for inactive profiles, default egress chains and rule/group references. Create a group using multiple sources, set a default or attach a domain/process rule.
 
+- Smart templates provide separate AI and TikTok node choices with shared exit-region exclusions. Confirmed regions take precedence over name guesses; empty eligible sets reject instead of falling back to an unrestricted group. These filters do not guarantee service availability or replace Egress Guard.
 - Policy groups (nestable):
   - `select`: switchable at runtime
   - `url-test`: lowest latency, with `tolerance` to avoid flapping

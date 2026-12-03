@@ -487,6 +487,9 @@ pub struct GroupDef {
     /// The region this group stands for (`HK`, ... or `OTHER`). A node whose exit
     /// region is known (`Config::node_regions`) is placed by it instead of `node_filter`.
     pub node_region: Option<String>,
+    /// Exclude source nodes by confirmed exit; unknown exits use the paired name filter.
+    pub node_exclude_regions: Vec<String>,
+    pub node_exclude_region_filter: Option<String>,
     pub import_groups: bool,
     /// Only for `[Subscription]`: the source's rules are loaded at each
     /// `SUBSCRIPTION-RULES,<name>` line of `[Rule]`.
@@ -496,8 +499,8 @@ pub struct GroupDef {
     pub template: bool,
     /// Set while loading, never parsed: why the group is not what it was written as.
     /// `regions-unavailable`: a template group that picks among region groups lost all
-    /// of them because no subscription has nodes there (an AI group when every node is
-    /// in Hong Kong), so only its fallback members remain.
+    /// of them because no subscription has nodes there, so only its non-region
+    /// members remain. Service-restricted groups instead reject when empty.
     pub note: Option<&'static str>,
     /// No usable node: the group holds only the REJECT placeholder (set on load, not parsed).
     pub empty: bool,
@@ -581,6 +584,8 @@ impl GroupDef {
         if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
         if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
         if let Some(region) = &self.node_region { parts.push(format!("node-region={region}")); }
+        if !self.node_exclude_regions.is_empty() { parts.push(format!("node-exclude-regions={}", self.node_exclude_regions.join("|"))); }
+        if let Some(filter) = &self.node_exclude_region_filter { parts.push(format!("node-exclude-region-filter=\"{filter}\"")); }
         format!("{} = {}", self.name, parts.join(", "))
     }
 }
@@ -1096,6 +1101,17 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if node_region.as_ref().is_some_and(|r| r != "OTHER" && !(r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))) {
         bail!("node-region must be a two-letter region code or OTHER");
     }
+    let node_exclude_regions: Vec<_> = list("node-exclude-regions").into_iter().map(|r| r.to_ascii_uppercase()).collect();
+    if node_exclude_regions.iter().any(|r| r.len() != 2 || !r.bytes().all(|b| b.is_ascii_alphabetic())) {
+        bail!("node-exclude-regions must contain two-letter region codes");
+    }
+    let node_exclude_region_filter = params.get("node-exclude-region-filter").cloned();
+    if node_exclude_regions.is_empty() != node_exclude_region_filter.is_none() {
+        bail!("node-exclude-regions and node-exclude-region-filter must be configured together");
+    }
+    if let Some(filter) = &node_exclude_region_filter {
+        crate::util::NameFilter::new(filter).context("bad node-exclude-region-filter")?;
+    }
     let node_exclude_type: Vec<String> = params.get("node-exclude-type").map(|v| v.split('|').map(str::trim)
         .filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect()).unwrap_or_default();
     let user_agent = params.get("user-agent").cloned();
@@ -1111,7 +1127,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-exclude") {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
     }
-    let supported = ["policy-path", "policy-regex-exclude", "use", "use-by-name", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "user-agent", "policy-regex-filter",
+    let supported = ["policy-path", "policy-regex-exclude", "use", "use-by-name", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "node-exclude-regions", "node-exclude-region-filter", "user-agent", "policy-regex-filter",
         "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
@@ -1145,6 +1161,8 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         node_exclude_filter,
         node_exclude_type,
         node_region,
+        node_exclude_regions,
+        node_exclude_region_filter,
         import_groups: match params.get("import-groups").map(String::as_str) {
             None | Some("false") => false,
             Some("true") => true,
@@ -1433,6 +1451,18 @@ mod tests {
             assert!(Config::parse(&format!("[Subscription]\n{line}\n")).is_err(), "{line}");
         }
         assert!(Config::parse("[Proxy Group]\nG = select, use=A, node-filter=[\n").is_err());
+    }
+
+    #[test]
+    fn source_region_exclusions_roundtrip_and_require_valid_paired_inputs() {
+        let group = parse_group("Service = select, use=*, node-exclude-regions=hk|cn, node-exclude-region-filter=\"(?i)hk|中国\", node-exclude-filter=2x").unwrap();
+        let back = parse_group(&group.to_line()).unwrap();
+        assert_eq!(back.node_exclude_regions, ["HK", "CN"]);
+        assert_eq!(back.node_exclude_region_filter, group.node_exclude_region_filter);
+        assert_eq!(back.node_exclude_filter, group.node_exclude_filter);
+        for options in ["node-exclude-regions=HKG, node-exclude-region-filter=HK", "node-exclude-regions=HK", "node-exclude-region-filter=HK", "node-exclude-regions=HK, node-exclude-region-filter=["] {
+            assert!(parse_group(&format!("Service = select, use=*, {options}")).is_err(), "{options}");
+        }
     }
 
     #[test]

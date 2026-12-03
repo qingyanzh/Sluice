@@ -483,6 +483,13 @@ fn version_parts(version: &str) -> Vec<u64> {
     version.trim().split(['.', '-']).map_while(|part| part.parse().ok()).collect()
 }
 
+fn template_supports_version(text: &str, app_version: &str) -> Result<()> {
+    if let Some(min) = text.lines().find_map(|line| line.trim().strip_prefix("# sluice-template-min-app:")) {
+        ensure!(version_parts(app_version) >= version_parts(min), "template needs Sluice {} or later", min.trim());
+    }
+    Ok(())
+}
+
 /// A published template is used only when its Ed25519 signature checks out with `key`,
 /// it does not need a newer app (`# sluice-template-min-app: <version>`), and it holds
 /// nothing but groups, rules and anchors: a template can never add nodes, DNS servers,
@@ -494,9 +501,7 @@ pub(crate) fn verify_template(text: &str, signature: &str, key: &str) -> Result<
     let signature = engine.decode(signature.trim()).map_err(|_| anyhow!("invalid template signature"))?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key).verify(text.as_bytes(), &signature)
         .map_err(|_| anyhow!("template signature does not match"))?;
-    if let Some(min) = text.lines().find_map(|line| line.trim().strip_prefix("# sluice-template-min-app:")) {
-        ensure!(version_parts(env!("SLUICE_VERSION")) >= version_parts(min), "template needs Sluice {} or later", min.trim());
-    }
+    template_supports_version(text, env!("SLUICE_VERSION"))?;
     let doc = crate::yaml_nodes::load(text)?;
     let map = doc.as_mapping().ok_or_else(|| anyhow!("template must be a mapping"))?;
     for key in map.keys() {
@@ -1206,6 +1211,8 @@ mod tests {
         let key = engine.encode(pair.public_key().as_ref());
         let sign = |text: &str| engine.encode(pair.sign(text.as_bytes()).as_ref());
         let template = builtin_template("sluice:template/smart-cn").unwrap();
+        assert!(template_supports_version(template, "2.1.8").is_err());
+        template_supports_version(template, "2.1.9").unwrap();
         verify_template(template, &sign(template), &key).unwrap();
         // Any change after signing, another key, or a template that reaches beyond groups and rules.
         assert!(verify_template(&format!("{template}\n"), &sign(template), &key).is_err());

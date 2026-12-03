@@ -23,7 +23,7 @@ COMMON = [
     ("chatgpt.com", "AI"), ("claude.ai", "AI"), ("api.anthropic.com", "AI"), ("gemini.google.com", "AI"),
     ("www.perplexity.ai", "AI"), ("copilot.microsoft.com", "AI"),
     ("www.youtube.com", "流媒体"), ("www.netflix.com", "流媒体"), ("www.disneyplus.com", "流媒体"),
-    ("open.spotify.com", "流媒体"), ("www.tiktok.com", "流媒体"), ("tv.apple.com", "流媒体"),
+    ("open.spotify.com", "流媒体"), ("www.tiktok.com", "TikTok"), ("tv.apple.com", "流媒体"),
     ("t.me", "社交"), ("web.telegram.org", "社交"), ("91.108.4.1", "社交"), ("149.154.167.51", "社交"),
     ("[2001:b28:f23d::1]", "社交"), ("x.com", "社交"), ("www.instagram.com", "社交"), ("discord.com", "社交"),
     ("doubleclick.net", "广告拦截"),
@@ -44,7 +44,7 @@ VARIANTS = {
     ],
 }
 # Groups that must never leave through a Hong Kong node with these fixture nodes.
-NOT_HONG_KONG = {"AI"}
+NOT_HONG_KONG = {"AI", "TikTok"}
 TEMPLATE = "@Sluice 模板/group/"
 
 
