@@ -4,6 +4,7 @@ import XCTest
 import SluiceCodexShared
 import SluiceClaudeShared
 @testable import SluiceApp
+import SluiceTestSupport
 
 final class CodexExtensionTests: XCTestCase {
     @MainActor func testBothWorkersVerifyOffMainActorAndCanBeCancelledBeforeLaunch() async throws {
@@ -267,12 +268,9 @@ final class CodexWorkerPipeTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let binary = root.appendingPathComponent("worker"), pid = root.appendingPathComponent("pid")
-        let script = "#!/bin/sh\nprintf '%s' \"$$\" > '\(pid.path)'\n" + body
-        try script.write(to: binary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        try FixtureExecutable.write("#!/bin/sh\nprintf '%s' \"$$\" > '\(pid.path)'\n" + body, to: binary)
         try await run(binary, pid)
-        // Process.run does not promise that the child has executed its first
-        // instruction. An already-expired deadline may legitimately leave no pid file.
+        // Only an already-expired deadline may legitimately stop the script before its first line.
         if !requireStarted && !FileManager.default.fileExists(atPath: pid.path) { return }
         let value = try String(contentsOf: pid, encoding: .utf8)
         let processID = try XCTUnwrap(Int32(value))
@@ -281,27 +279,24 @@ final class CodexWorkerPipeTests: XCTestCase {
         XCTAssertEqual(code, ESRCH)
     }
     func testDeadlineKillsAndReapsAWorkerThatIgnoresTermination() async throws {
+        // The fixture's first exec (the system's assessment of a new file) happens before this
+        // deadline starts, so the worker reaches its TERM trap well inside one second.
         var ready = false
-        // A cold spawn may expire before its first instruction. Only retry that
-        // case; every attempt must still meet the same deadline and reap its PID.
-        for _ in 0..<3 {
-            try await fixture("trap '' TERM\nprintf '{\"ready\":1}\\n'\nwhile :; do :; done\n", requireStarted: false) { binary, _ in
-                let started = ContinuousClock.now
-                do {
-                    let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 1) { (reply: [String: Int]) in
-                        XCTAssertEqual(reply["ready"], 1)
-                        ready = reply["ready"] == 1
-                        return nil
-                    }
-                    XCTFail("a silent worker must time out")
-                } catch {
-                    XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
-                    XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+        try await fixture("trap '' TERM\nprintf '{\"ready\":1}\\n'\nwhile :; do :; done\n") { binary, _ in
+            let started = ContinuousClock.now
+            do {
+                let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 1) { (reply: [String: Int]) in
+                    XCTAssertEqual(reply["ready"], 1)
+                    ready = reply["ready"] == 1
+                    return nil
                 }
+                XCTFail("a silent worker must time out")
+            } catch {
+                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
+                XCTAssertLessThan(started.duration(to: .now), .seconds(4))
             }
-            if ready { break }
         }
-        XCTAssertTrue(ready, "at least one worker must install its TERM trap before the deadline; a cold spawn is not this assertion's evidence")
+        XCTAssertTrue(ready, "the worker must install its TERM trap before the deadline")
     }
     func testAnImmediateDeadlineDoesNotRequireTheScriptToHaveStarted() async throws {
         try await fixture("while :; do :; done\n", requireStarted: false) { binary, _ in
@@ -381,8 +376,8 @@ extension CodexWorkerPipeTests {
             print('{"value":1}', flush=True)
             while True: time.sleep(0.01)
             """
-            try script.write(to: binary, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+            // Its first exec happens here, outside the two-second deadline under test.
+            try FixtureExecutable.write(script, to: binary)
             let session = CodexWorkerSession(), start = ContinuousClock.now
             do {
                 let _: Int = try await session.stream(binary: binary, request: ["test": true], timeout: 2) { (_: [String: Int]) in

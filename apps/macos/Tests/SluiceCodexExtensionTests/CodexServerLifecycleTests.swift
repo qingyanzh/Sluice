@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import SluiceCodexExtension
+import SluiceTestSupport
 
 final class CodexServerLifecycleTests: XCTestCase {
     func testSilentTermIgnoringAccountServerTimesOutAndIsReapedBeforeScratchRemoval() throws {
@@ -16,8 +17,7 @@ final class CodexServerLifecycleTests: XCTestCase {
         with open(os.path.join(os.environ['CODEX_HOME'], 'server.group'), 'w') as f: f.write(str(os.getpgrp()))
         while True: time.sleep(0.01)
         """
-        try script.write(to: binary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        try FixtureExecutable.write(script, to: binary)
         let started = ContinuousClock.now
         XCTAssertThrowsError(try CodexAccountServer(binary: binary, home: root, timeout: 2))
         XCTAssertLessThan(started.duration(to: .now), .seconds(5))
