@@ -165,7 +165,9 @@ pub fn generation() -> u64 { with_machine(|m, _| m.generation) }
 
 /// Whether background network work may run now: the network is settled and this is not a
 /// dark wake (Power Nap), when nobody is waiting for it.
-pub fn ready() -> bool { with_machine(|m, now| m.settled(now)) && !dark() }
+pub fn ready() -> bool { background_ready(with_machine(|m, now| m.settled(now)), dark) }
+
+fn background_ready(settled: bool, dark: impl FnOnce() -> bool) -> bool { settled && !dark() }
 
 /// Waits until `ready`.
 pub async fn wait_ready() {
@@ -354,7 +356,14 @@ pub fn dark() -> bool {
     dark
 }
 
-#[cfg(target_os = "macos")]
+// Unit tests exercise the state machine with explicit inputs. The host's idle
+// display/Power Nap state must not suspend unrelated loopback fixtures.
+#[cfg(test)]
+mod power {
+    pub fn dark_wake() -> bool { false }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
 mod power {
     use std::ffi::c_void;
     type CFRef = *const c_void;
@@ -402,7 +411,7 @@ mod power {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(test)))]
 mod power {
     pub fn dark_wake() -> bool { false }
 }
@@ -410,6 +419,17 @@ mod power {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn isolated_background_work_does_not_wait_for_the_hosts_display() {
+        assert!(!dark(), "unit tests must not read the host's Power Nap state");
+        tokio::time::timeout(Duration::from_millis(50), wait_ready()).await.expect("isolated background work was suspended");
+        assert!(background_ready(true, || false));
+        assert!(!background_ready(true, || true), "real dark wake still suspends background work");
+        assert!(!background_ready(false, || false));
+        assert!(!background_ready(false, || true));
+        assert!(!background_ready(false, || panic!("unsettled work must not query host power")));
+    }
 
     fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
     const NET: Option<Option<String>> = None;

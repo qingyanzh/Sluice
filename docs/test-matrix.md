@@ -82,6 +82,8 @@ Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立
 
 长跑资源采样回归：`rustc --edition=2021 --test tests/soak_sampling.rs -o /absolute/private/soak-sampling-tests` 后运行该二进制；也随 `cargo test --test soak_sampling` 执行。Linux 主入口核对 `/proc` 状态与 task 目录，macOS 保留 ps；真实子进程资源增量、无效读数与超时回收均有回归。平台和结果分别记录，开发机短测不替代 Muse Linux 原生验收。24/72 小时由 Muse 全程每 15 分钟检查，掉线按执行手册恢复。
 
+Rust单元测试的电源适配器使用确定的awake输入，避免宿主显示器/Power Nap阻塞回环后台夹具；`netstate::tests::isolated_background_work_does_not_wait_for_the_hosts_display`验证实际等待及显式dark门闸。正式二进制仍经IOKit读取电源，真实睡眠/暗唤醒按专用机验收；不能用单元替代。启动刷新取消夹具的listener.accept有2秒截止，不允许无界挂起。
+
 **当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮新增完整协议批次与早期截图批次分开记账，最新结果见development.md开发记录。
 
 | 证据 | 已验证范围 | 不能据此声称 |
