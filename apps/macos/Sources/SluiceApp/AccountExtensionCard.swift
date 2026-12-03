@@ -36,7 +36,7 @@ struct AccountExtensionCard: View {
             if (manager.busy && !manager.isRefreshing) || operationInProgress {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(L(manager.busy ? manager.progressMessage : "处理中…")).font(DS.small).foregroundStyle(DS.ink2)
+                    Text(L(manager.busy ? manager.progressMessage : "正在处理…")).font(DS.small).foregroundStyle(DS.ink2)
                     Spacer()
                     if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() }.glassButton() }
                 }

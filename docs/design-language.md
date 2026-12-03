@@ -31,6 +31,7 @@ One term per concept, everywhere (UI, help, notifications, docs):
 | A smart profile | 托管 (badge), 规则由 Sluice 托管 | 推荐新手, 开箱即用 |
 | Suggesting another search | 尝试其他关键词 | 试试… |
 
+`DesignTokenLintTests.testCopyFollowsTheGlossary` fails on a word from the "Never" column, on 你/您/我们 and on “…中…”.
 No 你/你的/帮你/我们 in interface text: say what happens (“仅在 Sluice 中显示，用于区分账号”, not
 “帮你分辨各个账号”). Titles, including dialog and alert titles, are statements of the action or
 state, never questions: “删除订阅「香港」”, “取消这台 Mac 的授权”, “放弃未保存的修改”; the button

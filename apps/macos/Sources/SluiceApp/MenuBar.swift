@@ -318,7 +318,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                     }
                     let latency = latencyLookup.latency(optionName) ?? option.latencyMs
                     let pending = core.isTesting(group: groupName, option: optionName)
-                    optionRows.append(RightColumn(item: item, name: label, detail: pending ? "测试中…" : latencyText(latency),
+                    optionRows.append(RightColumn(item: item, name: label, detail: pending ? "正在测试…" : latencyText(latency),
                                                   color: pending ? .secondaryLabelColor : MenuPalette.latency(latency), rowHeight: MenuColumnView.policyRowHeight))
                     item.image = latencyIcon(pending ? nil : latency)
                 }
@@ -337,7 +337,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                     let refreshed = stableRows.enumerated().map { index, row in
                         let latency = latencies[index], pending = testing[index]
                         row.item.image = self.latencyIcon(pending ? nil : latency)
-                        return RightColumn(item: row.item, name: row.name, detail: pending ? "测试中…" : latencyText(latency),
+                        return RightColumn(item: row.item, name: row.name, detail: pending ? "正在测试…" : latencyText(latency),
                                            color: pending ? .secondaryLabelColor : MenuPalette.latency(latency), rowHeight: row.rowHeight)
                     }
                     Self.alignRightColumn(of: options, refreshed)
@@ -369,7 +369,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 let pending = state.globalRoute.options.map { core.isGlobalNodeTesting($0) }
                 guard last != next || lastPending != pending else { return }; last = next; lastPending = pending
                 let updated = options.enumerated().map { index, row in
-                    RightColumn(item: row.item, name: row.name, detail: pending[index] ? "测试中…" : latencyText(next[index]),
+                    RightColumn(item: row.item, name: row.name, detail: pending[index] ? "正在测试…" : latencyText(next[index]),
                                 color: pending[index] ? .secondaryLabelColor : MenuPalette.latency(next[index]), rowHeight: row.rowHeight)
                 }
                 Self.alignRightColumn(of: global, updated)

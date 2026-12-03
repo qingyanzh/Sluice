@@ -84,8 +84,8 @@ import XCTest
         anchor.beginHover()
         try await Task.sleep(for: .milliseconds(1600))
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "刷新")
-        anchor.update(title: "刷新中…", detail: "正在读取列表")
-        XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "刷新中…")
+        anchor.update(title: "正在刷新…", detail: "正在读取列表")
+        XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "正在刷新…")
         ActionHelpPresenter.shared.hide() // Clicking dismisses the hint before the button state changes.
         anchor.update(title: "刷新完成", detail: "列表已更新")
         XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)

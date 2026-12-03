@@ -3,10 +3,11 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// Opt-in visual states, backed only by a private configuration and fixed local data.
+/// Empty, loading and error states, backed only by a private configuration and fixed local data;
+/// empty and error are compared with baselines, loading (an animating spinner) is only exported.
 final class AcceptanceSnapshotTests: XCTestCase {
     @MainActor func testEmptyLoadingAndErrorStates() throws {
-        guard SnapshotBaseline.retinaFolder != nil else { return }
+        guard SnapshotBaseline.active else { return }
         if try SnapshotBaseline.runIsolated("AcceptanceSnapshotTests/testEmptyLoadingAndErrorStates", in: Self.self) { return }
         let restore = SnapshotBaseline.prepare()
         let appearance = NSApplication.shared.appearance
@@ -50,9 +51,10 @@ final class AcceptanceSnapshotTests: XCTestCase {
                         XCTAssertFalse(core.isMeasuringLatency)
                         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                         host.cacheDisplay(in: host.bounds, to: bitmap)
-                        // Progress spinners animate in AppKit: review these states without
+                        // Progress spinners animate in AppKit: review the loading state without
                         // recording their arbitrary phase as a deterministic baseline.
-                        try SnapshotBaseline.check(bitmap, name: "state-\(name)-\(state)-width-\(Int(width))\(dark ? "-dark" : "")", compare: false)
+                        try SnapshotBaseline.check(bitmap, name: "state-\(name)-\(state)-width-\(Int(width))\(dark ? "-dark" : "")",
+                                                   compare: state != "loading")
                         window.contentView = nil
                     }
                 }

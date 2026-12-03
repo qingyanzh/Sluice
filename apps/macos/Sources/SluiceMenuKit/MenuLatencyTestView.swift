@@ -83,7 +83,7 @@ import AppKit
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
-        button.title = testing ? "测试中… 请稍候" : failure() ? "测试失败 · 点击重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
+        button.title = testing ? "正在测试… 请稍候" : failure() ? "测试失败 · 点击重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
         button.setAccessibilityLabel(MenuKitText.translate(button.title))
         button.needsDisplay = true
         if sawTesting && !testing && !resultRefreshed { resultRefreshed = true; refreshResults?() }

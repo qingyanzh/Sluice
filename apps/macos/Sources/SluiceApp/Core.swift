@@ -106,7 +106,7 @@ final class Core {
         var label: String {
             switch self {
             case .stopped: "已停止"
-            case .starting: "启动中…"
+            case .starting: "正在启动…"
             case .running: "运行中"
             case .failed: "出错"
             }

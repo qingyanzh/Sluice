@@ -87,12 +87,13 @@ private struct AccountRefreshButton: View {
         } label: {
             ZStack {
                 Text(title).hidden()
-                Text("刷新中…").hidden()
                 Text("已刷新").hidden()
                 Text("已检查").hidden()
                 Text("刷新失败").hidden()
                 Text("部分成功").hidden()
-                if refreshing { Text("刷新中…") }
+                // Progress in place, at the button's resting size (design-language: loading feedback
+                // stays where the action is and never widens it; a longer title wrapped the header).
+                if refreshing { ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…")) }
                 else if let result { Text(L(result)).foregroundStyle(error == nil ? DS.ok : DS.warn) }
                 else { Text(title) }
             }

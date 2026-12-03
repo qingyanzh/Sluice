@@ -99,7 +99,7 @@ struct NodeChecklist: View {
                     let loose = catalog.loose.filter(matches)
                     if !loose.isEmpty { section(title: L("其他节点"), detail: nil, nodes: loose) }
                     if catalog.groups.isEmpty && catalog.loose.isEmpty {
-                        Text("配置里还没有节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
+                        Text("配置里暂无节点").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)

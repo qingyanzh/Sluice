@@ -164,7 +164,7 @@ final class AppBatchRegressionTests: XCTestCase {
     func testMenuHelperControlsUseTheDocumentTranslations() {
         let previous = MenuKitText.translate
         defer { MenuKitText.translate = previous }
-        let english = ["测试延迟": "Test Latency", "测试中… 请稍候": "Testing… Please Wait", "测试失败 · 点击重试": "Failed · Retry", "测试完成 · 重新测试": "Complete · Retest", "未测试": "Untested", "失败": "Failed"]
+        let english = ["测试延迟": "Test Latency", "正在测试… 请稍候": "Testing… Please Wait", "测试失败 · 点击重试": "Failed · Retry", "测试完成 · 重新测试": "Complete · Retest", "未测试": "Untested", "失败": "Failed"]
         MenuKitText.configure(translations: english)
         var testing = false, failed = false
         let control = MenuLatencyTestView(isTesting: { testing }, failure: { failed }, action: {})

@@ -29,7 +29,7 @@ final class CodexExtensionManager: ObservableObject {
     @Published private(set) var version: String?
     @Published private(set) var busy = false
     @Published private(set) var isRefreshing = false
-    @Published private(set) var progressMessage = "处理中…"
+    @Published private(set) var progressMessage = "正在处理…"
     @Published private(set) var switchPhase: CodexAccountSwitching.Phase?
     @Published private(set) var waitingForDesktopLogin = false
     @Published private(set) var snapshot: CodexSnapshot? {
@@ -130,7 +130,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
-        defer { busy = false; progressMessage = "处理中…" }
+        defer { busy = false; progressMessage = "正在处理…" }
         let panel = NSOpenPanel()
         panel.title = L("扩展安装位置"); panel.prompt = L("选择位置")
         panel.message = kind == .codex ? L("在所选文件夹内创建 codex-desktop") : L("在所选文件夹内创建 claude-desktop")
@@ -146,7 +146,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { throw CodexFailure("操作进行中，稍后重试") }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
-        defer { busy = false; progressMessage = "处理中…" }
+        defer { busy = false; progressMessage = "正在处理…" }
         try relocate(to: kind.directory(in: parent))
     }
 
@@ -154,7 +154,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "恢复安装位置…"
-        defer { busy = false; progressMessage = "处理中…" }
+        defer { busy = false; progressMessage = "正在处理…" }
         do { try relocate(to: defaultRoot) }
         catch { self.error = (error as? CodexFailure)?.message ?? "位置未更改，检查文件夹权限" }
     }
@@ -248,7 +248,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "下载扩展…"
-        defer { busy = false; progressMessage = "处理中…" }
+        defer { busy = false; progressMessage = "正在处理…" }
         do {
             let manifestData = try await fetch(kind.feed, limit: 65_536)
             let manifest = try JSONDecoder().decode(CodexExtensionManifest.self, from: manifestData)
@@ -295,7 +295,7 @@ final class CodexExtensionManager: ObservableObject {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "安装扩展…"
-        defer { busy = false; progressMessage = "处理中…" }
+        defer { busy = false; progressMessage = "正在处理…" }
         let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         panel.title = L("选择扩展文件"); panel.prompt = L("安装扩展")
         panel.message = L("选择官方扩展文件，⌘⇧G 可输入路径")
@@ -428,8 +428,8 @@ final class CodexExtensionManager: ObservableObject {
             return
         }
         busy = true; error = nil; feedback = nil; cancelRequested = false
-        progressMessage = "处理中…"
-        defer { busy = false; worker = nil; progressMessage = "处理中…" }
+        progressMessage = "正在处理…"
+        defer { busy = false; worker = nil; progressMessage = "正在处理…" }
         do {
             snapshot = try await execute(request)
             switch request.action {
@@ -527,7 +527,7 @@ final class CodexExtensionManager: ObservableObject {
         guard enabled, !busy, !previewMode else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
         progressMessage = "打开 ChatGPT…"
-        defer { busy = false; worker = nil; waitingForDesktopLogin = false; switchPhase = nil; progressMessage = "处理中…" }
+        defer { busy = false; worker = nil; waitingForDesktopLogin = false; switchPhase = nil; progressMessage = "正在处理…" }
         do {
             snapshot = try await CodexAccountLogin.run(desktop: desktop,
                 status: { try await self.execute(CodexExtensionRequest(.status)) },
@@ -562,7 +562,7 @@ final class CodexExtensionManager: ObservableObject {
     private func switchAccount(to id: String) async {
         guard enabled, !busy, !previewMode else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false
-        defer { busy = false; worker = nil; switchPhase = nil; progressMessage = "处理中…" }
+        defer { busy = false; worker = nil; switchPhase = nil; progressMessage = "正在处理…" }
         do {
             let result = try await CodexAccountSwitching.run(to: id, desktop: desktop,
                 status: { try await self.execute(CodexExtensionRequest(.status)) },
@@ -625,7 +625,7 @@ final class CodexExtensionManager: ObservableObject {
             feedback = nil
         }
         cancelRequested = false
-        progressMessage = "处理中…"
+        progressMessage = "正在处理…"
         defer { busy = false; isRefreshing = false; worker = nil }
         do {
             let directory = root, kind = kind, verify = launchVerifier
@@ -672,7 +672,7 @@ final class CodexExtensionManager: ObservableObject {
         guard installed, !busy else { return }
         busy = true; error = nil; feedback = nil
         progressMessage = "卸载扩展…"
-        defer { busy = false; worker = nil; progressMessage = "处理中…" }
+        defer { busy = false; worker = nil; progressMessage = "正在处理…" }
         do {
             let record = try receipt()
             if eraseAccounts && kind == .codex { _ = try await execute(CodexExtensionRequest(.erase)) }

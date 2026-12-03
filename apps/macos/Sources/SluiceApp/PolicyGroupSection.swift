@@ -126,7 +126,7 @@ struct GroupSection: View {
                         .font(DS.caption).monospacedDigit().foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
                 }
                 if interactive && core.testingGroups.contains(group.group) { ProgressView().controlSize(.small).accessibilityLabel("正在测试") }
-                Button(interactive && core.testingGroups.contains(group.group) ? "测试中…" : "测试") { core.test(group: group.group) }.glassButton()
+                Button(interactive && core.testingGroups.contains(group.group) ? "正在测试…" : "测试") { core.test(group: group.group) }.glassButton()
                     .disabled(!interactive || !core.canTestNodes || !core.testingNodes.isEmpty || core.testingGroups.contains(group.group))
                     .appHelp("测试这个策略组里每个选项的延迟")
             }
@@ -185,7 +185,7 @@ struct OptionChip: View {
 
     var body: some View {
         optionContent.contextMenu {
-            Button(core.testingNodes.contains(option.name) ? "测试中…" : "测试节点") { core.test(node: option.name) }
+            Button(core.testingNodes.contains(option.name) ? "正在测试…" : "测试节点") { core.test(node: option.name) }
                 .disabled(!interactive || !core.canTestNodes || core.testingNodes.contains(option.name))
         }
         .appHelp(help)
@@ -346,7 +346,7 @@ struct PolicyGroupCard: View {
                 }
                 .buttonStyle(MoreIconStyle())
                 .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
-                .actionHelp(testing ? "测试中…" : "测试", detail: "测试这个策略组里每个选项的延迟")
+                .actionHelp(testing ? "正在测试…" : "测试", detail: "测试这个策略组里每个选项的延迟")
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
                         Button("查看节点") { showingMembers = true }
@@ -531,7 +531,7 @@ struct GroupMembersSheet: View {
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             HStack(spacing: 8) {
                 if testing { ProgressView().controlSize(.small) }
-                Button(testing ? "测试中…" : "测试延迟") { core.test(group: group.group) }
+                Button(testing ? "正在测试…" : "测试延迟") { core.test(group: group.group) }
                     .glassButton()
                     .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
                     .appHelp("测试这个策略组里每个选项的延迟")
@@ -577,7 +577,7 @@ private struct GroupMemberRow: View {
         .onHover { hovering = $0 }
         .appHelp(subscriptionNodeLabel(option.name))
         .contextMenu {
-            Button(core.testingNodes.contains(option.name) ? "测试中…" : "测试节点") { core.test(node: option.name) }
+            Button(core.testingNodes.contains(option.name) ? "正在测试…" : "测试节点") { core.test(node: option.name) }
                 .disabled(!core.canTestNodes || core.testingNodes.contains(option.name))
         }
         if canSwitch {

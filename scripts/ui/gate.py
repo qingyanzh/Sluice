@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Stop hook: an interface change is not finished until its snapshots were reviewed.
+
+Passes when the working tree has no visual change to the macOS app (no view and no interface
+text changed against HEAD), or when `review.py` recorded a review or a waiver for exactly this
+diff. Otherwise exits 2, which keeps Claude working and tells it what is missing.
+
+The record lives in the repository's git directory (`ui-review/record.json`), per worktree,
+never committed. Only reads files and runs `git`; takes well under a second.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import impact  # noqa: E402
+
+ROOT = impact.ROOT
+
+
+def state_dir() -> Path:
+    git_dir = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    path = (ROOT / git_dir).resolve() / "ui-review"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def diff_hash(files: list[str], base: str = "HEAD") -> str:
+    """The interface diff as it stands: any edit after a review makes a different hash."""
+    digest = hashlib.sha256()
+    if files:
+        digest.update(subprocess.run(["git", "diff", base, "--", *files], cwd=ROOT, capture_output=True, check=True).stdout)
+        for f in files:
+            path = ROOT / f
+            if path.exists():
+                digest.update(f.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()
+
+
+def record() -> dict:
+    try:
+        return json.loads((state_dir() / "record.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def check() -> tuple[bool, str]:
+    result = impact.analyse("HEAD")
+    if not result["files"] or not result["visual"]:
+        return True, ""
+    if record().get("hash") == diff_hash(result["files"]):
+        return True, ""
+    names = "、".join(Path(f).name for f in result["files"][:8])
+    return False, (
+        f"界面改动（{names}）还没有核对，不能结束。\n"
+        "运行 python3 -I scripts/ui/review.py：先看影响清单，再看它列出的变化裁剪图，"
+        "确认无误后 review.py --accept 记录。\n"
+        "若这次改动确实不影响显示：python3 -I scripts/ui/review.py --waive \"理由\"。\n"
+        "按 ui-change skill 的流程做（档位、评审表、提升提案）。"
+    )
+
+
+def main() -> int:
+    try:
+        sys.stdin.read()
+    except OSError:
+        pass
+    try:
+        ok, message = check()
+    except (subprocess.CalledProcessError, OSError) as error:
+        # Never trap a session because git or a file could not be read.
+        print(f"ui gate skipped: {error}", file=sys.stderr)
+        return 0
+    if ok:
+        return 0
+    print(message, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
