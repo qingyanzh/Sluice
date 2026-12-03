@@ -135,10 +135,10 @@ final class PageSnapshotTests: XCTestCase {
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("status-colours", AnyView(VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    TogglePill(title: "系统代理", icon: "globe", on: true) {}
-                    TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: true) {}
-                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: false) {}
-                    TogglePill(title: "系统代理", icon: "globe", on: true, warning: true) {}
+                    TogglePill(title: "系统代理", icon: "globe", on: true, toolbar: true) {}
+                    TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: true, toolbar: true) {}
+                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: false, toolbar: true) {}
+                    TogglePill(title: "系统代理", icon: "globe", on: true, warning: true, toolbar: true) {}
                 }
                 HStack(spacing: 10) {
                     TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: true) {}
@@ -216,8 +216,8 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.sheet).transaction(SnapshotBaseline.still))
-            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 860, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.sheet).transaction(SnapshotBaseline.still))
+            let window = SnapshotBaseline.window(width: 860, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             SnapshotBaseline.settle(host)
@@ -225,6 +225,7 @@ final class PageSnapshotTests: XCTestCase {
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try SnapshotBaseline.check(bitmap, name: "sheet-\(name)\(dark ? "-dark" : "")")
+            SnapshotBaseline.liveCapture(window, name: "sheet-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }
@@ -233,15 +234,15 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).background(DS.page).transaction(SnapshotBaseline.still))
-            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+            let window = SnapshotBaseline.window(width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             SnapshotBaseline.settle(host)
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try SnapshotBaseline.check(bitmap, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")", compare: name != "window")
+            SnapshotBaseline.liveCapture(window, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")")
             window.contentView = nil
         }
         }

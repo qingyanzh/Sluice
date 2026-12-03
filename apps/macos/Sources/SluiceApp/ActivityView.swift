@@ -158,7 +158,7 @@ struct ActivityView: View {
                 }
                 // Blue while it offers to turn the proxy on, quiet once it offers to turn it off.
                 SystemProxyButton()
-                    .buttonStyle(core.displayedSystemProxyOn ? AnyButtonStyle(SecondaryCapsuleStyle(large: true)) : AnyButtonStyle(PrimaryCapsuleStyle(large: true)))
+                    .glassButton(prominent: !core.displayedSystemProxyOn, large: true)
             }
         }
     }
@@ -294,8 +294,7 @@ struct ActivityView: View {
         let rows = counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(3)
         return DashboardCard(title: "请求排行", icon: "list.number", tint: DS.Hue.magenta.color, note: "前 3 项") {
             HStack(spacing: 0) {
-                rankTab("域名", value: 0)
-                rankTab("策略", value: 1)
+                CompactSegmented(options: [(0, "域名"), (1, "策略")], selection: $topBy)
                 Spacer()
                 Button { pane = .requests } label: {
                     HStack(spacing: 4) {
@@ -340,16 +339,6 @@ struct ActivityView: View {
         }
     }
 
-    private func rankTab(_ title: String, value: Int) -> some View {
-        Button { topBy = value } label: {
-            Text(title).font((topBy == value ? DS.smallStrong : DS.small))
-                .foregroundStyle(topBy == value ? DS.accent : DS.ink3)
-                .padding(.horizontal, 8).frame(height: 22)
-                .rowHighlight(selected: false, hovering: topBy == value, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(topBy == value ? .isSelected : [])
-    }
 }
 
 /// A single header, inset, height and baseline rhythm for dashboard cards.

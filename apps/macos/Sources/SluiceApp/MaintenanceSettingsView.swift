@@ -127,7 +127,7 @@ struct DiagnosticsSettingsCard: View {
                                 .foregroundStyle(DS.ink3).frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).actionHelp("关闭提示", detail: "关闭导出成功提示，保留已保存的文件")
+                        .buttonStyle(InlineIconStyle()).actionHelp("关闭提示", detail: "关闭导出成功提示，保留已保存的文件")
                     }
                 }
             case .failed(let message):

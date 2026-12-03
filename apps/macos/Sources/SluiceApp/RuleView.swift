@@ -329,7 +329,7 @@ struct RuleView: View {
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
-                    .textFieldStyle(.plain).font(DS.label).onSubmit(check)
+                    .textFieldStyle(.plain).font(.body).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .padding(.horizontal, 10).frame(height: DS.controlHeight)
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)

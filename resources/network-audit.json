@@ -3433,7 +3433,7 @@
         [
           "system-write",
           "row",
-          "warning: core.proxyWithoutCore) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
+          "warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
           1,
           "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
         ]
@@ -4183,7 +4183,7 @@
           "socks5_udp_associate",
           "let reply = replies.spawn(async move {",
           1,
-          "0cb41cf181dadf646e8cd4434f317ddf5dd2d8b147506fdbc1a857967090aa5d"
+          "c29c9a5bbb6f697c749a7181bd7d823366f44fc8537c031a9405e40f87cde961"
         ],
         [
           "socket-create",

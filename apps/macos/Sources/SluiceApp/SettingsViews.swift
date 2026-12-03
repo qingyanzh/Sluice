@@ -430,7 +430,7 @@ struct SettingsWindow: View {
                             .buttonStyle(.plain).accessibilityLabel(L("清除搜索"))
                     }
                 }
-                .padding(.horizontal, 10).frame(height: 32)
+                .padding(.horizontal, 10).frame(height: DS.largeControlHeight)
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 ScrollView {

@@ -323,12 +323,12 @@ struct DashboardDetailPanel: View {
                 ForEach(Tab.allCases) { item in
                     let enabled = !item.needsHTTP || row.httpID != nil
                     Button { tab = item } label: {
-                        Text(L(item.title)).font(tab == item ? DS.smallStrong : DS.small)
+                        Text(L(item.title)).font(DS.small)
                             .foregroundStyle(tab == item ? DS.ink : enabled ? DS.ink2 : DS.ink3.opacity(0.7))
                             .padding(.horizontal, 12).frame(height: 24)
                             .background {
                                 if tab == item {
-                                    SelectionFill(shape: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
+                                    SelectionFill(shape: Capsule())
                                 }
                             }
                             .contentShape(Rectangle())
@@ -437,16 +437,16 @@ struct DashboardDetailPanel: View {
         let rules = RequestMenu.ruleEntries(for: facts, policies: core.requestRulePolicies, enabled: core.canChangeProfile)
         return HStack(spacing: 8) {
             Menu { RequestMenuItems(entries: RequestMenu.copyEntries(for: facts)) { core.perform($0) } } label: { Label("复制", systemImage: "doc.on.doc") }
-                .fixedSize()
+                .glassMenu()
             if !rules.isEmpty {
                 Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Label("新建规则", systemImage: "plus.rectangle.on.rectangle") }
-                    .fixedSize().appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
+                    .glassMenu().appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
             }
             if let filter {
                 Menu {
                     Button("只看此主机的请求") { filter(.filterHost(facts.host)) }
                     Button("只看此应用的请求") { filter(.filterApplication(facts.application)) }
-                } label: { Label("筛选", systemImage: "line.3.horizontal.decrease") }.fixedSize()
+                } label: { Label("筛选", systemImage: "line.3.horizontal.decrease") }.glassMenu()
             }
             if let exchange, exchange.canReplay {
                 Button { copyText(exchange.curlCommand) } label: { Label("复制 cURL", systemImage: "terminal") }.fixedSize()
@@ -463,7 +463,7 @@ struct DashboardDetailPanel: View {
             if let replayNote { Text(replayNote).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1) }
             Spacer(minLength: 0)
         }
-        .labelStyle(.titleAndIcon).controlSize(.small).glassButton()
+        .labelStyle(.titleAndIcon).glassButton()
     }
 
     private var status: some View {

@@ -30,6 +30,8 @@ SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-narrow SLUICE_SNAPSHOT_WIDTH=620 swift te
 SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-states swift test --filter 'AcceptanceSnapshotTests|RichPageSnapshotTests'
 ```
 
+Liquid Glass 只有窗口服务器合成后才看得到，基准图（`cacheDisplay`）画不出。`SLUICE_LIVE_CAPTURE=<目录>` 让 `PageSnapshotTests` 把每个夹具放进同一个屏幕上的审查窗口并用 `screencapture -l` 截图；进程没有屏幕录制权限时窗口会停住，`<目录>/current` 写出夹具名与窗口号，外部截图工具截完后创建 `<目录>/<夹具名>.done` 继续（每个最多等 180 秒）。挂起时窗口处理事件，人点一下即成为前台窗口，可看活动外观与悬停（测试进程自己不能抢前台）；仅供人工审查，不做比较。夹具根部带应用同样的 `.tint(DS.accent)`（系统会用继承的强调色给玻璃按钮染色，缺了它审查结果与应用不同；`SnapshotEnvironmentTests` 检查）。基准图由离屏渲染生成，系统玻璃（按钮外形、玻璃底）画不出，只剩文字；按钮外观的验收以实窗审查为准。
+
 `SLUICE_SNAPSHOT_FILTER` 可按逗号分隔的夹具名限制页面/表单。普通页面默认为 820 pt，多数据节点/策略页默认为 1100 pt，可用同一宽度变量检查 620 pt；设置窗口保留自己的 860 pt 最小宽度。`AcceptanceSnapshotTests` 导出节点/策略的空、加载、错误状态，以及请求、日志、订阅、DNS 缓存空状态，组合 620/820 pt 与浅深色。多数据与状态图仅供原图验收，AppKit 动画进度不作为确定性基准；整窗图含部分系统读数，也只导出。页面/对话框渲染通过独立 XCTest 子进程隔离全量测试的 AppKit/SwiftUI 缓存及偏好，父测试核对执行标记与退出状态，超时终止并保留日志。`SnapshotEnvironmentTests` 验证传统滚动条先初始化后的布局及偏好恢复，`NodesLayoutTests` 验证窄来源摘要分行；语言资源回归见 `ConfigurationPagesLocalizationTests`。夹具使用私有配置、偏好和固定数据，MITM 页注入证书状态，不运行真实代理/账号操作。
 
 CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试；实际启用与运行状态见 `development.md`“当前状态”，有工作流不代表已执行通过。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria（v2 和 v1.3.5）、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3、原版 Python ShadowsocksR、shadowsocks-rust 的 Shadowsocks 2022 与流加密，以及 Xray 的 Shadowsocks 2022 多用户服务端）、tun、helper、rules、mitm、subscription 套件。
@@ -113,7 +115,7 @@ UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::test
 
 SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上游通道，确认当前线程runtime中的worker已消费业务包并等待发送，再关闭整个app或仅接收端（保留发送端）。不释放队列空间也须100ms内结束，排空只能见原占位包；覆盖普通AEAD/旧流、2022三个kind及SSR五种protocol。它们验证协议worker的关闭传播，不证明历史TUIC握手超时或外网稳定性已修。
 `inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
-SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒上行记录到期仍可持续下行，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
+SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒仍可持续下行且该目标保留在连接列表，再隔31秒仍在列，关闭后不再回包，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
 
 早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `development.md` 最新记录，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 

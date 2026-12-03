@@ -24,11 +24,16 @@ enum DS {
     static let controlRadius: CGFloat = 7
     /// Tags, chips, key caps and small selection pills inside rows.
     static let tagRadius: CGFloat = 5
-    /// Control heights: fields, segmented tabs and buttons share one height per size,
-    /// so controls standing in a row line up and none reads as squashed.
-    static let controlHeight: CGFloat = 28
-    static let compactControlHeight: CGFloat = 24
-    static let largeControlHeight: CGFloat = 30
+    /// Control heights: the system's own control sizes on macOS 26 (measured from AppKit),
+    /// so fields and custom controls line up with the system glass buttons beside them:
+    /// regular 24 pt, large 28 pt, and 36 pt for window toolbar items, as in Finder.
+    static let controlHeight: CGFloat = 24
+    static let largeControlHeight: CGFloat = 28
+    static let toolbarControlHeight: CGFloat = 36
+    /// The hand-drawn buttons before macOS 26 (`Legacy…` styles) keep their own sizes.
+    static let legacyControlHeight: CGFloat = 28
+    static let legacyCompactControlHeight: CGFloat = 24
+    static let legacyLargeControlHeight: CGFloat = 30
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
     /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
@@ -583,7 +588,7 @@ struct EmptyState: View {
 
 /// A 30 pt round icon button: the accent gradient when it starts something, otherwise the
 /// context's glass control surface (`controlSurface`).
-struct RoundIconStyle: ButtonStyle {
+struct LegacyRoundIconStyle: ButtonStyle {
     var prominent = false
     func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, prominent: prominent) }
 
@@ -623,17 +628,42 @@ struct MoreIconStyle: ButtonStyle {
         private var hovering: Bool { pointer || previewHover }
         var body: some View {
             configuration.label
-                .font(.system(size: 13, weight: .semibold))
+                .font(.body)
                 .foregroundStyle(hovering && enabled ? DS.ink : DS.ink3)
-                .frame(width: 28, height: 22)
+                // The system's regular control size, a circle, as the round glass buttons beside it.
+                .frame(width: DS.controlHeight, height: DS.controlHeight)
                 .background {
-                    if hovering && enabled { Color.clear.controlSurface(Capsule()).transition(.opacity) }
+                    if hovering && enabled { Color.clear.controlSurface(Circle()).transition(.opacity) }
                 }
-                .contentShape(Capsule())
+                .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.45)
                 .pressFeedback(configuration.isPressed, fade: 0.85)
                 .animation(DS.highlight, value: hovering)
                 .onHover { pointer = $0 }
+        }
+    }
+}
+
+/// A bare symbol that acts inline (remove a row, clear a field, dismiss a hint): the symbol as
+/// drawn by its label, with at least the 20 × 20 pt hit area macOS asks of any control, and the
+/// symbol coming up to ink under the pointer. Never a `.plain` icon button, whose hit area is
+/// only the glyph (13 pt for a small "minus" was hard to hit).
+struct InlineIconStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration) }
+
+    private struct Look: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
+        var body: some View {
+            configuration.label
+                .frame(minWidth: 20, minHeight: 20)
+                .contentShape(Rectangle())
+                .brightness(hovering && enabled ? -0.15 : 0)
+                .opacity(enabled ? 1 : 0.45)
+                .pressFeedback(configuration.isPressed, fade: 0.85)
+                .animation(DS.highlight, value: hovering)
+                .onHover { hovering = $0 }
         }
     }
 }
@@ -740,7 +770,7 @@ struct InlineLinkStyle: ButtonStyle {
 }
 
 /// The one filled button: a soft accent capsule with white text.
-struct PrimaryCapsuleStyle: ButtonStyle {
+struct LegacyPrimaryCapsuleStyle: ButtonStyle {
     /// The page's main action (start/stop on the home page) is one size up.
     var large = false
     /// Stretch to the container's width (a form's main action).
@@ -772,7 +802,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(onHero ? Color.black.opacity(0.85) : .white)
                 .padding(.horizontal, large ? 14 : 12).padding(.vertical, 3)
-                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.largeControlHeight : DS.controlHeight)
+                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.legacyLargeControlHeight : DS.legacyControlHeight)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                     // A lit gradient with a bright top edge; the glow below says "this is the action".
@@ -797,7 +827,7 @@ struct PrimaryCapsuleStyle: ButtonStyle {
 
 /// The secondary button: surface fill, a visible border and full-strength text, so it
 /// reads as clickable next to helper text. Disabled is clearly faded (say why in `.help`).
-struct SecondaryCapsuleStyle: ButtonStyle {
+struct LegacySecondaryCapsuleStyle: ButtonStyle {
     var large = false
     /// Toolbar status buttons share this style at the compact control height.
     var compact = false
@@ -831,7 +861,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
                 .foregroundStyle(DS.ink)
                 .padding(.horizontal, compact ? 10 : large ? 18 : 14).padding(.vertical, compact ? 0 : 4)
                 .frame(maxWidth: fill ? .infinity : nil,
-                       minHeight: compact ? DS.compactControlHeight : large ? DS.largeControlHeight : DS.controlHeight)
+                       minHeight: compact ? DS.legacyCompactControlHeight : large ? DS.legacyLargeControlHeight : DS.legacyControlHeight)
                 // One shared fill, rim and clear glass for regular and toolbar buttons.
                 // Keep the glass and hover shadow behind the label so its colour stays crisp.
                 .background {
@@ -850,7 +880,7 @@ struct SecondaryCapsuleStyle: ButtonStyle {
 /// Between primary and secondary: an accent-coloured action that is not the one main action
 /// (several may share a card, such as "Switch" for each account). Accent text on a soft
 /// accent wash with an accent hairline; the wash deepens on hover.
-struct TintedCapsuleStyle: ButtonStyle {
+struct LegacyTintedCapsuleStyle: ButtonStyle {
     var compact = true
     func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, compact: compact) }
 
@@ -868,7 +898,7 @@ struct TintedCapsuleStyle: ButtonStyle {
                 .lineLimit(1).fixedSize()
                 .foregroundStyle(enabled ? DS.accent : DS.ink3)
                 .padding(.horizontal, 12)
-                .frame(minHeight: compact ? DS.compactControlHeight : DS.controlHeight)
+                .frame(minHeight: compact ? DS.legacyCompactControlHeight : DS.legacyControlHeight)
                 // The context's glass control surface with accent words: no blue wash.
                 .controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
                 .contentShape(shape)
@@ -964,7 +994,15 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
     @Environment(\.onHero) private var onHero
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        if onHero {
+        if #available(macOS 26, *) {
+            // The system's own Liquid Glass, as Finder's toolbar groups and search field: a
+            // capsule (a circle when square) with no fill or stroke of ours, in light and dark.
+            // Hover lifts the glass a little, as the system's glass buttons do.
+            content.background {
+                Color.clear.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: Capsule())
+                    .brightness(lifted ? 0.03 : 0)
+            }
+        } else if onHero {
             // On a vivid hero card: white glass, so a control belongs to the gradient under it.
             content
                 .background(Color.white.opacity(lifted ? 0.26 : 0.16), in: shape)

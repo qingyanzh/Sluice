@@ -224,7 +224,7 @@ struct DashboardRequestsView: View {
                 let listShown = showApplications ?? roomForApplications
                 if mode != nil {
                     Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
-                        Image(systemName: "sidebar.left").font(.system(size: 12, weight: .medium))
+                        Image(systemName: "sidebar.left")
                             .foregroundStyle(listShown ? DS.accent : DS.ink2)
                     }
                     .buttonStyle(RoundIconStyle())
@@ -232,7 +232,7 @@ struct DashboardRequestsView: View {
                     .accessibilityAddTraits(listShown ? .isSelected : [])
                 }
                 Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
-                    Image(systemName: "rectangle.bottomhalf.inset.filled").font(.system(size: 12, weight: .medium))
+                    Image(systemName: "rectangle.bottomhalf.inset.filled")
                         .foregroundStyle(showDetails ? DS.accent : DS.ink2)
                 }
                 .buttonStyle(RoundIconStyle())

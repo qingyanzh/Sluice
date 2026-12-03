@@ -80,6 +80,8 @@ struct StateOrb: View {
                 Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-5)
                     .transition(.float)
             }
+            // Not the system's glass: its tint is greyed in an inactive window, and a state mark
+            // must keep its colour wherever the window is (seen on macOS 26, 2026-12-03).
             GlassLens(tint: lit ? lens : nil, size: size, sweeps: sweeps)
             Image(systemName: symbol)
                 .font(.system(size: size * 0.4, weight: .semibold))
@@ -200,6 +202,8 @@ struct TogglePill: View {
     let on: Bool
     /// On, but not doing its job (e.g. system proxy set while the core is stopped).
     var warning = false
+    /// In the window toolbar (36 pt, as Finder's items); elsewhere the regular 24 pt.
+    var toolbar = false
     let action: () -> Void
 
     var body: some View {
@@ -207,16 +211,17 @@ struct TogglePill: View {
         let tone: Color = warning ? DS.warn : on ? DS.accent : DS.ink2
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Image(systemName: icon)
                     .symbolEffect(.bounce, value: on)
-                Text(title).font(DS.smallStrong)
+                // The system button font (13 pt regular), as every glass button's title.
+                Text(title)
                 Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
             .animation(DS.highlight, value: on)
         }
-        // Same surface and interaction as ordinary glass buttons, at toolbar height.
-        .buttonStyle(SecondaryCapsuleStyle(compact: true))
+        // An ordinary glass button: toolbar size in the toolbar, regular in content.
+        .buttonStyle(SecondaryCapsuleStyle(compact: toolbar))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -224,7 +229,7 @@ struct TogglePill: View {
 struct EnhancedModePill: View {
     @Environment(Core.self) var core
     var body: some View {
-        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
+        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn, toolbar: true) {
             core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
         .disabled(!core.canRequestTakeover)
@@ -440,10 +445,10 @@ extension View {
     /// keep theirs in the page margin.
     func nestedScroll() -> some View { scrollIndicators(.never) }
 
-    /// Scroll areas end on a clean edge. macOS 26 otherwise blurs content progressively as it
-    /// scrolls under a toolbar or header, which smears every line of text near the top.
+    /// Scroll areas end on the system's hard edge (HIG → Scroll views: for dense text and tables),
+    /// not the soft progressive blur, which smears every line of text near the top.
     @ViewBuilder func sharpScrollEdges() -> some View {
-        if #available(macOS 26, *) { scrollEdgeEffectHidden(true, for: .all) } else { self }
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.hard, for: .all) } else { self }
     }
 }
 
@@ -464,13 +469,13 @@ struct SearchField: View {
                 .onExitCommand { text = ""; focused = false }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                    .buttonStyle(.plain).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
+                    .buttonStyle(InlineIconStyle()).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
             }
         }
         .background {
             Button("") { focused = true }.keyboardShortcut("f").hidden().accessibilityHidden(true)
         }
-        .font(DS.label)
+        .font(.body) // the system field font, 13 pt
         .padding(.horizontal, 12)
         .frame(width: width, height: DS.controlHeight)
         .frame(maxWidth: width == nil ? .infinity : nil)
@@ -478,7 +483,7 @@ struct SearchField: View {
         // takes on its vibrancy and reads soft; drawn on top it stays sharp.
         .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
         // While it filters, a ring says the list is narrowed.
-        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+        .overlay(ControlShape()
             .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
         .animation(DS.spring, value: text.isEmpty)
         .animation(DS.highlight, value: focused)
@@ -532,8 +537,8 @@ enum FieldPromptLayout: PreferenceKey {
     static func reduce(value: inout Layout?, nextValue: () -> Layout?) { value = value ?? nextValue() }
 }
 
-/// Segmented control: a Liquid Glass track whose selected segment is a tinted glass
-/// thumb that slides between options.
+/// Segmented control: the system's segmented control on macOS 26; before that a glass track
+/// whose selected segment is a thumb that slides between options.
 struct GlassSegmented<T: Hashable>: View {
     let options: [(T, String, String?)]
     @Binding var selection: T
@@ -542,9 +547,24 @@ struct GlassSegmented<T: Hashable>: View {
     @Environment(\.isEnabled) private var enabled
     @State private var hovered: T?
     var body: some View {
+        if #available(macOS 26, *) {
+            // The system's segmented control (HIG → Segmented controls): its own glass track,
+            // grey selection, height and 13 pt title, as Finder's view switcher.
+            Picker("", selection: $selection.animation(DS.slide)) {
+                ForEach(options, id: \.0) { value, title, icon in
+                    if let icon { Label(title, systemImage: icon).tag(value) } else { Text(title).tag(value) }
+                }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+        } else {
+            legacy
+        }
+    }
+
+    private var legacy: some View {
         let index = options.firstIndex { $0.0 == selection } ?? 0
         let thumbShape = RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous)
-        HStack(spacing: 2) {
+        return HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, title, icon in
                 let on = value == selection
                 // An unchosen segment answers the pointer with a faint well, so it reads as one
@@ -558,7 +578,7 @@ struct GlassSegmented<T: Hashable>: View {
                     .font((on ? DS.smallStrong : DS.small))
                     // On a hero card: white words, the chosen one dark on a white thumb.
                     .foregroundStyle(onHero ? (on ? Color(red: 0.30, green: 0.20, blue: 0.75) : Color.white) : (on ? DS.accent : DS.ink))
-                    .frame(maxWidth: .infinity).frame(height: DS.controlHeight - 4)
+                    .frame(maxWidth: .infinity).frame(height: DS.legacyControlHeight - 4)
                     .background(Color.primary.opacity(pointed ? 0.05 : 0), in: thumbShape)
                     .contentShape(thumbShape)
                 }
@@ -648,20 +668,27 @@ extension View {
 
     /// Glass push button; `prominent` tints it with the accent colour.
     @ViewBuilder
-    func glassButton(prominent: Bool = false) -> some View {
-        if prominent { buttonStyle(PrimaryCapsuleStyle()) } else { buttonStyle(SecondaryCapsuleStyle()) }
+    func glassButton(prominent: Bool = false, large: Bool = false) -> some View {
+        if prominent { buttonStyle(PrimaryCapsuleStyle(large: large)) } else { buttonStyle(SecondaryCapsuleStyle(large: large)) }
     }
 
     /// A pull-down menu drawn as the same glass push button as its neighbours, so a menu and a
     /// button side by side read as one row of controls; a chevron after the title marks it as
     /// one that opens a menu.
+    @ViewBuilder
     func glassMenu(prominent: Bool = false) -> some View {
-        // A custom button style draws no system indicator: the style adds the chevron itself.
-        Group {
-            if prominent { menuStyle(.button).buttonStyle(PrimaryCapsuleStyle(chevron: true)) }
-            else { menuStyle(.button).buttonStyle(SecondaryCapsuleStyle(chevron: true)) }
+        if #available(macOS 26, *) {
+            // The system's glass pull-down, with its own indicator (a menu ignores a primitive
+            // button style, so the system style is set on the menu itself).
+            systemGlassMenu(prominent ? .prominent : .standard)
+        } else {
+            // A custom button style draws no system indicator: the style adds the chevron itself.
+            Group {
+                if prominent { menuStyle(.button).buttonStyle(LegacyPrimaryCapsuleStyle(chevron: true)) }
+                else { menuStyle(.button).buttonStyle(LegacySecondaryCapsuleStyle(chevron: true)) }
+            }
+            .menuIndicator(.hidden).fixedSize()
         }
-        .menuIndicator(.hidden).fixedSize()
     }
 
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
@@ -680,7 +707,12 @@ extension View {
     func solidPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
                                      @ViewBuilder content: @escaping () -> Content) -> some View {
         popover(isPresented: isPresented, arrowEdge: arrowEdge) {
-            content().presentationBackground(DS.sheet).environment(\.onCard, true)
+            // macOS 26: the system's glass popover (HIG → Popovers); a solid sheet before.
+            if #available(macOS 26, *) {
+                content().environment(\.onCard, true)
+            } else {
+                content().presentationBackground(DS.sheet).environment(\.onCard, true)
+            }
         }
     }
 
@@ -688,8 +720,13 @@ extension View {
     func tintedButton(compact: Bool = true) -> some View { buttonStyle(TintedCapsuleStyle(compact: compact)) }
 
     /// A pull-down menu in the tinted style.
+    @ViewBuilder
     func tintedMenu(compact: Bool = true) -> some View {
-        menuStyle(.button).buttonStyle(TintedCapsuleStyle(compact: compact)).menuIndicator(.hidden).fixedSize()
+        if #available(macOS 26, *) {
+            systemGlassMenu(.tinted)
+        } else {
+            menuStyle(.button).buttonStyle(LegacyTintedCapsuleStyle(compact: compact)).menuIndicator(.hidden).fixedSize()
+        }
     }
 
     /// A grouped card inside a sheet or popover: the card colour and a hairline, no shadow, so

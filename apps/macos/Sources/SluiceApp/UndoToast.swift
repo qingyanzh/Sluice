@@ -53,7 +53,7 @@ struct UndoToast: View {
                         .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
                         .keyboardShortcut("z", modifiers: .command)
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.caption) }
-                        .buttonStyle(.plain).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
+                        .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 .background(DS.floating, in: Capsule())
