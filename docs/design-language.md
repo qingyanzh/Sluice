@@ -5,6 +5,11 @@ Keep the interface quiet, readable, and consistent across light and dark mode.
 Shared layout, colour, and type tokens live in `DS` in
 `apps/macos/Sources/SluiceApp/DesignSystem.swift`.
 
+Principles and the user's decisions live in `design-review.md` section 0 (system for controls,
+CDS restraint for usage, Sluice for identity). This file describes how each page and part is built
+today; where it disagrees with section 0, section 0 wins and this file is corrected when that part
+is next touched.
+
 ## Copy
 
 Use short Chinese phrases for labels, status messages and guidance. Omit full stops
