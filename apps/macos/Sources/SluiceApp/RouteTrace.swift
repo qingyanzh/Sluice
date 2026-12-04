@@ -147,7 +147,7 @@ struct RouteTraceView: View {
             if let error { ErrorText(raw: error) }
             if let trace {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(trace.steps.enumerated()), id: \.offset) { _, step in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(step.0).font(DS.label).foregroundStyle(DS.ink2).frame(width: 90, alignment: .leading)

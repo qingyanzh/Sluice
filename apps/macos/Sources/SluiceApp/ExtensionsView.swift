@@ -59,9 +59,24 @@ struct ExtensionsView: View {
         _tokens = ObservedObject(wrappedValue: tokens ?? .shared)
     }
 
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        PageChoice(id: "accounts.tool", title: "账号工具", options: [(ExtensionPage.chatGPT, "ChatGPT"), (.claude, "Claude")],
+                   selection: $page, expanded: true, help: "ChatGPT 或 Claude 的账号与用量", symbol: "person.2")
+        if accountsFeature {
+            PageItem("accounts.card") { DesktopCardToolbarToggle(kind: .accounts) }
+        }
+    }
+
     var body: some View {
         ScrollView { content }
         .paneHeader {
+            if #available(macOS 26.1, *) {
+                // The title alone; which tool and the desktop card are toolbar items, as
+                // Finder's (docs/design-system.md 9.3).
+                PaneHeader(title: OptionalFeature.pageTitle(accounts: accountsFeature), inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems))
+            } else {
             // One row: which tool on the left, the desktop card on the right.
             PaneHeader(title: OptionalFeature.pageTitle(accounts: accountsFeature),
                        subtitle: OptionalFeature.pageSubtitle(accounts: accountsFeature, tokens: tokenFeature)) {
@@ -69,6 +84,7 @@ struct ExtensionsView: View {
                                selection: $page)
                     .frame(width: 220).accessibilityLabel("账号工具")
             } trailing: { if accountsFeature { DesktopCardToggle(kind: .accounts) } }
+            }
         }
         .task {
             if accountsFeature && page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
@@ -188,7 +204,7 @@ struct ExtensionsView: View {
             }
             if let snapshot = manager.snapshot {
                 if snapshot.accounts.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("暂无已保存账号").font(DS.label)
                         Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
@@ -227,7 +243,7 @@ struct ExtensionsView: View {
     }
 
     private func renameSheet(_ account: CodexAccount) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
             SheetField(label: "账号备注", prompt: "例如 工作", text: $newLabel)
             SheetFooter(error: nil, primary: "保存", enabled: !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

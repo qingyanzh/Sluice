@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Stop hook: an interface change is not finished until its snapshots were reviewed.
+"""Pre-commit gate: an interface change is not committed until its snapshots were reviewed.
+
+Run by `.githooks/pre-commit` only. Not a Stop hook: reviewing happens once the design is settled,
+at commit, not after every reply while the design is still being adjusted.
 
 Passes when the working tree has no visual change to the macOS app (no view and no interface
 text changed against HEAD), or when `review.py` recorded a review or a waiver for exactly this
@@ -56,11 +59,11 @@ def check() -> tuple[bool, str]:
         return True, ""
     names = "、".join(Path(f).name for f in result["files"][:8])
     return False, (
-        f"界面改动（{names}）还没有核对，不能结束。\n"
+        f"界面改动（{names}）还没有核对，不能提交。\n"
         "运行 python3 -I scripts/ui/review.py：先看影响清单，再看它列出的变化裁剪图，"
         "确认无误后 review.py --accept 记录。\n"
         "若这次改动确实不影响显示：python3 -I scripts/ui/review.py --waive \"理由\"。\n"
-        "流程见 docs/engineering.md 5.5，依据与用户决定见 docs/design-review.md 第 0 节。"
+        "流程见 docs/engineering.md 5.5，依据与用户决定见 docs/design-system.md。"
     )
 
 

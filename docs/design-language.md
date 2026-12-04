@@ -5,10 +5,24 @@ Keep the interface quiet, readable, and consistent across light and dark mode.
 Shared layout, colour, and type tokens live in `DS` in
 `apps/macos/Sources/SluiceApp/DesignSystem.swift`.
 
-Principles and the user's decisions live in `design-review.md` section 0 (system for controls,
-CDS restraint for usage, Sluice for identity). This file describes how each page and part is built
-today; where it disagrees with section 0, section 0 wins and this file is corrected when that part
-is next touched.
+Users' tasks, the window and page templates, how information is presented, and the user's
+decisions live in `design-system.md`. This file describes how each page and part is built today;
+where it disagrees with `design-system.md`, that file wins and this one is corrected when that part
+is next touched. Rules are defined once: the checklist is `design-review.md`, the process
+`engineering.md` 5.5; neither is repeated here.
+
+Known disagreements (follow the `design-system.md` clause; delete a row once the part is corrected
+here and in code):
+
+| Here | Says today | Follow instead |
+| --- | --- | --- |
+| Layout: the activity page | a state card with its action, an IP card, four 196 pt cards | 5 (activity, template A): conclusion area, one signal band, the route, equal data blocks; 6.3 flat surfaces |
+| Layout: toolbars, page headers, `AdaptiveToolbar` | labelled actions in a page header row | 3 and 6.1: one window toolbar, no page action row, icon-first with `.help` |
+| Type and contrast: the token table | 14 pt body, 20 pt page titles and further sizes | 6.2 item 4: the six sizes only |
+| Type and contrast / Controls: control heights | 28/24/30 pt in one place, 24/28/36 pt in another | 6.1 item 4 |
+| Colour and surfaces: the log page | warning and error rows washed, zebra rows | 5 (logs) and 6.4: colour only on the dot and words, no row tint |
+| Colour and surfaces / Controls: cards as the content layer | lists and tables on cards | 4 item 7 and 6.3: tables and lists fill the content area, one surface per block |
+| Controls: Primary | `glassButton(prominent: true)` for each card's or sheet's main action | 6.1 item 2 and 7: only the takeover action is filled |
 
 ## Copy
 

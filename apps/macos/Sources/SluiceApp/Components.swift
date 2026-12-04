@@ -77,7 +77,7 @@ struct StateOrb: View {
     var body: some View {
         ZStack {
             if pulsing {
-                Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-5)
+                Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-4)
                     .transition(.float)
             }
             // Not the system's glass: its tint is greyed in an inactive window, and a state mark
@@ -210,7 +210,7 @@ struct TogglePill: View {
         // On is the accent, like every switch; green is kept for checks that passed.
         let tone: Color = warning ? DS.warn : on ? DS.accent : DS.ink2
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
                     .symbolEffect(.bounce, value: on)
                 // The system button font (13 pt regular), as every glass button's title.
@@ -220,9 +220,39 @@ struct TogglePill: View {
             .foregroundStyle(on || warning ? tone : DS.ink)
             .animation(DS.highlight, value: on)
         }
-        // An ordinary glass button: toolbar size in the toolbar, regular in content.
-        .buttonStyle(SecondaryCapsuleStyle(compact: toolbar))
+        // In the toolbar the system draws it, as its neighbours; elsewhere a glass button.
+        .modifier(PillStyle(toolbar: toolbar))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// System Proxy and Enhanced Mode: the window's takeover switches, always at the far right.
+struct TakeoverPills: View {
+    @Environment(Core.self) private var core
+    var body: some View {
+        HStack(spacing: 8) {
+            TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
+                       warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }
+                .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+                .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+                .guideAnchor(.systemProxy)
+            EnhancedModePill()
+        }
+        .fixedSize()
+    }
+}
+
+/// A page that declares the window toolbar itself (`PaneHeader(inToolbar:)`): the main window
+/// then adds none of its own items, so one declaration fixes the whole order.
+struct PageOwnsToolbar: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct PillStyle: ViewModifier {
+    let toolbar: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if toolbar, #available(macOS 26, *) { content } else { content.buttonStyle(SecondaryCapsuleStyle(compact: toolbar)) }
     }
 }
 
@@ -279,7 +309,7 @@ struct LatencyBadge: View {
     var body: some View {
         let (text, color) = latencyStyle(latency)
         let untested = latency == nil
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             if !untested { Circle().fill(color).frame(width: 5, height: 5) }
             if !(compact && untested) {
                 // The dot carries the state; the figure stays in text colour so a long list of
@@ -301,10 +331,26 @@ struct LatencyBadge: View {
 struct TestAllLatencyButton: View {
     @Environment(Core.self) private var core
     var help = "测试当前配置的节点延迟，每次最多同时测试 4 个节点"
+    /// A window toolbar item: the system draws it; the name stays, the progress is in the help.
+    var toolbar = false
 
     var body: some View {
+        if toolbar {
+            Button { core.testAll() } label: {
+                Label("测试延迟", systemImage: core.isMeasuringLatency ? "hourglass" : "speedometer")
+            }
+            .disabled(!core.canTestNodes || core.isMeasuringLatency)
+            .actionHelp(core.isMeasuringLatency ? "正在测试…" : "测试延迟",
+                        detail: core.isMeasuringLatency && core.automaticLatencyTotal > 0
+                            ? "\(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : help)
+        } else {
+            glassBody
+        }
+    }
+
+    private var glassBody: some View {
         Button { core.testAll() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if core.isMeasuringLatency {
                     ProgressView().controlSize(.small)
                     Text(core.automaticLatencyTotal > 0 ? "正在测试… \(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : "正在测试…")
@@ -432,6 +478,24 @@ struct WindowGlass: NSViewRepresentable {
 /// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
 /// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
 private struct PageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = .infinity }
+/// The window toolbar shows its items' names under the icons (`ToolbarShowsTextReader`, read once
+/// in the main window), so a page can fit its items to the room each display mode leaves.
+private struct ToolbarShowsTextKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var toolbarShowsText: Bool {
+        get { self[ToolbarShowsTextKey.self] }
+        set { self[ToolbarShowsTextKey.self] = newValue }
+    }
+}
+
+/// Page widths at which a toolbar item takes its wider form, one for each display mode (icons
+/// only; icons and names), measured in the running window (docs/design-system.md 9.1).
+struct ToolbarFit {
+    let iconsOnly: CGFloat
+    let withText: CGFloat
+    func fits(pageWidth: CGFloat, showsText: Bool) -> Bool { pageWidth >= (showsText ? withText : iconsOnly) }
+}
+
 extension EnvironmentValues {
     var pageWidth: CGFloat {
         get { self[PageWidthKey.self] }
@@ -459,8 +523,10 @@ struct SearchField: View {
     @Binding var text: String
     /// Fixed width; nil fills the available width.
     var width: CGFloat? = 240
+    /// `DS.toolbarControlHeight` in the window toolbar.
+    var height: CGFloat = DS.controlHeight
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
             // The field's own prompt, not a label drawn over it: an input method composing text
             // (pinyin) has not committed any yet, and a drawn label stayed under the composition.
@@ -477,7 +543,7 @@ struct SearchField: View {
         }
         .font(.body) // the system field font, 13 pt
         .padding(.horizontal, 12)
-        .frame(width: width, height: DS.controlHeight)
+        .frame(width: width, height: height)
         .frame(maxWidth: width == nil ? .infinity : nil)
         // The glass sits behind the field, not around it: text rendered inside a glass effect
         // takes on its vibrancy and reads soft; drawn on top it stays sharp.
@@ -556,6 +622,10 @@ struct GlassSegmented<T: Hashable>: View {
                 }
             }
             .pickerStyle(.segmented).labelsHidden()
+            // The chosen segment lifted on the grey track, as Finder's: in content the system
+            // fills it with the accent (the window's tint, or the system's; `.tint(nil)` keeps
+            // it), which the design rules out (docs/design-system.md 7). Checked on macOS 27.
+            .tint(Color(nsColor: .controlColor))
         } else {
             legacy
         }
@@ -571,8 +641,8 @@ struct GlassSegmented<T: Hashable>: View {
                 // that can be picked; the chosen one already sits on the thumb.
                 let pointed = enabled && !on && hovered == value
                 Button { withAnimation(DS.slide) { selection = value } } label: {
-                    HStack(spacing: 5) {
-                        if let icon { Image(systemName: icon).font(.system(size: 11, weight: .semibold)) }
+                    HStack(spacing: 4) {
+                        if let icon { Image(systemName: icon).font(DS.footnote).fontWeight(.semibold) }
                         Text(title)
                     }
                     .font((on ? DS.smallStrong : DS.small))
@@ -676,11 +746,11 @@ extension View {
     /// button side by side read as one row of controls; a chevron after the title marks it as
     /// one that opens a menu.
     @ViewBuilder
-    func glassMenu(prominent: Bool = false) -> some View {
+    func glassMenu(prominent: Bool = false, toolbar: Bool = false) -> some View {
         if #available(macOS 26, *) {
             // The system's glass pull-down, with its own indicator (a menu ignores a primitive
             // button style, so the system style is set on the menu itself).
-            systemGlassMenu(prominent ? .prominent : .standard)
+            systemGlassMenu(prominent ? .prominent : .standard, toolbar: toolbar)
         } else {
             // A custom button style draws no system indicator: the style adds the chevron itself.
             Group {
@@ -698,6 +768,12 @@ extension View {
     }
 
     /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).
+    /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
+    /// says it opens a choice (hidden for an actions menu such as 更多).
+    func toolbarMenu(indicator: Bool = true) -> some View {
+        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden)
+    }
+
     func roundMenu() -> some View {
         menuStyle(.button).buttonStyle(MoreIconStyle()).menuIndicator(.hidden).fixedSize()
     }
@@ -771,7 +847,7 @@ struct PageHeaderRow<Leading: View, Actions: View>: View {
         // Notices live in the window toolbar (`NoticeStrip`), never in this row.
         if hasLeading || hasActions {
             HStack(spacing: 12) {
-                if hasLeading { HStack(spacing: 10) { leading }.glassButton() }
+                if hasLeading { HStack(spacing: 12) { leading }.glassButton() }
                 Spacer(minLength: 0)
                 if hasActions {
                     AdaptiveToolbar { HStack(spacing: 8) { actions }.glassButton().fixedSize() }.layoutPriority(1)
@@ -790,6 +866,10 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     let title: String
     var subtitle: String?
     var compact = false
+    /// The filters and actions go into the window toolbar, beside the title: one toolbar per
+    /// window, no row of controls in the page (docs/design-system.md 3, 6.1). Pages move here
+    /// one by one.
+    var inToolbar = false
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.pageWidth) private var pageWidth
@@ -802,17 +882,26 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
                 HStack(spacing: 8) { leading }.glassButton()
                 Spacer(minLength: 8)
                 HStack(spacing: 8) { trailing }.glassButton()
-            }.padding(.horizontal, 12).padding(.vertical, 10)
+            }.padding(.horizontal, 12).padding(.vertical, 12)
         } else {
             // The title and subtitle sit in the window toolbar, beside the sidebar button; the
-            // page keeps its filters and actions as its first row.
-            PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
+            // page keeps its filters and actions as its first row, or hands them to the toolbar.
+            Group {
+                if inToolbar {
+                    // The page declares its items itself (`PageToolbar`).
+                    Color.clear.frame(height: 0)
+                } else {
+                    PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
+                }
+            }
             // The window keeps the title for Mission Control and the Window menu; the toolbar
             // shows it at 20 pt, the subtitle beside it on the same line. Only the page on
             // screen speaks for the window: pages kept alive behind it add nothing.
             .modifier(WindowTitle(title: L(title), item: toolbarTitle, active: pageActive))
         }
     }
+
+    static var titleAlone: Bool { if #available(macOS 26.1, *) { true } else { false } }
 
     /// Width left for the subtitle beside the title, the notice and the mode buttons.
     private var subtitleRoom: CGFloat {
@@ -822,12 +911,14 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     }
 
     private var toolbarTitle: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(L(title)).font(DS.sheetTitle).foregroundStyle(DS.ink)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(L(title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
                 .lineLimit(1).fixedSize()
             // The subtitle takes only what the notice and the modes leave, and goes when that is
             // too little: a toolbar item asking for more than fits is moved into an overflow menu.
-            if let subtitle, !subtitle.isEmpty, subtitleRoom >= 90 {
+            // Finder's toolbar shows the title alone: from macOS 26.1 a page's state is in its
+            // conclusion or status line (docs/design-system.md 3).
+            if !Self.titleAlone, let subtitle, !subtitle.isEmpty, subtitleRoom >= 90 {
                 Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: subtitleRoom, alignment: .leading)
@@ -855,11 +946,35 @@ extension PaneHeader where Leading == EmptyView, Trailing == EmptyView {
 
 /// Rounded card on the pane background.
 struct CardModifier: ViewModifier {
+    @Environment(\.flatSurfaces) private var flat
     func body(content: Content) -> some View {
-        content
-            .padding(DS.cardPadding)
+        if flat {
+            content.flatBlock()
+        } else {
+            content
+                .padding(DS.cardPadding)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .glass()
+        }
+    }
+}
+
+/// A block drawn on the page itself (design-system.md 4.7): no fill, no shadow; a hairline
+/// above it and the page's own spacing set it apart. Pages migrated to the flat look set
+/// `flatSurfaces`, and their `card()` and dashboard blocks draw this way.
+private struct FlatSurfacesKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var flatSurfaces: Bool {
+        get { self[FlatSurfacesKey.self] }
+        set { self[FlatSurfacesKey.self] = newValue }
+    }
+}
+
+extension View {
+    func flatBlock() -> some View {
+        padding(.top, DS.cardPadding).padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .glass()
+            .overlay(alignment: .top) { Rectangle().fill(DS.hairline).frame(height: 1) }
     }
 }
 
@@ -910,7 +1025,7 @@ struct CardTitle: View {
             if let tint {
                 ThemedGlyph(symbol: icon, tint: tint, size: 22)
             } else {
-                Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
             }
         }
         .labelStyle(BadgeLabelStyle())
@@ -919,7 +1034,7 @@ struct CardTitle: View {
 
 struct BadgeLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 7) { configuration.icon; configuration.title }
+        HStack(spacing: 8) { configuration.icon; configuration.title }
     }
 }
 
@@ -946,7 +1061,7 @@ struct SectionTitle: View {
     var color: Color = .secondary
     var body: some View {
         Text(text).font(DS.heading).monospacedDigit().foregroundStyle(DS.ink2)
-            .padding(.top, 8).padding(.bottom, 2).padding(.leading, 1)
+            .padding(.top, 8).padding(.bottom, 2).padding(.leading, 2)
     }
 }
 
@@ -962,7 +1077,7 @@ struct BigNumber: View {
         // Figure and unit stay within a 3:2 size ratio so the unit reads as part of the value.
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(verbatim: value).liveFigure(Double(value) ?? 0)
-                .id(unit).font(DS.figure(size)).monospacedDigit()
+                .id(unit).font(size <= 15 ? DS.figureSmall : DS.figureLarge).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.65)
             if !unit.isEmpty {
                 Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2).fixedSize()
@@ -1080,6 +1195,355 @@ extension View {
     }
 }
 
+
+/// A page's own items in the window toolbar, as Finder's: the title alone on the left; on the
+/// right each control its own system item (an icon, its name under it when the toolbar shows
+/// text, a `ToolbarSpacer` between items so no two share a capsule), then the window's notices
+/// and takeover switches, the enhanced mode last. The whole row in one place, so its order is
+/// fixed (docs/design-system.md 3, 6.1).
+@available(macOS 26.1, *)
+struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
+    let items: Items
+    /// The advanced configuration window: its own toolbar, the page's items only (the takeover
+    /// switches and notices belong to the main window).
+    var advanced = false
+    @Environment(Core.self) private var core
+    @Environment(\.pageActive) private var active
+    @ViewBuilder func body(content: Content) -> some View {
+        if advanced {
+            content.toolbar(id: "advanced") {
+                ToolbarSpacer(.flexible)
+                items
+            }
+        } else if active {
+            content
+                .toolbar(id: MainWindowToolbar.id) {
+                    ToolbarSpacer(.flexible)
+                    // Each `PageItem` brings the gap after it.
+                    items
+                    // Identifiers of their own: while the pages swap, the main window's items and
+                    // these are both in the toolbar for a moment, and one identifier twice is an
+                    // AppKit exception.
+                    WindowToolbarTail(core: core, owner: "page", takeover: !SidebarTakeover.shown)
+                }
+                .preference(key: PageOwnsToolbar.self, value: true)
+        } else {
+            content
+        }
+    }
+}
+
+/// The main window's toolbar for a page that declares none of its own: the command search, the
+/// notices and the takeover switches, on the right. Declared on every page (the items, not the
+/// modifier, depend on the page), so switching pages never rebuilds the pages kept alive.
+struct MainWindowToolbar: ViewModifier {
+    /// One identifier for the window's toolbar: the system keeps the shown text (icon only, or
+    /// icon and text) under it, the same on every page.
+    static let id = "main"
+    let pageOwnsToolbar: Bool
+    let commandSearch: Bool
+    /// The activity page keeps the takeover switches in its toolbar as well (user decision,
+    /// 2026-12-04); every other page has them only in the sidebar.
+    var takeover = false
+    let openCommands: () -> Void
+    /// Before macOS 26.1 (the toolbar visibility priority): the switches in one item, as before.
+    let legacy: AnyView
+    @Environment(Core.self) private var core
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26.1, *) {
+            content.toolbar(id: Self.id) {
+                if !pageOwnsToolbar {
+                    ToolbarSpacer(.flexible)
+                    if commandSearch {
+                        ToolbarItem(id: "commands", placement: .primaryAction) {
+                            Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
+                                .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+                        }
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
+                    WindowToolbarTail(core: core, owner: "window", takeover: takeover || !SidebarTakeover.shown)
+                }
+            }
+        } else {
+            content.toolbar { if !pageOwnsToolbar { ToolbarItem(placement: .primaryAction) { legacy } } }
+        }
+    }
+}
+
+/// One toolbar item of a page, with the gap after it, so no two items share a capsule
+/// (docs/design-system.md 9.1). The content is the system's control: a `Label` button or menu,
+/// a segmented picker, a search field.
+@available(macOS 26.1, *)
+struct PageItem<Content: View>: CustomizableToolbarContent {
+    let id: String
+    let content: Content
+    init(_ id: String, @ViewBuilder content: () -> Content) { self.id = id; self.content = content() }
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: id, placement: .primaryAction) { content }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+    }
+}
+
+/// Side-by-side views of one page (最近/活动, 全部/路由/系统/问题, the outbound mode): the
+/// system's segmented control by name when there is room, else one menu. The two forms are two
+/// items with their own identifiers: an item whose content changes size in place is not laid
+/// out again by the toolbar.
+@available(macOS 26.1, *)
+struct PageChoice<Value: Hashable>: CustomizableToolbarContent {
+    let id: String
+    /// The name of the choice (its label in the menu form and under the icon).
+    let title: String
+    let options: [(value: Value, name: String)]
+    let selection: Binding<Value>
+    let expanded: Bool
+    var help: String = ""
+    var symbol = "line.3.horizontal.decrease"
+    /// Off: the system's disabled look; `help` says why.
+    var enabled = true
+
+    var body: some CustomizableToolbarContent {
+        if expanded {
+            PageItem("\(id).segments") {
+                Picker(LocalizedStringKey(title), selection: selection) { choices }
+                    .pickerStyle(.segmented)
+                    .disabled(!enabled)
+                    .actionHelp(title, detail: help)
+            }
+        } else {
+            PageItem("\(id).menu") {
+                Menu {
+                    Picker(LocalizedStringKey(title), selection: selection) { choices }
+                        .pickerStyle(.inline).labelsHidden()
+                } label: {
+                    Label(LocalizedStringKey(title), systemImage: symbol)
+                }
+                .toolbarMenu()
+                .disabled(!enabled)
+                .actionHelp(title, detail: help)
+            }
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        ForEach(options.indices, id: \.self) { index in
+            Text(LocalizedStringKey(options[index].name)).tag(options[index].value)
+        }
+    }
+}
+
+/// The system's search field (`NSSearchField`) for a toolbar item: drawn by the system, placed
+/// where the page puts it (SwiftUI's `.searchable` always sits at the far right).
+struct SystemSearchField: NSViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = L(prompt)
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        return field
+    }
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+    }
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSSearchField { text.wrappedValue = field.stringValue }
+        }
+    }
+}
+
+/// The page's search: the system's search field as a toolbar item, shorter (another item) on a
+/// narrow page.
+@available(macOS 26.1, *)
+struct PageSearch: CustomizableToolbarContent {
+    let id: String
+    let prompt: String
+    let text: Binding<String>
+    let full: Bool
+    var body: some CustomizableToolbarContent {
+        // The search and the window's own items leave the toolbar for its overflow menu last:
+        // on a narrow window the page's other actions go first.
+        if full {
+            ToolbarItem(id: "\(id).search", placement: .primaryAction) { SystemSearchField(prompt: prompt, text: text).frame(width: 200) }
+                .visibilityPriority(.high)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        } else {
+            ToolbarItem(id: "\(id).search.short", placement: .primaryAction) { SystemSearchField(prompt: prompt, text: text).frame(width: 120) }
+                .visibilityPriority(.high)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+    }
+}
+
+/// A state that is on or off (follow the latest, pause updates, show a pane): a plain button,
+/// its symbol in the accent while on and in the text colour while off; never greyed like a
+/// disabled control, never a solid fill (docs/design-system.md 9.1).
+struct PageStateButton: View {
+    let title: String
+    let symbol: String
+    let on: Bool
+    var help: String = ""
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label(LocalizedStringKey(title), systemImage: symbol)
+                .foregroundStyle(on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
+        }
+        .actionHelp(title, detail: help)
+        .accessibilityValue(on ? Text("开") : Text("关"))
+    }
+}
+
+/// Whether the window's toolbar shows the items' names under their icons (`NSToolbar.displayMode`,
+/// the user's right-click choice), for a page that fits its items to the toolbar's width.
+struct ToolbarShowsTextReader: NSViewRepresentable {
+    @Binding var showsText: Bool
+    func makeNSView(context: Context) -> Probe { Probe(showsText: $showsText) }
+    func updateNSView(_ probe: Probe, context: Context) { probe.showsText = $showsText; probe.watch() }
+
+    final class Probe: NSView {
+        var showsText: Binding<Bool>
+        private weak var watched: NSToolbar?
+        private var observation: NSKeyValueObservation?
+        private var windowObservation: NSKeyValueObservation?
+        init(showsText: Binding<Bool>) { self.showsText = showsText; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // The window gets its toolbar after this view, and SwiftUI may replace it later.
+            windowObservation = window?.observe(\.toolbar, options: [.initial, .new]) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.watch() }
+            }
+            watch()
+        }
+        /// Follows the window's current toolbar (the system may hand the window a new one).
+        func watch() {
+            guard let toolbar = window?.toolbar, toolbar !== watched else { return }
+            watched = toolbar
+            observation = toolbar.observe(\.displayMode, options: [.initial, .new]) { [weak self] toolbar, _ in
+                let text = toolbar.displayMode != .iconOnly
+                DispatchQueue.main.async {
+                    guard let self, self.showsText.wrappedValue != text else { return }
+                    self.showsText.wrappedValue = text
+                }
+            }
+        }
+    }
+}
+
+/// The window's own items, the same on every page: notices, then the takeover switches, the
+/// enhanced mode at the far right. Each its own capsule.
+@available(macOS 26.1, *)
+struct WindowToolbarTail: CustomizableToolbarContent {
+    let core: Core
+    /// Who declares them (`window` or `page`), part of each identifier.
+    let owner: String
+    /// The takeover switches too: on the activity page only (elsewhere they are in the sidebar).
+    var takeover = true
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "\(owner).notices", placement: .primaryAction) { NoticeStrip(events: core.events, toolbarButton: true) }
+            .visibilityPriority(.high)
+        // The takeover switches leave the toolbar for its overflow menu last.
+        if takeover {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(id: "\(owner).system-proxy", placement: .primaryAction) { SystemProxyToolbarSwitch() }
+                .visibilityPriority(.high)
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(id: "\(owner).enhanced-mode", placement: .primaryAction) { EnhancedModeToolbarSwitch() }
+                .visibilityPriority(.high)
+        }
+    }
+}
+
+/// System Proxy as a toolbar switch: the system's toggle, filled with the accent when on (the
+/// takeover is the one solid accent the design keeps, docs/design-system.md 7), with the warning
+/// colour when it is on but the core is not running.
+struct SystemProxyToolbarSwitch: View {
+    @Environment(Core.self) private var core
+    var body: some View {
+        Toggle(isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) })) {
+            // The name inside the capsule, not a `Label`: the toolbar would print a label's title
+            // again under the item when it shows text.
+            HStack(spacing: 8) { Image(systemName: "network"); Text("系统代理") }
+                // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
+                // the toolbar would otherwise set its titles heavier.
+                .font(DS.body)
+        }
+        .tint(core.proxyWithoutCore ? DS.warn : DS.accent)
+        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+    }
+}
+
+/// The takeover switches at the foot of the main window's sidebar, from macOS 26.1: one row
+/// each, the system's switch on the right (the accent when on, the warning colour when the
+/// system proxy is on without a running core). They belong to the window, not to a page.
+struct SidebarTakeover: View {
+    static var shown: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    @Environment(Core.self) private var core
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // The title sits where the list's group titles sit, a little left of the icons.
+            Text("接管").font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
+                .padding(.leading, 12).padding(.top, 8).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+            row("系统代理", icon: "network", on: core.displayedSystemProxyOn, warning: core.proxyWithoutCore,
+                enabled: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+                detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice") {
+                core.setSystemProxy($0)
+            }
+            .guideAnchor(.systemProxy)
+            row("增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn, warning: false,
+                enabled: core.canRequestTakeover,
+                detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）") {
+                core.requestEnhancedMode($0)
+            }
+        }
+        // The same insets as the window rows below (高级配置, 面板, 设置), so the icons line up.
+        .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 4)
+    }
+
+    private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
+                     set: @escaping (Bool) -> Void) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(DS.body)
+                .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
+            Text(LocalizedStringKey(title)).font(DS.navigation).foregroundStyle(DS.ink).lineLimit(1)
+            Spacer(minLength: 0)
+            Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
+                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .tint(warning ? DS.warn : DS.accent)
+                .disabled(!enabled)
+        }
+        .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
+        .actionHelp(title, detail: detail)
+    }
+}
+
+struct EnhancedModeToolbarSwitch: View {
+    @Environment(Core.self) private var core
+    var body: some View {
+        Toggle(isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) })) {
+            HStack(spacing: 8) { Image(systemName: "shield.lefthalf.filled"); Text("增强模式") }
+                .font(DS.body)
+        }
+        .tint(DS.accent)
+        .disabled(!core.canRequestTakeover)
+        .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
+    }
+}
+
+/// A page that puts its own search field in the toolbar: the window then shows one search,
+/// the page's, and the command search stays on ⌘K (docs/design-system.md 6.1).
+struct PageHasToolbarSearch: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
 
 /// The page's title in the window toolbar and as the window title, while the page is shown.
 private struct WindowTitle<Item: View>: ViewModifier {
@@ -1271,14 +1735,14 @@ struct LoadingCards: View {
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: DS.gap)], spacing: DS.gap) {
                 ForEach(0..<count, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 96, height: 10)
                         RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(height: 8)
-                            .padding(.trailing, index % 2 == 0 ? 40 : 72)
+                            .padding(.trailing, index % 2 == 0 ? 32 : 32)
                         RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 140, height: 8)
                         Spacer(minLength: 0)
                     }
-                    .padding(14).frame(height: height).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16).frame(height: height).frame(maxWidth: .infinity, alignment: .leading)
                     .glass()
                 }
             }

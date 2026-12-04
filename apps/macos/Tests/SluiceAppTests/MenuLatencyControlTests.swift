@@ -31,7 +31,7 @@ final class MenuLatencyControlTests: XCTestCase {
         control.button.performClick(nil)
         XCTAssertEqual(calls, 1)
         XCTAssertFalse(control.button.isEnabled)
-        XCTAssertTrue(control.button.title.contains("测试中"))
+        XCTAssertTrue(control.button.title.contains("正在测试"))
         XCTAssertEqual(refreshes, 1)
         control.runTest(); XCTAssertEqual(calls, 1, "Busy clicks cannot enqueue duplicate probes")
         testing = false; control.refresh(); control.refresh()

@@ -416,10 +416,10 @@ struct SendDiagnosticsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
                         detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖")
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SheetLabel("问题描述")
                 TextEditor(text: $text)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
@@ -429,13 +429,13 @@ struct SendDiagnosticsSheet: View {
                     .disabled(sending)
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
                     .sheetInvalid(!contactValid).disabled(sending)
                 Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.small)
                     .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }
                     .glassButton()
                     .disabled(sending || attachments.count >= FeedbackAttachments.maxCount)

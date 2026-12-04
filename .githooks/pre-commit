@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs on every commit, whoever commits: a person or any AI assistant. Kept under a second.
 # Enabled once per clone with scripts/setup-hooks.sh (git config core.hooksPath .githooks).
-# Process: docs/engineering.md 5.5; design basis and the user's decisions: docs/design-review.md section 0.
+# Process: docs/engineering.md 5.5; design basis and the user's decisions: docs/design-system.md.
 set -u
 root=$(git rev-parse --show-toplevel)
 staged=$(git diff --cached --name-only --diff-filter=ACMR)

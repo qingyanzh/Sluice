@@ -253,7 +253,7 @@ struct MitmPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(L("HTTPS 解密（MITM）")).font(DS.heading)
                     Text(L("解密列表里的主机，才能看到 HTTPS 请求的头和正文")).font(DS.caption).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -271,7 +271,7 @@ struct MitmPopover: View {
                     let apis = settings.listedAPIExclusions
                     FlowChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
                     if !apis.isEmpty {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.caption).foregroundStyle(DS.ink2)
                                 .appHelp(apis.joined(separator: ", "))
                             Button(L("全部移除")) { apply { $0.hostnames.removeAll { apis.contains($0) } } }.inlineLink().disabled(busy)
@@ -289,7 +289,7 @@ struct MitmPopover: View {
             }
             Divider()
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(L("HTTP 抓包")).font(DS.labelStrong)
                     Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -301,7 +301,7 @@ struct MitmPopover: View {
             if let error { Text(error).font(DS.caption).foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true) }
             if busy { ProgressView().controlSize(.small) }
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 380)
             }
 
@@ -312,7 +312,7 @@ struct MitmPopover: View {
         case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, L("证书尚未受信任，HTTPS 应用会报证书错误"))
         case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
         }
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(tone)
             Text(text).font(DS.small).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -332,7 +332,7 @@ struct MitmPopover: View {
             }
         }
         .controlSize(.small)
-        .padding(10)
+        .padding(12)
         .background(tone.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
     }
 
@@ -361,11 +361,11 @@ private struct FlowChips: View {
     let items: [String]
     let remove: (String) -> Void
     var body: some View {
-        FlowLayout(spacing: 6) {
+        FlowLayout(spacing: 8) {
             ForEach(items, id: \.self) { host in
                 HStack(spacing: 4) {
                     Text(host).font(DS.code).lineLimit(1)
-                    Button { remove(host) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                    Button { remove(host) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
                         .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                 }
                 .padding(.horizontal, 8).frame(height: 24)
@@ -377,7 +377,7 @@ private struct FlowChips: View {
 
 /// Lays children out in rows, wrapping when a row is full.
 struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
+    var spacing: CGFloat = 8
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 360
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0

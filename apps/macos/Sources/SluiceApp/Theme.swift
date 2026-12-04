@@ -204,7 +204,7 @@ struct SidebarGlyph: View {
         // coloured tiles would compete with the content. The current page takes the accent.
         Image(systemName: pane.icon)
             .symbolVariant(on && (colorScheme == .dark) ? .fill : .none)
-            .font(.system(size: 13, weight: .regular))
+            .font(DS.body)
             .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
             .frame(width: 20, height: 20)
     }

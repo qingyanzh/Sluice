@@ -99,7 +99,7 @@ final class DashboardRequestTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
         let row = DashboardRequest(try connection(#","end_ms":1763000004200,"pid":88452,"process_path":"/System/Applications/Calculator.app/Contents/MacOS/Calculator","remote":"179.255.120.43:443","country":"US","asn":13335"#))
-        let view = DashboardDetailPanel(row: row, active: false).environment(core)
+        let view = RequestInspector(row: row, active: false).environment(core)
             .foregroundStyle(DS.ink).frame(width: 1100, height: 340).background(DS.surface)
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 1100, height: 340)

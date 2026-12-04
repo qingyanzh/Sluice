@@ -120,7 +120,7 @@ struct ClaudeAccountsView: View {
                                             },
                                             extra: AnyView(quotaMenu))
                         if defaultLabel.isEmpty && profiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 Text("暂无已保存账号").font(DS.label)
                                 Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
                             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
@@ -177,7 +177,7 @@ struct ClaudeAccountsView: View {
         .sheet(item: $editing) { profile in nameSheet(profile) }
         .sheet(isPresented: $renamingDefault) {
             let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
                 SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
@@ -367,7 +367,7 @@ struct ClaudeAccountsView: View {
 
     private func nameSheet(_ profile: Profile) -> some View {
         let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
             SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
             SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { editing = nil }) {

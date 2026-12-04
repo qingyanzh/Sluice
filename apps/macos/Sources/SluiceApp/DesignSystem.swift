@@ -8,9 +8,11 @@ import SwiftUI
 /// See docs/design-language.md for the rules that use them.
 enum DS {
     static let gutter: CGFloat = 20
-    static let gap: CGFloat = 10
-    static let cardPadding: CGFloat = 14
-    static let sectionGap: CGFloat = 16
+    static let gap: CGFloat = 12
+    /// Between elements in one line: an icon and its text, fields side by side.
+    static let inline: CGFloat = 8
+    static let cardPadding: CGFloat = 16
+    static let sectionGap: CGFloat = 24
     static let sidebarWidth: CGFloat = 212
     /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
     static let sidebarMinWidth: CGFloat = 176
@@ -29,7 +31,8 @@ enum DS {
     /// regular 24 pt, large 28 pt, and 36 pt for window toolbar items, as in Finder.
     static let controlHeight: CGFloat = 24
     static let largeControlHeight: CGFloat = 28
-    static let toolbarControlHeight: CGFloat = 36
+    /// Every control in the window toolbar: one height, near 13 pt text (docs/design-system.md 6.1).
+    static let toolbarControlHeight: CGFloat = 28
     /// The hand-drawn buttons before macOS 26 (`Legacy…` styles) keep their own sizes.
     static let legacyControlHeight: CGFloat = 28
     static let legacyCompactControlHeight: CGFloat = 24
@@ -240,7 +243,7 @@ enum DS {
     /// size (`iconGlyph`, 15 pt semibold). At rest they take this calm slate blue; on, active or
     /// selected the accent (or their state colour); a card may give its icon a category hue.
     static let iconRest = info
-    static let iconGlyph = Font.system(size: 13, weight: .semibold)
+    static let iconGlyph = Font.body.weight(.semibold)
 
     /// Colour levels. In light mode the window is a faint warm white and cards, sheets and
     /// popovers a softened white just above it: a small step, so they separate without a grey
@@ -282,48 +285,43 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF6 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
     })
 
-    /// Typography hierarchy: semibold titles, medium emphasis, regular body and
-    /// supporting text. Views choose a role instead of overriding its weight.
-    static let title = Font.system(size: 20, weight: .semibold)
-    /// The page title in the window toolbar.
-    static let sheetTitle = Font.system(size: 16, weight: .semibold)
-    static let display = Font.system(size: 18, weight: .semibold)
-    static let heading = Font.system(size: 14, weight: .semibold)
+    /// Type: macOS text styles only (Apple HIG → Typography; docs/design-system.md 6.6).
+    /// Roles map to `Font.TextStyle`; the old names below are aliases until every call site
+    /// uses a role name. No view writes a point size.
+    static let display = Font.title2.weight(.semibold)          // 17: the one headline reading per screen
+    static let toolbarTitle = Font.title3.weight(.semibold)     // 15: page, sheet and window titles
+    static let heading = Font.headline                          // 13 bold: section titles
+    static let body = Font.body                                 // 13: tables, lists, buttons, forms
+    static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects
+    static let footnote = Font.subheadline                      // 11: headers, status lines, notes, counts
+    static let code = Font.system(.callout, design: .monospaced)                          // 12
+    static let codeStrong = Font.system(.callout, design: .monospaced).weight(.medium)    // 12 medium
+    static let codeSmall = Font.system(.subheadline, design: .monospaced).weight(.medium) // 11 medium
+
+    // Exceptions (6.6): the sidebar the user kept, the command palette, fixed-size badges.
     static let navigation = Font.system(size: 14, weight: .medium)
     static let navigationSelected = Font.system(size: 14, weight: .semibold)
-    static let label = Font.system(size: 14, weight: .regular)
-    static let labelStrong = Font.system(size: 14, weight: .medium)
-    static let smallPointSize: CGFloat = 13
-    static let small = Font.system(size: smallPointSize, weight: .regular)
-    static let smallStrong = Font.system(size: smallPointSize, weight: .medium)
-    static let caption = Font.system(size: 12, weight: .regular)
-    static let captionStrong = Font.system(size: 12, weight: .medium)
-    /// Uppercase identifiers in tables and rows (HTTPS, DOMAIN-SUFFIX, VLESS): one tag style.
-    static let tag = Font.system(size: 11, weight: .semibold, design: .monospaced)
-    /// Counts on badges and the smallest status words on desktop cards.
-    static let micro = Font.system(size: 10.5, weight: .semibold)
-    static let code = Font.system(size: 12.5, weight: .regular, design: .monospaced)
-    static let codeStrong = Font.system(size: 12.5, weight: .medium, design: .monospaced)
-    /// Code in a secondary ink (ink2/ink3): medium, as regular monospaced glyphs in a grey read
-    /// as hairlines on a light card. The main value next to it stays `code`.
-    static let codeSecondary = Font.system(size: 12.5, weight: .medium, design: .monospaced)
-    /// Secondary code beside a value: rule numbers, options, examples. Always in a quiet ink, so
-    /// medium for the same reason as `codeSecondary`.
-    static let codeSmall = Font.system(size: 11.5, weight: .medium, design: .monospaced)
-    /// A node's two-letter region code in its small badge (`NodeRegionMark`).
+    static let searchField = Font.title3
+    static let micro = Font.system(size: 10, weight: .semibold)
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
-    /// Code typed into a field (a licence key, a pasted line).
-    static let codeField = Font.system(size: 13, weight: .regular, design: .monospaced)
-    /// The command palette's search line.
-    static let searchField = Font.system(size: 16, weight: .regular)
-    /// Numbers people read at a glance. Three sizes only: `figureSmall` on compact cards,
-    /// `figure` in tiles and cards, `figureLarge` for a page's headline value; their units are
-    /// `labelStrong` (or the matching `figureUnit`) in ink2, the number itself in ink.
-    static let figureSmall = figure(15)
-    static let figureMedium = figure(20)
-    static let figureLarge = figure(24)
-    static func figureUnit(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
-    static func figure(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded).monospacedDigit() }
+
+    // Former names, now the roles above.
+    static let title = display
+    static let sheetTitle = toolbarTitle
+    static let label = body
+    static let labelStrong = bodyStrong
+    static let small = body
+    static let smallStrong = bodyStrong
+    static let caption = footnote
+    static let captionStrong = Font.subheadline.weight(.medium)
+    static let tag = codeSmall
+    static let codeSecondary = codeStrong
+    static let codeField = code
+    static let figureSmall = Font.body.weight(.semibold).monospacedDigit()
+    static let figureMedium = display.monospacedDigit()
+    static let figureLarge = display.monospacedDigit()
+    /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
+    static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
 }
 
 /// How strong Sluice's Liquid Glass is, from 0 to 1, set with the slider in Settings › Appearance.
@@ -470,7 +468,7 @@ struct AlertBadge: View {
     let tone: Color
     let icon: String
     var body: some View {
-        Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
+        Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tone)
             .frame(width: 28, height: 28)
             .background(tone.opacity(0.12), in: Circle())
     }
@@ -558,7 +556,7 @@ struct EmptyState: View {
             // The symbol on a disc of clear glass, the same lens as the state marks (`GlassLens`).
             ZStack {
                 GlassLens(size: 44)
-                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(DS.iconRest)
+                Image(systemName: icon).font(Font.title2.weight(.medium)).foregroundStyle(DS.iconRest)
             }
             .padding(.bottom, 8)
             .accessibilityHidden(true)
@@ -570,7 +568,8 @@ struct EmptyState: View {
             }
             if action != nil || secondary != nil {
                 HStack(spacing: 8) {
-                    if let action { Button(action.0, action: action.1).glassButton(prominent: true) }
+                    // A secondary button: an empty state never carries a solid accent (docs/design-system.md 7).
+                    if let action { Button(action.0, action: action.1).glassButton() }
                     if let secondary { Button(secondary.0, action: secondary.1).glassButton() }
                 }
                 .padding(.top, 8)
@@ -601,7 +600,7 @@ struct LegacyRoundIconStyle: ButtonStyle {
         private var hovering: Bool { pointer || previewHover }
         var body: some View {
             configuration.label
-                .font(.system(size: 12, weight: .medium))
+                .font(DS.captionStrong)
                 .foregroundStyle(prominent ? Color.white : DS.ink2)
                 .frame(width: 30, height: 30)
                 .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: Circle())
@@ -794,7 +793,7 @@ struct LegacyPrimaryCapsuleStyle: ButtonStyle {
             HStack(spacing: 5) {
                 configuration.label
                 if chevron {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.white.opacity(0.85))
+                    Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.bold).foregroundStyle(Color.white.opacity(0.85))
                         .accessibilityHidden(true)
                 }
             }
@@ -852,7 +851,7 @@ struct LegacySecondaryCapsuleStyle: ButtonStyle {
             HStack(spacing: 5) {
                 configuration.label
                 if chevron {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(DS.ink2)
+                    Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink2)
                         .accessibilityHidden(true)
                 }
             }

@@ -17,7 +17,7 @@ struct GettingStartedStep: Identifiable, Equatable {
         [
             .init(id: .nodes, title: "添加节点", detail: "导入机场订阅，或粘贴单个节点的分享链接", done: hasNodes),
             .init(id: .routing, title: "选择分流方式", detail: "新手用智能配置，规则由 Sluice 维护；也可以自己写规则", done: smart || customChosen),
-            .init(id: .proxy, title: "开启系统代理", detail: "用上方的“开启系统代理”让浏览器和大多数应用经过 Sluice，第一次需要批准辅助程序", done: proxyOn),
+            .init(id: .proxy, title: "开启系统代理", detail: "打开侧栏或工具栏的“系统代理”，让浏览器和大多数应用经过 Sluice；第一次需要批准辅助程序", done: proxyOn),
         ]
     }
 
@@ -41,33 +41,38 @@ struct GettingStartedCard: View {
     var body: some View {
         let steps = steps
         if !hidden, let next = steps.first(where: { !$0.done }) {
-            // One line on the activity card: how far along, what is next, and the guide window
-            // (`GuideWindow`) that walks through it at the controls themselves.
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("开始使用").font(DS.labelStrong).foregroundStyle(DS.ink)
-                        Text(String(format: L("已完成 %lld/%lld"), steps.filter(\.done).count, steps.count))
-                            .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
-                        HStack(spacing: 3) {
-                            ForEach(steps) { step in
-                                Capsule().fill(step.done ? DS.ok : DS.quotaTrack).frame(width: 14, height: 4)
+            // The steps under the conclusion (`design-system.md` 9.4): each says where it stands,
+            // and only the next one has a button, the guide that walks through it at the controls.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("开始使用").font(DS.heading)
+                    Text(String(format: L("已完成 %lld/%lld"), steps.filter(\.done).count, steps.count))
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Spacer(minLength: 8)
+                    Button("不再显示") { hidden = true }.inlineLink(faint: true).focusEffectDisabled()
+                }
+                .padding(.bottom, 8)
+                ForEach(steps) { step in
+                    Divider()
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(L(step.done ? "已完成" : step.id == next.id ? "下一步" : "之后"))
+                            .font(DS.small).foregroundStyle(DS.ink2).frame(width: 52, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L(step.title)).font(DS.label).foregroundStyle(step.done ? DS.ink2 : DS.ink)
+                            if step.id == next.id {
+                                Text(L(step.detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        .animation(DS.spring, value: steps.map(\.done))
-                        .accessibilityHidden(true)
+                        Spacer(minLength: 8)
+                        if step.id == next.id {
+                            Button("打开引导") { AppWindows.showGuide?() }.glassButton()
+                        }
                     }
-                    Text(String(format: L("下一步：%@"), L(next.title))).font(DS.small).foregroundStyle(DS.ink2)
-                        .contentTransition(.opacity)
+                    .padding(.vertical, 8)
                 }
-                Spacer(minLength: 12)
-                Button("不再显示") { hidden = true }.inlineLink(faint: true)
-                Button("打开引导", systemImage: "list.bullet.clipboard") { AppWindows.showGuide?() }.glassButton()
+                Divider()
             }
-            .padding(.horizontal, 12).padding(.vertical, 12)
-            // A group inside the hero card: a hairline panel, never a card inside a card.
-            .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            .animation(DS.spring, value: steps.map(\.done))
         }
     }
 }

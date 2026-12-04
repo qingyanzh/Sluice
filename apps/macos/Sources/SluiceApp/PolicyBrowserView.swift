@@ -1,7 +1,7 @@
 import SwiftUI
 
 private struct OutboundPathFlowLayout: Layout {
-    var spacing: CGFloat = 6
+    var spacing: CGFloat = 8
     private let maximumItemWidth: CGFloat = 300
 
     private func measurements(_ subviews: Subviews, width: CGFloat) -> (sizes: [CGSize], positions: [CGPoint], height: CGFloat) {
@@ -106,7 +106,7 @@ private struct GlobalOutboundPicker: View {
         HStack(spacing: 12) {
             Text("全局出口").font(DS.label).foregroundStyle(DS.ink2)
             Button { filter = ""; presented = true } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Text(MenuPolicyPresentation.optionLabel(route.selected))
                         .font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
@@ -128,7 +128,7 @@ private struct GlobalOutboundPicker: View {
         // inherit the button's transient disabled state while presenting.
         .solidPopover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
                     Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
                     Spacer()
@@ -157,7 +157,7 @@ private struct GlobalOutboundPicker: View {
                         if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
                     }
                 }.scrollBarRoom()
-            }.padding(14).frame(width: 420, height: 380).background(DS.surface)
+            }.padding(16).frame(width: 420, height: 380).background(DS.surface)
                 .disabled(!enabled)
                 .presentationBackground(DS.surface)
         }
@@ -182,7 +182,7 @@ private struct GlobalOutboundOption: View {
                 Image(systemName: "checkmark.circle.fill").font(DS.label).foregroundStyle(DS.accent)
                     .opacity(selected ? 1 : 0)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .rowHighlight(selected: selected, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             .contentShape(Rectangle())
@@ -204,6 +204,8 @@ struct PolicyView: View {
     @State private var showUnused = false
     @State private var editing: PolicyEditRequest?
     @State private var reference: PolicyReferenceRequest?
+    /// Groups opened in the list (their members shown).
+    @State private var expandedGroups: Set<String> = []
 
     private var organization: PolicyOrganization {
         PolicyOrganization(document: document, groups: core.policyGroups)
@@ -225,12 +227,12 @@ struct PolicyView: View {
                     EmptyState(icon: "square.stack", title: filter.isEmpty ? "暂无策略组" : "没有匹配的策略组",
                                detail: filter.isEmpty ? "新建策略组，从任意订阅挑选节点" : "清除搜索后查看全部策略组",
                                action: filter.isEmpty ? ("新建策略组", { edit(nil) }) : ("清除搜索", { filter = "" }))
-                        .padding(.vertical, 40)
+                        .padding(.vertical, 32)
                 } else {
                     groupList(used, organization: organization)
                     if !unused.isEmpty {
                         Button { withAnimation(DS.spring) { showUnused.toggle() } } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Image(systemName: "chevron.right").rotationEffect(.degrees(showUnused || !filter.isEmpty ? 90 : 0))
                                 Text("未被规则引用的组").font(DS.labelStrong)
                                 Text("\(unused.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
@@ -243,7 +245,10 @@ struct PolicyView: View {
                         }
                     }
                 }
-                PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量使用默认出口", action: ("查看规则", { core.requestedPane = .rule }))
+                // An explanation does not stay on the page (docs/design-system.md 9.2).
+                if !finderStyle {
+                    PageFootnote(text: "规则把流量交给策略组，策略组决定使用哪个节点，未命中规则的流量使用默认出口", action: ("查看规则", { core.requestedPane = .rule }))
+                }
             }
             // The groups fade in where the placeholder cards were.
             .animation(DS.highlight, value: core.strategyGroups.isEmpty)
@@ -251,6 +256,12 @@ struct PolicyView: View {
                 .pageScrollContent()
         }
         .paneHeader {
+            if #available(macOS 26.1, *) {
+                // The title alone; the outbound mode and the actions are the window's toolbar
+                // items, as Finder's (docs/design-system.md 9.3).
+                PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems))
+            } else {
             PaneHeader(title: "策略", subtitle: "\(activeName) · \(core.strategyGroups.count) 个策略组") {
                 SearchField(prompt: "搜索节点或策略组", text: $filter, width: 240)
             } trailing: {
@@ -259,6 +270,7 @@ struct PolicyView: View {
                 TestAllLatencyButton(help: "测试当前配置的所有策略组")
                 Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
+            }
             }
         }
         .onPageVisibility { if $0 { refreshText() } }
@@ -295,7 +307,25 @@ struct PolicyView: View {
         let inUse = PolicyChanges.namesInUse(in: text)
         // Read once from the config this page already holds, not from disk for every card.
         let followed = ProfileKind.of(text).followed
-        return EqualRowGrid(minimum: 260, spacing: DS.gap) {
+        if finderStyle {
+            return AnyView(VStack(spacing: 0) {
+                ForEach(groups) { group in
+                    let owned = organization.source(of: group.group) == nil
+                    PolicyGroupRow(group: group, usage: organization.usage(of: group.group),
+                                   expanded: Binding(get: { expandedGroups.contains(group.group) || !filter.isEmpty },
+                                                     set: { if $0 { expandedGroups.insert(group.group) } else { expandedGroups.remove(group.group) } }),
+                                   onEdit: owned ? { edit(group) } : nil,
+                                   onCopy: owned ? nil : { copy(group) },
+                                   onOverride: owned || PolicyOrganization.importedSource(of: group.group).map { !followed.contains($0) } ?? true ? nil : { override(group) },
+                                   onDefault: organization.defaultPolicy != group.group ? { makeDefault(group) } : nil,
+                                   onRule: { references(group, link: true) }, onReferences: { references(group, link: false) },
+                                   onDelete: owned ? { delete(group) } : nil,
+                                   deleteBlocked: inUse.contains(group.group))
+                    if group.id != groups.last?.id { Divider().padding(.leading, 32) }
+                }
+            })
+        }
+        return AnyView(EqualRowGrid(minimum: 260, spacing: DS.gap) {
             ForEach(groups) { group in
                 let owned = organization.source(of: group.group) == nil
                 PolicyGroupCard(group: group, filter: filter, usage: organization.usage(of: group.group),
@@ -307,7 +337,63 @@ struct PolicyView: View {
                                 onDelete: owned ? { delete(group) } : nil,
                                 deleteBlocked: inUse.contains(group.group))
             }
+        })
+    }
+
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// As the page narrows the search field shortens first, then the three modes fold into a
+    /// menu (measured in the running window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        // The outbound mode is the first step of the route on the page; occasional views go
+        // into 更多, so the toolbar holds three actions at most (docs/design-system.md 9.1).
+        PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }
+        PageItem("policy.new") {
+            Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
+                .disabled(!core.canChangeProfile)
+                .actionHelp("新建策略组", detail: "创建策略组并选择节点与出站方式")
         }
+        PageItem("policy.more") {
+            Menu {
+                Button("引用关系", systemImage: "point.3.connected.trianglepath.dotted") { openWindow(id: "policy-flow") }
+            } label: { Label("更多", systemImage: "ellipsis") }
+            .toolbarMenu(indicator: false)
+            .actionHelp("更多", detail: "规则、策略组和节点之间的引用关系")
+        }
+        PageSearch(id: "policy", prompt: "搜索节点或策略组", text: $filter,
+                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+    }
+
+    /// The finder-style page: the mode is in the toolbar, the route is the page's conclusion.
+    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+
+    /// The outbound mode as the route's first step: a menu showing the mode in use. What it
+    /// changes and where the traffic then goes read on one line (user decision 2026-12-04).
+    private var modeStep: some View {
+        let mode = OutboundMode(rawValue: core.mode) ?? .rule
+        let running = core.state == .running
+        return Menu {
+            Picker("出站模式", selection: Binding(get: { mode }, set: { core.setMode($0.rawValue) })) {
+                ForEach(OutboundMode.allCases) { Label(LocalizedStringKey($0.title), systemImage: $0.icon).tag($0) }
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: mode.icon).font(DS.footnote).fontWeight(.medium)
+                Text(LocalizedStringKey(mode.title)).font(DS.labelStrong)
+                Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+            }
+            .foregroundStyle(DS.ink)
+            .padding(.horizontal, 12).frame(height: 26)
+            .background(DS.ink.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .disabled(!running || !core.canChangeRouting)
+        .actionHelp("出站模式", detail: running ? "直接连接、全局代理，或按规则判定" : "启动内核后可切换出站模式")
     }
 
     private var modeControls: some View {
@@ -322,12 +408,27 @@ struct PolicyView: View {
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
         let path = organization.outboundPath(mode: mode, globalSelection: core.menuGlobalRoute.selected)
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Text("出站").font(DS.heading)
-                Spacer(minLength: 12)
-                modeControls
+            if !finderStyle {
+                HStack(spacing: 12) {
+                    Text("出站").font(DS.heading)
+                    Spacer(minLength: 12)
+                    modeControls
+                }
             }
-            if mode == .global {
+            if finderStyle {
+                HStack(alignment: .center, spacing: 8) {
+                    modeStep
+                    Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+                    if mode == .global {
+                        GlobalOutboundRowLayout {
+                            GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
+                            outboundPath(path)
+                        }
+                    } else {
+                        outboundPath(path)
+                    }
+                }
+            } else if mode == .global {
                 GlobalOutboundRowLayout {
                     GlobalOutboundPicker(route: core.menuGlobalRoute, enabled: core.canChangeRouting, select: core.selectGlobal)
                     outboundPath(path)
@@ -337,21 +438,23 @@ struct PolicyView: View {
             }
             Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量经所选全局出口" : "未命中专用规则的流量使用默认出口")
                 .font(DS.small).heroSecondary()
-        }.heroCard(.violet)
+        }
+        // The conclusion sits on the page (template A): no card around it.
+        .modifier(ExecutionSurface(card: !finderStyle))
     }
 
     private func outboundPath(_ path: [String]) -> some View {
-        OutboundPathFlowLayout(spacing: 6) {
+        OutboundPathFlowLayout(spacing: 8) {
             ForEach(Array(path.enumerated()), id: \.offset) { index, step in
                 let exit = index == path.count - 1
                 let hero = false
-                HStack(spacing: 6) {
-                    if index > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(hero ? Color.white.opacity(0.6) : DS.ink3) }
+                HStack(spacing: 8) {
+                    if index > 0 { Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(hero ? Color.white.opacity(0.6) : DS.ink3) }
                     Text(subscriptionShortLabel(step))
                         .font((exit ? DS.labelStrong : DS.label))
                         .foregroundStyle(hero ? (exit ? Color(red: 0.30, green: 0.20, blue: 0.75) : .white) : (exit ? DS.accent : .primary))
                         .lineLimit(1).truncationMode(.middle)
-                        .padding(.horizontal, 10).frame(height: 26)
+                        .padding(.horizontal, 12).frame(height: 26)
                         // Steps on the way are outlined; the exit in use carries the accent
                         // (on Aurora's hero card, a solid white pill).
                         .background(hero ? (exit ? Color.white : Color.white.opacity(0.14)) : (exit ? DS.accent.opacity(0.10) : .clear), in: Capsule())
@@ -416,6 +519,14 @@ struct PolicyView: View {
     }
     private func references(_ group: PolicyGroup, link: Bool) {
         reference = PolicyReferenceRequest(name: group.group, organization: organization, linkRule: link, path: core.configPath, text: core.readConfig())
+    }
+}
+
+/// The route's surface: the hero card before macOS 26.1, the page itself after.
+private struct ExecutionSurface: ViewModifier {
+    let card: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.heroCard(.violet) } else { content.padding(.top, 4).padding(.bottom, 8) }
     }
 }
 

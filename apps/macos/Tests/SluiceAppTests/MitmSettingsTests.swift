@@ -107,7 +107,7 @@ final class MitmSettingsTests: XCTestCase {
             host.cacheDisplay(in: host.bounds, to: rep); window.orderOut(nil)
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
         }
-        try shoot(DashboardDetailPanel(row: row, active: false, initialTab: .timing).frame(width: 1000, height: 380), NSSize(width: 1000, height: 380), "dashboard-timing.png")
+        try shoot(RequestInspector(row: row, active: false, initialTab: .timing).frame(width: 1000, height: 380), NSSize(width: 1000, height: 380), "dashboard-timing.png")
         try shoot(MitmPopover(settings: MitmSettings("[MITM]\nhostname = *.gstatic.com\nenable = false\n"), suggestedHost: "www.gstatic.com"), NSSize(width: 380, height: 420), "mitm-popover.png")
     }
 }

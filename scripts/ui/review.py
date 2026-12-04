@@ -12,7 +12,7 @@ the empty and error states. Unchanged images are not shown at all. Each change i
 `<name>-change.png`: the changed region before and after, at full resolution, with margin.
 More than six changes also get `overview.png`, one sheet of them all at reduced size.
 
-The record (`<git dir>/ui-review/record.json`) is what the Stop hook (`gate.py`) checks; it
+The record (`<git dir>/ui-review/record.json`) is what the pre-commit gate (`gate.py`) checks; it
 names the exact diff, so any later edit needs another review.
 """
 from __future__ import annotations

@@ -43,18 +43,22 @@ struct TableColumnFit: Equatable {
 }
 
 extension View {
-    /// Fits the columns of the `Table` this modifies to its width.
-    func fittingColumns(_ fit: TableColumnFit) -> some View {
-        background(TableColumnFitter(fit: fit))
+    /// Fits the columns of the `Table` this modifies to its width. Which columns show is the
+    /// table's own (`TableColumnCustomization`): `hide` is told the column indices that do not
+    /// fit, and the fit sets the widths of the columns the table shows.
+    func fittingColumns(_ fit: TableColumnFit, hide: @escaping (Set<Int>) -> Void) -> some View {
+        background(TableColumnFitter(fit: fit, hide: hide))
     }
 }
 
 private struct TableColumnFitter: NSViewRepresentable {
     let fit: TableColumnFit
+    let hide: (Set<Int>) -> Void
 
     func makeNSView(context: Context) -> Probe { Probe(fit: fit) }
     func updateNSView(_ view: Probe, context: Context) {
-        if view.fit != fit { view.fit = fit; view.invalidateFit() }
+        if view.fit != fit { view.fit = fit }
+        view.hide = hide
         view.schedule()
     }
 
@@ -62,8 +66,10 @@ private struct TableColumnFitter: NSViewRepresentable {
     final class Probe: NSView {
         var fit: TableColumnFit
         private weak var table: NSTableView?
-        private var fitted: CGFloat = 0
         private var pending = false
+        private var columnWatch: [NSKeyValueObservation] = []
+        var hide: ((Set<Int>) -> Void)?
+        private var reported: Set<Int>?
 
         init(fit: TableColumnFit) {
             self.fit = fit
@@ -72,8 +78,6 @@ private struct TableColumnFitter: NSViewRepresentable {
                 name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
         }
         required init?(coder: NSCoder) { nil }
-
-        func invalidateFit() { fitted = 0 }
 
         override func setFrameSize(_ size: NSSize) {
             super.setFrameSize(size)
@@ -98,16 +102,18 @@ private struct TableColumnFitter: NSViewRepresentable {
             guard let table = table ?? find(), let scroll = table.enclosingScrollView else { return }
             if self.table !== table {
                 self.table = table
-                fitted = 0
+                reported = nil
                 // Rows arriving can bring the vertical scroller, which narrows the content.
                 scroll.contentView.postsFrameChangedNotifications = true
                 scroll.contentView.postsBoundsChangedNotifications = true
                 for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
                     NotificationCenter.default.addObserver(self, selector: #selector(contentResized), name: name, object: scroll.contentView)
                 }
+                // SwiftUI resets a column's width on its own updates without a notification.
+                columnWatch = table.tableColumns.map { column in
+                    column.observe(\.width) { [weak self] _, _ in MainActor.assumeIsolated { self?.schedule() } }
+                }
             }
-            // AppKit's own autoresizing would redistribute the widths set below.
-            table.columnAutoresizingStyle = .noColumnAutoresizing
             let insets = scroll.contentView.contentInsets
             // Keep a scrollbar lane for a tall table, also with overlay scrollbars: they
             // must not cover the final value. The first SwiftUI layout can still report the
@@ -119,24 +125,32 @@ private struct TableColumnFitter: NSViewRepresentable {
             let scrollInsets = scroll.contentInsets
             let available = min(scroll.contentView.bounds.width - insets.left - insets.right,
                                 scroll.bounds.width - lane - scrollInsets.left - scrollInsets.right)
-            guard available > 0, available != fitted else { return }
-            fitted = available
+            guard available > 0 else { return }
             // The table adds the intercell spacing to every column, and the rounded style
             // insets the first one; the same inset stands on the other side.
             let first = table.tableColumns.firstIndex { !$0.isHidden } ?? 0
             let inset = max(0, table.rect(ofColumn: first).minX)
+            // Which columns fit is reported to the table, which owns visibility (its column
+            // customization); the widths of the columns it shows are set here. A table whose
+            // visible set changes is rebuilt by its view (`.id`), so no cell outlives a layout.
             let widths = fit.widths(available: available - inset * 2,
-                                    padding: Array(repeating: table.intercellSpacing.width, count: table.numberOfColumns))
-            for (column, width) in zip(table.tableColumns, widths) where column.isHidden != (width == nil) {
-                column.isHidden = width == nil
+                                    padding: Array(repeating: table.intercellSpacing.width, count: fit.columns.count))
+            let hidden = Set(widths.indices.filter { widths[$0] == nil })
+            if hidden != reported {
+                reported = hidden
+                hide?(hidden)
             }
-            for (column, width) in zip(table.tableColumns, widths) {
-                if let width { column.width = width }
+            // SwiftUI puts its own widths back when it updates the table, so the shown columns
+            // are compared each time; when they match this ends, which also stops the resize
+            // notifications the fit itself causes.
+            table.columnAutoresizingStyle = .noColumnAutoresizing
+            guard table.tableColumns.count == widths.count else { return }
+            var changed = false
+            for (column, width) in zip(table.tableColumns, widths) where !column.isHidden {
+                if let width, abs(column.width - width) >= 0.5 { column.width = width; changed = true }
             }
+            guard changed else { return }
             table.tile()
-            // The first tile can install a legacy vertical scroller and narrow the clip view
-            // without posting its resize notification. Fit again after that layout pass;
-            // unchanged widths stop at the guard above, so this never polls or loops at rest.
             schedule()
         }
 

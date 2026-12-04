@@ -83,12 +83,12 @@ struct SettingsRow<Controls: View>: View {
         HStack(alignment: .center, spacing: 12) {
             IconTile(symbol: icon, size: 26)
                 .scaleEffect(hovering ? 1.06 : 1)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(DS.labelStrong)
                 if let status {
                     // The state, then why or what to do, wrapping to a second line rather than
                     // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Circle().fill(status.tone).frame(width: 6, height: 6)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                         (Text(L(status.text)).foregroundColor(status.tone)
@@ -175,7 +175,7 @@ struct DesktopCardsSettingsCard: View {
         VStack(spacing: 0) {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
             if accounts {
-                Divider().padding(.leading, 64)
+                Divider().padding(.leading, 32)
                 row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
             }
             Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
@@ -227,11 +227,11 @@ struct MenuBarSettingsCard: View {
                 .glassMenu()
                 .accessibilityLabel("菜单栏显示")
             }
-            Divider().padding(.leading, 64)
+            Divider().padding(.leading, 32)
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
                 Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
             }
-            Divider().padding(.leading, 64)
+            Divider().padding(.leading, 32)
             SettingsRow(icon: "circle.lefthalf.filled", title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
                 Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
                     .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
@@ -381,7 +381,7 @@ struct SettingsWindow: View {
         return Button { withAnimation(DS.spring) { stored = item.rawValue } } label: {
             HStack(spacing: 8) {
                 Image(systemName: item.icon)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(DS.body)
                     .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
                     .frame(width: 20, height: 20)
                 Text(L(item.title)).font(on ? DS.navigationSelected : DS.navigation).foregroundStyle(DS.ink).lineLimit(1)
@@ -411,8 +411,8 @@ struct SettingsWindow: View {
         // (`DS.sidebarWash`), so the two windows' sidebars are one colour; a fixed column width.
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
                     QuietTextField(text: $query, prompt: Text(L("搜索设置")), focus: $searching)
                         .textFieldStyle(.plain).font(DS.small)
                         .onSubmit { if let first = listed.first { stored = first.rawValue } }
@@ -430,17 +430,17 @@ struct SettingsWindow: View {
                             .buttonStyle(.plain).accessibilityLabel(L("清除搜索"))
                     }
                 }
-                .padding(.horizontal, 10).frame(height: DS.largeControlHeight)
+                .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 ScrollView {
                     VStack(spacing: 4) {
                         ForEach(listed, id: \.self) { row($0) }
                         if listed.isEmpty {
-                            Text("没有匹配的设置").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+                            Text("没有匹配的设置").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
                         }
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 12)
+                    .padding(.horizontal, 12).padding(.bottom, 12)
                 }
                 .scrollIndicators(.never)
             }
@@ -543,7 +543,7 @@ struct SettingsPaneContent: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.sectionGap) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(L(pane.title)).font(DS.sheetTitle).foregroundStyle(DS.ink)
                     Text(L(pane.detail)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
                 }
@@ -564,7 +564,7 @@ struct AppearancePicker: View {
     @AppStorage("appearance") private var appearance = Appearance.system
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             ForEach(Appearance.allCases, id: \.self) { item in
                 let on = item == appearance
                 Button { withAnimation(DS.spring) { appearance = item } } label: {
@@ -585,7 +585,7 @@ struct AppearancePicker: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(16)
         .glass()
     }
 
@@ -606,20 +606,20 @@ struct AppearancePicker: View {
         let card = dark ? Color(red: 0.16, green: 0.16, blue: 0.18) : .white
         let line = dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10)
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 3) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 5, height: 5) } }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 5, height: 5) } }
                     .padding(.bottom, 4)
                 ForEach(0..<4, id: \.self) { i in
                     Capsule().fill(i == 0 ? DS.accent.opacity(0.85) : line).frame(width: i == 0 ? 22 : 26, height: 4)
                 }
                 Spacer()
             }
-            .padding(7).frame(width: 40, alignment: .leading).frame(maxHeight: .infinity)
+            .padding(8).frame(width: 40, alignment: .leading).frame(maxHeight: .infinity)
             .background(dark ? Color.white.opacity(0.04) : Color.black.opacity(0.03))
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 RoundedRectangle(cornerRadius: 4).fill(dark ? AnyShapeStyle(HeroTone.violet.gradient) : AnyShapeStyle(card))
                     .frame(height: 22)
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 4).fill(card)
                     RoundedRectangle(cornerRadius: 4).fill(card)
                 }

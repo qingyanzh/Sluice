@@ -54,8 +54,8 @@ struct GuideWindow: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("新手引导").font(DS.sheetTitle)
-                HStack(spacing: 10) {
-                    HStack(spacing: 3) {
+                HStack(spacing: 12) {
+                    HStack(spacing: 4) {
                         ForEach(required) { step in
                             Capsule().fill(step.done ? DS.ok : DS.quotaTrack).frame(width: 22, height: 4)
                         }
@@ -68,7 +68,7 @@ struct GuideWindow: View {
             }
             .padding(.horizontal, DS.sheetInset).padding(.top, 16).padding(.bottom, 12)
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                         card(step, number: index + 1, open: step.id == current)
                     }
@@ -92,11 +92,11 @@ struct GuideWindow: View {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle().fill(step.done ? DS.ok.opacity(0.16) : open ? DS.accent.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
-                        if step.done { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DS.ok) }
+                        if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ok) }
                         else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? DS.accent : DS.ink2) }
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Text(L(step.title)).font(DS.labelStrong).foregroundStyle(step.done && !open ? DS.ink3 : DS.ink)
                             if step.optional { Text("可选").font(DS.caption).foregroundStyle(DS.ink3) }
                         }
@@ -109,7 +109,7 @@ struct GuideWindow: View {
             }
             .buttonStyle(PressableStyle())
             if open {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(step.how.enumerated()), id: \.offset) { index, line in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("\(index + 1).").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
@@ -117,7 +117,7 @@ struct GuideWindow: View {
                         }
                     }
                 }
-                .padding(.leading, 38)
+                .padding(.leading, 32)
                 HStack(spacing: 8) {
                     Spacer()
                     actions(step)
@@ -188,7 +188,7 @@ private struct GuideRing: View {
     var body: some View {
         RoundedRectangle(cornerRadius: DS.controlRadius + 4, style: .continuous)
             .strokeBorder(DS.accent, lineWidth: 2)
-            .padding(-5)
+            .padding(-4)
             .shadow(color: DS.accent.opacity(0.45), radius: 6)
             .scaleEffect(settled || reduceMotion ? 1 : 1.25)
             .opacity(settled || reduceMotion ? 1 : 0)

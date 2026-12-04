@@ -74,7 +74,7 @@ struct OptionalFeatureSettings: View {
     var body: some View {
         SettingsGroup(title: "") {
             ForEach(OptionalFeature.allCases) { feature in
-                if feature != OptionalFeature.allCases.first { Divider().padding(.leading, 64) }
+                if feature != OptionalFeature.allCases.first { Divider().padding(.leading, 32) }
                 SettingsRow(icon: feature.icon, title: feature.title, detail: feature.detail) {
                     Toggle(L(feature.title), isOn: binding(feature)).labelsHidden().toggleStyle(.switch)
                 }

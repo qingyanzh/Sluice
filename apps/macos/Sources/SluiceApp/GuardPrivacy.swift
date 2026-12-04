@@ -95,7 +95,7 @@ struct GuardProtocolSummary: View {
     let nodes: [GuardStatus.Node]
     let ech: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(mode.title).font(DS.smallStrong).foregroundStyle(DS.ink2)
             ForEach(Array(nodes.prefix(4))) { node in
                 Text(subscriptionShortLabel(node.node) + " · " + node.udpText)

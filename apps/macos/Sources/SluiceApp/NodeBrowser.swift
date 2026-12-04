@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SluiceMenuKit
 
 /// Only display metadata is extracted; passwords and subscription tokens stay out of the UI.
 struct NodeRecord: Identifiable {
@@ -115,7 +116,7 @@ struct NodesView: View {
     /// Titles collapse together only when the complete filter/action row needs room.
     private func actions(_ all: [NodeRecord]) -> some View {
         HStack(spacing: 8) {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             // Refreshing fetches: every subscription is downloaded again (through the running
             // core, or the catalog tool when it is stopped) and the list is re-read. It used to
             // only re-read local files, skipping the catalog within five minutes of the last
@@ -174,6 +175,109 @@ struct NodesView: View {
         .fixedSize()
     }
 
+    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// The search field shortens on a narrow page (measured in the running window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private func toolbarItems(_ all: [NodeRecord], regions: [NodeRegionFilter.Region], activeRegion: String?) -> some CustomizableToolbarContent {
+        let subscriptions = NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.map(\.name)
+        let source = NodeSource(key: sourceKey)
+        let sourceName: String = {
+            switch source {
+            case .all, .subscriptions: return "全部节点"
+            case .manual: return "手动添加"
+            case .chains: return "链路"
+            case .subscription(let name): return name
+            }
+        }()
+        PageItem("nodes.source") {
+            Menu {
+                Picker("来源", selection: $sourceKey) {
+                    Text("全部节点").tag("all")
+                    if !subscriptions.isEmpty {
+                        Section("订阅") { ForEach(subscriptions, id: \.self) { Text(verbatim: $0).tag("sub:" + $0) } }
+                    }
+                    Section("本机") {
+                        Text("手动添加").tag("manual")
+                        Text("链路").tag("chains")
+                    }
+                }
+                .pickerStyle(.inline).labelsHidden()
+            } label: { Label(LocalizedStringKey(sourceName), systemImage: "tray.2") }
+            .toolbarMenu()
+            .actionHelp("来源", detail: "全部节点、某个订阅、手动添加的节点或链路")
+        }
+        PageItem("nodes.filter") {
+            let narrowed = activeRegion != nil || sortKey != NodeSort.original.rawValue
+            Menu {
+                Picker("地区", selection: Binding(get: { activeRegion ?? "" }, set: { region = $0.isEmpty ? nil : $0 })) {
+                    Text("全部地区").tag("")
+                    ForEach(regions, id: \.code) { Text(verbatim: "\(NodeRegionFilter.name($0.code))  \($0.count)").tag($0.code) }
+                }
+                .pickerStyle(.inline)
+                Picker("排序", selection: $sortKey) {
+                    ForEach(NodeSort.allCases, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("筛选", systemImage: "line.3.horizontal.decrease")
+                    .foregroundStyle(narrowed ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
+            }
+            .toolbarMenu()
+            .actionHelp("筛选", detail: "按地区筛选，按默认顺序、延迟或名称排列")
+        }
+        PageItem("nodes.test") {
+            Button { core.testNodes(all.map(\.reference)) } label: {
+                Label("测试延迟", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
+            }
+            .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
+            .actionHelp(core.testingNodes.isEmpty ? "测试延迟" : "正在测试…", detail: "测试全部节点的延迟，无需启动代理")
+        }
+        PageItem("nodes.add") {
+            Menu {
+                Button("添加订阅…", systemImage: "link.badge.plus") { showAddSub = true }
+                Button("添加节点…", systemImage: "plus.circle") { showAddNode = true }
+                Button("新建链路…", systemImage: "point.3.connected.trianglepath.dotted") { chainEdit = .library(core: core) }
+                    .disabled(!core.canChangeProfile || core.updatingProxyChain)
+            } label: { Label("添加", systemImage: "plus") }
+            .toolbarMenu(indicator: false)
+            .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
+            .guideAnchor(.addNodes)
+        }
+        // Three actions at most; refreshing and the smart profile's regions go into 更多.
+        let smart: Bool = { if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom { true } else { false } }()
+        do {
+            PageItem("nodes.more") {
+                Menu {
+                    Button(refreshing ? "正在刷新…" : "刷新列表", systemImage: "arrow.clockwise") { refreshFromSources() }
+                        .disabled(refreshing)
+                    if smart {
+                        Divider()
+                        Button(core.confirmingRegions.map { "确认中 \($0.done)/\($0.total)" } ?? "确认出口地区…") { confirmingRegions = true }
+                            .disabled(core.state != .running || core.confirmingRegions != nil || all.isEmpty)
+                        Toggle("每周自动复查出口地区", isOn: Binding(get: { core.autoRecheckRegions }, set: { core.autoRecheckRegions = $0 }))
+                    }
+                } label: { Label("更多", systemImage: "ellipsis") }
+                .toolbarMenu(indicator: false)
+                .actionHelp("更多", detail: smart ? "刷新列表；经每个节点查询出口地址，按实际地区放进智能配置的地区组" : "重新下载订阅并读取全部节点")
+                .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
+                    Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("Sluice 会经每个订阅节点访问 ipify.org 和 ipwho.is 查询出口地址，每个节点产生少量流量。结果按服务器只保存在本机，智能配置的地区组按它归类，名称和实际地区不同的节点会放到实际地区。")
+                }
+                .alert(regionResult ?? "", isPresented: Binding(get: { regionResult != nil }, set: { if !$0 { regionResult = nil } })) {
+                    Button("好") { regionResult = nil }
+                }
+            }
+        }
+        PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search,
+                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+    }
+
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
@@ -184,9 +288,18 @@ struct NodesView: View {
         let activeRegion = regions.contains { $0.code == region } ? region : nil
         let visible = inSource.filter { activeRegion == nil || NodeRegion.code(for: $0.displayName) == activeRegion }
         VStack(spacing: 0) {
+            if #available(macOS 26.1, *) {
+                // The title alone; source, filter, actions and search are the window's toolbar
+                // items, as Finder's (docs/design-system.md 9.3).
+                PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
+                // The answer first: how many nodes, how many work (docs/design-system.md 4.3).
+                NodeCountsLine(counts: NodeVerdicts(visible.map { latency(for: $0) }), shown: visible.count, total: allRecords.count)
+                    .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
+            } else {
             PaneHeader(title: "节点", subtitle: "\(allRecords.count) 个节点") { EmptyView() } trailing: { EmptyView() }
             // One toolbar row: what to show on the left, what to do on the right.
-            AdaptiveToolbar(spacing: 10) {
+            AdaptiveToolbar(spacing: 12) {
                 SearchField(prompt: "名称、协议或服务器", text: $search, width: nil)
                     .frame(minWidth: 90, idealWidth: 200, maxWidth: 240)
                 if visible.count != allRecords.count {
@@ -197,6 +310,7 @@ struct NodesView: View {
                 actions(allRecords)
             }
             .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, 12)
+            }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围里有 %lld 个节点已经不在订阅里了"), profile, core.scopeMissing),
                            action: ("调整范围", { scopeProfile = profile }))
@@ -207,12 +321,15 @@ struct NodesView: View {
                 ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
             HStack(alignment: .top, spacing: DS.gap) {
-            NodeSourceList(selection: $sourceKey, records: allRecords)
-                .frame(width: 236)
-                .padding(.leading, DS.gutter).padding(.bottom, DS.gutter)
+            // The sources are the toolbar's 来源 menu under Finder's toolbar: no second sidebar.
+            if !finderStyle {
+                NodeSourceList(selection: $sourceKey, records: allRecords)
+                    .frame(width: 236)
+                    .padding(.leading, DS.gutter).padding(.bottom, DS.gutter)
+            }
             VStack(spacing: 12) {
             // Narrow by region and choose the order: the everyday way to find a node that works.
-            if !inSource.isEmpty {
+            if !inSource.isEmpty && !finderStyle {
                 HStack(spacing: 12) {
                     NodeRegionFilter(regions: regions, total: inSource.count, selection: Binding(get: { activeRegion }, set: { region = $0 }))
                     Menu {
@@ -247,14 +364,16 @@ struct NodesView: View {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 420), spacing: 12)], spacing: 0) {
                                 ForEach(sorted(section.nodes)) { node in nodeRow(node) }
                             }
-                            .padding(.vertical, 6).padding(.horizontal, 4)
+                            .padding(.vertical, 8).padding(.horizontal, 4)
                         }
-                        .glass()
+                        // A section on the page under Finder's toolbar: its header and a hairline.
+                        .modifier(NodeSectionSurface(card: !finderStyle))
                     }
                 }
                 // Nodes added, removed or filtered fade in and out instead of jumping.
                 .animation(DS.spring, value: visible.count)
                 .animation(DS.highlight, value: loaded)
+                .padding(.leading, finderStyle ? DS.gutter : 0)
                 .padding(.trailing, DS.gutter).padding(.bottom, DS.gutter)
 
             }
@@ -455,26 +574,26 @@ struct NodeSectionHeader: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 identity.fixedSize()
                 health.fixedSize()
                 Spacer(minLength: 12)
                 quota.fixedSize()
                 testAction
             }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) { identity; Spacer(minLength: 8); testAction }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) { identity; Spacer(minLength: 8); testAction }
                 health.fixedSize(horizontal: true, vertical: false)
-                HStack(spacing: 10) { quota; Spacer(minLength: 0) }
+                HStack(spacing: 12) { quota; Spacer(minLength: 0) }
             }
             .padding(.vertical, 8)
         }
-        .padding(.leading, 14).padding(.trailing, 12).frame(minHeight: 38)
+        .padding(.leading, 16).padding(.trailing, 12).frame(minHeight: 38)
     }
 
     private var identity: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(DS.accent).frame(width: 20)
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.accent).frame(width: 20)
             Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
                 .lineLimit(1).truncationMode(.middle).appHelp(subscriptionNodeLabel(title))
             Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
@@ -485,7 +604,7 @@ struct NodeSectionHeader: View {
         let measured = nodes.compactMap(latency)
         let failed = measured.filter { $0 < 0 }.count
         if !measured.isEmpty {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Label { Text(String(format: L("%lld 可用"), measured.count - failed)) } icon: { Circle().fill(DS.ok).frame(width: 6, height: 6) }
                 if failed > 0 {
                     Label { Text(String(format: L("%lld 失败"), failed)) } icon: { Circle().fill(DS.fail).frame(width: 6, height: 6) }
@@ -549,7 +668,7 @@ struct NodeBrowserRow: View {
 
     /// Region, name, protocol and latency; the server and the rest are in the details.
     private var line: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             NodeRegionMark(node: node)
             Text(node.displayName).font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -565,11 +684,66 @@ struct NodeBrowserRow: View {
 
 private struct NodeDotLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) { configuration.icon; configuration.title }
+        HStack(spacing: 4) { configuration.icon; configuration.title }
     }
 }
 
 /// The order of the nodes in each source.
+/// How the nodes shown are doing, by the one judgement every page uses
+/// (`LatencyClassification`): normal, slow (over 300 ms), failed, not tested yet.
+struct NodeVerdicts: Equatable {
+    var normal = 0, slow = 0, failed = 0, untested = 0
+    init(_ latencies: [Int?]) {
+        for latency in latencies {
+            switch LatencyClassification(milliseconds: latency) {
+            case .untested: untested += 1
+            case .good: normal += 1
+            case .ok, .slow: slow += 1
+            case .timeout: failed += 1
+            }
+        }
+    }
+}
+
+/// The nodes page's first line: the count, then the verdicts once tested, the exceptions in
+/// their colour (docs/design-system.md 4.2, 4.3).
+struct NodeCountsLine: View {
+    let counts: NodeVerdicts
+    let shown: Int
+    let total: Int
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(shown == total ? L("\(total) 个节点") : L("显示 \(shown) / \(total) 个节点"))
+                .font(DS.labelStrong).foregroundStyle(DS.ink).monospacedDigit()
+            if counts.normal + counts.slow + counts.failed > 0 {
+                verdict(L("正常"), counts.normal, DS.ok)
+                if counts.slow > 0 { verdict(L("偏慢"), counts.slow, DS.warn) }
+                if counts.failed > 0 { verdict(L("超时"), counts.failed, DS.fail) }
+                if counts.untested > 0 { Text(L("未测试 \(counts.untested)")).foregroundStyle(DS.ink2) }
+            } else if total > 0 {
+                Text(L("尚未测试延迟")).foregroundStyle(DS.ink2)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(DS.label).monospacedDigit()
+    }
+    private func verdict(_ word: String, _ count: Int, _ tone: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(tone).frame(width: 6, height: 6)
+            Text("\(word) \(count)").foregroundStyle(DS.ink)
+        }
+    }
+}
+
+/// A source's nodes: a card before macOS 26.1, a section on the page after (its header and a
+/// hairline, no surface of its own).
+struct NodeSectionSurface: ViewModifier {
+    let card: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.glass() } else { content.padding(.bottom, 8) }
+    }
+}
+
 enum NodeSort: String, CaseIterable {
     case original, latency, name
     var title: String {
@@ -604,7 +778,7 @@ struct NodeRegionFilter: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 chip(nil, title: L("全部"), count: total)
                 ForEach(regions, id: \.code) { region in chip(region.code, title: Self.name(region.code), count: region.count) }
             }
@@ -617,13 +791,13 @@ struct NodeRegionFilter: View {
     private func chip(_ code: String?, title: String, count: Int) -> some View {
         let on = selection == code
         return Button { withAnimation(DS.spring) { selection = code } } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(title).font(DS.small)
                 Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.accent : DS.ink3)
             }
             .foregroundStyle(on ? DS.accent : DS.ink2)
             // The system control height and title size, level with the menus in its row.
-            .padding(.horizontal, 10).frame(height: DS.controlHeight)
+            .padding(.horizontal, 12).frame(height: DS.controlHeight)
             .background(on ? DS.accent.opacity(0.12) : DS.ink3.opacity(0.07), in: Capsule())
             .overlay(Capsule().strokeBorder(on ? DS.accent.opacity(0.3) : .clear, lineWidth: 0.75))
             .contentShape(Capsule())
@@ -640,13 +814,13 @@ struct NodeRegionMark: View {
     var body: some View {
         Group {
             if node.isChain || node.isSubscription {
-                Image(systemName: "link").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.accent)
+                Image(systemName: "link").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent)
             } else if let code = NodeRegion.code(for: node.displayName) {
                 Text(code).font(DS.regionCode).foregroundStyle(DS.ink2)
                     .frame(width: 26, height: 18)
                     .background(DS.ink3.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             } else {
-                Image(systemName: "globe").font(.system(size: 12)).foregroundStyle(DS.ink3)
+                Image(systemName: "globe").font(DS.footnote).foregroundStyle(DS.ink3)
             }
         }
         .frame(width: 30)
@@ -666,7 +840,7 @@ struct NodeDetailSheet: View {
     @State private var editingExternal = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: node.isSubscription ? "link" : node.external != nil ? "terminal" : "server.rack", title: node.displayName,
                         detail: node.isSubscription ? "订阅信息" : "节点连接信息")
             VStack(spacing: 12) {
@@ -886,7 +1060,7 @@ struct NodeSourceList: View {
             row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
             header("订阅")
             if subscriptions.isEmpty {
-                Text("暂无订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 6)
+                Text("暂无订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 8)
             }
             ForEach(subscriptions, id: \.self) { name in
                 let status = core.subscriptions.first { $0.group == name }
@@ -924,10 +1098,10 @@ struct NodeSourceList: View {
     private func row(_ source: NodeSource, icon: String, title: String, count: Int, detail: String? = nil, alert: Color? = nil) -> some View {
         let on = NodeSource(key: selection) == source
         return Button { withAnimation(DS.spring) { selection = source.key } } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 12, weight: .medium))
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(DS.footnote).fontWeight(.medium)
                     .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(subscriptionNodeLabel(title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     if let detail { Text(detail).font(DS.caption).foregroundStyle(alert ?? DS.ink3).lineLimit(1) }
                 }
@@ -935,7 +1109,7 @@ struct NodeSourceList: View {
                 if let alert, detail == nil { Circle().fill(alert).frame(width: 6, height: 6) }
                 Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            .padding(.horizontal, 12).frame(minHeight: 30).padding(.vertical, 3)
+            .padding(.horizontal, 12).frame(minHeight: 30).padding(.vertical, 4)
             .background { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.selectionFill(onCard: true)) } }
             .contentShape(Rectangle())
         }

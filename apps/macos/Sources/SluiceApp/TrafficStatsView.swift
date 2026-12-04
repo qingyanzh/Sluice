@@ -125,7 +125,7 @@ struct TrafficStatsView: View {
         }
         let peakDown = samples.map(\.down).max() ?? 0, peakUp = samples.map(\.up).max() ?? 0
         func item(_ title: String, _ value: String) -> some View {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(L(title)).font(DS.caption).foregroundStyle(DS.ink3)
                 Text(value).font(DS.labelStrong.monospacedDigit()).foregroundStyle(DS.ink)
             }
@@ -137,7 +137,7 @@ struct TrafficStatsView: View {
             item("下载峰值", "\(formatBytes(peakDown))/s")
             item("上传峰值", "\(formatBytes(peakUp))/s")
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 12).padding(.vertical, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .accessibilityElement(children: .combine)
     }
@@ -186,7 +186,7 @@ struct TrafficStatsView: View {
             }
         }
         // Leave room for the endpoint timestamp, including locales with AM/PM.
-        .padding(.trailing, 40)
+        .padding(.trailing, 32)
         .frame(height: 200)
         .overlay {
             if samples.isEmpty {

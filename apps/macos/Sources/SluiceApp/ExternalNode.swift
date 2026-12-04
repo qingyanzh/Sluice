@@ -150,7 +150,7 @@ struct ExternalNodeForm: View {
             Text("用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。Sluice 不检查程序的协议与兼容性。")
                 .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             SheetField(label: "节点名称", prompt: "例如 我的工具", text: $node.name)
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 12) {
                 SheetField(label: "程序", prompt: "/usr/local/bin/…", text: $node.exec)
                 Button("选择…", action: choose).glassButton()
             }
@@ -200,7 +200,7 @@ struct ExternalNodeSheet: View {
     var saved: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "terminal", title: "编辑外部程序节点", detail: "改动会用于所有配置")
             ExternalNodeForm(original: node, done: { saved(); dismiss() }, cancel: { dismiss() })
         }

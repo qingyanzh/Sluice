@@ -75,6 +75,11 @@ final class PageSnapshotTests: XCTestCase {
         }
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
+            // The route on the flat page, nothing folded (design-system.md 9.4).
+            ("activity-route", AnyView(ExitRouteCard(pane: .constant(.activity))
+                .environment(\.flatSurfaces, true).padding(.horizontal, DS.gutter).frame(width: 820, alignment: .top))),
+            // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
+            ("activity-conclusions", AnyView(Self.activityConclusions())),
             ("requests", AnyView(RequestsView())),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
@@ -195,7 +200,7 @@ final class PageSnapshotTests: XCTestCase {
                 group.members = ["HK", "DIRECT", "REJECT", "Proxy"]; return group }(), isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
             ("diagnostics", AnyView(SendDiagnosticsSheet())),
-            ("request-detail", AnyView(DashboardDetailPanel(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
+            ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
                 Text("UDP 与 HTTP/3").font(DS.label)
@@ -264,6 +269,33 @@ final class PageSnapshotTests: XCTestCase {
             nodes.append(node)
         }
         return GuardProtocolSummary(mode: .quic, nodes: nodes, ech: GuardPrivacyText.ech("proxy_https")).frame(width: width).padding(20)
+    }
+
+    /// The activity page's conclusion in each state `ActivitySummary` can reach.
+    @MainActor static func activityConclusions() -> some View {
+        func facts(_ state: Core.State, _ change: (inout ActivitySummary.Facts) -> Void = { _ in }) -> ActivitySummary.Facts {
+            var f = ActivitySummary.Facts(state: state, takingOver: true, takeoverTitle: "系统代理", hasNodes: true, network: .available,
+                                          mode: "规则判定", exit: "HK", profile: "Default", listening: "HTTP 7890 · SOCKS5 7891")
+            change(&f)
+            return f
+        }
+        let cases: [ActivitySummary.Facts] = [
+            facts(.running),
+            facts(.running) { $0.takingOver = false },
+            facts(.stopped) { $0.takingOver = false },
+            facts(.stopped) { $0.takingOver = false; $0.hasNodes = false },
+            facts(.running) { $0.problems = [("订阅“机场 A”将在 3 天后到期", false)] },
+            facts(.running) { $0.attention = ["订阅“机场 B”3 天后到期"] },
+            facts(.running) { $0.network = .unavailable },
+            facts(.stopped) { $0.proxyWithoutCore = true },
+            facts(.failed("端口 7890 已被其他程序占用")),
+        ]
+        return VStack(alignment: .leading, spacing: 28) {
+            ForEach(cases.indices, id: \.self) { index in
+                ConclusionHeader(summary: ActivitySummary.make(cases[index])) { EmptyView() }
+            }
+        }
+        .padding(DS.gutter).frame(width: 820, alignment: .leading)
     }
 
     /// The activity hero's state mark in every state, each in a hero card beside its title, and the

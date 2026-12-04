@@ -38,7 +38,7 @@ struct ApplicationVisibilitySettingsCard: View {
                     ApplicationVisibility(defaults: core.preferences).settingMenuBar($0).save(to: core.preferences)
                 })).labelsHidden().toggleStyle(.switch)
             }
-            Divider().padding(.leading, 64)
+            Divider().padding(.leading, 32)
             SettingsRow(icon: "dock.rectangle", title: "显示 Dock 图标", detail: "在 Dock 中显示 Sluice，方便打开主窗口") {
                 Toggle("显示 Dock 图标", isOn: Binding(get: { showDock }, set: {
                     ApplicationVisibility(defaults: core.preferences).settingDock($0).save(to: core.preferences)

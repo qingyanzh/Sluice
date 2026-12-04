@@ -46,12 +46,12 @@ struct ProxyServicePage: View {
                     }
                     if lan.allowLan {
                         SettingsRow(icon: "network", title: L("连接地址"), detail: L("在其他设备的代理设置里填写")) {
-                            VStack(alignment: .trailing, spacing: 6) {
+                            VStack(alignment: .trailing, spacing: 8) {
                                 if addresses.isEmpty {
                                     Text("没有局域网地址").font(DS.small).foregroundStyle(DS.ink3)
                                 }
                                 ForEach(addresses, id: \.self) { address in
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: 8) {
                                         ForEach(ports, id: \.0) { scheme, port in
                                             Button { copyText("\(address):\(port)") } label: {
                                                 Label("\(scheme) \(address):\(port)", systemImage: "doc.on.doc").monospacedDigit()
@@ -80,22 +80,35 @@ struct ProxyServicePage: View {
                 }
                 if lan.allowLan { LANDevicesSection() }
                 PageFootnote(text: String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
+                if #available(macOS 26.1, *), dirty {
+                    HStack {
+                        Spacer()
+                        Button(L("还原")) { load() }.glassButton().disabled(busy)
+                        Button(busy ? L("正在保存…") : L("保存")) { save() }.glassButton(prominent: true)
+                            .disabled(busy || lan.problem != nil || portProblem != nil)
+                    }
+                }
             }
             .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
             .pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: Pane.service.title, subtitle: Pane.service.subtitle) {
-                EmptyView()
-            } trailing: {
-                if dirty {
-                    Button(L("还原")) { load() }.glassButton().disabled(busy)
-                    Button(busy ? L("正在保存…") : L("保存")) { save() }.glassButton(prominent: true)
-                        .disabled(busy || lan.problem != nil || portProblem != nil)
+            if #available(macOS 26.1, *) {
+                PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+            } else {
+                PaneHeader(title: Pane.service.title, subtitle: Pane.service.subtitle) {
+                    EmptyView()
+                } trailing: {
+                    if dirty {
+                        Button(L("还原")) { load() }.glassButton().disabled(busy)
+                        Button(busy ? L("正在保存…") : L("保存")) { save() }.glassButton(prominent: true)
+                            .disabled(busy || lan.problem != nil || portProblem != nil)
+                    }
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
+                        Label(L("显示配置文件"), systemImage: "doc.text.magnifyingglass")
+                    }.glassButton().appHelp(core.configPath)
                 }
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
-                    Label(L("显示配置文件"), systemImage: "doc.text.magnifyingglass")
-                }.glassButton().appHelp(core.configPath)
             }
         }
         .disabled(!core.canChangeProfile && !busy)
@@ -104,13 +117,23 @@ struct ProxyServicePage: View {
         .onChange(of: core.summary.httpListen) { if !dirty { load() } }
     }
 
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        PageItem("service.reveal") {
+            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
+                Label("显示配置文件", systemImage: "doc.text.magnifyingglass")
+            }
+            .actionHelp("显示配置文件", detail: "在访达中显示当前配置文件")
+        }
+    }
+
     // MARK: parts
 
     private var hero: some View {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        return HStack(alignment: .center, spacing: 14) {
+        return HStack(alignment: .center, spacing: 16) {
             IconTile(symbol: lan.allowLan ? "wifi" : "laptopcomputer", on: on, size: 44)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(on ? (lan.allowLan ? L("本机与局域网设备可以连接") : L("只接受本机连接")) : L("代理服务未运行"))
                     .font(DS.title).heroPrimary()
                 Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))

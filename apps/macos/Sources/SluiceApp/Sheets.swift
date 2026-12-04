@@ -18,7 +18,7 @@ struct SheetHeader: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: icon, on: true, size: 30)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(L(title)).font(DS.sheetTitle)
                 Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
@@ -158,7 +158,7 @@ struct SheetPicker<Value: Hashable>: View {
 
     var body: some View {
         let current = choices.first { $0.value == selection }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let label { SheetLabel(label) }
             if choices.contains(where: { $0.detail != nil }) {
                 Button { listing.toggle() } label: { well(current) }
@@ -177,11 +177,11 @@ struct SheetPicker<Value: Hashable>: View {
 
     private func well(_ current: SheetChoice<Value>?) -> some View {
         HStack(spacing: 8) {
-            if let icon = current?.icon { Image(systemName: icon).font(.system(size: 12)).foregroundStyle(DS.accent) }
+            if let icon = current?.icon { Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.accent) }
             Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
                 .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+            Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
         }
         .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
         .sheetWell(focused: focused)
@@ -229,7 +229,7 @@ struct SheetField: View {
     @Binding var text: String
     var multiline = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             SheetLabel(label)
             Group {
                 if multiline {
@@ -246,7 +246,7 @@ struct SheetField: View {
             }
             .textFieldStyle(.plain)
             .font(DS.label)
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .sheetWell(focused: focused)
         }
     }
@@ -289,7 +289,7 @@ struct AddNodeSheet: View {
     @State private var way = Way.paste
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "server.rack", title: "添加节点",
                         detail: way == .paste ? "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用"
                                               : "运行自己的代理程序作为节点。节点存入节点库，由所有配置共用")
@@ -305,14 +305,14 @@ struct AddNodeSheet: View {
     }
 
     private var pasteForm: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .bottom) {
                 SheetField(label: "节点", prompt: "例如 trojan://… 或 HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=…",
                            text: $input, multiline: true)
                 Button("从文件读取…", action: chooseFile).glassButton()
             }
             if let result {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !result.added.isEmpty {
                         Label { Text(String(format: L("已添加 %lld 个：%@"), result.added.count, result.added.prefix(8).joined(separator: L("、")))).font(DS.small) }
                             icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
@@ -381,7 +381,7 @@ struct AddSubscriptionSheet: View {
     private var checked: Bool { preview?.url == url.trimmingCharacters(in: .whitespaces) && preview?.userAgent == userAgent.trimmingCharacters(in: .whitespaces) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "link", title: "添加订阅", detail: "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
@@ -398,7 +398,7 @@ struct AddSubscriptionSheet: View {
             }
             if let preview, checked {
                 let status = preview.status
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.smallStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
                     if let used = status.used, let total = status.total {
                         Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.small).foregroundStyle(DS.ink2)
@@ -462,7 +462,7 @@ struct SheetChoiceList<Value: Hashable>: View {
                 Button { choose(choice.value) } label: {
                     HStack(alignment: .top, spacing: 12) {
                         IconTile(symbol: choice.icon ?? "circle", on: on, size: 30).frame(width: 30, height: 30)
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(L(choice.title)).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
                             if let detail = choice.detail {
                                 Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2)
@@ -470,10 +470,10 @@ struct SheetChoiceList<Value: Hashable>: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                        Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold)
                             .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                     .rowHighlight(selected: on, hovering: hovered == index, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .contentShape(Rectangle())
                 }

@@ -305,6 +305,9 @@ struct SluiceApp: App {
         }
         .defaultSize(width: 1120, height: 860)
         .windowResizability(.contentMinSize)
+        // Finder's toolbar: icon items the system draws, their names under them when the
+        // toolbar shows text (right-click the toolbar to choose) (docs/design-system.md 6.1).
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandGroup(replacing: .appSettings) { SettingsWindowButton() }

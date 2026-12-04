@@ -170,13 +170,16 @@ struct RoutingLog: Equatable {
     /// `plain` drops every hue: the log reads in ink and greys only.
     func attributed(size: CGFloat = 12, plain: Bool = false) -> NSAttributedString {
         let out = NSMutableAttributedString()
+        // The log table (`plain`) sets words in the proportional face and only machine values
+        // (the target, a rule's value) in monospaced (design-system.md 6.2).
+        let words = NSFont.systemFont(ofSize: plain ? 13 : size) // TODO(type): system text style
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         // Grey parts in medium: regular monospaced glyphs in ink2/ink3 read as hairlines.
         let quiet = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
         let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         // Names (an app, a policy) are words, not code: the text face, which also carries Chinese
         // at its proper weight instead of a thin fallback inside the monospaced face.
-        let name = NSFont.systemFont(ofSize: size, weight: .medium)
+        let name = NSFont.systemFont(ofSize: size, weight: .medium) // TODO(type): system text style
         func add(_ text: String, _ color: Color, bold: Bool = false) {
             let font = bold ? strong : (color == DS.ink ? regular : quiet)
             out.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(color)]))
@@ -187,17 +190,22 @@ struct RoutingLog: Equatable {
         // A small dot (about half the text height) centred on the line, as `OutboundTag` draws
         // it; the monospaced "●" at full size reads as a blot beside the names.
         func dot(_ color: Color) {
-            out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5),
+            out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5), // TODO(type): system text style
                 .foregroundColor: NSColor(color), .baselineOffset: size * 0.2]))
             add(" ", DS.ink3)
         }
-        if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink3) }
+        func addWords(_ text: String, _ color: Color) {
+            out.append(NSAttributedString(string: text, attributes: [.font: words, .foregroundColor: NSColor(color)]))
+        }
+        if plain {
+            if let network { addWords(network + "  ", DS.ink3) }
+        } else if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink3) }
         add(target, DS.ink, bold: true)
-        if let process { add("  ", DS.ink3); addName(AppNames.display(process), DS.ink2) }
+        if let process { add("  ", DS.ink3); if plain { addWords(AppNames.display(process), DS.ink2) } else { addName(AppNames.display(process), DS.ink2) } }
         add("   ", DS.ink3)
         let category = Semantic.ruleType(ruleType)
         if !plain && category != DS.ink2 { dot(category) }
-        add(ruleType, DS.ink2)
+        if plain { addWords(ruleType, DS.ink2) } else { add(ruleType, DS.ink2) }
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
         if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink3) }

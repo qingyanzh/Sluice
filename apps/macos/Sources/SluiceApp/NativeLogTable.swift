@@ -109,9 +109,10 @@ struct NativeLogTable: NSViewRepresentable {
             if let routing = RoutingLog(line.message) { return routing.attributed(plain: true) }
             let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
             let level = LogLevel(line.level)
+            // Prose in the system's proportional face, as Finder and Claude set text; machine
+            // values keep their place inside it (design-system.md 6.2).
             return NSAttributedString(string: text, attributes: [
-                // Grey debug lines in medium, so they stay legible; errors in medium too.
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: level == .error || level == .debug ? .medium : .regular),
+                .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
                 .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
         }
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
@@ -124,18 +125,22 @@ struct NativeLogTable: NSViewRepresentable {
             switch column.identifier.rawValue {
             case "time":
                 cell.setText(NSAttributedString(string: line.time, attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(DS.ink3)]))
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular), .foregroundColor: NSColor(DS.ink2)]))
                 cell.textField?.alignment = .left
             case "level":
-                // Every line names its level. Information and debug read in a quiet regular weight
-                // with no wash; anything above reads in its own colour on a light wash of it
-                // (warning amber, error red, Sluice's own messages sapphire).
-                let quiet = level == .info || level == .debug
-                cell.setText(NSAttributedString(string: level.label, attributes: [
-                    .font: NSFont.systemFont(ofSize: 11.5, weight: quiet ? .medium : .semibold),
-                    .foregroundColor: NSColor(quiet ? DS.ink3 : level.color)]))
+                // Every line names its level in quiet grey; only a warning or an error carries a
+                // colour, as a dot and its word: colour means a state (design-system.md 6.4).
+                let severity = LogSeverity(level: line.level)
+                let text = NSMutableAttributedString()
+                if let tint = severity.tint {
+                    text.append(NSAttributedString(string: "●  ", attributes: [.font: NSFont.systemFont(ofSize: 7), // TODO(type): system text style
+                        .foregroundColor: tint, .baselineOffset: 2]))
+                }
+                text.append(NSAttributedString(string: level.label, attributes: [
+                    .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
+                    .foregroundColor: severity.tint ?? NSColor(DS.ink2)]))
+                cell.setText(text)
                 cell.textField?.alignment = .left
-                cell.tone = quiet ? nil : NSColor(level.color)
             default:
                 cell.setText(messageText(line))
                 cell.textField?.alignment = .left
@@ -150,7 +155,6 @@ struct NativeLogTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let view = LogRowView()
             view.shaded = row % 2 == 1
-            view.tint = lines.indices.contains(row) ? LogSeverity(level: lines[row].level).tint : nil
             return view
         }
         private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
@@ -245,14 +249,15 @@ final class LogHeaderCell: NSTableHeaderCell {
     /// From a column's edge to its text, in cells and header alike.
     static let inset: CGFloat = 12
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        NSColor(DS.surface).setFill(); cellFrame.fill()
+        // Opaque in the page's own colour: rows scrolling under it never show through.
+        NSColor(DS.page).setFill(); cellFrame.fill()
         NSColor.labelColor.withAlphaComponent(0.08).setFill()
         NSRect(x: cellFrame.minX, y: cellFrame.maxY - 1, width: cellFrame.width, height: 1).fill()
         drawInterior(withFrame: cellFrame, in: controlView)
     }
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         let title = NSAttributedString(string: stringValue, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor(DS.ink2)])
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(DS.ink2)]) // TODO(type): system text style
         let size = title.size()
         // The table's half cell spacing (5) plus the cell inset.
         title.draw(at: NSPoint(x: cellFrame.minX + 5 + Self.inset, y: cellFrame.midY - size.height / 2))
@@ -310,8 +315,6 @@ final class LogCell: NSTableCellView {
 private final class LogRowView: NSTableRowView {
     /// Every other row a shade darker, so long lines are easy to follow across.
     var shaded = false
-    /// Warnings and errors: the faintest wash of their colour across the row.
-    var tint: NSColor?
     /// Always the strong selection, so the cells switch to white text (`LogCell`).
     override var isEmphasized: Bool { get { true } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
@@ -323,6 +326,5 @@ private final class LogRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         if shaded { NSColor(DS.zebra).setFill(); bounds.fill() }
-        if let tint { tint.withAlphaComponent(0.05).setFill(); bounds.fill() }
     }
 }

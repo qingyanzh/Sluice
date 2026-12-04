@@ -7,7 +7,7 @@
 VM=${SLUICE_VM:-sluice-test}
 # The untouched copy `prepare.sh` leaves behind; `run-t86.sh --fresh` starts from it.
 VM_CLEAN=${SLUICE_VM_CLEAN:-$VM-clean}
-VM_IMAGE=${SLUICE_VM_IMAGE:-ghcr.io/cirruslabs/macos-tahoe-base:latest}
+VM_IMAGE=${SLUICE_VM_IMAGE:-ghcr.io/cirruslabs/macos-golden-gate-base:latest}
 VM_MEMORY_GB=${SLUICE_VM_MEMORY_GB:-20}
 VM_CPUS=${SLUICE_VM_CPUS:-10}
 VM_DISK_GB=${SLUICE_VM_DISK_GB:-80}

@@ -70,7 +70,7 @@ struct InsertionMarker: View {
                 .frame(width: 8, height: 8)
             Capsule().fill(DS.accent).frame(height: 2)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .frame(height: ReorderSlot.height)
         .accessibilityHidden(true)
     }
@@ -88,7 +88,7 @@ struct ReorderPreview: View {
             Text(verbatim: title).font(DS.code).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
             if count > 1 {
                 Text(String(format: L("%lld 条"), count)).font(DS.captionStrong.monospacedDigit()).foregroundStyle(.white)
-                    .padding(.horizontal, 6).frame(height: 18).background(Capsule().fill(DS.accent))
+                    .padding(.horizontal, 8).frame(height: 18).background(Capsule().fill(DS.accent))
             }
         }
         .padding(.horizontal, 12).frame(height: 32)

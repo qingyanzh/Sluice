@@ -123,7 +123,11 @@ enum SnapshotBaseline {
         guard let folder = liveFolder, let screen = NSScreen.main else { return }
         window.title = name
         window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 40))
-        window.orderFrontRegardless()
+        // Active, as the user sees it: an inactive window draws the accent grey, which hid
+        // solid-blue segments and toggles from every review until a user's screenshot showed them.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

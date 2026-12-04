@@ -1,0 +1,62 @@
+import XCTest
+@testable import SluiceApp
+
+/// The request inspector's decision chain (`RequestDecision`), a pure reading of the recorded
+/// request and the groups as they are now.
+final class RequestDecisionTests: XCTestCase {
+    private func row(_ fields: String) throws -> DashboardRequest {
+        let json = #"{"id":7,"time_ms":1000,"end_ms":2000,"network":"tcp","target":"api.openai.com:443""# + fields + "}"
+        return DashboardRequest(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
+    }
+    private func group(_ name: String, _ type: String, _ selected: String, _ options: [String]) -> PolicyGroup {
+        PolicyGroup(group: name, type: type, selected: selected, options: options.map { GroupOption(name: $0, latencyMs: nil) })
+    }
+
+    func testAManualGroupLeadsToItsNodeAndOffersItsMembers() throws {
+        let request = try row(#","rule":"DOMAIN-SUFFIX,openai.com","policy":"AI","outbound":"US","remote":"us.example.com:443""#)
+        let decision = RequestDecision.make(request, groups: [group("AI", "select", "US", ["US", "JP"])])
+        XCTAssertEqual(decision.ruleTitle, "openai.com")
+        XCTAssertEqual(decision.groups.map(\.name), ["AI"])
+        XCTAssertNil(decision.groups[0].nowSelected)
+        XCTAssertEqual(decision.groups[0].choices, ["US", "JP"])
+        XCTAssertEqual(decision.ending, .node("US"))
+        XCTAssertEqual(decision.server, "us.example.com:443")
+    }
+
+    func testNestedGroupsAreFilledInOnlyWhenTheCurrentChoicesReachTheRecordedNode() throws {
+        let request = try row(#","rule":"FINAL","policy":"Proxy","outbound":"HK","remote":"hk.example.com:8388""#)
+        let groups = [group("Proxy", "select", "Auto", ["Auto", "HK", "JP"]), group("Auto", "url-test", "HK", ["HK", "JP"])]
+        let decision = RequestDecision.make(request, groups: groups)
+        XCTAssertEqual(decision.groups.map(\.name), ["Proxy", "Auto"])
+        XCTAssertEqual(decision.groups.map(\.took), ["Auto", "HK"])
+        XCTAssertNil(decision.groups[0].nowSelected, "Proxy did lead to Auto")
+        XCTAssertEqual(decision.ruleTitle, L("最终规则"))
+
+        // Auto picks JP now: the path no longer reaches HK, so the chain stays as recorded and
+        // Proxy says what it picks now.
+        let moved = [groups[0], group("Auto", "url-test", "JP", ["HK", "JP"])]
+        let recorded = RequestDecision.make(request, groups: moved)
+        XCTAssertEqual(recorded.groups.map(\.name), ["Proxy"])
+        XCTAssertEqual(recorded.groups[0].nowSelected, "Auto")
+    }
+
+    func testDirectAndRefusedRequestsEndWithoutANode() throws {
+        let direct = RequestDecision.make(try row(#","rule":"IP-CIDR,192.168.0.0/16","policy":"DIRECT","outbound":"DIRECT","remote":"192.168.64.1:80""#), groups: [])
+        XCTAssertEqual(direct.ending, .direct)
+        XCTAssertTrue(direct.groups.isEmpty)
+        XCTAssertEqual(direct.server, "192.168.64.1:80")
+
+        let refused = try row(#","rule":"DOMAIN,ads.example","policy":"REJECT","outbound":"REJECT""#)
+        let decision = RequestDecision.make(refused, groups: [])
+        XCTAssertEqual(decision.ending, .reject)
+        XCTAssertNil(decision.server)
+        XCTAssertEqual(RequestDecision.verdict(refused, httpStatus: nil, httpFailed: false), .refused)
+    }
+
+    func testTheVerdictReadsTheRecordedOutcome() throws {
+        let done = try row(#","rule":"FINAL","policy":"DIRECT","outbound":"DIRECT""#)
+        XCTAssertEqual(RequestDecision.verdict(done, httpStatus: nil, httpFailed: false), .done)
+        XCTAssertEqual(RequestDecision.verdict(done, httpStatus: 404, httpFailed: false), .httpError(404))
+        XCTAssertEqual(RequestDecision.verdict(done, httpStatus: nil, httpFailed: true), .failed)
+    }
+}

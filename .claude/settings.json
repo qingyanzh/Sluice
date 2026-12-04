@@ -1,16 +1,5 @@
 {
   "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/scripts/ui/gate.py\"",
-            "timeout": 20
-          }
-        ]
-      }
-    ],
     "SessionStart": [
       {
         "hooks": [

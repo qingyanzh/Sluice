@@ -142,7 +142,7 @@ struct Sidebar: View {
                 // The profile row also carries whether Sluice is running; search is in the
                 // toolbar (⌘K), so the sidebar holds only where to go.
                 ProfileSwitcher(draft: draft, pane: $pane)
-                    .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 6)
+                    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
             }
             // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
             // own rows: same icons, type, spacing and sliding selection pill as before.
@@ -160,7 +160,7 @@ struct Sidebar: View {
                             }
                             row(p)
                         }
-                        .listRowInsets(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 4))
+                        .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                     }
@@ -173,23 +173,29 @@ struct Sidebar: View {
             .scrollContentBackground(.hidden)
             // A short window scrolls the list; the indicator shows there is more below.
             .scrollIndicators(.automatic)
+            // The takeover switches belong to the whole window: at the foot of the sidebar, the
+            // same place on every page (docs/design-system.md 3, user decision 2026-12-04).
+            if SidebarTakeover.shown {
+                Divider().opacity(0.5).padding(.horizontal, 16)
+                SidebarTakeover()
+            }
             // The pages scroll above; the windows below stay put, set off by a hairline.
-            Divider().opacity(0.5).padding(.horizontal, 14)
+            Divider().opacity(0.5).padding(.horizontal, 16)
             // The panel window is a labelled row like the pages above it, then settings; the
             // same gap between rows as the list.
             VStack(spacing: 2) {
                 Button { openWindow(id: "advanced") } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 13, weight: .regular))
+                            .font(DS.body)
                             .foregroundStyle(DS.ink.opacity(0.78))
                             .frame(width: 20, height: 20)
                         Text("高级配置").font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                        Image(systemName: "arrow.up.forward.square").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
                     }
                     .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
                     .background {
                         if advancedHovered {
                             Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -204,15 +210,15 @@ struct Sidebar: View {
                 Button { openWindow(id: "dashboard") } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "rectangle.split.3x1")
-                            .font(.system(size: 13, weight: .regular))
+                            .font(DS.body)
                             .foregroundStyle(DS.ink.opacity(0.78))
                             .frame(width: 20, height: 20)
                         Text("面板").font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.forward.square").font(.system(size: 11, weight: .medium)).foregroundStyle(DS.ink3)
+                        Image(systemName: "arrow.up.forward.square").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
                     }
                     .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
                     .background {
                         if panelHovered {
                             Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -227,14 +233,14 @@ struct Sidebar: View {
                 // Settings open in their own window, as in every Mac app (⌘,).
                 Button { openWindow(id: "settings") } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: Pane.pinned.icon).font(.system(size: 13, weight: .regular))
+                        Image(systemName: Pane.pinned.icon).font(DS.body)
                             .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
                         Text(Pane.pinned.title).font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
                         Text("⌘,").font(DS.caption).foregroundStyle(DS.ink3)
                     }
                     .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 10).frame(height: DS.navigationRowHeight)
+                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
                     .background {
                         if settingsHovered {
                             Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -247,7 +253,7 @@ struct Sidebar: View {
                 .accessibilityLabel("设置")
             }
             // Icons line up with the list rows above (the list insets its rows a little more).
-            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 6).padding(.bottom, 10)
+            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 8).padding(.bottom, 12)
         }
         .padding(.top, 4)
         // The page's warm white washed over the sidebar glass, so the two read as one window.
@@ -300,12 +306,12 @@ struct SidebarSelection: View {
         if scheme == .dark {
             shape.fill(Color.white.opacity(0.10))
                 .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 3) }
+                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 4) }
         } else {
             Color.clear
                 .wellSurface(DS.selectionOnPage, in: shape)
                 .overlay(shape.strokeBorder(DS.rimTop, lineWidth: 0.5))
-                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 3) }
+                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 4) }
                 .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
         }
     }
@@ -351,22 +357,30 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
     @State private var pageWidth: CGFloat = .infinity
+    /// The toolbar shows names under the icons (the user's right-click choice).
+    @State private var toolbarShowsText = false
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
+    /// The page on screen has its own toolbar search (`PageHasToolbarSearch`).
+    @State private var pageHasSearch = false
+    /// The page on screen declares the whole toolbar row (`PageOwnsToolbar`).
+    @State private var pageOwnsToolbar = false
     @State private var keptPanes: [Pane] = []
     @AppStorage("appearance") private var appearance = Appearance.system
 
     /// System Proxy and Enhanced Mode, each with its own control surface.
     private var topPills: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             // Notices sit beside the modes, off the pages, so every page keeps one control row.
             // Below this width the words would push the modes into the overflow menu.
-            Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
-                Image(systemName: "magnifyingglass")
+            if !pageHasSearch {
+                Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(SecondaryCapsuleStyle(compact: true))
+                .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+                .accessibilityLabel("搜索与命令")
             }
-            .buttonStyle(SecondaryCapsuleStyle(compact: true))
-            .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
-            .accessibilityLabel("搜索与命令")
             NoticeStrip(events: core.events, compact: pageWidth < 1000)
                 .frame(maxWidth: pageWidth < 1000 ? nil : 280, alignment: .trailing)
             modePills
@@ -431,9 +445,6 @@ struct MainView: View {
                 }
         } detail: {
             VStack(spacing: 0) {
-                if core.networkHealth.needsAttention, core.networkHealthAnnounced {
-                    NetworkHealthNotice().padding(.horizontal, DS.gutter).padding(.top, 10)
-                }
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -486,18 +497,19 @@ struct MainView: View {
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
             .background(Backdrop().ignoresSafeArea())
-            .toolbar {
-                if #available(macOS 26, *) {
-                    // Pushed to the trailing edge, where they sat before.
-                    ToolbarSpacer(.flexible)
-                    ToolbarItem(placement: .primaryAction) { topPills }.sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .primaryAction) { topPills }
-                }
-            }
+            // Each control in the system's own toolbar chrome, the takeover switches last, at the
+            // far right (docs/design-system.md 6.1); a page with its own items declares the row.
+            .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar, commandSearch: !pageHasSearch,
+                                        takeover: (pane ?? .activity) == .activity,
+                                        openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } },
+                                        legacy: AnyView(topPills)))
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
+            .onPreferenceChange(PageHasToolbarSearch.self) { if pageHasSearch != $0 { pageHasSearch = $0 } }
+            .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
+            .environment(\.toolbarShowsText, toolbarShowsText)
+            .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
         }
         .overlay { UndoToast() }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }

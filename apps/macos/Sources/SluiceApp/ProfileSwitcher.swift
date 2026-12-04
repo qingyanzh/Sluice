@@ -79,11 +79,11 @@ struct ProfileSwitcher: View {
 
     var body: some View {
         Button { open.toggle() } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 ProfileBadge(kind: kind)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(active).font(DS.navigationSelected).lineLimit(1).foregroundStyle(DS.ink)
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         if core.networkHealth.needsAttention {
                             Circle().fill(DS.warn).frame(width: 6, height: 6)
                         } else {
@@ -103,10 +103,10 @@ struct ProfileSwitcher: View {
                 if core.switchingProfile != nil {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
                 }
             }
-            .padding(.leading, 10).padding(.trailing, 10).frame(height: 40)
+            .padding(.leading, 12).padding(.trailing, 12).frame(height: 40)
             .background {
                 // The switcher is also the entry to the profile page: selected while it is open.
                 if pane == .profile { SidebarSelection() }
@@ -145,7 +145,7 @@ struct ProfileSwitcher: View {
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("配置").font(DS.captionStrong).foregroundStyle(DS.ink3).padding(.horizontal, 10).padding(.bottom, 4)
+            Text("配置").font(DS.captionStrong).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.bottom, 4)
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(core.profileNames, id: \.self) { name in
@@ -157,25 +157,25 @@ struct ProfileSwitcher: View {
                             }
                             Spacer(minLength: 8)
                             if core.switchingProfile == name { ProgressView().controlSize(.small) }
-                            else if name == active { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(DS.accent) }
+                            else if name == active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent) }
                         }
                     }
                 }
             }
             .frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
-            Divider().padding(.vertical, 6)
+            Divider().padding(.vertical, 8)
             PopoverRow(enabled: true, action: { open = false; creating = .smart }) {
-                Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.accent).frame(width: 24)
+                Image(systemName: "plus").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent).frame(width: 24)
                 Text("新建配置…").font(DS.label).foregroundStyle(DS.ink)
                 Spacer()
             }
             PopoverRow(enabled: true, action: { open = false; withAnimation(DS.spring) { pane = .profile } }) {
-                Image(systemName: "folder").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2).frame(width: 24)
+                Image(systemName: "folder").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 24)
                 Text("管理配置…").font(DS.label).foregroundStyle(DS.ink)
                 Spacer()
             }
         }
-        .padding(10).frame(width: 280)
+        .padding(12).frame(width: 280)
     }
 
     private func request(_ name: String) {
@@ -204,8 +204,8 @@ struct PopoverRow<Content: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) { content }
-                .padding(.horizontal, 10).frame(minHeight: 30).padding(.vertical, 3)
+            HStack(spacing: 12) { content }
+                .padding(.horizontal, 12).frame(minHeight: 30).padding(.vertical, 4)
                 .background {
                     if hovered && enabled {
                         RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).fill(Color.primary.opacity(0.06))
