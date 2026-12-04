@@ -199,9 +199,19 @@ def analyse(base: str) -> dict:
     covered = set().union(*(fx["nodes"] for fx in all_fixtures)) if all_fixtures else set()
     uncovered = [f"{graph.nodes[n][4]}（{graph.nodes[n][0].split('/')[-1]}:{graph.nodes[n][1]}）" for n in changed_views if n not in covered]
     changed_ui = sorted({graph.nodes[n][0] for n in changed_views})
-    # Copy: wording the diff removed but that is still written somewhere else.
-    added_text = {s for line in added for s in CHINESE_LITERAL.findall(line)}
-    removed_text = {s for line in removed for s in CHINESE_LITERAL.findall(line)} - added_text
+    # Copy: wording the diff removed but that is still written somewhere else. Only interface
+    # text counts: not the DEBUG-only Xcode previews (`Previews/`), not comments, and not the
+    # command palette's search keywords (`keywords:`), which are matched, never shown.
+    copy_files = [f for f in files if "/Previews/" not in f]
+    copy_added, copy_removed, _ = diff_lines(base, copy_files) if copy_files else ([], [], {})
+
+    def interface(line: str) -> str:
+        if line.lstrip().startswith("//"):
+            return ""
+        return re.sub(r'keywords:\s*"[^"]*"', "", line)
+
+    added_text = {s for line in copy_added for s in CHINESE_LITERAL.findall(interface(line))}
+    removed_text = {s for line in copy_removed for s in CHINESE_LITERAL.findall(interface(line))} - added_text
     stale = []
     for phrase in sorted(removed_text):
         if len(phrase) < 2:
