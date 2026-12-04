@@ -2,9 +2,9 @@
 
 本文分五部分：自动化测试覆盖了什么、手工测试的环境和夹具、发版前必须在真机上手工验证的项目、验证边界，以及开发机的测试命令、约束、环境的坑与代码审查方法。验证等级的说法见 `engineering.md` 第 2 节。能用自动化测试覆盖的行为不在手工清单里重复列出。
 
-源码列写“文件 · 符号”（类型.成员或函数名），不写行号；移动或重命名代码时同步更新。手工清单的“结果”栏在每次发版前执行后填写结果和日期，未执行的保持空白，不以编译、扫描或帮助输出代替。
+源码列写“文件 · 符号”（类型.成员或函数名），不写行号；移动或重命名代码时同步更新。手工清单的“结果”栏在专用机上执行后填写结果和日期，未执行的保持空白，不以编译、扫描或帮助输出代替。到 2026-12-04 还没有专用机，全部未执行；发布时按 `engineering.md` 第 9 节把相关项作为未验证项交用户决定。
 
-本轮归属/生命周期回归：`TokenLoginTests`、`TokenUsageTests` 验证旧聚合多账号、磁盘日志保留时重启、未知证据稳定、workspace 冲突、续接副本排序、Codex 截去累计前缀与事件重数；`ClaudeRestoreLifetimeTests` 用挂起点和临时目录验证 stop 后无延迟动作、旧代退出前不开始新 key、检查进程后取消不会写身份或移动目录。H2 的 `config::tests::h2_switch_is_a_strict_boolean` 和 `yaml_nodes::tests::h2_options_are_typed_and_unknown_keys_are_reported` 覆盖严格类型及报告/往返。仅本地夹具，未运行真实账号切换。
+归属与生命周期回归：`TokenLoginTests`、`TokenUsageTests` 验证旧聚合多账号、磁盘日志保留时重启、未知证据稳定、workspace 冲突、续接副本排序、Codex 截去累计前缀与事件重数；`ClaudeRestoreLifetimeTests` 用挂起点和临时目录验证 stop 后无延迟动作、旧代退出前不开始新 key、检查进程后取消不会写身份或移动目录。H2 的 `config::tests::h2_switch_is_a_strict_boolean` 和 `yaml_nodes::tests::h2_options_are_typed_and_unknown_keys_are_reported` 覆盖严格类型及报告/往返。仅本地夹具，未运行真实账号切换。
 
 ## 1. 自动化测试
 
@@ -86,15 +86,14 @@ Muse 云电脑的完整执行顺序、源码身份、Linux 采样适配及独立
 
 Rust单元测试的电源适配器使用确定的awake输入，避免宿主显示器/Power Nap阻塞回环后台夹具；`netstate::tests::isolated_background_work_does_not_wait_for_the_hosts_display`验证实际等待及显式dark门闸。正式二进制仍经IOKit读取电源，真实睡眠/暗唤醒按专用机验收；不能用单元替代。启动刷新取消夹具的listener.accept有2秒截止，不允许无界挂起。
 
-**当前覆盖口径（2026-12-02 校准）**：以下是不同源码/二进制和用例集合的证据，不相加成一个“全部协议通过”。本轮新增完整协议批次与早期截图批次分开记账，最新结果见development.md开发记录。
+**当前覆盖**：不同源码、二进制与用例集合的证据分开记，不相加成“全部协议通过”。每批的身份、逐项结果与失败经过在 `dev-log.md`。
 
-| 证据 | 已验证范围 | 不能据此声称 |
+| 证据 | 结果 | 不能据此声称 |
 | --- | --- | --- |
-| macOS 2026-12-02，内核 SHA-256 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` | 两轮各 140 PASS；SSR、用户态 WireGuard/MASQUE、TrustTunnel、v2ray-plugin 等已补；该矩阵内 Snell 4/5 缺本机参考 | 优先级 1、2 修改后的工作区已重跑；Hysteria v1、juicity、sing-box 服务端的 sing-mux 或 Brutal 吞吐已由这 140 项覆盖 |
-| AnyTLS UDP 追加重复关联 | 有超时及逐包证据，官方客户端源码对照不启动 Sluice 也复现 | 稳定性已通过，或已排除独立内核问题；仍待独立 Linux 复核 |
-| 此前 Linux 138/138 | 仅证明下述历史批次与当时的参考集合 | 本轮源码、Linux 专用网络拓扑或公网环境已验收 |
-| 本轮已提交源码2.1.9，当前内核身份见 `dev-log.md` | 最终两轮159行：153PASS/4FAIL/2缺参考、152PASS/5FAIL/2缺参考；H1/MASQUE正负及隔离后WG通过 | 所有协议稳定性已过；juicity大包与其他UDP/并发异常仍待结案，完整失败见development.md |
-| 当前工作区 | 最新本地单元、API 与生命周期回归见 `dev-log.md` | 单元夹具等同独立参考互通、原生 NE 或 24/72 小时长跑 |
+| 当前源码（内核 `89c34c5f…`，与 `1e9b105` 同源），macOS，2026-12-03 | 有效一轮 155 通过、2 失败（juicity 参考端把 4096 字节截到 2048）、2 缺参考（Snell 4/5） | 稳定性已过：UDP32 首包丢失、SS2022→TUIC 超时等历史失败只是这一轮未复现，未结案（`development.md` 待办第 2 项） |
+| AnyTLS UDP 重复关联 | 超时有逐包证据；不启动 Sluice 的官方客户端对照也复现 | 已排除内核问题；待独立 Linux 复核 |
+| 历史批次：Linux 138/138（更早）、macOS 140/140（12-02，内核 `bdb004a0…`） | 只证明当时的源码与参考集合 | 当前源码已在 Linux 或公网环境验证 |
+| 当前工作区的单元、API 与生命周期回归 | 见 `dev-log.md` 最新一条 | 等同独立参考互通、原生 NE 或 24/72 小时长跑 |
 
 服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
 
@@ -117,7 +116,6 @@ SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上�
 `inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
 SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒仍可持续下行且该目标保留在连接列表，再隔31秒仍在列，关闭后不再回包，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
 
-早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `dev-log.md`，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 
 模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。地区筛选不证明公网服务解锁。H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。
 
@@ -137,13 +135,9 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 
 真实订阅输入是权限 `0600` 的 URL JSON 数组，输出只写来源编号和节点编号，不写真实 URL、节点名或凭据。每个来源独立缓存并逐节点选择，验证 HTTPS 内容、1 MiB 下载和并发；来源的 `udp=false` 如实保留，不把禁用 UDP 计作成功转发。JSON 出站可另用 sing-box 原始配置对照；其官方版本不接受供应商自定义 AnyTLS `padding_scheme` 时，对照会明确记录去掉该扩展，不能据此声称完整配置被无损转换。测试后停止所属进程、删除私有临时配置，并比较网关 PID/健康、监听、路由和防火墙基线。
 
-**macOS 本机对照（2026-11-27）**：用 Homebrew 的 Xray 26.11.9、mihomo 1.19.34、Hysteria 2.13.0 作参考实现（`--tools` 目录放这三个程序的链接），去掉 REALITY 与 Vision 的 57 个用例中 55 个通过。本次新增并通过真实服务端互通：VMess TCP + HTTP 头伪装（Xray `tcpSettings.header`，`vmess-http-header`）、sing-mux 的 h2mux、smux、带填充三种（mihomo Shadowsocks 监听）和 VMess + sing-mux（mihomo），mieru TCP 与会话内 UDP（mihomo `type: mieru` 监听）以及错误密码被拒。两个未通过的是环境原因：`ssh-openssh` 在 macOS 上以普通用户运行的 sshd 无法切换到测试用户（认证已成功）；`snell-v2-obfs-tls` 三次中两次通过，失败的一次 TCP 已通过、出错在测试源站。macOS 自带的 Python 3.9（LibreSSL）不能要求 TLS 1.3，REALITY 用例在它上面必然失败并会拖住测试源站，要在本机跑 REALITY 需另装 Python。Hysteria v1、juicity、sing-box 服务端本机没有，仍只在 CI 的 interop 任务或 Linux 矩阵里验证。
 
-**macOS 本轮复核（2026-12-01，本地未发布）**：使用支持 TLS1.3 的 Python 3.13 与按官方摘要核对的原生参考程序；最终 WebSocket 修补内核的独立矩阵 **102 PASS、0 FAIL**，另有 6 类缺失参考（原版 SSR、protocol-peer、Snell 4/5、TrustTunnel、v2ray-plugin），未记为通过。涵盖 REALITY/Vision、Shadowsocks、VMess/VLESS/Trojan、TUIC、AnyTLS、Hysteria2、Snell 1/2/3、SSH 与三条链路等现有用例。先前一轮链式 WebSocket 读超时在单独和整批重跑未复现，缺 flush 另由 BufStream 确定复现并修复，不将两者强行归因。该结果不代替六类缺口、旧 Linux 矩阵的本轮重跑或真实公网验证。
 
-**macOS 补齐参考（2026-12-02，本地未发布）**：SSR、用户态 WireGuard/MASQUE、TrustTunnel 与 v2ray-plugin 已实际运行；完整矩阵两轮均 **140 PASS、0 FAIL**，仅 Snell 4/5 缺参考。另做重复关联时 AnyTLS UDP 仍失败；逐包证据证明首包已到源站（旧echo记于sendto之前，不能证明回送），官方 v0.0.13 客户端源码对照（未启动 Sluice）也在第 39 次超时。参考实现/共享夹具/本机回环条件根因未定，不能据此彻底排除独立内核问题，或以单次完整矩阵通过代替稳定性验收，保留独立 Linux 复核。工具身份、各轮失败与取证范围见 `dev-log.md`。
 
-已执行的独立 Linux 矩阵为 **138/138 通过**，包含上述协议、SSR 20 个组合、VMess none/zero 与 legacy、Snell v5 HTTP/3、IPv4/IPv6 大包、mTLS 及五条链式出口。每个用例只采用修复后最后一次结果；初次失败不计作通过。内核 Linux 回归 400 通过、1 个特权所有权用例保持忽略；3 个依赖 macOS `ditto` / 扩展属性的用例在 Linux 过滤，macOS 的诊断测试 14 项全部通过。相关 Swift 测试执行 57 项、1 项跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过。
 
 订阅只取节点（2026-11-28 起不再有完整配置导入）。各协议节点的读取与构建由 `yaml_nodes::tests`、`subscription::tests` 覆盖。
 
@@ -157,15 +151,12 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 
 `router::tests::balance_preview_and_guard_paths_do_not_consume_extra_connections` 验证路由预览、守护健康候选与真实连接不重复消耗轮询；`router::tests::guarded_sticky_sessions_use_the_client_source_address` 验证守护路由按客户端地址保持粘性。
 
-当前导入兼容回归在 macOS 上验证了 YAML 节点 24 项、完整/节点导入 24 项、原生配置 23 项、订阅 45 项和 TUIC v5 内存 QUIC 互通 5 项；DNS 回退使用注入的上游响应验证完整查询路径。该轮未执行真实节点网络互通或本机网络接管。完整 `cargo test` 在本机回环 TCP 连接超时的环境下未能跑完，不能视为全套通过。
 
-早前的逐节点实际链路检查通过每节点五轮 HTTPS、1 MiB 下载和四并发。三个 Clash 来源明确关闭 UDP。两个 JSON 来源的四个节点对 `1.1.1.1`、`8.8.8.8`、`9.9.9.9` 的 UDP DNS 均超时，同一节点用官方 sing-box 测得相同结果。
 
 参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。不能把参考实现丢包通过降低所有用例大小隐藏起来。
 
 `guard::tests::status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks` 验证守护状态中的节点状态、双栈布尔值和检测进度；`router::guard_tests::manual_checks_follow_watch_rules_and_preserve_the_selected_node` 验证无固定策略的仅验证守护能按当前规则执行手动检查，且不更改节点选择。`EgressGuardTests` 覆盖检测中、状态读取失败、无候选节点，以及模拟系统规则撤销失败与再次成功；不操作本机 pf。`ActionControlsTests` 覆盖隐藏页面与指针移出后的悬停提示清理，`NodePickerTests` 的可选截图覆盖守护页宽窄布局和重复出口的检测结果。
 
-该组本地回归中，Rust 守护相关 51 项通过，Swift 相关 33 项通过，`cargo clippy --all-targets -- -D warnings` 通过，并检查了守护页宽窄布局及出口结果截图。入口测试 `inbound::tests::a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends` 两次在建立 loopback TCP 连接时超时，独立 Python TCP 连接同样超时，该项未通过。断网保护撤销使用模拟 Helper 响应验证，本轮未执行真实 pf、系统代理或 TUN 接管。
 
 ## 2. 执行环境与本地夹具
 
