@@ -16,10 +16,6 @@ here and in code):
 
 | Here | Says today | Follow instead |
 | --- | --- | --- |
-| Layout: the activity page | a state card with its action, an IP card, four 196 pt cards | 5 (activity, template A): conclusion area, one signal band, the route, equal data blocks; 6.3 flat surfaces |
-| Layout: toolbars, page headers, `AdaptiveToolbar` | labelled actions in a page header row | 3 and 6.1: one window toolbar, no page action row, icon-first with `.help` |
-| Type and contrast: the token table | 14 pt body, 20 pt page titles and further sizes | 6.2 item 4: the six sizes only |
-| Type and contrast / Controls: control heights | 28/24/30 pt in one place, 24/28/36 pt in another | 6.1 item 4 |
 | Colour and surfaces: the log page | warning and error rows washed, zebra rows | 5 (logs) and 6.4: colour only on the dot and words, no row tint |
 | Colour and surfaces / Controls: cards as the content layer | lists and tables on cards | 4 item 7 and 6.3: tables and lists fill the content area, one surface per block |
 | Controls: Primary | `glassButton(prominent: true)` for each card's or sheet's main action | 6.1 item 2 and 7: only the takeover action is filled |
@@ -87,20 +83,17 @@ lines or error wording.
 - Page gutters are 20 pt. Cards use 14 pt padding, a 12 pt corner radius,
   and 10 pt between peers. Sections use 16 pt of separation. Typography, symbols, fields
   and sheet margins follow the same desktop scale; navigation rows remain 32 pt.
-- The activity page opens with one state card: the state, the one action that state calls for
-  (a system proxy left pointing at a stopped core offers 关闭系统代理 and 启动内核; reload is a
-  round icon button while running), and, under a hairline, the three route facts (出站模式, 当前节点,
-  接管方式). Directly under it, the IP 与归属地 card: IPv4 and IPv6 as two outlined tiles side by
-  side (stacked below 680 pt), then 本机网络 by interface. Then the four equal 196 pt cards in a
-  two-column grid (each column `minWidth: 0`, so a row's two cards are always the same width), then
-  traffic statistics. At narrow widths the four cards stack.
-  Rankings show three items so they stay within the shared card height. Chains are made on the
-  nodes page, not here.
+- The activity page answers three questions (is it fine, what to do if not, where traffic leaves)
+  in four blocks: the conclusion, getting-started steps while unfinished, the exit route, and
+  live traffic beside active connections. Its content and owners are `design-system.md` 9.4;
+  it is flat, parted by space and hairlines, and the route becomes vertical at 900 pt.
 - Grouped lists, as in iOS and System Settings: rows on one card, parted by hairlines that start
   where the words start (after the icon); a value sits right-aligned in grey when it is a default.
   Never small cards inside a card (the guard's 保护选项, DNS settings, the profile's 配置内容).
-- Toolbars keep the everyday actions labelled (at most three) and put the occasional ones in one
-  round “…” menu (`roundMenu()`): requests keep 暂停更新, 清除请求, 详情; logs keep 跟随最新, 导出.
+- From macOS 26.1 every page declares its filters, views, search and actions as window toolbar
+  items (`PageToolbar`, `PageItem`, `PageChoice`, `PageSearch`, `PageStateButton`): at most three
+  everyday actions, the occasional ones under 更多 (`ellipsis`). The rules are `design-system.md`
+  6.1 and 9.1. Earlier systems keep the page header row described below.
 - Deleting acts at once and offers 撤销 at the bottom of the window for eight seconds (`UndoToast`,
   ⌘Z) instead of a confirmation dialog: rules, hosts, DNS rules, rewrites, policy groups, and
   nodes, subscriptions and chains. Each `UndoOffer` carries its own restore step and refuses if
@@ -116,10 +109,10 @@ lines or error wording.
   use the same rows, without an additional technical-details section.
 - Every page fills the available content area as the window grows. Cards and
   lists share that width; keep the sidebar and small controls at their intended
-  sizes. Page headers move controls to a second row when needed. Do not impose
+  sizes. Before macOS 26.1, page headers move controls to a second row when needed. Do not impose
   a shared maximum page width. Align page headers and external filters to the
   measured scroll viewport so permanent scrollbars do not shift card edges.
-- Action rows use `AdaptiveToolbar` and `adaptiveAction` from `ActionControls.swift`.
+- Before macOS 26.1, action rows use `AdaptiveToolbar` and `adaptiveAction` from `ActionControls.swift`.
   Measure the whole row, including filters, and show icon plus title whenever it
   fits. Collapse titles together only when space is insufficient; restore them
   automatically as the window grows. Keep text-only form and confirmation actions
@@ -200,8 +193,7 @@ values. Names (an app, a policy, a node) are words and use the text face. Monosp
 quiet ink (ink2, ink3) is medium (`DS.codeStrong`, `DS.codeSmall`): regular monospaced glyphs
 in grey read as hairlines; the main value beside it stays regular in ink (`DS.code`).
 
-Regular controls are 28 pt high, compact controls 24 pt, and primary controls
-30 pt. Live dashboard values interpolate between samples with a fixed display
+Controls take the system heights (see "Controls, colour hierarchy and motion"). Live dashboard values interpolate between samples with a fixed display
 width; unit changes reset interpolation. Reduce Motion disables this animation.
 The sidebar has no status footer: whether Sluice is running is a small dot and word under the
 profile name (“运行中 · 智能”), and search is a toolbar button (⌘K), not a sidebar field.
