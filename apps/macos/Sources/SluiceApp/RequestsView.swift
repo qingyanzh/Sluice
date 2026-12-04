@@ -18,7 +18,7 @@ struct RequestsView: View {
     }
 
     /// The panel's request view, with the page's own header: one design for requests, with the
-    /// table, the app and host sidebar, the detail panel and every action in both windows.
+    /// table, the app and host sidebar, the inspector and every action in both windows.
     var body: some View {
         DashboardRequestsView(active: activity, mode: $activity).id(activity)
     }
@@ -33,12 +33,14 @@ struct OutboundTag: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let selected = prominence == .increased
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Circle().fill(selected ? Color.white : Semantic.outbound(name).opacity(0.85))
                 .frame(width: 6, height: 6)
-            Text(subscriptionShortLabel(name)).font(DS.small)
+            // Node and group names are not cut in the middle (design-system.md 6.7); a column too
+            // narrow for them hides first.
+            Text(subscriptionShortLabel(name)).font(DS.body)
                 .foregroundStyle(selected ? .white : DS.ink)
-                .lineLimit(1).truncationMode(.middle)
+                .lineLimit(1).truncationMode(.tail)
         }
         .appHelp(subscriptionNodeLabel(name))
     }

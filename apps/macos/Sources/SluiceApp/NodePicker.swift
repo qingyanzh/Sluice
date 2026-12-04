@@ -74,7 +74,7 @@ struct NodeChecklist: View {
             SearchField(prompt: L(prompt), text: $query, width: nil)
                 .padding(.horizontal, DS.sheetInset).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
+                LazyVStack(alignment: .leading, spacing: 16, pinnedViews: []) {
                     if let wholeGroups, !catalog.groups.filter({ matches($0.name) }).isEmpty {
                         PickerSection(title: "加入整组 · 随组成员与当前选择更新") {
                             ForEach(catalog.groups.filter { matches($0.name) }) { group in
@@ -87,7 +87,7 @@ struct NodeChecklist: View {
                                               if let i = wholeGroups.wrappedValue.firstIndex(of: group.name) { wholeGroups.wrappedValue.remove(at: i) }
                                               else { wholeGroups.wrappedValue.append(group.name) }
                                           }) {
-                                    Image(systemName: "square.stack.3d.up").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
+                                    Image(systemName: "square.stack.3d.up").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
                                 }
                             }
                         }
@@ -124,7 +124,7 @@ struct NodeChecklist: View {
                 PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
                           takenNote: taken.contains(node) ? "已加入" : nil,
                           action: { if selected.contains(node) { selected.remove(node) } else { selected.insert(node) } }) {
-                    Image(systemName: "server.rack").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.ink2)
+                    Image(systemName: "server.rack").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -162,7 +162,7 @@ struct ExitFinder: View {
                 shortcuts.padding(.horizontal, DS.sheetInset).padding(.top, 12)
                 NodeChecklist(catalog: catalog, selected: $selection.selected, prompt: "搜索要检测出口的节点")
             } else {
-                resultList.padding(.top, 6)
+                resultList.padding(.top, 8)
             }
             footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
         }
@@ -219,7 +219,7 @@ struct ExitFinder: View {
     }
 
     @ViewBuilder private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             switch run.phase {
             case .choosing:
                 Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.caption).foregroundStyle(DS.ink3)
@@ -314,8 +314,8 @@ struct ExitFinderResults: View {
                     else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
                     else { Image(systemName: "server.rack").foregroundStyle(DS.ink2) }
                 }
-                .font(.system(size: 12, weight: .medium)).frame(width: 28)
-                VStack(alignment: .leading, spacing: 1) {
+                .font(DS.footnote).fontWeight(.medium).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.label).foregroundStyle(DS.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if result.running {
                         Text("检测中").font(DS.caption).foregroundStyle(DS.ink3)
@@ -348,7 +348,7 @@ struct ExitFinderResults: View {
             Text(L("无 \(label) 出口")).font(DS.caption).foregroundStyle(DS.ink3)
             Spacer(minLength: 8)
         }
-        .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 30)
+        .padding(.leading, 32).padding(.trailing, 12).frame(minHeight: 30)
         .appHelp(L("该节点不具备 \(label) 出口，选择“仅 \(label)”将无法连接"))
     }
 
@@ -368,10 +368,10 @@ struct ExitFinderResults: View {
                     Text("已在列表中").font(DS.caption).foregroundStyle(DS.ink3)
                 } else {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 13)).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
+                        .font(DS.body).foregroundStyle(on ? DS.accent : DS.ink3.opacity(0.7))
                 }
             }
-            .padding(.leading, 52).padding(.trailing, 12).frame(minHeight: 30)
+            .padding(.leading, 32).padding(.trailing, 12).frame(minHeight: 30)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

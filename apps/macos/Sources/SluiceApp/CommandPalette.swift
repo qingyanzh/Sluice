@@ -197,8 +197,8 @@ struct CommandPalette: View {
                 .contentShape(Rectangle()).onTapGesture { close() }
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image(systemName: "command").font(.system(size: 13, weight: .medium)).foregroundStyle(DS.ink3)
+                HStack(spacing: 12) {
+                    Image(systemName: "command").font(DS.body).fontWeight(.medium).foregroundStyle(DS.ink3)
                     TextField("搜索页面、节点、配置或操作", text: $query)
                         .textFieldStyle(.plain).font(DS.searchField).focused($focused)
                         .onSubmit { run(results) }
@@ -206,14 +206,14 @@ struct CommandPalette: View {
                         .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
                         .onExitCommand { close() }
                     Text("esc").font(DS.caption).foregroundStyle(DS.ink3)
-                        .padding(.horizontal, 6).frame(height: 20)
+                        .padding(.horizontal, 8).frame(height: 20)
                         .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }
-                .padding(.horizontal, 14).frame(height: 44)
+                .padding(.horizontal, 16).frame(height: 44)
                 Divider().opacity(0.6)
                 if results.isEmpty {
                     Text("没有匹配的结果").font(DS.small).foregroundStyle(DS.ink3)
-                        .frame(maxWidth: .infinity).padding(.vertical, 22)
+                        .frame(maxWidth: .infinity).padding(.vertical, 24)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -221,7 +221,7 @@ struct CommandPalette: View {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
                                     if index == 0 || results[index - 1].section != command.section {
                                         Text(command.sectionTitle).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
-                                            .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 10).padding(.bottom, 2)
+                                            .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 12).padding(.bottom, 2)
                                     }
                                     row(command, on: index == highlighted)
                                         .id(command.id)
@@ -257,7 +257,7 @@ struct CommandPalette: View {
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cardFrame = $0 }
             // Esc closes from anywhere, not only while the search field has focus.
             .background { Button("") { close() }.keyboardShortcut(.cancelAction).hidden().accessibilityHidden(true) }
-            .padding(.top, 84)
+            .padding(.top, 32)
         }
         .onAppear {
             focused = true
@@ -282,7 +282,7 @@ struct CommandPalette: View {
         HStack(spacing: 12) {
             Image(systemName: command.icon).font(DS.iconGlyph)
                 .foregroundStyle(on ? DS.accent : DS.iconRest).frame(width: 24, height: 26)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {
                     Text(command.subtitle).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
@@ -291,7 +291,7 @@ struct CommandPalette: View {
             Spacer(minLength: 8)
             if on { Image(systemName: "return").font(DS.caption).foregroundStyle(DS.ink3) }
         }
-        .padding(.horizontal, 10).frame(height: 36)
+        .padding(.horizontal, 12).frame(height: 36)
         .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -299,9 +299,9 @@ struct CommandPalette: View {
     }
 
     private func hint(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             Text(key).font(DS.caption).foregroundStyle(DS.ink2)
-                .padding(.horizontal, 5).frame(height: 18)
+                .padding(.horizontal, 4).frame(height: 18)
                 .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             Text(label).font(DS.caption).foregroundStyle(DS.ink2)
         }

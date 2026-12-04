@@ -27,7 +27,7 @@ struct ConfigBatchEditSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "square.and.pencil", title: section == "Rule" ? "批量编辑规则" : "批量编辑策略组",
                         detail: "已选 \(count) 项，只改打开的项，其他内容保持原样")
             VStack(alignment: .leading, spacing: 12) {

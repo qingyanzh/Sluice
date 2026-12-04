@@ -89,8 +89,8 @@ struct DashboardRequestFilters {
 
     mutating func apply(_ intent: RequestIntent) {
         switch intent {
-        case .filterHost(let host): grouping = .host; selectedGroup = host
-        case .filterApplication(let application): grouping = .application; selectedGroup = application
+        case .filterHost(let host): kind = .all; grouping = .host; selectedGroup = host
+        case .filterApplication(let application): kind = .all; grouping = .application; selectedGroup = application
         default: break
         }
     }
@@ -110,7 +110,7 @@ struct DashboardRequestFilters {
     }
 }
 
-/// Requests as a table with an app/host sidebar and a detail panel: the panel window's
+/// Requests as a table with an app/host sidebar and the inspector on the right: the panel window's
 /// 最近请求 and 活动连接, and the main window's 请求 page (`mode` set: it then switches
 /// between recent and open requests itself, and its header is the page's).
 struct DashboardRequestsView: View {
@@ -128,13 +128,14 @@ struct DashboardRequestsView: View {
     @State private var frozen: [DashboardRequest] = []
     @State private var cache = DashboardRows()
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
+    @State private var columnVisibility = TableColumnCustomization<DashboardRequest>()
+    @State private var visibleColumns = ""
     @AppStorage("dashboard.showDetails") private var showDetails = true
     /// The app list beside the table: nil follows the width (shown from 1000 pt).
     @State private var showApplications: Bool?
     @State private var roomForApplications = true
     @State private var mitmShown = false
-    @AppStorage("dashboard.detailHeight") private var detailHeight = 300.0
-    @State private var detailResize = PaneResize()
+    @State private var hoveredSource: String?
 
     private var source: [DashboardRequest] {
         paused ? frozen : active ? cache.active(core.activeConnections) : cache.recent(core.connections)
@@ -146,7 +147,12 @@ struct DashboardRequestsView: View {
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
         VStack(spacing: 0) {
             let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
-            if let mode {
+            if let mode, #available(macOS 26.1, *) {
+                // The title alone; the controls are the window's toolbar items, as Finder's
+                // (docs/design-system.md 9.3). The count is in the status line.
+                PaneHeader(title: "请求", inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems(mode: mode, source: source)))
+            } else if let mode {
                 PaneHeader(title: "请求", subtitle: subtitle) {
                     GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
                     SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 156)
@@ -160,35 +166,46 @@ struct DashboardRequestsView: View {
                     actions(source: source)
                 }
                 .glassButton()
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.vertical, 12)
                 Divider()
             }
             GeometryReader { geometry in
-                HStack(spacing: DS.gap) {
+                HStack(spacing: flat ? 0 : DS.gap) {
                     // Narrow windows give the table the room; the list comes back with its button.
-                    if showApplications ?? (mode == nil || roomForApplications) {
+                    let listShown = showApplications ?? (mode == nil || roomForApplications)
+                    if listShown {
                         ResizablePane(key: "dashboard.applications", defaultWidth: 212,
                                       range: 160...max(160, min(320, geometry.size.width * 0.28)), edge: .trailing) {
                             applicationSidebar(groups: groups, total: matching.count)
                         }
                         .transition(.move(edge: .leading).combined(with: .opacity))
+                        if flat { Divider() }
                     }
                     VStack(spacing: 0) {
                         requestsTable(rows)
                         Divider()
-                        footer(count: rows.count)
-                        if showDetails, let row = source.first(where: { $0.id == selection }) {
-                            detailHandle(available: geometry.size.height)
-                            DashboardDetailPanel(row: row, active: active, filter: applyFilter)
-                                .id(row.id)
-                                .frame(height: min(max(220, detailHeight), max(220, geometry.size.height - 180)))
-                        }
+                        footer(count: rows.count, of: source.count)
                     }
-                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity).glass(radius: DS.smallRadius)
+                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(RequestsSurface(card: !flat))
+                    // The selected request on the right, as an inspector (`docs/design-system.md` 5,
+                    // template B). A pane of the page rather than the system `.inspector`: in this
+                    // window the system one drops the toolbar's top inset, hiding the table header.
+                    if showDetails {
+                        if flat { Divider() }
+                        // The table keeps room for the columns that never hide (time, client, URL).
+                        ResizablePane(key: "requests.inspector", defaultWidth: 340,
+                                      range: 260...max(260, min(520, geometry.size.width - 440 - (listShown ? DS.sidebarWidth : 0))), edge: .leading) {
+                            inspector(source: source)
+                        }
+                        .modifier(RequestsSurface(card: !flat))
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
-                .onChange(of: geometry.size.width >= 1000, initial: true) { _, wide in roomForApplications = wide }
+                .onChange(of: geometry.size.width >= (showDetails ? 1240 : 1000), initial: true) { _, wide in roomForApplications = wide }
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
+            // Edge to edge under Finder's toolbar; a card in the panel window.
+            .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
         .onAppear { applyFocus(core.dashboardFocus) }
         .onPageVisibility { visible in
@@ -205,11 +222,77 @@ struct DashboardRequestsView: View {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
     }
-    /// Which outcomes to show: everything, proxied, direct or refused.
-    private var kindPicker: some View {
-        GlassSegmented(options: [(RequestsView.OutboundKind.all, "全部", nil), (.proxy, "代理", nil), (.direct, "直连", nil), (.reject, "拒绝", nil)],
-                       selection: $filters.kind)
-            .frame(maxWidth: .infinity)
+    /// The main window's page under Finder's toolbar: the table runs edge to edge, no card.
+    private var flat: Bool {
+        guard mode != nil else { return false }
+        if #available(macOS 26.1, *) { return true } else { return false }
+    }
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// As the page narrows the search field shortens first, then the two views fold into a menu
+    /// (measured in the running window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 560, withText: 700)
+    static let modeFits = ToolbarFit(iconsOnly: 480, withText: 615)
+    /// Below this the two pane switches join the “更多” menu (Finder keeps view options there).
+    static let panesFit = ToolbarFit(iconsOnly: 450, withText: 570)
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private func toolbarItems(mode: Binding<Bool>, source: [DashboardRequest]) -> some CustomizableToolbarContent {
+        let listShown = showApplications ?? roomForApplications
+        PageChoice(id: "requests.mode", title: "显示", options: [(false, "最近"), (true, "活动")], selection: mode,
+                   expanded: Self.modeFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                   help: "最近的请求，或现在仍打开的连接", symbol: "list.bullet")
+        PageItem("requests.pause") {
+            PageStateButton(title: "暂停更新", symbol: "pause", on: paused,
+                            help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
+                if !paused { frozen = source }
+                paused.toggle()
+            }
+        }
+        let panes = Self.panesFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
+        if panes {
+            PageItem("requests.applications") {
+                PageStateButton(title: "应用列表", symbol: "sidebar.left", on: listShown, help: "按应用或主机筛选请求的侧栏") {
+                    withAnimation(DS.spring) { showApplications = !listShown }
+                }
+            }
+            PageItem("requests.details") {
+                PageStateButton(title: "检查器", symbol: "sidebar.right", on: showDetails, help: "在右侧显示选中请求的决定链与详情") {
+                    withAnimation(DS.spring) { showDetails.toggle() }
+                }
+            }
+            PageItem("requests.more") { moreMenu(source: source, panes: false).menuIndicator(.hidden) }
+        } else {
+            PageItem("requests.more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
+        }
+        PageSearch(id: "requests", prompt: "应用、目标或策略", text: $filters.query,
+                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+    }
+
+    /// HTTPS decryption, clearing and reloading: occasional, so in one menu.
+    private func moreMenu(source: [DashboardRequest], panes: Bool) -> some View {
+        Menu {
+            if panes {
+                let listShown = showApplications ?? roomForApplications
+                Toggle("应用列表", systemImage: "sidebar.left", isOn: Binding(get: { listShown }, set: { on in withAnimation(DS.spring) { showApplications = on } }))
+                Toggle("检查器", systemImage: "sidebar.right", isOn: Binding(get: { showDetails }, set: { on in withAnimation(DS.spring) { showDetails = on } }))
+                Divider()
+            }
+            Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
+            if !active {
+                Divider()
+                Button("清除请求", systemImage: "trash", role: .destructive) { core.clearConnections(); frozen = []; selection = nil }
+                    .disabled(source.isEmpty)
+            }
+            Divider()
+            Button("重载配置", systemImage: "arrow.triangle.2.circlepath") { core.reload() }
+                .disabled(core.state != .running || core.reloading)
+        } label: { Label("更多", systemImage: "ellipsis") }
+            .toolbarMenu(indicator: false)
+            .actionHelp("更多", detail: panes ? "应用列表、检查器、HTTPS 解密、清除请求与重载配置" : "HTTPS 解密、清除请求与重载配置")
+            .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
+                MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
+            }
     }
 
     @ViewBuilder private func actions(source: [DashboardRequest]) -> some View {
@@ -232,11 +315,11 @@ struct DashboardRequestsView: View {
                     .accessibilityAddTraits(listShown ? .isSelected : [])
                 }
                 Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
-                    Image(systemName: "rectangle.bottomhalf.inset.filled")
+                    Image(systemName: "sidebar.right")
                         .foregroundStyle(showDetails ? DS.accent : DS.ink2)
                 }
                 .buttonStyle(RoundIconStyle())
-                .actionHelp(showDetails ? "隐藏详情" : "显示详情", detail: "显示或隐藏选中请求的详情面板")
+                .actionHelp(showDetails ? "隐藏检查器" : "显示检查器", detail: "在右侧显示选中请求的决定链与详情")
                 .accessibilityAddTraits(showDetails ? .isSelected : [])
                 // The everyday action keeps its words; the occasional ones share one menu.
                 Menu {
@@ -257,59 +340,96 @@ struct DashboardRequestsView: View {
                     }
     }
 
+    /// The app or host list beside the table (`docs/design-system.md` 9.3, the user's plan C): its
+    /// header is the app/host switch, level with the table's header; under it all requests, then
+    /// each app or host with its count, a red dot only where requests were refused or failed;
+    /// at its foot, level with the table's status line, which outcomes to show. Counts follow
+    /// that filter and the search; names keep a fixed order so live updates never reshuffle them.
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
-        VStack(spacing: 8) {
-            GlassSegmented(options: [(Grouping.application, "按应用", nil), (.host, "按主机", nil)], selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 4).padding(.top, 8)
-            // What happened to them: all, proxied, direct, refused.
-            kindPicker.padding(.horizontal, 4)
+        let byApp = filters.grouping == .application
+        let name = { (key: String) in byApp ? AppNames.display(groups[key]?.first?.process) : key }
+        return VStack(spacing: 0) {
+            GlassSegmented(options: [(Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
+                           selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
+                .controlSize(.small).fixedSize()
+                .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
+                .overlay(alignment: .bottom) { Divider() }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    filterRow("全部请求", process: nil, count: total, selected: filters.selectedGroup == nil) { filters.selectedGroup = nil }
-                    Text(filters.grouping == .application ? "本机应用与客户端" : "目标主机")
-                        .font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
-                    // By the name shown, so the list reads alphabetically (not by internal keys).
-                    let name = { (key: String) in filters.grouping == .application ? AppNames.display(groups[key]?.first?.process) : key }
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    sourceRow(active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: total, exception: false,
+                              selected: filters.selectedGroup == nil) { filters.selectedGroup = nil; selection = nil }
                     ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
-                        filterRow(key, process: filters.grouping == .application ? groups[key]?.first?.process : nil,
-                                  count: groups[key]?.count ?? 0, selected: filters.selectedGroup == key) { filters.selectedGroup = key }
+                        let rows = groups[key] ?? []
+                        sourceRow(key == "未识别应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
+                                  count: rows.count, exception: rows.contains(where: Self.isException),
+                                  selected: filters.selectedGroup == key, cut: byApp ? .tail : .head) {
+                            filters.selectedGroup = key; selection = nil
+                        }
                     }
-                }.padding(.horizontal, 2).padding(.bottom, 8)
-            }.scrollBarRoom()
+                }
+                .padding(.horizontal, 8).padding(.vertical, 8)
+            }
+            .scrollBarRoom()
+            GlassSegmented(options: [(RequestsView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
+                           selection: $filters.kind)
+                .controlSize(.small).fixedSize()
+                .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
+                .overlay(alignment: .top) { Divider() }
+                .actionHelp("按处理结果筛选", detail: "全部、经代理、直接连接或被拒绝的请求")
         }
     }
 
-    private func filterRow(_ title: String, process: String?, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                if let process { Image(nsImage: AppNames.icon(process)).resizable().frame(width: 18, height: 18) }
-                else { Image(systemName: title == "全部请求" ? "square.stack" : filters.grouping == .host ? "globe" : "app.dashed").frame(width: 22) }
-                Text(verbatim: title == "未识别应用" || title == "全部请求" ? L(title) : title)
-                    .font((selected ? DS.labelStrong : DS.label)).lineLimit(1).truncationMode(.tail)
-                    .appHelp(title)
-                Spacer(minLength: 4)
-                Text("\(count)").font(DS.small.monospacedDigit())
-            }
-            .foregroundStyle(selected ? DS.accent : DS.ink2)
-            .padding(.horizontal, 8).frame(height: 30)
-            .rowHighlight(selected: selected, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    /// The height of the table's header and of its status line, which the list's two edges match.
+    static let edgeHeight: CGFloat = 28
+
+    /// A refused or failed request marks its app or host (the inspector's own verdict).
+    private static func isException(_ row: DashboardRequest) -> Bool {
+        switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
+        case .refused, .failed: true
+        default: false
+        }
     }
 
-    /// Drag to resize the detail panel; the height is remembered.
-    private func detailHandle(available: CGFloat) -> some View {
-        Rectangle().fill(DS.hairline).frame(height: 1)
-            .overlay(Capsule().fill(DS.ink3.opacity(0.45)).frame(width: 36, height: 4))
-            .frame(height: 9).contentShape(Rectangle())
-            .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
-                detailHeight = detailResize.update(current: detailHeight, translation: -Double(value.translation.height),
-                                                   range: 220...Double(max(220, available - 180)))
-            }.onEnded { _ in detailResize.end() })
-            .onDisappear { detailResize.end() }
-            .accessibilityLabel(L("调整详情面板高度"))
+    /// A row like the main sidebar's: icon, name, count; the selection is the sidebar's own.
+    private func sourceRow(_ title: String, icon: String? = nil, process: String? = nil, count: Int, exception: Bool, selected: Bool,
+                           cut: Text.TruncationMode = .tail, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let process {
+                    Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16).frame(width: 20)
+                } else if let icon {
+                    Image(systemName: icon).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20)
+                }
+                Text(verbatim: title).font(selected ? DS.navigationSelected : DS.navigation).foregroundStyle(DS.ink)
+                    .lineLimit(1).truncationMode(cut)
+                Spacer(minLength: 4)
+                if exception {
+                    Circle().fill(DS.fail).frame(width: 6, height: 6).accessibilityLabel(L("有被拒绝或失败的请求"))
+                }
+                Text(verbatim: "\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+            }
+            .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
+            .background {
+                if selected { SidebarSelection() }
+                else if hoveredSource == title {
+                    Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .appHelp(exception ? title + L("：有被拒绝或失败的请求") : title)
+        .onHover { inside in hoveredSource = inside ? title : (hoveredSource == title ? nil : hoveredSource) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func inspector(source: [DashboardRequest]) -> some View {
+        if let row = source.first(where: { $0.id == selection }) {
+            RequestInspector(row: row, active: active, filter: applyFilter).id(row.id)
+        } else {
+            EmptyState(icon: "sidebar.right", title: active ? L("未选择连接") : L("未选择请求"),
+                       detail: L("选中一行，查看它经过的规则、策略组和节点"))
+        }
     }
 
     /// Selects the request another page asked for (a refused request in the egress guard),
@@ -341,49 +461,61 @@ struct DashboardRequestsView: View {
 
     /// The table's columns in order, as `fittingColumns` shrinks and hides them: rates go
     /// first, then the duration, the protocol and the upload total (all in the details panel).
+    /// The columns' `customizationID`s, in `columns` order.
+    static let columnIDs = ["time", "client", "url", "rule", "policy", "protocol", "up", "upRate", "down", "downRate", "duration"]
     static let columns = TableColumnFit(columns: [
         .init(min: 76, ideal: 82),              // 时间
         .init(min: 92, ideal: 108, grow: 1),    // 客户端
         .init(min: 140, ideal: 190, grow: 4),   // URL
         .init(min: 100, ideal: 165, grow: 2, hide: 6), // 规则
-        .init(min: 64, ideal: 90, grow: 1),     // 策略
+        .init(min: 88, ideal: 110, grow: 1, hide: 8), // 策略: node names stay whole (6.7); hidden last
         .init(min: 48, ideal: 52, hide: 4),     // 协议
         .init(min: 50, ideal: 58, hide: 5),     // 上传
         .init(min: 58, ideal: 68, hide: 2),     // 上传速率
-        .init(min: 50, ideal: 58),              // 下载
+        .init(min: 50, ideal: 58, hide: 7),     // 下载
         .init(min: 58, ideal: 68, hide: 1),     // 下载速率
         .init(min: 46, ideal: 52, hide: 3),     // 时长
     ])
 
     private func table(_ rows: [DashboardRequest]) -> some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: $columnVisibility) {
             // Who, where, why, how, how much: the destination comes right after the client
             // so it stays in view at the narrowest window; figures sit together at the end.
             // The state dot leads the time; arrival order (the request number) sorts it, so the
             // default newest-first order is this column's. The number itself is in the details.
             TableColumn("时间", value: \.number) { row in
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     RequestStatusDot(row: row)
                     Text(row.time).monospacedDigit().cellForeground(DS.ink2, soft: true)
                 }
                 .appHelp(L("请求 #\(row.number)"))
-            }.width(min: Self.columns.columns[0].min, ideal: Self.columns.columns[0].ideal)
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: Self.columns.columns[1].min, ideal: Self.columns.columns[1].ideal)
-            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: Self.columns.columns[2].min, ideal: Self.columns.columns[2].ideal)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: Self.columns.columns[3].min, ideal: Self.columns.columns[3].ideal)
-            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: Self.columns.columns[4].min, ideal: Self.columns.columns[4].ideal)
-            TableColumn("协议", value: \.network) { ProtocolBadge(text: $0.protocolTag) }.width(min: Self.columns.columns[5].min, ideal: Self.columns.columns[5].ideal)
+            }.width(min: Self.columns.columns[0].min, ideal: Self.columns.columns[0].ideal).customizationID("time")
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: Self.columns.columns[1].min, ideal: Self.columns.columns[1].ideal).customizationID("client")
+            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: Self.columns.columns[2].min, ideal: Self.columns.columns[2].ideal).customizationID("url")
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: Self.columns.columns[3].min, ideal: Self.columns.columns[3].ideal).customizationID("rule")
+            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: Self.columns.columns[4].min, ideal: Self.columns.columns[4].ideal).customizationID("policy")
+            TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).font(DS.footnote).cellForeground(DS.ink2, soft: true) }.width(min: Self.columns.columns[5].min, ideal: Self.columns.columns[5].ideal).customizationID("protocol")
             // Each figure is followed by its current rate (open connections only).
             Group {
-                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: formatBytes(Double(row.up))) }.width(min: 50, ideal: 58)
-                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }.width(min: 58, ideal: 68)
-                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: formatBytes(Double(row.down))) }.width(min: 50, ideal: 58)
-                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }.width(min: 58, ideal: 68)
-                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }.width(min: 46, ideal: 52)
+                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }.width(min: 50, ideal: 58).customizationID("up")
+                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }.width(min: 58, ideal: 68).customizationID("upRate")
+                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.down, of: row)) }.width(min: 50, ideal: 58).customizationID("down")
+                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }.width(min: 58, ideal: 68).customizationID("downRate")
+                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }.width(min: 46, ideal: 52).customizationID("duration")
             }
         }
         .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
-        .fittingColumns(Self.columns)
+        .fittingColumns(Self.columns) { hidden in
+            // Visibility is the table's own; the fit says which columns do not fit.
+            for (index, id) in Self.columnIDs.enumerated() {
+                let visibility: Visibility = hidden.contains(index) ? .hidden : .automatic
+                if columnVisibility[visibility: id] != visibility { columnVisibility[visibility: id] = visibility }
+            }
+            visibleColumns = hidden.sorted().map(String.init).joined(separator: ",")
+        }
+        // A new set of visible columns builds a new table: cells made for the old layout were
+        // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
+        .id(visibleColumns)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,
@@ -417,13 +549,32 @@ struct DashboardRequestsView: View {
         filters.apply(intent)
     }
 
-    private func footer(count: Int) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(paused ? DS.warn : core.eventsConnected ? DS.ok : DS.off).frame(width: 6, height: 6)
-            Text(paused ? "列表已暂停 · 网络流量继续运行" : active ? "活动连接" : "仅记录最近 2000 条连接事件")
+    private func footer(count: Int, of total: Int) -> some View {
+        let shown = count == total ? (active ? L("\(count) 个连接") : L("\(count) 个请求"))
+            : (active ? L("显示 \(count) / \(total) 个连接") : L("显示 \(count) / \(total) 个请求"))
+        // The count, and on the left only what is out of the ordinary: a paused list or a lost
+        // live feed (design-system.md 6.7: no standing notes; how many are kept is in the help).
+        let exception: (String, Color)? = paused ? (L("列表已暂停 · 网络流量继续运行"), DS.warn)
+            : !core.eventsConnected && core.state == .running ? (L("实时更新已中断，正在重连"), DS.warn) : nil
+        return HStack(spacing: 8) {
+            if let exception {
+                Circle().fill(exception.1).frame(width: 6, height: 6)
+                Text(verbatim: exception.0)
+            }
             Spacer()
-            Text("\(count) 个请求").monospacedDigit()
-        }.font(DS.caption).foregroundStyle(DS.ink2).padding(.horizontal, 10).padding(.vertical, 6)
+            Text(verbatim: shown).monospacedDigit()
+                .appHelp(active ? L("现在仍打开的连接") : L("仅记录最近 2000 条连接事件"))
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink2)
+        .padding(.horizontal, flat ? DS.gutter : 12).frame(height: Self.edgeHeight)
+    }
+}
+
+/// The requests table's surface: a card in the panel window, none under Finder's toolbar.
+private struct RequestsSurface: ViewModifier {
+    let card: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.glass(radius: DS.smallRadius) } else { content }
     }
 }
 
@@ -431,14 +582,11 @@ private struct DashboardTrafficView: View {
     @Environment(Core.self) private var core
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
+        // The per-policy rates and totals moved here from the activity page (design-system.md 9.4):
+        // the panel is where traffic is watched; the activity page answers whether all is well.
         VStack(spacing: 0) {
-            PaneHeader(title: "流量统计", subtitle: "累计流量 · 自内核启动", compact: true)
-            Table(core.stats?.policies ?? []) {
-                TableColumn("策略") { OutboundTag(name: $0.name) }
-                TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
-                TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
-            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds((core.stats?.policies ?? []).isEmpty ? .disabled : .enabled)
-                .overlay { if core.stats?.policies.isEmpty != false { EmptyState(icon: "tablecells", title: "暂无流量统计", detail: "经过策略的流量会显示在这里") } }.glassPanel()
+            PaneHeader(title: "流量统计", subtitle: "策略速率与累计流量 · 自内核启动", compact: true)
+            ScrollView { TrafficStatsView().padding(.bottom, 12) }.scrollBarRoom()
         }
     }
 }

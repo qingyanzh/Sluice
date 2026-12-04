@@ -30,7 +30,7 @@ private struct ActionLabelStyle: LabelStyle {
     @Environment(\.compactActionLabels) private var compact
 
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             configuration.icon
             if !compact { configuration.title }
         }
@@ -255,7 +255,7 @@ private final class ActionHelpBubble: NSView {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
         func text(_ value: String, weight: NSFont.Weight, color: NSColor) -> NSAttributedString {
-            NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: DS.smallPointSize, weight: weight),
+            NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: DS.smallPointSize, weight: weight), // TODO(type): system text style
                                                          .foregroundColor: color, .paragraphStyle: style])
         }
         heading = text(title, weight: .medium, color: NSColor(DS.ink))

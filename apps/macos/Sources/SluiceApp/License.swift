@@ -455,7 +455,7 @@ struct AccountSettingsCard: View {
             case .signedOut:
                 SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
                             detail: "注册即可免费试用 14 天，每台登录的 Mac 占用一个授权名额") {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
                             .glassButton()
                         Button("登录…") { AccountWindow.show() }.glassButton(prominent: true)
@@ -466,7 +466,7 @@ struct AccountSettingsCard: View {
             }
             if let message = actionError ?? license.syncError {
                 Text(message).font(DS.caption).foregroundStyle(DS.warn)
-                    .padding(.leading, 64).padding(.trailing, 16).padding(.bottom, 12)
+                    .padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
             }
         }
         .animation(DS.spring, value: license.status)
@@ -482,7 +482,7 @@ struct AccountSettingsCard: View {
     @ViewBuilder private var signedIn: some View {
         let c = license.claims
         SettingsRow(icon: "person.crop.circle.badge.checkmark", title: c?.email ?? "Sluice", detail: statusLine) {
-            AdaptiveToolbar(spacing: 10) {
+            AdaptiveToolbar(spacing: 12) {
                 StatusBadge(text: badge.0, tone: badge.1).fixedSize()
                 Button { Task { await license.refresh() } } label: {
                     Label {
@@ -566,14 +566,14 @@ struct AccountSignInView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!).resizable().frame(width: 64, height: 64)
                 Text("登录 Sluice 账户").font(DS.title).foregroundStyle(DS.ink)
                 Text("使用注册时获得的账户密钥登录，这台 Mac 会占用一个授权名额")
                     .font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, 22).padding(.bottom, 18)
+            .padding(.top, 24).padding(.bottom, 20)
 
             VStack(alignment: .leading, spacing: 12) {
                 field("邮箱", icon: "envelope", focused: .email) {
@@ -589,7 +589,7 @@ struct AccountSignInView: View {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
                         Text(error).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 12).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(DS.fail.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.fail.opacity(0.35), lineWidth: 0.5))
@@ -604,13 +604,13 @@ struct AccountSignInView: View {
             .padding(16)
             .glass()
 
-            VStack(spacing: 10) {
-                HStack(spacing: 14) {
+            VStack(spacing: 12) {
+                HStack(spacing: 16) {
                     benefit("calendar.badge.clock", "免费试用 14 天")
                     benefit("laptopcomputer", "按设备授权")
                     benefit("wifi.slash", "离线可用 7 天")
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text("没有账户").foregroundStyle(DS.ink3)
                     Button("注册账户") { NSWorkspace.shared.open(website.appendingPathComponent("signup.html")) }
                     Text("·").foregroundStyle(DS.ink3)
@@ -620,9 +620,9 @@ struct AccountSignInView: View {
                 }
                 .inlineLink()
             }
-            .padding(.top, 14).padding(.bottom, 18)
+            .padding(.top, 16).padding(.bottom, 20)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 24)
         .frame(width: 440)
         .background(DS.page)
         .animation(DS.spring, value: error)
@@ -631,10 +631,10 @@ struct AccountSignInView: View {
     }
 
     private func field<F: View>(_ title: String, icon: String, focused: Field, @ViewBuilder _ content: () -> F) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
             HStack(spacing: 8) {
-                Image(systemName: icon).font(.system(size: 12)).foregroundStyle(DS.ink3).frame(width: 16)
+                Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 16)
                 content().textFieldStyle(.plain).font(DS.label)
             }
             .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
@@ -645,7 +645,7 @@ struct AccountSignInView: View {
     }
 
     private func benefit(_ icon: String, _ title: String) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             Image(systemName: icon).foregroundStyle(DS.accent)
             Text(L(title)).foregroundStyle(DS.ink2)
         }.font(DS.caption)

@@ -182,13 +182,13 @@ struct TokenUsageSection: View {
                     .frame(width: 186)
             }
             summary(current).heroCard(.violet)
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 chart(buckets, current: current, colours: colours)
                 if let breakdown = current?.breakdown, loaded, breakdown.total.total > 0 {
                     Divider().opacity(0.5)
                     models(breakdown, colours: colours)
                     Divider().opacity(0.5)
-                    HStack(alignment: .top, spacing: 22) {
+                    HStack(alignment: .top, spacing: 24) {
                         list(L("来源"), breakdown.sources, of: breakdown.total.total)
                         list(L("账号"), breakdown.accounts, of: breakdown.total.total)
                     }
@@ -210,7 +210,7 @@ struct TokenUsageSection: View {
     private func summary(_ bucket: TokenReport.Bucket?) -> some View {
         let counts = bucket?.breakdown.total ?? TokenCounts()
         let prompt = counts.input &+ counts.cacheRead &+ counts.cacheWrite
-        return HStack(alignment: .bottom, spacing: 22) {
+        return HStack(alignment: .bottom, spacing: 24) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
                     .font(DS.small).heroSecondary().monospacedDigit()
@@ -218,7 +218,7 @@ struct TokenUsageSection: View {
                     let amount = TokenReport.amount(counts.total)
                     BigNumber(value: amount.value, unit: amount.unit, width: 150, size: 28)
                 } else {
-                    Text("—").font(DS.figure(28)).heroSecondary(DS.ink3)
+                    Text("—").font(DS.figureLarge).heroSecondary(DS.ink3)
                 }
             }
             Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {
@@ -254,12 +254,12 @@ struct TokenUsageSection: View {
     private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?, colours: [String: Color]) -> some View {
         let peak = max(buckets.map(\.breakdown.total.total).max() ?? 0, 1)
         let showLabel = { (index: Int) in buckets.count <= 12 || index % 5 == (buckets.count - 1) % 5 }
-        return HStack(alignment: .bottom, spacing: buckets.count > 12 ? 4 : 10) {
+        return HStack(alignment: .bottom, spacing: buckets.count > 12 ? 4 : 12) {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
                 let total = bucket.breakdown.total.total
                 let on = bucket.start == current?.start
                 let latest = index == buckets.count - 1
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         stack(bucket, height: loaded && total > 0 ? max(3, 120 * CGFloat(total) / CGFloat(peak)) : 2, colours: colours)
@@ -286,7 +286,7 @@ struct TokenUsageSection: View {
         // to the right of bars in the left half, to the left of the others, from the chart's top.
         .overlay(alignment: .topLeading) {
             GeometryReader { proxy in
-                let spacing: CGFloat = buckets.count > 12 ? 4 : 10
+                let spacing: CGFloat = buckets.count > 12 ? 4 : 12
                 let count = CGFloat(max(buckets.count, 1))
                 let width = (proxy.size.width - spacing * (count - 1)) / count
                 if let index = buckets.firstIndex(where: { $0.start == hovered }), loaded, buckets[index].breakdown.total.total > 0 {
@@ -309,7 +309,7 @@ struct TokenUsageSection: View {
         let lines = bucket.breakdown.models
         let other = lines.filter { colours[$0.name] == nil }.reduce(0) { $0 &+ $1.counts.total }
         let parts: [(Color, Int)] = lines.compactMap { line in colours[line.name].map { ($0, line.counts.total) } } + (other > 0 ? [(DS.ink3.opacity(0.45), other)] : [])
-        return VStack(spacing: 1) {
+        return VStack(spacing: 2) {
             ForEach(Array(parts.reversed().enumerated()), id: \.offset) { _, part in
                 Rectangle().fill(part.0).frame(height: max(0, (height - CGFloat(parts.count - 1)) * CGFloat(part.1) / CGFloat(total)))
             }
@@ -320,11 +320,11 @@ struct TokenUsageSection: View {
     }
 
     private func tooltip(_ bucket: TokenReport.Bucket, colours: [String: Color]) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             Text(TokenReport.title(bucket.start, scale: scale)).font(DS.caption).foregroundStyle(DS.ink3)
             Text(verbatim: TokenReport.tokens(bucket.breakdown.total.total) + " tokens").font(DS.labelStrong)
             ForEach(bucket.breakdown.models.prefix(4)) { line in
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 7, height: 7)
                     Text(line.name).font(DS.caption).lineLimit(1)
                     Spacer(minLength: 14)
@@ -332,7 +332,7 @@ struct TokenUsageSection: View {
                 }
             }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(DS.floating, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
@@ -343,7 +343,7 @@ struct TokenUsageSection: View {
     private func models(_ breakdown: TokenReport.Breakdown, colours: [String: Color]) -> some View {
         let total = max(breakdown.total.total, 1)
         let shown = Array(breakdown.models.prefix(5))
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 12) {
             Text("模型").font(DS.smallStrong).foregroundStyle(DS.ink2)
             GeometryReader { proxy in
                 HStack(spacing: 2) {
@@ -354,7 +354,7 @@ struct TokenUsageSection: View {
                 }
             }
             .frame(height: 8).clipShape(Capsule())
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 22), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 24), GridItem(.flexible())], alignment: .leading, spacing: 8) {
                 ForEach(shown) { line in
                     HStack(spacing: 8) {
                         Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 8, height: 8)

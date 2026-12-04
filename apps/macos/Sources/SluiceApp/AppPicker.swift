@@ -54,7 +54,7 @@ struct PickerSection<Content: View>: View {
     var trailing: AnyView? = nil
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2).lineLimit(1)
                 Spacer(minLength: 6)
@@ -74,7 +74,7 @@ private struct PickerDividedRows: _VariadicView_MultiViewRoot {
         let last = children.last?.id
         ForEach(children) { child in
             child
-            if child.id != last { Divider().padding(.leading, 52).opacity(0.6) }
+            if child.id != last { Divider().padding(.leading, 32).opacity(0.6) }
         }
     }
 }
@@ -96,7 +96,7 @@ struct PickerRow<Leading: View>: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 leading.frame(width: 28, height: 28)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).font(DS.label).foregroundStyle(takenNote == nil ? DS.ink : DS.ink3)
                         .lineLimit(1).truncationMode(.middle)
                     if let detail, !detail.isEmpty {
@@ -108,10 +108,10 @@ struct PickerRow<Leading: View>: View {
                     Text(L(takenNote)).font(DS.caption).foregroundStyle(DS.ink3)
                 } else if let ticked {
                     Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 14)).foregroundStyle(ticked ? DS.accent : DS.ink3.opacity(0.7))
+                        .font(DS.body).foregroundStyle(ticked ? DS.accent : DS.ink3.opacity(0.7))
                         .contentTransition(.symbolEffect(.replace))
                 } else {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
                 }
             }
             .padding(.horizontal, 12).frame(minHeight: 38)
@@ -156,7 +156,7 @@ struct AppPicker: View {
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
                     if !installedShown.isEmpty { section("已安装", installedShown) }
                     if loading && installedShown.isEmpty {
@@ -164,12 +164,12 @@ struct AppPicker: View {
                             .padding(.horizontal, 4)
                     } else if runningShown.isEmpty && installedShown.isEmpty {
                         Text(L("没有找到“\(query)”")).font(DS.small).foregroundStyle(DS.ink3)
-                            .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 40)
+                            .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 32)
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
                 } label: { Label("其他位置…", systemImage: "folder") }

@@ -21,6 +21,21 @@ struct DesktopCardToggle: View {
     }
 }
 
+/// The desktop card switch as a window toolbar item: a state button, the accent while the card
+/// shows (docs/design-system.md 9.1).
+struct DesktopCardToolbarToggle: View {
+    let kind: DesktopCardKind
+    @AppStorage private var on: Bool
+    init(kind: DesktopCardKind) {
+        self.kind = kind
+        _on = AppStorage(wrappedValue: false, kind.enabledKey)
+    }
+    var body: some View {
+        PageStateButton(title: "桌面卡片", symbol: "rectangle.on.rectangle", on: on,
+                        help: L(on ? "隐藏桌面上的\(L(kind.title))" : "在桌面显示\(L(kind.title))")) { on.toggle() }
+    }
+}
+
 /// Opens Sluice's windows from places outside its SwiftUI scenes (the desktop cards).
 @MainActor enum AppWindows {
     static var showDashboard: (() -> Void)?
@@ -382,7 +397,7 @@ private struct OpensRow<Content: View>: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 content
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).heroSecondary(DS.ink3)
+                Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).heroSecondary(DS.ink3)
             }
             .contentShape(Rectangle())
         }
@@ -404,7 +419,7 @@ struct GuardDesktopCard: View {
     var body: some View {
         let settings = core.guardSettings
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
-        VStack(alignment: .leading, spacing: size == .medium ? 8 : 14) {
+        VStack(alignment: .leading, spacing: size == .medium ? 8 : 16) {
             header(overall, settings: settings)
             if settings.entries.isEmpty {
                 Text("选择服务并指定允许的出口 IP").font(DS.small).heroSecondary(DS.ink2)
@@ -416,7 +431,7 @@ struct GuardDesktopCard: View {
                 Spacer(minLength: 0)
                 latestLine
             } else {
-                Text(overall.subline).font(DS.caption).heroSecondary(DS.ink2).lineLimit(1).padding(.top, -6)
+                Text(overall.subline).font(DS.caption).heroSecondary(DS.ink2).lineLimit(1).padding(.top, -8)
                 rows(settings.entries)
                 Spacer(minLength: 0)
                 refusals
@@ -459,7 +474,7 @@ struct GuardDesktopCard: View {
     private func chips(_ entries: [EgressGuardSettings.Entry]) -> some View {
         let extra = max(0, entries.count - 4)
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 6) {
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 8) {
             ForEach(shown) { entry in
                 let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
                 chip {
@@ -477,7 +492,7 @@ struct GuardDesktopCard: View {
     }
 
     private func chip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 6) { content() }
+        HStack(spacing: 8) { content() }
             .padding(.horizontal, 8).frame(height: 24)
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous))
     }
@@ -512,13 +527,13 @@ struct GuardDesktopCard: View {
                     Circle().fill(tone).frame(width: 6, height: 6)
                     Text(L(text)).font(DS.caption).heroSecondary(tone == DS.ink3 || tone == DS.ink2 ? DS.ink3 : tone).lineLimit(1)
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 8)
                 if index < shown.count - 1 { Divider().opacity(0.4) }
             }
             if entries.count > shown.count {
                 Divider().opacity(0.4)
                 Text(L("另有 \(entries.count - shown.count) 个服务")).font(DS.caption).heroSecondary(DS.ink3)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
             }
         }
     }
@@ -532,7 +547,7 @@ struct GuardDesktopCard: View {
 
     private var refusals: some View {
         let blocks = Array(visibleBlocks.prefix(3))
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             Text("最近拦截").font(DS.smallStrong).heroSecondary(DS.ink3)
             if blocks.isEmpty {
                 Text(core.networkHealth.needsAttention ? "等待联网，未验证的连接继续暂停" : "最近没有拦截").font(DS.caption).heroSecondary(DS.ink3)
@@ -570,7 +585,7 @@ struct QuotaRing: View {
     var body: some View {
         let left = quota.remaining.map { min(100, max(0, $0)) }
         let tint = onHero ? Color.white : quota.tint
-        VStack(spacing: 5) {
+        VStack(spacing: 4) {
             ZStack {
                 Circle().stroke(onHero ? Color.white.opacity(0.22) : DS.quotaTrack, lineWidth: 5)
                 if let left {
@@ -580,8 +595,8 @@ struct QuotaRing: View {
                         .animation(DS.spring, value: left)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figure(15)).liveFigure(left ?? -1)
-                    if left != nil { Text(verbatim: "%").font(DS.figureUnit(9)) }
+                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figureSmall).liveFigure(left ?? -1)
+                    if left != nil { Text(verbatim: "%").font(DS.footnote).fontWeight(.semibold) }
                 }
                 .foregroundStyle(onHero ? Color.white : (left == nil ? DS.ink3 : DS.ink))
             }
@@ -659,8 +674,8 @@ struct TokenStrip: View {
                 events.filter { $0.date >= from }.reduce(0) { let (v, o) = $0.addingReportingOverflow($1.counts.total); return o ? Int.max : v }
             }
         }
-        HStack(spacing: 6) {
-            Image(systemName: "sparkle").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3)
+        HStack(spacing: 8) {
+            Image(systemName: "sparkle").font(DS.footnote).fontWeight(.semibold).heroSecondary(DS.ink3)
             Text("今日").heroSecondary(DS.ink3)
             TokenAmount(text: TokenReport.tokens(sum(today)))
             Text("·").heroSecondary(DS.ink3)
@@ -708,13 +723,13 @@ private struct QuotaGauge: View {
         // On a gradient card the figure and bar are white, as the rings are: a hue on the
         // service's own colour would clash and lose contrast.
         let tint = onHero ? Color.white : quota.tint
-        VStack(alignment: .leading, spacing: large ? 5 : 4) {
+        VStack(alignment: .leading, spacing: large ? 4 : 4) {
             Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.caption).heroSecondary(DS.ink3).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
                     .font(large ? DS.figureMedium : DS.figureSmall)
                     .liveFigure(quota.remaining ?? -1)
-                if quota.remaining != nil { Text(verbatim: "%").font(DS.figureUnit(large ? 13 : 11)) }
+                if quota.remaining != nil { Text(verbatim: "%").font(DS.footnote).fontWeight(.semibold) }
             }
             .foregroundStyle(quota.remaining == nil ? (onHero ? Color.white.opacity(0.6) : DS.ink3) : tint)
             .animation(DS.spring, value: quota.remaining)
@@ -751,7 +766,7 @@ private struct CardTag: View {
         // On a hero card every tag is white on a white wash: a tint would vanish into the gradient.
         let tone = onHero ? Color.white : self.tone
         Text(verbatim: text).font(DS.micro).foregroundStyle(tone)
-            .padding(.horizontal, 6).frame(height: 16)
+            .padding(.horizontal, 8).frame(height: 16)
             .background(tone.opacity(onHero ? 0.18 : 0.10), in: Capsule())
             .overlay(Capsule().strokeBorder(tone.opacity(onHero ? 0.30 : 0.22), lineWidth: 0.5))
             .lineLimit(1).fixedSize()
@@ -774,13 +789,13 @@ private struct AccountRowButton: View {
 
     var body: some View {
         Button { open.toggle() } label: {
-            HStack(spacing: compact ? 7 : 10) {
+            HStack(spacing: compact ? 8 : 12) {
                 summary.tool.icon(size: compact ? 20 : 30)
-                VStack(alignment: .leading, spacing: compact ? 1 : 3) {
+                VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                     let name = compact ? Self.split(summary.account).0 : summary.account
                     Text(verbatim: name).font(compact ? DS.smallStrong : DS.labelStrong).heroPrimary()
                         .lineLimit(1).truncationMode(compact ? .tail : .middle)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         // Narrow column: the name before the @ above, the service and plan here;
                         // the whole address is in the help text and the account list.
                         Text(verbatim: compact ? ([summary.name] + [summary.detail.map { L($0).capitalized }].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · ") : summary.name)
@@ -796,15 +811,15 @@ private struct AccountRowButton: View {
                 Spacer(minLength: 4)
                 if summary.busy { ProgressView().controlSize(.mini) }
                 // A narrow column keeps its width for the name; the row still opens the list.
-                if !compact { Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).heroSecondary(DS.ink3) }
+                if !compact { Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).heroSecondary(DS.ink3) }
             }
-            .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 4)
+            .padding(.horizontal, compact ? 8 : 8).padding(.vertical, 4)
             .rowHighlight(selected: false, hovering: hovering || open, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // The hover wash reaches past the row without making the card any taller.
-        .padding(.horizontal, compact ? -6 : -8).padding(.vertical, -4)
+        .padding(.horizontal, compact ? -8 : -8).padding(.vertical, -4)
         .onHover { hovering = $0 }
         .appHelp(summary.account + "\n" + L("查看全部账号并切换"))
         .solidPopover(isPresented: $open, arrowEdge: .bottom) {
@@ -837,10 +852,10 @@ struct AccountList: View {
                 .frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
                 .nestedScroll()
             }
-            Divider().padding(.top, 6)
+            Divider().padding(.top, 8)
             Button { close(); AppWindows.showPane?(.extensions) } label: {
                 Label("管理账号…", systemImage: "gearshape").font(DS.small).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
+                    .padding(.horizontal, 12).padding(.vertical, 12).contentShape(Rectangle())
             }.buttonStyle(.plain).heroSecondary(DS.ink2)
         }
         .frame(width: 340)
@@ -871,7 +886,7 @@ struct AccountList: View {
                     }
                 }
             }
-            .padding(10)
+            .padding(12)
             .rowHighlight(selected: choice.current, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -917,7 +932,7 @@ struct AccountsDesktopCard: View {
             if summaries.isEmpty { empty }
             else if summaries.count == 1, let summary = summaries.first { singleService(summary) }
             else if size == .medium {
-                HStack(alignment: .top, spacing: aurora ? 10 : 16) {
+                HStack(alignment: .top, spacing: aurora ? 12 : 16) {
                     ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
                         if index > 0 && !aurora { Divider().opacity(0.4) }
                         if aurora { column(summary).heroCard(tone(summary), padding: 10) } else { column(summary) }
@@ -925,7 +940,7 @@ struct AccountsDesktopCard: View {
                 }
             } else {
                 // Each service in its own half, a hairline between them.
-                VStack(alignment: .leading, spacing: aurora ? 10 : 12) {
+                VStack(alignment: .leading, spacing: aurora ? 12 : 12) {
                     ForEach(Array(summaries.enumerated()), id: \.offset) { index, summary in
                         if index > 0 && !aurora { Divider().opacity(0.5) }
                         if aurora { section(summary).heroCard(tone(summary), padding: 10) } else { section(summary) }
@@ -947,7 +962,7 @@ struct AccountsDesktopCard: View {
     /// One service gets the whole card: medium keeps the two quotas side by side;
     /// large stacks them at full width, with usage anchored below.
     private func singleService(_ summary: AccountSummary) -> some View {
-        VStack(alignment: .leading, spacing: size == .medium ? 10 : 14) {
+        VStack(alignment: .leading, spacing: size == .medium ? 12 : 16) {
             AccountRowButton(summary: summary, compact: false)
             if size == .large { Divider().opacity(0.5) }
             if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
@@ -970,7 +985,7 @@ struct AccountsDesktopCard: View {
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 IconTile(symbol: "person.crop.rectangle.stack", size: 34)
                 VStack(alignment: .leading, spacing: 2) {
@@ -994,7 +1009,7 @@ struct AccountsDesktopCard: View {
                 statusLine(summary)
                 Spacer(minLength: 0)
             } else {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(Array(summary.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaRing(quota: quota) }
                 }
                 .frame(maxWidth: .infinity)
@@ -1024,7 +1039,7 @@ struct AccountsDesktopCard: View {
 
     @ViewBuilder private func statusLine(_ summary: AccountSummary) -> some View {
         if let status = summary.status {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if summary.busy { ProgressView().controlSize(.mini) }
                 Text(verbatim: status.text).font(DS.caption).foregroundStyle(status.tone).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)

@@ -19,7 +19,7 @@ struct AccountExtensionCard: View {
         } details: {
             if !manager.installed || showingExtensionSettings {
                 Text("权限：登录文件、钥匙串、官方账号服务").font(DS.small).foregroundStyle(DS.ink2)
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
                         .glassButton(prominent: !manager.installed).disabled(manager.blocksInput || operationInProgress)
                     Button("从文件安装…") { Task { await manager.installFromFile() } }.glassButton().disabled(manager.blocksInput || operationInProgress)
@@ -48,9 +48,9 @@ struct AccountExtensionCard: View {
     }
 
     private var installationLocation: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "folder").foregroundStyle(DS.ink3)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text("安装位置").font(DS.caption).foregroundStyle(DS.ink3)
                 Text(manager.installationDirectory.path).font(DS.small).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -64,7 +64,7 @@ struct AccountExtensionCard: View {
     }
 
     private var uninstallSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "trash", title: manager.kind == .codex ? "卸载 ChatGPT 账号管理" : "卸载 Claude 账号管理", detail: "删除扩展，默认保留账号")
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
             Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.small).foregroundStyle(DS.ink3)

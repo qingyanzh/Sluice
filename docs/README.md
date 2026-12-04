@@ -15,8 +15,9 @@ Sluice 的所有文档从这里进入。每份文档只管一件事，内容只�
 | `docs/release.md` | 发布的可执行清单、签名与密钥、扩展的独立发布 | 发布执行者 | 发布流程变化时 |
 | `deploy/UPGRADE-GUIDE.zh.md`、`deploy/README.md` | 服务器部署与升级 | 部署执行者 | 部署方式变化时 |
 | `docs/helper.md` | 特权辅助程序的安装、协议与安全边界 | 改动辅助程序的开发者 | 辅助程序行为变化时 |
-| `docs/design-language.md` | 界面设计语言：令牌、控件、颜色层级、动效、文案规范 | 改动界面的开发者 | 设计规范变化时（整体风格变化须用户认可） |
-| `docs/design-review.md` | 一页界面评审表：从设计语言提炼的逐条检查和精修步骤，标出已自动检查的项 | 改动界面的开发者、AI 助手 | `design-language.md` 或自动检查变化时 |
+| `docs/design-system.md` | 界面设计标准：用户任务、窗口与页面模板、信息呈现、按维度分工的依据、用户决定，界面设计的唯一依据 | 改动界面的开发者、AI 助手 | 用户对界面做出决定或纠正时当天更新 |
+| `docs/design-language.md` | 各页面与部件现在的具体做法：令牌、控件、颜色层级、动效、文案规范；开头列出与 `design-system.md` 的已知冲突（以后者为准） | 改动界面的开发者 | 部件做法变化时；冲突处改正后删掉对照表里的那一行 |
+| `docs/design-review.md` | 一页界面评审表：只列检查项并注明出处（`design-system.md`、`design-language.md`），含整窗一致性、精修和官网管理后台，标出已自动检查的项 | 改动界面的开发者、AI 助手 | 上述两份文档或自动检查变化时 |
 | `docs/user-guide.md` | 用户可见的全部行为与配置语法 | 用户；开发者核对行为 | 用户可见的行为变化时 |
 | `README.md`（根目录） | 项目介绍、功能概览、构建入口 | 外部读者 | 功能面或构建方式变化时 |
 | `website/AUTH.md` | 账户与许可证的接口约定 | 改动服务端与官网的开发者 | 接口变化时 |
@@ -29,7 +30,7 @@ Sluice 的所有文档从这里进入。每份文档只管一件事，内容只�
 - **第一次接手的开发者或 AI 助手**：`AGENTS.md` → `development.md`“当前状态”与“规划” → `engineering.md` 全文 → `architecture.md` 全文 → 要改的模块在 `development.md`“关键设计”和 `AGENTS.md` 里的说明。
 - **每次开始一项工作**：`development.md`“当前状态”“规划”和最近两天的开发记录；按 `engineering.md` 第 2 节定改动级别，L2、L3 先写设计说明。
 - **排查用户报告的问题**：`engineering.md` 第 4 节，按步骤做；相关的不变量在第 3 节，归属在 `architecture.md` 第 3 节。
-- **改界面**：`design-review.md`（细节查 `design-language.md`），流程按 `engineering.md` 第 5.5 节（影响清单、截图比对、核对记录）。
+- **改界面**：`design-system.md` → `design-review.md`（细节查 `design-language.md`），流程按 `engineering.md` 第 5.5 节（影响清单、截图比对、核对记录）。界面规则只在这几份文档里；AI 助手的全局 `ui-change` skill 在本项目只是指向它们的入口，不另作依据。
 - **发布**：`release.md` 第 0 节，加 `engineering.md` 第 8 节的门槛；部署看 `deploy/UPGRADE-GUIDE.zh.md`。
 - **做真机或虚拟机验证**：`test-matrix.md` 第 2 节与对应用例。
 

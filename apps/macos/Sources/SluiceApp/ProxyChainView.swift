@@ -66,9 +66,9 @@ struct ProxyChainCard: View {
     @State private var removal: LibraryRemoval?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            AdaptiveToolbar(spacing: 10) {
+            AdaptiveToolbar(spacing: 12) {
                 ThemedGlyph(symbol: "link", tint: DS.violet, size: 28)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("链路节点").font(DS.heading)
                     Text("将多个节点串联，供策略组选择").font(DS.small).foregroundStyle(DS.ink3)
                 }
@@ -81,8 +81,8 @@ struct ProxyChainCard: View {
                 Text("保存链路后，在策略组中选择使用，不会自动修改默认出口").font(DS.small).foregroundStyle(DS.ink3)
             }
             ForEach(chains, id: \.name) { chain in
-                VStack(alignment: .leading, spacing: 10) {
-                    AdaptiveToolbar(spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    AdaptiveToolbar(spacing: 12) {
                         Text(chain.name).font(DS.labelStrong).lineLimit(1)
                         Text("\(chain.members.count) 跳").font(DS.small).foregroundStyle(DS.ink3)
                         Spacer(minLength: 8)
@@ -197,7 +197,7 @@ struct ProxyChainEditor: View {
                                             guard let target = hoveredHop else { return }
                                             _ = ProxyChainReorder.move(hop.id, onto: target, in: &hops)
                                         })
-                                VStack(spacing: 5) {
+                                VStack(spacing: 4) {
                                     Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.accent)
                                     Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.small).foregroundStyle(DS.ink3)
                                 }.frame(width: 40)
@@ -210,14 +210,14 @@ struct ProxyChainEditor: View {
                                     .accessibilityLabel(L("第 \(index + 1) 跳"))
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
                                     .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
-                            }.padding(.vertical, 10).padding(.horizontal, 12)
+                            }.padding(.vertical, 12).padding(.horizontal, 12)
                                 .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)
                                 .background(GeometryReader { geometry in
                                     Color.clear.preference(key: ProxyChainHopFrames.self, value: [hop.id: geometry.frame(in: .named("proxyChainHops"))])
                                 })
                         }
-                    }.padding(.vertical, 6)
+                    }.padding(.vertical, 8)
                         .animation(DS.spring, value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
@@ -231,7 +231,7 @@ struct ProxyChainEditor: View {
                 DisclosureGroup("节点协议与使用范围") {
                     VStack(alignment: .leading, spacing: 8) {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
-                    }.padding(.top, 6)
+                    }.padding(.top, 8)
                 }.font(DS.small)
                 Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }

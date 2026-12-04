@@ -24,10 +24,56 @@ struct ConfigView: View {
     /// Unsaved edits always show the text, so nothing changed is out of sight.
     private var textShown: Bool { showText || draft.text != draft.saved || draft.changedOnDisk }
 
+    /// 概况 / 配置文本, the profile list on a narrow window, 新建配置 and the occasional actions,
+    /// as Finder's toolbar items (docs/design-system.md 9.3).
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private func toolbarItems(narrow: Bool) -> some CustomizableToolbarContent {
+        PageChoice(id: "profile.view", title: "显示", options: [(false, "概况"), (true, "配置文本")],
+                   selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
+                   help: draft.text != draft.saved || draft.changedOnDisk ? "有未保存的修改时只显示配置文本" : "配置的概况，或配置文本",
+                   symbol: "doc.text", enabled: draft.text == draft.saved && !draft.changedOnDisk)
+        if narrow {
+            PageItem("profile.list") {
+                Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }
+                    .actionHelp("全部配置", detail: "切换、编辑或删除配置")
+                    .solidPopover(isPresented: $managingProfiles) {
+                        ConfigPageProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
+                                              edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
+                                              detach: { managingProfiles = false; pendingDetach = $0 })
+                            .frame(width: 280, height: 420).padding(12)
+                    }
+            }
+        }
+        PageItem("profile.new") {
+            Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
+                .disabled(draft.busy)
+                .actionHelp("新建配置", detail: "新建智能配置或自定义配置")
+        }
+        PageItem("profile.more") {
+            Menu {
+                Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                Divider()
+                Button("导出配置包…", systemImage: "square.and.arrow.up") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
+                Button("从配置包恢复…", systemImage: "square.and.arrow.down") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
+                Divider()
+                Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
+            } label: { Label("更多", systemImage: "ellipsis") }
+            .toolbarMenu(indicator: false).disabled(draft.busy)
+            .actionHelp("更多", detail: "在 Finder 中显示、历史版本、配置包与刷新配置列表")
+        }
+    }
+
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
+                if #available(macOS 26.1, *) {
+                    // The title alone; the view switch and the actions are toolbar items, as
+                    // Finder's. Unsaved edits always show the text and its own status line.
+                    PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
+                        .modifier(PageToolbar(items: toolbarItems(narrow: geometry.size.width < 940)))
+                } else {
                 PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
                     GlassSegmented(options: [(false, "概况", nil), (true, "配置文本", nil)],
                                    selection: Binding(get: { textShown }, set: { showText = $0 }))
@@ -59,6 +105,7 @@ struct ConfigView: View {
                     Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
                         .glassButton(prominent: true).disabled(draft.busy)
                         .appHelp("新建智能配置或自定义配置")
+                }
                 }
                 if draft.changedOnDisk {
                     Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
@@ -244,7 +291,7 @@ struct ConfigView: View {
 /// A small coloured dot before a label, for states such as "unsaved".
 struct DotLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.icon.font(.system(size: 6)); configuration.title }
+        HStack(spacing: 8) { configuration.icon.font(DS.footnote); configuration.title }
     }
 }
 
@@ -438,15 +485,15 @@ private struct ConfigPageProfileList: View {
                     }
                     ForEach(core.profileNames, id: \.self) { name in
                         let active = name == core.activeProfileName
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Button { switchProfile(name) } label: {
-                                HStack(spacing: 10) {
+                                HStack(spacing: 12) {
                                     let kind = core.profileKinds[name] ?? .custom
                                     ProfileBadge(kind: kind, size: 28)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
+                                        HStack(spacing: 8) {
                                             Text(name).font((active ? DS.labelStrong : DS.label)).lineLimit(1)
-                                            if active { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DS.accent) }
+                                            if active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent) }
                                         }
                                         Text(kind.caption)
                                             .font(DS.caption).foregroundStyle(DS.ink3)
@@ -480,7 +527,7 @@ private struct ConfigPageProfileList: View {
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 9)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
                         .rowHighlight(selected: active, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     }
                 }
@@ -504,11 +551,11 @@ struct ProfilePartsList: View {
         (.scripts, "请求、响应与定时脚本"), (.rewrite, "URL 重写、改写请求与 HTTPS 解密"), (.service, "监听端口、局域网共享与网关模式"),
     ]
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("配置内容").font(DS.heading)
             VStack(spacing: 0) {
                 ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 56) }
+                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 32) }
                     PartRow(pane: part.0, detail: part.1)
                 }
             }
@@ -534,7 +581,7 @@ struct ProfilePartsList: View {
                     }
                     Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, 12).padding(.vertical, 12)
                 .contentShape(Rectangle())
                 .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }

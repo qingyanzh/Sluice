@@ -233,7 +233,7 @@ struct GroupConfigSheet: View {
     }
 
     private func networkConditionRow(_ index: Int) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
             SheetPicker(selection: mappingBinding(index, \.kind),
                         choices: StructuredConfig.Group.NetworkMapping.kinds.map { SheetChoice(value: $0, title: $0) }, placeholder: "条件类型")
@@ -271,7 +271,7 @@ struct GroupConfigSheet: View {
     }
 
     private var library: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
                 SheetPicker(selection: $source, choices:
                     [SheetChoice(value: Library.all, title: "全部来源", icon: "tray.full"),
@@ -313,7 +313,7 @@ struct GroupConfigSheet: View {
             }
             List(visible) { candidate in
                 let added = group.members.contains(candidate.id)
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if choosingNodes {
                         Toggle("选择 " + candidate.title, isOn: Binding(get: { nodeSelection.contains(candidate.id) }, set: { value in
                             if value { nodeSelection.insert(candidate.id) } else { nodeSelection.remove(candidate.id) }
@@ -324,13 +324,13 @@ struct GroupConfigSheet: View {
                             if nodeSelection.contains(candidate.id) { nodeSelection.remove(candidate.id) } else { nodeSelection.insert(candidate.id) }
                         } else { added ? remove(candidate.id) : add([candidate.id]) }
                     } label: {
-                      HStack(spacing: 10) {
+                      HStack(spacing: 12) {
                         if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title) {
-                            Text(flag).font(.system(size: 13)).frame(width: 16)
+                            Text(flag).font(DS.body).frame(width: 16)
                         } else {
                             Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
                         }
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(candidate.title).lineLimit(2).truncationMode(.middle)
                             Text(candidate.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
                         }
@@ -362,20 +362,20 @@ struct GroupConfigSheet: View {
                 if include { group.sources.append(name) } else { group.sources.removeAll { $0 == name } }
             }
         })) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("动态包含整个订阅").font(DS.labelStrong)
                 Text("订阅更新后自动跟随节点变化").font(DS.caption).foregroundStyle(DS.ink2)
             }
         }
         .toggleStyle(.switch).controlSize(.small)
-        .padding(10)
+        .padding(12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 
     // MARK: Members
 
     private var members: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("成员").font(DS.heading)
                 if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(GroupSection.orderHint(group.type))).font(DS.caption).foregroundStyle(DS.ink3) }
@@ -408,7 +408,7 @@ struct GroupConfigSheet: View {
                             .textFieldStyle(.sheet)
                     }
                 }
-                .padding(10)
+                .padding(12)
                 .rowHighlight(selected: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .transition(.opacity)
             }
@@ -419,7 +419,7 @@ struct GroupConfigSheet: View {
                     let members = group.members
                     ForEach(Array(members.enumerated()), id: \.element) { index, member in
                         memberRow(member, index: index)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
                             .reorderRow(list: "members", id: index, index: index, count: members.count, state: $memberDrag, accepts: members.count > 1,
                                         moving: { draggedMembers(from: member, at: index) },
                                         allows: { ids, gap in ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) != nil },
@@ -434,8 +434,8 @@ struct GroupConfigSheet: View {
             }.scrollBarRoom()
             .overlay {
                 if group.members.isEmpty && group.sources.isEmpty {
-                    VStack(spacing: 6) {
-                        Image(systemName: "tray").font(.system(size: 19)).foregroundStyle(DS.ink3)
+                    VStack(spacing: 8) {
+                        Image(systemName: "tray").font(DS.display).foregroundStyle(DS.ink3)
                         Text("从左侧添加节点或策略组").font(DS.small).foregroundStyle(DS.ink2)
                     }
                 }
@@ -456,7 +456,7 @@ struct GroupConfigSheet: View {
     private func memberRow(_ member: String, index: Int) -> some View {
         let node = nodes.first { $0.id == member }
         let missing = catalogLoaded && member.hasPrefix("@") && node == nil
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             if choosingMembers {
                 Toggle("选择 " + subscriptionNodeLabel(member), isOn: Binding(get: { memberSelection.contains(member) }, set: { value in
                     if value { memberSelection.insert(member) } else { memberSelection.remove(member) }
@@ -464,7 +464,7 @@ struct GroupConfigSheet: View {
             }
             Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
             Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(node?.name ?? (member == "DIRECT" ? "直接连接" : member == "REJECT" ? "拒绝" : subscriptionNodeLabel(member)))
                     .lineLimit(2).truncationMode(.middle)
                 Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
@@ -572,12 +572,12 @@ private struct FlowChips: View {
     let remove: (String) -> Void
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(items, id: \.self) { item in
                     HStack(spacing: 4) {
-                        Image(systemName: "link").font(.system(size: 10))
+                        Image(systemName: "link").font(DS.footnote)
                         Text("整个订阅 · \(item)").font(DS.caption)
-                        Button { remove(item) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                        Button { remove(item) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
                             .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)

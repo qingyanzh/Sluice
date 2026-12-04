@@ -226,18 +226,22 @@ struct ModulesView: View {
 
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
+    private var flat: Bool {
+        if #available(macOS 26.1, *) { true } else { false }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                if let error { ErrorText(raw: error) }
+                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
                 if entries.isEmpty {
                     EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
                                action: (L("添加模块"), { adding = true }))
-                        .frame(height: 220).glass()
+                        .frame(height: 220).modifier(ModuleSurface(card: !flat))
                 }
                 // Earlier modules win: a card is dragged above or below another (`reorderRow`).
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1,
+                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1, flat: flat,
                                toggle: { set(index) { $0.enabled.toggle() } },
                                edit: { editing = entry },
                                move: { offset in move(index, by: offset) },
@@ -255,19 +259,25 @@ struct ModulesView: View {
                                     preview: { _ in ReorderPreview(title: entry.name, count: 1) })
                 }
                 PageFootnote(text: "模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。")
+                    .padding(.horizontal, flat ? DS.gutter : 0)
             }
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+            .padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter)
             .pageScrollContent()
         }
         .disabled(busy)
         .paneHeader {
-            PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
-                EmptyView()
-            } trailing: {
-                Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
-                    .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))
-                Button { adding = true } label: { Label(L("添加模块"), systemImage: "plus") }
-                    .glassButton().adaptiveAction(L("添加模块"), help: L("从文件或地址添加 .sgmodule 模块")).disabled(!core.canChangeProfile)
+            if #available(macOS 26.1, *) {
+                PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+            } else {
+                PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
+                    EmptyView()
+                } trailing: {
+                    Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
+                        .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))
+                    Button { adding = true } label: { Label(L("添加模块"), systemImage: "plus") }
+                        .glassButton().adaptiveAction(L("添加模块"), help: L("从文件或地址添加 .sgmodule 模块")).disabled(!core.canChangeProfile)
+                }
             }
         }
         .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
@@ -281,6 +291,19 @@ struct ModulesView: View {
             guard !core.reloading else { return }
             entries = ModuleConfig.entries(in: core.readConfig())
             await core.refreshModules()
+        }
+    }
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        PageItem("modules.refresh") {
+            Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                .actionHelp("刷新", detail: "重新读取模块，远程模块按更新间隔下载")
+        }
+        PageItem("modules.add") {
+            Button { adding = true } label: { Label("添加模块", systemImage: "plus") }
+                .actionHelp("添加模块", detail: "从文件或地址添加 .sgmodule 模块")
+                .disabled(!core.canChangeProfile)
         }
     }
 
@@ -313,6 +336,7 @@ private struct ModuleCard: View {
     let status: ModuleStatus?
     let first: Bool
     let last: Bool
+    let flat: Bool
     let toggle: () -> Void
     let edit: () -> Void
     let move: (Int) -> Void
@@ -330,7 +354,7 @@ private struct ModuleCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 IconTile(symbol: "puzzlepiece.extension", on: entry.enabled, size: 32, tone: state.1 == DS.ok ? DS.accent : state.1)
                 VStack(alignment: .leading, spacing: 2) {
@@ -371,7 +395,7 @@ private struct ModuleCard: View {
                 }
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(DS.ink3)
@@ -395,13 +419,21 @@ private struct ModuleCard: View {
         }
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .glass(highlighted: hovering)
+        .modifier(ModuleSurface(card: !flat, highlighted: hovering))
         .animation(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
         .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
             Button("取消", role: .cancel) {}
         } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
+    }
+}
+
+private struct ModuleSurface: ViewModifier {
+    let card: Bool
+    var highlighted = false
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.glass(highlighted: highlighted) } else { content }
     }
 }
 
@@ -418,14 +450,14 @@ struct AddModuleSheet: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在本配置的规则之前，只能引用本配置已有的策略组和节点"))
-            HStack(alignment: .bottom, spacing: 10) {
+            HStack(alignment: .bottom, spacing: 12) {
                 SheetField(label: "模块地址或文件", prompt: "https://…/example.sgmodule", text: $location)
                 Button("选择文件…", action: chooseFile).glassButton()
             }
             if let preview {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(preview.title ?? L("未命名模块")).font(DS.smallStrong)
                     if let description = preview.description { Text(description).font(DS.small).foregroundStyle(DS.ink2) }
                     Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.small).foregroundStyle(DS.ink3)
@@ -490,7 +522,7 @@ struct ModuleArgumentsSheet: View {
     private var declared: [[String]] { status?.arguments.filter { !$0.isEmpty } ?? [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块中的 {{{名称}}}，留空则使用模块的默认值"))
             if declared.isEmpty {
                 Text("这个模块没有声明参数").font(DS.small).foregroundStyle(DS.ink2)

@@ -26,7 +26,7 @@ final class TakeoverInteractionTests: XCTestCase {
         view.button.performClick(nil)
         XCTAssertTrue(testing)
         XCTAssertFalse(view.button.isEnabled)
-        XCTAssertTrue(view.button.title.contains("测试中"))
+        XCTAssertTrue(view.button.title.contains("正在测试"))
         XCTAssertTrue(item.menu === menu)
         XCTAssertEqual(refreshes, 1, "Replace old values with the testing state immediately")
         testing = false; view.refresh(); view.refresh()

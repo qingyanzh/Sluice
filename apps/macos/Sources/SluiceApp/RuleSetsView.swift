@@ -74,6 +74,8 @@ extension Core {
 
 struct RuleSetsView: View {
     @Environment(Core.self) var core
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
     @State private var sets: [RuleSetStatus] = []
     @State private var error: String?
     @State private var updating = false
@@ -95,54 +97,84 @@ struct RuleSetsView: View {
 
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
 
+    private var flat: Bool {
+        if #available(macOS 26.1, *) { true } else { false }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.gap) {
-                if let error { ErrorText(raw: error) }
+                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
                 SectionTitle(text: String(format: L("当前配置（%@）"), core.activeProfileName ?? ""))
+                    .padding(.horizontal, flat ? DS.gutter : 0)
                 if core.state == .running {
                     let shown = sets.filter { matches($0.source) || matches($0.label) || $0.rules.contains { matches($0.policy) } }
                     if shown.isEmpty {
                         EmptyState(icon: "list.bullet.rectangle", title: sets.isEmpty ? L("暂无规则集") : L("没有匹配的规则集"),
                                    detail: sets.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("尝试其他关键词"),
-                                   action: nil).frame(height: 160).glass()
+                                   action: nil).frame(height: 160).modifier(RuleSetSurface(card: !flat))
                     }
-                    if !shown.isEmpty { RuleSetTable(sets: shown) }
+                    if !shown.isEmpty { RuleSetTable(sets: shown, flat: flat) }
                 } else {
                     let sources = stoppedSources.filter { matches($0.source) }
                     if sources.isEmpty {
                         EmptyState(icon: "list.bullet.rectangle", title: L("暂无规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
-                            .frame(height: 160).glass()
+                            .frame(height: 160).modifier(RuleSetSurface(card: !flat))
                     }
-                    if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }) }
+                    if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }, flat: flat) }
                     PageFootnote(text: "代理运行时显示每个规则集的条目数、更新时间和命中次数")
+                        .padding(.horizontal, flat ? DS.gutter : 0)
                 }
                 let others = elsewhere.filter { matches($0.source) }
                 if !others.isEmpty {
                     SectionTitle(text: L("其他配置用到的规则集"))
-                    SourceTable(items: others)
+                        .padding(.horizontal, flat ? DS.gutter : 0)
+                    SourceTable(items: others, flat: flat)
                 }
             }
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+            .padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter)
             .pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
-                SearchField(prompt: L("搜索规则集"), text: $filter)
-            } trailing: {
-                Button {
-                    updating = true
-                    Task {
-                        error = await core.updateRuleSets()
-                        await load()
-                        updating = false
-                    }
-                } label: { Label(updating ? L("正在更新…") : L("全部更新"), systemImage: "arrow.triangle.2.circlepath") }
-                    .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的全部远程规则集，失败时保留原有内容"))
-                    .disabled(updating || core.state != .running)
+            if #available(macOS 26.1, *) {
+                PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+            } else {
+                PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
+                    SearchField(prompt: L("搜索规则集"), text: $filter)
+                } trailing: {
+                    Button {
+                        updating = true
+                        Task {
+                            error = await core.updateRuleSets()
+                            await load()
+                            updating = false
+                        }
+                    } label: { Label(updating ? L("正在更新…") : L("全部更新"), systemImage: "arrow.triangle.2.circlepath") }
+                        .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的全部远程规则集，失败时保留原有内容"))
+                        .disabled(updating || core.state != .running)
+                }
             }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
+    }
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        PageItem("ruleSets.update") {
+            Button {
+                updating = true
+                Task {
+                    error = await core.updateRuleSets()
+                    await load()
+                    updating = false
+                }
+            } label: { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
+                .actionHelp("全部更新", detail: updating ? "正在更新…" : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
+                .disabled(updating || core.state != .running)
+        }
+        PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter,
+                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     private func load() async {
@@ -172,6 +204,7 @@ private enum RuleSetColumns {
 /// matched, when it was read and which rules send its matches where.
 private struct RuleSetTable: View {
     let sets: [RuleSetStatus]
+    let flat: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -184,14 +217,14 @@ private struct RuleSetTable: View {
                 Color.clear.frame(width: RuleSetColumns.menu, height: 1)
             }
             .font(DS.captionStrong).foregroundStyle(DS.ink3)
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 12).padding(.vertical, 12)
             Divider()
             ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
                 if index > 0 { Divider().padding(.leading, 12) }
                 RuleSetRow(set: set)
             }
         }
-        .glass()
+        .modifier(RuleSetSurface(card: !flat))
     }
 }
 
@@ -201,7 +234,7 @@ private struct RuleSetRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 RuleTypeTag(type: set.label)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(RuleSetLabel.file(set.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
@@ -226,14 +259,14 @@ private struct RuleSetRow: View {
             }
             .font(DS.small).lineLimit(1)
             .frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 if set.rules.isEmpty {
                     Text("仅用于 DNS 规则").font(DS.small).foregroundStyle(DS.ink3)
                 }
                 ForEach(set.rules.prefix(3), id: \.self) { use in
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text(String(format: L("第 %lld 条"), use.index)).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
-                        Image(systemName: "arrow.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+                        Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
                         Text(use.policy).font(DS.smallStrong).foregroundStyle(Semantic.outbound(use.policy)).lineLimit(1)
                     }
                 }
@@ -249,7 +282,7 @@ private struct RuleSetRow: View {
                 .frame(width: RuleSetColumns.menu)
                 .opacity(hovering ? 1 : 0.5)
         }
-        .padding(.horizontal, 12).padding(.vertical, 11)
+        .padding(.horizontal, 12).padding(.vertical, 12)
         .background(hovering ? DS.selection : Color.clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -259,12 +292,13 @@ private struct RuleSetRow: View {
 /// Rule sets of profiles that are not running, with the profiles that name them.
 private struct SourceTable: View {
     let items: [(kind: String, source: String, profiles: [String])]
+    let flat: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Divider().padding(.leading, 12) }
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     RuleTypeTag(type: item.kind)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(RuleSetLabel.file(item.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
@@ -278,11 +312,18 @@ private struct SourceTable: View {
                             .appHelp(L("使用此规则集的配置"))
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 11)
+                .padding(.horizontal, 12).padding(.vertical, 12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+        .modifier(RuleSetSurface(card: !flat))
+    }
+}
+
+private struct RuleSetSurface: ViewModifier {
+    let card: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.glass() } else { content }
     }
 }
 

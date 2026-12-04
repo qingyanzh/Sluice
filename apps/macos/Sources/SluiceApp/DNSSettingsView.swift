@@ -21,6 +21,10 @@ struct DNSSettingsView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
+            if #available(macOS 26.1, *) {
+                PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+            } else {
             PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
                 EmptyView()
             } trailing: {
@@ -30,10 +34,23 @@ struct DNSSettingsView: View {
                 } label: { Label(L("DNS 缓存"), systemImage: "rectangle.split.3x1") }
                     .glassButton().appHelp(L("在面板中查看和清空内核的 DNS 缓存"))
             }
+            }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }
     }
+    /// The cache lives in the panel window; its button is a toolbar item (docs/design-system.md 9.3).
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        PageItem("dns.cache") {
+            Button {
+                core.dashboardTab = "dns"
+                AppWindows.showDashboard?()
+            } label: { Label("DNS 缓存", systemImage: "rectangle.split.3x1") }
+            .actionHelp("DNS 缓存", detail: "在面板中查看和清空内核的 DNS 缓存")
+        }
+    }
+
     private var general: some View {
         let settings = DNSGeneralSettings(text)
         let flag = { (key: String) in L(["true", "1"].contains(settings[key]) ? "开启" : "关闭") }
@@ -63,7 +80,7 @@ struct DNSSettingsView: View {
                         Text(row.1).font(address && !row.2 ? DS.code : DS.label).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
                             .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     }
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 12)
                 }
             }
         }.padding(DS.cardPadding).glass()
@@ -84,7 +101,7 @@ struct DNSGeneralSheet: View {
         _settings = State(initialValue: DNSGeneralSettings(request.snapshot))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "network", title: "DNS 设置", detail: "留空使用默认值，多台服务器用逗号分隔")
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {

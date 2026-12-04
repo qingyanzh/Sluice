@@ -73,7 +73,7 @@ struct LibraryRemovalSheet: View {
                             if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
                         ForEach(Array(removal.impacts.enumerated()), id: \.element.profile) { index, impact in
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 8) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.smallStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
                                     block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些规则或网络策略直接使用它，请先修改"), lines: impact.rules + impact.networkPolicies)
@@ -110,8 +110,8 @@ struct LibraryRemovalSheet: View {
     private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Label { Text(title).font(DS.small) } icon: { Image(systemName: icon).foregroundStyle(tone) }
-            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 18) }
-            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 18) }
+            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
+            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 20) }
         }
     }
 }
@@ -128,7 +128,7 @@ struct LibraryRenameItemSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: String(format: L("修改%@名称"), item.kind), detail: L("所有配置里的策略组、规则、节点范围和已选节点同步改名"))
             SheetField(label: "名称", prompt: item.name, text: $name)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存名称"),

@@ -155,7 +155,7 @@ struct StructuredConfigEditors: View {
                                 }
                             }
                     }
-                }.padding(.vertical, 10).padding(.horizontal, 8)
+                }.padding(.vertical, 12).padding(.horizontal, 8)
                 Divider()
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 2) {
@@ -183,7 +183,7 @@ struct StructuredConfigEditors: View {
                                     }
                                 }
                             }
-                            .padding(.vertical, 9).padding(.horizontal, 8)
+                            .padding(.vertical, 8).padding(.horizontal, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .rowHighlight(selected: selection.contains(row.id), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                             .contentShape(Rectangle())
@@ -369,7 +369,7 @@ struct RuleConfigSheet: View {
     /// The first level: what the rule looks at. Each category says it in one line, so the list
     /// reads as seven choices rather than thirty-three types; a search narrows both levels.
     private var categoryList: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
@@ -382,7 +382,7 @@ struct RuleConfigSheet: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 20)
                     }
                 }
-                .padding(6)
+                .padding(8)
             }.scrollBarRoom()
             .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .groupedCard()
@@ -401,10 +401,10 @@ struct RuleConfigSheet: View {
             // A category always shows one of its types: keep the current one if it belongs here.
             if kind?.category != category, let first = kinds(in: category).first { choose(first) }
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: category.icon, on: on, size: 26).frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text(L(category.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
                         Spacer(minLength: 4)
                         if !typeQuery.isEmpty || count > 1 {
@@ -415,7 +415,7 @@ struct RuleConfigSheet: View {
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -427,7 +427,7 @@ struct RuleConfigSheet: View {
     @ViewBuilder private var typeTiles: some View {
         let items = kinds(in: shownCategory)
         if items.count > 1 {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 6)], alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(items) { item in
                     let on = kind?.id == item.id
                     Button { choose(item) } label: {
@@ -435,7 +435,7 @@ struct RuleConfigSheet: View {
                             Text(L(item.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1)
                             Text(verbatim: item.id).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1)
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -524,7 +524,7 @@ struct RuleConfigSheet: View {
             section("将写入配置") {
                 Text(verbatim: preview).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled)
                     .lineLimit(3).truncationMode(.middle)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    .padding(.horizontal, 12).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
@@ -587,7 +587,7 @@ struct RuleConfigSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach($conditions) { $condition in
                 let sub = RuleKind.kind(condition.type)
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     SheetPicker(selection: $condition.type, choices: RuleKind.Category.allCases.flatMap { category in
                         RuleKind.nestableKinds.filter { $0.category == category }
                             .map { SheetChoice(value: $0.id, title: "\($0.title)  \($0.id)", section: category.title) }
@@ -604,7 +604,7 @@ struct RuleConfigSheet: View {
             if kind.id != "NOT" {
                 Divider().opacity(0.6)
                 Button { conditions.append(RuleKind.Condition()) } label: { Label("添加条件", systemImage: "plus") }
-                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 10)
+                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 12)
             }
         }
         .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).groupedCard()
@@ -614,7 +614,7 @@ struct RuleConfigSheet: View {
         let builtIn = ["DIRECT", "REJECT"]
         let groupNames = policies.filter { groups.contains($0) }
         let nodes = policies.filter { !builtIn.contains($0) && !groups.contains($0) }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             SheetPicker(selection: $rule.policy, choices:
                 [SheetChoice(value: "DIRECT", title: "DIRECT · 直连", icon: "arrow.right", section: "内置"),
                  SheetChoice(value: "REJECT", title: "REJECT · 拒绝", icon: "nosign", section: "内置")]
@@ -669,12 +669,12 @@ struct ExampleChips: View {
     let examples: [String]
     let pick: (String) -> Void
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Text("示例").font(DS.caption).foregroundStyle(DS.ink3)
             ForEach(examples, id: \.self) { example in
                 Button { pick(example) } label: {
                     Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
-                        .padding(.horizontal, 7).frame(height: 20)
+                        .padding(.horizontal, 8).frame(height: 20)
                         .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }.buttonStyle(.plain)
             }
@@ -687,10 +687,10 @@ extension RuleConfigSheet {
     /// A whole app (helpers included) by bundle identifier: picked, not typed.
     fileprivate var appRow: some View {
         let url = rule.value.isEmpty ? nil : AppLookup.url(for: rule.value)
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             if let url {
                 Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 28, height: 28)
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: AppNames.appName(at: url)).font(DS.label)
                     Text(verbatim: rule.value).font(DS.caption).foregroundStyle(DS.ink3)
                 }

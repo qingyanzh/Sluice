@@ -152,7 +152,7 @@ struct NodeQualityDetail: View {
 
     var body: some View {
         let days = ledger.daily(node, days: 14, now: Date())
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(node).font(DS.label)
             Text("近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）").font(DS.small).foregroundStyle(DS.ink2)
             ForEach(Array(days.enumerated()), id: \.offset) { _, entry in

@@ -229,7 +229,7 @@ struct ProfileNodeScopeSection: View {
             // uses a selection, is ticked for it.
             Button { known = Set(sources); adding = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "plus.circle.fill").font(.system(size: 15)).foregroundStyle(DS.accent).frame(width: 26)
+                    Image(systemName: "plus.circle.fill").font(DS.toolbarTitle).foregroundStyle(DS.accent).frame(width: 26)
                     Text("添加订阅…").font(DS.label).foregroundStyle(DS.accent)
                     Spacer(minLength: 8)
                     Text("节点由所有配置共用").font(DS.caption).foregroundStyle(DS.ink3)
@@ -298,7 +298,7 @@ struct FormSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(L(title)).font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.leading, 4)
             VStack(spacing: 0) { content }
                 .environment(\.onCard, true)
@@ -336,7 +336,7 @@ struct RadioRow<Trailing: View>: View {
                     if (colorScheme == .dark) {
                         ThemedGlyph(symbol: symbol, size: 28)
                     } else {
-                        Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+                        Image(systemName: symbol).font(DS.body).fontWeight(.medium)
                             .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -350,7 +350,7 @@ struct RadioRow<Trailing: View>: View {
             .buttonStyle(.plain)
             trailing
             Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 15)).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
+                .font(DS.toolbarTitle).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
                 .contentTransition(.symbolEffect(.replace))
                 .onTapGesture { withAnimation(DS.spring) { action() } }
         }
@@ -376,14 +376,14 @@ struct CheckRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 13)).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
+                    .font(DS.body).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
                 Text(subscriptionNodeLabel(title)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(detail).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
             }
-            .padding(.leading, 52).padding(.trailing, 12).frame(height: 32)
+            .padding(.leading, 32).padding(.trailing, 12).frame(height: 32)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
@@ -408,17 +408,17 @@ struct ProfileKindCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: symbol).font(DS.toolbarTitle)
                         .foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink2)
                     Text(L(title)).font(DS.heading).foregroundStyle(lit ? Color.white : DS.ink)
                     if let badge {
                         Text(L(badge)).font(DS.micro).foregroundStyle(lit ? Color.white : DS.accent)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .padding(.horizontal, 8).padding(.vertical, 2)
                             .background((lit ? Color.white.opacity(0.2) : DS.accent.opacity(0.10)), in: Capsule())
                     }
                     Spacer(minLength: 0)
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 14)).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
+                        .font(DS.body).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
                         .contentTransition(.symbolEffect(.replace))
                 }
                 Text(L(detail)).font(DS.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
@@ -462,7 +462,7 @@ struct CompactSegmented<T: Hashable>: View {
                 Button { withAnimation(DS.spring) { selection = value } } label: {
                     Text(title).font(on ? DS.captionStrong : DS.caption)
                         .foregroundStyle(on ? DS.ink : DS.ink2)
-                        .padding(.horizontal, 10).frame(height: 24)
+                        .padding(.horizontal, 12).frame(height: 24)
                         .background {
                             if on {
                                 RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(DS.selectionOnCard)

@@ -10,6 +10,8 @@ struct AdvancedConfigWindow: View {
     @AppStorage(AdvancedConfigWindow.paneKey) private var stored = Pane.ruleSets.rawValue
     @State private var hovered: Pane?
     @State private var pageWidth: CGFloat = .infinity
+    /// The toolbar shows names under the icons (the user's right-click choice).
+    @State private var toolbarShowsText = false
     @Namespace private var ns
 
     private var pane: Pane { Pane(rawValue: stored).flatMap { Pane.advanced.contains($0) ? $0 : nil } ?? .ruleSets }
@@ -38,6 +40,8 @@ struct AdvancedConfigWindow: View {
                 .background(Backdrop().ignoresSafeArea())
                 .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
                 .environment(\.pageWidth, pageWidth)
+                .environment(\.toolbarShowsText, toolbarShowsText)
+                .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
                 // Deletions here (hosts, DNS rules, rewrites) offer the same undo as the main window.
                 .overlay { UndoToast() }
         }
@@ -62,7 +66,7 @@ struct AdvancedConfigWindow: View {
     private func row(_ item: Pane) -> some View {
         let on = item == pane
         return Button { withAnimation(DS.spring) { stored = item.rawValue } } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 SidebarGlyph(pane: item, on: on)
                 Text(item.title).font(on ? DS.navigationSelected : DS.navigation).lineLimit(1)
                 Spacer(minLength: 0)

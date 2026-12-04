@@ -234,8 +234,8 @@ private struct SubscriptionNoticeBanner: View {
     @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
                 Image(systemName: "bell.badge").foregroundStyle(DS.accent)
                 Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.labelStrong)
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
@@ -243,7 +243,7 @@ private struct SubscriptionNoticeBanner: View {
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
-                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+                Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if notice.newNodesLeftOut {
                 Text(L(SubscriptionNotice.leftOutHint)).font(DS.small).foregroundStyle(DS.ink2)
@@ -314,7 +314,7 @@ private struct SubscriptionCard: View {
             // Usage and the three facts read as one strip, so a card stays short and
             // several subscriptions fit on screen.
             HStack(alignment: .center, spacing: 0) {
-                trafficTile(status).padding(.trailing, 14)
+                trafficTile(status).padding(.trailing, 16)
                 detailTiles(status)
             }
             .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 4)
@@ -333,7 +333,7 @@ private struct SubscriptionCard: View {
                     Spacer()
                     Button("复制详情") { copyText(raw) }.inlineLink()
                 }
-                .padding(10)
+                .padding(12)
                 .background(DS.fail.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
         }
@@ -385,8 +385,8 @@ private struct SubscriptionCard: View {
         let fraction = status?.usedFraction
         // The same scale as account quotas: by what is left, not by what was used.
         let remaining = fraction.map { max(0, min(100, (1 - $0) * 100)) }
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("已用流量").font(DS.caption).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
                 if let total = status?.total, total > 0, let used = status?.used {
@@ -395,7 +395,7 @@ private struct SubscriptionCard: View {
                 }
                 if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.heading.monospacedDigit()).lineLimit(1).fixedSize()
                 if let total = status?.total, total > 0 {
                     Text("/ \(SubscriptionFormat.bytes(total))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
@@ -450,7 +450,7 @@ private struct SubscriptionEditSheet: View {
     @State private var error: String?
     @State private var busy = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "link", title: source.name, detail: L("修改后会立即重新下载订阅"))
             SheetField(label: "订阅名称", prompt: "例如 工作、旅行", text: $name)
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
@@ -488,7 +488,7 @@ private struct SubscriptionRenameSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改订阅名称", detail: L("同步更新策略组和规则中的引用，订阅地址保持不变"))
             SheetField(label: "订阅名称", prompt: source.name, text: $name)
             SheetFooter(error: error, primary: busy ? "正在保存…" : "保存名称", enabled: !busy && !name.isEmpty && name != source.name,
@@ -600,13 +600,13 @@ struct GuideStrip: View {
     var action: (String, () -> Void)? = nil
     var body: some View {
         // A hint, not an alert: grey text on the faintest well, no colour and no edge.
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(DS.ink3)
             Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).inlineLink() }
         }
-        .padding(.vertical, 10).padding(.horizontal, 12)
+        .padding(.vertical, 12).padding(.horizontal, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }
 }
@@ -666,7 +666,7 @@ private struct SkippedNodesRow: View {
                 .padding(.leading, 20)
             }
         }
-        .padding(10)
+        .padding(12)
         .background((leftOut.isEmpty ? DS.ink3 : DS.warn).opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .appHelp("Sluice 没有完整识别这些节点：mihomo 也不会使用的参数和只影响性能的参数已忽略，节点照常使用；协议或参数暂不支持的节点不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
     }
@@ -691,7 +691,7 @@ private struct LibrarySubscriptionEditSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "link", title: source.name, detail: "节点库里的订阅，修改对所有配置生效，保存后重新下载")
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
             HStack(alignment: .top, spacing: 12) {

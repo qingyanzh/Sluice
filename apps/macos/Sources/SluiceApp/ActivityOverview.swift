@@ -1,0 +1,397 @@
+import SluiceMenuKit
+import SwiftUI
+
+/// The one vocabulary of judgements (`docs/design-system.md` 4.2): every verdict a page shows is
+/// one of these, and its colour comes only from here.
+enum Verdict: Equatable {
+    case ok, attention, problem, neutral, checking
+
+    var color: Color {
+        switch self {
+        case .ok: DS.ok
+        case .attention: DS.warn
+        case .problem: DS.fail
+        case .neutral, .checking: DS.ink3
+        }
+    }
+}
+
+extension Verdict {
+    /// A latency as a judgement, by the shared classes (`LatencyClassification`): the word and its
+    /// verdict, or nil when it was never measured.
+    static func latency(_ milliseconds: Int?) -> (word: String, verdict: Verdict)? {
+        switch LatencyClassification(milliseconds: milliseconds) {
+        case .untested: nil
+        case .good: (L("正常"), .ok)
+        case .ok: (L("偏慢"), .attention)
+        case .slow: (L("很慢"), .problem)
+        case .timeout: (L("超时"), .problem)
+        }
+    }
+}
+
+/// The activity page's conclusion: one sentence answering "is it working?", the line it rests
+/// on, and the one thing to do when something needs the user (`design-system.md` 4.1).
+/// A pure reading of facts other owners decide (core state, takeover, `NetworkHealth`, the
+/// core's problem board); it adds no judgement of its own.
+struct ActivitySummary: Equatable {
+    enum Action: Equatable { case startCore, turnOnProxy, addSubscription, showProblems, showSubscriptions }
+
+    struct Facts: Equatable {
+        var state: Core.State
+        var proxyWithoutCore = false
+        var takingOver = false
+        var takeoverTitle = ""
+        var hasNodes = true
+        var network: NetworkHealth.Phase = .available
+        /// The core's standing problems, worst first: (title, is an error).
+        var problems: [(title: String, error: Bool)] = []
+        var mode = ""
+        var exit = ""
+        var profile = ""
+        var listening = ""
+        /// What needs an eye but is no problem yet, each one sentence (a subscription near its
+        /// end, by `SubscriptionStatus.urgency`).
+        var attention: [String] = []
+
+        static func == (a: Facts, b: Facts) -> Bool {
+            a.state == b.state && a.proxyWithoutCore == b.proxyWithoutCore && a.takingOver == b.takingOver
+                && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
+                && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
+                && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
+                && a.attention == b.attention
+        }
+    }
+
+    var title: String
+    var basis: String
+    var verdict: Verdict
+    var action: Action?
+    /// The "next step" line, only when the user has something to do: what the buttons cannot
+    /// say themselves (why, or what else there is), never their own words again.
+    var next: String?
+
+    /// In order of what the user must know first: the core failing, the system left pointing at
+    /// nothing, no network, the core's problems, then the ordinary states.
+    static func make(_ f: Facts) -> ActivitySummary {
+        if case .failed(let why) = f.state {
+            return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因在日志页"))
+        }
+        if f.proxyWithoutCore {
+            return .init(title: L("代理未运行"), basis: L("系统代理仍指向 Sluice，但内核没有运行，读取系统代理的应用现在无法联网"),
+                         verdict: .problem, action: .startCore, next: L("任选其一即可恢复联网"))
+        }
+        switch f.network {
+        case .disconnected:
+            return .init(title: L("网络已断开"), basis: L("网络恢复后自动重新检查"), verdict: .problem, action: nil)
+        case .unavailable:
+            return .init(title: L("已连接网络，但暂时无法联网"), basis: L("网络恢复后自动重新检查"), verdict: .problem, action: nil)
+        default: break
+        }
+        if let first = f.problems.first {
+            let title = f.problems.count == 1 ? L("1 个问题需要处理") : String(format: L("%d 个问题需要处理"), f.problems.count)
+            let next = f.problems.count == 1 ? L("原因和处理办法在通知列表里") : String(format: L("其余 %d 个在通知列表里"), f.problems.count - 1)
+            return .init(title: title, basis: first.title, verdict: f.problems.contains { $0.error } ? .problem : .attention,
+                         action: .showProblems, next: next)
+        }
+        if f.state == .starting {
+            return .init(title: L("正在启动"), basis: f.profile, verdict: .checking, action: nil)
+        }
+        if !f.hasNodes {
+            return .init(title: L("尚未添加代理节点"), basis: L("所有流量都会直连"), verdict: .attention, action: .addSubscription,
+                         next: L("订阅可以一次导入多个节点"))
+        }
+        if f.state != .running || !f.takingOver {
+            let basis = f.state == .running && !f.listening.isEmpty
+                ? String(format: L("应用可手动使用 %@"), f.listening) : f.profile
+            return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
+                         next: L("开启工具栏的“系统代理”后，流量经 Sluice 分流"))
+        }
+        let basis = L("已联网，没有待处理的问题")
+        if let first = f.attention.first {
+            let title = f.attention.count == 1 ? L("运行正常，有 1 项需要留意") : String(format: L("运行正常，有 %d 项需要留意"), f.attention.count)
+            return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
+        }
+        return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
+    }
+}
+
+extension NetworkHealth.Phase {
+    /// The signal tile's one word and verdict for the network.
+    var signal: (String, Verdict) {
+        switch self {
+        case .available: (L("可用"), .ok)
+        case .unknown, .checking: (L("检查中"), .checking)
+        case .recovering: (L("恢复中"), .attention)
+        case .disconnected: (L("已断开"), .problem)
+        case .unavailable: (L("无法联网"), .problem)
+        }
+    }
+}
+
+/// One link of a route: what it is, its value and a line under it.
+struct RouteStep: Identifiable {
+    var id: String { label }
+    let label: String
+    let value: String
+    var detail: String?
+    var icon: String
+    var dimmed = false
+    var open: (() -> Void)?
+    /// A link changed in place (a manual policy group): its choices, the current one checked.
+    var choices: [String] = []
+    var chosen: String?
+    var choose: ((String) -> Void)?
+    /// The chosen value as shown (a node's short label).
+    var choiceLabel: (String) -> String = { $0 }
+    /// A judgement on the value (a node's latency, the network): a dot before it in its colour;
+    /// the value itself turns that colour only when it is an exception.
+    var verdict: Verdict? = nil
+    /// The page's largest reading (the exit IP, `design-system.md` 9.4): 18 pt, digits aligned.
+    var prominent = false
+    /// Text a copy button next to the value puts on the clipboard.
+    var copy: String? = nil
+    /// A second line under the detail (the IPv6 exit under the IPv4 one).
+    var extra: String? = nil
+}
+
+/// How traffic leaves, left to right, each link opening where it is set (`design-system.md` 4.4).
+/// The request inspector's decision chain uses the same part.
+struct RouteChain: View {
+    let steps: [RouteStep]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    if index > 0 { connector(vertical: false) }
+                    link(step).frame(minWidth: 120, maxWidth: .infinity)
+                }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    if index > 0 { connector(vertical: true) }
+                    link(step).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func connector(vertical: Bool) -> some View {
+        Image(systemName: vertical ? "chevron.down" : "chevron.right")
+            .font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+            // Under the links' icons when stacked (8 pt inset + half the 16 pt icon).
+            .frame(width: vertical ? 32 : 22, height: vertical ? 12 : nil)
+    }
+
+    @ViewBuilder private func link(_ step: RouteStep) -> some View {
+        let content = HStack(alignment: .top, spacing: 8) {
+            Image(systemName: step.icon).font(DS.body).foregroundStyle(DS.ink2).frame(width: 16).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.label).font(DS.caption).foregroundStyle(DS.ink3)
+                HStack(spacing: 4) {
+                    if let verdict = step.verdict, step.value != "—" { Circle().fill(verdict.color).frame(width: 7, height: 7) }
+                    Text(step.value)
+                        .font(step.prominent ? DS.display.monospacedDigit() : DS.labelStrong)
+                        .foregroundStyle(step.dimmed ? DS.ink3 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : Color.primary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    if let copy = step.copy {
+                        Button { copyText(copy) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
+                            .buttonStyle(InlineIconStyle()).actionHelp("复制", detail: copy)
+                    }
+                }
+                if let detail = step.detail {
+                    Text(detail).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                }
+                if let extra = step.extra {
+                    Text(extra).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 8)
+        .contentShape(Rectangle())
+        if step.choose != nil, !step.choices.isEmpty {
+            RouteChoiceLink(step: step) { content }
+        } else if let open = step.open {
+            Button(action: open) { content }.buttonStyle(RowButtonStyle())
+        } else {
+            content
+        }
+    }
+}
+
+/// A link whose value is picked in place: a popover list of its choices (many nodes read
+/// better in a list than in a menu, `design-review.md` 5).
+private struct RouteChoiceLink<Label: View>: View {
+    let step: RouteStep
+    @ViewBuilder let label: () -> Label
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown = true } label: { label() }
+            .buttonStyle(RowButtonStyle())
+            .actionHelp(step.label, detail: L("点按选择"))
+            .solidPopover(isPresented: $shown, arrowEdge: .leading) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(step.choices, id: \.self) { choice in
+                                Button {
+                                    step.choose?(choice); shown = false
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "checkmark").font(DS.footnote.weight(.semibold))
+                                            .foregroundStyle(DS.accent).opacity(step.chosen == choice ? 1 : 0)
+                                        Text(step.choiceLabel(choice)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
+                                }
+                                .buttonStyle(RowButtonStyle()).focusEffectDisabled()
+                            }
+                        }.padding(8)
+                    }
+                    .frame(maxHeight: 320)
+                    if let open = step.open {
+                        Divider()
+                        Button(L("在策略页查看")) { shown = false; open() }.inlineLink().padding(12)
+                    }
+                }
+                .frame(width: 260)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+    }
+}
+
+extension Core {
+    /// Where traffic no rule claims goes, as it resolves now (the final rule's policy, down to its node).
+    var activityExit: String {
+        if mode == "direct" { return L("直连") }
+        if !hasNodes { return L("无 · 直连") }
+        guard state == .running else { return "—" }
+        let selected = currentOutboundReference
+        let label = subscriptionNodeLabel(selected)
+        return selected == "DIRECT" ? L("直连") : label.components(separatedBy: " / ").last ?? label
+    }
+
+    /// The listeners an app can be pointed at by hand.
+    var activityListening: String {
+        func port(_ listen: String) -> String { String(listen.split(separator: ":").last ?? "") }
+        return [summary.httpListen.map { "HTTP \(port($0))" }, summary.socksListen.map { "SOCKS5 \(port($0))" }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    func activityFacts(problems: [AppEvent]) -> ActivitySummary.Facts {
+        ActivitySummary.Facts(
+            state: state, proxyWithoutCore: proxyWithoutCore,
+            takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
+            hasNodes: hasNodes, network: networkHealth.phase,
+            problems: problems.map { ($0.title, $0.level != .warning) },
+            mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
+            profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
+            listening: activityListening, attention: subscriptionAttention())
+    }
+
+    /// Subscriptions near their end (`SubscriptionStatus.urgency` 1: within a week, or over 90%
+    /// used), one sentence each. Expired and used-up ones are the core's problems already.
+    func subscriptionAttention(now: Date = Date()) -> [String] {
+        subscriptions.filter { !$0.url.hasPrefix("sluice:") && $0.urgency(now: now) == 1 }.map { item in
+            let name = subscriptionShortLabel(item.group)
+            if let date = item.expiryDate, date.timeIntervalSince(now) < 7 * 86400 {
+                let days = max(1, Int(ceil(date.timeIntervalSince(now) / 86400)))
+                return String(format: L("订阅“%@”%d 天后到期"), name, days)
+            }
+            return String(format: L("订阅“%@”已用 %d%%"), name, Int(((item.usedFraction ?? 0) * 100).rounded(.down)))
+        }
+    }
+
+    /// The network signal: the probe's answer while the core runs; before that only whether a
+    /// network is attached, never "checking" for a check that is not running.
+    var activityNetworkSignal: (String, Verdict) {
+        if state == .running { return networkHealth.phase.signal }
+        switch networkHealth.physicalConnected {
+        case false?: return (L("已断开"), .problem)
+        case true?: return (L("已连接"), .neutral)
+        case nil: return ("—", .neutral)
+        }
+    }
+}
+
+/// The top of the activity page (`design-system.md` 9.4): the conclusion with its next step and
+/// the buttons that step needs, then the setup steps while they are unfinished. The takeover
+/// switches stay in the sidebar and toolbar; nothing here repeats what the route below shows.
+struct ActivityConclusion: View {
+    @Environment(Core.self) private var core
+    @ObservedObject var events: AppEvents
+    @Binding var pane: Pane?
+    @Binding var nodesIntent: NodesIntent?
+
+    var body: some View {
+        let summary = ActivitySummary.make(core.activityFacts(problems: events.standingProblems))
+        VStack(alignment: .leading, spacing: DS.sectionGap) {
+            ConclusionHeader(summary: summary) { actions(summary.action) }
+            GettingStartedCard(pane: $pane, nodesIntent: $nodesIntent)
+        }
+    }
+
+    /// Standard buttons only: the one solid accent on the screen is the toolbar's takeover switch.
+    @ViewBuilder private func actions(_ action: ActivitySummary.Action?) -> some View {
+        switch action {
+        case .startCore:
+            if core.proxyWithoutCore {
+                Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)
+            }
+            Button("启动内核") { core.restart() }.glassButton()
+        case .turnOnProxy:
+            // From macOS 26.1 the switch is the toolbar's 系统代理 (docs/design-system.md 3).
+            if #unavailable(macOS 26.1) { SystemProxyButton().glassButton(prominent: true) }
+        case .addSubscription:
+            Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton()
+            Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
+        case .showProblems:
+            Button("查看问题") { core.requestedEvents = true }.glassButton()
+        case .showSubscriptions:
+            Button("查看订阅") { pane = .nodes }.glassButton()
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+/// A page's conclusion (design-system.md 4.1): the verdict's mark, the sentence, the line it
+/// rests on, and the actions it calls for. On the page itself, no surface of its own.
+struct ConclusionHeader<Actions: View>: View {
+    let summary: ActivitySummary
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            StateOrb(symbol: symbol, tone: summary.verdict == .neutral ? DS.ink3 : summary.verdict.color, pulsing: summary.verdict == .ok)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(summary.title).font(DS.display)
+                    .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                Text(summary.basis).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                // Only when the user has something to do: what the buttons cannot say, then them.
+                if let next = summary.next {
+                    AdaptiveToolbar(spacing: 8) {
+                        Circle().fill(summary.verdict == .neutral ? DS.ink3 : summary.verdict.color).frame(width: 7, height: 7)
+                        Text(next).font(DS.small).foregroundStyle(DS.ink).lineLimit(2)
+                        actions.padding(.leading, 4)
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var symbol: String {
+        switch summary.verdict {
+        case .ok: "checkmark"
+        case .attention, .problem: "exclamationmark"
+        case .neutral: "power"
+        case .checking: "ellipsis"
+        }
+    }
+}

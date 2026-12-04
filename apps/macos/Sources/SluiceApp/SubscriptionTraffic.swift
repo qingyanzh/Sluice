@@ -182,13 +182,13 @@ struct SubscriptionTrafficLayout: View {
                 .frame(maxHeight: .infinity)
         default:
             let shown = items.count > 4 ? Array(items.prefix(3)) : items
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                 ForEach(shown.indices, id: \.self) { tile(shown[$0]) }
                 if items.count > 4 {
                     Button(action: showAll) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Text(String(format: L("另有 %lld 个订阅"), items.count - 3)).font(DS.smallStrong)
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                            Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold)
                         }
                         .foregroundStyle(DS.accent)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -241,8 +241,8 @@ struct SubscriptionTrafficLayout: View {
 
     /// Four or more: a small ring, the name and the plan.
     private func tile(_ item: Item) -> some View {
-        HStack(spacing: 10) {
-            ring(item, size: 38, line: 4, font: .system(size: 10, weight: .semibold))
+        HStack(spacing: 12) {
+            ring(item, size: 38, line: 4, font: DS.footnote.weight(.semibold))
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
                 Text(plan(item)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
@@ -269,7 +269,7 @@ struct SubscriptionTrafficLayout: View {
                         .rotationEffect(.degrees(-90))
                 }
                 VStack(spacing: 0) {
-                    Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figure(26)).monospacedDigit()
+                    Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figureLarge).monospacedDigit()
                         .liveFigure(remaining.map { (100 - $0).rounded() } ?? -1)
                         .foregroundStyle(remaining == nil ? DS.ink3 : tint)
                     Text(remaining == nil ? "" : "% 已用").font(DS.caption).foregroundStyle(DS.ink3)
@@ -277,12 +277,12 @@ struct SubscriptionTrafficLayout: View {
             }
             .frame(width: 108, height: 108)
             .animation(DS.spring, value: remaining)
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                     if let used = status?.used, let plan = status?.total, plan > 0 {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(SubscriptionFormat.bytes(used)).font(DS.figure(18)).monospacedDigit().liveFigure(Double(used))
+                            Text(SubscriptionFormat.bytes(used)).font(DS.figureLarge).monospacedDigit().liveFigure(Double(used))
                             Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
                         }
                         Text(used >= plan ? L("已用完") : L("剩余 \(SubscriptionFormat.bytes(plan - used))"))
@@ -292,7 +292,7 @@ struct SubscriptionTrafficLayout: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .bottom, spacing: 5) {
+                    HStack(alignment: .bottom, spacing: 4) {
                         ForEach(Array(week.enumerated()), id: \.offset) { index, bytes in
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
                                 .fill(index == week.count - 1 ? tint : tint.opacity(0.28))
@@ -331,7 +331,7 @@ struct SubscriptionTrafficLayout: View {
             }
             .frame(width: ring, height: ring)
             .appHelp(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
                 if let used = status?.used, let plan = status?.total, plan > 0 {
                     Text("\(SubscriptionFormat.bytes(used)) / \(SubscriptionFormat.bytes(plan))")
@@ -343,7 +343,7 @@ struct SubscriptionTrafficLayout: View {
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 4) {
                 // Last seven days, today on the right, in the plan's colour.
-                HStack(alignment: .bottom, spacing: 3) {
+                HStack(alignment: .bottom, spacing: 4) {
                     ForEach(Array(week.enumerated()), id: \.offset) { index, bytes in
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(index == week.count - 1 ? tint : tint.opacity(0.3))

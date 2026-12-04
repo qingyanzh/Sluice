@@ -24,7 +24,7 @@ struct ProfileOverviewCard: View {
 
     var body: some View {
         let nodeScope = NodeScope.read(text)
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 16) {
             ProfileBadge(kind: kind, size: 40)
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {

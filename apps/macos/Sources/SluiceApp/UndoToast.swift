@@ -55,7 +55,7 @@ struct UndoToast: View {
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.caption) }
                         .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }
-                .padding(.horizontal, 14).padding(.vertical, 11)
+                .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(DS.floating, in: Capsule())
                 .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.75))
                 .shadow(color: .black.opacity(0.12), radius: 18, y: 6)

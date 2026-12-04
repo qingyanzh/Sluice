@@ -70,7 +70,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// A SwiftUI `Menu` left with no style of its own is drawn as the system's filled grey
     /// pop-up, not as the glass buttons beside it (the request details' 复制 / 新建规则 / 筛选
     /// were). Every menu says what it is (a submenu among a menu's items is marked `// submenu`): `glassMenu`, `tintedMenu`, `roundMenu`, or an explicit
-    /// `menuStyle` for a row that is itself the menu.
+    /// `menuStyle` for a row that is itself the menu, `toolbarMenu` for a window toolbar item.
     func testMenusDeclareTheirStyle() throws {
         let menu = try NSRegularExpression(pattern: #"(^|[^A-Za-z.])Menu\s*(\(|\{)"#)
         var found: [String] = []
@@ -82,7 +82,7 @@ final class DesignTokenLintTests: XCTestCase {
                 guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("let "), !trimmed.hasPrefix("var "), !line.hasSuffix("// submenu"),
                       menu.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil else { continue }
                 let following = lines[number..<min(lines.count, number + 25)].joined(separator: "\n")
-                if following.range(of: #"glassMenu|tintedMenu|roundMenu|menuStyle"#, options: .regularExpression) == nil {
+                if following.range(of: #"glassMenu|tintedMenu|roundMenu|toolbarMenu|menuStyle"#, options: .regularExpression) == nil {
                     found.append("\(name):\(number + 1)")
                 }
             }
@@ -143,6 +143,69 @@ final class DesignTokenLintTests: XCTestCase {
     /// An icon-only button has a spoken name: `actionHelp` (name and tooltip) or an
     /// `accessibilityLabel`. `appHelp` only adds a hint, so VoiceOver would read the symbol's
     /// name ("minus circle fill").
+    /// Files still being reworked by the activity-page session (docs/development.md, 2026-12-04);
+    /// it migrates them to the tokens itself. Remove a name once its file passes.
+    private static let migrating: Set<String> = []
+
+    /// `docs/design-system.md` 6.6 is the only source of the type scale: each role is a macOS
+    /// text style. The `DS` token of every row must be written as that style, and point sizes
+    /// appear in `DS` only for the listed exceptions.
+    func testTypeTokensAreTheSpecTable() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let spec = try String(contentsOf: root.appendingPathComponent("docs/design-system.md"), encoding: .utf8)
+        let tokens = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/DesignSystem.swift"), encoding: .utf8)
+        let section = spec.components(separatedBy: "### 6.6").dropFirst().first?.components(separatedBy: "### 6.7").first ?? ""
+        let row = try NSRegularExpression(pattern: #"^\| [^|]+ \| `([A-Za-z]+)` \| `\.([a-z0-9]+)`"#, options: .anchorsMatchLines)
+        let rows = row.matches(in: section, range: NSRange(section.startIndex..., in: section)).map {
+            ((section as NSString).substring(with: $0.range(at: 1)), (section as NSString).substring(with: $0.range(at: 2)))
+        }
+        XCTAssertGreaterThanOrEqual(rows.count, 9, "the type table in design-system.md 6.6 was not found")
+        var wrong: [String] = []
+        for (token, style) in rows {
+            let line = tokens.components(separatedBy: "\n").first { $0.contains("static let \(token) = ") } ?? ""
+            if !(line.contains("Font.\(style)") || line.contains("(.\(style),")) { wrong.append("\(token) should be .\(style): \(line.trimmingCharacters(in: .whitespaces))") }
+        }
+        XCTAssertEqual(wrong, [], "DS type tokens differ from docs/design-system.md 6.6")
+        let exceptions = ["navigation", "navigationSelected", "micro", "regionCode"]
+        let sized = tokens.components(separatedBy: "\n").filter { $0.contains("Font.system(size:") || $0.contains(".system(size:") }
+            .filter { line in !exceptions.contains { line.contains("static let \($0) = ") } }
+        XCTAssertEqual(sized, [], "point sizes in DS outside the exceptions of design-system.md 6.6")
+    }
+
+    /// Views take type from `DS` only: no point sizes (symbols follow their line's style).
+    func testViewsWriteNoPointSizes() throws {
+        let literal = try NSRegularExpression(pattern: #"\.system\(size:|DS\.figure\(|DS\.figureUnit\(|systemFont\(ofSize: *[0-9]"#)
+        var found: [String] = []
+        for (name, text) in try sources() where !Self.migrating.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where literal.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil && !line.contains("TODO(type)")
+                // A glyph inside a fixed-size tile scales with the tile (design-system.md 6.6).
+                && !line.contains("size: size *") && !line.contains("size: max(13, size *") {
+                found.append("\(name):\(number + 1)")
+            }
+        }
+        XCTAssertEqual(found, [], "use DS type tokens (docs/design-system.md 6.6)")
+    }
+
+    /// Padding and stack spacing written as numbers stay on the grid (design-system.md 6.6):
+    /// 0, 2, 4, 8, 12, 16, 20, 24, 32.
+    func testSpacingIsOnTheGrid() throws {
+        let allowed: Set<Double> = [0, 2, 4, 8, 12, 16, 20, 24, 32]
+        let padding = try NSRegularExpression(pattern: #"\.padding\((?:[^()]*?, *)?(-?[0-9]+(?:\.[0-9]+)?)\)|spacing: *(-?[0-9]+(?:\.[0-9]+)?)"#)
+        var found: [String] = []
+        for (name, text) in try sources() where !Self.migrating.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() {
+                for match in padding.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    for group in 1...2 where match.range(at: group).location != NSNotFound {
+                        let value = abs(Double((line as NSString).substring(with: match.range(at: group))) ?? 0)
+                        if !allowed.contains(value) { found.append("\(name):\(number + 1) \(value)") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "spacing off the grid (docs/design-system.md 6.6)")
+    }
+
     func testIconOnlyButtonsHaveAName() throws {
         let iconLabel = try NSRegularExpression(pattern: #"label:\s*\{\s*Image\(systemName:[^\n]*?\)[^}\n]*\}"#)
         var found: [String] = []

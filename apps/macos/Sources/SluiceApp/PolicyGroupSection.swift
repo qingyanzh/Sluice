@@ -73,11 +73,11 @@ struct GroupSection: View {
         let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
         let tested = group.options.filter { $0.latencyMs != nil }.count
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 Button {
                     withAnimation(DS.spring) { expanded.wrappedValue.toggle() }
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         if !embedded {
                             Image(systemName: "chevron.right")
                                 .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
@@ -85,12 +85,12 @@ struct GroupSection: View {
                         }
                         IconTile(symbol: kindIcon, size: 28, tint: kindTint)
                         // Two lines: the name, then how it chooses and where it is used.
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
                                 if let source = PolicyOrganization.importedSource(of: group.group) {
                                     Text(source).font(DS.caption).foregroundStyle(DS.ink2)
-                                        .padding(.horizontal, 7).frame(height: 18)
+                                        .padding(.horizontal, 8).frame(height: 18)
                                         .quietPanel(in: Capsule())
                                 }
                                 if let usage, usage.contains("默认出口") {
@@ -133,7 +133,7 @@ struct GroupSection: View {
             if let note = group.noteText {
                 Label { Text(note).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                     icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn) }
-                    .padding(10)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(DS.warn.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
@@ -154,7 +154,7 @@ struct GroupSection: View {
     /// One width for a group's tiles, from its longest (shortened) name: names fit on one line
     /// and are never cut where they differ; tiles line up in columns.
     static func tileWidth(for group: PolicyGroup) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold) // TODO(type): system text style
         let names = group.options.map { NodeNames.compact($0.name, among: group.options.map(\.name)) }
         let text = names.map { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) }.max() ?? 0
         // Padding, the check mark and the latency badge around the name.
@@ -219,8 +219,8 @@ struct OptionChip: View {
 
     private var content: some View {
         let chosen = group.selected == option.name
-        return HStack(spacing: 6) {
-            if chosen { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.accent) }
+        return HStack(spacing: 8) {
+            if chosen { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent) }
             ViewThatFits(in: .horizontal) {
                 Text(subscriptionShortLabel(option.name)).lineLimit(1).fixedSize()
                 Text(NodeNames.compact(option.name, among: group.options.map(\.name)))
@@ -232,7 +232,7 @@ struct OptionChip: View {
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
                 .fixedSize()
         }
-        .padding(.horizontal, 11).padding(.vertical, 7).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .rowHighlight(selected: chosen, hovering: hovering && group.isSelectable, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .contentShape(Rectangle())
@@ -325,10 +325,10 @@ struct PolicyGroupCard: View {
         let tested = group.options.filter { $0.latencyMs != nil }.count
         let testing = core.testingGroups.contains(group.group)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 IconTile(symbol: GroupSection.kindIcon(group.type), size: 28, tint: GroupSection.kindTint(group.type))
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1).truncationMode(.middle)
                         if usage?.contains("默认出口") == true {
                             Text(L("默认出口")).font(DS.caption.weight(.medium)).foregroundStyle(DS.accent).fixedSize()
@@ -349,18 +349,9 @@ struct PolicyGroupCard: View {
                 .actionHelp(testing ? "正在测试…" : "测试", detail: "测试这个策略组里每个选项的延迟")
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
-                        Button("查看节点") { showingMembers = true }
-                        Divider()
-                        if let onEdit { Button("编辑策略组", action: onEdit) }
-                        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
-                        if let onOverride { Button("在本机修改此组…", action: onOverride) }
-                        if let onDefault { Button("设为默认出口", action: onDefault) }
-                        if let onRule { Button("关联专用规则…", action: onRule) }
-                        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
-                        if let onDelete {
-                            Divider()
-                            Button(deleteBlocked ? "删除策略组（仍被使用）" : "删除策略组", role: .destructive, action: onDelete).disabled(deleteBlocked)
-                        }
+                        PolicyGroupMenuItems(members: { showingMembers = true }, onEdit: onEdit, onCopy: onCopy, onOverride: onOverride,
+                                             onDefault: onDefault, onRule: onRule, onReferences: onReferences,
+                                             onDelete: onDelete, deleteBlocked: deleteBlocked)
                     } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
                     .actionHelp("策略组操作", detail: "查看节点、编辑、复制或删除策略组，或查看引用与执行链")
@@ -391,11 +382,11 @@ struct PolicyGroupCard: View {
             } else {
                 currentRow(current: current, testing: testing, menu: false)
             }
-            memberPreview.padding(.top, 6)
+            memberPreview.padding(.top, 8)
             Spacer(minLength: 10)
             Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
                 .foregroundStyle(failed == 0 ? DS.ink3 : failed == tested ? DS.fail : DS.warn)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
         }
         .padding(12)
         // As tall as its content; `EqualRowGrid` makes the cards of one row the same height.
@@ -426,7 +417,7 @@ struct PolicyGroupCard: View {
                     Spacer(minLength: 6)
                     LatencyBadge(latency: option.latencyMs, testing: core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name), compact: true).fixedSize()
                 }
-                .padding(.horizontal, 10).frame(height: Self.previewRowHeight)
+                .padding(.horizontal, 12).frame(height: Self.previewRowHeight)
                 .contentShape(Rectangle())
                 if canSwitch {
                     Button { core.select(group: group.group, option: option.name) } label: { row }
@@ -436,7 +427,7 @@ struct PolicyGroupCard: View {
             }
             if others.count > shown.count {
                 Button(L("还有 \(others.count - shown.count) 个…")) { showingMembers = true }
-                    .inlineLink().padding(.horizontal, 10).frame(height: Self.previewRowHeight - 6)
+                    .inlineLink().padding(.horizontal, 12).frame(height: Self.previewRowHeight - 6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -454,10 +445,10 @@ struct PolicyGroupCard: View {
             Spacer(minLength: 6)
             LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
             if menu {
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.ink3)
+                Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
             }
         }
-        .padding(.horizontal, 10).frame(height: 32)
+        .padding(.horizontal, 12).frame(height: 32)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -476,6 +467,192 @@ struct PolicyGroupCard: View {
     }
 }
 
+
+/// A group's actions, the same in its card and its list row.
+struct PolicyGroupMenuItems: View {
+    let members: () -> Void
+    var onEdit: (() -> Void)?
+    var onCopy: (() -> Void)?
+    var onOverride: (() -> Void)?
+    var onDefault: (() -> Void)?
+    var onRule: (() -> Void)?
+    var onReferences: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var deleteBlocked = false
+    var body: some View {
+        Button("查看节点", action: members)
+        Divider()
+        if let onEdit { Button("编辑策略组", action: onEdit) }
+        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
+        if let onOverride { Button("在本机修改此组…", action: onOverride) }
+        if let onDefault { Button("设为默认出口", action: onDefault) }
+        if let onRule { Button("关联专用规则…", action: onRule) }
+        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+        if let onDelete {
+            Divider()
+            Button(deleteBlocked ? "删除策略组（仍被使用）" : "删除策略组", role: .destructive, action: onDelete).disabled(deleteBlocked)
+        }
+    }
+}
+
+/// A group as a section of the policy page's list (template C, docs/design-system.md 5, 9.3):
+/// one line answers "who does it use now, and is it fast" — the name and how it chooses, the
+/// current member with its latency (a menu to switch a manual group), how many members work;
+/// the disclosure shows every member as a row, a manual group switching by clicking one.
+struct PolicyGroupRow: View {
+    @Environment(Core.self) var core
+    let group: PolicyGroup
+    var usage: String? = nil
+    @Binding var expanded: Bool
+    var onEdit: (() -> Void)? = nil
+    var onCopy: (() -> Void)? = nil
+    var onOverride: (() -> Void)? = nil
+    var onDefault: (() -> Void)? = nil
+    var onRule: (() -> Void)? = nil
+    var onReferences: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
+    var deleteBlocked = false
+    @State private var showingMembers = false
+    @State private var hovering = false
+
+    private var canSwitch: Bool { group.isSelectable && core.state == .running && !group.options.isEmpty }
+    private var testing: Bool { core.testingGroups.contains(group.group) }
+    private var names: [String] { group.options.map(\.name) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(group.options, id: \.name) { option in member(option) }
+                }
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
+        }
+        .sheet(isPresented: $showingMembers) { GroupMembersSheet(group: group, usage: usage).environment(core) }
+    }
+
+    private var header: some View {
+        let current = group.options.first { $0.name == group.selected }
+        return HStack(spacing: 12) {
+            Button { withAnimation(DS.spring) { expanded.toggle() } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+                        .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                    IconTile(symbol: GroupSection.kindIcon(group.type), size: 24, tint: GroupSection.kindTint(group.type))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text(subscriptionShortLabel(group.group)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                                .lineLimit(1).truncationMode(.middle)
+                            if usage?.contains("默认出口") == true {
+                                Text(L("默认出口")).font(DS.footnote).foregroundStyle(DS.accent).fixedSize()
+                            }
+                        }
+                        Text(subline).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(subscriptionNodeLabel(group.group))
+            .accessibilityValue(expanded ? L("已展开") : L("已收起"))
+            currentChoice(current)
+                .frame(minWidth: 160, idealWidth: 220, maxWidth: 260, alignment: .leading)
+            Text(counts).font(DS.footnote.monospacedDigit()).foregroundStyle(countsTone)
+                .frame(width: 112, alignment: .trailing).lineLimit(1)
+            Button { core.test(group: group.group) } label: {
+                if testing { ProgressView().controlSize(.mini) } else { Image(systemName: "speedometer") }
+            }
+            .buttonStyle(MoreIconStyle())
+            .disabled(!core.canTestNodes || !core.testingNodes.isEmpty || testing)
+            .actionHelp(testing ? "正在测试…" : "测试", detail: "测试这个策略组里每个选项的延迟")
+            Menu {
+                PolicyGroupMenuItems(members: { showingMembers = true }, onEdit: onEdit, onCopy: onCopy, onOverride: onOverride,
+                                     onDefault: onDefault, onRule: onRule, onReferences: onReferences,
+                                     onDelete: onDelete, deleteBlocked: deleteBlocked)
+            } label: { Image(systemName: "ellipsis") }
+            .roundMenu()
+            .actionHelp("策略组操作", detail: "查看节点、编辑、复制或删除策略组，或查看引用与执行链")
+            .accessibilityLabel("\(subscriptionNodeLabel(group.group)) 的操作")
+        }
+        .padding(.horizontal, 8).frame(minHeight: 48)
+        .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .onHover { hovering = $0 }
+    }
+
+    /// What the group uses now and how fast it is; a manual group switches from here.
+    @ViewBuilder private func currentChoice(_ current: GroupOption?) -> some View {
+        let label = HStack(spacing: 8) {
+            Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: names))
+                .font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                .appHelp(subscriptionNodeLabel(group.selected))
+            LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
+            if canSwitch {
+                Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+            }
+            Spacer(minLength: 0)
+        }
+        if canSwitch {
+            Menu {
+                ForEach(group.options, id: \.name) { option in
+                    Button {
+                        if group.selected != option.name { core.select(group: group.group, option: option.name) }
+                    } label: {
+                        let name = NodeNames.compact(option.name, among: names)
+                        let latency = option.latencyMs.map { " · " + latencyText($0) } ?? ""
+                        if option.name == group.selected { Label(name + latency, systemImage: "checkmark") } else { Text(name + latency) }
+                    }
+                }
+            } label: { label }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .disabled(core.reloading || core.restarting)
+            .appHelp(L("切换这个策略组使用的节点"))
+        } else {
+            label
+        }
+    }
+
+    /// One member: its name, its latency, a check on the current one.
+    @ViewBuilder private func member(_ option: GroupOption) -> some View {
+        let chosen = option.name == group.selected
+        let row = HStack(spacing: 8) {
+            Image(systemName: "checkmark").font(DS.footnote).fontWeight(.semibold)
+                .foregroundStyle(DS.accent).opacity(chosen ? 1 : 0).frame(width: 14)
+            Text(NodeNames.compact(option.name, among: names))
+                .font(DS.label).foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            LatencyBadge(latency: option.latencyMs, testing: testing || core.testingNodes.contains(option.name), compact: true).fixedSize()
+        }
+        .padding(.leading, 32).padding(.trailing, 16).frame(height: 28)
+        .contentShape(Rectangle())
+        if canSwitch && !chosen {
+            Button { core.select(group: group.group, option: option.name) } label: { row }
+                .buttonStyle(PressableStyle()).disabled(core.reloading || core.restarting)
+                .appHelp(L("切换到 \(subscriptionNodeLabel(option.name))"))
+        } else {
+            row.appHelp(subscriptionNodeLabel(option.name))
+        }
+    }
+
+    /// How it chooses and where it is used.
+    private var subline: String {
+        var parts = [L(GroupSection.kindLabel(group.type))]
+        if let usage, !usage.contains("默认出口") { parts.append(usage) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var tested: Int { group.options.filter { $0.latencyMs != nil }.count }
+    private var failed: Int { group.options.filter { ($0.latencyMs ?? 0) < 0 }.count }
+    /// The members, then the verdict once tested (docs/design-system.md 4.2, 4.3).
+    private var counts: String {
+        let options = L("\(group.options.count) 个选项")
+        guard tested > 0 else { return options }
+        return failed == 0 ? L("\(tested) 个可用") : L("\(tested - failed) 可用 · \(failed) 失败")
+    }
+    private var countsTone: Color { tested == 0 || failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn }
+}
 
 /// A group's members as a sheet, opened from its card: a header saying how the group chooses,
 /// a search field, one row per member (the current one checked, each with its latency; a
@@ -508,7 +685,7 @@ struct GroupMembersSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: GroupSection.kindIcon(group.type), size: 36, tint: GroupSection.kindTint(group.type))
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(subscriptionShortLabel(group.group)).font(DS.sheetTitle).lineLimit(1).truncationMode(.middle)
                     Text(detail).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2)
                 }
@@ -560,8 +737,8 @@ private struct GroupMemberRow: View {
 
     var body: some View {
         let chosen = group.selected == option.name
-        let content = HStack(spacing: 10) {
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(DS.accent)
+        let content = HStack(spacing: 12) {
+            Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent)
                 .opacity(chosen ? 1 : 0).frame(width: 14)
             Text(subscriptionShortLabel(option.name)).font(chosen ? DS.labelStrong : DS.label)
                 .foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
@@ -571,7 +748,7 @@ private struct GroupMemberRow: View {
             }
             LatencyBadge(latency: option.latencyMs, testing: testing)
         }
-        .padding(.horizontal, 10).frame(height: 30)
+        .padding(.horizontal, 12).frame(height: 30)
         .rowHighlight(selected: chosen, hovering: hovering && canSwitch, in: RoundedRectangle(cornerRadius: DS.smallRadius - 2, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

@@ -53,7 +53,7 @@ struct ProfileConfigSection: View {
                     HStack(spacing: 12) {
                         ForEach(headers, id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
                         Color.clear.frame(width: 12)
-                    }.font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.horizontal, 12).padding(.vertical, 10)
+                    }.font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.horizontal, 12).padding(.vertical, 12)
                     Divider()
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -108,7 +108,7 @@ private struct EntryRow: View {
                 }
                 Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3).frame(width: 12)
             }
-            .padding(.horizontal, 12).padding(.vertical, 11)
+            .padding(.horizontal, 12).padding(.vertical, 12)
             .background(zebra ? DS.zebra : .clear)
             .rowHighlight(selected: false, hovering: hovering, in: Rectangle())
             .contentShape(Rectangle())
@@ -149,7 +149,7 @@ struct ProfileConfigEntrySheet: View {
         _rewrite = State(initialValue: RewriteEntry(kind: kind, line: line) ?? RewriteEntry(kind: kind))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核会重新加载")
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {

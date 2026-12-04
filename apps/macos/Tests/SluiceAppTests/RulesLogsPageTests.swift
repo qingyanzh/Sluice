@@ -103,10 +103,14 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertTrue(coordinator.selectedText(clicked: false).contains("latest\ncomplete message"))
         let level = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[1], row: 1999) as? NSTableCellView)
         let message = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[2], row: 1999) as? NSTableCellView)
-        // Warnings stand out by weight alone: semibold, in ink, no colour.
-        let levelFont = try XCTUnwrap(level.textField?.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
-        XCTAssertTrue(levelFont.fontDescriptor.symbolicTraits.contains(.bold) || (levelFont.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0 > 0.2,
-                      "Warnings are marked even in the unfiltered table")
+        // Warnings stand out by a dot and their word in the warning colour; colour means a
+        // state and nothing else (docs/design-system.md 6.4).
+        let levelText = try XCTUnwrap(level.textField?.attributedStringValue)
+        var coloured = false
+        levelText.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: levelText.length)) { value, _, _ in
+            if let colour = value as? NSColor, colour == DS.warningColor { coloured = true }
+        }
+        XCTAssertTrue(coloured, "Warnings are marked even in the unfiltered table")
         XCTAssertEqual(message.textField?.textColor, NSColor.labelColor, "Long message text stays neutral")
         let longLine = LogLine(id: 2001, time: "12:00:02", level: "INFO", message: String(repeating: "长日志 example ", count: 100))
         coordinator.update(lines: Array(next.dropFirst()) + [longLine], follow: true)

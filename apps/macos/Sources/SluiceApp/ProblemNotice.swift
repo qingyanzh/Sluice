@@ -17,7 +17,7 @@ struct ProblemNoticeView: View {
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             header
             remedy
             // The raw error takes the room the window has: no blank band under a short one, and a
@@ -37,7 +37,7 @@ struct ProblemNoticeView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: DS.warn)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(notice.notice.title).font(DS.sheetTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.small).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -48,8 +48,8 @@ struct ProblemNoticeView: View {
     private var remedy: some View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel("排查与解决")
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: "wrench.and.screwdriver").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.warn)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.warn)
                 Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
                     .font(DS.label).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)

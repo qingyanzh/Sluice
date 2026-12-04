@@ -27,7 +27,7 @@ enum GlassButtonSize {
         switch self {
         case .regular: .regular
         case .large: .large
-        case .toolbar: .extraLarge
+        case .toolbar: .large  // 28 pt: one height for the whole toolbar, near 13 pt text (docs/design-system.md 6.1)
         }
     }
 }
@@ -140,14 +140,15 @@ extension View {
     /// system indicator and sits on the system's interactive Liquid Glass, at exactly the
     /// regular glass button's metrics (16 pt content, 4 pt above and below, 12 pt at the sides).
     @available(macOS 26, *)
-    func systemGlassMenu(_ role: GlassButtonRole) -> some View {
-        modifier(SystemGlassMenu(role: role))
+    func systemGlassMenu(_ role: GlassButtonRole, toolbar: Bool = false) -> some View {
+        modifier(SystemGlassMenu(role: role, toolbar: toolbar))
     }
 }
 
 @available(macOS 26, *)
 private struct SystemGlassMenu: ViewModifier {
     let role: GlassButtonRole
+    var toolbar = false
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
         let glass: Glass = role == .prominent ? .regular.tint(DS.accentSolid).interactive() : .regular.interactive()
@@ -159,7 +160,7 @@ private struct SystemGlassMenu: ViewModifier {
             // title takes the role's colour instead, as the glass buttons beside it.
             .tint(role == .prominent ? Color.white : role == .tinted ? DS.accent : DS.ink)
             .frame(minHeight: GlassButtonSize.content)
-            .padding(.horizontal, 12).padding(.vertical, 4)
+            .padding(.horizontal, 12).padding(.vertical, toolbar ? (DS.toolbarControlHeight - GlassButtonSize.content) / 2 : 4)
             .glassEffect(enabled ? glass : .regular, in: Capsule())
             .opacity(enabled ? 1 : 0.5)
             .fixedSize()

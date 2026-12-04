@@ -16,10 +16,16 @@ struct RewriteView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
+            if #available(macOS 26.1, *) {
+                // ToolbarContentBuilder cannot build an empty set of page items.
+                PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
+            } else {
+                PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
+            }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }
+
     private func reload() { text = core.readConfig() }
 }
 
@@ -42,7 +48,7 @@ private struct RewriteMitmSection: View {
                 Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
                     .glassButton().disabled(busy || !core.canChangeProfile)
             }
-            HStack(alignment: .top, spacing: 22) {
+            HStack(alignment: .top, spacing: 24) {
                 fact(L("HTTPS 解密"), on: settings.enabled)
                 fact(L("HTTP 抓包"), on: settings.httpCapture)
                 VStack(alignment: .leading, spacing: 4) {
@@ -110,14 +116,14 @@ struct RewriteMitmSheet: View {
         _hosts = State(initialValue: settings.hostnames.joined(separator: ", "))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
             SheetRowGroup {
                 SheetSwitchRow(title: "HTTPS 解密", detail: "只解密下面列出的主机", isOn: $settings.enabled)
                 SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，不需要证书", isOn: $settings.httpCapture)
             }
             .disabled(busy)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts)
                 Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
                     .font(DS.caption).foregroundStyle(DS.ink2)

@@ -137,7 +137,7 @@ struct LANDevicesSection: View {
                 SettingsRow(icon: "iphone.and.arrow.forward", title: L("暂无其他设备的请求"),
                             detail: L("其他设备经本机代理或网关上网后，会按地址列在这里")) { EmptyView() }
             }
-            if let error { ErrorText(raw: error).padding(.leading, 44) }
+            if let error { ErrorText(raw: error).padding(.leading, 32) }
             ForEach(devices) { device in
                 SettingsRow(icon: "desktopcomputer", title: names.names[device.address] ?? device.address, detail: detail(device)) {
                     HStack(spacing: 8) {

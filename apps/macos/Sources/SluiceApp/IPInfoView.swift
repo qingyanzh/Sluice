@@ -176,22 +176,30 @@ struct IPInfoContent: View {
     let ipv6Enabled: Bool
     let local: [LocalIPAddress]
     var direct = false
+    /// The interfaces; left out where the route above already names the only one.
+    var showsLocal = true
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             IPFamilyLayout { tiles }
+            if showsLocal { localSection }
+        }
+    }
+
+    private var localSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Divider().overlay(DS.ink3.opacity(0.08))
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: DS.gap) {
                 Text("本机网络").font(DS.smallStrong).foregroundStyle(DS.ink2)
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: DS.gap) {
                     ForEach(interfaceNames, id: \.self) { name in
                         let items = local.filter { $0.interface == name }
                         if let first = items.first {
                             HStack(alignment: .top, spacing: 12) {
                                 Label(first.displayName, systemImage: first.interfaceSymbol).font(DS.small).foregroundStyle(DS.ink2)
                                     .appHelp(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 5) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     ForEach(items) { item in
-                                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                        HStack(alignment: .firstTextBaseline, spacing: DS.gap) {
                                             Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
                                             Text(item.address).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                         }
@@ -243,7 +251,7 @@ private struct IPAddressTile: View {
     let disabled: Bool
     var missingLocalIPv6: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(family.title).font(DS.labelStrong).foregroundStyle(DS.ink)
                 Spacer(minLength: 8)
@@ -254,7 +262,7 @@ private struct IPAddressTile: View {
                 .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).appHelp(error ?? "")
             if let info {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let flag = info.flag { Text(flag).font(DS.label) }
                     Text(info.location.ifEmpty("归属地暂不可用")).font(DS.small).foregroundStyle(DS.ink2)
                 }
@@ -265,33 +273,97 @@ private struct IPAddressTile: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .padding(12)
-        // Side by side, both tiles take the taller one's height.
+        .padding(.vertical, 4)
+        // Side by side, both take the taller one's height. No frame of their own: they sit inside
+        // the route card, one surface per block (design-system.md 4.7).
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.stroke.opacity(0.7), lineWidth: 1))
     }
 }
 
-struct IPInfoCard: View {
+/// The activity page's route out: this Mac's network → Sluice → the default exit → the public
+/// address, each link opening where it is set; the full address details fold below it.
+/// The activity page's route out (`design-system.md` 9.4): this Mac's network, Sluice, the
+/// policy group, the node with its latency judged, and the exit IP as the page's largest reading,
+/// the IPv6 exit under it. One 重新检测 for the whole page; nothing folded away.
+struct ExitRouteCard: View {
     @Environment(\.pageActive) private var pageActive
     @Environment(Core.self) var core
+    @Binding var pane: Pane?
     @State private var local: [LocalIPAddress] = []
+
+    init(pane: Binding<Pane?>) {
+        _pane = pane
+    }
+
+    private var direct: Bool { core.state != .running || core.currentPolicyReference == "DIRECT" }
+
+    private var steps: [RouteStep] {
+        let lan = local.first { $0.family == .ipv4 } ?? local.first
+        let network = core.activityNetworkSignal
+        var steps = [RouteStep(label: L("本机网络"), value: lan?.displayName ?? "—",
+                               detail: [lan?.address, network.0 == "—" ? nil : network.0].compactMap { $0 }.joined(separator: " · "),
+                               icon: lan?.interfaceSymbol ?? "network", verdict: network.1 == .checking ? nil : network.1)]
+        let running = core.state == .running
+        let takeover = core.takeoverDescription
+        steps.append(RouteStep(label: "Sluice",
+                               value: running ? (OutboundMode(rawValue: core.mode)?.title ?? core.mode) : L("未运行"),
+                               detail: running && takeover.on ? String(format: L("经%@接管"), takeover.title) : nil,
+                               icon: "arrow.triangle.branch", dimmed: !running) { pane = .policy })
+        if running && !direct {
+            let policy = core.currentPolicyReference
+            let node = core.currentOutboundReference
+            if policy != node {
+                let kind = core.policyGroups.first { $0.group == policy }.map { L(GroupSection.kindLabel($0.type)) }
+                steps.append(RouteStep(label: L("策略组"), value: subscriptionNodeLabel(policy), detail: kind,
+                                       icon: "square.stack") { pane = .policy })
+            }
+            let latency = core.networkLatency
+            let judged = Verdict.latency(latency)
+            var detail = L("未测速")
+            if let judged {
+                // "120 ms · 正常"; a timeout has no figure, only its word.
+                detail = (latency.flatMap { $0 < 0 ? nil : "\($0) ms · " } ?? "") + judged.word
+            }
+            steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
+                                   icon: "server.rack", open: { pane = .policy }, verdict: judged?.verdict))
+        }
+        steps.append(addressStep)
+        return steps
+    }
+
+    private var addressStep: RouteStep {
+        let label = direct ? L("出口 IP（直连）") : L("出口 IP")
+        let ipv6: String? = {
+            if let info = core.publicIPAddresses[.ipv6] { return [L("IPv6 ") + info.ip, info.location].filter { !$0.isEmpty }.joined(separator: " · ") }
+            if core.loadingIPFamilies.contains(.ipv6) { return L("IPv6 检测中") }
+            return nil
+        }()
+        if let info = core.publicIPAddresses[.ipv4] {
+            let place = [info.flag, info.location].compactMap { $0 }.joined(separator: " ")
+            return RouteStep(label: label, value: info.ip, detail: [place, info.isp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                             icon: "mappin.and.ellipse", prominent: true, copy: info.ip, extra: ipv6)
+        }
+        if core.loadingIPFamilies.contains(.ipv4) { return RouteStep(label: label, value: L("检测中"), icon: "mappin.and.ellipse", prominent: true, extra: ipv6) }
+        // Through a node the cause is the node (judged on the link before); direct, the explained
+        // reason, never the core's raw error line (`NoticeCatalog.explain`).
+        let failure = core.ipInfoErrors[.ipv4].map { error in
+            direct ? NoticeCatalog.explain(error).title : L("经这个节点检测失败")
+        }
+        return RouteStep(label: label, value: "—", detail: failure,
+                         icon: "mappin.and.ellipse", prominent: true, extra: ipv6)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                ThemedGlyph(symbol: "globe", tint: DS.accent, size: 28)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("IP 与归属地").font(DS.heading)
-                    Text(core.state == .running && core.currentPolicyReference != "DIRECT" ? "默认代理出口" : "当前网络出口").font(DS.caption).foregroundStyle(DS.ink3)
-                }
+            HStack(spacing: 8) {
+                Text("出口路线").font(DS.heading)
                 Spacer()
-                Button("刷新", systemImage: "arrow.clockwise") {
-                    local = core.localAddresses()
-                    Task { await core.refreshIPInfo(force: true) }
-                }.glassButton().disabled(core.loadingIPInfo)
+                Button("重新检测") { refresh() }
+                    .glassButton()
+                    .actionHelp("重新检测", detail: "重新查询本机网络与出口 IP")
+                    .disabled(core.loadingIPInfo)
             }
-            IPInfoContent(addresses: core.publicIPAddresses, errors: core.ipInfoErrors, loading: core.loadingIPFamilies, ipv6Enabled: core.summary.ipv6Enabled, local: local,
-                          direct: core.state != .running || core.currentPolicyReference == "DIRECT")
+            RouteChain(steps: steps)
         }.card()
         .task(id: "\(pageActive)|\(core.ipInfoRouteKey)") {
             guard pageActive else { return }
@@ -318,6 +390,11 @@ struct IPInfoCard: View {
             local = next
             Task { await core.refreshIPInfo(force: changed) }
         }
+    }
+
+    private func refresh() {
+        local = core.localAddresses()
+        Task { await core.refreshIPInfo(force: true) }
     }
 }
 

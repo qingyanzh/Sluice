@@ -181,7 +181,7 @@ struct ProfileHistorySheet: View {
                         trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
             if entries.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 22, weight: .regular)).foregroundStyle(DS.iconRest)
+                    Image(systemName: "clock.arrow.circlepath").font(DS.display).foregroundStyle(DS.iconRest)
                     Text("暂无历史版本，保存配置后显示在这里").font(DS.small).foregroundStyle(DS.ink2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,7 +207,7 @@ struct ProfileHistorySheet: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(ProfileHistory.days(entries), id: \.day) { day in
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(ProfileHistory.dayTitle(day.day)).font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
                         VStack(spacing: 0) {
                             ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
@@ -223,7 +223,7 @@ struct ProfileHistorySheet: View {
                     }
                 }
             }
-            .padding(1)
+            .padding(2)
         }
         .scrollIndicators(.automatic)
         .focusable()
@@ -334,7 +334,7 @@ struct ProfileHistorySheet: View {
 private struct ChangeCount: View {
     let change: (added: Int, removed: Int)?
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let change {
                 if change.added == 0, change.removed == 0 {
                     Text("相同").foregroundStyle(DS.ink3)
@@ -366,7 +366,7 @@ private struct DiffLine: View {
                 .padding(.trailing, 12)
         }
         .font(DS.codeSmall)
-        .padding(.vertical, 1.5)
+        .padding(.vertical, 2)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .background(tone.map { $0.opacity(0.12) } ?? .clear)
     }

@@ -8,10 +8,10 @@ struct AccountManagementCard<Controls: View, Details: View>: View {
     @ViewBuilder var details: Details
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
                 tool.icon
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(tool.title).font(DS.heading)
                     Text(subtitle).font(DS.caption).foregroundStyle(DS.ink3)
                 }
@@ -185,14 +185,14 @@ struct SavedAccountCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(label).font(DS.labelStrong).lineLimit(2).truncationMode(.middle).appHelp(label)
                     Spacer(minLength: 0)
                     if let plan, !plan.isEmpty {
                         Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
                             .font(DS.smallStrong).foregroundStyle(onHero ? Color.white : DS.accent)
                             .lineLimit(1).layoutPriority(1)
-                            .padding(.horizontal, 10).frame(height: 24)
+                            .padding(.horizontal, 12).frame(height: 24)
                             .background(onHero ? Color.white.opacity(0.2) : DS.accent.opacity(0.10), in: Capsule())
                             .overlay(Capsule().strokeBorder(onHero ? Color.clear : DS.accent.opacity(0.22), lineWidth: 0.5))
                             .appHelp(plan)
@@ -203,7 +203,7 @@ struct SavedAccountCard: View {
                     .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
                     .accessibilityHidden(detail.isEmpty)
             }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in
                     quotaRow(quota)
                 }
@@ -215,7 +215,7 @@ struct SavedAccountCard: View {
                     TokenAmount(text: tokenNote)
                 }.font(DS.small)
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
                 else if let checkedAt {
                     Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
@@ -235,7 +235,7 @@ struct SavedAccountCard: View {
                                     .foregroundStyle(DS.ink3)
                             }
                             ForEach(Array(resetCards.enumerated()), id: \.offset) { _, card in
-                                VStack(alignment: .leading, spacing: 3) {
+                                VStack(alignment: .leading, spacing: 4) {
                                     HStack(spacing: 4) {
                                         Text(L("类型：") + L(card.type))
                                         Spacer(minLength: 4)
@@ -251,7 +251,7 @@ struct SavedAccountCard: View {
                             Text(L(resetCardCount == nil ? "重置卡信息未获取" : resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
                                 .foregroundStyle(DS.ink3)
                         }
-                    }.font(DS.caption).padding(.top, 6)
+                    }.font(DS.caption).padding(.top, 8)
                 } label: {
                     HStack {
                         Text("额度重置卡")
@@ -336,7 +336,7 @@ struct SavedAccountQuotaRow: View {
     /// Leaves out the reset line (the small desktop card).
     var compact = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(quota.title)
                 Spacer(minLength: 4)

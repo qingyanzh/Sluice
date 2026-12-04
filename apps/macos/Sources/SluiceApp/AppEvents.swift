@@ -55,6 +55,12 @@ struct AppEvent: Identifiable {
     private let journal: EventJournal?
     init(journal: EventJournal? = nil) { self.journal = journal }
     static let limit = 100
+    /// The core's problems that still hold (its problem board), errors first: the one reading
+    /// every page uses to say "N problems need attention".
+    var standingProblems: [AppEvent] {
+        items.filter { $0.key.hasPrefix("core.") && $0.resolvedAt == nil && [.warning, .error, .critical].contains($0.level) }
+            .sorted { ($0.level == .warning ? 1 : 0, $1.date) < ($1.level == .warning ? 1 : 0, $0.date) }
+    }
     @Published private(set) var items: [AppEvent] = []
     /// The event list is open (from the notice strip, ⌘K or the menu bar).
     @Published var listShown = false {
@@ -220,6 +226,9 @@ struct AppEventsButton: View {
 
 struct AppEventsView: View {
     @ObservedObject var events: AppEvents
+    /// Conditions that hold now (no network, another app's system proxy), above the events: the
+    /// toolbar bell shows only their badge, so the list is where they are read.
+    var standing: [NoticeStrip.Item] = []
     let showLogs: () -> Void
     @State private var contentHeight: CGFloat = 340
 
@@ -231,15 +240,34 @@ struct AppEventsView: View {
                 Button("全部清除") { events.clear() }.buttonStyle(.plain)
                     .font(DS.smallStrong).foregroundStyle(DS.ink3).disabled(events.items.isEmpty)
             }
+            ForEach(standing) { item in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 4) {
+                        Circle().fill(item.level.color).frame(width: 6, height: 6)
+                        Text(L(item.level.title)).foregroundStyle(item.level.color)
+                        Text("·").foregroundStyle(DS.ink3)
+                        Text("当前").foregroundStyle(DS.ink3)
+                    }.font(DS.caption)
+                    Text(item.title).font(DS.label).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    if let hint = item.hint {
+                        Text(hint).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let action = item.action {
+                        Button(L(action.title), action: action.perform).font(DS.smallStrong)
+                    }
+                }
+                .textSelection(.enabled)
+            }
+            if !standing.isEmpty { Divider() }
             if events.items.isEmpty {
                 Text("暂无事件").font(DS.label).foregroundStyle(DS.ink3)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(events.items) { event in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(events.items.filter { !NoticeStrip.covered($0, by: standing) }) { event in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 4) {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
                                     Text(L(event.level.title)).foregroundStyle(event.level.color)
                                     Text("·").foregroundStyle(DS.ink3)
@@ -288,13 +316,17 @@ struct AppEventsView: View {
 }
 
 /// The main window's one notification area, under the toolbar. Standing conditions come first
-/// (another app holds the system proxy), then unread events newest first, each with its fix
+/// (no internet, another app holds the system proxy), then unread events newest first, each with its fix
 /// when there is one. Clicking opens every event. Hidden when there is nothing to say.
 struct NoticeStrip: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
     /// Just the icon (and how many): the words are in the tooltip and the list.
     var compact = false
+    /// A window toolbar item drawn by the system, as Finder's: the bell with its name under it
+    /// when the toolbar shows text; unread shows as the bell's badge, in the colour of the most
+    /// serious one (a warning or failure amber or red). The words are in the tooltip and the list.
+    var toolbarButton = false
     private var shown: Bool { events.listShown }
     private var shownBinding: Binding<Bool> { Binding(get: { events.listShown }, set: { events.listShown = $0 }) }
 
@@ -307,6 +339,14 @@ struct NoticeStrip: View {
         /// A condition, not an event: it stays until the condition ends.
         var standing = false
         var eventID: UUID?
+        /// The event that announced this condition: while the condition holds, the condition
+        /// says it, so the event is not shown a second time.
+        var covers: NoticeCode?
+    }
+
+    /// Whether `event` repeats a condition shown among `standing`.
+    static func covered(_ event: AppEvent, by standing: [Item]) -> Bool {
+        event.resolvedAt == nil && standing.contains { $0.covers == event.notice.code }
     }
 
     private var items: [Item] { Self.items(core: core, events: events) }
@@ -314,8 +354,24 @@ struct NoticeStrip: View {
     @MainActor static func items(core: Core, events: AppEvents) -> [Item] {
         // Newest first: the strip shows the latest message, and a condition that has been true
         // for a while never holds the slot against something that just happened.
-        var out: [Item] = events.items.filter(\.unread).sorted { $0.date > $1.date }.map {
+        let standing = standingItems(core: core)
+        let out: [Item] = events.items.filter { $0.unread && !covered($0, by: standing) }.sorted { $0.date > $1.date }.map {
             Item(id: $0.id.uuidString, level: $0.level, title: $0.title, hint: $0.hint, action: events.action(of: $0), eventID: $0.id)
+        }
+        return standing.filter { $0.id == "network-health" } + out + standing.filter { $0.id != "network-health" }
+    }
+
+    /// Conditions that hold now, read from their owners.
+    @MainActor static func standingItems(core: Core) -> [Item] {
+        var out: [Item] = []
+        // The connection is up but the internet (or the proxy exit) is not: a condition, not an
+        // event, read from its one owner (`Core.networkHealth`); no card in the page.
+        if core.networkHealth.needsAttention, core.networkHealthAnnounced {
+            let retry = core.networkHealth.physicalConnected == false || core.networkHealthChecking ? nil
+                : AppEventAction(title: "重新检测") { Task { await core.checkNetworkHealth() } }
+            out.insert(Item(id: "network-health", level: .warning, title: L(core.networkHealth.title),
+                            hint: L("网络、认证或代理出口可能不可用，正在自动重试。守护不会因此放行直连"),
+                            action: retry, standing: true, covers: .networkOffline), at: 0)
         }
         if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
             // "其他代理 (Surge, 127.0.0.1:6152)" -> "Surge, 127.0.0.1:6152"
@@ -364,11 +420,17 @@ struct NoticeStrip: View {
         // Gives way before the page's own actions: the hint goes first, then the words.
         // In the window toolbar: the words give way (truncate) before anything else; the hint
         // shows on hover and in the list.
-        return row(top, position: position, tone: tone)
-        .contentShape(Capsule())
-        .onTapGesture { events.toggleList() }
+        return Group {
+            if toolbarButton {
+                Button { events.toggleList() } label: { toolbarLabel(unread: top.id != "none") }
+            } else {
+                row(top, position: position, tone: tone)
+                    .contentShape(Capsule())
+                    .onTapGesture { events.toggleList() }
+            }
+        }
         .solidPopover(isPresented: shownBinding, arrowEdge: .bottom) {
-            AppEventsView(events: events) { events.listShown = false; core.requestedPane = .logs }
+            AppEventsView(events: events, standing: items.filter(\.standing)) { events.listShown = false; core.requestedPane = .logs }
         }
         .transition(.opacity)
         .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
@@ -388,23 +450,36 @@ struct NoticeStrip: View {
         }
     }
 
+    @ViewBuilder private func toolbarLabel(unread: Bool) -> some View {
+        if unread {
+            // The badge says how serious; the bell itself stays the text colour.
+            let worst = items.contains { [.error, .critical].contains($0.level) } ? DS.fail
+                : items.contains { $0.level == .warning || $0.standing } ? DS.warn : DS.accent
+            Label("通知", systemImage: "bell.badge")
+                .symbolRenderingMode(.palette).foregroundStyle(worst, .primary)
+                .accessibilityValue(L("有未读"))
+        } else {
+            Label("通知", systemImage: "bell").accessibilityValue(L("没有新通知"))
+        }
+    }
+
     /// The bell alone, the size of the search button beside it; a dot when something is unread.
     private func bell(unread: Bool) -> some View {
-        Image(systemName: "bell").font(.system(size: 12, weight: .semibold)).foregroundStyle(DS.ink)
+        Image(systemName: "bell").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink)
             .frame(width: 18, height: DS.toolbarControlHeight)
-            .padding(.horizontal, 10)
-            .controlSurface(Capsule())
+            .padding(.horizontal, 12)
+            .modifier(OwnCapsuleBefore26())
             .overlay(alignment: .topTrailing) {
-                if unread { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(.top, 5).padding(.trailing, 9) }
+                if unread { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(.top, 4).padding(.trailing, 8) }
             }
             .accessibilityLabel(L("通知"))
             .accessibilityValue(unread ? L("有未读") : L("没有新通知"))
     }
 
     private func message(_ top: Item, position: String?, tone: Color) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(DS.footnote).fontWeight(.semibold)
             Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink)
                 .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
             if let action = top.action {
@@ -416,7 +491,7 @@ struct NoticeStrip: View {
                     .liveFigure(Double(position.split(separator: "/").first.map(String.init) ?? "") ?? 0)
             }
             if let id = top.eventID {
-                Button { events.markRead(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                Button { events.markRead(id) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
                     .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
             }
         }
@@ -437,3 +512,10 @@ struct NoticeStrip: View {
     }
 }
 
+
+/// A capsule of its own only before macOS 26; there the toolbar item's system capsule is it.
+private struct OwnCapsuleBefore26: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26, *) { content } else { content.controlSurface(Capsule()) }
+    }
+}

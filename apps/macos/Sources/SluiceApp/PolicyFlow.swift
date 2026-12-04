@@ -47,13 +47,13 @@ struct PolicyFlowWindow: View {
                     legend("globe.asia.australia", DS.teal, "节点")
                     legend("arrow.left.and.right", DS.ok, "直连")
                     legend("nosign", DS.fail, "拒绝")
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Text("3").font(DS.captionStrong).foregroundStyle(DS.violet)
-                            .padding(.horizontal, 6).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
+                            .padding(.horizontal, 8).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
                         Text("规则数").font(DS.caption).foregroundStyle(DS.ink2)
                     }
                 }
-                .padding(.leading, 6)
+                .padding(.leading, 8)
             } trailing: {
                 // How to use the graph, in the row rather than floating over it; once a path is
                 // pinned, the way back.
@@ -77,8 +77,8 @@ struct PolicyFlowWindow: View {
     }
 
     private func legend(_ icon: String, _ color: Color, _ text: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(color)
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(DS.footnote).fontWeight(.semibold).foregroundStyle(color)
             Text(L(text)).font(DS.caption).foregroundStyle(DS.ink2)
         }
     }
@@ -262,9 +262,9 @@ struct PolicyFlowCanvas: View {
     var body: some View {
         let shown = focus ?? hovered
         let lit = shown.map(layout.path(through:))
-        HStack(alignment: .top, spacing: 64) {
+        HStack(alignment: .top, spacing: 32) {
             ForEach(Array(layout.columns.enumerated()), id: \.offset) { index, column in
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     columnTitle(index, of: layout.columns.count, count: column.count)
                     ForEach(column) { box in
                         boxView(box, lit: lit)
@@ -303,7 +303,7 @@ struct PolicyFlowCanvas: View {
 
     private func columnTitle(_ index: Int, of count: Int, count items: Int) -> some View {
         let title = index == count - 1 ? L("出口") : index == 0 ? L("规则选中的策略组") : count > 3 ? String(format: L("第 %lld 层成员"), index) : L("成员策略组")
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Text(title).font(DS.captionStrong).foregroundStyle(DS.ink2)
             Text("\(items)").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
         }
@@ -333,8 +333,8 @@ struct PolicyFlowCanvas: View {
         let dimmed = lit.map { !$0.contains(box.id) } ?? false
         let (icon, tint) = style(box.kind)
         return Button { withAnimation(DS.spring) { focus = selected ? nil : box.id } } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(DS.body).fontWeight(.semibold).foregroundStyle(tint)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(box.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
@@ -344,11 +344,11 @@ struct PolicyFlowCanvas: View {
                 if box.rules > 0 {
                     Text(box.final && box.rules == 1 ? L("最终规则") : "\(box.rules)")
                         .font(DS.captionStrong).foregroundStyle(DS.violet).monospacedDigit()
-                        .padding(.horizontal, 7).frame(height: 18)
+                        .padding(.horizontal, 8).frame(height: 18)
                         .background(DS.violet.opacity(0.12), in: Capsule())
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(width: Self.boxWidth, alignment: .leading)
             .groupedCard(radius: 12)
             .overlay(shape.strokeBorder(selected ? tint : .clear, lineWidth: 1.5))

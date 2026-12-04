@@ -64,13 +64,15 @@ struct RuleView: View {
         GeometryReader { _ in
             ScrollViewReader { scroller in
             ScrollView {
-                VStack(alignment: .leading, spacing: DS.gap) {
-                    routeTest.entrance(0)
+                VStack(alignment: .leading, spacing: finderStyle ? 0 : DS.gap) {
+                    if !finderStyle { routeTest.entrance(0) }
                     if let rulesLoadError { ErrorText(raw: rulesLoadError) }
+                    if !finderStyle {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
                         Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                    }
                     }
                     // The list is only as tall as its rules: a short list stays short.
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -128,7 +130,9 @@ struct RuleView: View {
                             }
                         } header: { rulesHeader }
                     }
-                    .glass()
+                    // Edge to edge under Finder's toolbar; a card before.
+                    .modifier(RulesSurface(card: !finderStyle))
+                    .appHelp(finderStyle ? L(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用") : "")
                     .animation(DS.highlight, value: rulesLoaded)
                     .focusable()
                     .focused($listFocused)
@@ -154,7 +158,7 @@ struct RuleView: View {
                         deleteSelection()
                     }
                 }
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+                .padding(.horizontal, finderStyle ? 0 : DS.gutter).padding(.bottom, finderStyle ? 0 : DS.gutter)
                 .pageScrollContent()
             }
             .onChange(of: core.focusedRule, initial: true) { _, rule in reveal(rule, scroller) }
@@ -169,7 +173,26 @@ struct RuleView: View {
             }
             }
         }
+        // The count is in a status line at the bottom, as Finder's (docs/design-system.md 9.2).
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if finderStyle {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack {
+                        Text(filter.isEmpty ? L("\(rules.count) 条规则") : L("显示 \(rows.count) / \(rules.count) 条规则"))
+                        Spacer()
+                    }
+                    .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
+                    .padding(.horizontal, DS.gutter).padding(.vertical, 8)
+                }
+                .background(Backdrop())
+            }
+        }
         .paneHeader {
+            if #available(macOS 26.1, *) {
+                PaneHeader(title: "规则", inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems))
+            } else {
             PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
                 SearchField(prompt: "搜索规则", text: $filter, width: 160)
             } trailing: {
@@ -183,6 +206,7 @@ struct RuleView: View {
                 Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
                     .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
                     .guideAnchor(.addRule)
+            }
             }
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
@@ -284,7 +308,7 @@ struct RuleView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     // A whole app reads as the app: its icon and name, the identifier as the tooltip.
                     if rule.type.uppercased() == "PROCESS-BUNDLE", let url = AppLookup.url(for: rule.value) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
                             Text(verbatim: AppNames.appName(at: url)).font(DS.small.weight(hit ? .semibold : .regular)).lineLimit(1)
                                 .foregroundStyle(hit ? Color.white : DS.ink)
@@ -314,15 +338,64 @@ struct RuleView: View {
                                            bottomTrailingRadius: below ? 0 : DS.tagRadius, topTrailingRadius: above ? 0 : DS.tagRadius,
                                            style: .continuous)
                         .fill(Color(nsColor: .selectedContentBackgroundColor))
-                        .padding(.horizontal, 4).padding(.top, above ? 0 : 1).padding(.bottom, below ? 0 : 1)
+                        .padding(.horizontal, 4).padding(.top, above ? 0 : 2).padding(.bottom, below ? 0 : 2)
                 }
             }
             .environment(\.backgroundProminence, hit ? .increased : .standard)
         }.frame(height: 30)
     }
 
+    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    @State private var testShown = false
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// The search field shortens on a narrow page (measured in the running window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 530, withText: 630)
+
+    @available(macOS 26.1, *)
+    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+        let disabled = skipped.values.map(\.count).reduce(0, +)
+        PageItem("rules.test") {
+            Button { testShown.toggle() } label: { Label("测试规则", systemImage: "scope") }
+                .actionHelp("测试规则", detail: "输入主机，查看它会匹配哪条规则、交给哪个策略组")
+                .solidPopover(isPresented: $testShown, arrowEdge: .bottom) {
+                    routeTestBody.padding(16).frame(width: 440)
+                }
+        }
+        PageItem("rules.batch") {
+            Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
+                .disabled(!core.canChangeProfile)
+                .actionHelp("批量编辑", detail: "在表格中多选、批量修改和排序本地规则")
+        }
+        PageItem("rules.add") {
+            Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
+                .disabled(!core.canChangeProfile)
+                .actionHelp("添加规则", detail: "添加一条本地规则，放在最终规则之前")
+                .guideAnchor(.addRule)
+        }
+        if disabled > 0 {
+            PageItem("rules.more") {
+                Menu {
+                    Button("恢复已停用的 \(disabled) 条规则") { restoreSkipped() }
+                } label: { Label("更多", systemImage: "ellipsis") }
+                .toolbarMenu(indicator: false)
+                .actionHelp("更多", detail: "重新启用所有来自来源、已在本机停用的规则")
+            }
+        }
+        PageSearch(id: "rules", prompt: "搜索规则", text: $filter,
+                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+    }
+
     /// The rule test as one compact toolbar row; its answer sits on the same line.
     private var routeTest: some View {
+        routeTestBody
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .glass()
+    }
+
+    /// The field, the test and its answer: a card above the table before macOS 26.1, the
+    /// toolbar's 测试规则 popover after.
+    private var routeTestBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "scope").font(DS.smallStrong).foregroundStyle(DS.ink2)
@@ -331,7 +404,7 @@ struct RuleView: View {
                 QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
                     .textFieldStyle(.plain).font(.body).onSubmit(check)
                     .accessibilityLabel("测试主机")
-                    .padding(.horizontal, 10).frame(height: DS.controlHeight)
+                    .padding(.horizontal, 12).frame(height: DS.controlHeight)
                     .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
@@ -342,8 +415,8 @@ struct RuleView: View {
                     .appHelp(core.state == .running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准")
             }
                 if let result {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(DS.ink3)
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
                         Text(result.rule).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
                         Text("·").foregroundStyle(DS.ink3)
                         Text(subscriptionNodeLabel(result.policy)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
@@ -357,8 +430,6 @@ struct RuleView: View {
             }
             if let error, result == nil { ErrorText(raw: error) }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .glass()
         .animation(DS.spring, value: result?.rule)
     }
 
@@ -790,5 +861,13 @@ enum ManagedRules {
 
     static func clearSkipped(source: String, in text: String) -> String {
         rewrite(source: source, in: text) { _ in [] } ?? text
+    }
+}
+
+/// The rules table's surface: a card before macOS 26.1, none under Finder's toolbar.
+private struct RulesSurface: ViewModifier {
+    let card: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if card { content.glass() } else { content }
     }
 }

@@ -262,7 +262,7 @@ struct UpdateView: View {
                 content
                 buttons
             }
-            .padding(.horizontal, 22).padding(.top, 14).padding(.bottom, 18)
+            .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 20)
         }
         .frame(width: 500)
         .background(DS.page)
@@ -273,14 +273,14 @@ struct UpdateView: View {
 
     /// Icon over a soft wash, the title, and what is changing.
     private var header: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             ZStack {
                 Circle().fill(tint.opacity(0.14)).frame(width: 104, height: 104).blur(radius: 18)
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!)
                     .resizable().frame(width: 72, height: 72)
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                 if let badge {
-                    Image(systemName: badge.0).font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: badge.0).font(DS.footnote).fontWeight(.bold).foregroundStyle(.white)
                         .frame(width: 26, height: 26).background(badge.1, in: Circle())
                         .overlay(Circle().strokeBorder(DS.page, lineWidth: 2.5))
                         .offset(x: 28, y: 28)
@@ -293,7 +293,7 @@ struct UpdateView: View {
             Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
         }
-        .padding(.top, 34).padding(.bottom, 4)
+        .padding(.top, 32).padding(.bottom, 4)
         .frame(maxWidth: .infinity)
         .background(LinearGradient(colors: [tint.opacity(0.10), DS.page], startPoint: .top, endPoint: .bottom))
     }
@@ -320,7 +320,7 @@ struct UpdateView: View {
         if case .found(let v, _, let size) = driver.phase {
             HStack(spacing: 8) {
                 chip(current, strong: false)
-                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.ink3)
+                Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink3)
                 chip(v, strong: true)
                 if let size { Text(size).font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit() }
             }
@@ -330,7 +330,7 @@ struct UpdateView: View {
     private func chip(_ text: String, strong: Bool) -> some View {
         Text(text).font(strong ? DS.captionStrong : DS.caption).monospacedDigit()
             .foregroundStyle(strong ? DS.accent : DS.ink2)
-            .padding(.horizontal, 9).padding(.vertical, 3)
+            .padding(.horizontal, 8).padding(.vertical, 4)
             .background(strong ? DS.accent.opacity(0.10) : .clear, in: Capsule())
             .overlay(Capsule().strokeBorder(strong ? DS.accent.opacity(0.22) : DS.hairline, lineWidth: 0.75))
     }
@@ -375,10 +375,10 @@ struct UpdateView: View {
     @ViewBuilder private var content: some View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.smallStrong).foregroundStyle(DS.ink2)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 7) {
+                    VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
                             if line.heading {
                                 Text(line.text).font(DS.smallStrong).foregroundStyle(DS.ink).padding(.top, 4)
@@ -402,7 +402,7 @@ struct UpdateView: View {
         case .extracting(let progress):
             progressBar(progress)
         case .checking, .installing:
-            ProgressView().controlSize(.small).padding(.vertical, 6)
+            ProgressView().controlSize(.small).padding(.vertical, 8)
         default:
             EmptyView()
         }
@@ -426,10 +426,10 @@ struct UpdateView: View {
     @ViewBuilder private var buttons: some View {
         let primary = PrimaryCapsuleStyle(large: true, fill: true)
         let secondary = SecondaryCapsuleStyle(large: true, fill: true)
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             switch driver.phase {
             case .found:
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
                     Button("下载并安装") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
                 }
@@ -437,14 +437,14 @@ struct UpdateView: View {
             case .checking, .downloading:
                 Button("取消") { driver.cancelDownload() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
             case .ready:
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
                     Button("安装并重新打开") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
                 }
             case .upToDate, .installed:
                 Button("完成") { driver.done() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
             case .failed:
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Button("关闭") { driver.done() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
                     Button("前往下载页") {
                         NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("download.html"))

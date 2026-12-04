@@ -8,7 +8,7 @@ struct UpdateSettingsCard: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(icon: updater.availableVersion == nil ? "arrow.down.circle" : "arrow.down.circle.fill", title: "软件更新",
                         detail: "\(updater.info.version) · \(L(updater.info.channel))") {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if let version = updater.availableVersion {
                         StatusBadge(text: updater.availableReady ? String(format: L("%@ 已下载"), version) : String(format: L("新版本 %@"), version), tone: DS.accent)
                             .transition(.float)
@@ -17,9 +17,9 @@ struct UpdateSettingsCard: View {
                 }
             }
             if updater.lastCheck != nil || updater.sessionInProgress {
-                lastCheck.padding(.leading, 64).padding(.trailing, 16).padding(.bottom, 12)
+                lastCheck.padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
             }
-            Divider().padding(.leading, 64).opacity(0.6)
+            Divider().padding(.leading, 32).opacity(0.6)
             SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
                         detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
                 Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
@@ -37,7 +37,7 @@ struct UpdateSettingsCard: View {
     }
 
     private var lastCheck: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             if let date = updater.lastCheck {
                 Text("上次检查：\(date.formatted(date: .abbreviated, time: .shortened))").monospacedDigit()
             } else {
@@ -106,14 +106,14 @@ struct DiagnosticsSettingsCard: View {
             case .idle:
                 EmptyView()
             case .exporting:
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text("正在收集并打包诊断信息…").font(DS.label).foregroundStyle(DS.ink2)
                 }
                 .accessibilityElement(children: .combine)
             case .exported(let file):
                 VStack(spacing: 12) {
-                    Divider().padding(.leading, 44)
+                    Divider().padding(.leading, 32)
                     HStack(alignment: .top, spacing: 12) {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
@@ -123,7 +123,7 @@ struct DiagnosticsSettingsCard: View {
                             }
                         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         Button(action: exporter.dismiss) {
-                            Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
                                 .foregroundStyle(DS.ink3).frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
                         }
@@ -193,13 +193,13 @@ struct CoreCapabilitiesCard: View {
             }
             ForEach(capabilities.keys.sorted(), id: \.self) { name in
                 let item = capabilities[name]!
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(L(CoreCapability.title(name))).font(DS.label).frame(width: 96, alignment: .leading)
                     StatusBadge(text: L(item.stateText), tone: item.needsAttention ? DS.warn : DS.ok)
                     Text(item.detail ?? "").font(DS.small).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 44).padding(.vertical, 4)
+                .padding(.leading, 32).padding(.vertical, 4)
             }
         }
         .task(id: core.state == .running) { await refresh() }

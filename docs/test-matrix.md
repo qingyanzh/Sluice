@@ -171,7 +171,7 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 
 **本机 macOS 虚拟机**（2026-11-28 起）：没有专用测试机时，Helper、增强模式、断网保护和崩溃恢复在本机的 Tart 虚拟机里测。虚拟机有自己的路由表、DNS、pf 和 utun，测试只改虚拟机，不碰宿主机网络。
 
-- `scripts/vm/prepare.sh`：第一次运行时安装 Tart、下载 macOS 镜像（约 25 GB，默认 `ghcr.io/cirruslabs/macos-tahoe-base`），建虚拟机 `sluice-test`（默认 20 GB 内存、10 核、80 GB 磁盘，可用 `SLUICE_VM_MEMORY_GB`、`SLUICE_VM_CPUS`、`SLUICE_VM_DISK_GB` 调整），经 Tart 的 guest agent 放入 `~/.ssh/sluice-vm` 公钥（不输入密码），关掉休眠，最后复制一份干净的 `sluice-test-clean`。
+- `scripts/vm/prepare.sh`：第一次运行时安装 Tart、下载 macOS 27 镜像（约 32 GB，默认 `ghcr.io/cirruslabs/macos-golden-gate-base`；tart 只走系统代理，下载慢或卡住时检查本机代理），建虚拟机 `sluice-test`（默认 20 GB 内存、10 核、80 GB 磁盘，可用 `SLUICE_VM_MEMORY_GB`、`SLUICE_VM_CPUS`、`SLUICE_VM_DISK_GB` 调整），经 Tart 的 guest agent 放入 `~/.ssh/sluice-vm` 公钥（不输入密码），关掉休眠，最后复制一份干净的 `sluice-test-clean`。
 - `scripts/vm/run-t86.sh --test privacy`：只运行 T-86 的出口隐私检查，不要求公网可达。虚拟机 en0 抓包验证普通 UDP 后追加的 STUN 不外发，API 验证未知/原生客户端 TCP 与 UDP 的标准端口探测均拒绝；同时验证无具体守护时热重载开关。基础转发夹具显式关闭 STUN 防护，以免把预期拒绝误当成 UDP 故障。
 - `scripts/vm/run-t86.sh --test network`：测试虚拟机内运行最简与守护两份配置，真实改变 DNS、断开并恢复 en0，核对内核网络代次、离线/恢复及结构化主服务状态；出口不依赖公网可达。退出恢复网卡与原 DNS，不安装或启动宿主机 Helper。脚本需 runner 显式提供 guest 标记。此用例不是 Linux 路由器的丢包/MTU/强制门户实验室，也不替代 NE 验收。
 - `scripts/vm/run-t86.sh --test ipv6`：T-87（`scripts/vm/ipv6.sh`），用手动 IPv6 配置与 `ifconfig` 增删地址造出几种 IPv6 网络，检查增强模式的 IPv6 跟随网络。“断开后外网可用”一项在虚拟机里总是失败（宿主机的代理给虚拟机的 DNS 返回 fake IP，不开 Sluice 时也连不上外网），不算改动的失败。计划中的网络实验室见 `engineering.md` 第 6 节。
