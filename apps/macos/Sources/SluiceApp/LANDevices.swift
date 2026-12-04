@@ -142,7 +142,7 @@ struct LANDevicesSection: View {
                 SettingsRow(icon: "desktopcomputer", title: names.names[device.address] ?? device.address, detail: detail(device)) {
                     HStack(spacing: 8) {
                         if device.open > 0 { StatusBadge(text: String(format: L("%lld 条连接"), device.open), tone: DS.ok) }
-                        Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
+                        Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.body).monospacedDigit().foregroundStyle(DS.ink2)
                         Menu {
                             Section(L("这台设备的连接使用")) {
                                 ForEach(core.policyGroups.map(\.group), id: \.self) { group in

@@ -187,7 +187,7 @@ struct ProtocolBadge: View {
     @Environment(\.backgroundProminence) private var prominence
     var body: some View {
         let selected = prominence == .increased
-        Text(text.uppercased()).font(DS.tag)
+        Text(text.uppercased()).font(DS.codeSmall)
             .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 8).frame(height: 18)
             .background(selected ? Color.white.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
             .overlay { if !selected { RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75) } }

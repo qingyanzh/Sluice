@@ -76,7 +76,7 @@ private struct InputForm: View {
                 SheetLabel("检测地址")
                 TextField("https://…", text: $draft.address).textFieldStyle(.sheetCode).sheetInvalid(true)
                 Label("请输入完整的 HTTPS 地址", systemImage: "exclamationmark.circle")
-                    .font(DS.caption).foregroundStyle(DS.fail)
+                    .font(DS.footnote).foregroundStyle(DS.fail)
             }
             SheetField(label: "托管设置", prompt: "", text: $draft.managed).disabled(true)
         }

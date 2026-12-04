@@ -235,10 +235,10 @@ struct AppEventsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("事件").font(DS.labelStrong).foregroundStyle(DS.ink2)
+                Text("事件").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 Spacer()
                 Button("全部清除") { events.clear() }.buttonStyle(.plain)
-                    .font(DS.smallStrong).foregroundStyle(DS.ink3).disabled(events.items.isEmpty)
+                    .font(DS.bodyStrong).foregroundStyle(DS.ink3).disabled(events.items.isEmpty)
             }
             ForEach(standing) { item in
                 VStack(alignment: .leading, spacing: 8) {
@@ -247,20 +247,20 @@ struct AppEventsView: View {
                         Text(L(item.level.title)).foregroundStyle(item.level.color)
                         Text("·").foregroundStyle(DS.ink3)
                         Text("当前").foregroundStyle(DS.ink3)
-                    }.font(DS.caption)
-                    Text(item.title).font(DS.label).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    }.font(DS.footnote)
+                    Text(item.title).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     if let hint = item.hint {
-                        Text(hint).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        Text(hint).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     if let action = item.action {
-                        Button(L(action.title), action: action.perform).font(DS.smallStrong)
+                        Button(L(action.title), action: action.perform).font(DS.bodyStrong)
                     }
                 }
                 .textSelection(.enabled)
             }
             if !standing.isEmpty { Divider() }
             if events.items.isEmpty {
-                Text("暂无事件").font(DS.label).foregroundStyle(DS.ink3)
+                Text("暂无事件").font(DS.body).foregroundStyle(DS.ink3)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollView {
@@ -281,23 +281,23 @@ struct AppEventsView: View {
                                         Text("·").foregroundStyle(DS.ink3)
                                         Text(String(format: L("已恢复 %@"), resolved.formatted(.dateTime.hour().minute()))).foregroundStyle(DS.ok)
                                     }
-                                }.font(DS.caption)
-                                Text(event.title).font(DS.label).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
+                                }.font(DS.footnote)
+                                Text(event.title).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let hint = event.hint {
-                                    Text(hint).font(DS.small).foregroundStyle(DS.ink2)
+                                    Text(hint).font(DS.body).foregroundStyle(DS.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let detail = event.detail {
                                     DisclosureGroup("详情") {
-                                        Text(detail).font(DS.codeSecondary).foregroundStyle(DS.ink2)
+                                        Text(detail).font(DS.codeStrong).foregroundStyle(DS.ink2)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .fixedSize(horizontal: false, vertical: true)
-                                    }.font(DS.small).tint(DS.ink3)
+                                    }.font(DS.body).tint(DS.ink3)
                                 }
                                 if let action = events.action(of: event) {
-                                    Button(action.title, action: action.perform).font(DS.smallStrong)
+                                    Button(action.title, action: action.perform).font(DS.bodyStrong)
                                 }
                             }
                             .textSelection(.enabled)
@@ -307,7 +307,7 @@ struct AppEventsView: View {
                 }.frame(height: min(contentHeight, 340))
                 .nestedScroll()
             }
-            Button("查看日志", action: showLogs).font(DS.small).buttonStyle(.plain).foregroundStyle(DS.ink3)
+            Button("查看日志", action: showLogs).font(DS.body).buttonStyle(.plain).foregroundStyle(DS.ink3)
         }
         .padding(16).frame(width: 480)
         .onAppear { events.markRead() }
@@ -480,14 +480,14 @@ struct NoticeStrip: View {
         HStack(spacing: 8) {
             Image(systemName: icon(top.level)).symbolRenderingMode(.hierarchical).foregroundStyle(tone)
                 .font(DS.footnote).fontWeight(.semibold)
-            Text(top.title).font(DS.smallStrong).foregroundStyle(DS.ink)
+            Text(top.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
             if let action = top.action {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
-                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
+                    .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent)
             }
             if let position {
-                Text(verbatim: position).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+                Text(verbatim: position).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
                     .liveFigure(Double(position.split(separator: "/").first.map(String.init) ?? "") ?? 0)
             }
             if let id = top.eventID {

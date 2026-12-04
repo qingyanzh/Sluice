@@ -126,7 +126,7 @@ struct RuleTypeTag: View {
     var body: some View {
         // No colour and no box: the type in small monospaced grey, read like a label.
         Text(compact ? Self.short(type) : type.uppercased())
-            .font(DS.tag)
+            .font(DS.codeSmall)
             .tracking(0.3)
             .foregroundStyle(prominence == .increased ? .white : DS.ink2)
             .lineLimit(1)

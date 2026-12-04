@@ -131,7 +131,7 @@ lines or error wording.
   for compact action glyphs, and `adaptiveAction` for toolbar buttons. All three
   show their complete localized text after 1.5 seconds of continuous hover, including
   on disabled controls and desktop cards. Native log cells use the same presenter. Use `DS.floating`,
-  `DS.smallRadius`, `DS.small` / `DS.smallStrong`, and `DS.ink` / `DS.ink2` so help
+  `DS.smallRadius`, `DS.body` / `DS.bodyStrong`, and `DS.ink` / `DS.ink2` so help
   follows the app's light and dark appearance.
 - Measure wrapped help at its proposed width before setting the floating window's
   height. Short help uses its natural single-line width; allow for glyph overhang
@@ -178,35 +178,13 @@ date in the tooltip. Once the reset time passes, show a waiting status until ref
 
 ## Type and contrast
 
-Use SF Pro for text, SF Mono for code and identifiers, and SF Pro Rounded semibold with
-monospaced digits for figures. Every text style in the app is one of the tokens below;
-a view never sets a point size of its own (icons are sized by their symbol, not by these).
-The scale reads at the size of Claude's desktop app (14 pt body, 12–13 pt supporting text,
-13 pt code): one step above the AppKit default, because most supporting text is Chinese in a
-quiet ink, and PingFang at 11–12 pt regular in grey reads as faint and soft.
+Type is the macOS text styles, through the `DS` tokens listed in `design-system.md` 6.6 (the
+only source of the scale; `DesignTokenLintTests.testTypeTokensAreTheSpecTable` checks it): `display`,
+`toolbarTitle`, `heading`, `body`, `bodyStrong`, `footnote`, `code`, `codeStrong`, `codeSmall`, the
+derived `captionStrong`, `figureSmall` and `figure`, and the listed exceptions. A view never sets a
+point size of its own.
 
-| Token | Size and weight | Use |
-|-------|-----------------|-----|
-| `title` | 20 semibold | Page titles |
-| `sheetTitle` | 16 semibold | Sheet titles |
-| `display` | 18 semibold | Main state |
-| `heading` | 14 semibold | Card and section titles |
-| `navigation` / `navigationSelected` | 14 medium / semibold | Sidebar |
-| `label` | 14 regular | Body and table contents |
-| `labelStrong` | 14 medium | Row names, controls and selected values |
-| `small` | 13 regular | Descriptions |
-| `smallStrong` | 13 medium | Compact controls and emphasis |
-| `caption` | 12 regular | Metadata |
-| `captionStrong` | 12 medium | Emphasised metadata |
-| `tag` | 11 semibold, monospaced | Uppercase identifiers: protocols, rule types, node kinds |
-| `micro` | 10.5 semibold | Counts on badges, the smallest status words on desktop cards |
-| `code` / `codeStrong` | 12.5 regular / medium, monospaced | Addresses and configuration values |
-| `codeSmall` | 11.5 medium, monospaced | Secondary code beside a value: rule numbers, options, examples |
-| `codeField` | 13 regular, monospaced | Code typed into a field |
-| `searchField` | 16 regular | The command palette's search line |
-| `figureSmall` / `figureMedium` / `figureLarge` | 15 / 20 / 24 semibold rounded | Numbers read at a glance: compact cards, tiles and cards, a page's headline value |
-
-Figures are always ink; their unit follows in `labelStrong` (or `figureUnit`) and `ink2`,
+Figures are always ink; their unit follows in `footnote` or `body` and `ink2`,
 and a small mark beside them (an 8 pt dot of the series colour) says which series they are.
 Amounts carry one unit per size range (token use: M, then B, then T) so a column of
 figures stays short and aligned.
@@ -219,7 +197,7 @@ headings use semibold rather than bold; native menus keep macOS menu fonts.
 
 Monospaced text is for what must line up character by character: addresses, ports, IPs, rule
 values. Names (an app, a policy, a node) are words and use the text face. Monospaced text in a
-quiet ink (ink2, ink3) is medium (`DS.codeSecondary`, `DS.codeSmall`): regular monospaced glyphs
+quiet ink (ink2, ink3) is medium (`DS.codeStrong`, `DS.codeSmall`): regular monospaced glyphs
 in grey read as hairlines; the main value beside it stays regular in ink (`DS.code`).
 
 Regular controls are 28 pt high, compact controls 24 pt, and primary controls
@@ -399,7 +377,7 @@ which pushed the sidebar under the title bar).
   tag needs one.
   - Outbounds use one label everywhere (`OutboundTag`): a 6 pt dot in the route's colour
     (`Semantic.outbound`: DIRECT teal, REJECT red, proxies and groups sapphire) and the short
-    name in regular 13 pt ink (`DS.small`), never bold, so it weighs the same as the value
+    name in regular 13 pt ink (`DS.body`), never bold, so it weighs the same as the value
     beside it. The name stays in ink; only the dot carries the colour.
     The log's routing line (`RoutingLog.attributed`) ends the same way: `● name` in regular weight.
   - Rule types (`RuleTypeTag`) are a small monospaced grey label, no box and no colour, in
@@ -551,7 +529,7 @@ Controls, from strongest to quietest:
    groups (such as “添加守护” with “更多服务”) is a `solidPopover` list instead of a system menu:
    a system menu is rebuilt on every redraw (its submenus close) and is always frosted.
 5. **Inline link** — `inlineLink()` (`InlineLinkStyle`; under the pointer the accent deepens,
-   the faint one comes up to ink, and the pointer becomes a hand): plain text in `DS.caption` and `DS.accent` (Expand,
+   the faint one comes up to ink, and the pointer becomes a hand): plain text in `DS.footnote` and `DS.accent` (Expand,
    Fill from these nodes); `inlineLink(faint: true)` in `DS.ink3` for destructive or
    dismissive inline actions (Clear all, Skip this version). Never `.buttonStyle(.link)`,
    whose system link blue is not the accent. The small `xmark` that removes a chip or
@@ -600,7 +578,7 @@ Icons, by role:
 Colour by role, never by taste:
 
 - Text: `DS.ink` for the thing named, `DS.ink2` for descriptions, `DS.ink3` for metadata,
-  hints and timestamps. Section titles inside a card are `DS.smallStrong` in `DS.ink3`.
+  hints and timestamps. Section titles inside a card are `DS.bodyStrong` in `DS.ink3`.
 - State: `DS.ok`, `DS.warn`, `DS.fail` and a grey for off, shown with `StatusBadge`, a
   6 pt dot, or a state-coloured detail line. A state colour is never decoration, and an
   accent is never a state.
@@ -616,7 +594,7 @@ as if the pointer were over it), never by eye on a 1x image.
 
 Groups inside a hero card (the getting-started row) are hairline panels, never cards.
 
-Notices (`Notice`): a label-weight title (`DS.labelStrong`), one line of why, actions on the
+Notices (`Notice`): a label-weight title (`DS.bodyStrong`), one line of why, actions on the
 page's control fill, so a secondary button keeps its edge on the tinted surface in both
 appearances. A notice about a measured quantity shows the quantity, not a sentence about it:
 the quota alert (`ClaudeQuotaNotice`) is the window and whose it is, a bar with what is left and
@@ -639,7 +617,7 @@ Motion:
   - **Where you are** (the sidebar's selection, a segmented thumb): slides (`matchedGeometryEffect`,
     `DS.slide`), the only selections that move.
   - In lists whose rows are regular at rest, the chosen row's title takes the strong weight
-    (`labelStrong`, `navigationSelected`); option cards and the command palette, whose titles
+    (`bodyStrong`, `navigationSelected`); option cards and the command palette, whose titles
     are strong at rest, and table rows keep their weight.
   `DesignTokenLintTests.testFeedbackUsesTheSharedMotion` fails on a press or hover animation
   of its own.
@@ -678,8 +656,8 @@ and a large editor (策略组, 规则, 代理链) read as one family:
   kinds as hairline tiles above the form. The form below groups what is matched, what a hit
   does and the line it writes, parted by hairlines.
 
-- **Header**: `SheetHeader`: an accent `IconTile` (36 pt), the title in `DS.sheetTitle`, one
-  line in `DS.small`/ink2 on what the dialog does; a count or state may sit at the trailing
+- **Header**: `SheetHeader`: an accent `IconTile` (36 pt), the title in `DS.toolbarTitle`, one
+  line in `DS.body`/ink2 on what the dialog does; a count or state may sit at the trailing
   edge (`trailing:`). An editor whose subject has its own icon (an egress guard's service)
   puts that icon in the tile's place, with the same sizes. No bare titles, no inline notes.
 - **Labels**: `SheetLabel` (12 pt, ink2) above every control. Not 13 pt semibold, not mixed

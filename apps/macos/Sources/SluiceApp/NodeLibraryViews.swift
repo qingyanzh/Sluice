@@ -74,7 +74,7 @@ struct LibraryRemovalSheet: View {
                         }
                         ForEach(Array(removal.impacts.enumerated()), id: \.element.profile) { index, impact in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(String(format: L("配置「%@」"), impact.profile)).font(DS.smallStrong)
+                                Text(String(format: L("配置「%@」"), impact.profile)).font(DS.bodyStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
                                     block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些规则或网络策略直接使用它，请先修改"), lines: impact.rules + impact.networkPolicies)
                                 }
@@ -83,7 +83,7 @@ struct LibraryRemovalSheet: View {
                                 if !impact.emptied.isEmpty {
                                     block(icon: "exclamationmark.triangle.fill", tone: DS.warn, title: L("这些策略组会变空，经过它们的流量会被拒绝"), lines: impact.emptied)
                                 }
-                                if impact.scope { Text("从节点范围中移除").font(DS.small).foregroundStyle(DS.ink2) }
+                                if impact.scope { Text("从节点范围中移除").font(DS.body).foregroundStyle(DS.ink2) }
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,9 +109,9 @@ struct LibraryRemovalSheet: View {
 
     private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label { Text(title).font(DS.small) } icon: { Image(systemName: icon).foregroundStyle(tone) }
-            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
-            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.small).foregroundStyle(DS.ink3).padding(.leading, 20) }
+            Label { Text(title).font(DS.body) } icon: { Image(systemName: icon).foregroundStyle(tone) }
+            ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
+            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.body).foregroundStyle(DS.ink3).padding(.leading, 20) }
         }
     }
 }

@@ -130,7 +130,7 @@ struct SubscriptionTrafficCard: View {
             if names.isEmpty {
                 Spacer(minLength: 0)
                 Text(core.state == .running ? "经过订阅节点的流量会按天统计在这里" : "启动后按天统计每个订阅的流量")
-                    .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity)
+                    .font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             } else {
                 SubscriptionTrafficLayout(items: names.map { name in
@@ -187,7 +187,7 @@ struct SubscriptionTrafficLayout: View {
                 if items.count > 4 {
                     Button(action: showAll) {
                         HStack(spacing: 8) {
-                            Text(String(format: L("另有 %lld 个订阅"), items.count - 3)).font(DS.smallStrong)
+                            Text(String(format: L("另有 %lld 个订阅"), items.count - 3)).font(DS.bodyStrong)
                             Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold)
                         }
                         .foregroundStyle(DS.accent)
@@ -229,11 +229,11 @@ struct SubscriptionTrafficLayout: View {
     /// Two subscriptions: a ring above its name, plan and today, each in its own half.
     private func column(_ item: Item) -> some View {
         VStack(spacing: 8) {
-            ring(item, size: 64, line: 7, font: DS.smallStrong)
+            ring(item, size: 64, line: 7, font: DS.bodyStrong)
             VStack(spacing: 2) {
-                Text(item.name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                Text(plan(item)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
-                Text(L("今日 ") + formatBytes(Double(item.today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(item.name).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+                Text(plan(item)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                Text(L("今日 ") + formatBytes(Double(item.today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
         }
         .frame(maxWidth: .infinity)
@@ -244,8 +244,8 @@ struct SubscriptionTrafficLayout: View {
         HStack(spacing: 12) {
             ring(item, size: 38, line: 4, font: DS.footnote.weight(.semibold))
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
-                Text(plan(item)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                Text(item.name).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+                Text(plan(item)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
@@ -269,26 +269,26 @@ struct SubscriptionTrafficLayout: View {
                         .rotationEffect(.degrees(-90))
                 }
                 VStack(spacing: 0) {
-                    Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figureLarge).monospacedDigit()
+                    Text(remaining.map { "\(Int((100 - $0).rounded()))" } ?? "—").font(DS.figure).monospacedDigit()
                         .liveFigure(remaining.map { (100 - $0).rounded() } ?? -1)
                         .foregroundStyle(remaining == nil ? DS.ink3 : tint)
-                    Text(remaining == nil ? "" : "% 已用").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(remaining == nil ? "" : "% 已用").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             .frame(width: 108, height: 108)
             .animation(DS.spring, value: remaining)
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                    Text(name).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
                     if let used = status?.used, let plan = status?.total, plan > 0 {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(SubscriptionFormat.bytes(used)).font(DS.figureLarge).monospacedDigit().liveFigure(Double(used))
-                            Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
+                            Text(SubscriptionFormat.bytes(used)).font(DS.figure).monospacedDigit().liveFigure(Double(used))
+                            Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                         }
                         Text(used >= plan ? L("已用完") : L("剩余 \(SubscriptionFormat.bytes(plan - used))"))
-                            .font(DS.caption.monospacedDigit()).foregroundStyle(used >= plan ? DS.fail : DS.ink3)
+                            .font(DS.footnote.monospacedDigit()).foregroundStyle(used >= plan ? DS.fail : DS.ink3)
                     } else {
-                        Text("服务商未提供套餐用量").font(DS.caption).foregroundStyle(DS.ink3)
+                        Text("服务商未提供套餐用量").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
                 }
                 VStack(alignment: .leading, spacing: 4) {
@@ -302,7 +302,7 @@ struct SubscriptionTrafficLayout: View {
                     }
                     .frame(height: 30, alignment: .bottom)
                     .accessibilityLabel(L("最近 7 天"))
-                    Text(L("近 7 天 · 今日 ") + formatBytes(Double(today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(L("近 7 天 · 今日 ") + formatBytes(Double(today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
             Spacer(minLength: 0)
@@ -332,12 +332,12 @@ struct SubscriptionTrafficLayout: View {
             .frame(width: ring, height: ring)
             .appHelp(remaining == nil ? L("服务商未提供流量信息") : L("套餐已用"))
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                Text(name).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
                 if let used = status?.used, let plan = status?.total, plan > 0 {
                     Text("\(SubscriptionFormat.bytes(used)) / \(SubscriptionFormat.bytes(plan))")
-                        .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                 } else {
-                    Text("未提供套餐用量").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                    Text("未提供套餐用量").font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -353,7 +353,7 @@ struct SubscriptionTrafficLayout: View {
                 }
                 .frame(height: 20, alignment: .bottom)
                 .accessibilityLabel(L("最近 7 天"))
-                Text(L("今日 ") + formatBytes(Double(today))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(L("今日 ") + formatBytes(Double(today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
         }
     }

@@ -73,11 +73,11 @@ struct DNSSettingsView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1) }
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(row.0).font(DS.label).foregroundStyle(DS.ink)
+                        Text(row.0).font(DS.body).foregroundStyle(DS.ink)
                         Spacer(minLength: 16)
                         // Addresses read as code; words (开启, 关闭, defaults) as text.
                         let address = row.1.contains(where: \.isNumber) || row.1.contains(".") || row.1.contains("://")
-                        Text(row.1).font(address && !row.2 ? DS.code : DS.label).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
+                        Text(row.1).font(address && !row.2 ? DS.code : DS.body).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
                             .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     }
                     .padding(.vertical, 12)
@@ -119,7 +119,7 @@ struct DNSGeneralSheet: View {
                         return value == "1" ? "true" : value == "0" ? "false" : value
                     }, set: { settings["dns-ipv6"] = $0 }), choices: [.init(value: "", title: "继承 IPv6 设置"), .init(value: "true", title: "开启"), .init(value: "false", title: "关闭")])
                     Text(L("加密 DNS 被规则拒绝时可能无法解析。DoQ 仅支持直连，需经代理时请使用 DoH 或 DoT"))
-                        .font(DS.caption).foregroundStyle(DS.ink2)
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
                 }.padding(.vertical, 2).disabled(busy)
             }
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,

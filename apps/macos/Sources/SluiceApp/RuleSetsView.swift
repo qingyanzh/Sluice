@@ -237,16 +237,16 @@ private struct RuleSetRow: View {
             HStack(spacing: 12) {
                 RuleTypeTag(type: set.label)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(RuleSetLabel.file(set.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                    Text(RuleSetLabel.origin(set.source, from: set.from)).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(RuleSetLabel.file(set.source)).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+                    Text(RuleSetLabel.origin(set.source, from: set.from)).font(DS.footnote).foregroundStyle(DS.ink3)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 .appHelp(set.source)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(set.entries.formatted()).font(DS.label.monospacedDigit())
+            Text(set.entries.formatted()).font(DS.body.monospacedDigit())
                 .frame(width: RuleSetColumns.entries, alignment: .trailing)
-            Text(set.hits.formatted()).font(DS.label.monospacedDigit()).foregroundStyle(set.hits > 0 ? DS.ink : DS.ink3)
+            Text(set.hits.formatted()).font(DS.body.monospacedDigit()).foregroundStyle(set.hits > 0 ? DS.ink : DS.ink3)
                 .frame(width: RuleSetColumns.hits, alignment: .trailing)
             Group {
                 if set.error != nil {
@@ -257,21 +257,21 @@ private struct RuleSetRow: View {
                         .foregroundStyle(DS.ink2)
                 }
             }
-            .font(DS.small).lineLimit(1)
+            .font(DS.body).lineLimit(1)
             .frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
             VStack(alignment: .leading, spacing: 4) {
                 if set.rules.isEmpty {
-                    Text("仅用于 DNS 规则").font(DS.small).foregroundStyle(DS.ink3)
+                    Text("仅用于 DNS 规则").font(DS.body).foregroundStyle(DS.ink3)
                 }
                 ForEach(set.rules.prefix(3), id: \.self) { use in
                     HStack(spacing: 8) {
-                        Text(String(format: L("第 %lld 条"), use.index)).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
+                        Text(String(format: L("第 %lld 条"), use.index)).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3)
                         Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
-                        Text(use.policy).font(DS.smallStrong).foregroundStyle(Semantic.outbound(use.policy)).lineLimit(1)
+                        Text(use.policy).font(DS.bodyStrong).foregroundStyle(Semantic.outbound(use.policy)).lineLimit(1)
                     }
                 }
                 if set.rules.count > 3 {
-                    Text(String(format: L("另有 %lld 条规则"), set.rules.count - 3)).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(String(format: L("另有 %lld 条规则"), set.rules.count - 3)).font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             .frame(width: RuleSetColumns.uses, alignment: .leading)
@@ -301,14 +301,14 @@ private struct SourceTable: View {
                 HStack(spacing: 12) {
                     RuleTypeTag(type: item.kind)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(RuleSetLabel.file(item.source)).font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
-                        Text(RuleSetLabel.origin(item.source, from: nil)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text(RuleSetLabel.file(item.source)).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+                        Text(RuleSetLabel.origin(item.source, from: nil)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                     }
                     .appHelp(item.source)
                     Spacer(minLength: 12)
                     if !item.profiles.isEmpty {
                         Label(item.profiles.joined(separator: L("、")), systemImage: "doc.text")
-                            .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                            .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                             .appHelp(L("使用此规则集的配置"))
                     }
                 }

@@ -160,7 +160,7 @@ struct DashboardRequestsView: View {
             } else {
                 // The window's own navigation names the list; this row only counts and acts.
                 AdaptiveToolbar(spacing: 8) {
-                    Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+                    Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
                     Spacer(minLength: 12)
                     SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 210)
                     actions(source: source)
@@ -406,7 +406,7 @@ struct DashboardRequestsView: View {
                 if exception {
                     Circle().fill(DS.fail).frame(width: 6, height: 6).accessibilityLabel(L("有被拒绝或失败的请求"))
                 }
-                Text(verbatim: "\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
             .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
             .background {
@@ -504,7 +504,7 @@ struct DashboardRequestsView: View {
                 TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }.width(min: 46, ideal: 52).customizationID("duration")
             }
         }
-        .font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .font(DS.body).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .fittingColumns(Self.columns) { hidden in
             // Visibility is the table's own; the fit says which columns do not fit.
             for (index, id) in Self.columnIDs.enumerated() {
@@ -611,7 +611,7 @@ private struct DashboardClientsView: View {
                 TableColumn("活动连接") { Text("\($0.count)").monospacedDigit() }
                 TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
                 TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
-            }.font(DS.label).scrollContentBackground(.hidden).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
+            }.font(DS.body).scrollContentBackground(.hidden).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
                 .overlay { if clients.isEmpty { EmptyState(icon: "desktopcomputer", title: "没有活动客户端", detail: "建立连接后会按来源地址显示在这里") } }.glassPanel()
         }
         .onAppear { core.observeActiveConnections(true, source: "dashboard") }

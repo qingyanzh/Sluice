@@ -65,7 +65,7 @@ struct NewProfileSheet: View {
                 }
                 FormSection("名称") {
                     QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
-                        .textFieldStyle(.plain).font(DS.label)
+                        .textFieldStyle(.plain).font(DS.body)
                         .padding(.horizontal, 12).frame(height: 36)
                         .accessibilityLabel(L("配置名称"))
                 }
@@ -89,7 +89,7 @@ struct NewProfileSheet: View {
                 if libraryEmpty {
                     FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
                         QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
-                            .textFieldStyle(.plain).font(DS.codeField)
+                            .textFieldStyle(.plain).font(DS.code)
                             .padding(.horizontal, 12).frame(height: 36)
                             .accessibilityLabel(L("订阅地址"))
                     }
@@ -230,9 +230,9 @@ struct ProfileNodeScopeSection: View {
             Button { known = Set(sources); adding = true } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "plus.circle.fill").font(DS.toolbarTitle).foregroundStyle(DS.accent).frame(width: 26)
-                    Text("添加订阅…").font(DS.label).foregroundStyle(DS.accent)
+                    Text("添加订阅…").font(DS.body).foregroundStyle(DS.accent)
                     Spacer(minLength: 8)
-                    Text("节点由所有配置共用").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("节点由所有配置共用").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 .padding(.horizontal, 12).frame(height: 34)
                 .contentShape(Rectangle())
@@ -305,7 +305,7 @@ struct FormSection<Content: View>: View {
                 .background(DS.controlOnCard, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
             if let note {
-                Text(L(note)).font(DS.caption).foregroundStyle(DS.ink3).padding(.leading, 4)
+                Text(L(note)).font(DS.footnote).foregroundStyle(DS.ink3).padding(.leading, 4)
                     .lineLimit(1).truncationMode(.tail)
                     .contentTransition(.opacity)
             }
@@ -340,8 +340,8 @@ struct RadioRow<Trailing: View>: View {
                             .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
-                        Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                        Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                        Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 8)
                 }
@@ -379,9 +379,9 @@ struct CheckRow: View {
             HStack(spacing: 12) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
                     .font(DS.body).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
-                Text(subscriptionNodeLabel(title)).font(DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                Text(subscriptionNodeLabel(title)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(detail).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(detail).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
             .padding(.leading, 32).padding(.trailing, 12).frame(height: 32)
             .contentShape(Rectangle())
@@ -421,7 +421,7 @@ struct ProfileKindCard: View {
                         .font(DS.body).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Text(L(detail)).font(DS.caption).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
+                Text(L(detail)).font(DS.footnote).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
             }
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(KindCardFill(selected: selected, tone: symbol == "sparkles" ? .violet : .blue, shape: shape))
@@ -460,7 +460,7 @@ struct CompactSegmented<T: Hashable>: View {
             ForEach(options, id: \.0) { value, title in
                 let on = value == selection
                 Button { withAnimation(DS.spring) { selection = value } } label: {
-                    Text(title).font(on ? DS.captionStrong : DS.caption)
+                    Text(title).font(on ? DS.captionStrong : DS.footnote)
                         .foregroundStyle(on ? DS.ink : DS.ink2)
                         .padding(.horizontal, 12).frame(height: 24)
                         .background {

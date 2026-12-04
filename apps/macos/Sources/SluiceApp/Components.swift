@@ -314,7 +314,7 @@ struct LatencyBadge: View {
             if !(compact && untested) {
                 // The dot carries the state; the figure stays in text colour so a long list of
                 // ordinary latencies reads calm. Only a failure turns the words red.
-                Text(untested ? "—" : text).font(DS.caption.monospacedDigit())
+                Text(untested ? "—" : text).font(DS.footnote.monospacedDigit())
                     .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? DS.fail : DS.ink2)
                     .liveFigure(Double(latency ?? -1))
             }
@@ -645,7 +645,7 @@ struct GlassSegmented<T: Hashable>: View {
                         if let icon { Image(systemName: icon).font(DS.footnote).fontWeight(.semibold) }
                         Text(title)
                     }
-                    .font((on ? DS.smallStrong : DS.small))
+                    .font((on ? DS.bodyStrong : DS.body))
                     // On a hero card: white words, the chosen one dark on a white thumb.
                     .foregroundStyle(onHero ? (on ? Color(red: 0.30, green: 0.20, blue: 0.75) : Color.white) : (on ? DS.accent : DS.ink))
                     .frame(maxWidth: .infinity).frame(height: DS.legacyControlHeight - 4)
@@ -764,7 +764,7 @@ extension View {
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
     /// faint ink for a destructive or dismissive one (Clear all, Skip this version).
     func inlineLink(faint: Bool = false) -> some View {
-        buttonStyle(InlineLinkStyle(faint: faint)).font(DS.caption)
+        buttonStyle(InlineLinkStyle(faint: faint)).font(DS.footnote)
     }
 
     /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).
@@ -877,8 +877,8 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     var body: some View {
         if compact {
             AdaptiveToolbar(spacing: 12) {
-                Text(title).font(DS.labelStrong)
-                if let subtitle { Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+                Text(title).font(DS.bodyStrong)
+                if let subtitle { Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1) }
                 HStack(spacing: 8) { leading }.glassButton()
                 Spacer(minLength: 8)
                 HStack(spacing: 8) { trailing }.glassButton()
@@ -919,7 +919,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // Finder's toolbar shows the title alone: from macOS 26.1 a page's state is in its
             // conclusion or status line (docs/design-system.md 3).
             if !Self.titleAlone, let subtitle, !subtitle.isEmpty, subtitleRoom >= 90 {
-                Text(subtitle).font(DS.small).monospacedDigit().foregroundStyle(DS.ink2)
+                Text(subtitle).font(DS.body).monospacedDigit().foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: subtitleRoom, alignment: .leading)
             }
@@ -1048,7 +1048,7 @@ struct PageFootnote: View {
     var action: (String, () -> Void)? = nil
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(L(text)).font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            Text(L(text)).font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             if let action { Button(L(action.0), action: action.1).inlineLink() }
         }
         .padding(.horizontal, 4).padding(.top, 2)
@@ -1077,10 +1077,10 @@ struct BigNumber: View {
         // Figure and unit stay within a 3:2 size ratio so the unit reads as part of the value.
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(verbatim: value).liveFigure(Double(value) ?? 0)
-                .id(unit).font(size <= 15 ? DS.figureSmall : DS.figureLarge).monospacedDigit()
+                .id(unit).font(size <= 15 ? DS.figureSmall : DS.figure).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.65)
             if !unit.isEmpty {
-                Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2).fixedSize()
+                Text(unit).font(DS.bodyStrong).foregroundStyle(DS.ink2).fixedSize()
             }
         }
         .frame(width: width, alignment: .leading)
@@ -1690,7 +1690,7 @@ struct LoadingRows: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(L(label)).font(DS.small).foregroundStyle(DS.ink3)
+                Text(L(label)).font(DS.body).foregroundStyle(DS.ink3)
             }
             .padding(.horizontal, 12).frame(height: rowHeight)
             GeometryReader { geometry in
@@ -1731,7 +1731,7 @@ struct LoadingCards: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(L(label)).font(DS.small).foregroundStyle(DS.ink3)
+                Text(L(label)).font(DS.body).foregroundStyle(DS.ink3)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: DS.gap)], spacing: DS.gap) {
                 ForEach(0..<count, id: \.self) { index in

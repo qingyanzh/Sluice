@@ -38,8 +38,8 @@ struct ProblemNoticeView: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: DS.warn)
             VStack(alignment: .leading, spacing: 4) {
-                Text(notice.notice.title).font(DS.sheetTitle).fixedSize(horizontal: false, vertical: true)
-                Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.small).foregroundStyle(DS.ink2)
+                Text(notice.notice.title).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
+                Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -51,7 +51,7 @@ struct ProblemNoticeView: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.warn)
                 Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
-                    .font(DS.label).foregroundStyle(DS.ink)
+                    .font(DS.body).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -71,7 +71,7 @@ struct ProblemNoticeView: View {
                     withAnimation(DS.spring) { copied = true }
                 } label: {
                     Label(copied ? L("已复制") : L("复制"), systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(DS.caption)
+                        .font(DS.footnote)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain).foregroundStyle(copied ? DS.ok : DS.accent)
@@ -79,7 +79,7 @@ struct ProblemNoticeView: View {
             }
             ScrollView {
                 Text(verbatim: detail)
-                    .font(DS.codeSecondary).foregroundStyle(DS.ink2)
+                    .font(DS.codeStrong).foregroundStyle(DS.ink2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(12)

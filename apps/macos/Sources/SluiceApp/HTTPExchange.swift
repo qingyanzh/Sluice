@@ -219,7 +219,7 @@ struct ScriptExecutionDetails: View {
         ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
             VStack(alignment: .leading, spacing: 4) {
                 Text(run.detailTitle).font(DS.codeSmall).foregroundStyle(DS.ink2)
-                if let error = run.error { Text(error).font(DS.small).foregroundStyle(DS.fail) }
+                if let error = run.error { Text(error).font(DS.body).foregroundStyle(DS.fail) }
                 ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in Text(note).font(DS.codeSmall).foregroundStyle(DS.ink3) }
             }.textSelection(.enabled)
                 .accessibilityElement(children: .ignore).accessibilityLabel(run.accessibilityDetails)

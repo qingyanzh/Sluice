@@ -189,7 +189,7 @@ struct RequestInspector: View {
             Text(verbatim: "·").foregroundStyle(DS.ink3)
             Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit()
         }
-        .font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
     }
 
     // MARK: The decision chain
@@ -231,7 +231,7 @@ struct RequestInspector: View {
                                    icon: "mappin.and.ellipse"))
         }
         return VStack(alignment: .leading, spacing: 8) {
-            Text(L("决定链")).font(DS.smallStrong).foregroundStyle(DS.ink)
+            Text(L("决定链")).font(DS.bodyStrong).foregroundStyle(DS.ink)
             RouteChain(steps: steps).padding(.horizontal, -8)
         }
     }
@@ -272,7 +272,7 @@ struct RequestInspector: View {
                     .roundMenu().actionHelp("更多", detail: "复制、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)
             }
-            if let replayNote { Text(replayNote).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2) }
+            if let replayNote { Text(replayNote).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2) }
         }
     }
 
@@ -337,7 +337,7 @@ struct RequestInspector: View {
     /// A titled group on the page itself: a small title, then its rows (no well, `design-system.md` 4.7).
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink).padding(.bottom, 4)
+            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.bottom, 4)
             content()
         }
     }
@@ -373,9 +373,9 @@ struct RequestInspector: View {
                 ForEach(steps.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text(L(steps[i].0)).font(DS.small).foregroundStyle(DS.ink2)
+                            Text(L(steps[i].0)).font(DS.body).foregroundStyle(DS.ink2)
                             Spacer()
-                            Text(steps[i].1.map { "\($0) ms" } ?? "—").font(DS.small).monospacedDigit()
+                            Text(steps[i].1.map { "\($0) ms" } ?? "—").font(DS.body).monospacedDigit()
                         }
                         GeometryReader { g in
                             Capsule().fill(DS.hairline)
@@ -394,13 +394,13 @@ struct RequestInspector: View {
             section("备注") {
                 if row.notes.isEmpty {
                     Text(L(row.id.hasPrefix("active:") ? "活动连接只显示流量，切到“最近请求”可看到这条连接的处理过程" : "这个内核没有记录处理过程"))
-                        .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                        .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(row.notes.indices, id: \.self) { i in
                     let note = row.notes[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(note.tone == "fail" ? DS.fail : note.tone == "warn" ? DS.warn : DS.ok).frame(width: 7, height: 7)
-                        Text(note.text).font(DS.small).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Text(note.text).font(DS.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
                 }
@@ -408,7 +408,7 @@ struct RequestInspector: View {
                 if let error = exchange?.error {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(DS.fail).frame(width: 7, height: 7)
-                        Text(String(format: L("HTTP 请求失败：%@"), error)).font(DS.small).textSelection(.enabled)
+                        Text(String(format: L("HTTP 请求失败：%@"), error)).font(DS.body).textSelection(.enabled)
                     }
                 }
             }
@@ -420,7 +420,7 @@ struct RequestInspector: View {
     @ViewBuilder private var http: some View {
         if row.httpID == nil {
             Text(L("只有明文 HTTP 或经 MITM 解密的请求才有 HTTP 详情"))
-                .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
         } else if let exchange {
             VStack(alignment: .leading, spacing: 16) {
                 section("请求头") { headers(exchange.requestHeaders) }
@@ -436,7 +436,7 @@ struct RequestInspector: View {
 
     @ViewBuilder private func headers(_ list: [HTTPExchange.Header]?) -> some View {
         let list = list ?? []
-        if list.isEmpty { Text(L("无")).font(DS.small).foregroundStyle(DS.ink3) }
+        if list.isEmpty { Text(L("无")).font(DS.body).foregroundStyle(DS.ink3) }
         else {
             ForEach(list) { header in
                 VStack(alignment: .leading, spacing: 2) {
@@ -458,20 +458,20 @@ struct RequestInspector: View {
                 HStack {
                     Button(L("复制正文")) { copyText(text) }.inlineLink()
                     if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }
-                }.font(DS.caption).padding(.top, 4)
+                }.font(DS.footnote).padding(.top, 4)
             } else {
                 Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码这种格式"), body.encoding ?? "") : L("不是文本内容，无法显示"))
-                    .font(DS.small).foregroundStyle(DS.ink3)
+                    .font(DS.body).foregroundStyle(DS.ink3)
             }
             Text(String(format: L("正文共 %@"), formatBytes(Double(body.size))) + (body.truncated ? L("，只记录了开头 32 KB") : ""))
-                .font(DS.caption).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink3)
         } else {
-            Text(L("没有正文")).font(DS.small).foregroundStyle(DS.ink3)
+            Text(L("没有正文")).font(DS.body).foregroundStyle(DS.ink3)
         }
     }
 
     @ViewBuilder private var pending: some View {
-        if let exchangeError { Text(exchangeError).font(DS.small).foregroundStyle(DS.ink3) }
+        if let exchangeError { Text(exchangeError).font(DS.body).foregroundStyle(DS.ink3) }
         else { ProgressView().controlSize(.small) }
     }
 }

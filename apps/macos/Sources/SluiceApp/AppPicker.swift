@@ -56,7 +56,7 @@ struct PickerSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2).lineLimit(1)
+                Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink2).lineLimit(1)
                 Spacer(minLength: 6)
                 if let trailing { trailing }
             }
@@ -97,15 +97,15 @@ struct PickerRow<Leading: View>: View {
             HStack(spacing: 12) {
                 leading.frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).font(DS.label).foregroundStyle(takenNote == nil ? DS.ink : DS.ink3)
+                    Text(verbatim: title).font(DS.body).foregroundStyle(takenNote == nil ? DS.ink : DS.ink3)
                         .lineLimit(1).truncationMode(.middle)
                     if let detail, !detail.isEmpty {
-                        Text(verbatim: detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 8)
                 if let takenNote {
-                    Text(L(takenNote)).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(L(takenNote)).font(DS.footnote).foregroundStyle(DS.ink3)
                 } else if let ticked {
                     Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
                         .font(DS.body).foregroundStyle(ticked ? DS.accent : DS.ink3.opacity(0.7))
@@ -160,10 +160,10 @@ struct AppPicker: View {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
                     if !installedShown.isEmpty { section("已安装", installedShown) }
                     if loading && installedShown.isEmpty {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在读取已安装的应用").font(DS.small).foregroundStyle(DS.ink3) }
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在读取已安装的应用").font(DS.body).foregroundStyle(DS.ink3) }
                             .padding(.horizontal, 4)
                     } else if runningShown.isEmpty && installedShown.isEmpty {
-                        Text(L("没有找到“\(query)”")).font(DS.small).foregroundStyle(DS.ink3)
+                        Text(L("没有找到“\(query)”")).font(DS.body).foregroundStyle(DS.ink3)
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 32)
                     }
                 }
@@ -173,7 +173,7 @@ struct AppPicker: View {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
                 } label: { Label("其他位置…", systemImage: "folder") }
-                    .buttonStyle(.plain).font(DS.small).foregroundStyle(DS.accent)
+                    .buttonStyle(.plain).font(DS.body).foregroundStyle(DS.accent)
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
                 if multiple {

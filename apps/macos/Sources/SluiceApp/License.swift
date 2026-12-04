@@ -465,7 +465,7 @@ struct AccountSettingsCard: View {
                 signedIn
             }
             if let message = actionError ?? license.syncError {
-                Text(message).font(DS.caption).foregroundStyle(DS.warn)
+                Text(message).font(DS.footnote).foregroundStyle(DS.warn)
                     .padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
             }
         }
@@ -568,9 +568,9 @@ struct AccountSignInView: View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!).resizable().frame(width: 64, height: 64)
-                Text("登录 Sluice 账户").font(DS.title).foregroundStyle(DS.ink)
+                Text("登录 Sluice 账户").font(DS.display).foregroundStyle(DS.ink)
                 Text("使用注册时获得的账户密钥登录，这台 Mac 会占用一个授权名额")
-                    .font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
+                    .font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 24).padding(.bottom, 20)
@@ -581,13 +581,13 @@ struct AccountSignInView: View {
                         .focused($focus, equals: .email).onSubmit { focus = .key }
                 }
                 field("账户密钥", icon: "key", focused: .key) {
-                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(DS.codeField)
+                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(DS.code)
                         .focused($focus, equals: .key).onSubmit { if canSubmit { submit() } }
                 }
                 if let error {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
-                        Text(error).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                        Text(error).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -632,10 +632,10 @@ struct AccountSignInView: View {
 
     private func field<F: View>(_ title: String, icon: String, focused: Field, @ViewBuilder _ content: () -> F) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L(title)).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink2)
             HStack(spacing: 8) {
                 Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 16)
-                content().textFieldStyle(.plain).font(DS.label)
+                content().textFieldStyle(.plain).font(DS.body)
             }
             .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -648,7 +648,7 @@ struct AccountSignInView: View {
         HStack(spacing: 4) {
             Image(systemName: icon).foregroundStyle(DS.accent)
             Text(L(title)).foregroundStyle(DS.ink2)
-        }.font(DS.caption)
+        }.font(DS.footnote)
     }
 
     private func submit() {

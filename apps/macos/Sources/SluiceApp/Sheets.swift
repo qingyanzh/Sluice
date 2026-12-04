@@ -19,12 +19,12 @@ struct SheetHeader: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: icon, on: true, size: 30)
             VStack(alignment: .leading, spacing: 4) {
-                Text(L(title)).font(DS.sheetTitle)
-                Text(L(detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(L(title)).font(DS.toolbarTitle)
+                Text(L(detail)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             if let trailing {
                 Spacer(minLength: 12)
-                Text(trailing).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
+                Text(trailing).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
             }
         }
     }
@@ -34,7 +34,7 @@ struct SheetHeader: View {
 struct SheetLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(L(text)).font(DS.caption).foregroundStyle(DS.ink2) }
+    var body: some View { Text(L(text)).font(DS.footnote).foregroundStyle(DS.ink2) }
 }
 
 /// Height of every single-line control in a sheet: fields and pickers line up.
@@ -112,7 +112,7 @@ private struct SheetTextInput: ViewModifier {
     @FocusState private var focused: Bool
 
     func body(content: Content) -> some View {
-        let font = code ? DS.codeField : DS.label
+        let font = code ? DS.code : DS.body
         content.textFieldStyle(.plain).focused($focused)
             .font(font)
             .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
@@ -178,7 +178,7 @@ struct SheetPicker<Value: Hashable>: View {
     private func well(_ current: SheetChoice<Value>?) -> some View {
         HStack(spacing: 8) {
             if let icon = current?.icon { Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.accent) }
-            Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.label)
+            Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.body)
                 .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
             Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
@@ -237,7 +237,7 @@ struct SheetField: View {
                     // over the field stayed under the pinyin being typed).
                     QuietTextField(text: $text, prompt: Text(L(prompt)), axis: .vertical, focus: $focused).lineLimit(4...8)
                         .accessibilityLabel(L(label))
-                        .font(DS.codeField)
+                        .font(DS.code)
                 } else {
                     QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused)
                         .accessibilityLabel(L(label))
@@ -245,7 +245,7 @@ struct SheetField: View {
                 }
             }
             .textFieldStyle(.plain)
-            .font(DS.label)
+            .font(DS.body)
             .padding(.horizontal, 12).padding(.vertical, 8)
             .sheetWell(focused: focused)
         }
@@ -314,17 +314,17 @@ struct AddNodeSheet: View {
             if let result {
                 VStack(alignment: .leading, spacing: 8) {
                     if !result.added.isEmpty {
-                        Label { Text(String(format: L("已添加 %lld 个：%@"), result.added.count, result.added.prefix(8).joined(separator: L("、")))).font(DS.small) }
+                        Label { Text(String(format: L("已添加 %lld 个：%@"), result.added.count, result.added.prefix(8).joined(separator: L("、")))).font(DS.body) }
                             icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
                     }
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
-                        Label { Text("\(node.name)：\(node.explanation)").font(DS.small).foregroundStyle(DS.ink2) }
+                        Label { Text("\(node.name)：\(node.explanation)").font(DS.body).foregroundStyle(DS.ink2) }
                             icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : DS.warn) }
                     }
                     if result.skipped.contains(where: { $0.key == SkippedNode.externalKey }) {
                         Button("改用“外部程序”添加") { way = .external }.inlineLink()
                     }
-                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.small).foregroundStyle(DS.ink3) }
+                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.body).foregroundStyle(DS.ink3) }
                 }
             }
             SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=密码",
@@ -386,7 +386,7 @@ struct AddSubscriptionSheet: View {
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
                 Text("本地文件会复制到 Sluice 的配置文件夹，之后使用这份副本；修改原文件不会生效")
-                    .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)
@@ -399,14 +399,14 @@ struct AddSubscriptionSheet: View {
             if let preview, checked {
                 let status = preview.status
                 VStack(alignment: .leading, spacing: 8) {
-                    Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.smallStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
+                    Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.bodyStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
                     if let used = status.used, let total = status.total {
-                        Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.small).foregroundStyle(DS.ink2)
+                        Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.body).foregroundStyle(DS.ink2)
                     }
-                    if let expiry = status.expiryDate { Text(SubscriptionFormat.expiry(expiry)).font(DS.small).foregroundStyle(DS.ink2) }
+                    if let expiry = status.expiryDate { Text(SubscriptionFormat.expiry(expiry)).font(DS.body).foregroundStyle(DS.ink2) }
                     if !status.skipped.isEmpty {
                         Text(String(format: L("%lld 个节点无法使用：%@"), status.skipped.count, Array(Set(status.skipped.map(\.explanation))).sorted().joined(separator: L("；"))))
-                            .font(DS.small).foregroundStyle(DS.warn)
+                            .font(DS.body).foregroundStyle(DS.warn)
                     }
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -463,9 +463,9 @@ struct SheetChoiceList<Value: Hashable>: View {
                     HStack(alignment: .top, spacing: 12) {
                         IconTile(symbol: choice.icon ?? "circle", on: on, size: 30).frame(width: 30, height: 30)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(L(choice.title)).font(DS.label.weight(.semibold)).foregroundStyle(DS.ink)
+                            Text(L(choice.title)).font(DS.body.weight(.semibold)).foregroundStyle(DS.ink)
                             if let detail = choice.detail {
-                                Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2)
+                                Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }

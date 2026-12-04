@@ -56,11 +56,11 @@ struct GettingStartedCard: View {
                     Divider()
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(L(step.done ? "已完成" : step.id == next.id ? "下一步" : "之后"))
-                            .font(DS.small).foregroundStyle(DS.ink2).frame(width: 52, alignment: .leading)
+                            .font(DS.body).foregroundStyle(DS.ink2).frame(width: 52, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L(step.title)).font(DS.label).foregroundStyle(step.done ? DS.ink2 : DS.ink)
+                            Text(L(step.title)).font(DS.body).foregroundStyle(step.done ? DS.ink2 : DS.ink)
                             if step.id == next.id {
-                                Text(L(step.detail)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                                Text(L(step.detail)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer(minLength: 8)

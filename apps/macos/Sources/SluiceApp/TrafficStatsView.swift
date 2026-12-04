@@ -38,7 +38,7 @@ struct TrafficStatsView: View {
             HStack {
                 Text("统计").font(DS.heading)
                 Spacer()
-                Text("最近 10 分钟 · 每秒采样").font(DS.small).foregroundStyle(DS.ink3)
+                Text("最近 10 分钟 · 每秒采样").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: DS.gap) {
                 ViewThatFits(in: .horizontal) {
@@ -61,7 +61,7 @@ struct TrafficStatsView: View {
                 } else {
                     if core.statsFallback {
                         Text("当前内核不支持策略统计，仅显示应用运行期间采集的总体流量，历史只保存在内存中")
-                            .font(DS.small).foregroundStyle(DS.ink2)
+                            .font(DS.body).foregroundStyle(DS.ink2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let error = core.statsError {
@@ -69,7 +69,7 @@ struct TrafficStatsView: View {
                             Text(NoticeCatalog.explain(error).title).foregroundStyle(DS.fail).appHelp(error)
                             Text("每 5 秒自动重试，已有数据保留至下次刷新成功")
                                 .foregroundStyle(DS.ink2)
-                        }.font(DS.small)
+                        }.font(DS.body)
                     }
                     // The series is built once per redraw: it was a computed property read inside
                     // the chart's per-point closure, which rebuilt all 600 points for each point.
@@ -78,7 +78,7 @@ struct TrafficStatsView: View {
                     windowSummary(points)
                     rateChart(points)
                     if !totals.isEmpty {
-                        Text("累计流量 · 自内核启动").font(DS.small).foregroundStyle(DS.ink2)
+                        Text("累计流量 · 自内核启动").font(DS.body).foregroundStyle(DS.ink2)
                         totalsTable
                     }
                 }
@@ -110,7 +110,7 @@ struct TrafficStatsView: View {
                 .foregroundStyle(DS.ink)
             SampleRateLabel(title: "上传", icon: "arrow.up", sample: samples.last, upload: true)
                 .foregroundStyle(DS.ink)
-        }.font(DS.small.monospacedDigit())
+        }.font(DS.body.monospacedDigit())
             .id(selectedPolicy)
     }
 
@@ -126,8 +126,8 @@ struct TrafficStatsView: View {
         let peakDown = samples.map(\.down).max() ?? 0, peakUp = samples.map(\.up).max() ?? 0
         func item(_ title: String, _ value: String) -> some View {
             VStack(alignment: .leading, spacing: 4) {
-                Text(L(title)).font(DS.caption).foregroundStyle(DS.ink3)
-                Text(value).font(DS.labelStrong.monospacedDigit()).foregroundStyle(DS.ink)
+                Text(L(title)).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(DS.ink)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -180,7 +180,7 @@ struct TrafficStatsView: View {
                 AxisGridLine()
                 AxisValueLabel {
                     if let bytes = value.as(Double.self) {
-                        Text("\(formatBytes(bytes))/s").font(DS.caption).monospacedDigit().foregroundStyle(DS.ink)
+                        Text("\(formatBytes(bytes))/s").font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink)
                     }
                 }
             }
@@ -191,7 +191,7 @@ struct TrafficStatsView: View {
         .overlay {
             if samples.isEmpty {
                 Text(core.statsError == nil ? "等待速率采样…" : "暂时无法读取速率")
-                    .font(DS.small).foregroundStyle(DS.ink2)
+                    .font(DS.body).foregroundStyle(DS.ink2)
             }
         }
         .accessibilityLabel("\(selectedPolicy ?? "全部流量")，最近 10 分钟的上传与下载速率")
@@ -200,17 +200,17 @@ struct TrafficStatsView: View {
     private var totalsTable: some View {
         Table(totals) {
             TableColumn("策略") { row in
-                Text(row.name.map(subscriptionNodeLabel) ?? "全部流量").font(DS.label).lineLimit(1).appHelp(row.name.map(subscriptionNodeLabel) ?? "全部流量")
+                Text(row.name.map(subscriptionNodeLabel) ?? "全部流量").font(DS.body).lineLimit(1).appHelp(row.name.map(subscriptionNodeLabel) ?? "全部流量")
             }.width(min: 90, ideal: 170)
             TableColumn("上传") { row in
-                Text(formatBytes(Double(row.up))).font(DS.label.monospacedDigit())
+                Text(formatBytes(Double(row.up))).font(DS.body.monospacedDigit())
             }.width(min: 76, ideal: 100)
             TableColumn("下载") { row in
-                Text(formatBytes(Double(row.down))).font(DS.label.monospacedDigit())
+                Text(formatBytes(Double(row.down))).font(DS.body.monospacedDigit())
                     .foregroundStyle(DS.ink)
             }.width(min: 76, ideal: 100)
             TableColumn("合计") { row in
-                Text(formatBytes((Double(row.up) + Double(row.down)))).font(DS.label.monospacedDigit())
+                Text(formatBytes((Double(row.up) + Double(row.down)))).font(DS.body.monospacedDigit())
             }.width(min: 76, ideal: 100)
             TableColumn("占比") { row in
                 // Each policy's share of everything since the core started.
@@ -221,7 +221,7 @@ struct TrafficStatsView: View {
                         Capsule().fill(DS.quotaTrack)
                             .overlay(alignment: .leading) { Capsule().fill(DS.series[0]).frame(width: proxy.size.width * min(1, share)) }
                     }.frame(height: 4)
-                    Text(share.formatted(.percent.precision(.fractionLength(0)))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Text(share.formatted(.percent.precision(.fractionLength(0)))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                         .frame(width: 38, alignment: .trailing)
                 } }
             }.width(min: 120, ideal: 140, max: 180)

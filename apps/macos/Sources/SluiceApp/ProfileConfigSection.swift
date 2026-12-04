@@ -35,7 +35,7 @@ struct ProfileConfigSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title).font(DS.heading)
-                Text(rows.isEmpty ? L("暂无条目") : "\(rows.count)").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(rows.isEmpty ? L("暂无条目") : "\(rows.count)").font(DS.footnote).foregroundStyle(DS.ink3)
                 Spacer()
                 Button { editing = request(nil) } label: { Label(L("添加"), systemImage: "plus") }
                     .glassButton().disabled(!core.canChangeProfile || busy)
@@ -43,7 +43,7 @@ struct ProfileConfigSection: View {
             if let error { ErrorText(raw: error) }
             if entries.count > rows.count {
                 Text(L("部分行无法显示为表格，已保留原文，请在配置文件中编辑"))
-                    .font(DS.caption).foregroundStyle(DS.ink2)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             if !rows.isEmpty {
                 // A list like the rules page: the row opens its editor, right-click edits or
@@ -106,7 +106,7 @@ private struct EntryRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .appHelp(columns[column])
                 }
-                Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3).frame(width: 12)
+                Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 12)
             }
             .padding(.horizontal, 12).padding(.vertical, 12)
             .background(zebra ? DS.zebra : .clear)
@@ -167,7 +167,7 @@ struct ProfileConfigEntrySheet: View {
             SheetField(label: "域名", prompt: "例如 example.com 或 *.example.com", text: $host.domain)
             SheetField(label: "地址", prompt: "例如 192.0.2.1 或 server:https://1.1.1.1/dns-query", text: $host.address)
             Text(L("可填写静态 IP、server: 上游或 script: 脚本引用，按从上到下优先匹配"))
-                .font(DS.caption).foregroundStyle(DS.ink2)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         }.disabled(busy)
     }
     private var ruleFields: some View {
@@ -181,7 +181,7 @@ struct ProfileConfigEntrySheet: View {
                 ForEach(StructuredConfig(request.snapshot).policies, id: \.self) { policy in Button(policy) { rule.outbound = policy } }
             }.glassMenu()
             Text(L("规则从上到下匹配，指定代理出站时只支持 DoH（https://）或 DoT（tls://）"))
-                .font(DS.caption).foregroundStyle(DS.ink2)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         }.disabled(busy)
     }
     private var rewriteFields: some View {
@@ -214,10 +214,10 @@ struct ProfileConfigEntrySheet: View {
                 SheetField(label: "状态码", prompt: "200", text: $rewrite.status)
                 SheetField(label: "响应头（可选）", prompt: "Content-Type:text/plain|X-Test:yes", text: $rewrite.headers)
                 Text(L("响应头用 | 分隔，不支持覆盖 Content-Length、Transfer-Encoding 或 Connection"))
-                    .font(DS.caption).foregroundStyle(DS.ink2)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             Text(L("HTTPS 主机需要启用 MITM，并让客户端信任证书"))
-                .font(DS.caption).foregroundStyle(DS.ink2)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         }.disabled(busy)
     }
     private func submit() {

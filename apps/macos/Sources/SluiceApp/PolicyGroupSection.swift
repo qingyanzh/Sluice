@@ -81,7 +81,7 @@ struct GroupSection: View {
                         if !embedded {
                             Image(systemName: "chevron.right")
                                 .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
-                                .font(DS.caption).foregroundStyle(DS.ink2)
+                                .font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         IconTile(symbol: kindIcon, size: 28, tint: kindTint)
                         // Two lines: the name, then how it chooses and where it is used.
@@ -89,15 +89,15 @@ struct GroupSection: View {
                             HStack(spacing: 8) {
                                 Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1)
                                 if let source = PolicyOrganization.importedSource(of: group.group) {
-                                    Text(source).font(DS.caption).foregroundStyle(DS.ink2)
+                                    Text(source).font(DS.footnote).foregroundStyle(DS.ink2)
                                         .padding(.horizontal, 8).frame(height: 18)
                                         .quietPanel(in: Capsule())
                                 }
                                 if let usage, usage.contains("默认出口") {
-                                    Text(L("默认出口")).font(DS.caption.weight(.medium)).foregroundStyle(DS.accent)
+                                    Text(L("默认出口")).font(DS.footnote.weight(.medium)).foregroundStyle(DS.accent)
                                 }
                             }
-                            Text(subline).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                            Text(subline).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
                                 .appHelp(subline)
                         }
                     }
@@ -123,7 +123,7 @@ struct GroupSection: View {
                 }
                 if tested > 0 {
                     Text(failed == 0 ? "\(tested) 个可用" : "\(tested - failed) 个可用 · \(failed) 个失败")
-                        .font(DS.caption).monospacedDigit().foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(failed == 0 ? DS.ink2 : failed == tested ? DS.fail : DS.warn)
                 }
                 if interactive && core.testingGroups.contains(group.group) { ProgressView().controlSize(.small).accessibilityLabel("正在测试") }
                 Button(interactive && core.testingGroups.contains(group.group) ? "正在测试…" : "测试") { core.test(group: group.group) }.glassButton()
@@ -131,7 +131,7 @@ struct GroupSection: View {
                     .appHelp("测试这个策略组里每个选项的延迟")
             }
             if let note = group.noteText {
-                Label { Text(note).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
+                Label { Text(note).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                     icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(DS.warn) }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,7 +226,7 @@ struct OptionChip: View {
                 Text(NodeNames.compact(option.name, among: group.options.map(\.name)))
                     .lineLimit(1).truncationMode(.middle)
             }
-            .font(chosen ? DS.labelStrong : DS.label)
+            .font(chosen ? DS.bodyStrong : DS.body)
             .foregroundStyle(chosen ? DS.ink : DS.ink2)
             Spacer(minLength: 6)
             LatencyBadge(latency: option.latencyMs, testing: interactive && (core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name)), compact: true)
@@ -331,10 +331,10 @@ struct PolicyGroupCard: View {
                     HStack(spacing: 8) {
                         Text(subscriptionShortLabel(group.group)).font(DS.heading).lineLimit(1).truncationMode(.middle)
                         if usage?.contains("默认出口") == true {
-                            Text(L("默认出口")).font(DS.caption.weight(.medium)).foregroundStyle(DS.accent).fixedSize()
+                            Text(L("默认出口")).font(DS.footnote.weight(.medium)).foregroundStyle(DS.accent).fixedSize()
                         }
                     }
-                    Text(subline).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                    Text(subline).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 4)
                 // The group's test sits with its other actions in the header, as an icon.
@@ -384,7 +384,7 @@ struct PolicyGroupCard: View {
             }
             memberPreview.padding(.top, 8)
             Spacer(minLength: 10)
-            Text(counts(tested: tested, failed: failed)).font(DS.caption.monospacedDigit())
+            Text(counts(tested: tested, failed: failed)).font(DS.footnote.monospacedDigit())
                 .foregroundStyle(failed == 0 ? DS.ink3 : failed == tested ? DS.fail : DS.warn)
                 .padding(.horizontal, 12)
         }
@@ -413,7 +413,7 @@ struct PolicyGroupCard: View {
             ForEach(Array(shown), id: \.name) { option in
                 let row = HStack(spacing: 8) {
                     Text(NodeNames.compact(option.name, among: group.options.map(\.name)))
-                        .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
                     LatencyBadge(latency: option.latencyMs, testing: core.testingGroups.contains(group.group) || core.testingNodes.contains(option.name), compact: true).fixedSize()
                 }
@@ -438,9 +438,9 @@ struct PolicyGroupCard: View {
 
     private func currentRow(current: GroupOption?, testing: Bool, menu: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(L("当前")).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(L("当前")).font(DS.footnote).foregroundStyle(DS.ink3)
             Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: group.options.map(\.name)))
-                .font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                .font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 .appHelp(subscriptionNodeLabel(group.selected))
             Spacer(minLength: 6)
             LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
@@ -543,7 +543,7 @@ struct PolicyGroupRow: View {
                     IconTile(symbol: GroupSection.kindIcon(group.type), size: 24, tint: GroupSection.kindTint(group.type))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
-                            Text(subscriptionShortLabel(group.group)).font(DS.labelStrong).foregroundStyle(DS.ink)
+                            Text(subscriptionShortLabel(group.group)).font(DS.bodyStrong).foregroundStyle(DS.ink)
                                 .lineLimit(1).truncationMode(.middle)
                             if usage?.contains("默认出口") == true {
                                 Text(L("默认出口")).font(DS.footnote).foregroundStyle(DS.accent).fixedSize()
@@ -586,7 +586,7 @@ struct PolicyGroupRow: View {
     @ViewBuilder private func currentChoice(_ current: GroupOption?) -> some View {
         let label = HStack(spacing: 8) {
             Text(group.selected.isEmpty ? L("未选择") : NodeNames.distinct(group.selected, among: names))
-                .font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                .font(DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 .appHelp(subscriptionNodeLabel(group.selected))
             LatencyBadge(latency: current?.latencyMs, testing: testing || core.testingNodes.contains(group.selected), compact: true).fixedSize()
             if canSwitch {
@@ -621,7 +621,7 @@ struct PolicyGroupRow: View {
             Image(systemName: "checkmark").font(DS.footnote).fontWeight(.semibold)
                 .foregroundStyle(DS.accent).opacity(chosen ? 1 : 0).frame(width: 14)
             Text(NodeNames.compact(option.name, among: names))
-                .font(DS.label).foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
+                .font(DS.body).foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             LatencyBadge(latency: option.latencyMs, testing: testing || core.testingNodes.contains(option.name), compact: true).fixedSize()
         }
@@ -686,18 +686,18 @@ struct GroupMembersSheet: View {
             HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: GroupSection.kindIcon(group.type), size: 36, tint: GroupSection.kindTint(group.type))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(subscriptionShortLabel(group.group)).font(DS.sheetTitle).lineLimit(1).truncationMode(.middle)
-                    Text(detail).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2)
+                    Text(subscriptionShortLabel(group.group)).font(DS.toolbarTitle).lineLimit(1).truncationMode(.middle)
+                    Text(detail).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2)
                 }
                 Spacer(minLength: 12)
-                Text(L("\(group.options.count) 个选项")).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
+                Text(L("\(group.options.count) 个选项")).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).padding(.top, 4)
             }
             if group.options.count > 6 { SearchField(prompt: "搜索节点", text: $filter, width: nil) }
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(shown, id: \.name) { option in row(option) }
                     if shown.isEmpty {
-                        Text(L("没有匹配的节点")).font(DS.small).foregroundStyle(DS.ink3)
+                        Text(L("没有匹配的节点")).font(DS.body).foregroundStyle(DS.ink3)
                             .frame(maxWidth: .infinity).padding(.vertical, 20)
                     }
                 }
@@ -740,11 +740,11 @@ private struct GroupMemberRow: View {
         let content = HStack(spacing: 12) {
             Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent)
                 .opacity(chosen ? 1 : 0).frame(width: 14)
-            Text(subscriptionShortLabel(option.name)).font(chosen ? DS.labelStrong : DS.label)
+            Text(subscriptionShortLabel(option.name)).font(chosen ? DS.bodyStrong : DS.body)
                 .foregroundStyle(chosen ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             if let error = option.error, (option.latencyMs ?? 0) < 0 {
-                Image(systemName: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.fail).appHelp(error)
+                Image(systemName: "exclamationmark.circle").font(DS.footnote).foregroundStyle(DS.fail).appHelp(error)
             }
             LatencyBadge(latency: option.latencyMs, testing: testing)
         }

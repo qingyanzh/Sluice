@@ -237,7 +237,7 @@ struct Sidebar: View {
                             .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
                         Text(Pane.pinned.title).font(DS.navigation).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text("⌘,").font(DS.caption).foregroundStyle(DS.ink3)
+                        Text("⌘,").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
                     .foregroundStyle(DS.ink)
                     .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
@@ -448,7 +448,7 @@ struct MainView: View {
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text(progress).font(DS.small).foregroundStyle(DS.ink2)
+                        Text(progress).font(DS.body).foregroundStyle(DS.ink2)
                         Spacer()
                     }.padding(.horizontal, DS.gutter).padding(.top, 8)
                 }

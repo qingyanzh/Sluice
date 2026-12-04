@@ -47,12 +47,12 @@ struct UndoToast: View {
             Spacer()
             if let offer = core.undoOffer {
                 HStack(spacing: 12) {
-                    Image(systemName: "trash").font(DS.small).foregroundStyle(DS.ink2)
-                    Text(offer.title).font(DS.smallStrong).foregroundStyle(DS.ink)
+                    Image(systemName: "trash").font(DS.body).foregroundStyle(DS.ink2)
+                    Text(offer.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                     Button("撤销") { Task { await core.undo(offer) } }
-                        .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent)
+                        .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent)
                         .keyboardShortcut("z", modifiers: .command)
-                    Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.caption) }
+                    Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
                         .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)

@@ -53,7 +53,7 @@ struct GuideWindow: View {
         let current = selected ?? steps.first { !$0.done }?.id ?? steps.last?.id
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("新手引导").font(DS.sheetTitle)
+                Text("新手引导").font(DS.toolbarTitle)
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {
                         ForEach(required) { step in
@@ -62,7 +62,7 @@ struct GuideWindow: View {
                     }
                     .animation(DS.spring, value: required.map(\.done))
                     Text(required.allSatisfy(\.done) ? L("基础设置已完成") : String(format: L("已完成 %lld/%lld"), required.filter(\.done).count, required.count))
-                        .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                         .contentTransition(.opacity)
                 }
             }
@@ -97,13 +97,13 @@ struct GuideWindow: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
-                            Text(L(step.title)).font(DS.labelStrong).foregroundStyle(step.done && !open ? DS.ink3 : DS.ink)
-                            if step.optional { Text("可选").font(DS.caption).foregroundStyle(DS.ink3) }
+                            Text(L(step.title)).font(DS.bodyStrong).foregroundStyle(step.done && !open ? DS.ink3 : DS.ink)
+                            if step.optional { Text("可选").font(DS.footnote).foregroundStyle(DS.ink3) }
                         }
-                        if open || !step.done { Text(L(step.why)).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
+                        if open || !step.done { Text(L(step.why)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                     }
                     Spacer(minLength: 0)
-                    if step.done { Text("已完成").font(DS.caption).foregroundStyle(DS.ok) }
+                    if step.done { Text("已完成").font(DS.footnote).foregroundStyle(DS.ok) }
                 }
                 .contentShape(Rectangle())
             }
@@ -112,8 +112,8 @@ struct GuideWindow: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(step.how.enumerated()), id: \.offset) { index, line in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("\(index + 1).").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3)
-                            Text(L(line)).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                            Text("\(index + 1).").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3)
+                            Text(L(line)).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

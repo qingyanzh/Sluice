@@ -43,15 +43,15 @@ struct ScriptsView: View {
                                 .toggleStyle(.switch).controlSize(.small).tint(DS.accent).labelsHidden().disabled(busy || !core.canChangeProfile)
                         }
                         if !script.condition.isEmpty { Text(script.condition).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled) }
-                        Text(script.path).font(DS.small).foregroundStyle(DS.ink2).textSelection(.enabled)
+                        Text(script.path).font(DS.body).foregroundStyle(DS.ink2).textSelection(.enabled)
                         if let hash = script.hash { Text("BLAKE3 \(hash)").font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                         if let date = script.lastDate {
                             HStack { Text("上次运行"); Text(date, style: .relative); if let run = script.last { Text("\(run.ms) ms · \(run.outcomeLabel)") } }
-                                .font(DS.small).foregroundStyle(DS.ink3)
-                        } else { Text("尚未运行").font(DS.small).foregroundStyle(DS.ink3) }
-                        if let failure = script.lastError { Text(failure).font(DS.small).foregroundStyle(DS.fail).textSelection(.enabled) }
+                                .font(DS.body).foregroundStyle(DS.ink3)
+                        } else { Text("尚未运行").font(DS.body).foregroundStyle(DS.ink3) }
+                        if let failure = script.lastError { Text(failure).font(DS.body).foregroundStyle(DS.fail).textSelection(.enabled) }
                         if !ScriptProfile.entries(in: core.readConfig()).contains(where: { $0.name == script.name }) {
-                            Text("来自模块，开关状态在内核重启前有效").font(DS.small).foregroundStyle(DS.ink3)
+                            Text("来自模块，开关状态在内核重启前有效").font(DS.body).foregroundStyle(DS.ink3)
                         }
                     }
                     .padding(DS.cardPadding).frame(maxWidth: .infinity, alignment: .leading).modifier(ScriptsSurface(card: !flat))

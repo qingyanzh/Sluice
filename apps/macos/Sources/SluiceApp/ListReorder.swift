@@ -84,7 +84,7 @@ struct ReorderPreview: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: count > 1 ? "square.stack.3d.up.fill" : "line.3.horizontal")
-                .font(DS.smallStrong).foregroundStyle(DS.accent)
+                .font(DS.bodyStrong).foregroundStyle(DS.accent)
             Text(verbatim: title).font(DS.code).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
             if count > 1 {
                 Text(String(format: L("%lld 条"), count)).font(DS.captionStrong.monospacedDigit()).foregroundStyle(.white)

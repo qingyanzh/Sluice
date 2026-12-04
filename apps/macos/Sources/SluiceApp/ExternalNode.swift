@@ -148,7 +148,7 @@ struct ExternalNodeForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。Sluice 不检查程序的协议与兼容性。")
-                .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             SheetField(label: "节点名称", prompt: "例如 我的工具", text: $node.name)
             HStack(alignment: .bottom, spacing: 12) {
                 SheetField(label: "程序", prompt: "/usr/local/bin/…", text: $node.exec)
@@ -161,7 +161,7 @@ struct ExternalNodeForm: View {
             }
             if core.networkExtensionUsed {
                 Text("当前用系统扩展接管网络，系统扩展不能启动程序；外部程序节点需要辅助程序方式")
-                    .font(DS.small).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
             }
             SheetFooter(error: error, primary: busy ? L("正在保存…") : original == nil ? L("添加") : L("保存"),
                         enabled: !busy && !node.name.isEmpty && !node.exec.isEmpty, cancelEnabled: !busy, cancel: cancel) {

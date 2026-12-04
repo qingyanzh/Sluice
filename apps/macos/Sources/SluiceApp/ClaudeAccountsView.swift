@@ -121,8 +121,8 @@ struct ClaudeAccountsView: View {
                                             extra: AnyView(quotaMenu))
                         if defaultLabel.isEmpty && profiles.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("暂无已保存账号").font(DS.label)
-                                Text("保存当前账号，或登录其他账号").font(DS.small).foregroundStyle(DS.ink2)
+                                Text("暂无已保存账号").font(DS.body)
+                                Text("保存当前账号，或登录其他账号").font(DS.body).foregroundStyle(DS.ink2)
                             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                         }
                         SavedAccountsGrid {

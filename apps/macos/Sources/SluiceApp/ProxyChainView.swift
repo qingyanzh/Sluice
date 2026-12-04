@@ -70,7 +70,7 @@ struct ProxyChainCard: View {
                 ThemedGlyph(symbol: "link", tint: DS.violet, size: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("链路节点").font(DS.heading)
-                    Text("将多个节点串联，供策略组选择").font(DS.small).foregroundStyle(DS.ink3)
+                    Text("将多个节点串联，供策略组选择").font(DS.body).foregroundStyle(DS.ink3)
                 }
                 Spacer(minLength: 8)
                 if core.updatingProxyChain { ProgressView().controlSize(.small) }
@@ -78,13 +78,13 @@ struct ProxyChainCard: View {
                     .glassButton().adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点").disabled(!canEdit)
             }
             if chains.isEmpty {
-                Text("保存链路后，在策略组中选择使用，不会自动修改默认出口").font(DS.small).foregroundStyle(DS.ink3)
+                Text("保存链路后，在策略组中选择使用，不会自动修改默认出口").font(DS.body).foregroundStyle(DS.ink3)
             }
             ForEach(chains, id: \.name) { chain in
                 VStack(alignment: .leading, spacing: 12) {
                     AdaptiveToolbar(spacing: 12) {
-                        Text(chain.name).font(DS.labelStrong).lineLimit(1)
-                        Text("\(chain.members.count) 跳").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(chain.name).font(DS.bodyStrong).lineLimit(1)
+                        Text("\(chain.members.count) 跳").font(DS.body).foregroundStyle(DS.ink3)
                         Spacer(minLength: 8)
                         LatencyBadge(latency: core.latencyLookup.latency(chain.name), testing: core.isTesting(node: chain.name))
                         Button("测试", systemImage: "gauge.with.dots.needle.33percent") { core.test(node: chain.name) }
@@ -93,10 +93,10 @@ struct ProxyChainCard: View {
                         Button { removal = LibraryRemoval(item: .chain(chain.name), core: core) } label: { Label("删除", systemImage: "trash") }.glassButton().adaptiveAction("删除", help: "删除链路节点").disabled(!canEdit)
                     }
                     Text(chain.members.map(subscriptionNodeLabel).joined(separator: " → "))
-                        .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     let references = ProxyChainChanges.references(to: chain.name, in: core.readConfig(), globalSelection: core.menuGlobalRoute.selected)
                     Text(references.isEmpty ? "尚未被策略组引用" : "引用：" + references.joined(separator: "、"))
-                        .font(DS.small).foregroundStyle(DS.ink3).lineLimit(2)
+                        .font(DS.body).foregroundStyle(DS.ink3).lineLimit(2)
                 }.padding(.vertical, 8)
                 if chain.name != chains.last?.name { Divider() }
             }
@@ -199,7 +199,7 @@ struct ProxyChainEditor: View {
                                         })
                                 VStack(spacing: 4) {
                                     Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.accent)
-                                    Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.small).foregroundStyle(DS.ink3)
+                                    Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink3)
                                 }.frame(width: 40)
                                 SheetPicker(selection: $hop.node, choices:
                                     choices.filter { candidate in candidate.id == hop.node || !hops.contains(where: { $0.node == candidate.id }) }
@@ -232,8 +232,8 @@ struct ProxyChainEditor: View {
                     VStack(alignment: .leading, spacing: 8) {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 8)
-                }.font(DS.small)
-                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.small).foregroundStyle(DS.ink3)
+                }.font(DS.body)
+                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.body).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
                 HStack(spacing: 12) {
                     if inLibrary, let originalName {
@@ -253,8 +253,8 @@ struct ProxyChainEditor: View {
     }
     private func protocolScope(_ scope: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(L(scope)).font(DS.smallStrong).foregroundStyle(DS.ink2).frame(width: 64, alignment: .leading)
-            Text(value).font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(L(scope)).font(DS.bodyStrong).foregroundStyle(DS.ink2).frame(width: 64, alignment: .leading)
+            Text(value).font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
     private func load() async {

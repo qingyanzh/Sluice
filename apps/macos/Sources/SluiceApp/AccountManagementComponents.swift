@@ -13,7 +13,7 @@ struct AccountManagementCard<Controls: View, Details: View>: View {
                 tool.icon
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tool.title).font(DS.heading)
-                    Text(subtitle).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(subtitle).font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 Spacer(minLength: 8)
                 controls
@@ -186,11 +186,11 @@ struct SavedAccountCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(label).font(DS.labelStrong).lineLimit(2).truncationMode(.middle).appHelp(label)
+                    Text(label).font(DS.bodyStrong).lineLimit(2).truncationMode(.middle).appHelp(label)
                     Spacer(minLength: 0)
                     if let plan, !plan.isEmpty {
                         Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
-                            .font(DS.smallStrong).foregroundStyle(onHero ? Color.white : DS.accent)
+                            .font(DS.bodyStrong).foregroundStyle(onHero ? Color.white : DS.accent)
                             .lineLimit(1).layoutPriority(1)
                             .padding(.horizontal, 12).frame(height: 24)
                             .background(onHero ? Color.white.opacity(0.2) : DS.accent.opacity(0.10), in: Capsule())
@@ -199,7 +199,7 @@ struct SavedAccountCard: View {
                     }
                     if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
                 }.frame(minHeight: 24)
-                Text(detail).font(DS.caption).foregroundStyle(DS.ink2)
+                Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
                     .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
                     .accessibilityHidden(detail.isEmpty)
             }
@@ -213,7 +213,7 @@ struct SavedAccountCard: View {
                     Text("近 7 天 Token").foregroundStyle(DS.ink2)
                     Spacer(minLength: 4)
                     TokenAmount(text: tokenNote)
-                }.font(DS.small)
+                }.font(DS.body)
             }
             HStack(spacing: 8) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
@@ -225,7 +225,7 @@ struct SavedAccountCard: View {
                 if let usageError {
                     Text(L(usageError)).foregroundStyle(DS.warn).appHelp(L(usageError))
                 }
-            }.font(DS.caption).lineLimit(1, reservesSpace: true)
+            }.font(DS.footnote).lineLimit(1, reservesSpace: true)
             if usageNote == nil {
                 DisclosureGroup(isExpanded: $resetCardsExpanded) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -251,12 +251,12 @@ struct SavedAccountCard: View {
                             Text(L(resetCardCount == nil ? "重置卡信息未获取" : resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
                                 .foregroundStyle(DS.ink3)
                         }
-                    }.font(DS.caption).padding(.top, 8)
+                    }.font(DS.footnote).padding(.top, 8)
                 } label: {
                     HStack {
                         Text("额度重置卡")
                         if let resetCardCount { Text(String(format: L("%d 张"), resetCardCount)).foregroundStyle(DS.ink3) }
-                    }.font(DS.small)
+                    }.font(DS.body)
                 }
             }
             HStack(spacing: 8) {
@@ -345,14 +345,14 @@ struct SavedAccountQuotaRow: View {
                 } else {
                     Text("未获取").foregroundStyle(DS.ink3)
                 }
-            }.font(DS.small)
+            }.font(DS.body)
             QuotaBar(remaining: quota.remaining, label: quota.title)
             if !compact {
                 // The schedule wakes this view; its date is the minute's start, up to 59 s
                 // before a newly received quota. Countdown from the real render time.
                 TimelineView(.everyMinute) { _ in
                     Text(quota.resetText(at: Date()) ?? "")
-                        .font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(1, reservesSpace: true)
                         .appHelp(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
                         .accessibilityHidden(quota.resetsAt == nil)

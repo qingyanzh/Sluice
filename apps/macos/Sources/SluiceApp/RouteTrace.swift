@@ -143,17 +143,17 @@ struct RouteTraceView: View {
                 Spacer()
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.glassButton().actionHelp("按现在的配置重新追踪", detail: "")
             }
-            Text(L("按现在的配置和选择重新判断这个请求，不会改动任何设置")).font(DS.small).foregroundStyle(DS.ink2)
+            Text(L("按现在的配置和选择重新判断这个请求，不会改动任何设置")).font(DS.body).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
             if let trace {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(trace.steps.enumerated()), id: \.offset) { _, step in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Text(step.0).font(DS.label).foregroundStyle(DS.ink2).frame(width: 90, alignment: .leading)
+                                Text(step.0).font(DS.body).foregroundStyle(DS.ink2).frame(width: 90, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(step.1).font(DS.code).textSelection(.enabled)
-                                    if !step.2.isEmpty { Text(step.2).font(DS.small).foregroundStyle(DS.ink3).textSelection(.enabled) }
+                                    if !step.2.isEmpty { Text(step.2).font(DS.body).foregroundStyle(DS.ink3).textSelection(.enabled) }
                                 }
                                 Spacer(minLength: 0)
                             }

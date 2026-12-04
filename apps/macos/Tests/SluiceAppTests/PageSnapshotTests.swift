@@ -203,9 +203,9 @@ final class PageSnapshotTests: XCTestCase {
             ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
-                Text("UDP 与 HTTP/3").font(DS.label)
+                Text("UDP 与 HTTP/3").font(DS.body)
                 GuardUDPModePicker(mode: .constant(.quic))
-                Text("UDP 出口独立验证，与 TCP 不一致时拦截").font(DS.caption).foregroundStyle(DS.ink3)
+                Text("UDP 出口独立验证，与 TCP 不一致时拦截").font(DS.footnote).foregroundStyle(DS.ink3)
             }.frame(width: 380).padding(20))),
             ("guard-protocols", AnyView(Self.guardProtocols(width: 520))),
             ("guard-protocols-narrow", AnyView(Self.guardProtocols(width: 300))),
@@ -436,7 +436,7 @@ final class PageSnapshotTests: XCTestCase {
     static func interactionStates() -> some View {
         func set(_ hover: Bool) -> some View {
             VStack(alignment: .leading, spacing: 16) {
-                Text(hover ? "悬停" : "静止").font(DS.smallStrong).foregroundStyle(DS.ink3)
+                Text(hover ? "悬停" : "静止").font(DS.bodyStrong).foregroundStyle(DS.ink3)
                 HStack(spacing: 10) {
                     Button("添加订阅") {}.glassButton(prominent: true)
                     Button("编辑") {}.glassButton()
@@ -452,11 +452,11 @@ final class PageSnapshotTests: XCTestCase {
                     HStack(spacing: 10) {
                         IconTile(symbol: "square.and.pencil", size: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("自定义").font(DS.label)
-                            Text("自定义应用与域名").font(DS.caption).foregroundStyle(DS.ink3)
+                            Text("自定义").font(DS.body)
+                            Text("自定义应用与域名").font(DS.footnote).foregroundStyle(DS.ink3)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                        Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
@@ -466,11 +466,11 @@ final class PageSnapshotTests: XCTestCase {
                         HStack(spacing: 12) {
                             ThemedGlyph(symbol: "globe.asia.australia", tint: DS.teal, size: 24)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text("默认出口").font(DS.caption).foregroundStyle(DS.ink2)
-                                Text("HK").font(DS.labelStrong)
+                                Text("默认出口").font(DS.footnote).foregroundStyle(DS.ink2)
+                                Text("HK").font(DS.bodyStrong)
                             }
                             Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                            Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
                     }

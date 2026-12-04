@@ -237,16 +237,16 @@ private struct SubscriptionNoticeBanner: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: "bell.badge").foregroundStyle(DS.accent)
-                Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.labelStrong)
+                Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.bodyStrong)
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
-                    .font(DS.caption).foregroundStyle(DS.ink3)
+                    .font(DS.footnote).foregroundStyle(DS.ink3)
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
                 Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if notice.newNodesLeftOut {
-                Text(L(SubscriptionNotice.leftOutHint)).font(DS.small).foregroundStyle(DS.ink2)
+                Text(L(SubscriptionNotice.leftOutHint)).font(DS.body).foregroundStyle(DS.ink2)
             }
             if expanded {
                 HStack(alignment: .top, spacing: 20) {
@@ -263,9 +263,9 @@ private struct SubscriptionNoticeBanner: View {
     @ViewBuilder private func changeList(_ title: String, _ names: [String], tone: Color) -> some View {
         if !names.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(title) \(names.count)").font(DS.caption).foregroundStyle(tone)
-                ForEach(names.prefix(8), id: \.self) { Text($0).font(DS.small).lineLimit(1) }
-                if names.count > 8 { Text("等 \(names.count) 个").font(DS.small).foregroundStyle(DS.ink3) }
+                Text("\(title) \(names.count)").font(DS.footnote).foregroundStyle(tone)
+                ForEach(names.prefix(8), id: \.self) { Text($0).font(DS.body).lineLimit(1) }
+                if names.count > 8 { Text("等 \(names.count) 个").font(DS.body).foregroundStyle(DS.ink3) }
             }
         }
     }
@@ -304,7 +304,7 @@ private struct SubscriptionCard: View {
                                 .appHelp("这份配置自带的订阅，升级迁移时会移进节点库，之后所有配置共用")
                         }
                     }
-                    Text(source.host).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    Text(source.host).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
                 Button("编辑", action: edit).glassButton()
@@ -327,8 +327,8 @@ private struct SubscriptionCard: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level == .warning ? DS.warn : DS.fail)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(notice.title).font(DS.smallStrong)
-                        if let reason = notice.reason { Text(reason).font(DS.small).foregroundStyle(DS.ink2) }
+                        Text(notice.title).font(DS.bodyStrong)
+                        if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }
                     }
                     Spacer()
                     Button("复制详情") { copyText(raw) }.inlineLink()
@@ -387,25 +387,25 @@ private struct SubscriptionCard: View {
         let remaining = fraction.map { max(0, min(100, (1 - $0) * 100)) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("已用流量").font(DS.caption).foregroundStyle(DS.ink2)
+                Text("已用流量").font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
                 if let total = status?.total, total > 0, let used = status?.used {
                     Text(used >= total ? "已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
-                        .font(DS.caption.monospacedDigit()).foregroundStyle(used >= total ? DS.fail : DS.ink3).lineLimit(1)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(used >= total ? DS.fail : DS.ink3).lineLimit(1)
                 }
                 if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.heading.monospacedDigit()).lineLimit(1).fixedSize()
                 if let total = status?.total, total > 0 {
-                    Text("/ \(SubscriptionFormat.bytes(total))").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                    Text("/ \(SubscriptionFormat.bytes(total))").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             if remaining != nil {
                 QuotaBar(remaining: remaining, label: L("剩余流量"), fillsUsed: true)
             } else {
-                Text("服务商未提供流量信息").font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                Text("服务商未提供流量信息").font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
             }
         }
         .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
@@ -414,9 +414,9 @@ private struct SubscriptionCard: View {
 
     private func tile(_ title: String, value: String, note: String, tone: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(DS.caption).foregroundStyle(DS.ink2)
-            Text(value).font(DS.labelStrong.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
-            Text(note.isEmpty ? " " : note).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+            Text(title).font(DS.footnote).foregroundStyle(DS.ink2)
+            Text(value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
+            Text(note.isEmpty ? " " : note).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
         }
         .appHelp(note)
         .padding(.horizontal, 12)
@@ -602,7 +602,7 @@ struct GuideStrip: View {
         // A hint, not an alert: grey text on the faintest well, no colour and no edge.
         HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(DS.ink3)
-            Text(text).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).inlineLink() }
         }
@@ -641,12 +641,12 @@ private struct SkippedNodesRow: View {
                     .foregroundStyle(leftOut.isEmpty ? DS.ink3 : DS.warn)
                 VStack(alignment: .leading, spacing: 2) {
                     if !leftOut.isEmpty {
-                        Text(String(format: L("%lld 个节点无法使用，已跳过"), leftOut.count)).font(DS.smallStrong)
-                        Text(reasons(leftOut)).font(DS.small).foregroundStyle(DS.ink2)
+                        Text(String(format: L("%lld 个节点无法使用，已跳过"), leftOut.count)).font(DS.bodyStrong)
+                        Text(reasons(leftOut)).font(DS.body).foregroundStyle(DS.ink2)
                     }
                     if adjustedNodes > 0 {
-                        Text(String(format: L("%lld 个节点忽略了部分参数，照常使用"), adjustedNodes)).font(DS.smallStrong)
-                        Text(reasons(skipped.filter(\.kept))).font(DS.small).foregroundStyle(DS.ink2)
+                        Text(String(format: L("%lld 个节点忽略了部分参数，照常使用"), adjustedNodes)).font(DS.bodyStrong)
+                        Text(reasons(skipped.filter(\.kept))).font(DS.body).foregroundStyle(DS.ink2)
                     }
                 }
                 Spacer()
@@ -657,9 +657,9 @@ private struct SkippedNodesRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(skipped.enumerated()), id: \.offset) { _, node in
                         HStack(spacing: 8) {
-                            Text(node.name).font(DS.small).lineLimit(1).truncationMode(.middle)
+                            Text(node.name).font(DS.body).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 12)
-                            Text(node.explanation).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                            Text(node.explanation).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                         }
                     }
                 }

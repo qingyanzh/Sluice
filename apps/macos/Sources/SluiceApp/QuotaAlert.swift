@@ -111,16 +111,16 @@ struct QuotaAlertNotice: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(String(format: L(advice.exhausted ? "%@已用完" : "%@即将用完"), L(quota.title)))
-                        .font(DS.labelStrong).foregroundStyle(DS.ink)
-                    Text(label(advice.account)).font(DS.small).foregroundStyle(DS.ink3)
+                        .font(DS.bodyStrong).foregroundStyle(DS.ink)
+                    Text(label(advice.account)).font(DS.body).foregroundStyle(DS.ink3)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 HStack(spacing: 12) {
                     QuotaBar(remaining: left, label: L(quota.title)).frame(width: 150)
                     Text(String(format: L("剩余 %lld%%"), Int(left.rounded(.down))))
-                        .font(DS.smallStrong.monospacedDigit()).foregroundStyle(tone)
+                        .font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone)
                     if let reset = quota.resetText(at: now) {
-                        Text(reset).font(DS.small.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text(reset).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
                     }
                 }
                 Group {
@@ -130,7 +130,7 @@ struct QuotaAlertNotice: View {
                         Text(L("其他已保存账号的额度也不足"))
                     }
                 }
-                .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 12)
             if let switchAccount, advice.target != nil {
@@ -188,9 +188,9 @@ struct QuotaAlertEditor: View {
             HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: "gauge.with.dots.needle.67percent", on: on, size: 28)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("额度提醒").font(DS.labelStrong).foregroundStyle(DS.ink)
+                    Text("额度提醒").font(DS.bodyStrong).foregroundStyle(DS.ink)
                     Text("当前账号的任一额度用到这条线时提醒，并推荐额度最多的账号")
-                        .font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Toggle("额度提醒", isOn: Binding(get: { on }, set: { setOn($0) }))
@@ -200,27 +200,27 @@ struct QuotaAlertEditor: View {
             Divider().overlay(DS.hairline)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("用到").font(DS.labelStrong).foregroundStyle(DS.ink2)
-                    (Text(verbatim: "\(line)").font(DS.figureLarge).foregroundStyle(on ? DS.ink : DS.ink3)
+                    Text("用到").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                    (Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.ink3)
                         + Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(DS.ink2))
                         .liveFigure(Double(line))
-                    Text("时提醒").font(DS.labelStrong).foregroundStyle(DS.ink2)
+                    Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
                     Text(String(format: L("剩余不足 %lld%%"), 100 - line))
-                        .font(DS.small.monospacedDigit()).foregroundStyle(on ? DS.warn : DS.ink3)
+                        .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.warn : DS.ink3)
                 }
                 AccentSlider(value: Binding(get: { line }, set: { draft = $0 }), range: QuotaAlertLine.range,
                              label: L("额度提醒线"), marks: QuotaAlertLine.choices, alertTail: true) { value in commit(value) }
                 // The common lines are one click away; their places are the marks on the track.
                 HStack(spacing: 4) {
-                    Text("常用").font(DS.caption).foregroundStyle(DS.ink3).padding(.trailing, 2)
+                    Text("常用").font(DS.footnote).foregroundStyle(DS.ink3).padding(.trailing, 2)
                     ForEach(QuotaAlertLine.choices, id: \.self) { choice in
                         Button(String(format: L("%lld%%"), choice)) { commit(choice) }
                             .buttonStyle(QuotaChoiceStyle(selected: choice == line))
                     }
                     Spacer(minLength: 8)
                     Text(String(format: L("可设 %lld%%–%lld%%"), QuotaAlertLine.range.lowerBound, QuotaAlertLine.range.upperBound))
-                        .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
             .padding(.top, 16)
@@ -266,7 +266,7 @@ private struct QuotaChoiceStyle: ButtonStyle {
         @Environment(\.previewHover) private var previewHover
         var body: some View {
             configuration.label
-                .font((selected ? DS.captionStrong : DS.caption).monospacedDigit())
+                .font((selected ? DS.captionStrong : DS.footnote).monospacedDigit())
                 .foregroundStyle(selected ? DS.accent : DS.ink2)
                 .padding(.horizontal, 8).frame(height: 22)
                 .background(Capsule().fill(selected ? DS.accent.opacity(0.12) : (hovering || previewHover ? DS.quotaTrack : .clear)))
