@@ -1,5 +1,5 @@
 //! The few things the core does that need root, behind one boundary (see "内核降权" in
-//! `docs/development.md`).
+//! `docs/design-notes.md`).
 //!
 //! Every system change the core makes is one of: a network tool that changes the system
 //! (`route add|delete|change`, `ifconfig <utun> inet6 …`, `networksetup -setdnsservers`,
@@ -571,7 +571,7 @@ pub fn raw_icmp(v6: bool) -> Result<Option<OwnedFd>> {
 /// them with EHOSTUNREACH. Sockets root created are exempt wherever they are used, as they
 /// were before the core gave up root. Accepting from and answering LAN clients is not
 /// affected, so listeners stay the core's. (Measured in the test VM on 2026-11-28; see
-/// `docs/development.md`.) Every egress socket comes from here rather than only those for
+/// `docs/dev-log.md`.) Every egress socket comes from here rather than only those for
 /// "local" addresses: which addresses macOS counts as local is not something to guess.
 pub fn egress_socket(v6: bool, udp: bool) -> Result<Option<OwnedFd>> {
     let Some(remote) = SOCKETS.get() else { return Ok(None) };

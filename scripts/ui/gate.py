@@ -63,7 +63,7 @@ def check() -> tuple[bool, str]:
         "运行 python3 -I scripts/ui/review.py：先看影响清单，再看它列出的变化裁剪图，"
         "确认无误后 review.py --accept 记录。\n"
         "若这次改动确实不影响显示：python3 -I scripts/ui/review.py --waive \"理由\"。\n"
-        "流程见 docs/engineering.md 5.5，依据与用户决定见 docs/design-system.md。"
+        "流程见 docs/engineering.md 第 6 节，依据与用户决定见 docs/design-system.md。"
     )
 
 

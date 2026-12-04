@@ -7,3 +7,4 @@ apps/macos/.build/
 __pycache__/
 .build/
 .codex-brief/
+promo/*.mp4

@@ -49,4 +49,4 @@ CI runs this command separately because the dependency is not a workspace member
 Independent protocol checks retain 4096-byte packets, then send a small packet
 on the same association, with four simultaneous associations for official H1
 plain and obfs servers. Full results and environment limitations belong to
-`docs/development.md` and `docs/test-matrix.md`.
+`docs/dev-log.md` and `docs/test-matrix.md`.

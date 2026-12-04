@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs on every commit, whoever commits: a person or any AI assistant. Kept under a second.
 # Enabled once per clone with scripts/setup-hooks.sh (git config core.hooksPath .githooks).
-# Process: docs/engineering.md 5.5; design basis and the user's decisions: docs/design-system.md.
+# Process: docs/engineering.md section 6; design basis and the user's decisions: docs/design-system.md.
 set -u
 root=$(git rev-parse --show-toplevel)
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
@@ -9,11 +9,17 @@ ui=$(printf '%s\n' "$staged" | grep -E '^apps/macos/(Sources/SluiceApp/.*\.swift
 code=$(printf '%s\n' "$staged" | grep -E '^(src|apps|server|website)/' || true)
 
 if [ -n "$ui" ] && ! python3 -I "$root/scripts/ui/gate.py" < /dev/null; then
-  echo "提交被拒绝：界面改动还没有截图核对（docs/engineering.md 5.5）。" >&2
+  echo "提交被拒绝：界面改动还没有截图核对（docs/engineering.md 第 6 节）。" >&2
   exit 1
 fi
 
-if [ -n "$code" ] && ! printf '%s\n' "$staged" | grep -qx 'docs/development.md'; then
-  echo "提醒：这次提交改了代码，没有更新 docs/development.md。工作结束前要在开发记录写清验证了什么、没验证什么。" >&2
+docs=$(printf '%s\n' "$staged" | grep -E '\.md$' || true)
+if [ -n "$docs" ] && ! python3 -I "$root/scripts/ci/docs_check.py"; then
+  echo "提交被拒绝：文档检查未通过（docs/README.md 第 3 节）。" >&2
+  exit 1
+fi
+
+if [ -n "$code" ] && ! printf '%s\n' "$staged" | grep -qxE 'docs/(development|dev-log).md'; then
+  echo "提醒：这次提交改了代码，没有更新 docs/development.md 或 docs/dev-log.md。工作结束前要在 dev-log.md 写清验证到哪一级、没验证什么，并更新 development.md 的状态（docs/engineering.md 第 1 节）。" >&2
 fi
 exit 0

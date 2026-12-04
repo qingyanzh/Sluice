@@ -54,9 +54,9 @@ python3 scripts/ci/test-server-build.py
 python3 scripts/ci/test-site-release.py
 ```
 
-遵守 `development.md` 的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
+遵守 `test-matrix.md` 第 5 节的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
 
-**发布门槛**（`engineering.md` 第 8 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
+**发布门槛**（`engineering.md` 第 9 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
 
 打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。只改网站或应用且服务端源码未变时，不在服务器上构建、不重启服务。服务端有变化时 `deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。数据库只在迁移有新增时先在副本上验证。
 
@@ -258,3 +258,36 @@ NETWORK_EXTENSION=1 scripts/build-app.sh
 Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带这些权限会被 macOS 拒绝启动，即使 `codesign --verify` 通过。构建脚本会拒绝缺少正式签名参数或配置文件的扩展打包；本地安装使用默认的 `scripts/build-dmg.sh`，通过 helper 提供增强模式。
 
 配置和运行行为见[用户指南](user-guide.md#network-extension-与-icmp)。当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](test-matrix.md#4-验证边界)。
+
+## 发布历史
+
+发布流程见 `docs/release.md` 第 0 节，服务器步骤见 `deploy/UPGRADE-GUIDE.zh.md`（2026-11-30 起按改动只做对应步骤）。每次都做的核对不再逐条记录：两份原生 DMG 的镜像完整性、版本与构建号、架构、授权与更新公钥、代码签名、hardened runtime 和 Helper `RunAtLoad`；服务器上 `sha256sum -c` 核对安装包；按安装包 → 网站 → 更新源的顺序上线；健康接口、两份更新源与版本提醒的构建号、两包 HTTP 200 且大小一致。服务端变化时另做二进制与数据库备份、迁移副本验证和接口检查。按本机约定不安装应用、不更新 Helper。
+
+| 版本 | 日期 | 发布提交（基于主线） | 构建号（UTC） | 测试（内核 / Swift 选定） | 回滚备份（`/root/sluice-upgrade-backups/`） | Apple 芯片包 SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2.1.8 | 2026-12-01 | `2f55fd1`（`4a19e55`） | `20261201095350` | 749 / 856；隐私 6、IPv6 45，限制已接受 | `release-2.1.8` | `db4d66f33adc357da56df1ea14b4602b5737e49de5d67ea980e2a20e0ba33fa1` |
+| 2.1.7 | 2026-11-30 | `4321af8`（`d2458a4`） | `20261130100046` | 744 / 850；VM 部分通过，限制已接受 | `release-2.1.7.urjbg6wr` | `afa9408514b58b46f00ff2dc2fc9f66c926f7dcb979a32b8bec8f231a2b1104a` |
+| 2.1.6 | 2026-11-29 | `28a3ec7`（`13b83fb`） | `20261129163307` | 734 / 850；11 跳过，快照通过 | `release-2.1.6.ponfok3h` | `b1cdb8859070a2ea5fd857a894621679ea658992308f9c23f004c1c341312ca8` |
+| 2.1.5 | 2026-11-29 | `15df853`（`c37aa17`） | `20261129124038` | 734 / 829；快照复跑通过 | `release-2.1.5.qikyfrw9` | `853de194435094c2fe22266967490aefed7d28ef1008283e2bd07b234aa24a54` |
+| 2.1.4 | 2026-11-29 | `6df3341`（`6017cd3`） | `20261129112351` | 734 / 828；复用相关 VM 记录 | `release-2.1.4.y_fd1vh0` | `644fe4471aab1635d62f390551276eaf4c1f6eee5622e08c2bdee4a80ce38095` |
+| 2.1.3 | 2026-11-29 | `6e674f9`（`2e28a53`） | `20261129092303` | 733 / 815；复用网络 VM 实测 | `release-2.1.3.cmcr51et` | `b4bf386c3316b2e246e42f7026382119d2d42570a3f86bbdc127ea5c93d2979d` |
+| 2.1.2 | 2026-11-28 | `511269e`（`f15284e`） | `20261128195856` | 724 / 808；复用相关 VM 记录 | `release-2.1.2.cupw0r8l` | `8e7f5ac09ef9c8e0a2146c92acb06440da34926c9d494ae487afebbaef3d49cc` |
+| 2.1.1 | 2026-11-28 | `c95a7ee`（`68ef6e3`） | `20261128140909` | 720 / 808；T-86 VM 通过 | `release-2.1.1.yvxlih3q` | `82069d74ad48b018db00936e224a07e56d726d4297798759e77069c09065a02e` |
+| 2.0.6 | 2026-11-27 | `8d069b3`（`448df78`） | `20261127183404` | 750 / 806（动态 Token 页快照除外） | `release-2.0.6.fh0k3olw` | `bcdb69c70f1f6024359bef3b5c068159ce7d4f34714390819be39846bb04bf51` |
+| 2.0.5 | 2026-11-27 | `891e8c3`（`8821cd4`） | `20261127055128` | 731 / 777 | `release-2.0.5.ljjt5gt0` | `8e725b557de6f26741d8248ba92c74eae69f977033776734580d866b64eb5901` |
+| 2.0.4 | 2026-11-26 | `d9cd868`（`01d9a5c`） | `20261127043109` | 728 / 768 | `release-2.0.4.4toonn_h` | `d64a79f274b8720d92228ee203e8ac682284e67b1131035f2a033fa5e1ed050a` |
+| 2.0.3 | 2026-11-26 | `c4b2d52`（`1527f99`） | `20261126131752` | 715 / 759 | `release-2.0.3.enpcazaj` | `3153a793f938a8a4f20da5f0ba994b37dd9edbef539eefc0947a7e6e97b7b5ca` |
+| 2.0.2 | 2026-11-25 | `781176a`（`8b74eac`） | `20261125144044` | 705 / 755 | `release-2.0.2.ngszi5oi` | `0b77030257c77b8bfecc71ecd0dc1d5b19c4c2fc666f55b8813709b1b98161db` |
+| 2.0.1 | 2026-11-24 | `4e38056`（`27a8767`） | `20261124155039` | 676 / 745 | `release-2.0.1.0fxezcno` | `8d5a5221a0a3a00538af79a22708c4d45ec35cab1e0c39281b353c6b105076e0` |
+
+- **2.1.5**：流量与用量界面、单应用桌面卡片、倒计时修复；只发布两份原生包、取消通用包；发布与部署缓存提速，schema 15 不变。
+- **2.1.4**：客户端与请求表修复、事件落盘、Helper 共用修复流程、七页后台正式版、守护审核过滤和版本提醒响应头；schema 15 不变。
+- **2.1.3**：网络就绪闸门、唤醒后台更新、弹框与规则编辑、后台待办与授权状态、过期报价清理；schema 15 不变。
+- **2.1.2**：隧道与 IPv6 阻断、守护误报、引导与提示、接管与设置窗口、官网访问统计（schema 15）及后台设计；精简重复检查、复用缓存并重叠构建与上传。
+- **2.1.1**：内核降权、全账户断网保护、守护使用统计（schema 14）、可选扩展、新手引导、外部程序/HTTP2 节点、Claude 会话移动、旧逻辑清理。T-86 虚拟机复跑通过。
+- **2.0.6**：问题提示、术语与界面、节点选项对照、Claude 共用 Code 会话、锁/事件驱动/依赖与网络读取优化；重新构建 Linux 服务并核验 schema 13 数据兼容性。
+- **2.0.5**：配置包带本地订阅文件、诊断包应用日志、Helper 日志轮换、模板本地版本改名跟随、规则与节点体验修正、脚本 worker 描述符隔离、IP 与位置卡片等界面调整。模板与 GeoSite 沿用 2.0.3 发布的版本。
+- **2.0.4**：PR #33 的界面调整与 PR #34 的 fake IP 统一还原。
+- **2.0.3**：首次独立发布模板 `2026112501`（最低应用 2.0.3，改名映射 Telegram/社交媒体 → 社交）与签名 GeoSite（4,357,159 字节，SHA-256 `ae35a23f40a8e0486f0ed1723780ba6805a9f917a51ff30441eb2c41f688244c`）；Helper 协议 8 与 hardened runtime。打包时修正了签名脚本在 `pipefail` 下 `codesign -dv | grep -q` 的误报（先读入变量再判断）。服务器上清理了约 2.9 GB 过期 debug 测试缓存。
+- **2.0.2**：服务器上删除约 2.6 GB 旧内核缓存。
+- **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。

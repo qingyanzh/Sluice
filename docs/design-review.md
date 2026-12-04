@@ -2,7 +2,7 @@
 
 改界面时逐条对照这一页。这里只列检查项，不定义规则：规则在 `design-system.md`（任务、结构、信息呈现、控件与视觉、用户决定）和 `design-language.md`（令牌与各部件的做法），括号里写出处，需要细节时按出处去查。两者冲突时以 `design-system.md` 为准，`design-language.md` 开头列出了已知的冲突。
 标 **[自动]** 的项由 `DesignTokenLintTests` 或 `scripts/ui/impact.py` 检查，评审时不用再看。
-流程（分档、截图比对、记录）见 `engineering.md` 第 5.5 节。
+流程（分档、截图比对、记录）见 `engineering.md` 第 6 节。
 
 ## 0. 先查结构，再查外观（每次改界面必读）
 
