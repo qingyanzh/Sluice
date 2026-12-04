@@ -1,6 +1,6 @@
 # Sluice 测试清单
 
-本文分三部分：自动化测试覆盖了什么、手工测试的环境和夹具、发版前必须在真机上手工验证的项目。能用自动化测试覆盖的行为不在手工清单里重复列出。
+本文分五部分：自动化测试覆盖了什么、手工测试的环境和夹具、发版前必须在真机上手工验证的项目、验证边界，以及开发机的测试命令、约束、环境的坑与代码审查方法。验证等级的说法见 `engineering.md` 第 2 节。能用自动化测试覆盖的行为不在手工清单里重复列出。
 
 源码列写“文件 · 符号”（类型.成员或函数名），不写行号；移动或重命名代码时同步更新。手工清单的“结果”栏在每次发版前执行后填写结果和日期，未执行的保持空白，不以编译、扫描或帮助输出代替。
 
@@ -93,8 +93,8 @@ Rust单元测试的电源适配器使用确定的awake输入，避免宿主显�
 | macOS 2026-12-02，内核 SHA-256 `bdb004a06a726e4e554bbcad460509bdb71b4008ad91a3c195aded273ee3501b` | 两轮各 140 PASS；SSR、用户态 WireGuard/MASQUE、TrustTunnel、v2ray-plugin 等已补；该矩阵内 Snell 4/5 缺本机参考 | 优先级 1、2 修改后的工作区已重跑；Hysteria v1、juicity、sing-box 服务端的 sing-mux 或 Brutal 吞吐已由这 140 项覆盖 |
 | AnyTLS UDP 追加重复关联 | 有超时及逐包证据，官方客户端源码对照不启动 Sluice 也复现 | 稳定性已通过，或已排除独立内核问题；仍待独立 Linux 复核 |
 | 此前 Linux 138/138 | 仅证明下述历史批次与当时的参考集合 | 本轮源码、Linux 专用网络拓扑或公网环境已验收 |
-| 本轮已提交源码2.1.9，当前内核身份见最新开发记录 | 最终两轮159行：153PASS/4FAIL/2缺参考、152PASS/5FAIL/2缺参考；H1/MASQUE正负及隔离后WG通过 | 所有协议稳定性已过；juicity大包与其他UDP/并发异常仍待结案，完整失败见development.md |
-| 当前工作区 | 最新本地单元、API 与生命周期回归见 `development.md` 最新记录 | 单元夹具等同独立参考互通、原生 NE 或 24/72 小时长跑 |
+| 本轮已提交源码2.1.9，当前内核身份见 `dev-log.md` | 最终两轮159行：153PASS/4FAIL/2缺参考、152PASS/5FAIL/2缺参考；H1/MASQUE正负及隔离后WG通过 | 所有协议稳定性已过；juicity大包与其他UDP/并发异常仍待结案，完整失败见development.md |
+| 当前工作区 | 最新本地单元、API 与生命周期回归见 `dev-log.md` | 单元夹具等同独立参考互通、原生 NE 或 24/72 小时长跑 |
 
 服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
 
@@ -117,7 +117,7 @@ SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上�
 `inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
 SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒仍可持续下行且该目标保留在连接列表，再隔31秒仍在列，关闭后不再回包，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
 
-早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `development.md` 最新记录，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
+早期新增设施批次17项中13通过、4失败：H1-singbox含4096UDP、8项sing-mux及新增拒绝验证通过；当时旧H1/obfs的大包阻塞和juicity/cubic的2048截断均保留FAIL。后续H1专项通过独立广告/接收上限并保留大队列修复；官方plain/obfs补32/1024/4096/32及四路并发关联，完整当前批次见 `dev-log.md`，juicity参考截断仍保留FAIL。测试设施已补齐不等于全部协议通过；Linux与原生NE、公网及长跑分别验收。下载可用 `--only hysteria1,juicity/juicity` 只取新增参考；`--only apernet/hysteria` 同时取v1/v2，二者文件名不冲突。
 
 模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。地区筛选不证明公网服务解锁。H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。
 
@@ -131,7 +131,7 @@ Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b3
 
 Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿名trace、version/obfs模式、上传/下载方向、盐/长度帧/正文读取及认证阶段和数字拒绝码；不记密钥、盐、nonce、正文或远端错误文字。客户端drop可以直接取消任务，没有worker-ended日志不能反推成功；UDP的worker错误传播仍需单独定位。帧截断与认证破坏的阶段回归在 `snell::tests::frame_errors_retain_the_read_and_authentication_stage`。
 
-当前固定mihomo参考（build revision `0455d0d28c4526937380505153e65a843d8612e8`）已在不启动Sluice的独立控制中证实合法拆帧缺陷：raw Snell v3客户端随机盐，参考端经受控SOCKS上游拨号；完整加密帧先到再放行拨号时ping/pong成功，若先发18字节认证长度、在预读等待正文时放行拨号、再发原正文，服务端返回Command2/code101，目标收到0字节。两组独立编译控制均复现；原矩阵FAIL保留，不靠合包、延时、缩负载或修改上游代码改PASS。源码的预读取消deadline与AEAD记录读取进度丢失是具体机制证据；仍需健康的独立参考/官方服务端重新验收，并不能据此解释UDP首包或其他协议握手。各批身份和失败前置控制见 `development.md` 最新记录。
+当前固定mihomo参考（build revision `0455d0d28c4526937380505153e65a843d8612e8`）已在不启动Sluice的独立控制中证实合法拆帧缺陷：raw Snell v3客户端随机盐，参考端经受控SOCKS上游拨号；完整加密帧先到再放行拨号时ping/pong成功，若先发18字节认证长度、在预读等待正文时放行拨号、再发原正文，服务端返回Command2/code101，目标收到0字节。两组独立编译控制均复现；原矩阵FAIL保留，不靠合包、延时、缩负载或修改上游代码改PASS。源码的预读取消deadline与AEAD记录读取进度丢失是具体机制证据；仍需健康的独立参考/官方服务端重新验收，并不能据此解释UDP首包或其他协议握手。各批身份和失败前置控制见 `dev-log.md`。
 
 结果目录须为空，已有证据不会被覆盖。重复探测用 `--filter '^anytls-go$' --udp-rounds 180 --core-log sluice=debug`；每次建立新的 UDP 关联，出现一次失败即失败，不自动重试为 PASS。UDP 负载每关联带独立 nonce，`udp-evidence.jsonl` 固定用例、轮次并记录单调时间、发送、源站地址、回包来源与超时；`echo_received` 只证明收到，`echo_sent` 才证明完整交给源站OS发送，仍不证明对端收到。源站异常、短写或证据写入失败传回主用例，结果标 `failure_kind=fixture`，不得充作协议丢包或PASS。旧 `echo` 在sendto之前记录，仅证明源站收到。只记录回环测试数据。完整矩阵单次通过不等于重复探测稳定。
 
@@ -141,7 +141,7 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 
 **macOS 本轮复核（2026-12-01，本地未发布）**：使用支持 TLS1.3 的 Python 3.13 与按官方摘要核对的原生参考程序；最终 WebSocket 修补内核的独立矩阵 **102 PASS、0 FAIL**，另有 6 类缺失参考（原版 SSR、protocol-peer、Snell 4/5、TrustTunnel、v2ray-plugin），未记为通过。涵盖 REALITY/Vision、Shadowsocks、VMess/VLESS/Trojan、TUIC、AnyTLS、Hysteria2、Snell 1/2/3、SSH 与三条链路等现有用例。先前一轮链式 WebSocket 读超时在单独和整批重跑未复现，缺 flush 另由 BufStream 确定复现并修复，不将两者强行归因。该结果不代替六类缺口、旧 Linux 矩阵的本轮重跑或真实公网验证。
 
-**macOS 补齐参考（2026-12-02，本地未发布）**：SSR、用户态 WireGuard/MASQUE、TrustTunnel 与 v2ray-plugin 已实际运行；完整矩阵两轮均 **140 PASS、0 FAIL**，仅 Snell 4/5 缺参考。另做重复关联时 AnyTLS UDP 仍失败；逐包证据证明首包已到源站（旧echo记于sendto之前，不能证明回送），官方 v0.0.13 客户端源码对照（未启动 Sluice）也在第 39 次超时。参考实现/共享夹具/本机回环条件根因未定，不能据此彻底排除独立内核问题，或以单次完整矩阵通过代替稳定性验收，保留独立 Linux 复核。工具身份、各轮失败与取证范围见 `development.md` 最新记录。
+**macOS 补齐参考（2026-12-02，本地未发布）**：SSR、用户态 WireGuard/MASQUE、TrustTunnel 与 v2ray-plugin 已实际运行；完整矩阵两轮均 **140 PASS、0 FAIL**，仅 Snell 4/5 缺参考。另做重复关联时 AnyTLS UDP 仍失败；逐包证据证明首包已到源站（旧echo记于sendto之前，不能证明回送），官方 v0.0.13 客户端源码对照（未启动 Sluice）也在第 39 次超时。参考实现/共享夹具/本机回环条件根因未定，不能据此彻底排除独立内核问题，或以单次完整矩阵通过代替稳定性验收，保留独立 Linux 复核。工具身份、各轮失败与取证范围见 `dev-log.md`。
 
 已执行的独立 Linux 矩阵为 **138/138 通过**，包含上述协议、SSR 20 个组合、VMess none/zero 与 legacy、Snell v5 HTTP/3、IPv4/IPv6 大包、mTLS 及五条链式出口。每个用例只采用修复后最后一次结果；初次失败不计作通过。内核 Linux 回归 400 通过、1 个特权所有权用例保持忽略；3 个依赖 macOS `ditto` / 扩展属性的用例在 Linux 过滤，macOS 的诊断测试 14 项全部通过。相关 Swift 测试执行 57 项、1 项跳过、0 失败；`cargo clippy --all-targets -- -D warnings` 通过。
 
@@ -376,3 +376,43 @@ FINAL,REJECT
 - QUIC v2 的原生终结和 ECH 隐藏的 SNI；MITM 不会绕过 ECH。
 - 与其他代理客户端的同机速度、稳定性和功耗对比。
 - 合成性能测试（20,000 个选项、10,002 条规则、2,000 行日志）只说明索引和复用正确，不代表应用帧率或端到端性能。
+
+## 5. 开发机：测试命令、约束、环境的坑与代码审查
+
+### 测试命令
+
+- 提交前跑与改动相关的测试，常用命令见 `AGENTS.md`“构建与测试”。性能对比 `python3 -I scripts/perf-check.py`（基线在 `scripts/perf-baseline.json`），长时间运行 `cargo bench --bench soak -- --minutes <分钟>`（只用 127.0.0.1；跑长的时候把 `soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）。
+- 导入与节点库相关的内核测试：`cargo test --lib -- profile_import subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`；应用 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote'`。
+- 用真实内核的应用测试（`NodeLibraryCoreTests` 等）找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过：在 `apps/macos` 里 `SLUICE_CORE=$PWD/../../target/debug/sluice swift test --filter NodeLibrary`（内核先 `cargo build`）。
+- mihomo 节点对照：`brew install mihomo`，`python3 -I scripts/ci/fetch_compat_corpus.py scripts/ci/node-compat-corpus.json <目录>`，再 `python3 -I scripts/ci/node_compat.py <目录> <工作目录> --baseline scripts/ci/node-compat-baseline.json`（退出码 1 表示有新差异，整批约 3 秒）。结果与基线的说明见 `docs/test-matrix.md`。
+- 真实 GeoSite 路由抽查：`sluice smart-profile` 生成配置后用 `sluice route <配置> <主机>`。
+- 截图：原图、窄窗口与状态导出命令统一见 `test-matrix.md` 的“截图对照”；先固定渲染条件、保留旧图、看原始 2x 图，再决定是否更新本机基准。悬停看 `sheet-interaction-states`。
+- 只在本机、被忽略的测试数据：截图基准图 `apps/macos/Tests/SluiceAppTests/Snapshots/`（`SnapshotBaseline` 比较用）、模糊测试语料 `fuzz/corpus/`（`scripts/fuzz.sh` 用）。
+- E2E 启动：`GITHUB_ACTIONS=true SLUICE_E2E=1 SluiceApp -SluiceE2EAPI … -SluiceE2EConfig … -SluiceE2EPane …`，偏好设置和配置目录都是独立的。
+
+### 本机约束（用户 2026-11-25 要求）
+
+这台机器是用户日常使用的电脑，正在运行已安装的 Sluice（Helper 运行的内核）和其他代理软件。
+
+- 不要在本机开启系统代理或增强模式，不要启动、停止或接管内核，不要安装或更新 Helper。真实的系统代理、增强模式、TUN 和 Helper 测试只在没有其他代理软件的机器上做（见 `docs/test-matrix.md`）。
+- 开发版（截图、测 CPU）可以启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称（例如出口守护是 `guard`，不是 `egressGuard`）。名称不对时开发版按普通实例启动，与已安装的应用共用 Helper，会停掉用户正在用的内核。
+- 只看性能时，可以对用户已在运行的进程做只读采样（`sample <pid>`、`top -pid`）。
+- 不为验收切断当前工作的网络；联网状态与守护提示的验收在专用测试网络按 T-79 做。
+- 本机的 macOS 虚拟机可以用（用户 2026-11-28 同意）：真实的 Helper、增强模式、断网保护测试在 `scripts/vm/` 的 Tart 虚拟机里做，改动只在虚拟机里。见 `docs/test-matrix.md` 第 2 节。
+
+### 本机环境的坑
+
+- 旧版 Helper 的 pf 断网保护用默认 SYN-only 有状态规则放行本地地址，回环监听器的 SYN-ACK 可能落入用户进程拒绝规则，表现为本机回环超时；`lo0` 无状态放行后恢复。不要把所有回环超时都归因于其他代理；其他 TUN 仍可能影响 DNS（198.18.x.x 也可能是 Sluice 自己的 fake IP）。
+- 测试和 `swift build` 共用 `target` 目录时，不要在另一个 worktree 里用同一个 `CARGO_TARGET_DIR` 编译：会让当前目录的测试二进制变成旧代码编出来的，需要 `touch src/lib.rs` 再编。
+- 截不到开发版窗口：终端没有屏幕录制权限，桌面控制只认已安装的 Sluice。要截图，需要给终端开屏幕录制权限，或在用户要求时打包。
+- 本机任何程序进入命名沙盒都被 SIGKILL，脚本子进程的沙盒只能在别的机器上确认。
+- zsh 里不要用 `path` 作变量名，它会覆盖 PATH。
+- 系统自带的 Python 3.9 读不了含很长中文行的脚本源码（报 `Non-UTF-8 code`）：改文档时把中文正文放在单独的数据文件里读入，或用 `python3 -X utf8` 跑只含短行的脚本。
+- `target/` 会涨得很大（debug 缓存曾到 175 GB）。清理前确认没有构建或测试在跑（包括其他会话）。
+
+### 代码审查
+
+- 2026-11-21–25 用 codex CLI 按 `.codex-brief/review/shards.txt` 把源码分 28 片做了全量只读审查，发现都已核实处理；脚本与报告在 `.codex-brief/`（被 `.gitignore` 忽略，只在本机）。未修的发现以 `.codex-brief/review/deferred.md` 为准，只剩需要真机或真实服务端验证的条目。
+- **CLI 历史标记**：`review/last-reviewed` 仍是 `3ab1c6b`，不能当作本轮进度。2026-11-27 先人工审了 `3ab1c6b..53b7b8d` 的高风险部分；后续批次见开发记录。本轮补查剩余业务与任务路径，具体范围见 `dev-log.md`；未运行旧 CLI 分片，也没有伪造其完成标记。
+- **codex CLI**：ChatGPT.app 自带一份（`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`，2026-11-27 为 0.171），`run.sh`、`diff.sh` 先找 PATH 里的 `codex`，没有就用它。`diff.sh` 按 `JOBS`（默认 4）并行跑分片。2026-11-27 对 `3ab1c6b` 以来的改动分出 33 片，33 片同时启动后很快用完账号额度，只审完 D16、D28、D33（无发现）；用户决定先不跑，太费额度。以后继续：`JOBS=2 zsh .codex-brief/review/diff.sh 3ab1c6b`（已完成的分片会跳过）。
+- 方法不变：按约 4 千行分块，界面、展示、CI 脚本、网站、打包看正确性，内核、服务端、Helper、Tunnel、菜单 IPC 还要看安全边界；每条发现读代码核实后再改，改完跑相关测试，并和审查开始前的提交对比失败清单。

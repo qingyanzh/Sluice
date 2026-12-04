@@ -20,7 +20,7 @@
 
 ## 2. 拉取、固定源码和预检
 
-先读根目录 `AGENTS.md`、`docs/README.md`、`docs/development.md` 的当前状态与规划，再读 `docs/engineering.md`、`docs/architecture.md` 和 `docs/test-matrix.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
+先读根目录 `AGENTS.md`、`docs/README.md`、`docs/development.md` 的当前状态与待办，再读 `docs/engineering.md`、`docs/architecture.md` 和 `docs/test-matrix.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
 
 Muse 的 GitHub 连接须能读取本仓库；认证失败时通过平台连接授权，不索取或打印个人访问令牌。在普通用户下执行，`id -u` 为 0 时先使用独立的普通测试账号。以下块在同一个 Bash 会话执行；重连时从保存的 `context.sh` 恢复变量。
 

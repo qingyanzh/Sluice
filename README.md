@@ -444,9 +444,9 @@ monitoring follow [the Linux handoff](docs/muse-linux-testing.md).
 ## Documentation
 
 Start at the [documentation overview](docs/README.md) (Chinese): the map of every document,
-reading order by role, onboarding and maintenance rules. How the project is developed is fixed
-in the [engineering handbook](docs/engineering.md) (change levels, troubleshooting, design notes,
-testing, release gate, post-mortems); who owns which fact and where the architecture is heading
+reading order by role and maintenance rules. How the project is developed is fixed
+in the [engineering handbook](docs/engineering.md) (the workflow every change follows, status and verification
+words, change levels, troubleshooting, design notes, testing, release gate, post-mortems); who owns which fact and where the architecture is heading
 is in the [architecture](docs/architecture.md).
 
 - [User guide](docs/user-guide.md): configuration, protocols, usage and compatibility limits.
@@ -455,7 +455,7 @@ is in the [architecture](docs/architecture.md).
 - [Server deployment](deploy/README.md#production-data-disk) covers storage for installers, build caches and release archives, along with [TCP tuning for installer downloads](deploy/README.md#installer-download-throughput).
 - [Test matrix](docs/test-matrix.md): test coverage and validation boundaries.
 - [Design language](docs/design-language.md): interface conventions.
-- [Development notes](docs/development.md) (Chinese): current status, plans, key design decisions, verification and release history.
+- [Progress](docs/development.md) (Chinese): current status and the one prioritised backlog; [design notes](docs/design-notes.md), [code map](docs/codemap.md), [development log](docs/dev-log.md) and [post-mortems](docs/postmortems.md) sit beside it.
 
 Update these existing documents as behavior changes, following the rules in the
-[documentation overview](docs/README.md#4-文档维护规则). Avoid dated per-change reports.
+[documentation overview](docs/README.md#3-文档维护). Avoid dated per-change reports.

@@ -9,7 +9,7 @@ Users' tasks, the window and page templates, how information is presented, and t
 decisions live in `design-system.md`. This file describes how each page and part is built today;
 where it disagrees with `design-system.md`, that file wins and this one is corrected when that part
 is next touched. Rules are defined once: the checklist is `design-review.md`, the process
-`engineering.md` 5.5; neither is repeated here.
+`engineering.md` section 6; neither is repeated here.
 
 Known disagreements (follow the `design-system.md` clause; delete a row once the part is corrected
 here and in code):
