@@ -182,7 +182,7 @@ struct ProfileHistorySheet: View {
             if entries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").font(DS.display).foregroundStyle(DS.iconRest)
-                    Text("暂无历史版本，保存配置后显示在这里").font(DS.small).foregroundStyle(DS.ink2)
+                    Text("暂无历史版本，保存配置后显示在这里").font(DS.body).foregroundStyle(DS.ink2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .groupedCard()
@@ -208,7 +208,7 @@ struct ProfileHistorySheet: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(ProfileHistory.days(entries), id: \.day) { day in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(ProfileHistory.dayTitle(day.day)).font(DS.smallStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
+                        Text(ProfileHistory.dayTitle(day.day)).font(DS.bodyStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
                         VStack(spacing: 0) {
                             ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
                                 // No hairline against a lifted row: the highlight is its own edge.
@@ -242,7 +242,7 @@ struct ProfileHistorySheet: View {
         let isSelected = entry.id == selected?.id
         return Button { select(entry) } label: {
             HStack(spacing: 8) {
-                Text(ProfileHistory.timeTitle(entry.date)).font(isSelected ? DS.labelStrong : DS.label).monospacedDigit().lineLimit(1)
+                Text(ProfileHistory.timeTitle(entry.date)).font(isSelected ? DS.bodyStrong : DS.body).monospacedDigit().lineLimit(1)
                 Spacer(minLength: 6)
                 ChangeCount(change: changes[entry.id])
             }
@@ -264,17 +264,17 @@ struct ProfileHistorySheet: View {
         let (added, removed) = ProfileHistory.counts(lines)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(ProfileHistory.restoreSummary(added: added, removed: removed)).font(DS.labelStrong)
+                Text(ProfileHistory.restoreSummary(added: added, removed: removed)).font(DS.bodyStrong)
                 Spacer(minLength: 8)
                 if let selected {
                     Text(ProfileHistory.dayTitle(selected.date) + " " + ProfileHistory.timeTitle(selected.date))
-                        .font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+                        .font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
             .padding(.horizontal, 12).frame(minHeight: 36)
             Divider().opacity(0.6)
             if changed.isEmpty {
-                Text("这个版本与现在保存的配置完全一样，不需要恢复").font(DS.small).foregroundStyle(DS.ink2)
+                Text("这个版本与现在保存的配置完全一样，不需要恢复").font(DS.body).foregroundStyle(DS.ink2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -344,7 +344,7 @@ private struct ChangeCount: View {
                 }
             }
         }
-        .font(DS.caption.monospacedDigit())
+        .font(DS.footnote.monospacedDigit())
     }
 }
 

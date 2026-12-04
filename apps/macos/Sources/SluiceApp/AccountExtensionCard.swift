@@ -18,7 +18,7 @@ struct AccountExtensionCard: View {
             } else { StatusBadge(text: "未安装", tone: DS.ink3) }
         } details: {
             if !manager.installed || showingExtensionSettings {
-                Text("权限：登录文件、钥匙串、官方账号服务").font(DS.small).foregroundStyle(DS.ink2)
+                Text("权限：登录文件、钥匙串、官方账号服务").font(DS.body).foregroundStyle(DS.ink2)
                 HStack(spacing: 12) {
                     Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
                         .glassButton(prominent: !manager.installed).disabled(manager.blocksInput || operationInProgress)
@@ -31,17 +31,17 @@ struct AccountExtensionCard: View {
                 installationLocation
             }
             if let feedback = feedback ?? manager.feedback {
-                Label(L(feedback), systemImage: "checkmark.circle").font(DS.caption).foregroundStyle(DS.ok).textSelection(.enabled)
+                Label(L(feedback), systemImage: "checkmark.circle").font(DS.footnote).foregroundStyle(DS.ok).textSelection(.enabled)
             }
             if (manager.busy && !manager.isRefreshing) || operationInProgress {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(L(manager.busy ? manager.progressMessage : "正在处理…")).font(DS.small).foregroundStyle(DS.ink2)
+                    Text(L(manager.busy ? manager.progressMessage : "正在处理…")).font(DS.body).foregroundStyle(DS.ink2)
                     Spacer()
                     if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() }.glassButton() }
                 }
             } else if manager.installed && !manager.enabled {
-                Text("已停用，暂停账号操作与额度刷新").font(DS.small).foregroundStyle(DS.ink3)
+                Text("已停用，暂停账号操作与额度刷新").font(DS.body).foregroundStyle(DS.ink3)
             }
         }
         .sheet(isPresented: $uninstalling) { uninstallSheet }
@@ -51,8 +51,8 @@ struct AccountExtensionCard: View {
         HStack(spacing: 12) {
             Image(systemName: "folder").foregroundStyle(DS.ink3)
             VStack(alignment: .leading, spacing: 4) {
-                Text("安装位置").font(DS.caption).foregroundStyle(DS.ink3)
-                Text(manager.installationDirectory.path).font(DS.small).foregroundStyle(DS.ink2)
+                Text("安装位置").font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(manager.installationDirectory.path).font(DS.body).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .appHelp(manager.installationDirectory.path)
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -67,7 +67,7 @@ struct AccountExtensionCard: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "trash", title: manager.kind == .codex ? "卸载 ChatGPT 账号管理" : "卸载 Claude 账号管理", detail: "删除扩展，默认保留账号")
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
-            Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.small).foregroundStyle(DS.ink3)
+            Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink3)
             HStack {
                 Spacer()
                 Button("取消") { uninstalling = false }.glassButton().keyboardShortcut(.cancelAction)

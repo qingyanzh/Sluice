@@ -87,7 +87,7 @@ struct GroupConfigSheet: View {
             .groupedCard()
             footer
         }
-        .font(DS.label)
+        .font(DS.body)
         .resizableSheet(width: 820, minWidth: 720, minHeight: 560, idealHeight: 680)
         .disabled(saving).interactiveDismissDisabled(saving)
         .onChange(of: group) { error = nil; memberSelection.formIntersection(group.members) }
@@ -126,7 +126,7 @@ struct GroupConfigSheet: View {
                     get: { group.parameter("policy-priority") ?? "" },
                     set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
                 Text("根据连接质量、失败记录和目标站点历史自动选择实际代理节点，优先级使用正数，较小值更优，支持正则匹配")
-                    .font(DS.caption).foregroundStyle(DS.ink2)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
         }
         .animation(DS.spring, value: group.isAutomatic)
@@ -190,7 +190,7 @@ struct GroupConfigSheet: View {
                 }.glassButton()
             }
             Text("从上到下使用第一个命中的出口，没有匹配项或无法读取网络信息时使用默认出口，SSID/BSSID 支持 * 和 ?，TYPE 为 WIFI、WIRED 或 CELLULAR")
-                .font(DS.small).foregroundStyle(DS.ink2)
+                .font(DS.body).foregroundStyle(DS.ink2)
             // Ordered: the first that matches wins. Dragged like every reorderable list (`reorderRow`).
             ScrollView {
                 LazyVStack(spacing: 4) {
@@ -210,7 +210,7 @@ struct GroupConfigSheet: View {
                 }
             }.scrollBarRoom()
             Text("系统可能要求定位权限才能提供 Wi-Fi 名称，读取不到的条件不会匹配，可用路由器地址或本地 IP 网段作为替代条件")
-                .font(DS.caption).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink3)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -234,7 +234,7 @@ struct GroupConfigSheet: View {
 
     private func networkConditionRow(_ index: Int) -> some View {
         HStack(spacing: 12) {
-            Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
+            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
             SheetPicker(selection: mappingBinding(index, \.kind),
                         choices: StructuredConfig.Group.NetworkMapping.kinds.map { SheetChoice(value: $0, title: $0) }, placeholder: "条件类型")
                 .frame(width: 130)
@@ -284,14 +284,14 @@ struct GroupConfigSheet: View {
             if loadingNodes { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
             if let nodesError {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(nodesError).font(DS.small).foregroundStyle(DS.warn).lineLimit(2)
+                    Text(nodesError).font(DS.body).foregroundStyle(DS.warn).lineLimit(2)
                     Spacer()
                     Button("重试") { Task { await refreshNodes() } }.inlineLink()
                 }
             }
             let visible = visibleCandidates
             HStack {
-                Text("\(visible.count) 项").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text("\(visible.count) 项").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 Spacer()
                 Button(choosingNodes ? "完成选择" : "批量选择") { choosingNodes.toggle(); nodeSelection = [] }
                     .inlineLink()
@@ -332,7 +332,7 @@ struct GroupConfigSheet: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(candidate.title).lineLimit(2).truncationMode(.middle)
-                            Text(candidate.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                            Text(candidate.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                         }
                         Spacer(minLength: 6)
                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
@@ -347,7 +347,7 @@ struct GroupConfigSheet: View {
             .listStyle(.plain).scrollContentBackground(.hidden)
             .overlay {
                 if visible.isEmpty && !loadingNodes {
-                    Text(search.isEmpty ? "此来源没有可用节点" : "没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3)
+                    Text(search.isEmpty ? "此来源没有可用节点" : "没有匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -363,8 +363,8 @@ struct GroupConfigSheet: View {
             }
         })) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("动态包含整个订阅").font(DS.labelStrong)
-                Text("订阅更新后自动跟随节点变化").font(DS.caption).foregroundStyle(DS.ink2)
+                Text("动态包含整个订阅").font(DS.bodyStrong)
+                Text("订阅更新后自动跟随节点变化").font(DS.footnote).foregroundStyle(DS.ink2)
             }
         }
         .toggleStyle(.switch).controlSize(.small)
@@ -378,7 +378,7 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("成员").font(DS.heading)
-                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(GroupSection.orderHint(group.type))).font(DS.caption).foregroundStyle(DS.ink3) }
+                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(GroupSection.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
                     .inlineLink().disabled(group.members.isEmpty)
@@ -403,7 +403,7 @@ struct GroupConfigSheet: View {
                         withAnimation(DS.spring) { group.sources.removeAll { $0 == name } }
                     }
                     HStack(spacing: 8) {
-                        Text("节点过滤").font(DS.caption).foregroundStyle(DS.ink2)
+                        Text("节点过滤").font(DS.footnote).foregroundStyle(DS.ink2)
                         QuietTextField(text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK"))
                             .textFieldStyle(.sheet)
                     }
@@ -436,7 +436,7 @@ struct GroupConfigSheet: View {
                 if group.members.isEmpty && group.sources.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "tray").font(DS.display).foregroundStyle(DS.ink3)
-                        Text("从左侧添加节点或策略组").font(DS.small).foregroundStyle(DS.ink2)
+                        Text("从左侧添加节点或策略组").font(DS.body).foregroundStyle(DS.ink2)
                     }
                 }
             }
@@ -462,13 +462,13 @@ struct GroupConfigSheet: View {
                     if value { memberSelection.insert(member) } else { memberSelection.remove(member) }
                 })).toggleStyle(.checkbox).labelsHidden()
             }
-            Text("\(index + 1)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
+            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
             Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
             VStack(alignment: .leading, spacing: 2) {
                 Text(node?.name ?? (member == "DIRECT" ? "直接连接" : member == "REJECT" ? "拒绝" : subscriptionNodeLabel(member)))
                     .lineLimit(2).truncationMode(.middle)
                 Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
-                    .font(DS.caption).foregroundStyle(DS.ink3)
+                    .font(DS.footnote).foregroundStyle(DS.ink3)
             }
             Spacer(minLength: 6)
             if missing {
@@ -485,7 +485,7 @@ struct GroupConfigSheet: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.small).foregroundStyle(DS.fail).lineLimit(2)
+                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.body).foregroundStyle(DS.fail).lineLimit(2)
             }
             Spacer()
             Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
@@ -576,7 +576,7 @@ private struct FlowChips: View {
                 ForEach(items, id: \.self) { item in
                     HStack(spacing: 4) {
                         Image(systemName: "link").font(DS.footnote)
-                        Text("整个订阅 · \(item)").font(DS.caption)
+                        Text("整个订阅 · \(item)").font(DS.footnote)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
                             .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }

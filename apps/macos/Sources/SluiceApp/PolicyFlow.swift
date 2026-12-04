@@ -50,7 +50,7 @@ struct PolicyFlowWindow: View {
                     HStack(spacing: 4) {
                         Text("3").font(DS.captionStrong).foregroundStyle(DS.violet)
                             .padding(.horizontal, 8).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
-                        Text("规则数").font(DS.caption).foregroundStyle(DS.ink2)
+                        Text("规则数").font(DS.footnote).foregroundStyle(DS.ink2)
                     }
                 }
                 .padding(.leading, 8)
@@ -61,7 +61,7 @@ struct PolicyFlowWindow: View {
                     Button(L("显示全部")) { withAnimation(DS.spring) { focus = nil; query = "" } }
                         .transition(.opacity)
                 } else {
-                    Text("悬停查看一条路径，点按固定").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("悬停查看一条路径，点按固定").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -79,7 +79,7 @@ struct PolicyFlowWindow: View {
     private func legend(_ icon: String, _ color: Color, _ text: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon).font(DS.footnote).fontWeight(.semibold).foregroundStyle(color)
-            Text(L(text)).font(DS.caption).foregroundStyle(DS.ink2)
+            Text(L(text)).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 }
@@ -305,7 +305,7 @@ struct PolicyFlowCanvas: View {
         let title = index == count - 1 ? L("出口") : index == 0 ? L("规则选中的策略组") : count > 3 ? String(format: L("第 %lld 层成员"), index) : L("成员策略组")
         return HStack(spacing: 8) {
             Text(title).font(DS.captionStrong).foregroundStyle(DS.ink2)
-            Text("\(items)").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
+            Text("\(items)").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
         }
         .padding(.leading, 4).padding(.bottom, 2)
     }
@@ -337,8 +337,8 @@ struct PolicyFlowCanvas: View {
                 Image(systemName: icon).font(DS.body).fontWeight(.semibold).foregroundStyle(tint)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(box.title).font(DS.smallStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
-                    Text(box.detail).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                    Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
+                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {

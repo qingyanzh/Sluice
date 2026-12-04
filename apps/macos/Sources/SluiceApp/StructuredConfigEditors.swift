@@ -29,7 +29,7 @@ struct StructuredConfigEditors: View {
             editorToolbar
             if document.unparsedCount(in: section) > 0 {
                 Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
-                    .font(DS.small).foregroundStyle(DS.warn)
+                    .font(DS.body).foregroundStyle(DS.warn)
             }
             if let batchError { ErrorText(raw: batchError) }
             Group { if section == "Rule" { ruleTable } else { groupTable } }
@@ -86,7 +86,7 @@ struct StructuredConfigEditors: View {
 
     @ViewBuilder private var selectionSummary: some View {
         if !selection.isEmpty {
-            Text("已选 \(selection.count) 项").font(DS.small).foregroundStyle(DS.ink2).fixedSize()
+            Text("已选 \(selection.count) 项").font(DS.body).foregroundStyle(DS.ink2).fixedSize()
             Button("取消选择") { selection = []; anchor = nil }.inlineLink().fixedSize()
         }
     }
@@ -142,7 +142,7 @@ struct StructuredConfigEditors: View {
                     Toggle("全选", isOn: Binding(get: { allSelected }, set: { selection = $0 ? Set(ids) : [] }))
                         .toggleStyle(.checkbox).labelsHidden().frame(width: 20).appHelp("全选 / 取消全选")
                     ForEach(headers.indices, id: \.self) { column in
-                        Text(headers[column]).font(DS.caption).foregroundStyle(DS.ink2)
+                        Text(headers[column]).font(DS.footnote).foregroundStyle(DS.ink2)
                             .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                             .overlay(alignment: .trailing) {
                                 if column < headers.count - 1 {
@@ -170,12 +170,12 @@ struct StructuredConfigEditors: View {
                                 ForEach(headers.indices, id: \.self) { column in
                                     // The first column is a keyword (rule type, group name): one line, set in code.
                                     if column == 0 {
-                                        Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.smallStrong)
+                                        Text(row.cells[column]).font(section == "Rule" ? DS.code : DS.bodyStrong)
                                             .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.middle)
                                             .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                                             .appHelp(row.cells[column])
                                     } else {
-                                        Text(row.cells[column]).font(DS.small)
+                                        Text(row.cells[column]).font(DS.body)
                                             .lineLimit(3).truncationMode(.tail)
                                             .fixedSize(horizontal: false, vertical: true)
                                             .frame(width: (width * shares[column]).rounded(), alignment: .leading)
@@ -208,7 +208,7 @@ struct StructuredConfigEditors: View {
     private func empty(_ title: String, detail: String) -> some View {
         VStack(spacing: 12) {
             Text(title).font(DS.heading)
-            Text(detail).font(DS.small).foregroundStyle(DS.ink2)
+            Text(detail).font(DS.body).foregroundStyle(DS.ink2)
             Button("添加") { edit(nil) }.glassButton(prominent: true)
         }.padding(16)
     }
@@ -378,7 +378,7 @@ struct RuleConfigSheet: View {
                         if count > 0 { categoryRow(category, count: count) }
                     }
                     if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
-                        Text("没有匹配的类型").font(DS.small).foregroundStyle(DS.ink3)
+                        Text("没有匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
                             .frame(maxWidth: .infinity).padding(.vertical, 20)
                     }
                 }
@@ -405,13 +405,13 @@ struct RuleConfigSheet: View {
                 IconTile(symbol: category.icon, on: on, size: 26).frame(width: 26, height: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(L(category.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink)
+                        Text(L(category.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(DS.ink)
                         Spacer(minLength: 4)
                         if !typeQuery.isEmpty || count > 1 {
-                            Text(verbatim: "\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                            Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                         }
                     }
-                    Text(L(category.detail)).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(L(category.detail)).font(DS.footnote).foregroundStyle(DS.ink3)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -432,7 +432,7 @@ struct RuleConfigSheet: View {
                     let on = kind?.id == item.id
                     Button { choose(item) } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L(item.title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1)
+                            Text(L(item.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(DS.ink).lineLimit(1)
                             Text(verbatim: item.id).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1)
                         }
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -484,8 +484,8 @@ struct RuleConfigSheet: View {
                                 RuleTypeTag(type: kind.id)
                             }
                         }
-                        Text(L(kind.summary)).font(DS.labelStrong).foregroundStyle(DS.ink)
-                        Text(L(kind.detail)).font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                        Text(L(kind.summary)).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                        Text(L(kind.detail)).font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 section("匹配内容") { valueEditor(kind) }
@@ -509,7 +509,7 @@ struct RuleConfigSheet: View {
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
                     TextField("", text: otherOptions).textFieldStyle(.sheetCode)
-                    Text("配置里已有的附加参数，原样保留").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("配置里已有的附加参数，原样保留").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             if isNew && kind?.id != "FINAL" {
@@ -517,12 +517,12 @@ struct RuleConfigSheet: View {
                     GlassSegmented(options: [(false, L("最终规则之前"), nil), (true, L("规则开头"), nil)], selection: $atTop)
                         .frame(width: 300)
                     Text(atTop ? "排在第一条，先于所有已有规则" : "排在已有规则之后、最终规则之前")
-                        .font(DS.caption).foregroundStyle(DS.ink3)
+                        .font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             Divider().overlay(DS.hairline)
             section("将写入配置") {
-                Text(verbatim: preview).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled)
+                Text(verbatim: preview).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled)
                     .lineLimit(3).truncationMode(.middle)
                     .padding(.horizontal, 12).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -547,7 +547,7 @@ struct RuleConfigSheet: View {
     @ViewBuilder private func valueEditor(_ kind: RuleKind) -> some View {
         switch kind.input {
         case .none:
-            Text("不需要填写：匹配前面所有规则都没有命中的请求").font(DS.small).foregroundStyle(DS.ink2)
+            Text("不需要填写：匹配前面所有规则都没有命中的请求").font(DS.body).foregroundStyle(DS.ink2)
         case .app:
             appRow.padding(12).groupedCard()
             problemLine
@@ -570,7 +570,7 @@ struct RuleConfigSheet: View {
                 HStack(spacing: 8) {
                     PublicRuleSetMenu { rule.value = $0 }
                     if let set = PublicRuleSet.named(rule.value) {
-                        Text(verbatim: set.name).font(DS.caption).foregroundStyle(DS.ink2)
+                        Text(verbatim: set.name).font(DS.footnote).foregroundStyle(DS.ink2)
                     }
                 }
             }
@@ -579,7 +579,7 @@ struct RuleConfigSheet: View {
 
     @ViewBuilder private var problemLine: some View {
         if !rule.value.isEmpty || kind?.input == .logical, let problem {
-            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.caption).foregroundStyle(DS.fail)
+            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.footnote).foregroundStyle(DS.fail)
         }
     }
 
@@ -604,7 +604,7 @@ struct RuleConfigSheet: View {
             if kind.id != "NOT" {
                 Divider().opacity(0.6)
                 Button { conditions.append(RuleKind.Condition()) } label: { Label("添加条件", systemImage: "plus") }
-                    .buttonStyle(.plain).font(DS.smallStrong).foregroundStyle(DS.accent).padding(.vertical, 12)
+                    .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent).padding(.vertical, 12)
             }
         }
         .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).groupedCard()
@@ -625,7 +625,7 @@ struct RuleConfigSheet: View {
             .frame(width: 320, alignment: .leading)
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
                    : groups.contains(rule.policy) ? "交给策略组，由它选择节点" : "固定使用这个节点"))
-                .font(DS.caption).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink3)
         }
     }
 
@@ -670,7 +670,7 @@ struct ExampleChips: View {
     let pick: (String) -> Void
     var body: some View {
         HStack(spacing: 8) {
-            Text("示例").font(DS.caption).foregroundStyle(DS.ink3)
+            Text("示例").font(DS.footnote).foregroundStyle(DS.ink3)
             ForEach(examples, id: \.self) { example in
                 Button { pick(example) } label: {
                     Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
@@ -691,12 +691,12 @@ extension RuleConfigSheet {
             if let url {
                 Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: AppNames.appName(at: url)).font(DS.label)
-                    Text(verbatim: rule.value).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(verbatim: AppNames.appName(at: url)).font(DS.body)
+                    Text(verbatim: rule.value).font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             } else {
                 IconTile(symbol: "app.dashed", size: 28)
-                Text(rule.value.isEmpty ? "未选择应用" : "本机未安装 · \(rule.value)").font(DS.small).foregroundStyle(DS.ink3)
+                Text(rule.value.isEmpty ? "未选择应用" : "本机未安装 · \(rule.value)").font(DS.body).foregroundStyle(DS.ink3)
             }
             Spacer()
             Button(rule.value.isEmpty ? "选择应用…" : "更换…") { pickingApp = true }.glassButton()

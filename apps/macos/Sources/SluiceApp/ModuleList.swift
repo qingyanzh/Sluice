@@ -360,11 +360,11 @@ private struct ModuleCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(entry.name).font(DS.heading).lineLimit(1)
-                        if let title = status?.title, title != entry.name { Text(title).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1) }
+                        if let title = status?.title, title != entry.name { Text(title).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1) }
                         StatusBadge(text: state.0, tone: state.1)
                     }
                     Text(entry.isRemote ? (URL(string: entry.location)?.host ?? entry.location) : entry.location)
-                        .font(DS.small).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
                 Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
@@ -381,7 +381,7 @@ private struct ModuleCard: View {
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
             if let description = status?.description, !description.isEmpty {
-                Text(description).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(description).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             let arguments = status?.arguments ?? []
             if !arguments.isEmpty {
@@ -391,7 +391,7 @@ private struct ModuleCard: View {
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn)
-                    Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
@@ -399,7 +399,7 @@ private struct ModuleCard: View {
                     Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(DS.ink3)
-                            Text(String(format: L("已忽略 %lld 行，其余照常生效"), ignored.count)).font(DS.small).foregroundStyle(DS.ink2)
+                            Text(String(format: L("已忽略 %lld 行，其余照常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
                             Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink3)
                         }
                     }.buttonStyle(.plain)
@@ -413,7 +413,7 @@ private struct ModuleCard: View {
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? DS.fail : DS.ink3)
-                    Text(message).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(message).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -458,9 +458,9 @@ struct AddModuleSheet: View {
             }
             if let preview {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(preview.title ?? L("未命名模块")).font(DS.smallStrong)
-                    if let description = preview.description { Text(description).font(DS.small).foregroundStyle(DS.ink2) }
-                    Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.small).foregroundStyle(DS.ink3)
+                    Text(preview.title ?? L("未命名模块")).font(DS.bodyStrong)
+                    if let description = preview.description { Text(description).font(DS.body).foregroundStyle(DS.ink2) }
+                    Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.body).foregroundStyle(DS.ink3)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -525,7 +525,7 @@ struct ModuleArgumentsSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块中的 {{{名称}}}，留空则使用模块的默认值"))
             if declared.isEmpty {
-                Text("这个模块没有声明参数").font(DS.small).foregroundStyle(DS.ink2)
+                Text("这个模块没有声明参数").font(DS.body).foregroundStyle(DS.ink2)
             }
             ForEach(declared, id: \.self) { argument in
                 SheetField(label: argument[0], prompt: argument.count > 1 && !argument[1].isEmpty ? argument[1] : L("留空使用默认值"),

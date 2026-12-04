@@ -95,7 +95,7 @@ struct ProfileSwitcher: View {
                             Text(statusLine).lineLimit(1).fixedSize()
                             Text(stateText).lineLimit(1)
                         }
-                        .font(DS.caption).foregroundStyle(DS.ink3)
+                        .font(DS.footnote).foregroundStyle(DS.ink3)
                     }
                 }
                 .layoutPriority(1)
@@ -152,8 +152,8 @@ struct ProfileSwitcher: View {
                         PopoverRow(enabled: name != active && core.canChangeProfile, action: { open = false; request(name) }) {
                             ProfileBadge(kind: core.profileKinds[name] ?? .custom, size: 24)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(name).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
-                                Text((core.profileKinds[name] ?? .custom).caption).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                                Text(name).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
+                                Text((core.profileKinds[name] ?? .custom).caption).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                             }
                             Spacer(minLength: 8)
                             if core.switchingProfile == name { ProgressView().controlSize(.small) }
@@ -166,12 +166,12 @@ struct ProfileSwitcher: View {
             Divider().padding(.vertical, 8)
             PopoverRow(enabled: true, action: { open = false; creating = .smart }) {
                 Image(systemName: "plus").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent).frame(width: 24)
-                Text("新建配置…").font(DS.label).foregroundStyle(DS.ink)
+                Text("新建配置…").font(DS.body).foregroundStyle(DS.ink)
                 Spacer()
             }
             PopoverRow(enabled: true, action: { open = false; withAnimation(DS.spring) { pane = .profile } }) {
                 Image(systemName: "folder").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 24)
-                Text("管理配置…").font(DS.label).foregroundStyle(DS.ink)
+                Text("管理配置…").font(DS.body).foregroundStyle(DS.ink)
                 Spacer()
             }
         }

@@ -96,20 +96,20 @@ struct ActivityView: View {
         return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color,
                              action: ("在请求页查看", "arrow.up.forward", { pane = .requests })) {
             if let waiting = waiting(for: "连接") {
-                Text(waiting).font(DS.small).foregroundStyle(DS.ink2)
+                Text(waiting).font(DS.body).foregroundStyle(DS.ink2)
             } else if total == 0 {
-                Text("暂无活动连接").font(DS.small).foregroundStyle(DS.ink2)
+                Text("暂无活动连接").font(DS.body).foregroundStyle(DS.ink2)
             } else {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(verbatim: "\(total)").font(DS.figureMedium).monospacedDigit().liveFigure(Double(total))
-                    Text("个连接").font(DS.small).foregroundStyle(DS.ink2)
+                    Text(verbatim: "\(total)").font(DS.figure).monospacedDigit().liveFigure(Double(total))
+                    Text("个连接").font(DS.body).foregroundStyle(DS.ink2)
                 }
                 Spacer(minLength: 8)
                 ForEach(routes, id: \.0) { name, count, color in
                     HStack(spacing: 4) {
                         Circle().fill(color).frame(width: 6, height: 6)
-                        Text(L(name)).font(DS.caption).foregroundStyle(DS.ink2)
+                        Text(L(name)).font(DS.footnote).foregroundStyle(DS.ink2)
                         Text(verbatim: "\(count)").font(DS.captionStrong.monospacedDigit()).liveFigure(Double(count))
                     }
                 }
@@ -132,11 +132,11 @@ struct ActivityView: View {
                 ForEach(Array(apps.enumerated()), id: \.element.key) { index, app in
                     HStack(spacing: DS.gap) {
                         Image(nsImage: AppNames.icon(app.key)).resizable().frame(width: 18, height: 18)
-                        Text(app.key).font(DS.small).lineLimit(1).truncationMode(.tail)
+                        Text(app.key).font(DS.body).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 8)
                         Text(app.value.down > 0 ? "↓ " + formatBytes(Double(app.value.down)) + "/s" : "")
-                            .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
-                        Text("\(app.value.count)").font(DS.smallStrong.monospacedDigit())
+                            .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text("\(app.value.count)").font(DS.bodyStrong.monospacedDigit())
                             .frame(minWidth: 24, alignment: .trailing)
                     }
                     .padding(.vertical, 4)
@@ -186,7 +186,7 @@ struct DashboardCard<Content: View>: View {
             HStack(spacing: 8) {
                 CardTitle(text: title, icon: icon, tint: tint)
                 Spacer(minLength: 8)
-                if !note.isEmpty { Text(note).font(DS.caption).monospacedDigit().foregroundStyle(DS.ink3)
+                if !note.isEmpty { Text(note).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                     .fixedSize(horizontal: false, vertical: true) }
                 if let action {
                     Button(L(action.title), systemImage: action.icon, action: action.perform)
@@ -241,7 +241,7 @@ struct TrafficCard: View {
         let peak = history.map { max($0.up, $0.down) }.max() ?? 0
         DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: waiting == nil && peak > 0 ? String(format: L("峰值 %@"), peakText) : "") {
             if let waiting {
-                Text(waiting).font(DS.small).foregroundStyle(DS.ink2)
+                Text(waiting).font(DS.body).foregroundStyle(DS.ink2)
                 Spacer(minLength: 0)
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -274,7 +274,7 @@ struct TrafficCard: View {
                 .overlay {
                     // While running, the line under the chart already says nothing is moving.
                     if !running {
-                        Text("启动后显示实时流量").font(DS.small).foregroundStyle(DS.ink3)
+                        Text("启动后显示实时流量").font(DS.body).foregroundStyle(DS.ink3)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -304,10 +304,10 @@ struct TrafficCard: View {
         HStack(spacing: 8) {
             if let topApp {
                 Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
-                Text(topApp.name).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
-                Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+                Text(topApp.name).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
             } else {
-                Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.caption).foregroundStyle(DS.ink3)
+                Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.footnote).foregroundStyle(DS.ink3)
             }
         }
     }
@@ -316,9 +316,9 @@ struct TrafficCard: View {
         HStack(spacing: 8) {
             if let proxyShare {
                 Circle().fill(DS.accent).frame(width: 6, height: 6)
-                Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                 Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
-                Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -336,16 +336,16 @@ struct TrafficCard: View {
         let number = value.formatted.number, unit = value.formatted.unit + "/s"
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(number).font(DS.figureMedium).liveFigure(Double(number) ?? 0).fixedSize(horizontal: true, vertical: false)
-                Text(unit).font(DS.labelStrong).foregroundStyle(DS.ink2)
+                Text(number).font(DS.figure).liveFigure(Double(number) ?? 0).fixedSize(horizontal: true, vertical: false)
+                Text(unit).font(DS.bodyStrong).foregroundStyle(DS.ink2)
             }
             .lineLimit(1).minimumScaleFactor(0.8)
             .animation(.easeOut(duration: 0.25), value: number)
             HStack(spacing: 4) {
                 Circle().fill(color).frame(width: 8, height: 8)
-                Text(title).font(DS.small).foregroundStyle(DS.ink2)
+                Text(title).font(DS.body).foregroundStyle(DS.ink2)
                 if let total {
-                    Text("· 本次 " + formatBytes(Double(total))).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text("· 本次 " + formatBytes(Double(total))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
             .lineLimit(1).minimumScaleFactor(0.8)

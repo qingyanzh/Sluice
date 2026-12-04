@@ -104,13 +104,13 @@ private struct GlobalOutboundPicker: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text("全局出口").font(DS.label).foregroundStyle(DS.ink2)
+            Text("全局出口").font(DS.body).foregroundStyle(DS.ink2)
             Button { filter = ""; presented = true } label: {
                 HStack(spacing: 12) {
                     Text(MenuPolicyPresentation.optionLabel(route.selected))
-                        .font(DS.labelStrong).lineLimit(1).truncationMode(.middle)
+                        .font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
-                    Image(systemName: "chevron.up.chevron.down").font(DS.caption).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.up.chevron.down").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 .padding(.horizontal, 12).frame(height: 32)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,7 +132,7 @@ private struct GlobalOutboundPicker: View {
                     Image(systemName: "arrow.up.right.circle").font(DS.heading).foregroundStyle(DS.accent)
                     Text("全局出口").font(DS.heading).foregroundStyle(DS.ink)
                     Spacer()
-                    Text("\(options.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text("\(options.count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .quietPanel(in: Capsule())
                 }
@@ -144,7 +144,7 @@ private struct GlobalOutboundPicker: View {
                             .buttonStyle(InlineIconStyle()).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
                     }
                 }
-                .font(DS.label).padding(.horizontal, 12).frame(height: 32)
+                .font(DS.body).padding(.horizontal, 12).frame(height: 32)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 Divider().overlay(DS.hairline)
                 ScrollView {
@@ -154,7 +154,7 @@ private struct GlobalOutboundPicker: View {
                                 select(name); presented = false
                             }
                         }
-                        if options.isEmpty { Text("没有匹配的节点").font(DS.small).foregroundStyle(DS.ink3).padding() }
+                        if options.isEmpty { Text("没有匹配的节点").font(DS.body).foregroundStyle(DS.ink3).padding() }
                     }
                 }.scrollBarRoom()
             }.padding(16).frame(width: 420, height: 380).background(DS.surface)
@@ -176,10 +176,10 @@ private struct GlobalOutboundOption: View {
                 Image(systemName: name == "DIRECT" ? "arrow.up.right" : "globe.asia.australia")
                     .font(DS.iconGlyph).foregroundStyle(selected ? DS.accent : DS.iconRest)
                     .frame(width: 24, height: 28)
-                Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.labelStrong : DS.label)
+                Text(MenuPolicyPresentation.optionLabel(name)).font(selected ? DS.bodyStrong : DS.body)
                     .foregroundStyle(DS.ink).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
-                Image(systemName: "checkmark.circle.fill").font(DS.label).foregroundStyle(DS.accent)
+                Image(systemName: "checkmark.circle.fill").font(DS.body).foregroundStyle(DS.accent)
                     .opacity(selected ? 1 : 0)
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -234,8 +234,8 @@ struct PolicyView: View {
                         Button { withAnimation(DS.spring) { showUnused.toggle() } } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "chevron.right").rotationEffect(.degrees(showUnused || !filter.isEmpty ? 90 : 0))
-                                Text("未被规则引用的组").font(DS.labelStrong)
-                                Text("\(unused.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                                Text("未被规则引用的组").font(DS.bodyStrong)
+                                Text("\(unused.count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                                 Spacer()
                             }.contentShape(Rectangle())
                         }
@@ -383,7 +383,7 @@ struct PolicyView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: mode.icon).font(DS.footnote).fontWeight(.medium)
-                Text(LocalizedStringKey(mode.title)).font(DS.labelStrong)
+                Text(LocalizedStringKey(mode.title)).font(DS.bodyStrong)
                 Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
             }
             .foregroundStyle(DS.ink)
@@ -437,7 +437,7 @@ struct PolicyView: View {
                 outboundPath(path)
             }
             Text(core.state != .running ? "内核未启动，可先编辑策略组和测速" : mode == .direct ? "直接连接模式不经过策略组" : mode == .global ? "全局模式：所有流量经所选全局出口" : "未命中专用规则的流量使用默认出口")
-                .font(DS.small).heroSecondary()
+                .font(DS.body).heroSecondary()
         }
         // The conclusion sits on the page (template A): no card around it.
         .modifier(ExecutionSurface(card: !finderStyle))
@@ -451,7 +451,7 @@ struct PolicyView: View {
                 HStack(spacing: 8) {
                     if index > 0 { Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(hero ? Color.white.opacity(0.6) : DS.ink3) }
                     Text(subscriptionShortLabel(step))
-                        .font((exit ? DS.labelStrong : DS.label))
+                        .font((exit ? DS.bodyStrong : DS.body))
                         .foregroundStyle(hero ? (exit ? Color(red: 0.30, green: 0.20, blue: 0.75) : .white) : (exit ? DS.accent : .primary))
                         .lineLimit(1).truncationMode(.middle)
                         .padding(.horizontal, 12).frame(height: 26)
@@ -568,16 +568,16 @@ private struct PolicyReferencesSheet: View {
                     SheetChoice(value: "PROCESS-NAME", title: "进程名称"),
                 ])
                 SheetField(label: "匹配值", prompt: usage.ruleType == "PROCESS-NAME" ? "例如 Safari" : "例如 example.com", text: $usage.value)
-                Text("规则插入在 FINAL 之前，只处理匹配的请求").font(DS.small).foregroundStyle(DS.ink2)
+                Text("规则插入在 FINAL 之前，只处理匹配的请求").font(DS.body).foregroundStyle(DS.ink2)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(request.organization.chain(from: request.name).map(subscriptionNodeLabel).joined(separator: " → ")).font(DS.label).textSelection(.enabled)
+                        Text(request.organization.chain(from: request.name).map(subscriptionNodeLabel).joined(separator: " → ")).font(DS.body).textSelection(.enabled)
                         let rules = request.organization.ruleReferences(to: request.name)
                         let parents = request.organization.parentReferences(to: request.name)
-                        if rules.isEmpty && parents.isEmpty { Text("此组尚未被规则或其他组引用，不承载流量").font(DS.small).foregroundStyle(DS.ink2) }
-                        ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.small) }
-                        ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.small) }
+                        if rules.isEmpty && parents.isEmpty { Text("此组尚未被规则或其他组引用，不承载流量").font(DS.body).foregroundStyle(DS.ink2) }
+                        ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.body) }
+                        ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.body) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.scrollBarRoom().frame(minHeight: 180, maxHeight: .infinity)
             }

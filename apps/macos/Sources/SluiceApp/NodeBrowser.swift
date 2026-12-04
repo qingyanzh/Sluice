@@ -304,7 +304,7 @@ struct NodesView: View {
                     .frame(minWidth: 90, idealWidth: 200, maxWidth: 240)
                 if visible.count != allRecords.count {
                     // Only while a search or a source narrows the list; the header has the total.
-                    Text(String(format: L("显示 %lld 个"), visible.count)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
+                    Text(String(format: L("显示 %lld 个"), visible.count)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1).fixedSize()
                 }
                 Spacer(minLength: 8)
                 actions(allRecords)
@@ -316,7 +316,7 @@ struct NodesView: View {
                            action: ("调整范围", { scopeProfile = profile }))
                     .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
-            if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.small).padding(.bottom, 8) }
+            if core.loadingCatalog { ProgressView("正在读取订阅节点…").font(DS.body).padding(.bottom, 8) }
             if let loadError = loadError ?? core.catalogError {
                 ErrorText(raw: loadError).alertCard(tone: DS.fail).padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
@@ -594,9 +594,9 @@ struct NodeSectionHeader: View {
     private var identity: some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.accent).frame(width: 20)
-            Text(subscriptionNodeLabel(title)).font(DS.labelStrong).foregroundStyle(DS.ink)
+            Text(subscriptionNodeLabel(title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 .lineLimit(1).truncationMode(.middle).appHelp(subscriptionNodeLabel(title))
-            Text("\(nodes.count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+            Text("\(nodes.count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
         }
     }
 
@@ -611,20 +611,20 @@ struct NodeSectionHeader: View {
                 }
             }
             .labelStyle(NodeDotLabelStyle())
-            .font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+            .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
         }
     }
 
     @ViewBuilder private var quota: some View {
         if let status, let fraction = status.usedFraction {
-            Text(plan(status, fraction)).font(DS.caption.monospacedDigit())
+            Text(plan(status, fraction)).font(DS.footnote.monospacedDigit())
                 .foregroundStyle(fraction >= 0.9 ? DS.warn : DS.ink2)
             Capsule().fill(DS.quotaTrack).frame(width: 72, height: 4)
                 .overlay(alignment: .leading) {
                     Capsule().fill(fraction >= 0.9 ? DS.warn : DS.accent).frame(width: max(4, 72 * fraction), height: 4)
                 }
         } else if let date = status?.expiryDate {
-            Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.caption).foregroundStyle(DS.ink2)
+            Text(date.formatted(.dateTime.year().month().day()) + L(" 到期")).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 
@@ -670,9 +670,9 @@ struct NodeBrowserRow: View {
     private var line: some View {
         HStack(spacing: 12) {
             NodeRegionMark(node: node)
-            Text(node.displayName).font(DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+            Text(node.displayName).font(DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(node.kind.uppercased()).font(DS.tag).tracking(0.2).foregroundStyle(DS.ink3).lineLimit(1)
+            Text(node.kind.uppercased()).font(DS.codeSmall).tracking(0.2).foregroundStyle(DS.ink3).lineLimit(1)
                 .fixedSize()
             Group {
                 if node.isSubscription { Color.clear } else { LatencyBadge(latency: latency, testing: testing) }
@@ -714,7 +714,7 @@ struct NodeCountsLine: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(shown == total ? L("\(total) 个节点") : L("显示 \(shown) / \(total) 个节点"))
-                .font(DS.labelStrong).foregroundStyle(DS.ink).monospacedDigit()
+                .font(DS.bodyStrong).foregroundStyle(DS.ink).monospacedDigit()
             if counts.normal + counts.slow + counts.failed > 0 {
                 verdict(L("正常"), counts.normal, DS.ok)
                 if counts.slow > 0 { verdict(L("偏慢"), counts.slow, DS.warn) }
@@ -725,7 +725,7 @@ struct NodeCountsLine: View {
             }
             Spacer(minLength: 0)
         }
-        .font(DS.label).monospacedDigit()
+        .font(DS.body).monospacedDigit()
     }
     private func verdict(_ word: String, _ count: Int, _ tone: Color) -> some View {
         HStack(spacing: 4) {
@@ -792,8 +792,8 @@ struct NodeRegionFilter: View {
         let on = selection == code
         return Button { withAnimation(DS.spring) { selection = code } } label: {
             HStack(spacing: 4) {
-                Text(title).font(DS.small)
-                Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(on ? DS.accent : DS.ink3)
+                Text(title).font(DS.body)
+                Text("\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(on ? DS.accent : DS.ink3)
             }
             .foregroundStyle(on ? DS.accent : DS.ink2)
             // The system control height and title size, level with the menus in its row.
@@ -858,12 +858,12 @@ struct NodeDetailSheet: View {
                 } else {
                     row(node.canDelete ? "传输方式" : "来源", node.transport)
                     HStack {
-                        Text("最近延迟").font(DS.label).foregroundStyle(DS.ink2)
+                        Text("最近延迟").font(DS.body).foregroundStyle(DS.ink2)
                         Spacer(minLength: 16)
                         LatencyBadge(latency: core.nodeLatencies[node.reference] ?? latency, testing: core.isTesting(node: node.reference))
                     }
                     HStack {
-                        Text("近 24 小时可用率").font(DS.label).foregroundStyle(DS.ink2)
+                        Text("近 24 小时可用率").font(DS.body).foregroundStyle(DS.ink2)
                         Spacer(minLength: 16)
                         NodeQualityBadge(node: node.reference)
                     }
@@ -873,7 +873,7 @@ struct NodeDetailSheet: View {
                     row("响应延迟", result.latencyMs.map { "\($0) ms" } ?? "—")
                     if let outbound = result.outbound {
                         HStack(alignment: .firstTextBaseline) {
-                            Text("实际出站").font(DS.label).foregroundStyle(DS.ink2)
+                            Text("实际出站").font(DS.body).foregroundStyle(DS.ink2)
                             Spacer(minLength: 16)
                             OutboundTag(name: outbound)
                         }
@@ -889,10 +889,10 @@ struct NodeDetailSheet: View {
             if node.external != nil {
                 Text(core.networkExtensionUsed ? L("当前用系统扩展接管网络，系统扩展不能启动程序；外部程序节点需要辅助程序方式")
                      : L("用到这个节点时 Sluice 启动程序，删除节点或 Sluice 退出时结束它；程序的输出在日志里"))
-                    .font(DS.small).foregroundStyle(core.networkExtensionUsed ? DS.warn : DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(core.networkExtensionUsed ? DS.warn : DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Text(node.inLibrary ? L("节点库中的节点由所有配置共用，改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
-                .font(DS.small).foregroundStyle(DS.ink2)
+                .font(DS.body).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
             HStack {
                 if let item = node.libraryItem {
@@ -950,7 +950,7 @@ struct NodeDetailSheet: View {
             Text(title).foregroundStyle(DS.ink2)
             Spacer(minLength: 16)
             Text(value).monospacedDigit().multilineTextAlignment(.trailing).textSelection(.enabled)
-        }.font(DS.label)
+        }.font(DS.body)
     }
 }
 
@@ -1060,7 +1060,7 @@ struct NodeSourceList: View {
             row(.all, icon: "square.grid.2x2", title: L("全部节点"), count: records.count)
             header("订阅")
             if subscriptions.isEmpty {
-                Text("暂无订阅").font(DS.caption).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 8)
+                Text("暂无订阅").font(DS.footnote).foregroundStyle(DS.ink3).padding(.horizontal, 12).padding(.vertical, 8)
             }
             ForEach(subscriptions, id: \.self) { name in
                 let status = core.subscriptions.first { $0.group == name }
@@ -1102,12 +1102,12 @@ struct NodeSourceList: View {
                 Image(systemName: icon).font(DS.footnote).fontWeight(.medium)
                     .foregroundStyle(on ? DS.accent : DS.ink2).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(subscriptionNodeLabel(title)).font(on ? DS.labelStrong : DS.label).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-                    if let detail { Text(detail).font(DS.caption).foregroundStyle(alert ?? DS.ink3).lineLimit(1) }
+                    Text(subscriptionNodeLabel(title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                    if let detail { Text(detail).font(DS.footnote).foregroundStyle(alert ?? DS.ink3).lineLimit(1) }
                 }
                 Spacer(minLength: 4)
                 if let alert, detail == nil { Circle().fill(alert).frame(width: 6, height: 6) }
-                Text("\(count)").font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text("\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
             .padding(.horizontal, 12).frame(minHeight: 30).padding(.vertical, 4)
             .background { if on { RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.selectionFill(onCard: true)) } }

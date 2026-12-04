@@ -305,21 +305,10 @@ enum DS {
     static let micro = Font.system(size: 10, weight: .semibold)
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
 
-    // Former names, now the roles above.
-    static let title = display
-    static let sheetTitle = toolbarTitle
-    static let label = body
-    static let labelStrong = bodyStrong
-    static let small = body
-    static let smallStrong = bodyStrong
-    static let caption = footnote
+    // Derived from the roles: a medium footnote, and numbers read at a glance (digits even).
     static let captionStrong = Font.subheadline.weight(.medium)
-    static let tag = codeSmall
-    static let codeSecondary = codeStrong
-    static let codeField = code
     static let figureSmall = Font.body.weight(.semibold).monospacedDigit()
-    static let figureMedium = display.monospacedDigit()
-    static let figureLarge = display.monospacedDigit()
+    static let figure = display.monospacedDigit()
     /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
     static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
 }
@@ -486,8 +475,8 @@ struct Notice<Actions: View>: View {
             // A notice sits among cards and must not outweigh them: the title is a label, not
             // a heading; the detail says why in one line.
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(DS.labelStrong).foregroundStyle(DS.ink)
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                Text(detail).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             // Buttons take the page's control fill, not the card's: on the tinted surface (and on
@@ -511,10 +500,10 @@ struct ErrorText: View {
         let error = NoticeCatalog.explain(raw)
         VStack(alignment: .leading, spacing: 6) {
             Label(error.title, systemImage: "exclamationmark.triangle.fill")
-                .font(DS.smallStrong).foregroundStyle(DS.fail)
+                .font(DS.bodyStrong).foregroundStyle(DS.fail)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.reason {
-                Text(hint).font(DS.small).foregroundStyle(DS.ink2).padding(.leading, 18)
+                Text(hint).font(DS.body).foregroundStyle(DS.ink2).padding(.leading, 18)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let example, raw.contains("格式不正确") {
@@ -533,10 +522,10 @@ struct ErrorText: View {
             }
             if let detail = error.raw, detail != error.title {
                 DisclosureGroup("详细信息", isExpanded: $open) {
-                    Text(detail).font(DS.codeSecondary).foregroundStyle(DS.ink2)
+                    Text(detail).font(DS.codeStrong).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(DS.caption).foregroundStyle(DS.ink2).padding(.leading, 18)
+                .font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 18)
             }
         }
     }
@@ -563,7 +552,7 @@ struct EmptyState: View {
             Text(title).font(DS.heading).foregroundStyle(DS.ink)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if !detail.isEmpty {
-                Text(detail).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
+                Text(detail).font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
             }
             if action != nil || secondary != nil {
@@ -797,7 +786,7 @@ struct LegacyPrimaryCapsuleStyle: ButtonStyle {
                         .accessibilityHidden(true)
                 }
             }
-                .font(large ? DS.labelStrong : DS.smallStrong)
+                .font(large ? DS.bodyStrong : DS.bodyStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(onHero ? Color.black.opacity(0.85) : .white)
                 .padding(.horizontal, large ? 14 : 12).padding(.vertical, 3)
@@ -855,7 +844,7 @@ struct LegacySecondaryCapsuleStyle: ButtonStyle {
                         .accessibilityHidden(true)
                 }
             }
-                .font(large ? DS.labelStrong : DS.smallStrong)
+                .font(large ? DS.bodyStrong : DS.bodyStrong)
                 .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
                 .foregroundStyle(DS.ink)
                 .padding(.horizontal, compact ? 10 : large ? 18 : 14).padding(.vertical, compact ? 0 : 4)
@@ -893,7 +882,7 @@ struct LegacyTintedCapsuleStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
             configuration.label
-                .font(DS.smallStrong)
+                .font(DS.bodyStrong)
                 .lineLimit(1).fixedSize()
                 .foregroundStyle(enabled ? DS.accent : DS.ink3)
                 .padding(.horizontal, 12)
@@ -923,7 +912,7 @@ struct StatusBadge: View {
             // On a coloured card: white text and dot on a white wash.
             HStack(spacing: 5) {
                 Circle().fill(Color.white).frame(width: 6, height: 6)
-                Text(text).font(DS.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(text).font(DS.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 9).frame(height: 22)
@@ -936,7 +925,7 @@ struct StatusBadge: View {
     private var plain: some View {
         HStack(spacing: 5) {
             Circle().fill(neutral ? DS.ink3.opacity(0.7) : tone).frame(width: 6, height: 6)
-            Text(text).font(DS.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            Text(text).font(DS.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 .contentTransition(.opacity)
         }
         .foregroundStyle(neutral ? DS.ink2 : tone)

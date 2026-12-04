@@ -188,11 +188,11 @@ struct RouteChain: View {
         let content = HStack(alignment: .top, spacing: 8) {
             Image(systemName: step.icon).font(DS.body).foregroundStyle(DS.ink2).frame(width: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.label).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(step.label).font(DS.footnote).foregroundStyle(DS.ink3)
                 HStack(spacing: 4) {
                     if let verdict = step.verdict, step.value != "—" { Circle().fill(verdict.color).frame(width: 7, height: 7) }
                     Text(step.value)
-                        .font(step.prominent ? DS.display.monospacedDigit() : DS.labelStrong)
+                        .font(step.prominent ? DS.display.monospacedDigit() : DS.bodyStrong)
                         .foregroundStyle(step.dimmed ? DS.ink3 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : Color.primary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     if let copy = step.copy {
@@ -201,10 +201,10 @@ struct RouteChain: View {
                     }
                 }
                 if let detail = step.detail {
-                    Text(detail).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                    Text(detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                 }
                 if let extra = step.extra {
-                    Text(extra).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                    Text(extra).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                 }
             }
             Spacer(minLength: 0)
@@ -243,7 +243,7 @@ private struct RouteChoiceLink<Label: View>: View {
                                     HStack(spacing: 8) {
                                         Image(systemName: "checkmark").font(DS.footnote.weight(.semibold))
                                             .foregroundStyle(DS.accent).opacity(step.chosen == choice ? 1 : 0)
-                                        Text(step.choiceLabel(choice)).font(DS.small).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                                        Text(step.choiceLabel(choice)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                                         Spacer(minLength: 0)
                                     }
                                     .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
@@ -371,12 +371,12 @@ struct ConclusionHeader<Actions: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.title).font(DS.display)
                     .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                Text(summary.basis).font(DS.small).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                Text(summary.basis).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                 // Only when the user has something to do: what the buttons cannot say, then them.
                 if let next = summary.next {
                     AdaptiveToolbar(spacing: 8) {
                         Circle().fill(summary.verdict == .neutral ? DS.ink3 : summary.verdict.color).frame(width: 7, height: 7)
-                        Text(next).font(DS.small).foregroundStyle(DS.ink).lineLimit(2)
+                        Text(next).font(DS.body).foregroundStyle(DS.ink).lineLimit(2)
                         actions.padding(.leading, 4)
                     }
                     .padding(.top, 8)

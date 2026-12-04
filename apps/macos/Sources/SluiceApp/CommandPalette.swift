@@ -205,14 +205,14 @@ struct CommandPalette: View {
                         .onKeyPress(.downArrow) { move(1, in: results); return .handled }
                         .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
                         .onExitCommand { close() }
-                    Text("esc").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("esc").font(DS.footnote).foregroundStyle(DS.ink3)
                         .padding(.horizontal, 8).frame(height: 20)
                         .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }
                 .padding(.horizontal, 16).frame(height: 44)
                 Divider().opacity(0.6)
                 if results.isEmpty {
-                    Text("没有匹配的结果").font(DS.small).foregroundStyle(DS.ink3)
+                    Text("没有匹配的结果").font(DS.body).foregroundStyle(DS.ink3)
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                 } else {
                     ScrollViewReader { proxy in
@@ -220,7 +220,7 @@ struct CommandPalette: View {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
                                     if index == 0 || results[index - 1].section != command.section {
-                                        Text(command.sectionTitle).font(DS.caption.weight(.medium)).foregroundStyle(DS.ink3)
+                                        Text(command.sectionTitle).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink3)
                                             .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 12).padding(.bottom, 2)
                                     }
                                     row(command, on: index == highlighted)
@@ -242,7 +242,7 @@ struct CommandPalette: View {
                 HStack(spacing: 12) {
                     hint("↑↓", "选择"); hint("↩", "执行"); hint("esc", "关闭")
                     Spacer()
-                    Text("⌘K").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("⌘K").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 .padding(.horizontal, 12).frame(height: 30)
             }
@@ -283,13 +283,13 @@ struct CommandPalette: View {
             Image(systemName: command.icon).font(DS.iconGlyph)
                 .foregroundStyle(on ? DS.accent : DS.iconRest).frame(width: 24, height: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Text(command.title).font(DS.labelStrong).foregroundStyle(DS.ink).lineLimit(1)
+                Text(command.title).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {
-                    Text(command.subtitle).font(DS.caption).foregroundStyle(DS.ink2).lineLimit(1)
+                    Text(command.subtitle).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
-            if on { Image(systemName: "return").font(DS.caption).foregroundStyle(DS.ink3) }
+            if on { Image(systemName: "return").font(DS.footnote).foregroundStyle(DS.ink3) }
         }
         .padding(.horizontal, 12).frame(height: 36)
         .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -300,10 +300,10 @@ struct CommandPalette: View {
 
     private func hint(_ key: String, _ label: String) -> some View {
         HStack(spacing: 4) {
-            Text(key).font(DS.caption).foregroundStyle(DS.ink2)
+            Text(key).font(DS.footnote).foregroundStyle(DS.ink2)
                 .padding(.horizontal, 4).frame(height: 18)
                 .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            Text(label).font(DS.caption).foregroundStyle(DS.ink2)
+            Text(label).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 

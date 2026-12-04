@@ -84,7 +84,7 @@ struct SettingsRow<Controls: View>: View {
             IconTile(symbol: icon, size: 26)
                 .scaleEffect(hovering ? 1.06 : 1)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(DS.labelStrong)
+                Text(title).font(DS.bodyStrong)
                 if let status {
                     // The state, then why or what to do, wrapping to a second line rather than
                     // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
@@ -95,9 +95,9 @@ struct SettingsRow<Controls: View>: View {
                          + Text(detail.isEmpty ? "" : " · " + L(detail)).foregroundColor(DS.ink2))
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(DS.small)
+                    .font(DS.body)
                 } else if !detail.isEmpty {
-                    Text(detail).font(DS.small).foregroundStyle(DS.ink2)
+                    Text(detail).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }.frame(minWidth: 130, idealWidth: 130, maxWidth: .infinity, alignment: .leading)
@@ -179,7 +179,7 @@ struct DesktopCardsSettingsCard: View {
                 row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
             }
             Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
-                .font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
+                .font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16).padding(.bottom, 12)
         }.tint(DS.accent)
     }
@@ -414,7 +414,7 @@ struct SettingsWindow: View {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
                     QuietTextField(text: $query, prompt: Text(L("搜索设置")), focus: $searching)
-                        .textFieldStyle(.plain).font(DS.small)
+                        .textFieldStyle(.plain).font(DS.body)
                         .onSubmit { if let first = listed.first { stored = first.rawValue } }
                         .task {
                             // The window opens on its settings, not in a field with a blinking caret.
@@ -437,7 +437,7 @@ struct SettingsWindow: View {
                     VStack(spacing: 4) {
                         ForEach(listed, id: \.self) { row($0) }
                         if listed.isEmpty {
-                            Text("没有匹配的设置").font(DS.small).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
+                            Text("没有匹配的设置").font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
                         }
                     }
                     .padding(.horizontal, 12).padding(.bottom, 12)
@@ -544,8 +544,8 @@ struct SettingsPaneContent: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.sectionGap) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(L(pane.title)).font(DS.sheetTitle).foregroundStyle(DS.ink)
-                    Text(L(pane.detail)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                    Text(L(pane.title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
+                    Text(L(pane.detail)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 if pane == .appearance {
                     AppearancePicker()
@@ -575,7 +575,7 @@ struct AppearancePicker: View {
                             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
                                 .strokeBorder(on ? DS.accent : DS.hairline, lineWidth: on ? 2.5 : 0.75))
                             .shadow(color: .black.opacity(on ? 0.12 : 0.05), radius: on ? 6 : 3, y: 2)
-                        Text(L(item.title)).font(on ? DS.smallStrong : DS.small).foregroundStyle(on ? DS.ink : DS.ink2)
+                        Text(L(item.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(on ? DS.ink : DS.ink2)
                     }
                     .contentShape(Rectangle())
                 }

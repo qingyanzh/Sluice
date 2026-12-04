@@ -138,7 +138,7 @@ struct NodeQualityBadge: View {
         let day = history.ledger.summary(node, hours: 24, now: Date())
         if let availability = day.availability {
             Text(String(format: L("24 小时 %lld%%"), Int((availability * 100).rounded())))
-                .font(DS.small.monospacedDigit())
+                .font(DS.body.monospacedDigit())
                 .foregroundStyle(availability >= 0.95 ? DS.ink3 : availability >= 0.8 ? DS.warn : DS.fail)
                 .onHover { showing = $0 }
                 .solidPopover(isPresented: $showing, arrowEdge: .bottom) { NodeQualityDetail(node: node, ledger: history.ledger) }
@@ -153,20 +153,20 @@ struct NodeQualityDetail: View {
     var body: some View {
         let days = ledger.daily(node, days: 14, now: Date())
         VStack(alignment: .leading, spacing: 8) {
-            Text(node).font(DS.label)
-            Text("近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）").font(DS.small).foregroundStyle(DS.ink2)
+            Text(node).font(DS.body)
+            Text("近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）").font(DS.body).foregroundStyle(DS.ink2)
             ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
                 HStack(spacing: 8) {
-                    Text(entry.day.formatted(.dateTime.month().day())).font(DS.small.monospacedDigit()).frame(width: 52, alignment: .leading)
+                    Text(entry.day.formatted(.dateTime.month().day())).font(DS.body.monospacedDigit()).frame(width: 52, alignment: .leading)
                     if let availability = entry.summary.availability {
                         GeometryReader { geometry in
                             Capsule().fill(availability >= 0.95 ? DS.ok : availability >= 0.8 ? DS.warn : DS.fail)
                                 .frame(width: max(2, geometry.size.width * availability))
                         }.frame(width: 120, height: 6)
-                        Text("\(Int((availability * 100).rounded()))%").font(DS.small.monospacedDigit()).frame(width: 40, alignment: .trailing)
-                        Text(entry.summary.averageMs.map { "\($0) ms" } ?? "—").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
+                        Text("\(Int((availability * 100).rounded()))%").font(DS.body.monospacedDigit()).frame(width: 40, alignment: .trailing)
+                        Text(entry.summary.averageMs.map { "\($0) ms" } ?? "—").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                     } else {
-                        Text("没有测速").font(DS.small).foregroundStyle(DS.ink3)
+                        Text("没有测速").font(DS.body).foregroundStyle(DS.ink3)
                     }
                 }
             }

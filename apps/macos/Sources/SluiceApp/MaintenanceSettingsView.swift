@@ -45,7 +45,7 @@ struct UpdateSettingsCard: View {
             }
             if updater.sessionInProgress { Text("软件更新正在进行，请查看更新窗口") }
         }
-        .font(DS.caption).foregroundStyle(DS.ink3)
+        .font(DS.footnote).foregroundStyle(DS.ink3)
     }
 }
 
@@ -108,7 +108,7 @@ struct DiagnosticsSettingsCard: View {
             case .exporting:
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text("正在收集并打包诊断信息…").font(DS.label).foregroundStyle(DS.ink2)
+                    Text("正在收集并打包诊断信息…").font(DS.body).foregroundStyle(DS.ink2)
                 }
                 .accessibilityElement(children: .combine)
             case .exported(let file):
@@ -133,8 +133,8 @@ struct DiagnosticsSettingsCard: View {
             case .failed(let message):
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("导出失败").font(DS.labelStrong)
-                        Text(message).font(DS.small).textSelection(.enabled)
+                        Text("导出失败").font(DS.bodyStrong)
+                        Text(message).font(DS.body).textSelection(.enabled)
                     }
                 } icon: {
                     Image(systemName: "exclamationmark.triangle")
@@ -163,9 +163,9 @@ struct DiagnosticsSettingsCard: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok).frame(width: 30).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                Text("已导出 · \(file.lastPathComponent)").font(DS.label).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)
+                Text("已导出 · \(file.lastPathComponent)").font(DS.body).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(file.deletingLastPathComponent().path).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(file.deletingLastPathComponent().path).font(DS.footnote).foregroundStyle(DS.ink3)
                     .lineLimit(1).truncationMode(.middle).appHelp(file.path)
             }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
@@ -194,9 +194,9 @@ struct CoreCapabilitiesCard: View {
             ForEach(capabilities.keys.sorted(), id: \.self) { name in
                 let item = capabilities[name]!
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(L(CoreCapability.title(name))).font(DS.label).frame(width: 96, alignment: .leading)
+                    Text(L(CoreCapability.title(name))).font(DS.body).frame(width: 96, alignment: .leading)
                     StatusBadge(text: L(item.stateText), tone: item.needsAttention ? DS.warn : DS.ok)
-                    Text(item.detail ?? "").font(DS.small).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                    Text(item.detail ?? "").font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, 32).padding(.vertical, 4)

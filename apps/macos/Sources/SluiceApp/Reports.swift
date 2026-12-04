@@ -380,11 +380,11 @@ struct ReportsSettingsCard: View {
             switch reports.diagnostics {
             case .sent(let id):
                 Label("已发送，编号 \(id)，如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
-                    .font(DS.small).foregroundStyle(DS.ok).textSelection(.enabled)
+                    .font(DS.body).foregroundStyle(DS.ok).textSelection(.enabled)
                     .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
             case .failed(let message):
                 Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
-                    .font(DS.small).foregroundStyle(DS.fail).textSelection(.enabled)
+                    .font(DS.body).foregroundStyle(DS.fail).textSelection(.enabled)
                     .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
             case .idle, .sending:
                 EmptyView()
@@ -423,16 +423,16 @@ struct SendDiagnosticsSheet: View {
                 SheetLabel("问题描述")
                 TextEditor(text: $text)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
-                    .font(DS.label).frame(minHeight: 110)
+                    .font(DS.body).frame(minHeight: 110)
                     .scrollContentBackground(.hidden).padding(8)
                     .sheetWell(focused: descriptionFocused)
                     .disabled(sending)
-                Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.small).foregroundStyle(DS.ink3)
+                Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
                     .sheetInvalid(!contactValid).disabled(sending)
-                Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.small)
+                Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.body)
                     .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -450,10 +450,10 @@ struct SendDiagnosticsSheet: View {
                         }
                         .labelStyle(.iconOnly).appHelp("移除附件")
                     }
-                    .font(DS.small).disabled(sending)
+                    .font(DS.body).disabled(sending)
                 }
                 Text("最多 5 个图片或文件，附件按原样发送，请先遮盖敏感信息，附件原始大小与最终报告各限 8 MB")
-                    .font(DS.small).foregroundStyle(DS.ink3)
+                    .font(DS.body).foregroundStyle(DS.ink3)
             }
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,
                         cancelEnabled: !sending, cancel: { dismiss() }) {

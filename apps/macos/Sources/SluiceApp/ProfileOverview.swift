@@ -29,16 +29,16 @@ struct ProfileOverviewCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(DS.heading).lineLimit(1)
-                    Text(headline).font(DS.small).heroSecondary().fixedSize(horizontal: false, vertical: true)
+                    Text(headline).font(DS.body).heroSecondary().fixedSize(horizontal: false, vertical: true)
                 }
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 8) {
                     GridRow {
                         Text("规则").font(DS.captionStrong).heroSecondary()
-                        Text(rules).font(DS.small)
+                        Text(rules).font(DS.body)
                     }
                     GridRow {
                         Text("节点").font(DS.captionStrong).heroSecondary()
-                        Text(nodes(nodeScope)).font(DS.small)
+                        Text(nodes(nodeScope)).font(DS.body)
                     }
                 }
             }

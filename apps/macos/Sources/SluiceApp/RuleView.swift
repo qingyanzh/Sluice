@@ -71,7 +71,7 @@ struct RuleView: View {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle(text: filter.isEmpty ? "\(L("规则")) \(rules.count)" : "\(L("规则")) \(rows.count) / \(rules.count)")
                         Spacer()
-                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.small).foregroundStyle(DS.ink3)
+                        Text(skipped.isEmpty ? "双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" : "双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用").font(DS.body).foregroundStyle(DS.ink3)
                     }
                     }
                     // The list is only as tall as its rules: a short list stays short.
@@ -268,7 +268,7 @@ struct RuleView: View {
             let width = max(0, geometry.size.width - 32 - 36)
             HStack(spacing: 12) {
                 ForEach(Array(["序号", "类型", "匹配目标 / 选项", "出站策略"].enumerated()), id: \.offset) { index, title in
-                    Text(title).font(DS.caption).foregroundStyle(DS.ink2)
+                    Text(title).font(DS.footnote).foregroundStyle(DS.ink2)
                         .frame(width: (width * ruleColumns[index]).rounded(), alignment: .leading)
                         .overlay(alignment: .trailing) {
                             if index < 3 {
@@ -310,11 +310,11 @@ struct RuleView: View {
                     if rule.type.uppercased() == "PROCESS-BUNDLE", let url = AppLookup.url(for: rule.value) {
                         HStack(spacing: 8) {
                             Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 16, height: 16).alignmentGuide(.firstTextBaseline) { $0.height - 3 }
-                            Text(verbatim: AppNames.appName(at: url)).font(DS.small.weight(hit ? .semibold : .regular)).lineLimit(1)
+                            Text(verbatim: AppNames.appName(at: url)).font(DS.body.weight(hit ? .semibold : .regular)).lineLimit(1)
                                 .foregroundStyle(hit ? Color.white : DS.ink)
                         }.appHelp(rule.value)
                     } else if rule.value.isEmpty {
-                        Text("最终规则").font(DS.small).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
+                        Text("最终规则").font(DS.body).foregroundStyle(hit ? Color.white : DS.ink2).lineLimit(1)
                     } else {
                         Text(verbatim: rule.value).font(hit ? DS.codeStrong : DS.code)
                             .foregroundStyle(hit ? Color.white : DS.ink).lineLimit(1).truncationMode(.middle).appHelp(rule.value)
@@ -398,7 +398,7 @@ struct RuleView: View {
     private var routeTestBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "scope").font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Image(systemName: "scope").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
@@ -417,16 +417,16 @@ struct RuleView: View {
                 if let result {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
-                        Text(result.rule).font(DS.smallStrong).lineLimit(1).truncationMode(.middle)
+                        Text(result.rule).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
                         Text("·").foregroundStyle(DS.ink3)
-                        Text(subscriptionNodeLabel(result.policy)).font(DS.small).foregroundStyle(DS.ink2).lineLimit(1)
+                        Text(subscriptionNodeLabel(result.policy)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                         OutboundTag(name: result.outbound)
                     }
                     .transition(.opacity)
                 }
             if offline {
                 Text("离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，实际路由以启动后的内核结果为准")
-                    .font(DS.caption).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.footnote).foregroundStyle(DS.warn).fixedSize(horizontal: false, vertical: true)
             }
             if let error, result == nil { ErrorText(raw: error) }
         }

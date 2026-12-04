@@ -148,7 +148,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 HIG 给 macOS 的样式：Title 2 17、Title 3 15、Headline 13 粗、Body 13、Callout 12、Subheadline 11。6.2 的三级（主文字、次要、提示）落在这几个样式上：
 
-| 角色 | 令牌 | 系统接口 | 用在 | 旧令牌（迁移后删除或改为别名） |
+| 角色 | 令牌 | 系统接口 | 用在 | 已删除的旧令牌（调用处已替换） |
 | --- | --- | --- | --- | --- |
 | 大号结论与读数 | `display` | `.title2` 半粗（17） | 活动页结论、出口 IP；每屏最多一处 | `display` 18、`title` 20、`figureMedium` 20、`figureLarge` 24 |
 | 页面与弹框标题 | `toolbarTitle` | `.title3` 半粗（15） | 窗口工具栏标题、弹框与独立窗口标题 | `sheetTitle` 16、`figureSmall` 15 |
@@ -159,6 +159,8 @@ HIG 给 macOS 的样式：Title 2 17、Title 3 15、Headline 13 粗、Body 13、
 | 等宽 | `code` | `.callout` 等宽（12） | 同一行里的 IP、端口、域名、路径、规则值 | `code` 12.5、`codeField` 13 |
 | 等宽强调 | `codeStrong` | `.callout` 等宽 中等 | 次要色里的等宽字、要强调的机器值 | `codeStrong`、`codeSecondary` 12.5 |
 | 等宽次要 | `codeSmall` | `.subheadline` 等宽 中等（11） | 规则类型、协议等大写标识 | `codeSmall` 11.5、`tag` 11 |
+
+派生（同一样式加字重或等宽数字，不另立字号）：`captionStrong`（`.subheadline` 中等）、`figureSmall`（`.body` 半粗、等宽数字）、`figure`（`display` 等宽数字）。
 
 例外（只有这些）：主窗口与设置窗口的侧栏导航保留 14 中等、行高 32（第 7 节用户保留的侧栏样子）；命令面板搜索行照聚焦搜索用 `.title3`；固定尺寸徽标内的字（地区码、计数角标）10；固定尺寸图块里的符号（配置徽标、应用图块、空状态圆片）按图块尺寸等比缩放（`size * 比例`）。SF 符号不单独定字号，跟随所在行的文字样式（`Image(systemName:)` 放在带字体的行里，或 `.imageScale`）。
 

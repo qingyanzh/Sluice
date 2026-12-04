@@ -255,7 +255,7 @@ struct MitmPopover: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("HTTPS 解密（MITM）")).font(DS.heading)
-                    Text(L("解密列表里的主机，才能看到 HTTPS 请求的头和正文")).font(DS.caption).foregroundStyle(DS.ink2)
+                    Text(L("解密列表里的主机，才能看到 HTTPS 请求的头和正文")).font(DS.footnote).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -264,15 +264,15 @@ struct MitmPopover: View {
             }
             certificateRow
             VStack(alignment: .leading, spacing: 8) {
-                Text(L("解密的主机")).font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Text(L("解密的主机")).font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 if settings.hostnames.isEmpty {
-                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.caption).foregroundStyle(DS.ink3)
+                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink3)
                 } else {
                     let apis = settings.listedAPIExclusions
                     FlowChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
                     if !apis.isEmpty {
                         HStack(spacing: 8) {
-                            Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.caption).foregroundStyle(DS.ink2)
+                            Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.footnote).foregroundStyle(DS.ink2)
                                 .appHelp(apis.joined(separator: ", "))
                             Button(L("全部移除")) { apply { $0.hostnames.removeAll { apis.contains($0) } } }.inlineLink().disabled(busy)
                         }
@@ -290,15 +290,15 @@ struct MitmPopover: View {
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("HTTP 抓包")).font(DS.labelStrong)
-                    Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.caption).foregroundStyle(DS.ink2)
+                    Text(L("HTTP 抓包")).font(DS.bodyStrong)
+                    Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.footnote).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { settings.httpCapture }, set: { on in apply { $0.httpCapture = on } }))
                     .toggleStyle(.switch).labelsHidden().disabled(busy)
             }
-            if let error { Text(error).font(DS.caption).foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true) }
+            if let error { Text(error).font(DS.footnote).foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true) }
             if busy { ProgressView().controlSize(.small) }
         }
         .padding(16)
@@ -314,7 +314,7 @@ struct MitmPopover: View {
         }
         HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(tone)
-            Text(text).font(DS.small).fixedSize(horizontal: false, vertical: true)
+            Text(text).font(DS.body).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if !settings.customCA {
                 switch certificate {

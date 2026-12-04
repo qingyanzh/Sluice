@@ -72,22 +72,22 @@ private struct DNSCacheView: View {
             }
             Table(rows) {
                 TableColumn("域名") { entry in
-                    Text(entry.name).font(DS.label).textSelection(.enabled).appHelp(entry.name)
+                    Text(entry.name).font(DS.body).textSelection(.enabled).appHelp(entry.name)
                         .contextMenu { Button("复制域名") { copyText(entry.name) } }
                 }
                 .width(min: 160, ideal: 240)
                 TableColumn("类型") { entry in
-                    Text(entry.type).font(DS.caption.monospaced()).foregroundStyle(DS.ink2)
+                    Text(entry.type).font(DS.footnote.monospaced()).foregroundStyle(DS.ink2)
                 }
                 .width(min: 54, ideal: 70, max: 240)
                 TableColumn("解析结果") { entry in
                     let answers = entry.answers.joined(separator: ", ")
-                    Text(answers).font(DS.label).textSelection(.enabled).appHelp(answers)
+                    Text(answers).font(DS.body).textSelection(.enabled).appHelp(answers)
                         .contextMenu { Button("复制解析结果") { copyText(answers) } }
                 }
                 .width(min: 160, ideal: 300)
                 TableColumn("剩余 TTL") { entry in
-                    Text("\(entry.ttl) 秒").font(DS.small.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Text("\(entry.ttl) 秒").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .width(min: 85, ideal: 100)
@@ -136,7 +136,7 @@ private struct DNSCacheView: View {
                 Spacer(minLength: 12)
                 Text(core.state == .running ? "每秒自动刷新" : "内核停止时暂停刷新")
             }
-            .font(flat ? DS.footnote : DS.caption).monospacedDigit().foregroundStyle(DS.ink2)
+            .font(flat ? DS.footnote : DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, flat ? 8 : 12)
         }
         .task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {

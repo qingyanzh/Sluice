@@ -14,9 +14,9 @@ struct SheetSwitchRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L(title)).font(DS.label).foregroundStyle(DS.ink)
+                Text(L(title)).font(DS.body).foregroundStyle(DS.ink)
                 if let detail {
-                    Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 12)

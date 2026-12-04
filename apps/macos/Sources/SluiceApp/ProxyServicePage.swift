@@ -31,7 +31,7 @@ struct ProxyServicePage: View {
                     listenRow(title: "SOCKS5 代理", icon: "arrow.left.arrow.right", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
                     SettingsRow(icon: "terminal", title: L("控制 API"), detail: L("Sluice 应用经它切换策略、读取流量，只监听本机")) {
-                        Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeSecondary).foregroundStyle(DS.ink2)
+                        Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeStrong).foregroundStyle(DS.ink2)
                             .textSelection(.enabled)
                     }
                 }
@@ -48,7 +48,7 @@ struct ProxyServicePage: View {
                         SettingsRow(icon: "network", title: L("连接地址"), detail: L("在其他设备的代理设置里填写")) {
                             VStack(alignment: .trailing, spacing: 8) {
                                 if addresses.isEmpty {
-                                    Text("没有局域网地址").font(DS.small).foregroundStyle(DS.ink3)
+                                    Text("没有局域网地址").font(DS.body).foregroundStyle(DS.ink3)
                                 }
                                 ForEach(addresses, id: \.self) { address in
                                     HStack(spacing: 8) {
@@ -135,9 +135,9 @@ struct ProxyServicePage: View {
             IconTile(symbol: lan.allowLan ? "wifi" : "laptopcomputer", on: on, size: 44)
             VStack(alignment: .leading, spacing: 8) {
                 Text(on ? (lan.allowLan ? L("本机与局域网设备可以连接") : L("只接受本机连接")) : L("代理服务未运行"))
-                    .font(DS.title).heroPrimary()
+                    .font(DS.display).heroPrimary()
                 Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))
-                    .font(DS.small).heroSecondary()
+                    .font(DS.body).heroSecondary()
             }
             Spacer(minLength: 12)
             if lan.allowLan, lan.gatewayMode { StatusBadge(text: L("网关模式"), tone: DS.accent) }
@@ -165,11 +165,11 @@ struct ProxyServicePage: View {
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
                         Image(systemName: "doc.on.doc")
                     }.glassButton().actionHelp("复制代理地址", detail: "")
-                    Text(host).font(DS.codeSecondary).foregroundStyle(DS.ink3)
+                    Text(host).font(DS.codeStrong).foregroundStyle(DS.ink3)
                     TextField(L("端口"), text: port).textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                         .onSubmit { if dirty { save() } }
                 } else {
-                    Text("未开启").font(DS.small).foregroundStyle(DS.ink3)
+                    Text("未开启").font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
         }

@@ -193,13 +193,13 @@ struct TokenUsageSection: View {
                         list(L("账号"), breakdown.accounts, of: breakdown.total.total)
                     }
                 } else if loaded {
-                    Text(L("此期间无用量")).font(DS.small).foregroundStyle(DS.ink3)
+                    Text(L("此期间无用量")).font(DS.body).foregroundStyle(DS.ink3)
                 } else {
-                    Text(L("正在读取会话记录…")).font(DS.small).foregroundStyle(DS.ink3)
+                    Text(L("正在读取会话记录…")).font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
             .card()
-            Text(origin).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(origin).font(DS.footnote).foregroundStyle(DS.ink3)
         }
         .onAppear {
             if let previewHover { let all = report.buckets(scale); if all.count > previewHover { hovered = all[all.count - 1 - previewHover].start } }
@@ -213,12 +213,12 @@ struct TokenUsageSection: View {
         return HStack(alignment: .bottom, spacing: 24) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(bucket.map { TokenReport.title($0.start, scale: scale) } ?? " ")
-                    .font(DS.small).heroSecondary().monospacedDigit()
+                    .font(DS.body).heroSecondary().monospacedDigit()
                 if loaded, bucket != nil {
                     let amount = TokenReport.amount(counts.total)
                     BigNumber(value: amount.value, unit: amount.unit, width: 150, size: 28)
                 } else {
-                    Text("—").font(DS.figureLarge).heroSecondary(DS.ink3)
+                    Text("—").font(DS.figure).heroSecondary(DS.ink3)
                 }
             }
             Grid(alignment: .leading, horizontalSpacing: 26, verticalSpacing: 6) {
@@ -236,7 +236,7 @@ struct TokenUsageSection: View {
                     let share = Double(counts.cacheRead) / Double(prompt) * 100
                     Text(verbatim: String(format: "%.0f%%", share))
                         .font(DS.figureSmall).foregroundStyle(DS.ink).liveFigure(share.rounded())
-                    Text("缓存命中").font(DS.caption).heroSecondary(DS.ink3)
+                    Text("缓存命中").font(DS.footnote).heroSecondary(DS.ink3)
                 }
                 .appHelp(L("读缓存占全部输入的比例，越高越省"))
             }
@@ -245,7 +245,7 @@ struct TokenUsageSection: View {
 
     private func stat(_ title: String, _ tokens: Int) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(DS.caption).heroSecondary(DS.ink3).frame(width: 40, alignment: .leading)
+            Text(title).font(DS.footnote).heroSecondary(DS.ink3).frame(width: 40, alignment: .leading)
             TokenAmount(text: TokenReport.tokens(tokens))
         }
     }
@@ -267,7 +267,7 @@ struct TokenUsageSection: View {
                     }
                     .frame(height: 124)
                     Text(showLabel(index) ? TokenReport.label(bucket.start, scale: scale, latest: latest) : " ")
-                        .font(on ? DS.captionStrong : DS.caption).foregroundStyle(on ? DS.accent : DS.ink3)
+                        .font(on ? DS.captionStrong : DS.footnote).foregroundStyle(on ? DS.accent : DS.ink3)
                         .lineLimit(1).fixedSize().monospacedDigit()
                 }
                 .frame(maxWidth: .infinity)
@@ -321,14 +321,14 @@ struct TokenUsageSection: View {
 
     private func tooltip(_ bucket: TokenReport.Bucket, colours: [String: Color]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(TokenReport.title(bucket.start, scale: scale)).font(DS.caption).foregroundStyle(DS.ink3)
-            Text(verbatim: TokenReport.tokens(bucket.breakdown.total.total) + " tokens").font(DS.labelStrong)
+            Text(TokenReport.title(bucket.start, scale: scale)).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(verbatim: TokenReport.tokens(bucket.breakdown.total.total) + " tokens").font(DS.bodyStrong)
             ForEach(bucket.breakdown.models.prefix(4)) { line in
                 HStack(spacing: 8) {
                     Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 7, height: 7)
-                    Text(line.name).font(DS.caption).lineLimit(1)
+                    Text(line.name).font(DS.footnote).lineLimit(1)
                     Spacer(minLength: 14)
-                    Text(TokenReport.tokens(line.counts.total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Text(TokenReport.tokens(line.counts.total)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -344,7 +344,7 @@ struct TokenUsageSection: View {
         let total = max(breakdown.total.total, 1)
         let shown = Array(breakdown.models.prefix(5))
         return VStack(alignment: .leading, spacing: 12) {
-            Text("模型").font(DS.smallStrong).foregroundStyle(DS.ink2)
+            Text("模型").font(DS.bodyStrong).foregroundStyle(DS.ink2)
             GeometryReader { proxy in
                 HStack(spacing: 2) {
                     ForEach(breakdown.models) { line in
@@ -358,16 +358,16 @@ struct TokenUsageSection: View {
                 ForEach(shown) { line in
                     HStack(spacing: 8) {
                         Circle().fill(colours[line.name] ?? DS.ink3.opacity(0.45)).frame(width: 8, height: 8)
-                        Text(line.name).font(DS.small).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                        Text(line.name).font(DS.body).lineLimit(1).truncationMode(.middle).appHelp(line.name)
                         Spacer(minLength: 6)
                         TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
-                        Text(verbatim: percent(line.counts.total, of: total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                        Text(verbatim: percent(line.counts.total, of: total)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                             .frame(width: 38, alignment: .trailing)
                     }
                 }
             }
             if breakdown.models.count > shown.count {
-                Text(L("另有 \(breakdown.models.count - shown.count) 个模型")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L("另有 \(breakdown.models.count - shown.count) 个模型")).font(DS.footnote).foregroundStyle(DS.ink3)
             }
         }
     }
@@ -379,19 +379,19 @@ struct TokenUsageSection: View {
 
     private func list(_ title: String, _ lines: [TokenReport.Line], of total: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            Text(title).font(DS.bodyStrong).foregroundStyle(DS.ink2)
             ForEach(lines.prefix(5)) { line in
                 HStack(spacing: 8) {
-                    Text(line.name).font(DS.small).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    Text(line.name).font(DS.body).lineLimit(1).truncationMode(.middle).appHelp(line.name)
                     Spacer(minLength: 6)
                     TokenAmount(text: TokenReport.tokens(line.counts.total)).fixedSize()
-                    Text(verbatim: percent(line.counts.total, of: total)).font(DS.caption.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(verbatim: percent(line.counts.total, of: total)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                         .frame(width: 38, alignment: .trailing)
                 }
             }
-            if lines.isEmpty { Text("—").font(DS.small).foregroundStyle(DS.ink3) }
+            if lines.isEmpty { Text("—").font(DS.body).foregroundStyle(DS.ink3) }
             if lines.count > 5 {
-                Text(L("另有 \(lines.count - 5) 项")).font(DS.caption).foregroundStyle(DS.ink3)
+                Text(L("另有 \(lines.count - 5) 项")).font(DS.footnote).foregroundStyle(DS.ink3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -402,12 +402,12 @@ struct TokenUsageSection: View {
 /// smaller and quieter, as in the period totals.
 struct TokenAmount: View {
     let text: String
-    var font: Font = DS.smallStrong
+    var font: Font = DS.bodyStrong
     @Environment(\.onHero) private var onHero
     var body: some View {
         if let unit = text.last, "MBT".contains(unit) {
             Text(verbatim: String(text.dropLast())).font(font).monospacedDigit()
-                + Text(verbatim: " " + String(unit)).font(DS.caption.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3)
+                + Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
         }

@@ -67,7 +67,7 @@ struct ConfigBatchEditSheet: View {
     private func field<Content: View>(_ title: String, enabled: Binding<Bool>, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(L(title)).font(DS.label).foregroundStyle(enabled.wrappedValue ? DS.ink : DS.ink2)
+                Text(L(title)).font(DS.body).foregroundStyle(enabled.wrappedValue ? DS.ink : DS.ink2)
                 Spacer()
                 Toggle("", isOn: enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
             }

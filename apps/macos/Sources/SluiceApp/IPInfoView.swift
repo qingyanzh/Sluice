@@ -189,26 +189,26 @@ struct IPInfoContent: View {
         VStack(alignment: .leading, spacing: 12) {
             Divider().overlay(DS.ink3.opacity(0.08))
             VStack(alignment: .leading, spacing: DS.gap) {
-                Text("本机网络").font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Text("本机网络").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 VStack(alignment: .leading, spacing: DS.gap) {
                     ForEach(interfaceNames, id: \.self) { name in
                         let items = local.filter { $0.interface == name }
                         if let first = items.first {
                             HStack(alignment: .top, spacing: 12) {
-                                Label(first.displayName, systemImage: first.interfaceSymbol).font(DS.small).foregroundStyle(DS.ink2)
+                                Label(first.displayName, systemImage: first.interfaceSymbol).font(DS.body).foregroundStyle(DS.ink2)
                                     .appHelp(L("网络接口：\(name)")).frame(minWidth: 80, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 4) {
                                     ForEach(items) { item in
                                         HStack(alignment: .firstTextBaseline, spacing: DS.gap) {
-                                            Text(item.family.title).font(DS.caption).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
-                                            Text(item.address).font(DS.codeSecondary).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                            Text(item.family.title).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 38, alignment: .leading)
+                                            Text(item.address).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                    if local.isEmpty { Text("未找到活动网卡地址").font(DS.small).foregroundStyle(DS.ink3) }
+                    if local.isEmpty { Text("未找到活动网卡地址").font(DS.body).foregroundStyle(DS.ink3) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -253,23 +253,23 @@ private struct IPAddressTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(family.title).font(DS.labelStrong).foregroundStyle(DS.ink)
+                Text(family.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer(minLength: 8)
                 if loading { ProgressView().controlSize(.small) }
-                else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.caption).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
+                else if info != nil { Label(error == nil ? "已连接" : "上次结果", systemImage: error == nil ? "checkmark.circle.fill" : "clock").font(DS.footnote).foregroundStyle(error == nil ? DS.ok : DS.ink3) }
             }
             Text(info?.ip ?? (disabled ? L("已关闭") : loading ? L("正在检测…") : L("未检测到地址")))
-                .font(info == nil ? DS.label : DS.labelStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
+                .font(info == nil ? DS.body : DS.bodyStrong.monospaced()).foregroundStyle(info == nil ? DS.ink3 : DS.ink)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).appHelp(error ?? "")
             if let info {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let flag = info.flag { Text(flag).font(DS.label) }
-                    Text(info.location.ifEmpty("归属地暂不可用")).font(DS.small).foregroundStyle(DS.ink2)
+                    if let flag = info.flag { Text(flag).font(DS.body) }
+                    Text(info.location.ifEmpty("归属地暂不可用")).font(DS.body).foregroundStyle(DS.ink2)
                 }
-                if let isp = info.isp, !isp.isEmpty { Text(isp).font(DS.small).foregroundStyle(DS.ink3).textSelection(.enabled) }
+                if let isp = info.isp, !isp.isEmpty { Text(isp).font(DS.body).foregroundStyle(DS.ink3).textSelection(.enabled) }
             } else {
                 Text(disabled ? "当前配置关闭了 IPv6（[General] ipv6）" : loading ? "正在获取出口地址与归属地" : missingLocalIPv6 ? "本机网络未分配 IPv6 地址" : "检测未完成，可点击刷新重试")
-                    .font(DS.small).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

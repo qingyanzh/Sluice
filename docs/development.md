@@ -6,8 +6,6 @@
 
 ## 当前状态（2026-12-04）
 
-- **未合并的旧界面分支不再合并（2026-12-04 判断）**：`claude/docs-organize`（26 个提交，含工作树 `.claude/worktrees/docs-organize`）与四个 `claude/system-design-spec-*` 分支是上一轮界面方向（系统侧栏、单色图标、彩色图标方块等），已被 `design-system.md` 第 7 节否决；其中有用的规则与检查已在 12-03 的“界面流程收拢”取回 `main`。合并会撤销第 7 节的决定并大面积冲突，所以保留分支、不合并，需要时只按提交单独取用。
-
 - **界面照访达重做（2026-12-04，未提交，工作区在 main）**：规范定稿在 `design-system.md` 第 9 节。第一阶段已完成：主窗口各页、高级配置窗口、配置页的操作全部进窗口工具栏（每项一个胶囊、名称可显示可隐藏、宽窄自动收起），表格平铺，策略组改为分组列表，节点页去掉第二侧栏；接管开关移到侧栏底部“接管”组（活动页工具栏也保留），每页最多三个常用操作。虚拟机 sluice-test 里能看最新版（`scripts/vm/`，`~/ui-review/launch.sh`，测试配置已换成示例节点，原文件 `Default.conf.orig-before-ui-review`）。第二阶段：界面底层已定（`design-system.md` 6.6/6.7，取 HIG 与系统接口），字号与间距已迁移到 `DS` 并有一致性检查；下一步是 6.7 细节规则的落地与逐页核对（见最新开发记录）。请求页检查器与应用栏方案 C 的代码已在工作区。相关测试通过；深色模式和 macOS 26.1 以前的旧写法没在真实窗口看过。
 
 - **当前源码完整互通矩阵复跑（2026-12-03，未发布）**：正式内核 `89c34c5f…`（与 HEAD `1e9b105` 同源）有效一轮 155PASS/2FAIL/2缺参考，失败仅 juicity 参考端截包，Snell 4/5 缺参考，期间无唤醒事件。按提交与批次时间对照后，历史互通失败分三类：WireGuard 并发超时是测试夹具共用参考身份（`34ea1a8` 已修，此后 8 次完整矩阵未再出现）；有唤醒证据的 SS2022→TUIC 与 SS2022 并发 RST 是休眠恢复主动关闭；有证据的 Snell obfs-tls EOF 是固定参考端拒绝合法拆帧。仍未查明、也没有对应修复提交的是 UDP32 首个回包丢失（Trojan TLS、Trojan/VLESS gRPC、Snell v3，最近一次 12-03 02:08）和 12-02 下午无唤醒证据的 SS2022→TUIC 超时；当前源码均未复现，不结案。见最新记录。
@@ -691,6 +689,13 @@
 - **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
 
 ## 开发记录
+
+### 2026-12-04：清理分支、工作树、旧令牌与缓存（L0，界面无变化）
+
+- **分支与工作树**：按用户要求删除全部旧分支与工作树。已合并的 6 个（`claude/elegant-raman-d0ec80`、`codex/release-2.1.5`、`codex/snell-error-stages`、`codex/socks-udp-idle-ownership`、`codex/udp-fixture-evidence`、`codex/udp-worker-cancellation`）；未合并、方向已被 `design-system.md` 第 7 节否决的 5 个（`claude/docs-organize` d79311a、`claude/system-design-spec-d81edb` 485ea1f、`-icons-plain` c6a7b09、`-sidebar-polish` 3858264、`-toolbar` 0c39b1a，有用的部分已在 12-03 取回）。`docs-organize` 工作树里 2 处未提交的旧设计文档改动一并丢弃。需要时可按上面的提交号从 reflog 找回（约 90 天）。远端只有 `main`。
+- **代码**：字号旧令牌名（`label`、`small`、`caption`、`title`、`sheetTitle`、`tag`、`codeSecondary`、`codeField`、`figureMedium`、`figureLarge` 等）在 70 个文件里换成 6.6 的角色名，别名删除；只留派生的 `captionStrong`、`figureSmall`、`figure`（6.6 已写明）。`design-language.md` 的旧字号表改为指向 6.6。
+- **本机缓存**：删除被忽略的 `.codex-brief/`（11 月的 Codex 审查日志）、`ci-logs/`、`.DS_Store`、`__pycache__`，`cargo clean` 释放 329 GB 的 `target/`，随后重新编译内核 release 版（截图夹具与测试要用真实内核；删掉后夹具会显示“找不到 Sluice 内核”）。保留 `dist/`、`apps/macos/.build`、快照基线和 `promo/` 的宣传片。
+- **验证**：设计检查 20 项通过；快照比对只剩亚像素差异（代理链弹框 1 pt 位移、守护弹框抗锯齿），记录后提交。
 
 ### 2026-12-04：请求页按 6.7 细节规则收拾（L1 界面，未提交，等用户看对比）
 

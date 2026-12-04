@@ -288,9 +288,9 @@ struct UpdateView: View {
                 }
             }
             .frame(height: 92)
-            Text(title).font(DS.title).multilineTextAlignment(.center)
+            Text(title).font(DS.display).multilineTextAlignment(.center)
             versionLine
-            Text(subtitle).font(DS.small).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
+            Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
         }
         .padding(.top, 32).padding(.bottom, 4)
@@ -322,13 +322,13 @@ struct UpdateView: View {
                 chip(current, strong: false)
                 Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink3)
                 chip(v, strong: true)
-                if let size { Text(size).font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit() }
+                if let size { Text(size).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit() }
             }
         }
     }
 
     private func chip(_ text: String, strong: Bool) -> some View {
-        Text(text).font(strong ? DS.captionStrong : DS.caption).monospacedDigit()
+        Text(text).font(strong ? DS.captionStrong : DS.footnote).monospacedDigit()
             .foregroundStyle(strong ? DS.accent : DS.ink2)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(strong ? DS.accent.opacity(0.10) : .clear, in: Capsule())
@@ -376,16 +376,16 @@ struct UpdateView: View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
             VStack(alignment: .leading, spacing: 12) {
-                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.smallStrong).foregroundStyle(DS.ink2)
+                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
                             if line.heading {
-                                Text(line.text).font(DS.smallStrong).foregroundStyle(DS.ink).padding(.top, 4)
+                                Text(line.text).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 4)
                             } else {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     Circle().fill(DS.accent).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
-                                    Text(line.text).font(DS.small).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                                    Text(line.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
@@ -413,7 +413,7 @@ struct UpdateView: View {
             if let value {
                 let value = SluiceUpdateDriver.progress(value)
                 ProgressView(value: value).tint(DS.accent)
-                Text("\(Int(value * 100))%").font(DS.caption).foregroundStyle(DS.ink3).monospacedDigit()
+                Text("\(Int(value * 100))%").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
             } else {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }

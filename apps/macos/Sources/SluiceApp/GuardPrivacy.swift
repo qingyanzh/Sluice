@@ -96,14 +96,14 @@ struct GuardProtocolSummary: View {
     let ech: String
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(mode.title).font(DS.smallStrong).foregroundStyle(DS.ink2)
+            Text(mode.title).font(DS.bodyStrong).foregroundStyle(DS.ink2)
             ForEach(Array(nodes.prefix(4))) { node in
                 Text(subscriptionShortLabel(node.node) + " · " + node.udpText)
-                    .font(DS.caption).foregroundStyle(node.udpTone).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.footnote).foregroundStyle(node.udpTone).fixedSize(horizontal: false, vertical: true)
                     .appHelp(node.udpExit?.error ?? "")
             }
-            if nodes.count > 4 { Text("另有 \(nodes.count - 4) 个节点").font(DS.caption).foregroundStyle(DS.ink3) }
-            Text(ech).font(DS.caption).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            if nodes.count > 4 { Text("另有 \(nodes.count - 4) 个节点").font(DS.footnote).foregroundStyle(DS.ink3) }
+            Text(ech).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

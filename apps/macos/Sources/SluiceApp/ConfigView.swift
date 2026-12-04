@@ -140,13 +140,13 @@ struct ConfigView: View {
                 if textShown { HStack {
                     if let (msg, ok) = draft.message {
                         if ok {
-                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.smallStrong).foregroundStyle(DS.ok)
+                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.bodyStrong).foregroundStyle(DS.ok)
                         } else {
                             ErrorText(raw: msg)
                         }
                     }
                     if draft.message == nil && draft.text != draft.saved {
-                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.smallStrong).foregroundStyle(DS.warn)
+                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.bodyStrong).foregroundStyle(DS.warn)
                             .labelStyle(DotLabelStyle())
                     }
                     Spacer()
@@ -480,7 +480,7 @@ private struct ConfigPageProfileList: View {
                 VStack(spacing: 4) {
                     if core.profileNames.isEmpty {
                         Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
-                            .font(DS.small).foregroundStyle(DS.ink2)
+                            .font(DS.body).foregroundStyle(DS.ink2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(core.profileNames, id: \.self) { name in
@@ -492,11 +492,11 @@ private struct ConfigPageProfileList: View {
                                     ProfileBadge(kind: kind, size: 28)
                                     VStack(alignment: .leading, spacing: 2) {
                                         HStack(spacing: 8) {
-                                            Text(name).font((active ? DS.labelStrong : DS.label)).lineLimit(1)
+                                            Text(name).font((active ? DS.bodyStrong : DS.body)).lineLimit(1)
                                             if active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent) }
                                         }
                                         Text(kind.caption)
-                                            .font(DS.caption).foregroundStyle(DS.ink3)
+                                            .font(DS.footnote).foregroundStyle(DS.ink3)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -572,14 +572,14 @@ struct ProfilePartsList: View {
                 HStack(spacing: 12) {
                     IconTile(symbol: pane.icon, size: 28)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L(pane.title)).font(DS.labelStrong).foregroundStyle(DS.ink)
-                        Text(L(detail)).font(DS.caption).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text(L(pane.title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                        Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if Pane.advanced.contains(pane) {
-                        Text("高级配置").font(DS.caption).foregroundStyle(DS.ink3)
+                        Text("高级配置").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
-                    Image(systemName: "chevron.right").font(DS.caption).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 12)
                 .contentShape(Rectangle())

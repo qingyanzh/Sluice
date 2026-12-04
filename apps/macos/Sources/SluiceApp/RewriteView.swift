@@ -52,9 +52,9 @@ private struct RewriteMitmSection: View {
                 fact(L("HTTPS 解密"), on: settings.enabled)
                 fact(L("HTTP 抓包"), on: settings.httpCapture)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("解密的主机").font(DS.caption).foregroundStyle(DS.ink3)
+                    Text("解密的主机").font(DS.footnote).foregroundStyle(DS.ink3)
                     Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
-                        .font(settings.hostnames.isEmpty ? DS.small : DS.code)
+                        .font(settings.hostnames.isEmpty ? DS.body : DS.code)
                         .foregroundStyle(settings.hostnames.isEmpty ? DS.ink3 : DS.ink).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,13 +79,13 @@ private struct RewriteMitmSection: View {
                 }
             }
             if let error { ErrorText(raw: error) }
-        }.font(DS.small).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
+        }.font(DS.body).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
         .task(id: core.configPath) { certificate = certificateState() }
         .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
     }
     private func fact(_ title: String, on: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(DS.caption).foregroundStyle(DS.ink3)
+            Text(title).font(DS.footnote).foregroundStyle(DS.ink3)
             StatusBadge(text: L(on ? "开启" : "关闭"), tone: on ? DS.ok : DS.ink3)
         }
     }
@@ -126,7 +126,7 @@ struct RewriteMitmSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts)
                 Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
-                    .font(DS.caption).foregroundStyle(DS.ink2)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             .disabled(busy || !settings.enabled)
             .opacity(settings.enabled ? 1 : 0.55)
