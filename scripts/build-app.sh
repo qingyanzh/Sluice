@@ -10,10 +10,17 @@
 #   SPARKLE_ED_PUBLIC_KEY  override resources/sparkle-public-key.txt for verifying updates
 #   SPARKLE_FEED_URL       SUFeedURL (default: the build architecture’s official feed)
 #   LICENSE_PUBLIC_KEY     base64 Ed25519 key the app verifies licenses with
-#                          (GET https://sluice.top/api/v1/license/public-key). Empty = no license checks.
+#                          (GET https://sluice.top/api/v1/license/public-key). Required: a missing or
+#                          invalid key fails the build (scripts/ci/license_key.py), because an app
+#                          without one runs `unchecked` and checks no license at all.
+#   ALLOW_UNLICENSED_BUILD=1  development builds only: build without a key, on purpose. Never the default.
+#   RELEASE_BUILD=1        declares a release build (release.yml, docs/release.md 0.3); it forbids
+#                          ALLOW_UNLICENSED_BUILD, so a release always carries a valid key.
 #   SLUICE_API_URL         account API (default: https://sluice.top/api)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Check the license key before the long build, and the finished Info.plist again below.
+python3 -I scripts/ci/license_key.py key
 
 version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 version=${version#v}
@@ -121,8 +128,7 @@ public_key=""
 sparkle_key=${SPARKLE_ED_PUBLIC_KEY:-$(cat resources/sparkle-public-key.txt)}
 [[ -n $sparkle_key ]] && public_key="<key>SUPublicEDKey</key><string>$sparkle_key</string>"
 license_key=""
-[[ -n ${LICENSE_PUBLIC_KEY:-} ]] && license_key="<key>SluiceLicensePublicKey</key><string>$LICENSE_PUBLIC_KEY</string>"
-[[ -z ${LICENSE_PUBLIC_KEY:-} ]] && echo "warning: LICENSE_PUBLIC_KEY is not set; this build does not check licenses" >&2
+[[ -z ${LICENSE_PUBLIC_KEY:-} ]] || license_key="<key>SluiceLicensePublicKey</key><string>$LICENSE_PUBLIC_KEY</string>"
 api_url=${SLUICE_API_URL:-https://sluice.top/api}
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -169,6 +175,8 @@ if [[ $network_extension == 1 ]]; then
   [[ -z ${TUNNEL_PROVISIONING_PROFILE:-} ]] || cp "$TUNNEL_PROVISIONING_PROFILE" "$extension/Contents/embedded.provisionprofile"
   app_entitlements=apps/macos/Entitlements/SluiceNetworkExtension.entitlements
 fi
+# After the last Info.plist edit, before signing: what the app will actually read.
+python3 -I scripts/ci/license_key.py app "$app"
 
 # Sign inside-out. With a real identity everything gets the hardened runtime (notarization needs it).
 # Ad-hoc builds keep it on the programs the root helper trusts or runs: the app, the helper, the core
