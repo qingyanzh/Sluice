@@ -24,43 +24,19 @@ jobs:
           sudo xcode-select -s "$xcode"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # Advisories, licenses and sources of the core's dependencies (deny.toml).
       - uses: taiki-e/install-action@cargo-deny
-      - run: cargo deny check
-      - run: bash scripts/ci/test_tun_lifecycle.sh
-      - run: python3 scripts/ci/test-appcasts.py
-      - run: python3 scripts/ci/test-server-build.py
-      - run: python3 scripts/ci/test-site-release.py
-      - name: Network ownership and isolated laboratory contracts
-        run: |
-          python3 -I scripts/ci/network_inventory.py
-          python3 -I -m unittest discover -s scripts/ci -p test_network_inventory.py
-          python3 -I -m unittest discover -s scripts/ci -p test_protocol_interop.py
-          python3 -I -m unittest discover -s scripts/ci -p test_protocol_refs.py
-          python3 -I -m unittest discover -s scripts/network-lab -p test_lab.py
-      - name: Documentation map and references
-        run: |
-          python3 -I -m unittest discover -s scripts/ci -p test_docs_check.py
-          python3 -I -m unittest discover -s scripts/ci -p test_ui_gate.py
-          python3 -I scripts/ci/docs_check.py
-      - name: Icon-only controls have accessible names
-        run: python3 -I scripts/ci/icon_buttons.py
-      - name: Smart-profile templates match scripts/templates.py
-        run: python3 -I scripts/templates.py --check
-      - name: Quinn DATAGRAM frame limit preserves receive queue capacity
-        run: cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib
-      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
-        run: cargo test
-      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
-        run: cargo clippy --all-targets -- -D warnings
-      - run: cargo build --release
-      - run: python3 scripts/ci/api_security.py target/release/sluice
-      # Every app test, including the groups that start the real core (127.0.0.1 only):
-      # name the core just built so none of them skips.
-      - if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
-        run: cd apps/macos && SLUICE_CORE="$GITHUB_WORKSPACE/target/release/sluice" swift test
+      # The check list lives in scripts/ci/checks.sh, shared with the local VM CI (scripts/vm/ci-run.sh).
+      - name: Checks (scripts/ci/checks.sh build)
+        env:
+          CHECKS_SKIP: ${{ github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network') && 'cargo-test clippy swift-test' || '' }}
+        run: bash scripts/ci/checks.sh build
       - if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network')
         run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests|CoreProfileTests|MenuBarTests|CompatibilityHelperTests|HelperRecoveryTests'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-logs
+          path: ci-logs/checks
       - uses: actions/upload-artifact@v4
         with:
           name: sluice
@@ -118,27 +94,23 @@ jobs:
   server:
     if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      # The soak sampler is std-only: validate Linux /proc against a real child
-      # without building the macOS core or running a long stress test.
-      - name: Linux soak resource sampling
-        run: |
-          rustc --edition=2021 --test ../tests/soak_sampling.rs -o "$RUNNER_TEMP/soak-sampling-tests"
-          "$RUNNER_TEMP/soak-sampling-tests"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
       - uses: taiki-e/install-action@cargo-deny
-      - run: cargo deny check
-      - run: cargo test --locked
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Includes the Linux /proc soak sampler, which only runs on Linux.
+      - name: Checks (scripts/ci/checks.sh server)
+        run: bash scripts/ci/checks.sh server
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-checks-logs
+          path: ci-logs/checks
 
   interop:
     if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'

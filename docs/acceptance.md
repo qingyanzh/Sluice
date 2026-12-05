@@ -26,6 +26,17 @@
 - 不用 Tart 的桥接网络：桥接到宿主机正在用的网卡时，宿主机会断网。
 - 从会话工具里用 `nohup` 拉起的虚拟机会随工具进程一起被结束；长时间使用时用 `launchctl submit -l dev.sluice.vm.sluice-test` 托管，停止用 `launchctl remove dev.sluice.vm.sluice-test`。
 
+### 1.1.1 本机虚拟机 CI
+
+GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单只有一份 `scripts/ci/checks.sh`，`ci.yml` 的 `build`、`server` 也调用它。
+
+- `scripts/vm/ci-prepare.sh [--rebuild]`：由 `sluice-test-clean` 复制出 CI 镜像 `sluice-ci`，装入宿主机的 Xcode 与 Rust 工具链（含 cargo-deny），版本与宿主机一致；宿主机升级 Xcode 或 Rust 后加 `--rebuild`。
+- `scripts/vm/ci-run.sh [<提交>]`：宿主机克隆该提交、拉好 Rust 与 Swift 依赖和安全公告库，复制出一次性的 `sluice-ci-run`；客户机先关掉全部网卡、确认没有默认路由也连不上外网，再离线跑 `checks.sh all`，结果在 `ci-logs/local-ci/<时间>-<提交>/`（`summary.txt`、`checks/results.tsv`、各步日志；`latest` 指向最新一次），并发系统通知。退出码：0 通过，1 检查失败，2 环境错误（宿主机拉依赖、虚拟机、隔离失败，不是对代码的结论），3 超时，4 已有运行。
+- `scripts/vm/ci-install.sh [--uninstall|--status]`：安装当前用户的 launchd 任务 `dev.sluice.ci`，每 5 分钟看一次本地 `main`，有未测的提交就跑；`sluice-test` 在运行时等它停下（两台虚拟机内存不够同时跑）；环境错误同一提交最多重试三次。日志 `~/Library/Caches/dev.sluice.ci/watch.log`，历史 `history.tsv`。
+- 客户机离线运行，结果不受宿主机代理、增强模式或换网影响；宿主机只在准备阶段联网拉依赖，失败记为环境错误。只开关虚拟机，不改宿主机网络。
+- 比 GitHub 多跑的：日常电脑上排除的六组启动真实内核的 Swift 测试（只用 127.0.0.1）。少跑的：`server` 在 Linux 上的构建与 Linux `/proc` 采样（部署时在服务器上构建）；手动触发的 TUN、Helper、e2e、互通等套件不在这里。
+- 只在开机、不休眠时运行；合盖期间的提交醒来后补跑。
+
 ### 1.2 本地夹具
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
