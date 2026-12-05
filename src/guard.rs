@@ -1458,7 +1458,7 @@ pub struct Measured {
 /// Resolves `name` with DNS over HTTPS through `node` (Google's resolver, then Cloudflare's,
 /// reached by address), for nodes that connect to addresses and for guards with an
 /// `exit-family`. The query leaves from the node, like the connection, so this Mac's network
-/// never sees the name. `Any` asks for IPv4. Answers are kept for their TTL (30 s to 5 min).
+/// never sees the name. `Any` asks for IPv4. Answers are kept for their TTL, at most 5 min (a TTL of 0 is not cached).
 pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &str, family: ExitFamily) -> Result<IpAddr> {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let kind: u8 = if family == ExitFamily::V6 { 28 } else { 1 };

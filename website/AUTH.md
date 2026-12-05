@@ -1,7 +1,7 @@
 # Sluice accounts: email + key
 
-Status: implemented in `server/` (account service and gateway). The website uses it when
-the gateway answers and falls back to a simulated backend (demo mode) otherwise. This
+Status: implemented in `server/` (account service and gateway). The shipping account pages
+call it at `/api`; demo mode exists only for pages whose API meta is empty (see below). This
 document is the contract the server and the macOS app follow.
 
 <!-- toc -->
@@ -58,7 +58,7 @@ SLC-XXXX-XXXX-XXXX-XXXX
 
 ### Sign in
 
-`POST /v1/auth/session {email, key}` answers `{token, expires_in}` or `401 credentials_invalid`.
+`POST /v1/auth/session {email, key}` answers `{token, expires_in}` for the website (and sets the session cookie), or `{token, device_id}` when the macOS app signs in with a `device`; a failure is `401 credentials_invalid`.
 The same error covers an unknown email and a wrong key.
 
 - Web: the server also sets the session as an `HttpOnly; Secure; SameSite=Lax` cookie;
@@ -68,7 +68,7 @@ The same error covers an unknown email and a wrong key.
 
 ### Recover
 
-1. `POST /v1/auth/recover/start {email}` always answers `{sent: true}`, whether or not the
+1. `POST /v1/auth/recover/start {email}` always answers `{sent: true, expires_in}` (the code lifetime in seconds), whether or not the
    account exists, so the endpoint does not reveal registered addresses.
 2. `POST /v1/auth/recover/verify {email, code}` replaces the key hash, ends every session
    and device token, and answers `{key}`.
@@ -83,11 +83,11 @@ All need a session (cookie or `Authorization: Bearer <token>`).
 | `POST /v1/account/key/rotate` | `{key}`; keeps the requesting session and its registered Mac/seat, revokes every other session and device. Authorization, expiry, enabled state and the authenticated key snapshot are rechecked in the replacement transaction; a revoked/stale rotation returns `unauthorized` (401). |
 | `DELETE /v1/account/devices/{id}` | Revoke one device token |
 | `DELETE /v1/auth/session` | Sign out this session |
-| `DELETE /v1/account` | Delete the signed-in account and its associated records |
+| `DELETE /v1/account {confirm_email}` | Delete the signed-in account and its associated records; the email must match the account (`400 confirm_mismatch` otherwise), success is `204` |
 
-Errors are `{error, message}` with a stable `error` code (`email_invalid`, `email_taken`,
+Errors are `{error, message}` with a stable `error` code (for example `email_invalid`, `email_taken`,
 `code_invalid`, `code_expired`, `too_many_attempts`, `credentials_invalid`, `unauthorized`,
-`rate_limited`, `server_error`) and a human message the site can show as is.
+`rate_limited`, `server_error`; the full list is the error table in `server/src/account.rs`, and the gateway adds `too_large`, `request_timeout`, `method_not_allowed`) and a human message the site can show as is.
 
 Code resends obtain a fresh Turnstile response in the visible code step, show delivery errors, and start another countdown only after success.
 
@@ -103,7 +103,7 @@ The gateway applies per-IP limits before reading API request bodies. It allows a
 - Compare hashes in constant time. Return the same error and similar timing for an
   unknown email and a wrong key.
 - Sessions: random 256-bit tokens, stored hashed, 30-day sliding expiry; device tokens
-  last until revoked or the key changes.
+  have a fixed 10-year expiry and end earlier when revoked or the key changes.
 - Notify the address by email when a key is issued, rotated or recovered, and when a new
   device signs in.
 - Production must use SMTP and HTTPS/HSTS and must not log keys, codes or tokens. The explicit local development mail mode without `SMTP_URL` prints codes to the service log; do not use it as a production mail configuration.

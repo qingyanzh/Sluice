@@ -12,7 +12,7 @@ Cargo uses offline, locked resolution and private copies of its existing cache.
 Swift uses the existing Sparkle checkout and binary artifact with automatic
 resolution disabled. Install/cache dependencies separately before running.
 Every check has a disposable HOME, including Foundation preferences and build
-tool caches. App/DMG builds use the host architecture and ad-hoc signing.
+tool caches. The app check builds the host architecture; the dmg check builds and verifies both the Apple Silicon and Intel installers. Both use ad-hoc signing.
 
 `links.txt` covers a subset of supported share-link schemes: SS, VMess,
 VLESS (TLS and Reality), Trojan, Hysteria2 (both spellings), and AnyTLS.

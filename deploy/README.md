@@ -31,7 +31,7 @@ internet ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ website/, downl
 ## Docker Compose
 
 ```bash
-cp deploy/.env.example deploy/.env      # fill in SITE_DOMAIN, ACME_EMAIL, SERVER_SECRET, SMTP_URL
+cp deploy/.env.example deploy/.env      # fill in SITE_DOMAIN, ACME_EMAIL, SERVER_SECRET, LICENSE_SIGNING_KEY, SMTP_URL
 PUBLISH_TEMPLATES=1 scripts/site-release.sh  # first deployment: two native DMGs and templates
 docker compose -f deploy/compose.yaml up -d --build
 ```
@@ -188,7 +188,7 @@ curl -sI  https://YOUR_DOMAIN/ | grep -i strict-transport-security
 ```
 
 Then sign up with a real address, check that the code arrives, sign in, and open My
-account. The pages detect the API by themselves; no demo banner should appear.
+account. The shipping pages always call `/api`; no demo banner should appear.
 
 ## Notes
 

@@ -112,7 +112,7 @@ VERSION="$V" scripts/site-release.sh deploy/downloads
 
 这一步会：把两份原生 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
 `appcast-arm64.xml` / `appcast-x86_64.xml`，并将 `appcast.xml` 改为空的兼容占位，同时更新
-`website/download.html`、`website/index.html`、`website/assets/i18n.js` 里的版本号和 `?v=` 缓存参数。
+`website/download.html` 的安装包名与大小、`website/index.html` 与 `website/assets/i18n.js` 的版本号，并把所有 `website/*.html` 里资源链接的 `?v=` 改为本次构建号。
 改动后的网页文件要与版本文件、发布文档统一提交推送。只暂存本次相关文件，保留无关的未跟踪文件。
 
 ### 0.5 部署到网关服务器
