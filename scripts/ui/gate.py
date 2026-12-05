@@ -5,8 +5,9 @@ Run by `.githooks/pre-commit` only. Not a Stop hook: reviewing happens once the 
 at commit, not after every reply while the design is still being adjusted.
 
 Passes when the working tree has no visual change to the macOS app (no view and no interface
-text changed against HEAD), or when `review.py` recorded a review or a waiver for exactly this
-diff. Otherwise exits 2, which keeps Claude working and tells it what is missing.
+text changed against HEAD), or when `review.py` recorded a review or a waiver covering what every
+changed file holds now (so a reviewed change can be staged and committed in parts).
+Otherwise exits 2, which keeps Claude working and tells it what is missing.
 
 The record lives in the repository's git directory (`ui-review/record.json`), per worktree,
 never committed. Only reads files and runs `git`; takes well under a second.
@@ -32,16 +33,24 @@ def state_dir() -> Path:
     return path
 
 
-def diff_hash(files: list[str], base: str = "HEAD") -> str:
-    """The interface diff as it stands: any edit after a review makes a different hash."""
-    digest = hashlib.sha256()
-    if files:
-        digest.update(subprocess.run(["git", "diff", base, "--", *files], cwd=ROOT, capture_output=True, check=True).stdout)
-        for f in files:
-            path = ROOT / f
-            if path.exists():
-                digest.update(f.encode() + b"\0" + path.read_bytes())
-    return digest.hexdigest()
+def file_states(files: list[str], root: Path = ROOT) -> dict[str, str]:
+    """What each changed interface file holds now: its content hash, or "deleted".
+
+    A review covers contents, not the diff text, so staging a new file or committing part of the
+    change does not void it; editing any reviewed file does.
+    """
+    states = {}
+    for f in files:
+        path = root / f
+        states[f] = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "deleted"
+    return states
+
+
+def covers(recorded: dict | None, files: list[str], root: Path = ROOT) -> bool:
+    """True when every file changed now holds exactly what was reviewed."""
+    if not isinstance(recorded, dict):
+        return False
+    return all(recorded.get(f) == state for f, state in file_states(files, root).items())
 
 
 def record() -> dict:
@@ -55,7 +64,7 @@ def check() -> tuple[bool, str]:
     result = impact.analyse("HEAD")
     if not result["files"] or not result["visual"]:
         return True, ""
-    if record().get("hash") == diff_hash(result["files"]):
+    if covers(record().get("state"), result["files"]):
         return True, ""
     names = "、".join(Path(f).name for f in result["files"][:8])
     return False, (
