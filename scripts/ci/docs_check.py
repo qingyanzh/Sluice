@@ -188,6 +188,11 @@ def check_handoff(problems: list[str]) -> None:
     for field in ("事项", "负责人", "范围", "交付条件", "验证", "下一步"):
         if not re.search(rf"^- \*\*{field}\*\*：[^\S\n]*\S[^\n]*$", card, re.M):
             problems.append(f"docs/development.md: current task needs a nonempty '{field}' field")
+    # The card is committed with the change it describes, so a commit or push state written on it
+    # is stale the moment it lands; git is the source for that (engineering.md section 1.1).
+    for state in re.findall(r"未提交|已提交|未推送|已推送|未合并|已合并", card):
+        problems.append(f"docs/development.md: the current task names a commit state ('{state}'); git shows it, the card goes stale")
+        break
     if not re.search(r"^### 待办表\s*$", dev, re.M):
         problems.append("docs/development.md: missing '### 待办表' queue")
     waiting = [row for row in section(dev, "### 待办表") if row.startswith("|") and "待用户确认" in row]
