@@ -58,7 +58,7 @@
             <li><div><b>注册并登录</b><span>在<a href="signup.html">注册页</a>输入邮箱和验证码，保存好生成的账户密钥（<code>SLC-</code> 开头）。打开 Sluice 时会弹出登录窗口，输入邮箱和密钥即可开始 14 天免费试用。</span></div></li>
             <li><div><b>添加订阅</b><span>打开「节点」页，点击「添加」→「添加订阅…」，粘贴服务商提供的订阅地址。Sluice 只导入其中的节点以及流量、到期日等信息，不会覆盖你的策略和规则。订阅会定期自动更新，节点有变动时会提示你。</span></div></li>
             <li><div><b>编写策略组</b><span>在「策略」页新建策略组，从一个或多个订阅中挑选节点，选择手动选择、自动测速、故障转移等类型。规则把流量分配到这些策略组。</span></div></li>
-            <li><div><b>开启系统代理</b><span>点击窗口工具栏的「系统代理」，或在菜单栏中一键开启。需要接管不遵循系统代理的应用时，再开启「增强模式」。</span></div></li>
+            <li><div><b>开启系统代理</b><span>在侧栏「接管」区或「活动」页工具栏点「系统代理」，或在菜单栏中一键开启。需要接管不遵循系统代理的应用时，再开启「增强模式」。</span></div></li>
           </ol>
         </section>
 
@@ -66,7 +66,7 @@
           <h2>功能说明</h2>
           <div class="help-grid">
             <div><h3>活动</h3><p>运行状态、出站模式、默认出口与接管方式，出口 IP 与归属地，实时流量、活动连接、订阅流量和请求排行。</p></div>
-            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用详情面板顶部的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 32 KB，可以复制为 cURL 或重放。左侧的应用列表可以用工具栏的开关显示或隐藏。</p></div>
+            <div><h3>请求</h3><p>每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用详情面板顶部的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 32 KB，可以复制为 cURL 或重放。左侧的应用列表可以在工具栏「更多」菜单中显示或隐藏。</p></div>
             <div><h3>日志</h3><p>内核与应用的运行日志，每行标明级别；可以只看警告和错误，或导出。</p></div>
             <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。每个组是一张卡片，可以直接切换节点、测速；点开卡片查看全部成员。「引用关系」窗口显示规则、策略组和节点之间的引用。</p></div>
             <div><h3>节点</h3><p>所有配置共用的节点库：左侧是来源（每个订阅、手动添加、链路），右侧按来源列出节点的地区、服务器、协议和延迟。在这里添加订阅、粘贴节点或新建链路。</p></div>
@@ -75,7 +75,7 @@
             <div><h3>账号切换</h3><p>管理 ChatGPT 与 Claude 桌面应用的多个账号，查看额度和 Token 用量。详见<a href="#extensions">账号扩展</a>。</p></div>
             <div><h3>配置</h3><p>从侧栏顶部的配置切换行进入。多套独立配置：自定义配置（可以从空白或 Sluice 规则开始）和面向新手的智能配置，可以查看历史版本、导出配置包。高级用户可以直接编辑文本。</p></div>
             <div><h3>高级配置</h3><p>侧栏底部的「高级配置」窗口：规则集、模块、脚本、重写与解密、DNS 和代理服务（监听端口、局域网共享、网关模式）。</p></div>
-            <div><h3>系统代理与增强模式</h3><p>窗口工具栏的两个按钮。系统代理接管遵循系统代理设置的应用；增强模式接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
+            <div><h3>系统代理与增强模式</h3><p>侧栏「接管」区的两个开关（「活动」页工具栏也有）。系统代理接管遵循系统代理设置的应用；增强模式接管所有应用，包括终端和游戏，首次需要管理员授权。</p></div>
             <div><h3>菜单栏与桌面卡片</h3><p>不打开主窗口即可切换出站模式、节点和接管方式，并显示实时速度；出口守护和账号状态可以放成桌面卡片。在「设置 › 菜单栏与桌面」中调整。</p></div>
             <div><h3>命令面板</h3><p>在主窗口按 <code>⌘K</code>，或点击工具栏的放大镜，输入几个字就能跳转页面、切换出站模式、节点和配置，或执行重载配置、测试全部节点、更新订阅。用 ↑↓ 选择，回车执行，Esc 关闭。</p></div>
             <div><h3>链式节点</h3><p>在「节点」页点击「添加」→「新建链路…」，按顺序选择要串联的节点并保存。保存后的链路会出现在策略组的选项里，像普通节点一样选择。分步教程见<a href="#chains">链式节点：一步步配置</a>。</p></div>
@@ -90,12 +90,12 @@
             <li><div><b>新建链路</b><span>打开「节点」页，点击「添加」→「新建链路…」，给链路起个名字。</span></div></li>
             <li><div><b>按顺序选择节点</b><span>第一个是入口节点（你的 Mac 直接连接它），最后一个是出口节点（目标网站看到的是它的地址）。最多 16 跳，协议可以混用。</span></div></li>
             <li><div><b>保存并选用</b><span>保存后链路会出现在策略组的选项里。打开「策略」页，在要用它的策略组里选中这条链路；也可以用规则把指定域名或应用交给它。</span></div></li>
-            <li><div><b>验证</b><span>在「活动」页的「IP 与归属地」点击刷新，显示的应是出口节点的地址。在「请求」页点开任一连接，可以看到完整的策略链。</span></div></li>
+            <li><div><b>验证</b><span>在「活动」页的「默认线路与出口」点「重新检测」，显示的应是出口节点的地址。在「请求」页点开任一连接，可以看到完整的策略链。</span></div></li>
           </ol>
           <ul class="help-list">
             <li><b>哪一跳不通会直接报错</b>：必需的通道不可用时连接失败，并在日志里写明是哪一跳，不会悄悄绕过链路直连或只走一半。</li>
             <li><b>UDP</b>：要让链路承载 UDP（例如后一跳是 Hysteria2、TUIC 或 WireGuard），前面的每一跳都必须支持 UDP。</li>
-            <li><b>删除</b>：链路正被选为全局出口时不能删除，先在「策略」页把全局出口换成其他节点。</li>
+            
             <li><b>手动编写</b>：熟悉配置文件的话，也可以在 <code>[Proxy Group]</code> 里写 <code>名称 = relay, 入口节点, 出口节点</code>。</li>
           </ul>
         </section>
@@ -122,7 +122,7 @@
           <h3>ChatGPT</h3>
           <ol class="steps">
             <li><div><b>安装扩展</b><span>打开侧栏「账号切换」，在左侧选择「ChatGPT」，点击「下载扩展」。也可以用「从文件安装…」选择 DMG 里「扩展」文件夹中的 <code>SluiceCodexExtension</code>。</span></div></li>
-            <li><div><b>保存当前账号</b><span>先在 ChatGPT 桌面应用里登录，再回到 Sluice 点击「保存当前账户」。</span></div></li>
+            <li><div><b>保存当前账号</b><span>先在 ChatGPT 桌面应用里登录，再回到 Sluice 点击「保存当前账号」。</span></div></li>
             <li><div><b>添加更多账号</b><span>点击「添加账号…」。Sluice 会请求 ChatGPT 正常退出、保存好当前登录，再打开官方登录页；登录完成后自动保存，不用填备注。</span></div></li>
             <li><div><b>切换账号</b><span>先保存手头的工作，点击目标账号的「切换」并确认。Sluice 等 ChatGPT 完全退出后替换登录并重新打开它。</span></div></li>
             <li><div><b>查看额度</b><span>每张卡片显示五小时额度、周额度和重置时间，默认每三分钟刷新一次，也可以手动「刷新用量」。</span></div></li>
@@ -150,8 +150,8 @@
             <li><b>试用</b>：每个账户注册后可免费试用 14 天，可用于 1 台 Mac。每台 Mac 只能试用一次。</li>
             <li><b>方案</b>：年付 1 台 ¥36、2 台 ¥60、3 台 ¥72；终身买断 1 台 ¥108、2 台 ¥180、3 台 ¥216，详见<a href="pricing.html">价格</a>。有效期内续费从当前到期日顺延；已有终身授权再买终身会增加台数，也可以选择只补差价升级；先买年付再买同样台数的终身，只需补差价。</li>
             <li><b>购买</b>：在<a href="account.html#license">我的账户</a>选择方案并创建订单，按页面上的说明扫码付款并在备注填写订单号。付款确认后授权立即生效，并会发邮件通知你。</li>
-            <li><b>设备名额</b>：每台登录的 Mac 占用一个名额。换电脑时在旧 Mac 的「设置 › 账户与授权」点击「反激活此设备」，或在网站账户页移除它。</li>
-            <li><b>离线使用</b>：应用每天自动同步授权，断网时最多可离线使用 7 天。</li>
+            <li><b>设备名额</b>：每台登录的 Mac 占用一个名额。换电脑时在旧 Mac 的「设置 › 账户」点击「取消此设备的授权」，或在网站账户页移除它。</li>
+            <li><b>离线使用</b>：应用每小时自动同步授权，断网时最多可离线使用 7 天。</li>
             <li><b>到期</b>：授权到期后代理功能暂停，订阅、规则和配置都会保留，续费后立即恢复。不会自动扣费。</li>
           </ul>
         </section>
@@ -163,13 +163,13 @@
           <details><summary>连着公司 VPN 时无法访问内网</summary><p>开启增强模式时，Sluice 自己的连接走真实网络，不经过公司 VPN。在配置中添加一个绑定公司 VPN 网卡的直连策略，例如 <code>Corp = direct, interface=utun4, dns-follow-interface=true</code>，再用规则把公司域名和内网网段分给它。网卡名可以在「终端」中用 <code>scutil --nwi</code> 查看。</p></details>
           <details><summary>开启系统代理后无法上网</summary><p>先在「策略」页对当前节点测速，换一个可用的节点；在「节点」页选中订阅手动更新，确认订阅没有过期或流量用尽。仍不行时查看「日志」中的第一条错误，或在设置中导出诊断信息。</p></details>
           <details><summary>退出 Sluice 后电脑无法上网</summary><p>正常退出会自动恢复网络设置。如果 Sluice 被强制退出，重新打开 Sluice 再正常退出即可；也可以在「系统设置 › 网络 › 详细信息 › 代理」中关闭 HTTP、HTTPS 和 SOCKS 代理。</p></details>
-          <details><summary>某些应用（终端、游戏等）不走代理</summary><p>这些应用不读取系统代理设置。请开启「增强模式」，首次开启时按提示在「系统设置 › 通用 › 登录项与扩展」中允许 Sluice 的网络扩展。</p></details>
+          <details><summary>某些应用（终端、游戏等）不走代理</summary><p>这些应用不读取系统代理设置。请开启「增强模式」，首次开启时按提示输入管理员密码，并在「系统设置 › 通用 › 登录项与扩展」中允许 Sluice 在后台运行。</p></details>
           <details><summary>增强模式无法开启</summary><p>确认 Sluice 位于「应用程序」文件夹中；在设置的「代理辅助程序」一栏点击安装或修复；如果系统要求批准扩展，请在「系统设置」中允许。其他代理或 VPN 软件的增强模式可能冲突，请先关闭它们。</p></details>
           <details><summary>订阅更新失败</summary><p>检查订阅地址是否完整、是否已过期；部分服务商需要通过代理才能访问订阅地址，可在开启代理后重试。更新失败不会清空已有节点。</p></details>
           <details><summary>节点测速全部超时</summary><p>可能是本地网络或订阅服务商的问题。尝试切换网络、更新订阅，或换用其他地区的节点。测速使用的地址可以在策略组设置中修改。</p></details>
-          <details><summary>登录时提示「授权的设备数已用完」</summary><p>你的方案名额已被其他 Mac 占用。在不再使用的 Mac 上点击「反激活此设备」，或在<a href="account.html">我的账户</a>的设备列表中移除它，然后重新登录；也可以升级到更多设备的方案。</p></details>
+          <details><summary>登录时提示「授权的设备数已用完」</summary><p>你的方案名额已被其他 Mac 占用。在不再使用的 Mac 上点击「取消此设备的授权」，或在<a href="account.html">我的账户</a>的设备列表中移除它，然后重新登录；也可以升级到更多设备的方案。</p></details>
           <details><summary>提示「这台 Mac 已经使用过免费试用」</summary><p>每台 Mac 只能试用一次。请用原来的账户登录，或购买方案后继续使用。</p></details>
-          <details><summary>提示「需要同步授权」</summary><p>这台 Mac 超过 7 天没有连接到授权服务器。连接网络后在「设置 › 账户与授权」点击刷新按钮即可恢复。</p></details>
+          <details><summary>提示「授权需要同步」</summary><p>这台 Mac 超过 7 天没有连接到授权服务器。连接网络后在「设置 › 账户」点击「同步授权」即可恢复。</p></details>
           <details><summary>付款后授权还没有生效</summary><p>付款需要人工确认，通常会在当天处理。请确认付款备注中填写了订单号；如超过 24 小时仍未生效，请联系我们并提供订单号。</p></details>
           <details><summary>收不到验证码邮件</summary><p>检查垃圾邮件文件夹，并等待 1 分钟后重新发送。同一邮箱每小时最多发送 5 次验证码。</p></details>
           <details><summary>账户密钥丢失了</summary><p>在<a href="recover.html">找回密钥</a>页面通过邮箱验证即可签发新密钥。旧密钥会立即失效，各台 Mac 需要用新密钥重新登录。</p></details>
@@ -185,14 +185,14 @@
             <li><div><b>Sign up and sign in</b><span>Create an account on the <a href="signup.html">sign-up page</a> and keep the account key it gives you (it starts with <code>SLC-</code>). Sluice asks you to sign in when it opens; your 14-day free trial starts right away.</span></div></li>
             <li><div><b>Add a subscription</b><span>On Nodes, choose Add → Add Subscription… and paste the URL your provider gave you. Sluice imports only its nodes plus traffic and expiry details, never your policies or rules. Subscriptions refresh on their own and tell you when nodes change.</span></div></li>
             <li><div><b>Build policy groups</b><span>In Policies, create groups from nodes of one or more subscriptions, as manual select, auto speed test, fallback and more. Rules send traffic to these groups.</span></div></li>
-            <li><div><b>Turn on the system proxy</b><span>Click System Proxy in the window toolbar, or switch it on from the menu bar. Turn on Enhanced Mode for apps that ignore the system proxy.</span></div></li>
+            <li><div><b>Turn on the system proxy</b><span>Click System Proxy in the Takeover section of the sidebar (or the Activity toolbar), or switch it on from the menu bar. Turn on Enhanced Mode for apps that ignore the system proxy.</span></div></li>
           </ol>
         </section>
         <section id="features-en">
           <h2>Features</h2>
           <div class="help-grid">
             <div><h3>Activity</h3><p>Status, outbound mode, default exit and takeover; exit IP and location; live traffic, active connections, subscription traffic and top requests.</p></div>
-            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic. Right-click a request, or use the detail panel, to copy, filter by host or app, make a rule or close it. Decrypted HTTPS shows headers and the first 32 KB of the body, with cURL export and replay. A toolbar toggle shows or hides the app list.</p></div>
+            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic. Right-click a request, or use the detail panel, to copy, filter by host or app, make a rule or close it. Decrypted HTTPS shows headers and the first 32 KB of the body, with cURL export and replay. The More menu in the toolbar shows or hides the app list.</p></div>
             <div><h3>Logs</h3><p>The core's and the app's log, every line with its level; show only warnings and errors, or export.</p></div>
             <div><h3>Policies</h3><p>Outbound mode (rule, global, direct) and policy groups as cards: switch nodes and test right there, or open a card for every member. The References window shows how rules, groups and nodes connect.</p></div>
             <div><h3>Nodes</h3><p>The node library every profile shares: sources on the left (each subscription, manual nodes, chains), their nodes on the right with region, server, protocol and latency. Add subscriptions, paste nodes or build chains here.</p></div>
@@ -201,7 +201,7 @@
             <div><h3>Accounts</h3><p>Several ChatGPT and Claude desktop accounts, their quotas and token usage. See <a href="#extensions-en">Account extensions</a>.</p></div>
             <div><h3>Profiles</h3><p>Opened from the profile switcher at the top of the sidebar. Custom profiles (from blank or from Sluice's rules) and the beginner-friendly smart profile, with version history and profile bundles; edit the text directly if you like.</p></div>
             <div><h3>Advanced</h3><p>The Advanced window at the bottom of the sidebar: rule sets, modules, scripts, rewrite and decryption, DNS, and proxy services (ports, LAN sharing, gateway mode).</p></div>
-            <div><h3>System proxy and Enhanced Mode</h3><p>The two toolbar buttons. The system proxy covers apps that honor it; Enhanced Mode covers every app, terminals and games included, and needs approval once.</p></div>
+            <div><h3>System proxy and Enhanced Mode</h3><p>The two switches in the Takeover section of the sidebar (also in the Activity toolbar). The system proxy covers apps that honor it; Enhanced Mode covers every app, terminals and games included, and needs an administrator password once.</p></div>
             <div><h3>Menu bar and desktop cards</h3><p>Switch mode, nodes and takeover without the main window, with live speeds; egress guard and account status can sit on the desktop as cards. Adjust in Settings › Menu Bar & Desktop.</p></div>
             <div><h3>Command palette</h3><p>Press <code>⌘K</code> in the main window, or click the magnifier in the toolbar, and type a few letters to jump to a page, switch mode, node or profile, or reload, test all nodes and update subscriptions. ↑↓ to choose, Return to run, Esc to close.</p></div>
             <div><h3>Proxy chains</h3><p>On Nodes, choose Add → New Chain…, pick the nodes in order and save. The chain then appears among a group's options like any node. See <a href="#chains-en">the step-by-step guide</a>.</p></div>
@@ -215,12 +215,12 @@
             <li><div><b>Create the chain</b><span>On Nodes, choose Add → New Chain… and give it a name.</span></div></li>
             <li><div><b>Pick the nodes in order</b><span>The first is the entry node (your Mac connects to it); the last is the exit node (the destination sees its address). Up to 16 hops, and protocols can be mixed.</span></div></li>
             <li><div><b>Save and use it</b><span>The saved chain appears among a group's options. On Policy, select it in the group that should use it, or send chosen domains and apps to it with rules.</span></div></li>
-            <li><div><b>Verify</b><span>Refresh IP and location on Activity: it should show the exit node's address. Open any connection on Requests to see the full policy chain.</span></div></li>
+            <li><div><b>Verify</b><span>Click Check again on the Default route and exit card in Activity: it should show the exit node's address. Open any connection on Requests to see the full policy chain.</span></div></li>
           </ol>
           <ul class="help-list">
             <li><b>A broken hop is reported</b>: if a required tunnel is unavailable the connection fails and the log names the hop. It never quietly bypasses the chain.</li>
             <li><b>UDP</b>: for the chain to carry UDP (a later hop that is Hysteria2, TUIC or WireGuard, say), every hop before it must support UDP.</li>
-            <li><b>Deleting</b>: a chain selected as the global exit cannot be deleted; choose another global exit on Policy first.</li>
+            
             <li><b>By hand</b>: in the config file, write <code>Name = relay, EntryNode, ExitNode</code> under <code>[Proxy Group]</code>.</li>
           </ul>
         </section>
@@ -275,8 +275,8 @@
             <li><b>Trial</b>: every account gets 14 free days on one Mac. Each Mac can use one trial.</li>
             <li><b>Plans</b>: yearly 1 Mac ¥36, 2 Macs ¥60, 3 Macs ¥72; lifetime 1 Mac ¥108, 2 Macs ¥180, 3 Macs ¥216 — see <a href="pricing.html">pricing</a>. Renewing early adds the year after your current end date. Buying lifetime on top of lifetime adds Macs, or you can upgrade for the difference; moving from yearly to lifetime with the same Macs costs only the difference.</li>
             <li><b>Buying</b>: choose a plan under <a href="account.html#license">My account</a>, pay as shown and put the order number in the payment note. The license activates once payment is confirmed, and we email you.</li>
-            <li><b>Seats</b>: each signed-in Mac takes one seat. When you switch Macs, choose “Deactivate This Mac” in Settings › Account & License on the old one, or remove it on the website.</li>
-            <li><b>Offline</b>: the app syncs daily and works offline for up to 7 days.</li>
+            <li><b>Seats</b>: each signed-in Mac takes one seat. When you switch Macs, choose “Deactivate This Mac” in Settings › Account on the old one, or remove it on the website.</li>
+            <li><b>Offline</b>: the app syncs hourly and works offline for up to 7 days.</li>
             <li><b>Expiry</b>: proxying pauses; subscriptions, rules and configurations are kept. Nothing renews automatically.</li>
           </ul>
         </section>
@@ -287,13 +287,13 @@
           <details><summary>Can't reach the intranet while on a company VPN</summary><p>With enhanced mode on, Sluice's own connections use the real network, not the company VPN. Add a direct policy bound to the VPN's interface, for example <code>Corp = direct, interface=utun4, dns-follow-interface=true</code>, and send company domains and intranet ranges to it with rules. <code>scutil --nwi</code> in Terminal shows the interface name.</p></details>
           <details><summary>No internet with the system proxy on</summary><p>Test the current node in Policies and switch to one that works; refresh the subscription and check it hasn't expired or run out of traffic. Then check the first error in Logs, or export diagnostics.</p></details>
           <details><summary>No internet after quitting Sluice</summary><p>A normal quit restores network settings. After a force quit, open Sluice and quit it normally, or turn off the proxies in System Settings › Network › Details › Proxies.</p></details>
-          <details><summary>Some apps (Terminal, games) bypass the proxy</summary><p>They ignore the system proxy. Turn on Enhanced Mode and allow Sluice's network extension in System Settings › General › Login Items & Extensions.</p></details>
+          <details><summary>Some apps (Terminal, games) bypass the proxy</summary><p>They ignore the system proxy. Turn on Enhanced Mode, enter your administrator password when asked, and allow Sluice in the background in System Settings › General › Login Items & Extensions.</p></details>
           <details><summary>Enhanced Mode won't turn on</summary><p>Make sure Sluice is in Applications, install or repair the proxy helper in Settings, and approve the extension if asked. Other VPN or proxy apps may conflict; quit them first.</p></details>
           <details><summary>A subscription fails to refresh</summary><p>Check the URL and its expiry. Some providers only answer through a proxy, so retry with the proxy on. A failed refresh keeps your existing nodes.</p></details>
           <details><summary>Every node times out</summary><p>Try another network, refresh the subscription or pick another region. The test URL can be changed in the policy group settings.</p></details>
           <details><summary>“Every device seat is in use” when signing in</summary><p>Deactivate a Mac you no longer use, or remove it from the device list under <a href="account.html">My account</a>, then sign in again — or move to a plan with more Macs.</p></details>
           <details><summary>“This Mac has already used its free trial”</summary><p>Each Mac gets one trial. Sign in with your original account, or buy a plan.</p></details>
-          <details><summary>“License sync needed”</summary><p>The Mac hasn't reached the license server for 7 days. Go online and press refresh in Settings › Account & License.</p></details>
+          <details><summary>“License needs to sync”</summary><p>The Mac hasn't reached the license server for 7 days. Go online and click Sync License in Settings › Account.</p></details>
           <details><summary>I paid but the license isn't active</summary><p>Payments are confirmed by hand, usually the same day. Make sure the payment note has your order number; contact us with it if 24 hours have passed.</p></details>
           <details><summary>The code email doesn't arrive</summary><p>Check spam and resend after a minute. An address can get 5 codes an hour.</p></details>
           <details><summary>I lost my account key</summary><p>Use <a href="recover.html">key recovery</a> to verify your email and get a new key. The old key stops working; sign in again on each Mac.</p></details>
