@@ -123,13 +123,14 @@ verify_app() {
 }
 check_app() {
     swift_ready; need codesign; prepare_cargo
-    scripts/build-app.sh
+    # A verification build, not a release: declare the license-key skip unless a key is given.
+    if [[ -n ${LICENSE_PUBLIC_KEY:-} ]]; then scripts/build-app.sh; else ALLOW_UNLICENSED_BUILD=1 scripts/build-app.sh; fi
     verify_app
 }
 check_dmg() {
     swift_ready; need codesign; need hdiutil; prepare_cargo
     # Independently build; --only dmg never trusts an old bundle or image.
-    scripts/build-dmg.sh
+    if [[ -n ${LICENSE_PUBLIC_KEY:-} ]]; then scripts/build-dmg.sh; else ALLOW_UNLICENSED_BUILD=1 scripts/build-dmg.sh; fi
     verify_app
     local version
     version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/Sluice.app/Contents/Info.plist)

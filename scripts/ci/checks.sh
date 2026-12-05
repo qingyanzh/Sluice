@@ -74,6 +74,8 @@ fast_steps() {
     python3 -I scripts/ci/docs_check.py
   fast icon-buttons '^apps/macos/Sources/SluiceApp/.*\.swift$|^scripts/ci/icon_buttons\.py$' \
     python3 -I scripts/ci/icon_buttons.py
+  fast license-key-tests '^scripts/(ci/(test_)?license_key\.py|build-(app|dmg)\.sh|site-release\.sh)$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_license_key.py
   fast templates '^resources/templates/|^scripts/(templates|check-templates)\.py$' \
     python3 -I scripts/templates.py --check
 }

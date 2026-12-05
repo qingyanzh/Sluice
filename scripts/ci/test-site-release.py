@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Prepare a release using fake package bytes and a fake signer, never a real build."""
+"""Prepare a release using tiny fixture DMGs and a fake signer, never a real build."""
+import base64
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,22 +11,51 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
+KEY = base64.b64encode(bytes(range(32))).decode()
+
+
+def make_dmg(path, info):
+    """A small read-only image holding Sluice.app/Contents/Info.plist, like a real installer."""
+    with tempfile.TemporaryDirectory() as stage:
+        contents = Path(stage) / "Sluice.app/Contents"
+        contents.mkdir(parents=True)
+        with open(contents / "Info.plist", "wb") as f:
+            plistlib.dump(info, f)
+        subprocess.run(["hdiutil", "create", "-quiet", "-ov", "-fs", "HFS+", "-format", "UDZO",
+                        "-volname", "Sluice", "-srcfolder", stage, str(path)], check=True)
 
 
 class SiteReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # hdiutil create takes seconds: make each fixture image once and copy it per test.
+        cls.images = tempfile.TemporaryDirectory()
+        images = Path(cls.images.name)
+        cls.good = images / "good.dmg"
+        cls.unlicensed = images / "unlicensed.dmg"
+        cls.other_key = images / "other-key.dmg"
+        make_dmg(cls.good, {"SluiceLicensePublicKey": KEY})
+        make_dmg(cls.unlicensed, {"CFBundleIdentifier": "dev.sluice.Sluice"})
+        make_dmg(cls.other_key, {"SluiceLicensePublicKey": base64.b64encode(bytes(32)).decode()})
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.images.cleanup()
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        for folder in ("scripts", "dist", "website/assets"):
+        for folder in ("scripts/ci", "dist", "website/assets"):
             (self.root / folder).mkdir(parents=True)
-        for name in ("site-release.sh", "generate-appcasts.py"):
+        for name in ("site-release.sh", "generate-appcasts.py", "ci/license_key.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
         for name in ("download.html", "index.html", "assets/i18n.js"):
             shutil.copy2(ROOT / "website" / name, self.root / "website" / name)
         (self.root / "Cargo.toml").write_text('version = "1.2.3"\n')
-        for arch in ("apple-silicon", "intel", "universal"):
-            (self.root / f"dist/Sluice-1.2.3-{arch}.dmg").write_bytes(b"fixture")
+        for arch in ("apple-silicon", "intel"):
+            shutil.copy2(self.good, self.root / f"dist/Sluice-1.2.3-{arch}.dmg")
+        (self.root / "dist/Sluice-1.2.3-universal.dmg").write_bytes(b"fixture")
         signer = self.root / "apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update"
         signer.parent.mkdir(parents=True)
         signer.write_text('''#!/usr/bin/env python3
@@ -36,8 +67,10 @@ print('sparkle:edSignature="' + base64.b64encode(bytes(64)).decode() + '" length
         templates = self.root / "scripts/publish-templates.sh"
         templates.write_text('#!/bin/bash\nset -eu\nprintf called > "$1/templates-called"\n')
         templates.chmod(0o755)
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("SPARKLE_ED_")}
-        self.env.update(VERSION="1.2.3", BUILD_NUMBER="123", PUBLISH_TEMPLATES="0")
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("SPARKLE_ED_") and key not in ("RELEASE_BUILD", "ALLOW_UNLICENSED_BUILD")}
+        # The expected key is given, so the test never asks the live site for it.
+        self.env.update(VERSION="1.2.3", BUILD_NUMBER="123", PUBLISH_TEMPLATES="0", LICENSE_PUBLIC_KEY=KEY)
         self.target = self.root / "downloads"
 
     def run_release(self):
@@ -74,6 +107,26 @@ print('sparkle:edSignature="' + base64.b64encode(bytes(64)).decode() + '" length
         result = self.run_release()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(list(self.target.glob("appcast*.xml")))
+
+    def assert_refused(self, result):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(list(self.target.glob("*.dmg")) if self.target.exists() else [])
+        self.assertFalse(list(self.target.glob("appcast*.xml")) if self.target.exists() else [])
+        self.assertEqual(subprocess.run(["hdiutil", "info"], capture_output=True, text=True).stdout.count(self.temporary.name), 0,
+                         "the check must detach the images it mounted")
+
+    def test_development_package_without_license_key_is_not_published(self):
+        shutil.copy2(self.unlicensed, self.root / "dist/Sluice-1.2.3-intel.dmg")
+        self.env["ALLOW_UNLICENSED_BUILD"] = "1"  # declared at build time; publishing ignores it
+        result = self.run_release()
+        self.assert_refused(result)
+        self.assertIn("缺少许可证公钥", result.stderr)
+
+    def test_package_with_another_valid_key_is_not_published(self):
+        shutil.copy2(self.other_key, self.root / "dist/Sluice-1.2.3-apple-silicon.dmg")
+        result = self.run_release()
+        self.assert_refused(result)
+        self.assertIn("不一致", result.stderr)
 
 
 if __name__ == "__main__":
