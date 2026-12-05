@@ -4525,6 +4525,13 @@
       "sites": [
         [
           "async",
+          "ensure_running",
+          "*slot = Some(Monitor { runtime: runtime.id(), task: runtime.spawn(make()) });",
+          1,
+          "78d21584538c4c7157e2bfd7cacbfbef0b0da4822f0cadf0b162f0518e17e2aa"
+        ],
+        [
+          "async",
           "probe_once",
           "attempts.spawn(async move { tokio::time::timeout(PROBE_TIMEOUT, crate::util::connect_tcp(host, 443)).await.is_ok_and(|r| r.is_ok()) });",
           1,
@@ -4532,28 +4539,21 @@
         ],
         [
           "async",
-          "spawn_monitor",
+          "watch",
           "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
           1,
           "211c69e926a4db02b3f753bd1155aae06aeb0e9f7c364623760eab4cf8c53391"
         ],
         [
           "async",
-          "spawn_monitor",
+          "watch",
           "tokio::spawn(async move {",
           1,
-          "b7e4d6ec29c32ea841067447064e4aa5cc9e0b735b32df73113578af9283548f"
-        ],
-        [
-          "async",
-          "spawn_monitor",
-          "tokio::spawn(async {",
-          1,
-          "9ad41b74475cecb5a9b91a87c236b15042208de60c6a9f0856d3adccf77ce17a"
+          "299098555967a118be2a23acde0035d8989cabb83b6b1160736489c4de66b2b4"
         ],
         [
           "network-read",
-          "spawn_monitor",
+          "watch",
           "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
           1,
           "d871314a7acd3e590541f287bbc11d5d7d07c953c2d391a2ee9eff1380445639"

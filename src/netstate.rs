@@ -70,6 +70,17 @@ impl Machine {
                   last_success: None, probes_failed: 0, next_probe: now, probing: false }
     }
 
+    /// A monitor starts: until its first reading the network is not known. After an earlier
+    /// monitor ended (its runtime shut down) nothing watched meanwhile, so the last state and
+    /// reading do not carry over, and a probe that ended with that runtime no longer counts.
+    fn start_watching(&mut self, now: Instant) {
+        self.expected = true;
+        self.watched = false;
+        self.signature = None;
+        self.probing = false;
+        self.enter(State::Unknown, now);
+    }
+
     fn enter(&mut self, state: State, now: Instant) {
         self.state = state;
         self.since = now;
@@ -257,41 +268,65 @@ pub fn is_network(error: &anyhow::Error) -> bool {
     crate::problem::classify(error).0 == crate::problem::Code::NetworkNotReady
 }
 
-/// Watches the physical network once a second, and proves it after each change. Idempotent.
+/// The monitor task and the runtime it runs on.
+struct Monitor { runtime: tokio::runtime::Id, task: tokio::task::JoinHandle<()> }
+
+/// Keeps one live task from `make` in `slot`, on the current runtime. True when it started one.
+fn ensure_running<F>(slot: &Mutex<Option<Monitor>>, make: impl FnOnce() -> F) -> bool
+where F: std::future::Future<Output = ()> + Send + 'static {
+    let runtime = tokio::runtime::Handle::current();
+    let mut slot = slot.lock();
+    if let Some(running) = slot.as_ref() {
+        // Ended with its runtime (the system extension builds a new one for each start): start again.
+        if running.runtime == runtime.id() && !running.task.is_finished() { return false; }
+        // Still running on another runtime: this one takes over, so one task feeds the state.
+        running.task.abort();
+    }
+    *slot = Some(Monitor { runtime: runtime.id(), task: runtime.spawn(make()) });
+    true
+}
+
+/// Watches the physical network once a second, and proves it after each change. One task on
+/// the calling runtime: a second call there starts nothing, and a runtime built after the
+/// last one shut down (the system extension's next start) gets its own.
 pub fn spawn_monitor() {
-    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) { return; }
-    // At once, not with the first reading: work started meanwhile has to wait for it.
-    with_machine(|m, now| { m.expected = true; m.since = now; });
-    tokio::spawn(async {
-        loop {
-            let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();
-            let probe = {
-                let now = Instant::now();
-                let asleep = asleep_so_far();
-                let mut shared = shared().lock();
-                let woke = shared.machine.observe_clock(asleep, now);
-                let changed = shared.machine.observe_network(reading, now);
-                if woke || changed {
-                    let m = &shared.machine;
-                    log::info!("network {} (generation {}{})", m.state.name(), m.generation, if woke { ", after sleep" } else { "" });
-                    publish(m);
-                }
-                let wants = shared.machine.wants_probe(now);
-                if wants { shared.machine.probing = true; }
-                wants.then_some(shared.machine.generation)
-            };
-            if let Some(generation) = probe {
-                tokio::spawn(async move {
-                    let reached = probe_once().await;
-                    let mut shared = shared().lock();
-                    if shared.machine.generation != generation { shared.machine.probing = false; return; }
-                    if reached { shared.machine.probing = false; } else { shared.machine.probe_failed(Instant::now()); }
-                });
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+    static MONITOR: Mutex<Option<Monitor>> = Mutex::new(None);
+    ensure_running(&MONITOR, || {
+        // At once, not with the first reading: work started meanwhile has to wait for it.
+        with_machine(|m, now| m.start_watching(now));
+        watch()
     });
+}
+
+/// The monitor loop: a reading every second, a probe when the network is not yet proven.
+async fn watch() {
+    loop {
+        let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();
+        let probe = {
+            let now = Instant::now();
+            let asleep = asleep_so_far();
+            let mut shared = shared().lock();
+            let woke = shared.machine.observe_clock(asleep, now);
+            let changed = shared.machine.observe_network(reading, now);
+            if woke || changed {
+                let m = &shared.machine;
+                log::info!("network {} (generation {}{})", m.state.name(), m.generation, if woke { ", after sleep" } else { "" });
+                publish(m);
+            }
+            let wants = shared.machine.wants_probe(now);
+            if wants { shared.machine.probing = true; }
+            wants.then_some(shared.machine.generation)
+        };
+        if let Some(generation) = probe {
+            tokio::spawn(async move {
+                let reached = probe_once().await;
+                let mut shared = shared().lock();
+                if shared.machine.generation != generation { shared.machine.probing = false; return; }
+                if reached { shared.machine.probing = false; } else { shared.machine.probe_failed(Instant::now()); }
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 /// Interface and routers of the primary physical service; `None` without an IPv4 router or
@@ -429,6 +464,92 @@ mod tests {
         assert!(!background_ready(false, || false));
         assert!(!background_ready(false, || true));
         assert!(!background_ready(false, || panic!("unsettled work must not query host power")));
+    }
+
+    /// Stands in for the monitor loop: never reads this Mac's network or probes.
+    async fn idle() { std::future::pending::<()>().await }
+
+    /// Like the system extension's: a multi-thread runtime of its own, in this process.
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
+    }
+
+    #[test]
+    fn each_runtime_gets_its_own_monitor() {
+        let slot = Mutex::new(None);
+        let first = runtime();
+        first.block_on(async {
+            assert!(ensure_running(&slot, idle));
+            assert!(!ensure_running(&slot, idle), "a second call on the same runtime starts nothing");
+        });
+        assert_eq!(first.metrics().num_alive_tasks(), 1);
+        first.shutdown_timeout(Duration::from_secs(2));
+        assert!(slot.lock().as_ref().is_some_and(|m: &Monitor| m.task.is_finished()), "the task ends with its runtime");
+        // The system extension builds a new runtime in the same process for each start.
+        let second = runtime();
+        second.block_on(async {
+            assert!(ensure_running(&slot, idle), "the next runtime starts its own monitor");
+            assert!(!ensure_running(&slot, idle));
+        });
+        assert_eq!(second.metrics().num_alive_tasks(), 1);
+    }
+
+    #[test]
+    fn a_new_runtime_takes_over_from_one_still_running() {
+        let slot = Mutex::new(None);
+        let (old, new) = (runtime(), runtime());
+        old.block_on(async { assert!(ensure_running(&slot, idle)); });
+        new.block_on(async { assert!(ensure_running(&slot, idle)); });
+        assert_eq!(new.metrics().num_alive_tasks(), 1);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while old.metrics().num_alive_tasks() > 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+        assert_eq!(old.metrics().num_alive_tasks(), 0, "never two monitors feeding the one state");
+    }
+
+    #[test]
+    fn a_new_monitor_proves_the_network_again() {
+        let t = Instant::now();
+        let mut m = Machine::new(t, Duration::ZERO);
+        m.start_watching(t);
+        m.observe_network(net("en0|a"), t);
+        m.observe_success(t);
+        m.probing = true; // the old runtime ended mid-probe
+        let generation = m.generation;
+        m.start_watching(at(t, 300));
+        assert!(!m.settled(at(t, 300)), "nothing watched the network while no monitor ran");
+        assert!(m.observe_network(net("en0|a"), at(t, 301)), "the same network is read afresh");
+        assert_eq!(m.state, State::Connected);
+        assert!(m.generation > generation, "work begun before the gap counts as disrupted");
+        assert!(m.wants_probe(at(t, 301)), "a probe lost with the old runtime does not block new ones");
+    }
+
+    /// A process-wide "started" flag outlives the runtime its task ran on (the system
+    /// extension builds a new one in the same process for each start).
+    #[test]
+    fn no_process_flag_guards_a_runtime_task() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() { files(&path, out); } else if path.extension().is_some_and(|e| e == "rs") { out.push(path); }
+            }
+        }
+        let mut all = Vec::new();
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let flag = regex::Regex::new(r"^\s*static \w+: .*\b(Once|AtomicBool)\b").unwrap();
+        let mut found = Vec::new();
+        for path in all {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !flag.is_match(line) { continue; }
+                let window = lines[i..lines.len().min(i + 12)].join("\n");
+                // A flag reset when its task is dropped (`live::policies_changed`) follows the runtime.
+                if (window.contains("tokio::spawn(") || window.contains(".spawn(async")) && !window.contains("impl Drop") {
+                    found.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "keep the task's own handle (netstate::ensure_running): {found:?}");
     }
 
     fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
