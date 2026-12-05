@@ -80,7 +80,8 @@ public enum DisplayFormat {
     public static func remaining(_ seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite else { return none }
         guard seconds >= 60 else { return english ? "under 1 min" : "不到1分钟" }
-        return Duration.seconds(seconds).formatted(
+        // Rounded up to the minute: the text never promises the moment sooner than it comes.
+        return Duration.seconds((seconds / 60).rounded(.up) * 60).formatted(
             .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2).locale(locale))
     }
 
