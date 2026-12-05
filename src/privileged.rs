@@ -212,26 +212,59 @@ fn send_with_fd(stream: &UnixStream, data: &[u8], fd: RawFd) -> std::io::Result<
         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
         (*cmsg).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
         std::ptr::write_unaligned(libc::CMSG_DATA(cmsg) as *mut RawFd, fd);
-        let n = libc::sendmsg(stream.as_raw_fd(), &msg, 0);
-        if n < 0 { return Err(std::io::Error::last_os_error()); }
-        Ok(n as usize)
+        loop {
+            let n = libc::sendmsg(stream.as_raw_fd(), &msg, 0);
+            if n >= 0 { return Ok(n as usize); }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted { return Err(e); }
+        }
     }
 }
 
 /// Reads one frame and the descriptor that came with it, if any.
 fn receive<T: for<'de> Deserialize<'de>>(stream: &UnixStream) -> Result<(T, Option<OwnedFd>)> {
-    let mut length = [0u8; 4];
-    let (mut got, fd) = recv_with_fd(stream, &mut length)?;
-    ensure!(got > 0, "privileged channel closed");
-    while got < 4 { let n = (&*stream).read(&mut length[got..])?; ensure!(n > 0, "privileged channel closed"); got += n; }
-    let length = u32::from_be_bytes(length) as usize;
-    ensure!(length <= 1024 * 1024, "privileged message too large");
-    let mut body = vec![0u8; length];
-    (&*stream).read_exact(&mut body)?;
-    Ok((serde_json::from_slice(&body)?, fd))
+    receive_frame(stream).map_err(|e| e.error)
 }
 
-fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, Option<OwnedFd>)> {
+/// Why a frame could not be read. `lost`: part of it was consumed, or the channel ended, so
+/// the stream no longer starts at a frame; otherwise the frame that failed was either left
+/// whole (nothing read) or consumed whole, and the next one is intact.
+struct FrameError { lost: bool, error: anyhow::Error }
+
+fn receive_frame<T: for<'de> Deserialize<'de>>(stream: &UnixStream) -> std::result::Result<(T, Option<OwnedFd>), FrameError> {
+    let clean = |error: anyhow::Error| FrameError { lost: false, error };
+    let lost = |error: anyhow::Error| FrameError { lost: true, error };
+    let mut length = [0u8; 4];
+    let (mut got, fd) = recv_with_fd(stream, &mut length).map_err(|e| clean(e.into()))?;
+    if got == 0 { return Err(lost(anyhow!("privileged channel closed"))); }
+    while got < 4 {
+        let n = read_retrying(stream, &mut length[got..]).map_err(|e| lost(e.into()))?;
+        if n == 0 { return Err(lost(anyhow!("privileged channel closed"))); }
+        got += n;
+    }
+    let length = u32::from_be_bytes(length) as usize;
+    if length > 1024 * 1024 { return Err(lost(anyhow!("privileged message too large"))); }
+    let mut body = vec![0u8; length];
+    (&*stream).read_exact(&mut body).map_err(|e| lost(e.into()))?;
+    // The whole frame is read: whatever is wrong with it now leaves the next one intact.
+    let fd = fd.map_err(|e| clean(anyhow!("descriptor that came with a reply: {e}")))?;
+    let message = serde_json::from_slice(&body).map_err(|e| clean(e.into()))?;
+    Ok((message, fd))
+}
+
+fn read_retrying(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match (&*stream).read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            other => return other,
+        }
+    }
+}
+
+/// One `recvmsg`: the bytes read, and the descriptor that came with them. An error of the
+/// call itself means nothing was read; a descriptor that cannot be kept is reported in the
+/// inner result, after the bytes were taken, so the caller can still finish the frame.
+fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, std::io::Result<Option<OwnedFd>>)> {
     unsafe {
         let mut iov = libc::iovec { iov_base: buf.as_mut_ptr() as *mut _, iov_len: buf.len() };
         let space = libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as usize;
@@ -241,19 +274,22 @@ fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, 
         msg.msg_iovlen = 1;
         msg.msg_control = control.as_mut_ptr() as *mut _;
         msg.msg_controllen = space as _;
-        let n = libc::recvmsg(stream.as_raw_fd(), &mut msg, 0);
-        if n < 0 { return Err(std::io::Error::last_os_error()); }
-        let mut fd = None;
+        let n = loop {
+            let n = libc::recvmsg(stream.as_raw_fd(), &mut msg, 0);
+            if n >= 0 { break n; }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted { return Err(e); }
+        };
+        let mut fd = Ok(None);
         let cmsg = libc::CMSG_FIRSTHDR(&msg);
         // Only a whole descriptor is taken (a short message would read the zeroed buffer as
         // descriptor 0), and it is closed on exec at once: the core runs system commands, which
-        // must not inherit a tunnel or a socket.
+        // must not inherit a tunnel or a socket. A number that is already not open is not
+        // taken either, so dropping it cannot close whatever reuses that number.
         if !cmsg.is_null() && (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS
             && (*cmsg).cmsg_len as usize >= libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize {
             let raw = std::ptr::read_unaligned(libc::CMSG_DATA(cmsg) as *const RawFd);
-            let owned = OwnedFd::from_raw_fd(raw);
-            if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) != 0 { return Err(std::io::Error::last_os_error()); }
-            fd = Some(owned);
+            fd = if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0 { Ok(Some(OwnedFd::from_raw_fd(raw))) } else { Err(std::io::Error::last_os_error()) };
         }
         Ok((n as usize, fd))
     }
@@ -527,7 +563,33 @@ fn open_utun_local(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(Owned
 
 // ------------------------------------------------------------------ the core's side
 
-struct Remote { stream: Mutex<UnixStream>, next: std::sync::atomic::AtomicU64 }
+/// The core's end of a channel to netops. Requests carry rising ids and netops answers each
+/// in order, so the replies still unread are always those of the earliest requests.
+struct Remote {
+    stream: Mutex<UnixStream>,
+    next: std::sync::atomic::AtomicU64,
+    /// Set once the stream no longer starts at a frame; nothing after that can be trusted.
+    lost: std::sync::atomic::AtomicBool,
+    /// Whether losing the framing ends the core (true outside tests): its connections, DNS
+    /// and route changes all go through these channels, and it cannot open them again.
+    exit_when_lost: bool,
+}
+
+impl Remote {
+    fn new(stream: UnixStream, exit_when_lost: bool) -> Self {
+        Remote { stream: Mutex::new(stream), next: 0.into(), lost: false.into(), exit_when_lost }
+    }
+
+    fn lose(&self, error: anyhow::Error) -> anyhow::Error {
+        self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+        let error = error.context("the channel to netops lost its framing");
+        if self.exit_when_lost {
+            let _ = writeln!(std::io::stderr(), "error: {error:#}; the core stops");
+            std::process::exit(1);
+        }
+        error
+    }
+}
 
 static REMOTE: OnceLock<Remote> = OnceLock::new();
 static SOCKETS: OnceLock<Remote> = OnceLock::new();
@@ -535,7 +597,7 @@ static SOCKETS: OnceLock<Remote> = OnceLock::new();
 /// Sends privileged operations to netops over `fd` (a connected Unix socket) from now on.
 pub fn connect(fd: RawFd) -> Result<()> {
     let stream = unsafe { UnixStream::from_raw_fd(fd) };
-    REMOTE.set(Remote { stream: Mutex::new(stream), next: 0.into() }).map_err(|_| anyhow!("already connected to netops"))
+    REMOTE.set(Remote::new(stream, true)).map_err(|_| anyhow!("already connected to netops"))
 }
 
 /// Whether privileged operations go to netops (the core itself is not root).
@@ -547,15 +609,30 @@ fn call(op: Op) -> Result<(String, Option<OwnedFd>)> {
 }
 
 /// One request and its reply on `remote`'s channel.
+///
+/// A call whose read failed before its reply began leaves that reply in the channel. The next
+/// call reads past it (closing any descriptor it carried) to its own, so one failed read stays
+/// one failed call; once taking each reply as the next call's own made every later call fail
+/// until the core was restarted (2026-12-05, `docs/dev-log.md`). A reply to a request not yet
+/// made, or a frame read only in part, means the framing is gone: see `Remote::lose`.
 fn exchange<R: Serialize>(remote: &Remote, request: impl FnOnce(u64) -> R) -> Result<(String, Option<OwnedFd>)> {
     let stream = remote.stream.lock();
+    ensure!(!remote.lost.load(std::sync::atomic::Ordering::Relaxed), "the channel to netops lost its framing");
     let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    send(&stream, &request(id), None)?;
-    let (reply, fd): (Reply, Option<OwnedFd>) = receive(&stream)?;
-    ensure!(reply.id == id, "netops answered another request");
-    let output = reply.result.map_err(|e| anyhow!("netops: {e}"))?;
-    ensure!(reply.fd == fd.is_some(), "netops reply and descriptor disagree");
-    Ok((output, fd))
+    // Only whole writes leave a frame boundary behind, and `write_all` gives no count.
+    send(&stream, &request(id), None).map_err(|e| remote.lose(e.context(format!("send request {id}"))))?;
+    loop {
+        let (reply, fd): (Reply, Option<OwnedFd>) = match receive_frame(&stream) {
+            Ok(frame) => frame,
+            Err(FrameError { lost: true, error }) => return Err(remote.lose(error.context(format!("read the reply to {id}")))),
+            Err(FrameError { error, .. }) => return Err(error.context(format!("read the reply to {id} from netops"))),
+        };
+        if reply.id < id { continue; }
+        if reply.id > id { return Err(remote.lose(anyhow!("netops answered request {} while {id} was waiting", reply.id))); }
+        let output = reply.result.map_err(|e| anyhow!("netops: {e}"))?;
+        ensure!(reply.fd == fd.is_some(), "netops reply and descriptor disagree");
+        return Ok((output, fd));
+    }
 }
 
 /// Runs a system-changing network tool: here when root, else through netops.
@@ -782,16 +859,35 @@ fn become_user(uid: libc::uid_t) -> Result<()> {
     Ok(())
 }
 
+/// A diagnostic for the test VM (`scripts/vm/fdstress.sh`): macOS kills a process that closes
+/// or replaces a guarded descriptor and records where, so code that closes a number it does
+/// not own is caught at the call instead of showing up later as EBADF on the channels.
+fn guard_channel_fds() {
+    type GuardId = u64;
+    extern "C" {
+        fn change_fdguard_np(fd: libc::c_int, guard: *const GuardId, flags: libc::c_uint, new_guard: *const GuardId, new_flags: libc::c_uint, fdflags: *mut libc::c_int) -> libc::c_int;
+    }
+    const GUARD_DUP: libc::c_uint = 1 << 0;
+    const GUARD_CLOSE: libc::c_uint = 1 << 1;
+    let guard: GuardId = 0x534c_5549_4345;
+    for fd in [CHANNEL_FD, LIFE_FD, SOCKETS_FD] {
+        let mut flags = 0;
+        let result = unsafe { change_fdguard_np(fd, std::ptr::null(), 0, &guard, GUARD_CLOSE | GUARD_DUP, &mut flags) };
+        report(format_args!("guard on descriptor {fd}: {}", if result == 0 { "set".to_string() } else { std::io::Error::last_os_error().to_string() }));
+    }
+}
+
 /// The user half of a split core: connects to netops on its descriptors and ends when netops
 /// does, since nothing it changed could be put back any more.
 pub fn connect_child() -> Result<()> {
     for fd in [CHANNEL_FD, LIFE_FD, SOCKETS_FD] {
         ensure!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0, "descriptor {fd} from netops is missing");
     }
+    if std::env::var_os("SLUICE_GUARD_CHANNEL_FDS").is_some() { guard_channel_fds(); }
     LAUNCHER.set(unsafe { libc::getppid() } as u32).map_err(|_| anyhow!("already connected to netops"))?;
     connect(CHANNEL_FD)?;
     let sockets = unsafe { UnixStream::from_raw_fd(SOCKETS_FD) };
-    SOCKETS.set(Remote { stream: Mutex::new(sockets), next: 0.into() }).map_err(|_| anyhow!("already connected to netops"))?;
+    SOCKETS.set(Remote::new(sockets, true)).map_err(|_| anyhow!("already connected to netops"))?;
     let life = unsafe { std::fs::File::from_raw_fd(LIFE_FD) };
     std::thread::spawn(move || {
         let mut life = life;
@@ -909,7 +1005,7 @@ mod tests {
             journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
             tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
         }));
-        let remote = Remote { stream: Mutex::new(core), next: 0.into() };
+        let remote = Remote::new(core, false);
         let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
             let stream = remote.stream.lock();
             let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -957,7 +1053,7 @@ mod tests {
     fn netops_hands_out_plain_unbound_sockets_of_the_kind_asked() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let server = std::thread::spawn(move || serve_sockets(theirs));
-        let remote = Remote { stream: Mutex::new(ours), next: 0.into() };
+        let remote = Remote::new(ours, false);
         for (v6, udp) in [(false, false), (false, true), (true, false), (true, true)] {
             let (_, fd) = exchange(&remote, |id| SocketRequest { id, v6, udp }).unwrap();
             let fd = fd.expect("a socket");
@@ -969,6 +1065,45 @@ mod tests {
         }
         drop(remote);
         server.join().unwrap();
+    }
+
+    /// A call whose read failed before its reply began (2026-12-05: `recvmsg` gave EBADF) left
+    /// that reply in the channel, and every later call took the reply before its own and
+    /// failed, so the core had no sockets until it was restarted. Later calls read past it.
+    #[test]
+    fn a_reply_nobody_read_does_not_fail_the_calls_after_it() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || serve_sockets(theirs));
+        let remote = Remote::new(ours, false);
+        for _ in 0..2 {
+            let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            send(&remote.stream.lock(), &SocketRequest { id, v6: false, udp: true }, None).unwrap();
+        }
+        for udp in [false, true, false] {
+            let (_, fd) = exchange(&remote, |id| SocketRequest { id, v6: false, udp }).unwrap();
+            let socket = socket2::Socket::from(fd.expect("a socket"));
+            assert_eq!(socket.r#type().unwrap(), if udp { socket2::Type::DGRAM } else { socket2::Type::STREAM }, "its own reply, not an earlier one");
+        }
+        drop(remote);
+        server.join().unwrap();
+    }
+
+    /// A frame read in part, or a reply to a request not yet made, leaves no boundary to find:
+    /// that call and every later one fail at once (and outside tests the core stops) rather
+    /// than reading on into the middle of frames.
+    #[test]
+    fn a_channel_that_lost_its_framing_is_not_read_again() {
+        for garbage in [&[0u8, 0][..], &serde_json::to_vec(&Reply { id: 7, result: Ok(String::new()), fd: false }).map(|body| { let mut f = (body.len() as u32).to_be_bytes().to_vec(); f.extend(body); f }).unwrap()] {
+            let (ours, mut theirs) = UnixStream::pair().unwrap();
+            theirs.write_all(garbage).unwrap();
+            if garbage.len() == 2 { theirs.shutdown(std::net::Shutdown::Write).unwrap(); }
+            let remote = Remote::new(ours, false);
+            let first = exchange(&remote, |id| SocketRequest { id, v6: false, udp: false }).unwrap_err();
+            assert!(format!("{first:#}").contains("lost its framing"), "{first:#}");
+            let later = exchange(&remote, |id| SocketRequest { id, v6: false, udp: false }).unwrap_err();
+            assert!(format!("{later:#}").contains("lost its framing"), "{later:#}");
+            drop(theirs);
+        }
     }
 
     #[test]
@@ -994,7 +1129,7 @@ mod tests {
             journal: crate::sysnet::DnsJournal::at(at),
             tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
         }));
-        let remote = Remote { stream: Mutex::new(core), next: 0.into() };
+        let remote = Remote::new(core, false);
         let call = |op: Op| -> Result<String> {
             let stream = remote.stream.lock();
             let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

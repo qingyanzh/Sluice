@@ -233,7 +233,16 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
         Some(idx) if dest.is_ipv6() => sock.bind_device_by_index_v6(Some(idx)),
         Some(idx) => sock.bind_device_by_index_v4(Some(idx)),
         None => Ok(()),
-    }
+    }.map_err(|e| note_bad_descriptor("bind to the egress interface", dest, e))
+}
+
+/// Says which step of opening one of Sluice's own sockets met a descriptor that is not open,
+/// and returns the error unchanged (its kind and errno still classify the failure). Nothing
+/// of Sluice's own closes these sockets before they are used, so EBADF here means some code
+/// closed a number it did not own; the step tells where to look (2026-12-05, `dev-log.md`).
+fn note_bad_descriptor(step: &str, dest: &SocketAddr, e: std::io::Error) -> std::io::Error {
+    if e.raw_os_error() == Some(libc::EBADF) { log::warn!("egress socket for {dest}: {step}: {e}"); }
+    e
 }
 
 fn egress_for_socket() -> Option<NonZeroU32> {
@@ -353,7 +362,10 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
 /// runs as a user (`privileged::egress_socket` says why), else created here.
 fn egress_socket(dest: &SocketAddr, udp: bool) -> std::io::Result<socket2::Socket> {
     use socket2::{Domain, Type};
-    let from_netops = crate::privileged::egress_socket(dest.is_ipv6(), udp).map_err(std::io::Error::other)?;
+    let from_netops = crate::privileged::egress_socket(dest.is_ipv6(), udp).map_err(|e| {
+        if format!("{e:#}").contains("Bad file descriptor") { log::warn!("egress socket for {dest}: from netops: {e:#}"); }
+        std::io::Error::other(e)
+    })?;
     match from_netops {
         Some(fd) => Ok(socket2::Socket::from(fd)),
         None => socket2::Socket::new(Domain::for_address(*dest), if udp { Type::DGRAM } else { Type::STREAM }, None),
@@ -363,7 +375,7 @@ fn egress_socket(dest: &SocketAddr, udp: bool) -> std::io::Result<socket2::Socke
 /// An unconnected TCP socket for `dest` (`egress_socket`).
 fn egress_tcp(dest: &SocketAddr) -> std::io::Result<TcpSocket> {
     let socket = egress_socket(dest, false)?;
-    socket.set_nonblocking(true)?;
+    socket.set_nonblocking(true).map_err(|e| note_bad_descriptor("make non-blocking", dest, e))?;
     Ok(TcpSocket::from_std_stream(std::net::TcpStream::from(std::os::fd::OwnedFd::from(socket))))
 }
 
@@ -371,9 +383,9 @@ fn egress_tcp(dest: &SocketAddr) -> std::io::Result<TcpSocket> {
 pub fn udp_socket_std(dest: &SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let s = egress_socket(dest, true)?;
     let any: SocketAddr = if dest.is_ipv6() { "[::]:0".parse().unwrap() } else { "0.0.0.0:0".parse().unwrap() };
-    s.bind(&any.into())?;
+    s.bind(&any.into()).map_err(|e| note_bad_descriptor("bind", dest, e))?;
     bind_egress(SockRef::from(&s), dest)?;
-    s.set_nonblocking(true)?;
+    s.set_nonblocking(true).map_err(|e| note_bad_descriptor("make non-blocking", dest, e))?;
     Ok(s.into())
 }
 
