@@ -95,7 +95,9 @@ extension Core {
                 return
             }
             let status = await SystemProxy.status(http: config.httpListen, socks: config.socksListen, coreRunning: state == .running)
-            guard status.isAvailable, status.hasSluiceProxy || enhanced, !Task.isCancelled else { return }
+            let endedUnexpectedly = !isActive && enhancedEndedUnexpectedly
+            guard status.isAvailable, NetworkRecoveryGate.recovers(sluiceProxy: status.hasSluiceProxy, enhancedRunning: enhanced,
+                                                                   enhancedEndedUnexpectedly: endedUnexpectedly), !Task.isCancelled else { return }
             let target: TakeoverMode
             let forceRestart: Bool
             let reason: String
@@ -109,8 +111,9 @@ extension Core {
             } else if !isActive || state != .running {
                 forceRestart = false
                 let last = preferences.string(forKey: "takeover.lastMode").flatMap(TakeoverMode.init(rawValue:))
-                target = last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
-                reason = "network changed; restarting stopped core with an active system proxy"
+                target = endedUnexpectedly || last == .enhanced || (last == nil && config.enhancedMode) ? .enhanced : .system
+                reason = endedUnexpectedly ? "enhanced mode ended unexpectedly; starting it again (the kill switch holds traffic meanwhile)"
+                    : "network changed; restarting stopped core with an active system proxy"
             } else {
                 return
             }

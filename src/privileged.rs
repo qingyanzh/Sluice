@@ -859,31 +859,17 @@ fn become_user(uid: libc::uid_t) -> Result<()> {
     Ok(())
 }
 
-/// A diagnostic for the test VM (`scripts/vm/fdstress.sh`): macOS kills a process that closes
-/// or replaces a guarded descriptor and records where, so code that closes a number it does
-/// not own is caught at the call instead of showing up later as EBADF on the channels.
-fn guard_channel_fds() {
-    type GuardId = u64;
-    extern "C" {
-        fn change_fdguard_np(fd: libc::c_int, guard: *const GuardId, flags: libc::c_uint, new_guard: *const GuardId, new_flags: libc::c_uint, fdflags: *mut libc::c_int) -> libc::c_int;
-    }
-    const GUARD_DUP: libc::c_uint = 1 << 0;
-    const GUARD_CLOSE: libc::c_uint = 1 << 1;
-    let guard: GuardId = 0x534c_5549_4345;
-    for fd in [CHANNEL_FD, LIFE_FD, SOCKETS_FD] {
-        let mut flags = 0;
-        let result = unsafe { change_fdguard_np(fd, std::ptr::null(), 0, &guard, GUARD_CLOSE | GUARD_DUP, &mut flags) };
-        report(format_args!("guard on descriptor {fd}: {}", if result == 0 { "set".to_string() } else { std::io::Error::last_os_error().to_string() }));
-    }
-}
-
 /// The user half of a split core: connects to netops on its descriptors and ends when netops
 /// does, since nothing it changed could be put back any more.
 pub fn connect_child() -> Result<()> {
     for fd in [CHANNEL_FD, LIFE_FD, SOCKETS_FD] {
         ensure!(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0, "descriptor {fd} from netops is missing");
     }
-    if std::env::var_os("SLUICE_GUARD_CHANNEL_FDS").is_some() { guard_channel_fds(); }
+    // No code may close or replace the channels (`crate::fdguard`); `SLUICE_GUARD_CHANNEL_FDS=0`
+    // turns that off.
+    if std::env::var("SLUICE_GUARD_CHANNEL_FDS").as_deref() != Ok("0") {
+        report(format_args!("guarded {} of the descriptors to netops", crate::fdguard::guard(&[CHANNEL_FD, LIFE_FD, SOCKETS_FD])));
+    }
     LAUNCHER.set(unsafe { libc::getppid() } as u32).map_err(|_| anyhow!("already connected to netops"))?;
     connect(CHANNEL_FD)?;
     let sockets = unsafe { UnixStream::from_raw_fd(SOCKETS_FD) };

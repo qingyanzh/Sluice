@@ -100,6 +100,15 @@ struct NetworkRecoveryGate {
         now >= retryAfter && now >= cooldownUntil
     }
 
+    /// Whether recovery acts at all: a core that runs enhanced mode follows the network; a
+    /// stopped one is started again while the system proxy still names Sluice, or when enhanced
+    /// mode ended without being asked to, since the kill switch keeps the Mac offline until it
+    /// is back. Before 2026-12-05 only the system proxy counted, so enhanced mode on its own
+    /// stayed down after its core ended.
+    static func recovers(sluiceProxy: Bool, enhancedRunning: Bool, enhancedEndedUnexpectedly: Bool) -> Bool {
+        sluiceProxy || enhancedRunning || enhancedEndedUnexpectedly
+    }
+
     /// Success cooldown: a settled path is not restarted again within this window.
     static let cooldown: TimeInterval = 10
 

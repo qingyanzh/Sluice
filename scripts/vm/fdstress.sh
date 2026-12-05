@@ -1,9 +1,9 @@
 #!/bin/bash
 # Guest-only: looks for code in the core that closes a descriptor it does not own (2026-12-05:
 # EBADF on the netops socket channel, then every egress socket failed until a restart; see
-# docs/dev-log.md). Runs a split core (netops + the user's core) in enhanced mode with its
-# channel descriptors guarded (SLUICE_GUARD_CHANNEL_FDS: macOS kills a process that closes or
-# replaces one, and the crash report names the call), then keeps many connections going through
+# docs/dev-log.md). Runs a split core (netops + the user's core) in enhanced mode, whose channel
+# descriptors are guarded (src/fdguard.rs: closing one ends the core after it logs the stack of
+# the close), then keeps many connections going through
 # the tunnel while the network comes and goes. Never run on a daily-use host.
 set -u
 [ "${SLUICE_VM_GUEST:-}" = 1 ] || { echo 'Use run-t86.sh --test fdstress' >&2; exit 2; }
@@ -101,11 +101,11 @@ fi
 info "profile: $profile"
 
 section "split core with guarded channel descriptors"
-sudo env SLUICE_GUARD_CHANNEL_FDS=1 "$core" run --as-owner "$here/fdstress.conf" > logs/core.log 2>&1 &
+sudo "$core" run --as-owner "$here/fdstress.conf" > logs/core.log 2>&1 &
 check "the core answers" ready
 child=$(child_pid)
 check "the core runs split from netops" "[ -n '$child' ]"
-check "its channel descriptors are guarded" "[ \"\$(grep -c 'guard on descriptor .*: set' logs/core.log)\" = 3 ]"
+check "its channel descriptors are guarded" "grep -q 'guarded 3 of the descriptors to netops' logs/core.log"
 # Right after start the egress self-test may still be waiting for the network: give it time.
 https_ok() { for _ in $(seq 12); do [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' https://example.com/)" = 200 ] && return 0; sleep 5; done; return 1; }
 # Only the minimal profile resolves through the VM's own DNS; the full one's DoH may not answer.
@@ -147,13 +147,13 @@ sleep 20
 section "what the core met"
 count() { grep -c -- "$1" logs/core.log; }
 info "rounds: $round; connections logged: $(grep -cE 'INFO \] (TCP|HTTPS?|QUIC|UDP) ' logs/core.log)"
-for pattern in 'Bad file descriptor' 'egress socket for' 'read the reply to' 'lost its framing' 'netops answered' 'needs a restart' 'netops ended'; do
+for pattern in 'descriptor guard' 'Bad file descriptor' 'egress socket for' 'read the reply to' 'lost its framing' 'netops answered' 'needs a restart' 'netops ended'; do
   info "$pattern: $(count "$pattern")"
 done
 grep -E 'Bad file descriptor|egress socket for|lost its framing' logs/core.log | head -40
 new_reports=$(comm -13 <(echo "$before_reports") <(ls "$reports" 2>/dev/null | sort) | grep -i sluice)
 for report in $new_reports; do sudo cp "$reports/$report" logs/ && sudo chown "$me" "logs/$report"; info "crash report: $report"; done
-check "no descriptor of the core was closed by code that did not own it" "[ -z '$new_reports' ] && [ \"\$(count 'Bad file descriptor')\" = 0 ]"
+check "no descriptor of the core was closed by code that did not own it" "[ -z '$new_reports' ] && [ \"\$(count 'Bad file descriptor')\" = 0 ] && [ \"\$(count 'descriptor guard')\" = 0 ]"
 check "the core survived" "kill -0 '$child' 2>/dev/null"
 kill "$watchdog" 2>/dev/null
 [ "$fails" = 0 ] && echo 'No stray close found.' || echo "$fails check(s) failed: see logs."

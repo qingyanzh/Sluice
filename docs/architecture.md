@@ -65,6 +65,7 @@
 | 要告诉用户的问题 | 内核 `problem` 代码，应用 `NoticeCatalog` 文案 | `/v1/problems`、事件 `problems` | 已统一 |
 | 断网保护开关及 NE 全网接管要求 | 应用 `KillSwitchPolicy`，执行在辅助程序或系统扩展 | XPC / NE 连接选项；升级退出保留，IPv6 防绕行也要求全网接管 | 已统一 |
 | 系统代理接管 | 应用 `Core.takeoverSystem`，执行在辅助程序 | XPC | 已统一 |
+| 内核意外退出后是否重启 | 应用网络恢复 `Core.networkEnvironmentChanged`，条件 `NetworkRecoveryGate.recovers`，退避 `NetworkRecoveryGate` | 应用内部；内核在失去 netops、通道丢帧或守卫被触发时自行退出，交由这里重启 | 已统一（2026-12-05 补上只开增强模式的情况）；应用未运行时没有人重启 |
 | 内核实际能力 | 内核 `capability` | `/v1/status`、`capabilities.json` | 已统一 |
 
 ## 4. 目标架构
@@ -240,6 +241,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 - 配置属于普通用户时，内核在启动任何线程前拆成两个进程（`privileged::prepare`）：root 的 netops，和降为配置所属用户的内核本体。内核本体的有效组是专用组号 `privileged::CORE_GID`（系统里没有这个组，只有 root 能给），断网保护据此放行它自己的连接。
 - 路由、DNS、IP 转发、utun、53 端口和读取其他进程的套接字都经 netops，命令按白名单检查（`privileged::check`）。内核自己出站用的空套接字也由 netops 建好交给内核：开着隧道时，macOS 的“本地网络”隐私会拒绝普通用户进程自己建的套接字连接局域网，root 建的不受限。
 - netops 记下内核做过的系统改动（`Ledger`）；内核没有自己还原就退出时，由 netops 还原后再退出。netops 不在了，内核本体立即退出。
+- 内核本体与 netops 之间的三个描述符（通道、生命管道、出站套接字通道）由系统守卫（`fdguard::guard`）：任何代码关闭或替换它们，内核先把那次关闭的调用栈写进日志，再被系统结束，由应用重启（第 3 节“内核意外退出后是否重启”）。通道一次读失败只坏这一次调用（`privileged.rs · exchange` 跳过无人读的回复）；读到半帧即视为通道失效，内核退出。
 - Helper 只看到一个进程：停止请求发给 netops，由它转给内核。
 
 ### 8.3 调用方与内核的校验
