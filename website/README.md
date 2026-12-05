@@ -13,35 +13,34 @@ English, light and dark. Demo orders use the purchase cards' existing price tabl
 | `account.html` | Account details, key rotation, signed-in devices |
 | `admin.html` | Admin console for addresses in `ADMIN_EMAILS`. A fixed app frame: the sidebar (pages, pending counts, service version and mail mode) and the top bar (global search, refresh, a bell listing what waits on the admin, the account menu with “back to site” and sign-out) stay in place while only the page scrolls. Each page has its own history entry, so Back and Forward move between pages. Shortcuts: `/` search, `R` refresh, `[` fold the sidebar, `G` then a letter to jump, `?` lists them. |
 
-`assets/site.css` holds the design tokens (they follow `docs/design-language.md`),
-`assets/site.js` the theme and language switches and the account flows, and
-`assets/i18n.js` the English strings. The account model and API contract are in
+`assets/site.css` holds public-site styles, `assets/admin.css` the isolated console styles; the native-app component catalog is not a CSS specification.
+`assets/site.js` handles account flows and shared site helpers;
+`assets/i18n.js` holds the English strings. The account model and API contract are in
 [AUTH.md](AUTH.md).
 
 Account code resends refresh Turnstile before delivery and show errors without restarting the countdown. Admin lists discard obsolete filter/refresh responses and serialize pagination; account CSV exports encode formula prefixes as text. “守护主机审核” lists pending host reports with their device counts and approve/reject actions. The console requires the real service; the public account flows continue to support demo mode.
 
-Network-free website regression checks: `node --test website/tests/site.test.js`.
-The local-check helper regressions run with `python3 -m unittest discover -s scripts/local-check -p 'test_*.py'` and cover bearer authentication, private token directories and all eight generated configuration variants. Every check row overrides `SLUICE_API_TOKEN_DIR` inside its temporary directory; smoke also creates its own fresh token directory when invoked directly.
+Network-free website regression checks: `node --test website/tests/*.test.js`.
+Offline core-check fixtures are documented in [the local-check guide](../tests/fixtures/local-check/README.md); they are not website tests.
 
 ## Preview
 
 Serve the folder over HTTP; `crypto.subtle` needs `localhost` or HTTPS, not `file://`:
 
 ```bash
-python3 -m http.server 8080 --directory website
+python3 -m http.server 8765 --bind 127.0.0.1 --directory website
 ```
 
-Then open <http://localhost:8080>. With no account service, the account pages run in
+Then open <http://localhost:8765>. With no account service, the account pages run in
 demo mode and show the demo code in a banner. To use the real service, run the gateway
 from [`../server`](../server/README.md) instead: it serves this folder and the API together.
 
 ## Before deploying
 
-- Put the DMGs under `downloads/` (or change the links in `download.html`); they are
-  built by `scripts/build-dmg.sh` into `dist/`.
+- The gateway serves its configured downloads directory; `downloads/` is not a subdirectory of `website/`. Package preparation and upload follow the release and upgrade guides.
 - Serve the site through `server/`'s gateway; the pages find its `/api` on their own.
-- Add the Terms of Service and Privacy Policy linked from sign-up.
-- Update the version and file sizes in `index.html` and `download.html` for each release.
+- Review the existing `terms.html` and `privacy.html` for the operator and actual data behavior; their existence is not legal approval.
+- Prepare release versions, sizes and feeds through the [release checklist](../docs/release.md#0-发布一个版本的可执行清单); do not hand-maintain a parallel release procedure here.
 - Bump the `?v=` query on the `assets/` links in every page when CSS or JS changes, so browsers fetch the new files.
 
 ## Homepage demos

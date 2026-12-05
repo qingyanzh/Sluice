@@ -1,3 +1,5 @@
+# 内置资源与数据来源
+
 `geoip-cn.mmdb` is the unmodified `Country-only-cn-private.mmdb` from
 [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip), distributed under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) (see `geoip-LICENSE`).
@@ -12,6 +14,13 @@ Retrieved: 2026-10-30. No changes were made to the database.
 To update, replace the file from that source, verify its upstream SHA-256,
 and update the blob/hash/date here. Run the offline routing tests before shipping.
 
+<!-- toc -->
+- [Simplified Chinese subdivision names](#simplified-chinese-subdivision-names)
+- [Online region translations](#online-region-translations)
+- [Name sources and regeneration](#name-sources-and-regeneration)
+- [Problem codes](#problem-codes)
+<!-- /toc -->
+
 ## Simplified Chinese subdivision names
 
 `apps/macos/Sources/SluiceApp/IPRegionNames.swift` is generated from the non-fuzzy,
@@ -21,8 +30,7 @@ so common exits do not depend on the IP provider's choice of translation. The sh
 table contains **412 names across 30 country/region codes**, selected from US/JP entries
 and the reviewed overrides. Its compact UTF-8 JSON representation is **10,526 bytes**;
 generation and Swift tests enforce at most **512 names / 24 KiB**. The complete upstream
-database is used only by the development generator, not bundled. The generated Swift
-file is 15,980 bytes, reduced from the previous 100,811-byte full table.
+database is used only by the development generator, not bundled. The source-size comparison was recorded at generation time; current source formatting can change without changing bundled name coverage.
 These figures describe the name data/source, not a measured DMG size.
 For the table alone, a same-toolchain `swiftc -O -emit-object -module-name RegionNames`
 comparison reduced the generated object from 136,880 to 28,528 bytes. This is a
@@ -99,7 +107,7 @@ Pinned upstream files (paths relative to that commit):
 
 Regenerate with `python3 scripts/generate-region-names.py`. For offline regeneration,
 use `--source-dir DIR` containing `zh_CN.po`, `iso_3166-2.json` and `iso-codes-LICENSE`.
-The generator checks all source hashes before writing. When updating the source version,
+The generator checks all source hashes before writing. These hashes identify pinned inputs, not a live statement about upstream changes. When updating the source version,
 review the translations and overrides, refresh the counts/hashes here and in the user docs,
 then run `swift test --filter 'NetworkFeatureTests|IPRegionTranslatorTests'`
 and `cargo test ip_info::tests --offline` when the core API changes.

@@ -15,16 +15,12 @@ Sluice 是 macOS 上的专业网络代理软件：Rust 内核（`src/`）、Swif
 
 ## 每项工作的流程
 
-按 `docs/engineering.md` 第 1 节，九步：
+执行规则只在 `docs/engineering.md` 第 1 节维护。每个会话只推进一个明确交付物：
 
-1. **接手**：读 `docs/development.md`（状态与待办，一屏读完），再读要改的模块在 `docs/codemap.md` 和 `docs/design-notes.md` 里的那一节。不回看对话历史。
-2. **定题**：在待办表里找到这件事（没有就加），定改动级别 L0–L3。
-3. **设计**：L2、L3 先在 `docs/design-notes.md` 写设计说明；排查问题先取证、复现、定类、定根因。
-4. **实现**：先写失败的测试。
-5. **验证**：按级别做，写明验证到哪一级（单元 / 夹具 / 虚拟机 / 专用机 / 用户确认）。
-6. **用户确认**：观感、方向、取舍要用户看过。
-7. **收尾**：同步文档；`docs/dev-log.md` 最上面加一条；改 `docs/development.md`。
-8. **提交与推送**、9. **发布**：用户要求时。
+1. 读 `docs/development.md`，确认工作区；在“当前任务”写清负责人、范围、交付条件、验证和下一步。按需读模块章节，不通读历史。
+2. 按级别完成证据、设计、失败测试、实现与验证；已有决定和有效验证直接复用，不擅自扩题或反复重做。
+3. 交付具体差异或证据，明确未验证项；同步当前状态后收尾。需要用户确认的方向或观感停在确认点，不自行进入下一项。
+4. 提交、合并、推送、打包、发布、部署仍只在用户要求时执行。
 
 ## 构建与测试
 
@@ -36,7 +32,7 @@ cargo clippy --all-targets -- -D warnings
 cargo deny check                      # 依赖的安全公告、许可证与来源（deny.toml；服务端在 server/ 里另跑一次）
 scripts/fuzz.sh 300                   # 六个解析器的模糊测试，各 300 秒（需 nightly 与 cargo-fuzz）
 (cd apps/macos && swift build)        # 应用
-(cd apps/macos && swift test)         # 应用测试
+(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests') # 日常 Mac 选定测试；完整集在隔离环境
 (cd server && cargo test && cargo clippy --all-targets -- -D warnings)
 scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
 python3 -I scripts/perf-check.py      # 性能基线对比（benches/perf.rs；--save 记录本机基线）
@@ -47,7 +43,7 @@ cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 1
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（依赖审计、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。工作流目前在 GitHub 上停用：账户付款失败时任务根本不会启动，恢复后用 `gh workflow enable CI` 启用。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较（见 `docs/test-matrix.md`）。
+- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（依赖审计、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。最近的 CI 阻塞与实时核对状态见 `docs/development.md`；账单恢复后按需运行 `gh workflow enable CI`，不以仓库中的工作流定义推断它已执行。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较（见 `docs/test-matrix.md`）。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例和验证边界见 `docs/test-matrix.md`。
 
 ## 版本与发布

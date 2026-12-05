@@ -2,15 +2,26 @@
 
 这是一份给 Muse 执行的任务书。目标是在独立 Linux 上留下可复核的协议互通、AnyTLS UDP 重复关联及真实 24／72 小时回环长跑证据。进度和结论仍只写在 [development.md](development.md)，本文件只维护执行方法。
 
+<!-- toc -->
+- [1. 接手范围](#1-接手范围)
+- [2. 拉取、固定源码和预检](#2-拉取固定源码和预检)
+- [3. 构建与参考程序](#3-构建与参考程序)
+- [4. 两轮完整协议矩阵](#4-两轮完整协议矩阵)
+- [5. AnyTLS UDP 重复关联与独立对照](#5-anytls-udp-重复关联与独立对照)
+- [6. Linux 长跑采样适配是启动门槛](#6-linux-长跑采样适配是启动门槛)
+- [7. 独立 24／72 小时与持续跟进](#7-独立-2472-小时与持续跟进)
+- [8. 清理、回传与完成判定](#8-清理回传与完成判定)
+<!-- /toc -->
+
 ## 1. 接手范围
 
 用户提供的云电脑：Linux `7.0.0-44-generic`、x86_64、AMD EPYC 9D25（4 核）、7.7 GB 内存、150 GB 磁盘，`/home` 约 149 GB 可用。这是交接信息，执行前必须重新读取实际环境。
 
-按顺序执行，避免构建和协议矩阵干扰长跑：
+按顺序执行，避免构建和协议矩阵干扰长跑。macOS AnyTLS 历史超时已在 12-04 归因为夹具端口冲突；Linux 压力测试仍验证该平台，官方客户端对照在新失败或需要独立证据时执行，不重开已结案的 macOS 根因调查：
 
 1. 记录环境、源码身份，构建并验证测试设施。
 2. 固定版本参考程序的完整回环协议矩阵，重点补 Snell 4/5；完整执行两轮，每轮单独目录。
-3. AnyTLS UDP 至少 180 次新关联；Sluice 客户端和官方客户端分别运行，保留第一次失败。
+3. AnyTLS UDP 至少 180 次新关联，保留第一次失败；有新失败或需要独立证据时按第 5 节运行官方客户端对照。
 4. 拉取已开发的 Linux 资源采样并完成本机回归后，先两分钟烟测，再独立运行 24 小时，之后独立运行 72 小时。两次合计至少 96 小时，短测和 72 小时中的中间采样不能冒充独立 24 小时完成。
 5. 检查清理、回传证据并更新唯一进度文档。开始长跑之后继续承担监控责任。
 
@@ -20,7 +31,7 @@
 
 ## 2. 拉取、固定源码和预检
 
-先读根目录 `AGENTS.md`、`docs/README.md`、`docs/development.md` 的当前状态与待办，再读 `docs/engineering.md`、`docs/architecture.md` 和 `docs/test-matrix.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
+先读根目录 `AGENTS.md`、`docs/development.md` 的当前状态与待办，再查 `docs/engineering.md` 第 1 节、相关架构边界与 `docs/test-matrix.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
 
 Muse 的 GitHub 连接须能读取本仓库；认证失败时通过平台连接授权，不索取或打印个人访问令牌。在普通用户下执行，`id -u` 为 0 时先使用独立的普通测试账号。以下块在同一个 Bash 会话执行；重连时从保存的 `context.sh` 恢复变量。
 
@@ -69,7 +80,10 @@ declare -p SLUICE_LAB_ROOT SLUICE_RUN_ID SLUICE_RUN CARGO_BUILD_JOBS GOMAXPROCS 
 
 **源码边界**：本手册首次交接时，GitHub 代码基线为 `b752926cce7f752aa8b3adc959844d9a12469508`，手册提交本身不包含开发机优先级 1、2 及界面工作的未提交修改。以云端实际拉取 SHA、工作区补丁、内核和 soak 二进制 SHA-256 为准；不能将结果登记为未上传工作区已验证。要测试后续修复，须取得相应源码后开始新批次，不替换正在长跑的二进制。
 
-依赖检查：Git、Rust/Cargo、C 编译器与基础构建工具、Python 3（TLS 1.3）、OpenSSL 命令及共享库、libsodium 共享库、OpenSSH 的 `sshd`/`ssh-keygen`、Go、`tmux`、GNU `timeout`、`ip`、`ss`。Go 最低版本由 `scripts/ci/protocol-peer/go.mod` 决定，当前为 1.26.0；Rust 需能构建当前 lockfile。版本不足时安装隔离的用户工具链，记录来源与摘要；不要改 `go.mod`、`Cargo.lock` 或参考版本以迁就环境。4 核／7.7 GB 先用两个构建任务，OOM 时降到一个并记录失败，不能悄悄改优化设置后混用结果。
+依赖检查：Git、Rust/Cargo、C 编译器与基础构建工具、Python 3（TLS 1.3）、OpenSSL 命令及共享库、libsodium 共享库、OpenSSH 的 `sshd`/`ssh-keygen`、Go、`tmux`、GNU `timeout`、`ip`、`ss`。
+Go 最低版本由 `scripts/ci/protocol-peer/go.mod` 决定，当前为 1.26.0；Rust 需能构建当前 lockfile。
+版本不足时安装隔离的用户工具链，记录来源与摘要；不要改 `go.mod`、`Cargo.lock` 或参考版本以迁就环境。
+4 核／7.7 GB 先用两个构建任务，OOM 时降到一个并记录失败，不能悄悄改优化设置后混用结果。
 
 检查进程数、文件描述符上限和磁盘余量；若云平台会自动回收、冻结电脑或限制连续运行，先明确最长可用时间与恢复方式。`tmux` 只能应对终端断开，不能保证虚拟机存活或 Muse 自动回访。
 
@@ -105,7 +119,10 @@ git -C "$SLUICE_RUN/upstream/shadowsocksr" rev-parse HEAD > "$SLUICE_RUN/ssr-com
 
 不要把旧 138／140 的历史数量当目标，实际数量以本次 `results.json` 为准。当前矩阵已加入 Hysteria v1 官方服务端、juicity、sing-box 服务端 H1/sing-mux；逐项读取本次实际结果。H1单独广告/接收帧上限补强保留大接收队列，plain/obfs保留4096后32字节并四路并发关联；juicity大包参考截断继续保留FAIL，不能缩包。两个独立WireGuard节点必须生成不同peer身份。Brutal实际吞吐仍未由本矩阵覆盖，最新结论见development.md。
 
-排查重复异常时使用 `--filter '用例正则' --case-rounds 12 --udp-rounds 3`，每批新目录；控制为短验证，完整矩阵与长跑分别执行。读取每条 `phase`、`tcp_parallel`、`udp` 与 `case_round`，不能从 `tcp=PASS` 推断四并发已过，也不能把 `udp=NOT_RUN` 当UDP失败。TLS源站观察证据在 `tls-origin-evidence.jsonl`，case/phase是处理开始时固定标签，需结合peer/时间；TUIC错误链给出握手、认证或开流阶段。原始失败不得被下一轮PASS覆盖，独立客户端对照也须证明没有DIRECT回退。
+排查重复异常时使用 `--filter '用例正则' --case-rounds 12 --udp-rounds 3`，每批新目录；控制为短验证，完整矩阵与长跑分别执行。
+读取每条 `phase`、`tcp_parallel`、`udp` 与 `case_round`，不能从 `tcp=PASS` 推断四并发已过，也不能把 `udp=NOT_RUN` 当UDP失败。
+TLS源站观察证据在 `tls-origin-evidence.jsonl`，case/phase是处理开始时固定标签，需结合peer/时间；TUIC错误链给出握手、认证或开流阶段。
+原始失败不得被下一轮PASS覆盖，独立客户端对照也须证明没有DIRECT回退。
 
 ## 4. 两轮完整协议矩阵
 
@@ -127,7 +144,7 @@ python3 -I scripts/ci/protocol_interop.py \
 
 ## 5. AnyTLS UDP 重复关联与独立对照
 
-已知 macOS 情况：整批矩阵可通过，但重复新建 UDP 关联出现超时；官方 v0.0.13 客户端源码对照也复现过。Linux 的任务是区分 Sluice 路径、官方参考和共用夹具，不能预设根因。
+macOS 历史超时已确认是参考端与夹具的 UDP 端口共享；修正夹具后的重复关联结果见 `test-matrix.md`。Linux 运行须包含修正后的夹具，新的失败仍需区分 Sluice、参考端与夹具，不能套用旧结论自动排除。
 
 先用本次内核单独执行：
 
@@ -142,7 +159,7 @@ python3 -I scripts/ci/protocol_interop.py \
 
 这是 180 次新 UDP 关联，每次都验证夹具原有的大小及 nonce；一次超时即失败，不自动重试为 PASS。再在不同空目录做同样参数的第二轮，保留结果。`--filter` 只过滤用例，现有夹具仍可能初始化其他参考程序；这是工具现状，不要误认为那些未选协议也受压测。
 
-官方客户端对照必须实际运行，不能用“官方也可能失败”替代：
+需要官方客户端对照时必须实际运行，不能用“官方也可能失败”替代，也不能把尚未执行的可选对照标为通过：
 
 1. 将 `anytls/anytls-go` 的 `v0.0.13` 克隆到本批 `upstream/anytls-go`，记录 `git rev-parse HEAD` 和 `git status`；用它的 `go.mod`/`go.sum` 执行 `go build -mod=readonly -o "$SLUICE_RUN/bin/anytls-client" ./cmd/client`，保存构建日志和二进制 SHA-256。不要修改官方协议实现。
 2. 在本批产物目录编写一个很小的 Python 启动器，导入本次源码 `scripts/ci/protocol_interop.py` 的 `Suite`，沿用原来的 TCP/UDP 负载、nonce、超时、源站和证据记录；只替换客户端。用明确的源码路径导入，不用开发机绝对路径。

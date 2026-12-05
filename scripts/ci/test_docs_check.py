@@ -1,0 +1,112 @@
+"""Regression tests for keeping the working handoff short and actionable."""
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SPEC = importlib.util.spec_from_file_location("docs_check", Path(__file__).with_name("docs_check.py"))
+CHECK = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CHECK)
+
+HANDOFF = """# 开发进度
+## 1. 当前状态
+已发布版本与工作区分开记录。
+## 2. 待办
+### 当前任务
+- **事项**：整理流程（L0）。
+- **负责人**：本会话。
+- **范围**：流程文档与检查脚本。
+- **交付条件**：状态无冲突，检查通过。
+- **验证**：文档检查与回归测试。
+- **下一步**：交付差异。
+### 待办表
+| 序 | 事项 | 状态 | 下一步或恢复条件 |
+| --- | --- | --- | --- |
+| 1 | 网络验证 | 暂缓 | 专用机 |
+"""
+
+
+class HandoffTests(unittest.TestCase):
+    def check(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docs = root / "docs"
+            docs.mkdir()
+            (root / "AGENTS.md").write_text("# 入口\n", encoding="utf-8")
+            (docs / "development.md").write_text(text, encoding="utf-8")
+            problems = []
+            with patch.object(CHECK, "ROOT", root), patch.object(CHECK, "DOCS", docs):
+                CHECK.check_sizes(problems)
+                CHECK.check_handoff(problems)
+            return problems
+
+    def test_short_actionable_handoff_passes(self):
+        self.assertEqual(self.check(HANDOFF), [])
+
+    def test_one_line_cannot_hide_a_large_handoff(self):
+        problems = self.check(HANDOFF + "证据" * 5000 + "\n")
+        self.assertTrue(any("bytes" in p for p in problems), problems)
+        self.assertTrue(any("characters" in p for p in problems), problems)
+
+    def test_many_short_lines_still_have_a_total_budget(self):
+        problems = self.check(HANDOFF + ("证" * 180 + "\n") * 30)
+        self.assertTrue(any("bytes" in p for p in problems), problems)
+
+    def test_starting_without_a_delivery_condition_is_rejected(self):
+        text = "\n".join(line for line in HANDOFF.splitlines() if "**交付条件**" not in line)
+        self.assertTrue(any("交付条件" in p for p in self.check(text)))
+
+    def test_empty_scope_is_rejected(self):
+        text = HANDOFF.replace("**范围**：流程文档与检查脚本。", "**范围**：")
+        self.assertTrue(any("范围" in p for p in self.check(text)))
+
+    def test_second_current_task_is_rejected(self):
+        self.assertTrue(any("当前任务" in p for p in self.check(HANDOFF + "\n### 当前任务\n")))
+
+
+class DocumentTests(unittest.TestCase):
+    def run_check(self, files, callback):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, text in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            problems = []
+            with patch.object(CHECK, "ROOT", root), patch.object(CHECK, "DOCS", root / "docs"):
+                callback(problems)
+            return problems
+
+    def test_code_examples_do_not_become_headings_or_links(self):
+        files = {"docs/a.md": "# 文档\n```sh\n# 注释\n[示例](missing.md)\n```\n"}
+        self.assertEqual(self.run_check(files, CHECK.check_structure), [])
+
+    def test_unclosed_code_fence_is_rejected(self):
+        self.assertTrue(self.run_check({"docs/a.md": "# 文档\n```sh\necho x\n"}, CHECK.check_structure))
+
+    def test_relative_links_and_chinese_heading_anchors(self):
+        files = {"docs/a.md": "# 入口\n[安装](../server/README.md#安装与启动)\n",
+                 "server/README.md": "# 服务\n## 安装与启动\n"}
+        self.assertEqual(self.run_check(files, CHECK.check_structure), [])
+
+    def test_existing_file_with_a_missing_anchor_is_rejected(self):
+        files = {"docs/a.md": "# 入口\n[旧节](b.md#gone)\n", "docs/b.md": "# 目标\n"}
+        self.assertTrue(any("anchor" in p for p in self.run_check(files, CHECK.check_structure)))
+
+    def test_map_covers_documents_outside_docs(self):
+        files = {"docs/README.md": "# 地图\n", "website/AUTH.md": "# 契约\n"}
+        self.assertTrue(any("website/AUTH.md" in p for p in self.run_check(files, CHECK.check_map)))
+
+    def test_new_module_document_cannot_escape_the_map(self):
+        files = {"docs/README.md": "# 地图\n", "server/OPERATIONS.md": "# 运维\n"}
+        self.assertTrue(any("server/OPERATIONS.md" in p for p in self.run_check(files, CHECK.check_map)))
+
+    def test_current_engineering_sections_are_not_mistaken_for_old_sections(self):
+        files = {"docs/a.md": "# 入口\n见 `engineering.md` 第 3 节与第 10 节。\n",
+                 "docs/engineering.md": "# 流程\n## 3. 决定权\n## 10. 复盘\n"}
+        self.assertEqual(self.run_check(files, CHECK.check_references), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

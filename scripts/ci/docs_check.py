@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 """Checks the parts of the documentation rules (docs/README.md section 3) a machine can check.
 
-- every document under docs/ is on the map in docs/README.md, and every map entry exists;
+- every project-maintained document is on the map, including module and vendor patch notes;
 - every `name.md` a live document refers to exists;
-- no live document points at a section that moved in the 2026-12-04 reorganisation;
-- AGENTS.md stays an entry page, docs/development.md stays one screen per part;
+- numbered section references, local Markdown links, anchors, titles and fences are valid;
+- AGENTS.md stays an entry page; the handoff has a byte/line budget and one task card;
 - the newest entry in docs/dev-log.md keeps to the fixed short form.
 
 Run by .githooks/pre-commit when a Markdown file is staged, and in CI. Reads files only.
@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import re
 import sys
+import os
+from urllib.parse import unquote, urlsplit
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,60 +25,125 @@ DOCS = ROOT / "docs"
 # Records keep history as it was written; they may name old sections.
 HISTORY = {"dev-log.md", "postmortems.md"}
 
-# Places a reference may resolve to, besides docs/.
-ELSEWHERE = [ROOT, ROOT / "deploy", ROOT / "website", ROOT / "resources"]
-
-# Section references that moved on 2026-12-04 (see docs/README.md). Each is (pattern, where it went).
-MOVED = [
-    (r"engineering\.md`?\s*(第\s*)?5\.5", "engineering.md section 6"),
-    (r"engineering\.md`?\s*第\s*3(\.\d)?\s*节", "architecture.md section 6"),
-    (r"engineering\.md`?\s*第\s*10\s*节", "architecture.md section 7"),
-    (r"engineering\.md`?\s*10\.\d", "architecture.md section 7"),
-    (r"development\.md`?\s*“(关键设计|开发记录|验证|发布历史|代码审查)", "design-notes / dev-log / test-matrix / release"),
-    (r"规划\s*→\s*K", "development.md section 2"),
-    (r"最新开发记录|见最新记录", "dev-log.md"),
-]
+# Only project-maintained prose: bundled upstream README files keep their own conventions.
+ROOT_DOCUMENTS = ("AGENTS.md", "README.md")
+DOCUMENT_TREES = ("docs", "deploy", "server", "website", "resources", "tests")
+GENERATED_DIRECTORIES = {"target", "node_modules", "dist", "ci-logs", "__pycache__"}
 
 AGENTS_MAX_BYTES = 8 * 1024
 STATUS_MAX_LINES = 40      # development.md section 1, without the real-machine list
 DEVELOPMENT_MAX_LINES = 150
+DEVELOPMENT_MAX_BYTES = 12 * 1024
+DEVELOPMENT_MAX_LINE_CHARS = 400
 DEVLOG_ENTRY_MAX_LINES = 10
 
 
+def maintained_documents() -> list[Path]:
+    files = {ROOT / name for name in ROOT_DOCUMENTS if (ROOT / name).is_file()}
+    for tree in DOCUMENT_TREES:
+        for directory, subdirs, names in os.walk(ROOT / tree):
+            subdirs[:] = [name for name in subdirs
+                          if not name.startswith(".") and name not in GENERATED_DIRECTORIES]
+            files.update(Path(directory) / name for name in names if name.endswith((".md", ".mdx")))
+    files.update((ROOT / "vendor").glob("*/SLUICE-PATCH.md"))
+    return sorted(files)
+
+
 def live_documents() -> list[Path]:
-    files = sorted(DOCS.glob("*.md")) + [ROOT / "AGENTS.md", ROOT / "README.md"]
-    return [f for f in files if f.name not in HISTORY]
+    return [p for p in maintained_documents() if p.name not in HISTORY]
+
+
+def prose_lines(path: Path) -> tuple[list[tuple[int, str]], bool]:
+    result = []
+    fence = None
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            run, tail = marker.groups()
+            if fence is None:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence) and not tail.strip():
+                fence = None
+            continue
+        if fence is None:
+            result.append((number, line))
+    return result, fence is not None
+
+
+def heading_anchors(path: Path) -> set[str]:
+    found = set()
+    counts = {}
+    for _, line in prose_lines(path)[0]:
+        heading = re.match(r"^#{1,6}\s+(.+?)\s*#*$", line)
+        if heading:
+            label = re.sub(r"<[^>]+>", "", heading[1]).lower()
+            label = re.sub(r"[^\w\- ]", "", label).replace(" ", "-")
+            count = counts.get(label, 0)
+            counts[label] = count + 1
+            found.add(label + (f"-{count}" if count else ""))
+        found.update(re.findall(r"<a\s+(?:id|name)=[\"']([^\"']+)", line))
+    return found
 
 
 def check_map(problems: list[str]) -> None:
     readme = (DOCS / "README.md").read_text(encoding="utf-8")
-    listed = set(re.findall(r"`docs/([\w.-]+\.md)`", readme))
-    present = {p.name for p in DOCS.glob("*.md")} - {"README.md"}
+    listed = {match[1] for line in readme.splitlines()
+              if (match := re.match(r"^\|\s*`([\w./-]+\.mdx?)`\s*\|", line))}
+    present = {p.relative_to(ROOT).as_posix() for p in maintained_documents()} - {"docs/README.md"}
     for name in sorted(present - listed):
-        problems.append(f"docs/README.md: docs/{name} is not on the document map")
-    for name in sorted(listed - present):
-        problems.append(f"docs/README.md: the map lists docs/{name}, which does not exist")
+        problems.append(f"docs/README.md: {name} is not on the document map")
+    for name in sorted(listed):
+        if not (ROOT / name).is_file():
+            problems.append(f"docs/README.md: the map lists {name}, which does not exist")
 
 
-def resolves(name: str) -> bool:
-    if (DOCS / name).exists():
-        return True
-    return any((base / name).exists() for base in ELSEWHERE)
+def resolve_document(doc: Path, name: str) -> Path | None:
+    candidates = [doc.parent / name, ROOT / name, DOCS / name]
+    candidates.extend(ROOT / parent / name for parent in ("deploy", "website", "resources"))
+    return next((p for p in candidates if p.is_file()), None)
 
 
 def check_references(problems: list[str]) -> None:
     for doc in live_documents():
-        text = doc.read_text(encoding="utf-8")
-        for match in re.finditer(r"`(?:docs/)?([\w-]+\.md)`", text):
-            name = match.group(1)
-            if name in {"SLUICE-PATCH.md", "CLAUDE.md"} or "UPGRADE-GUIDE" in name:
-                continue
-            if not resolves(name):
-                problems.append(f"{doc.relative_to(ROOT)}: `{name}` does not exist")
-        for pattern, where in MOVED:
-            for match in re.finditer(pattern, text):
-                line = text.count("\n", 0, match.start()) + 1
-                problems.append(f"{doc.relative_to(ROOT)}:{line}: '{match.group(0)}' moved; now {where}")
+        for line_number, text in prose_lines(doc)[0]:
+            for match in re.finditer(r"`((?:[\w.-]+/)*[\w-]+\.mdx?)`", text):
+                name = match[1]
+                if name in {"SLUICE-PATCH.md", "CLAUDE.md"}:
+                    continue
+                if resolve_document(doc, name) is None:
+                    problems.append(f"{doc.relative_to(ROOT)}:{line_number}: `{name}` does not exist")
+            for match in re.finditer(r"`((?:[\w.-]+/)*[\w-]+\.mdx?)`\s*第\s*(\d+(?:\.\d+)*)\s*节", text):
+                target = resolve_document(doc, match[1])
+                if target is None:
+                    continue
+                number = re.escape(match[2])
+                pattern = rf"^#{{2,6}}\s+{number}(?:\.(?!\d)|[、．\s]|$)"
+                if not any(re.match(pattern, line) for _, line in prose_lines(target)[0]):
+                    problems.append(f"{doc.relative_to(ROOT)}:{line_number}: {match[1]} has no section {match[2]}")
+
+
+def check_structure(problems: list[str]) -> None:
+    anchor_cache = {}
+    for doc in maintained_documents():
+        prose, unclosed = prose_lines(doc)
+        if unclosed:
+            problems.append(f"{doc.relative_to(ROOT)}: unclosed code fence")
+        if sum(bool(re.match(r"^# ", line)) for _, line in prose) != 1:
+            problems.append(f"{doc.relative_to(ROOT)}: needs exactly one top-level title")
+        for number, line in prose:
+            for link in re.findall(r"\[[^\]\n]*\]\(([^)]+)\)", line):
+                link = link.strip("<>")
+                parsed = urlsplit(link)
+                if parsed.scheme or parsed.netloc:
+                    continue
+                target = (doc.parent / unquote(parsed.path)).resolve() if parsed.path else doc
+                if not target.exists():
+                    problems.append(f"{doc.relative_to(ROOT)}:{number}: missing link {link}")
+                elif parsed.fragment and target.suffix in {".md", ".mdx"}:
+                    if target not in anchor_cache:
+                        anchor_cache[target] = heading_anchors(target)
+                    if unquote(parsed.fragment) not in anchor_cache[target]:
+                        problems.append(f"{doc.relative_to(ROOT)}:{number}: missing anchor {link}")
 
 
 def section(text: str, heading: str) -> list[str]:
@@ -93,6 +160,12 @@ def check_sizes(problems: list[str]) -> None:
     if len(agents) > AGENTS_MAX_BYTES:
         problems.append(f"AGENTS.md: {len(agents)} bytes, over {AGENTS_MAX_BYTES}; module detail belongs in docs/codemap.md")
     dev = (DOCS / "development.md").read_text(encoding="utf-8")
+    size = len(dev.encode("utf-8"))
+    if size > DEVELOPMENT_MAX_BYTES:
+        problems.append(f"docs/development.md: {size} bytes, over {DEVELOPMENT_MAX_BYTES}; keep current conclusions here, evidence in docs/dev-log.md")
+    for number, line in enumerate(dev.splitlines(), 1):
+        if len(line) > DEVELOPMENT_MAX_LINE_CHARS:
+            problems.append(f"docs/development.md:{number}: {len(line)} characters, over {DEVELOPMENT_MAX_LINE_CHARS}; shorten the handoff instead of joining lines")
     total = dev.count("\n")
     if total > DEVELOPMENT_MAX_LINES:
         problems.append(f"docs/development.md: {total} lines, over {DEVELOPMENT_MAX_LINES}; evidence belongs in docs/dev-log.md")
@@ -101,6 +174,18 @@ def check_sizes(problems: list[str]) -> None:
         problems.append("docs/development.md: no '## 1.' current-status section")
     elif len(status) > STATUS_MAX_LINES:
         problems.append(f"docs/development.md: current status has {len(status)} lines, over {STATUS_MAX_LINES}")
+
+
+def check_handoff(problems: list[str]) -> None:
+    dev = (DOCS / "development.md").read_text(encoding="utf-8")
+    if len(re.findall(r"^### 当前任务\s*$", dev, re.M)) != 1:
+        problems.append("docs/development.md: keep exactly one '### 当前任务' card; other work belongs in the queue")
+    card = "\n".join(section(dev, "### 当前任务"))
+    for field in ("事项", "负责人", "范围", "交付条件", "验证", "下一步"):
+        if not re.search(rf"^- \*\*{field}\*\*：[^\S\n]*\S[^\n]*$", card, re.M):
+            problems.append(f"docs/development.md: current task needs a nonempty '{field}' field")
+    if not re.search(r"^### 待办表\s*$", dev, re.M):
+        problems.append("docs/development.md: missing '### 待办表' queue")
 
 
 def check_devlog(problems: list[str]) -> None:
@@ -118,7 +203,9 @@ def main() -> int:
     problems: list[str] = []
     check_map(problems)
     check_references(problems)
+    check_structure(problems)
     check_sizes(problems)
+    check_handoff(problems)
     check_devlog(problems)
     for p in problems:
         print(p)

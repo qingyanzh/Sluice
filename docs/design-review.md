@@ -1,8 +1,24 @@
 # 界面评审表
 
-改界面时逐条对照这一页。这里只列检查项，不定义规则：规则在 `design-system.md`（任务、结构、信息呈现、控件与视觉、用户决定）和 `design-language.md`（令牌与各部件的做法），括号里写出处，需要细节时按出处去查。两者冲突时以 `design-system.md` 为准，`design-language.md` 开头列出了已知的冲突。
+改界面时逐条对照这一页。这里只列检查项，不定义规则：规则在 `design-system.md`（任务、结构、信息呈现、控件与视觉、用户决定）；文案词汇与部件实现目录在 `design-language.md`，括号里写出处，需要细节时按出处去查。已登记的实现偏差在设计标准 6.3/6.8；不能因旧实现文档曾这样写就判定系统默认效果退化。
 标 **[自动]** 的项由 `DesignTokenLintTests` 或 `scripts/ui/impact.py` 检查，评审时不用再看。
 流程（分档、截图比对、记录）见 `engineering.md` 第 6 节。
+
+<!-- toc -->
+- [0. 先查结构，再查外观（每次改界面必读）](#0-先查结构再查外观每次改界面必读)
+- [0.3 系统效果（`design-system.md` 6.8，清单出自 `apple-platform-report.md` 第 4 节）](#03-系统效果design-systemmd-68清单出自-apple-platform-reportmd-第-4-节)
+- [0.5 底层（`design-system.md` 6.6、6.7、第 8 节）](#05-底层design-systemmd-6667第-8-节)
+- [1. 结构与层级（`design-system.md` 第 3–5 节；`design-language.md`“Pages and windows”）](#1-结构与层级design-systemmd-第-35-节design-languagemdpages-and-windows)
+- [2. 间距与对齐（`design-language.md`“Layout”）](#2-间距与对齐design-languagemdlayout)
+- [3. 字体与文字颜色（`design-system.md` 6.2；令牌见 `design-language.md`“Type and contrast”）](#3-字体与文字颜色design-systemmd-62令牌见-design-languagemdtype-and-contrast)
+- [4. 颜色（`design-system.md` 6.4；令牌见 `design-language.md`“Colour and surfaces”）](#4-颜色design-systemmd-64令牌见-design-languagemdcolour-and-surfaces)
+- [5. 控件（`design-system.md` 6.1；部件见 `design-language.md`“Controls, colour hierarchy and motion”）](#5-控件design-systemmd-61部件见-design-languagemdcontrols-colour-hierarchy-and-motion)
+- [6. 文案（`design-language.md`“Copy”）](#6-文案design-languagemdcopy)
+- [7. 状态（`design-language.md`“Browsing and editing”）](#7-状态design-languagemdbrowsing-and-editing)
+- [8. 动效（`design-language.md`“Motion”）](#8-动效design-languagemdmotion)
+- [9. 精修（高级感从这里来）](#9-精修高级感从这里来)
+- [10. 官网管理后台（`website/admin.html`、`assets/admin.js`）](#10-官网管理后台websiteadminhtmlassetsadminjs)
+<!-- /toc -->
 
 ## 0. 先查结构，再查外观（每次改界面必读）
 
@@ -31,6 +47,16 @@
 - 工具栏一排不超过约六项（本页项加搜索和通知）；全局状态不和页面操作挤在一排（2026-12-04 用户：一排九项“太多太乱”）。
 
 （来历：2026-12 逐页验收都通过，整窗一看五种按钮高度、两层工具栏，用户评价“很割裂”。）
+
+## 0.3 系统效果（`design-system.md` 6.8，清单出自 `apple-platform-report.md` 第 4 节）
+
+- [ ] 本页每个表格、列表、搜索、表单、菜单、检查器都用了系统组件；自绘例外已登记理由（6.3 登记表）。
+- [ ] 跑报告第 4 节的四条 `rg` 搜索，命中逐条归为：必要覆盖、兼容分支、用户保留项、待移除项。
+- [ ] 慢慢滚过顶边、底边和表头，和同版本访达并排看：内容滑到工具栏与表头下面时由系统渐隐（用户要求照访达）；不只看静止截图。
+- [ ] 窗口失焦：切到别的应用，选中行、按钮、材质变成系统的非活动样子，不再显示前台选中。
+- [ ] 减少透明度、增强对比度各开一次，再同时开；系统控件和自己画的内容都可读。
+- [ ] 系统设置里“显示滚动条”选“始终”：末列、行尾按钮和计数不被遮住。
+- [ ] 浅色、深色；最窄、常用、最大窗口；工具栏只显示图标与图标加文字两种模式。
 
 ## 0.5 底层（`design-system.md` 6.6、6.7、第 8 节）
 
