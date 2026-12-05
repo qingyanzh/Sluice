@@ -672,6 +672,183 @@
 - **整体文档检查补充**：扫描所有维护文档树（跳过构建目录和上游原文），地图覆盖模块与补丁说明；核对真实章节和 Markdown 链接/锚点、唯一标题与闭合代码围栏。代码块中的命令注释不当正文；历史引用不冒充当前状态。
 - **验证**：先补回归再加检查；新检查须实际拒绝旧进度文档，然后整理文档通过。测试与检查均为临时文件/只读扫描，不运行产品或网络测试。
 
+### 颜色含义与数字、时间格式的盘点（2026-12-05，L1 界面规范）
+
+- **问题与证据**：界面评审发现颜色有四套含义在打架（判定、策略动作、额度进度、强调色），数字和时间各页各写各的。下面是 12-05 主线代码的盘点（只读源码和本机快照基线，没有启动应用）。规则定在 `design-system.md` 6.4（颜色映射表）与 6.7（数字与时间的写法），自动检查是 `DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testNumbersAndDatesAreFormattedInOnePlace`；现有违反项登记在本节末的名单里，检查只拦新增。
+- **改法与顺序**：改动会改变显示，按 `engineering.md` 第 6 节先出前后对比、用户定了再逐页改；改到哪一页，就把那一页的行从名单里删掉或改小。共享部件先做：`Verdict` 的阈值函数（用量、到期、可用率）、策略动作的符号（`PolicyAction`，新建）、选中标记、格式化模块 `DisplayFormat`（新建在 `SluiceMenuKit`，应用和菜单栏共用）。
+
+#### 颜色：现状
+
+| 含义 | 现在的写法（文件 · 符号） | 与 6.4 |
+| --- | --- | --- |
+| 判定 | `ActivityOverview.swift` · `Verdict` 是唯一词表，但只有活动页和 `IPInfoView.swift` 用它；其余 50 多个文件直接写 `DS.ok`、`DS.warn`、`DS.fail`，并在视图里自己定阈值：`Subscriptions.swift` · `health`（已用超过 90% 注意、7 天内到期注意）；`NodeBrowser.swift` · `quota`（已用 90%）；`NodeQuality.swift` · `NodeQualityBadge`（可用率 95%、80%） | 不符合：判定在所有者，颜色经 `Verdict` |
+| 另立的状态色表 | `Components.swift` · `tone`（内核状态）；`SemanticColors.swift` · `LogLevel`；`AppEvents.swift` · `AppEventLevel`（信息级用强调色）；`MaintenanceSettingsView.swift` · `HelperSettingsCard`；`UpdateWindow.swift` · `UpdateView`；`GuardPrivacy.swift` · `udpTone` | 不符合：各自映射到 `Verdict` |
+| 把颜色当状态 | `EgressGuard.swift` · `protecting`（`tone == DS.ok`）；`DesktopCards.swift` · `AccountsDesktopCard`（`status.tone == DS.fail` 决定排版）；`ModuleList.swift` · `ModuleCard`；`Subscriptions.swift` · `SubscriptionCard`（`health.1 == DS.ok` 换成强调色图块） | 不符合：颜色是判定的结果，不反过来当判定 |
+| 策略动作 | 直连有三种颜色：`SemanticColors.swift` · `outbound` 青（请求表 `OutboundTag`、日志 `RoutingLog`、活动页），`ActivityView.swift` · `routeShares` 绿，`PolicyFlow.swift` · `PolicyFlowCanvas` 与图例绿；拒绝一律红，代理一律强调色蓝；`RuleSetsView.swift` · `RuleSetRow` 把策略名按动作上色 | 不符合：动作不着色，用符号区分 |
+| 请求结果 | `DashboardRequests.swift` · `RequestStatusDot`；`DashboardView.swift` · `sourceRow` 一个红点同时表示“被拒绝”和“失败”；`RequestInspector.swift` · `verdictLine` 把 `refused` 写成红色“已拒绝” | 不符合：拒绝是动作，失败才是异常 |
+| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值，正常段不用强调色 |
+| 强调色，合规 | 系统控件的 `.tint(DS.accent)`；`SystemGlass.swift`；`DesignSystem.swift` · `InlineLinkStyle`、侧栏 `Views.swift` · `SidebarSelection`、各处选中勾号与单选、工具栏状态按钮 `Components.swift` · `PageStateButton` | 符合；散写的选中标记以后收进一个共享部件（6.7 第 8 条） |
+| 强调色当标签 | `PolicyGroupSection.swift` · `GroupSection`、`PolicyGroupCard`、`PolicyGroupRow` 的“默认出口”；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
+| 强调色当普通图标 | `NodeBrowser.swift` · `identity`（节点分组标题的文档图标）；`PolicyBrowserView.swift` · `GlobalOutboundPicker`；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
+| 强调色当胶囊、徽标、圆点 | `PolicyBrowserView.swift` · `outboundPath`（出口链末端蓝底“HK”）；`ProxyServicePage.swift` · `hero`（“网关模式”）；`EgressGuardView.swift` · `killSwitchBadge`（“已开启”“由系统隧道提供”）；`SettingsViews.swift` · `FeatureCard`；`AccountManagementComponents.swift` · `SavedAccountCard`（套餐“Plus”与当前账号徽标）；`MaintenanceSettingsView.swift` · `UpdateSettingsCard`；`UpdateWindow.swift` · `chip`；`ActivityView.swift` · `routeShares` | 不符合 |
+| 强调色当图表、描边、底色 | `TrafficStatsView.swift` · `rateChart`（应取 `DS.series`）；`DesignSystem.swift` · `CardSurface`、`TileButtonStyle`（悬停描边）；`Guide.swift` · `GuideRing`；`ProfileSwitcher.swift` · `ProfileBadge`（渐变底） | 不符合（`GuideRing` 是引导高亮，按焦点处理，可保留） |
+| 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；`PolicyGroupSection.swift` · `kindTint`（手动选择类同样写 `DS.accent`） | 用法符合；取值改经 `DS.Hue.sapphire` |
+| 识别 | `Theme.swift` · `HeroTone`（账号卡片的服务品牌色） | 符合；`EgressGuardView.swift` · `hero` 按判定铺绿、红、橙整块底（`GuardHeroSurface`），不符合 |
+| 增删 | `ProfileHistory.swift` · `ChangeCount`、`DiffLine` 绿增红删，带 +/− | 6.4 的例外，保留 |
+| 设置值与计数借用判定色 | `QuotaAlert.swift` · `QuotaAlertEditor`（提醒线开启时橙字）；`RewriteView.swift` · `fact`（“开启”绿徽标）；`RuleView.swift` · `routeTestBody`（“内核判定”绿徽标）；`ProxyServicePage.swift` · `hero`（“需要认证”绿徽标）；`LANDevices.swift` · `LANDevicesSection`（连接数绿徽标） | 不符合 |
+
+#### 数字与时间：现状
+
+| 类别 | 现在的写法（文件 · 符号） | 与 6.7 |
+| --- | --- | --- |
+| 日期与时刻 | 大多数用 `.formatted(...)`，跟随系统区域而不是界面语言：系统区域是英文、界面是中文时，`AccountManagementComponents.swift` · `compactDate` 写出“更新于：11/20, 2:58 PM”。同一种日期有五种写法：“11/20, 2:58 PM”（`compactDate`）、“11 月 20 日”（`TokenUsage.swift` · `title`，自己拼字符串带空格）、“2026/11/20”（`Subscriptions.swift` · `expiry`）、“Nov 20, 2026”式（`License.swift` · `statusLine`；`MaintenanceSettingsView.swift` · `lastCheck`；`EgressGuardView.swift` · `BlockDetail`）、“11/20”（`NodeBrowser.swift` · `plan`）。只有 `DesktopCards.swift` · `reset` 按界面语言设区域 | 不符合：一种写法、界面语言的区域 |
+| 时间戳列 | `CoreModels.swift` · `Connection`；`Core.swift` · `shortTime`；`EgressGuard.swift` · `GuardStatus` 各建一个 `HH:mm:ss`；`DashboardRequests.swift` · `clientAddress` 与 `RequestActions.swift` · `httpID` 用 `.formatted(time: .standard)`，英文区域下是“2:58:03 PM” | 前三处符合写法、但各建一个；后两处不符合 |
+| 相对时间 | `IPInfoView.swift` · `addressRow`（`.relative(presentation: .named)`）；`ScriptsView.swift`（`Text(date, style: .relative)`，每秒跳动）；`Subscriptions.swift` · `relative`（`RelativeDateTimeFormatter`）；`AppEvents.swift` · `AppEventsView`（今天写时刻、否则写日期） | 四种写法，不符合 |
+| 时长 | `AccountManagementComponents.swift` · `SavedAccountQuota`（“1 小时 30 分钟后重置”，自拼带空格）；`DashboardRequests.swift` · `durationText`（中文界面写“12 s”“3 min 20 s”）；`TakeoverTransition.swift` · `format`（`%.1f`） | 不符合 |
+| 延迟 | `Latency.swift` · `latencyText`（没测写“未测试”，与 6.7 的“—”冲突）；`CoreModels.swift` · `ConnectionNote` 把没有读数写成“0 ms”（`ms ?? 0`）；`IPInfoView.swift`“测速 120 ms · 正常”符合 | 部分不符合 |
+| 字节与速率 | `Core.swift` · `formatBytes`（1024 进位，KB 起，小于 10 留一位；不足 0.05 KB 写成“0.0 KB”）；`Subscriptions.swift` · `bytes`（系统 `ByteCountFormatter` 二进制）；`UpdateWindow.swift` · `showUpdateFound`（系统 `ByteCountFormatter` 十进制）；`RateUnitFormatter.swift` 应用内 1024、菜单栏 1000 进位 | 三种进位与写法，不符合 |
+| 百分比 | 四舍五入：`AccountManagementComponents.swift` · `SavedAccountQuotaRow`（`%.0f%%`）；`DesktopCards.swift` · `QuotaLine`；`TokenUsageView.swift` · `summary`；`ActivityView.swift` · `routeShares`；向下取整：`QuotaAlert.swift` · `QuotaAlertNotice`；系统：`TrafficStatsView.swift` · `totalsTable`。剩余 7.6% 时卡片写 8%、提示写 7%，同一屏两份读数（第 7 节） | 不符合 |
+| 计数 | 本地化模板 `String(format: L("%lld 个…"))` 不分千位；`RuleSetsView.swift` · `RuleSetRow` 用 `.formatted()` 分千位 | 部分不符合 |
+| Token | `TokenUsage.swift` · `amount`（`%.2f`/`%.1f` 加 M、B、T，零写“0.00”“M”，评审看到的“0.00 M”） | 不符合 6.7 第 2 条 |
+| 版本号 | `Updater.swift` · `UpdateInfo` 从 `Bundle.main` 取“版本 (构建号) · 通道”。快照测试里 `Bundle.main` 是测试宿主（Xcode 27.2 工具链）而不是 Sluice，所以设置页快照显示“27.2 (25435)”；没有更新源时通道写“未配置”。打包的应用显示“2.1.8 (构建号) · 稳定版”（只读了代码，没有在打包应用里看） | 不符合：用户只看版本号；夹具读了所在机器的状态 |
+
+#### 颜色与格式的待整改名单
+
+`DesignTokenLintTests` 读这张表：每行是一个文件里还没整改的处数，检查只允许处数不增加；整改后处数变少，检查要求把这一行改小，整改完删行。“写法粗分”按每处的写法自动归类，只作整改时的线索，逐处以 6.4、6.7 为准。“机器格式”是文件名、日志戳这类不给人看的格式，按名单保留。
+
+| 检查 | 文件 | 处数 | 写法粗分：符号 |
+| --- | --- | --- | --- |
+| 判定色 | `AccountExtensionCard.swift` | 1 | 视图里判定 1：`AccountExtensionCard.body` |
+| 判定色 | `AccountManagementComponents.swift` | 3 | 视图里判定 3：`AccountRefreshButton.body`、`SavedAccountCard.body` |
+| 判定色 | `ActivityOverview.swift` | 3 | 视图里判定 3：`ActivityConclusion.statusSection`、`ActivityConclusion.problemRow` |
+| 判定色 | `ActivityView.swift` | 2 | 视图里判定 2：`ActivityServicesSection.body`、`TrafficCard.routeShares` |
+| 判定色 | `AppEvents.swift` | 6 | 视图里判定 4、状态映射 2：`AppEventLevel.color`、`AppEventsButton.body`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
+| 判定色 | `ClaudeAccountsView.swift` | 2 | 提示与错误文字 2：`ClaudeAccountsView.body` |
+| 判定色 | `Components.swift` | 14 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StatusOrb.color`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
+| 判定色 | `ConfigView.swift` | 5 | 视图里判定 4、提示与错误文字 1：`ConfigView.body`、`DotLabelStyle.drawHashMarksAndLabels`、`ConfigEditor.updateNSView` |
+| 判定色 | `DNSView.swift` | 2 | 视图里判定 2：`DNSCacheView.body` |
+| 判定色 | `DashboardRequests.swift` | 1 | 视图里判定 1：`RequestStatusDot.body` |
+| 判定色 | `DashboardView.swift` | 3 | 视图里判定 3：`DashboardRequestsView.sourceRow`、`DashboardRequestsView.footer` |
+| 判定色 | `DesignSystem.swift` | 1 | 视图里判定 1：`ErrorText.body` |
+| 判定色 | `DesktopCards.swift` | 7 | 视图里判定 7：`AccountRowButton.body`、`AccountsDesktopCard.singleService`、`AccountsDesktopCard.column`、`AccountsDesktopCard.section`、`AccountsDesktopCard.codexSummary`、`AccountsDesktopCard.claudeSummary` |
+| 判定色 | `EgressGuard.swift` | 12 | 视图里判定 12：`EgressGuardPresentation`、`EgressGuardPresentation.overall`、`EgressGuardPresentation.badge` |
+| 判定色 | `EgressGuardView.swift` | 28 | 视图里判定 14、提示与错误文字 10、徽标 4：`EgressGuardView.body`、`EgressGuardView.hero`、`EgressGuardView.monitorTile`、`EgressGuardView.enhancedOnlyBadge`、`EgressGuardView.killSwitchBadge`、`EgressGuardView.dualStackNotice`、`EgressGuardView.exitRow`、`BlockFeed.detail`、`BlockDetail.body`、`EgressGuardEditor.exitsSection`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.footer` |
+| 判定色 | `ExtensionsView.swift` | 2 | 提示与错误文字 2：`ExtensionsView.codexContent`、`ExtensionsView.accountsSection` |
+| 判定色 | `ExternalNode.swift` | 1 | 提示与错误文字 1：`ExternalNodeForm.body` |
+| 判定色 | `GettingStarted.swift` | 1 | 视图里判定 1：`GettingStartedRows.body` |
+| 判定色 | `GuardPrivacy.swift` | 3 | 状态映射 3：`GuardStatus.udpTone` |
+| 判定色 | `Guide.swift` | 4 | 视图里判定 3、用量与阈值 1：`GuideWindow.body`、`GuideWindow.card` |
+| 判定色 | `HTTPExchange.swift` | 1 | 视图里判定 1：`ScriptExecutionDetails.body` |
+| 判定色 | `IPInfoView.swift` | 1 | 视图里判定 1：`IPAddressTile.body` |
+| 判定色 | `LANDevices.swift` | 1 | 徽标 1：`LANDevicesSection.content` |
+| 判定色 | `License.swift` | 8 | 视图里判定 5、状态映射 3：`AccountSettingsCard.body`、`AccountSettingsCard.signedIn`、`AccountSettingsCard.badge`、`AccountSignInView.body` |
+| 判定色 | `MaintenanceSettingsView.swift` | 8 | 状态映射 4、视图里判定 2、徽标 2：`HelperSettingsCard.tone`、`DiagnosticsSettingsCard.body`、`DiagnosticsSettingsCard.fileLabel`、`CoreCapabilitiesCard.body` |
+| 判定色 | `MitmSettings.swift` | 4 | 视图里判定 3、提示与错误文字 1：`MitmPopover.body`、`MitmPopover.certificateRow` |
+| 判定色 | `ModuleList.swift` | 6 | 视图里判定 6：`ModuleCard.state`、`ModuleCard.body` |
+| 判定色 | `NodeBrowser.swift` | 12 | 视图里判定 8、用量与阈值 3、提示与错误文字 1：`NodesView.body`、`NodeSectionHeader.health`、`NodeSectionHeader.quota`、`NodeCountsLine.body`、`NodeDetailSheet.body`、`NodeSourceList.alert` |
+| 判定色 | `NodeLibraryViews.swift` | 3 | 视图里判定 3：`LibraryRemovalSheet.body` |
+| 判定色 | `NodePicker.swift` | 4 | 视图里判定 3、提示与错误文字 1：`ExitFinder.footer`、`ExitFinderResults.resultRow` |
+| 判定色 | `NodeQuality.swift` | 5 | 用量与阈值 5：`NodeQualityBadge.body`、`NodeQualityDetail.body` |
+| 判定色 | `PolicyBrowserView.swift` | 1 | 提示与错误文字 1：`PolicyView.body` |
+| 判定色 | `PolicyFlow.swift` | 6 | 策略动作 6：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color`、`PolicyFlowCanvas.style` |
+| 判定色 | `PolicyGroupEditor.swift` | 3 | 提示与错误文字 2、徽标 1：`GroupConfigSheet.library`、`GroupConfigSheet.memberRow`、`GroupConfigSheet.footer` |
+| 判定色 | `PolicyGroupSection.swift` | 9 | 视图里判定 9：`GroupSection.body`、`PolicyGroupCard.body`、`PolicyGroupRow.countsTone`、`GroupMemberRow.body` |
+| 判定色 | `ProblemNotice.swift` | 3 | 视图里判定 3：`ProblemNoticeView.header`、`ProblemNoticeView.remedy`、`ProblemNoticeView.details` |
+| 判定色 | `ProfileHistory.swift` | 4 | 视图里判定 4：`ChangeCount.body`、`DiffLine.body` |
+| 判定色 | `ProfileSwitcher.swift` | 1 | 视图里判定 1：`ProfileSwitcher.body` |
+| 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
+| 判定色 | `QuotaAlert.swift` | 3 | 视图里判定 3：`QuotaAlertNotice.body`、`QuotaAlertEditor.body` |
+| 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |
+| 判定色 | `RequestInspector.swift` | 9 | 视图里判定 6、状态映射 3：`RequestInspector.verdictLine`、`RequestInspector.httpStatus`、`RequestInspector.timing` |
+| 判定色 | `RewriteView.swift` | 3 | 视图里判定 2、徽标 1：`RewriteMitmSection.body`、`RewriteMitmSection.fact` |
+| 判定色 | `RuleSetsView.swift` | 1 | 视图里判定 1：`RuleSetRow.body` |
+| 判定色 | `RuleView.swift` | 2 | 徽标 1、提示与错误文字 1：`RuleView.routeTestBody` |
+| 判定色 | `ScriptsView.swift` | 1 | 提示与错误文字 1：`ScriptsView.body` |
+| 判定色 | `SemanticColors.swift` | 3 | 状态映射 2、策略动作 1：`Semantic.outbound`、`LogLevel.color` |
+| 判定色 | `SettingsViews.swift` | 2 | 视图里判定 2：`LoginItemCard.body`、`SettingsSectionContent.takeoverStatus` |
+| 判定色 | `Sheets.swift` | 5 | 视图里判定 5：`SheetWell.edge`、`AddNodeSheet.pasteForm`、`AddSubscriptionSheet.body` |
+| 判定色 | `StructuredConfigEditors.swift` | 2 | 视图里判定 2：`StructuredConfigEditors.body`、`RuleConfigSheet.problemLine` |
+| 判定色 | `SubscriptionTraffic.swift` | 1 | 用量与阈值 1：`SubscriptionTrafficLayout.single` |
+| 判定色 | `Subscriptions.swift` | 17 | 视图里判定 14、用量与阈值 3：`SubscriptionNoticeBanner.body`、`SubscriptionCard.health`、`SubscriptionCard.body`、`SubscriptionCard.expiryTone`、`SubscriptionCard.trafficTile`、`SkippedNodesRow.body` |
+| 判定色 | `Theme.swift` | 4 | 视图里判定 4：`ThemedGlyph.body` |
+| 判定色 | `TrafficStatsView.swift` | 1 | 视图里判定 1：`TrafficStatsView.liveBody` |
+| 判定色 | `UpdateWindow.swift` | 4 | 状态映射 4：`UpdateView.tint`、`UpdateView.badge` |
+| 判定色 | `Views.swift` | 1 | 提示与错误文字 1：`MainView.body` |
+| 强调色 | `AccountManagementComponents.swift` | 5 | 胶囊或徽标 3、其他 1、标签文字 1：`SavedAccountQuota.tint`、`SavedAccountCard.body` |
+| 强调色 | `ActivityOverview.swift` | 1 | 选中或开关 1：`RouteChoiceLink.body` |
+| 强调色 | `ActivityView.swift` | 1 | 圆点 1：`TrafficCard.routeShares` |
+| 强调色 | `AppEvents.swift` | 6 | 状态映射 1、选中或开关 1、胶囊或徽标 1、其他 1、圆点 1、原地文字按钮 1：`AppEventLevel.color`、`AppEventsButton.body`、`NoticeStrip.toolbarLabel`、`NoticeStrip.bell`、`NoticeStrip.message` |
+| 强调色 | `AppPicker.swift` | 2 | 选中或开关 1、原地文字按钮 1：`PickerRow.body`、`AppPicker.body` |
+| 强调色 | `CommandPalette.swift` | 1 | 选中或开关 1：`CommandPalette.row` |
+| 强调色 | `Components.swift` | 11 | 选中或开关 7、胶囊或徽标 2、其他 2：`IconTile.tone`、`TogglePill.body`、`SearchField.body`、`GlassSegmented.legacy`、`ResizablePane.body`、`PageStateButton.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
+| 强调色 | `ConfigView.swift` | 2 | 其他 1、选中或开关 1：`ConfigEditor.updateNSView`、`ConfigPageProfileList.body` |
+| 强调色 | `DashboardView.swift` | 2 | 选中或开关 2：`DashboardRequestsView.actions` |
+| 强调色 | `DesignSystem.swift` | 8 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`LegacyRoundIconStyle.makeBody`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
+| 强调色 | `DesktopCards.swift` | 3 | 普通图标 1、其他 1、标签文字 1：`DesktopCardRoot.body`、`CardTag.tone`、`AccountList.row` |
+| 强调色 | `EgressGuardView.swift` | 12 | 选中或开关 6、原地文字按钮 3、胶囊或徽标 2、标签文字 1：`EgressGuardView.killSwitchBadge`、`EgressGuardView.card`、`BlockFeed.body`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.choice`、`EgressGuardEditor.coverageSection` |
+| 强调色 | `ExtensionsView.swift` | 1 | 普通图标 1：`AccountTool.icon` |
+| 强调色 | `GettingStarted.swift` | 1 | 选中或开关 1：`GettingStartedRows.body` |
+| 强调色 | `Guide.swift` | 4 | 选中或开关 2、描边或光晕 2：`GuideWindow.card`、`GuideRing.body` |
+| 强调色 | `License.swift` | 2 | 选中或开关 1、普通图标 1：`AccountSignInView.field`、`AccountSignInView.benefit` |
+| 强调色 | `ListReorder.swift` | 5 | 描边或光晕 2、胶囊或徽标 2、普通图标 1：`InsertionMarker.body`、`ReorderPreview.body` |
+| 强调色 | `MaintenanceSettingsView.swift` | 1 | 胶囊或徽标 1：`UpdateSettingsCard.body` |
+| 强调色 | `ModuleList.swift` | 2 | 其他 1、选中或开关 1：`ModuleCard.state`、`ModuleCard.body` |
+| 强调色 | `NewProfileSheet.swift` | 12 | 选中或开关 7、原地文字按钮 1、普通图标 1、标签文字 1、胶囊或徽标 1、描边或光晕 1：`ProfileNodeScopeSection.body`、`RadioRow.body`、`CheckRow.body`、`ProfileKindCard.body`、`KindCardFill.body` |
+| 强调色 | `NodeBrowser.swift` | 9 | 选中或开关 4、胶囊或徽标 3、普通图标 2：`NodesView.toolbarItems`、`NodeSectionHeader.identity`、`NodeSectionHeader.quota`、`NodeRegionFilter.chip`、`NodeRegionMark.body`、`NodeSourceList.row` |
+| 强调色 | `NodePicker.swift` | 2 | 原地文字按钮 1、选中或开关 1：`NodeChecklist.section`、`ExitFinderResults.familyLine` |
+| 强调色 | `PolicyBrowserView.swift` | 6 | 普通图标 2、胶囊或徽标 2、选中或开关 1、其他 1：`GlobalOutboundPicker.body`、`GlobalOutboundOption.body`、`PolicyView.outboundPath` |
+| 强调色 | `PolicyFlow.swift` | 2 | 其他 2：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color` |
+| 强调色 | `PolicyGroupEditor.swift` | 2 | 选中或开关 1、其他 1：`GroupConfigSheet.library`、`FlowChips.body` |
+| 强调色 | `PolicyGroupSection.swift` | 7 | 标签文字 3、选中或开关 2、状态映射 1、普通图标 1：`GroupSection.kindTint`、`GroupSection.body`、`OptionChip.content`、`PolicyGroupCard.body`、`PolicyGroupRow.header`、`PolicyGroupRow.member`、`GroupMemberRow.body` |
+| 强调色 | `ProblemNotice.swift` | 1 | 原地文字按钮 1：`ProblemNoticeView.details` |
+| 强调色 | `ProfileSwitcher.swift` | 5 | 其他 2、描边或光晕 1、选中或开关 1、普通图标 1：`ProfileBadge.badge`、`ProfileSwitcher.list` |
+| 强调色 | `ProxyChainView.swift` | 1 | 标签文字 1：`ProxyChainEditor.body` |
+| 强调色 | `ProxyServicePage.swift` | 1 | 胶囊或徽标 1：`ProxyServicePage.hero` |
+| 强调色 | `QuotaAlert.swift` | 3 | 胶囊或徽标 2、选中或开关 1：`QuotaChoiceStyle.makeBody` |
+| 强调色 | `SemanticColors.swift` | 3 | 状态映射 3：`Semantic.outbound`、`Semantic.ruleType`、`LogLevel.color` |
+| 强调色 | `SettingsViews.swift` | 5 | 选中或开关 3、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`SettingsWindow.row`、`AppearancePicker.body`、`AppearancePicker.window` |
+| 强调色 | `Sheets.swift` | 3 | 选中或开关 2、普通图标 1：`SheetWell.edge`、`SheetPicker.well`、`SheetChoiceList.body` |
+| 强调色 | `StructuredConfigEditors.swift` | 1 | 原地文字按钮 1：`RuleConfigSheet.conditionEditor` |
+| 强调色 | `SubscriptionTraffic.swift` | 1 | 其他 1：`SubscriptionTrafficLayout.body` |
+| 强调色 | `Subscriptions.swift` | 3 | 普通图标 1、描边或光晕 1、选中或开关 1：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body` |
+| 强调色 | `Theme.swift` | 2 | 其他 1、选中或开关 1：`ThemedGlyph.body`、`SidebarGlyph.body` |
+| 强调色 | `TokenUsageView.swift` | 1 | 选中或开关 1：`TokenUsageSection.chart` |
+| 强调色 | `TrafficStatsView.swift` | 3 | 其他 3：`TrafficStatsView.rateChart` |
+| 强调色 | `UndoToast.swift` | 1 | 原地文字按钮 1：`UndoToast.body` |
+| 强调色 | `UpdateWindow.swift` | 6 | 状态映射 2、胶囊或徽标 2、标签文字 1、圆点 1：`UpdateView.tint`、`UpdateView.badge`、`UpdateView.chip`、`UpdateView.content` |
+| 强调色 | `Views.swift` | 2 | 胶囊或徽标 2：`SidebarSelection.body` |
+| 格式 | `AccountManagementComponents.swift` | 7 | 日期时间 5、百分比 2：`SavedAccountCard.body`、`SavedAccountCard.compactDate`、`QuotaBar.body`、`SavedAccountQuotaRow.body` |
+| 格式 | `AppEvents.swift` | 2 | 日期时间 2：`AppEventsView.body` |
+| 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式 2（备份文件名与失败记录的时间戳）：`ClaudeCodeSessions.stamp`、`ClaudeSessionSaveLog.failures` |
+| 格式 | `Core.swift` | 2 | 时间戳 1、字节 1：`shortTime`、`formatBytes` |
+| 格式 | `CoreModels.swift` | 4 | 延迟或耗时 3、日期时间 1：`ConnectionNote.text`、`Connection` |
+| 格式 | `DashboardRequests.swift` | 2 | 日期时间 1、延迟或耗时 1：`clientAddress`、`durationText` |
+| 格式 | `DesktopCards.swift` | 6 | 百分比 3、小数 2、日期时间 1：`QuotaRing.body`、`QuotaLine.body`、`QuotaLine.reset`、`QuotaGauge.body` |
+| 格式 | `EgressGuardView.swift` | 2 | 日期时间 2：`BlockDetail.body`、`BlockDetail.summary` |
+| 格式 | `HTTPExchange.swift` | 1 | 延迟或耗时 1：`Core.replay` |
+| 格式 | `IPInfoView.swift` | 1 | 数字 1：`ExitRouteCard.addressRow` |
+| 格式 | `Latency.swift` | 1 | 延迟或耗时 1：`latencyText` |
+| 格式 | `License.swift` | 2 | 日期时间 2：`AccountSettingsCard.statusLine`、`AccountSettingsCard.deviceLine` |
+| 格式 | `MaintenanceSettingsView.swift` | 1 | 日期时间 1：`UpdateSettingsCard.lastCheck` |
+| 格式 | `MenuBar.swift` | 1 | 日期时间 1：`menuNeedsUpdate` |
+| 格式 | `NodeBrowser.swift` | 5 | 日期时间 3、延迟或耗时 2：`NodeSectionHeader.quota`、`NodeSectionHeader.plan`、`NodeDetailSheet.body`、`NodeSourceList.detail` |
+| 格式 | `NodeQuality.swift` | 2 | 日期时间 1、延迟或耗时 1：`NodeQualityDetail.body` |
+| 格式 | `NoticeCatalog.swift` | 3 | 日期时间 3：`NoticeCatalog.cachePhrase`、`NoticeCatalog.dateText` |
+| 格式 | `ProfileBundle.swift` | 2 | 机器格式 1、日期时间 1：`ProfileBundle.exportInteractively`、`ProfileBundle.restoreInteractively` |
+| 格式 | `ProfileHistory.swift` | 1 | 机器格式 1（历史文件名）：`ProfileHistory.directory` |
+| 格式 | `RequestActions.swift` | 1 | 日期时间 1：`RequestFacts.httpID` |
+| 格式 | `RequestInspector.swift` | 3 | 延迟或耗时 2、日期时间 1：`RequestInspector.general`、`RequestInspector.startText`、`RequestInspector.timing` |
+| 格式 | `RuleSetsView.swift` | 2 | 数字 2：`RuleSetRow.body` |
+| 格式 | `Scripts.swift` | 1 | 延迟或耗时 1：`ScriptRunStatus.detailTitle` |
+| 格式 | `ScriptsView.swift` | 2 | 日期时间 2：`ScriptsView.body` |
+| 格式 | `SubscriptionTraffic.swift` | 1 | 机器格式 1（流量账本的日期键）：`SubscriptionTrafficLedger.rename` |
+| 格式 | `Subscriptions.swift` | 4 | 日期时间 2、字节 1、数字 1：`SubscriptionFormat.bytes`、`SubscriptionFormat.expiry`、`SubscriptionFormat.relative`、`SubscriptionCard.detailTiles` |
+| 格式 | `TakeoverTransition.swift` | 1 | 小数 1：`TakeoverTransition.format` |
+| 格式 | `TokenUsage.swift` | 1 | 小数 1：`TokenReport.amount` |
+| 格式 | `TokenUsageView.swift` | 2 | 百分比 2：`TokenUsageSection.summary`、`TokenUsageSection.percent` |
+| 格式 | `TrafficStatsView.swift` | 1 | 百分比 1：`TrafficStatsView.totalsTable` |
+| 格式 | `UpdateWindow.swift` | 1 | 字节 1：`showUpdateFound` |
+
 ### 按Apple Liquid Glass规范统一控件（2026-12-03，L1界面，影响全部页面）
 
 - **目标与依据**：控件层按HIG（Materials、Buttons、Segmented controls、Popovers）实现，以本机访达为参照。尺寸与字体不靠截图估计：在macOS 26 SDK下读系统控件自报值——常规24 pt、小20、大28、特大36（访达工具栏项）；按钮标题一律系统13 pt常规。原Sluice按钮为28 pt、中等字重、7 pt圆角矩形加1 pt描边、自绘填充垫在透明玻璃下，深色模式无玻璃。

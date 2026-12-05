@@ -1,0 +1,153 @@
+import Foundation
+
+/// The one place numbers, dates and durations are written for people (`docs/design-system.md`
+/// 6.7, "数字与时间的写法"): one spelling for each kind of value across the app and the menu bar,
+/// in the interface language rather than the system region (a Chinese page in an English region
+/// otherwise reads "更新于：11/20, 2:58 PM"). Formats a machine reads (file names, ledger keys,
+/// ISO 8601) are not written here.
+///
+/// Every function returns "—" for no reading and "0" for a reading that is truly zero
+/// (design-system.md 6.7 item 2).
+public enum DisplayFormat {
+    /// No reading yet: not measured, not connected, no data.
+    public static let none = "—"
+
+    /// The interface language's region. The app sets it at launch from its interface language;
+    /// tests set it to check both columns of the table.
+    nonisolated(unsafe) public static var locale = Locale(identifier: "zh-Hans")
+    /// The clock dates are read on: the person's own time zone, the Gregorian calendar.
+    nonisolated(unsafe) public static var timeZone = TimeZone.current
+
+    private static var english: Bool { locale.language.languageCode == .english }
+    private static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+        return calendar
+    }
+    private static func style(_ base: Date.FormatStyle) -> Date.FormatStyle {
+        var style = base.locale(locale)
+        style.calendar = calendar
+        style.timeZone = timeZone
+        return style
+    }
+
+    // MARK: Dates and times
+
+    /// A day: "11月20日" / "Nov 20"; another year adds it: "2025年3月2日" / "Mar 2, 2025".
+    public static func date(_ date: Date, now: Date = Date()) -> String {
+        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        return date.formatted(style(sameYear ? .dateTime.month().day() : .dateTime.year().month().day()))
+    }
+
+    /// A day and its time: "11月20日 14:58" / "Nov 20 at 2:58 PM".
+    public static func dateTime(_ date: Date, now: Date = Date()) -> String {
+        let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+        return date.formatted(style(sameYear ? .dateTime.month().day().hour().minute()
+                                              : .dateTime.year().month().day().hour().minute()))
+    }
+
+    /// A moment in the past (updated at, last checked, an event): the time alone today,
+    /// "昨天 14:58" / "Yesterday 2:58 PM", and the day and time before that. Never a ticking
+    /// "3 分钟前".
+    public static func moment(_ date: Date, now: Date = Date()) -> String {
+        let time = date.formatted(style(.dateTime.hour().minute()))
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+            // The system's own word for the day before ("昨天" / "Yesterday").
+            let named = RelativeDateTimeFormatter()
+            named.locale = locale
+            named.dateTimeStyle = .named
+            named.formattingContext = .beginningOfSentence
+            let word = named.localizedString(from: DateComponents(day: -1))
+            return "\(word) \(time)"
+        }
+        return dateTime(date, now: now)
+    }
+
+    /// A time stamp in a column (logs, requests, events): "14:58:03", 24-hour, in both languages.
+    public static func timestamp(_ date: Date) -> String {
+        date.formatted(Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+            timeZone: timeZone, calendar: calendar))
+    }
+
+    // MARK: Durations
+
+    /// How long until something happens (a reset, an expiry): "1小时30分钟" / "1 hr, 30 min",
+    /// at most two units; under a minute "不到1分钟" / "under 1 min". The caller's template adds
+    /// "后重置".
+    public static func remaining(_ seconds: TimeInterval?) -> String {
+        guard let seconds, seconds.isFinite else { return none }
+        guard seconds >= 60 else { return english ? "under 1 min" : "不到1分钟" }
+        return Duration.seconds(seconds).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2).locale(locale))
+    }
+
+    /// How long something took (a request, a script run, a takeover): "850 ms" under a second,
+    /// "12.4秒" / "12.4 sec" under a minute, then "3分钟20秒" / "3 min, 20 sec".
+    public static func elapsed(milliseconds: Int64?) -> String {
+        guard let milliseconds, milliseconds >= 0 else { return none }
+        if milliseconds < 1000 { return "\(milliseconds.formatted(.number.locale(locale))) ms" }
+        let duration = Duration.milliseconds(milliseconds)
+        if milliseconds < 60_000 {
+            return duration.formatted(.units(allowed: [.seconds], width: .abbreviated,
+                                             fractionalPart: .show(length: 1)).locale(locale))
+        }
+        return duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated,
+                                         maximumUnitCount: 2).locale(locale))
+    }
+
+    /// A measured latency: "120 ms". A timeout or failure is a word, not a figure; the caller
+    /// writes it with its verdict.
+    public static func latency(milliseconds: Int?) -> String {
+        guard let milliseconds, milliseconds >= 0 else { return none }
+        return "\(milliseconds.formatted(.number.locale(locale))) ms"
+    }
+
+    // MARK: Amounts
+
+    /// Bytes in the system's own spelling, 1024 to the unit (a 100 GB plan reads 100 GB):
+    /// "1.5 MB", "300字节" / "300 bytes"; zero is "0".
+    public static func bytes(_ count: Int64?) -> String {
+        guard let count, count >= 0 else { return none }
+        guard count > 0 else { return "0" }
+        return count.formatted(ByteCountFormatStyle(style: .memory, allowedUnits: .all, spellsOutZero: false,
+                                                    includesActualByteCount: false, locale: locale))
+    }
+
+    public enum Rounding: Sendable { case down, up }
+
+    /// A share as a whole percentage: what is left rounds down and what is used rounds up, so
+    /// neither reads 0% or 100% before it is; above zero but under 1% is "<1%".
+    public static func percent(_ fraction: Double?, rounding: Rounding) -> String {
+        guard let fraction, fraction.isFinite else { return none }
+        let share = min(1, max(0, fraction))
+        if share == 0 { return 0.0.formatted(.percent.locale(locale)) }
+        if share < 0.01 { return "<" + 0.01.formatted(.percent.locale(locale)) }
+        var whole = (share * 100).rounded(rounding == .down ? .down : .up)
+        if share < 1 { whole = min(whole, 99) }
+        return (whole / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
+    }
+
+    /// A count, grouped by thousands: "12,345". The unit word belongs to the caller's template.
+    public static func count(_ value: Int?) -> String {
+        guard let value else { return none }
+        return value.formatted(.number.locale(locale))
+    }
+
+    /// A large count such as tokens: three significant digits and K, M, B or T, written the same
+    /// in both languages (as the providers' consoles do): "9.20M", "227M", "1.23B", "12.3K".
+    /// The unit is chosen after rounding, so 999,960 reads "1.00M", never "1000K".
+    public static func large(_ value: Int?) -> String {
+        guard let value, value >= 0 else { return none }
+        guard value >= 1000 else { return String(value) }
+        let units: [(Double, String)] = [(1e3, "K"), (1e6, "M"), (1e9, "B"), (1e12, "T")]
+        let posix = Locale(identifier: "en_US_POSIX")
+        for (index, (scale, unit)) in units.enumerated() {
+            let text = (Double(value) / scale).formatted(.number.precision(.significantDigits(3...3)).grouping(.never).locale(posix))
+            if (Double(text) ?? 0) < 1000 || index == units.count - 1 { return text + unit }
+        }
+        return String(value)
+    }
+}
