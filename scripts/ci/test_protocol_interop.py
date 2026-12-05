@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 from pathlib import Path
+import re
 import socket
 import ssl
 import subprocess
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 
+import protocol_interop
 from protocol_interop import PAYLOAD, Suite, TLSOrigin, UDPFixtureError
 
 
@@ -171,7 +173,7 @@ class UDPOriginTests(unittest.TestCase):
                     origin.close.assert_called_once()
                 thread.join.assert_not_called()
 
-    def run_udp(self, mode, sizes=(32,)):
+    def run_udp(self, mode, sizes=(32,), holders=None):
         with tempfile.TemporaryDirectory() as directory:
             suite = contract_suite(Path(directory))
             suite.socks_port = 1
@@ -221,6 +223,8 @@ class UDPOriginTests(unittest.TestCase):
                     data, peer = relay.recvfrom(65535)
                     destination = (socket.inet_ntoa(data[4:8]), int.from_bytes(data[8:10], "big"))
                     relay.sendto(data[10:], destination)
+                    if mode == "drop":
+                        relay.recvfrom(65535)  # the echo reaches the relay; its reply is never forwarded
                     if mode == "ok":
                         reply, _ = relay.recvfrom(65535)
                         relay.sendto(data[:10] + reply, peer)
@@ -233,10 +237,11 @@ class UDPOriginTests(unittest.TestCase):
                 with patch("protocol_interop.socket.socket", side_effect=[OriginSocket(), client_socket]), \
                         patch("protocol_interop.socks_connect", return_value=(control, relay.getsockname())), \
                         patch("threading.excepthook", side_effect=lambda args: thread_errors.append(args.exc_value)), \
+                        patch("protocol_interop.udp_port_holders", side_effect=holders or (lambda port: [])), \
                         patch.object(Path, "open", evidence_open):
                     try:
                         suite.udp()
-                    except RuntimeError as error:
+                    except (RuntimeError, TimeoutError) as error:
                         outcome = error
                 log = suite.root / "udp-evidence.jsonl"
                 events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -287,6 +292,30 @@ class UDPOriginTests(unittest.TestCase):
         self.assertEqual(len([row for row in events if row["event"] == "reply"]), 4)
         self.assertNotIn("echo_failed", [row["event"] for row in events])
 
+    def testOriginAndClientPortsStayBelowTheEphemeralRange(self):
+        outcome, events = self.run_udp("ok")
+        self.assertIsNone(outcome)
+        send = next(row for row in events if row["event"] == "send")
+        self.assertLess(send["origin"][1], ephemeral_first())
+        self.assertLess(send["client"][1], ephemeral_first())
+
+    def testLostReplyToASharedPortIsAFixtureFailureWithItsHolders(self):
+        shared = lambda port: [dict(command="reference", family="IPv6", name=f"*:{port}"),
+                               dict(command="other", family="IPv4", name=f"127.0.0.1:{port}")]
+        outcome, events = self.run_udp("drop", holders=shared)
+        self.assertIsInstance(outcome, UDPFixtureError)
+        self.assertIn("shared", str(outcome))
+        timeout = next(row for row in events if row["event"] == "timeout")
+        self.assertEqual(len(timeout["reply_port_holders"]), 2)
+        self.assertEqual(timeout["reply_port"], next(row for row in events if row["event"] == "echo_sent")["peer"][1])
+
+    def testLostReplyToAnUnsharedPortStaysAProtocolFailure(self):
+        single = lambda port: [dict(command="reference", family="IPv6", name=f"*:{port}")]
+        outcome, events = self.run_udp("drop", holders=single)
+        self.assertIsInstance(outcome, TimeoutError)
+        self.assertNotIsInstance(outcome, UDPFixtureError)
+        self.assertEqual(len(next(row for row in events if row["event"] == "timeout")["reply_port_holders"]), 1)
+
     def testAssociateRefusalStopsTheOriginWithoutLeakingItsSocket(self):
         with tempfile.TemporaryDirectory() as directory:
             suite = contract_suite(Path(directory))
@@ -301,6 +330,68 @@ class UDPOriginTests(unittest.TestCase):
                 self.assertEqual(origin.fileno(), -1)
             finally:
                 origin.close()
+
+
+def ephemeral_first():
+    """The first port the OS hands out for bind(port 0)."""
+    linux = Path("/proc/sys/net/ipv4/ip_local_port_range")
+    if linux.exists():
+        return int(linux.read_text().split()[0])
+    return int(subprocess.run(["/usr/sbin/sysctl", "-n", "net.inet.ip.portrange.first"],
+                              capture_output=True, text=True, check=True).stdout)
+
+
+class FixturePortTests(unittest.TestCase):
+    """macOS gives an IPv6 wildcard UDP socket ([::]:0, the outbound socket of the Go reference
+    servers) an ephemeral port that an IPv4 UDP socket already holds, and datagrams to
+    127.0.0.1:<port> then reach the IPv4 socket. Fixture-owned UDP ports must never be ephemeral."""
+
+    def testListenerPortsStayBelowTheEphemeralRangeAndAreNotHandedOutTwice(self):
+        seen = set()
+        for udp in (False, True) * 40:
+            value = protocol_interop.port(udp)
+            self.assertLess(value, ephemeral_first())
+            self.assertNotIn(value, seen)
+            seen.add(value)
+
+    def testPortForwardFrontsStayBelowTheEphemeralRange(self):
+        forward = protocol_interop.UDPPortForward(("127.0.0.1", 9))
+        try:
+            self.assertTrue(all(value < ephemeral_first() for value in forward.front))
+        finally:
+            forward.close()
+
+    def testNoFixtureSocketBindsAnEphemeralPort(self):
+        source = Path(protocol_interop.__file__).read_text()
+        self.assertEqual(re.findall(r"\.bind\(\([^()]*,\s*0\)\)", source), [])
+
+    def testPortHoldersReadOnlyTheLocalSideOfEachSocket(self):
+        output = ("COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+                  "mihomo 1 u 9u IPv6 0x1 0t0 UDP *:61581\n"
+                  "python3 2 u 7u IPv4 0x2 0t0 UDP 127.0.0.1:61581\n"
+                  "client 3 u 5u IPv4 0x3 0t0 UDP 127.0.0.1:50000->127.0.0.1:61581\n")
+        run = Mock(return_value=SimpleNamespace(stdout=output, returncode=0))
+        holders = protocol_interop.udp_port_holders(61581, run=run)
+        self.assertEqual([(row["command"], row["family"], row["name"]) for row in holders],
+                         [("mihomo", "IPv6", "*:61581"), ("python3", "IPv4", "127.0.0.1:61581")])
+
+    def testMihomoLoopbackDetectorIsOffBecauseItComparesOnlyPortNumbers(self):
+        # Mihomo rejects a UDP dial whose client TCP source port equals the port number of one of
+        # its own live UDP sockets ("reject loopback connection"); on loopback that is chance.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "mihomo").write_text("")
+            suite = contract_suite(root)
+            suite.args.tools = root
+            suite.spawn = Mock()
+            suite.setup_mihomo()
+            name, command = suite.spawn.call_args.args[:2]
+            self.assertEqual(name, "mihomo")
+            self.assertEqual(suite.spawn.call_args.kwargs.get("extra_env"), {"DISABLE_LOOPBACK_DETECTOR": "1"})
+
+    def testMissingLsofIsRecordedRatherThanRaised(self):
+        holders = protocol_interop.udp_port_holders(1, run=Mock(side_effect=FileNotFoundError("lsof")))
+        self.assertEqual(holders, [dict(error="FileNotFoundError: lsof")])
 
 
 class MatrixContractTests(unittest.TestCase):
