@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds dist/Sluice-<version>-<architecture>.dmg: Sluice.app next to an Applications link, for drag-to-install.
-# Takes the same environment as build-app.sh; SKIP_APP_BUILD=1 packages an existing dist/Sluice.app.
+# Takes the same environment as build-app.sh; SKIP_APP_BUILD=1 packages an existing dist/Sluice.app
+# (whose license key is checked the same way, scripts/ci/license_key.py).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,6 +16,8 @@ fi
 
 [[ ${SKIP_APP_BUILD:-0} == 1 ]] || scripts/build-app.sh
 
+# SKIP_APP_BUILD packages an app built earlier: check its license key here too.
+python3 -I scripts/ci/license_key.py app dist/Sluice.app
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" dist/Sluice.app/Contents/Info.plist)
 case ${BUILD_ARCH:-$(uname -m)} in
   arm64|aarch64) arch_label=apple-silicon; expected_arch=arm64 ;;

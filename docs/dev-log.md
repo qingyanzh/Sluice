@@ -2,6 +2,14 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：正式构建必须内嵌许可证公钥（脚本 L1）
+
+- **根因**：`release.yml` 没传 `LICENSE_PUBLIC_KEY`，`build-app.sh` 缺值只警告，打出的应用没有 `SluiceLicensePublicKey`，运行时 `unchecked`、不校验许可证。
+- **改了什么**：新增 `scripts/ci/license_key.py`（严格 base64、32 字节；给了 `LICENSE_PUBLIC_KEY` 时产物须与之相同）；`build-app.sh` 构建前与改完 `Info.plist` 后、`build-dmg.sh` 封装前各查一次；缺失默认失败，开发构建须 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过。Release 工作流取 Secret、声明正式构建并与线上公钥比对；`site-release.sh` 发布前挂载两份 DMG 核对线上公钥。CI e2e、`local-check.sh`、用户指南的从源码构建改为显式声明开发构建。应用侧 `unchecked` 不改，理由见 `release.md` 开头。
+- **独立审查**：查出 `site-release.sh` 可发布开发包、e2e 与 `local-check.sh` 会失败、产物不比对公钥、检查早于最后一次改 `Info.plist`、坏 plist 出 traceback，均已读代码确认并修复。
+- **验证到**：`test_license_key.py` 16 项、`test-site-release.py` 6 项（真实小 DMG）通过，前者接进 `checks.sh`；临时还原旧脚本，6 项接线测试与 2 项发布测试报错；线上公钥过检查。
+- **未验证**：没有真的打包；两个工作流没在 GitHub 上跑，仓库还要配 Secret `LICENSE_PUBLIC_KEY`；没检查已发布的 2.1.8 安装包是否含公钥。
+
 ## 2026-12-05：本机虚拟机 CI 的 6 项失败（检查 L2、应用 L2）
 
 - **依赖**：内核与服务端 `pin-project-lite` 0.2.17→0.2.19，内核 `sha2` 0.11.2→0.11.3（均被撤回）。服务端只改了 `server/Cargo.lock`，下次部署要带上。

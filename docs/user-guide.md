@@ -31,16 +31,18 @@ Surge 风格不代表兼容 Surge 的全部配置；功能和参数以当前源�
 应用部署目标为 macOS 14 或更新版本。源码构建还需要能识别项目所用 SwiftUI/AppKit API 的 Xcode SDK、Swift 与 Rust/Cargo；Package.swift 的 tools-version 5.10 不是可用旧 SDK 构建的保证。以下打包命令均在仓库根目录执行，开发会话须先有用户的打包指令：
 
 ```sh
-scripts/build-app.sh
+ALLOW_UNLICENSED_BUILD=1 scripts/build-app.sh
 open dist/Sluice.app
 ```
+
+`ALLOW_UNLICENSED_BUILD=1` 声明这是自用的开发构建，应用不校验许可证；不设置时脚本要求 `LICENSE_PUBLIC_KEY`（官方安装包内嵌的许可证公钥），缺失就停止。
 
 脚本会构建 Rust 内核和 SwiftUI 界面，将内核嵌入 `dist/Sluice.app`。可把该应用复制到“应用程序”目录后使用。
 
 构建拖放安装包会一次生成两种架构的 DMG：Apple 芯片版（arm64）和 Intel 版（x86_64）：
 
 ```sh
-scripts/build-dmg.sh
+ALLOW_UNLICENSED_BUILD=1 scripts/build-dmg.sh
 ```
 
 产物只有 `dist/Sluice-<版本>-apple-silicon.dmg` 和 `dist/Sluice-<版本>-intel.dmg`，不再发布通用安装包。在苹果菜单的“关于本机”查看处理器，打开对应 DMG 后将 Sluice 拖入 Applications。

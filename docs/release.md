@@ -4,7 +4,7 @@
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
-1. 验证一次源码，然后用 `scripts/build-dmgs.sh` 分别构建 arm64 和 x86_64 内核及应用，两包共用一个 `BUILD_NUMBER`；不再额外构建通用版，也不为 API 检查预编一份 release 内核；
+1. 构建前检查 Secret `LICENSE_PUBLIC_KEY` 有效且与线上公钥一致，验证一次源码，然后用 `scripts/build-dmgs.sh` 分别构建 arm64 和 x86_64 内核及应用，两包共用一个 `BUILD_NUMBER`；不再额外构建通用版，也不为 API 检查预编一份 release 内核；
 2. 有证书 secrets 时用 Developer ID 签名（hardened runtime），否则 ad-hoc 签名；
 3. 有 Apple ID secrets 时并行公证两包，两个任务都成功后才继续；
 4. 共用 `generate-appcasts.py` 生成 `appcast-arm64.xml` 和 `appcast-x86_64.xml`，有 `SPARKLE_ED_PRIVATE_KEY` 时签名；
@@ -22,10 +22,12 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 
 | 路径 | 当前实际行为 | 发布前必须核对 |
 | --- | --- | --- |
-| `scripts/site-release.sh` | 缺少 Sparkle 私钥或签名失败就停止，不替换已发布更新源 | 两包版本/构建号、公钥、校验和及更新源签名 |
-| GitHub Release 工作流 | 证书/公证配置缺失时跳过对应步骤；缺 Sparkle 私钥时允许生成未签名源，客户端会拒绝；当前没有传入许可证公钥 | 不能把工作流完成等同正式包可用；必须核对产物中的许可证公钥和更新签名 |
+| `scripts/site-release.sh` | 先挂载两份 DMG，许可证公钥缺失、无效或与线上不一致就停止；缺少 Sparkle 私钥或签名失败就停止，不替换已发布更新源 | 两包版本/构建号、公钥、校验和及更新源签名 |
+| GitHub Release 工作流 | 证书/公证配置缺失时跳过对应步骤；缺 Sparkle 私钥时允许生成未签名源，客户端会拒绝；许可证公钥取 Secret `LICENSE_PUBLIC_KEY`，缺失、无效或与 `https://sluice.top/api/v1/license/public-key` 不一致时在构建前失败 | 不能把工作流完成等同正式包可用；必须核对更新签名 |
 
-许可证公钥缺失或无法解析时，应用进入 `unchecked`，允许使用；当前构建脚本只警告。这个缺口登记在 `architecture.md` 7.2，尚未修复。用户要求正式发布时先核对完整产物，不把文档要求冒充已有脚本门槛。
+许可证公钥缺失或无法解析时，应用进入 `unchecked`，不校验许可证。所以打包脚本把公钥当作必需项：`scripts/ci/license_key.py` 在构建前检查 `LICENSE_PUBLIC_KEY`（严格 base64，解码为 32 字节 Ed25519 公钥），写好 `Info.plist` 后、`build-dmg.sh` 封装已有应用前再各查一次，缺失或无效即失败。只有开发构建可以显式设置 `ALLOW_UNLICENSED_BUILD=1` 跳过；`RELEASE_BUILD=1`（Release 工作流与第 0.3 节）声明正式发布，禁止跳过。没有任何变量时缺公钥也失败，不存在默认跳过。回归在 `scripts/ci/test_license_key.py`。
+
+应用侧的 `unchecked` 保持不变：应用只能读到同一个脚本写的 `Info.plist`，正式包与开发包（`swift run` 没有 `Info.plist`，`ALLOW_UNLICENSED_BUILD` 也是 release 配置编译）在运行时无从区分，再加一个由同一脚本写入的标记并不比构建门槛多一层独立保护；ad-hoc 签名的应用本可被本机用户改 `Info.plist` 后重签，客户端校验防的是发错包，不防设备所有者。发错包这一类由打包时的三处检查、`site-release.sh` 发布前的检查和回归拦住。“有公钥但解析不了”在应用里同样是 `unchecked`；构建与发布检查（严格 base64、32 字节）比应用的解析更严，独立审查用 1.6 万个变形样例比对过，没有检查放行而应用拒绝的值，所以这条路径现在进不了正式包，暂不另改应用。改用 Developer ID 签名并公证后，改 `Info.plist` 会破坏签名，届时重新评估应用侧是否改为拒绝。
 
 <!-- toc -->
 - [0. 发布一个版本的可执行清单](#0-发布一个版本的可执行清单)
@@ -86,12 +88,12 @@ python3 scripts/ci/test-site-release.py
 
 ### 0.3 打包两条 DMG（复用现有架构缓存）
 
-需要内嵌授权公钥，否则打出的应用不校验授权：
+必须内嵌授权公钥并声明正式发布（`RELEASE_BUILD=1`）；公钥缺失或无效时脚本在构建前停止，不会打出不校验授权的包：
 
 ```bash
 LICENSE_PUBLIC_KEY=$(curl -fsS https://sluice.top/api/v1/license/public-key \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["key"])') \
-VERSION="$V" scripts/build-dmgs.sh
+RELEASE_BUILD=1 VERSION="$V" scripts/build-dmgs.sh
 ```
 
 产物：`dist/Sluice-<本版版本号>-{apple-silicon,intel}.dmg`，默认 ad-hoc 签名；有 Developer ID
@@ -192,6 +194,7 @@ SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
 | Secret | `APPLE_APP_PASSWORD` | App 专用密码 |
 | Secret | `SPARKLE_ED_PRIVATE_KEY` | `sparkle_private.key` 的内容 |
 | Variable | `SPARKLE_ED_PUBLIC_KEY` | `generate_keys` 打印的公钥 |
+| Secret | `LICENSE_PUBLIC_KEY` | `https://sluice.top/api/v1/license/public-key` 返回的 `key`（必需；缺失时 Release 失败） |
 
 只设证书两项：签名但不公证；再加 Apple 三项：签名 + 公证；什么都不设：ad-hoc 签名，release notes 会提示用户右键打开。
 `SPARKLE_ED_PUBLIC_KEY` 可以覆盖仓库公钥；未设置时使用 `resources/sparkle-public-key.txt`。GitHub Actions 仍需要单独配置私钥 Secret。
@@ -205,8 +208,10 @@ SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
 ## 本地构建
 
 ```bash
-VERSION="$V" scripts/build-dmg.sh
+ALLOW_UNLICENSED_BUILD=1 VERSION="$V" scripts/build-dmg.sh   # 开发包：不校验许可证
 ```
+
+正式包按第 0.3 节带 `LICENSE_PUBLIC_KEY` 与 `RELEASE_BUILD=1`。开发包不能拿去发布：`site-release.sh` 会挂载两份 DMG，要求其中的公钥与线上一致。
 
 默认打包只生成两份 DMG：`Sluice-<本版版本号>-intel.dmg`（x86_64）和 `Sluice-<本版版本号>-apple-silicon.dmg`（arm64）。
 `scripts/build-dmgs.sh` 依次构建并校验，`scripts/build-dmg.sh` 是日常入口；两个架构共用 `dist/Sluice.app`，不要并发执行应用组装。
@@ -261,7 +266,7 @@ python3 scripts/release-codex-extension.py --extension claude-desktop --version 
 ## Network Extension 构建与签名
 
 ```sh
-NETWORK_EXTENSION=1 scripts/build-app.sh
+LICENSE_PUBLIC_KEY=… NETWORK_EXTENSION=1 scripts/build-app.sh
 ```
 
 构建会将 Rust staticlib 与 Swift Packet Tunnel provider 链接，并将系统扩展放入应用的 `Contents/Library/SystemExtensions/dev.sluice.Sluice.Tunnel.systemextension`。`MACOSX_DEPLOYMENT_TARGET` 默认为 `14.0`，确保原生依赖与应用部署目标一致。

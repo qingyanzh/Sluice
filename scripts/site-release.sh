@@ -13,6 +13,7 @@
 #   SITE_URL                    default https://sluice.top
 #   SPARKLE_ED_PRIVATE_KEY      EdDSA private key (base64, from Sparkle's generate_keys -x)
 #   SPARKLE_ED_KEY_FILE         protected private key file; otherwise uses the macOS Keychain
+#   LICENSE_PUBLIC_KEY          the license key both DMGs must carry (default: $SITE_URL/api/v1/license/public-key)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,10 +21,38 @@ version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 target=${1:-deploy/downloads}
 mkdir -p "$target"
 
-files=()
+site=${SITE_URL:-https://sluice.top}
+
+# Publishing is a release: both DMGs must carry the license key the account server signs with,
+# whatever environment they were built in (scripts/ci/license_key.py, docs/release.md).
+license_key=${LICENSE_PUBLIC_KEY:-$(curl -fsS --retry 3 "$site/api/v1/license/public-key" \
+  | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["key"])')}
+mounts=$(mktemp -d)
+release_mounts() {
+  local m
+  for m in "$mounts"/*; do
+    [[ -d $m ]] || continue
+    # Detach whatever is still mounted (a failed check exits before its own detach).
+    hdiutil detach -quiet -force "$m" 2>/dev/null || true
+  done
+  rm -rf "$mounts"
+}
+trap release_mounts EXIT
 for arch in apple-silicon intel; do
   dmg="dist/Sluice-$version-$arch.dmg"
   [[ -f $dmg ]] || { echo "missing $dmg; run scripts/build-dmg.sh" >&2; exit 1; }
+  mkdir "$mounts/$arch"
+  hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mounts/$arch" "$dmg" >/dev/null
+  env -u ALLOW_UNLICENSED_BUILD RELEASE_BUILD=1 LICENSE_PUBLIC_KEY="$license_key" \
+    python3 -I scripts/ci/license_key.py app "$mounts/$arch/Sluice.app"
+  hdiutil detach -quiet "$mounts/$arch"
+done
+release_mounts
+trap - EXIT
+
+files=()
+for arch in apple-silicon intel; do
+  dmg="dist/Sluice-$version-$arch.dmg"
   cmp -s "$dmg" "$target/$(basename "$dmg")" || cp "$dmg" "$target/"
   chmod 644 "$target/$(basename "$dmg")"
   files+=("Sluice-$version-$arch.dmg")
@@ -32,7 +61,6 @@ done
 chmod 644 "$target/SHA256SUMS"
 
 # Publish two native feeds and retire the old package feed without sending a wrong-architecture DMG.
-site=${SITE_URL:-https://sluice.top}
 build=${BUILD_NUMBER:-$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" dist/Sluice.app/Contents/Info.plist)}
 sign_update=apps/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update
 [[ -x $sign_update ]] || { echo "Sparkle sign_update is missing; build the app first" >&2; exit 1; }

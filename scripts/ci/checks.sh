@@ -52,6 +52,7 @@ build_checks() {
   step appcasts python3 scripts/ci/test-appcasts.py
   step server-build-script python3 scripts/ci/test-server-build.py
   step site-release python3 scripts/ci/test-site-release.py
+  step license-key-tests python3 -I -m unittest discover -s scripts/ci -p test_license_key.py
   step network-inventory python3 -I scripts/ci/network_inventory.py
   step network-inventory-tests python3 -I -m unittest discover -s scripts/ci -p test_network_inventory.py
   step protocol-interop-tests python3 -I -m unittest discover -s scripts/ci -p test_protocol_interop.py
