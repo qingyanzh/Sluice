@@ -6,7 +6,7 @@
 
 - **已发布**：2.1.8，发布提交 `2f55fd1`，构建号 `20261201095350`；ad-hoc 签名、未公证。用户接受的未验证项见 `release.md` 发布历史。
 - **主线**：`main` 含界面、内核、Helper 协议 10、文档重建与 K1–K4 内核能力，均未发布；服务端未部署。是否已推送以 `git status` 为准。
-- **CI**：GitHub 自 11-07 因账单停止运行（任务未启动，原因是扣款失败或支出上限）；用户已决定先放着，可选方案是本机虚拟机或 Mac 服务器做自托管运行器。
+- **CI**：GitHub 自 11-07 因账单停止运行（任务未启动）；检查清单收成 `scripts/ci/checks.sh`，`ci.yml` 与本机虚拟机 CI 共用；本机虚拟机 CI 离线运行，launchd 每 5 分钟看本地 `main`（`acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。
 - **并行工作**：会话“本机频发断网原因排查”在主工作区修 netops 通道错位并在虚拟机复现（`src/privileged.rs`、`src/util.rs`、`scripts/vm/run-t86.sh`、`scripts/vm/fdstress.sh`），改动、开发记录与待办条目由它自己提交；这些文件由它负责，其他会话不改、不代为提交。
 - **旧安装包**：`dist/Sluice-2.1.9-apple-silicon.dmg` 来自 `1e9b105`，早于当前界面与网络改动，不能用它验收当前源码。
 - **外部条件**：专用机、Linux 实验室真实拓扑及长跑结果仍缺。
@@ -15,12 +15,12 @@
 
 ### 当前任务
 
-- **事项**：任务卡不再写提交与推送状态（流程 L0、检查 L2，用户指令）；已交付。
-- **负责人**：本会话，主工作区；不改并行会话负责的文件。
-- **范围**：`engineering.md` 第 1.1 节一条规则、`scripts/ci/docs_check.py` 与回归测试、复盘记录。
-- **交付条件**：任务卡写了提交或推送状态时文档检查失败；此前推送过的那几张旧卡能被报出。
-- **验证**：见开发记录本日“任务卡不再写提交与推送状态”一条。
-- **下一步**：下一项工作由用户在待办里指定；并行会话的改动由它自己收口。
+- **事项**：CI 在本机虚拟机自动运行（工具与流程 L2，用户指令）；待用户确认。
+- **负责人**：从“项目架构与流程审查”分出的会话，主工作区；只动 `scripts/ci/checks.sh`、`scripts/vm/ci-*.sh`、`ci.yml` 与相关文档段落，不改并行会话负责的文件。
+- **范围**：唯一检查清单、CI 镜像（宿主机的 Xcode 与 Rust）、离线运行器、launchd 定时触发；修代码里查出的问题不在本项。
+- **交付条件**：本地 `main` 有新提交时无人操作也会在虚拟机里跑完全部检查，结果写到 `ci-logs/local-ci/<时间>-<提交>/`（`latest` 指向最新一次）并发通知；客户机离线，结果不随宿主机代理变化。
+- **验证**：见开发记录本日“本机虚拟机 CI”一条。
+- **下一步**：用户确认后，按待办第 15–19 项修 CI 查出的问题。
 
 ### 待办表
 
@@ -39,9 +39,14 @@
 | 9 | 当前界面收尾 | 已提交 `a8b4eaf`（未发布），观感待用户确认 | 活动页宽窄双栏、滚动边缘修复、日志系统表头的对比与交互验证；详情见 `dev-log.md` 当日各条 |
 | 10 | 后续界面队列 | 待做，依赖第 9 项确认 | 按 `design-system.md` 6.8、9 节逐页做：其余系统表头、Token 用量、剩余工作页、面板/桌面卡片；不重提已否决方案 |
 | 11 | 代理链弹框快照不稳定 | 待做 | 两次渲染之间名称栏以下整体差 1 像素（约 1%），基线在两种状态间来回；查弹框内滚动区与字段高度的布局来源 |
-| 12 | 网络生命周期盘点未登记三处应用入口 | 待做 | `scripts/ci/network_inventory.py` 报 `ActivityOverview.swift`、`ProtectedLogForwarder.swift`、`RequestInspector.swift` 新增入口未审、`DashboardRequests.swift` 条目已失效；逐处审查后用 `--record-reviewed` 记录 |
+| 12 | 网络生命周期盘点未登记的应用入口 | 待做 | 本机虚拟机 CI 报 7 个应用文件与登记不符（`ActivityOverview`、`ProtectedLogForwarder`、`RequestInspector`、`DashboardRequests`、`DashboardView`、`ActivityView`、`ResizableSheet`）；逐处审查后用 `--record-reviewed` 记录 |
 | 13 | netops 通道的 EBADF 来源 | 后果已修；诊断、守卫默认打开、只开增强模式时的自动重启已提交；起因未复现 | 随下一版发布安装。再次发生时看内核日志里的 `descriptor guard`（带调用栈，用 `atos -o <镜像> -l <基址>` 还原）、`egress socket for … : <步骤>`、`read the reply to`。发布前在虚拟机或专用机走一次应用加 Helper 的端到端自动重启 |
 | 14 | 服务端名额已满的报错用了“反激活” | 待做 | `server/src/account.rs` 的 `seats_full` 文案改为“取消授权”，与应用按钮和文案词汇表一致；改服务端需部署 |
+| 15 | 依赖里有被撤回的 crate | 待做 | `pin-project-lite 0.2.17`、`sha2 0.11.2` 已被 crates.io 撤回，`cargo deny` 在内核与服务端都失败；本机日常 cargo 索引过期，本地跑会假通过。`cargo update -p` 后重跑 CI |
+| 16 | 控制 API 安全检查过时 | 待做 | `scripts/ci/api_security.py` 仍不带令牌读 `GET /v1/mode`，内核现在只开放 `GET /v1/status`；按现行鉴权改检查，不放宽内核 |
+| 17 | 图标按钮缺无障碍名称 | 待做 | `scripts/ci/icon_buttons.py` 报 `DesktopCards.swift:327`；界面改动按 `engineering.md` 第 6 节 |
+| 18 | Swift 测试依赖所在机器 | 待做 | 干净的英文 macOS 虚拟机里稳定失败、宿主机通过：`NodeLibraryCoreTests` 三项保存配置时下载 GeoSite（需公网）；`MenuPresentationTests`、`DesktopCardsTests` 依赖本机装的应用与系统语言；`ActionControlsTests` 按 90–110 毫秒真实时间判断，两次挂的用例不同。按 `engineering.md` 第 7 节改成可注入，不在 CI 里跳过 |
+| 19 | `MainFlowTests` 系统代理端口不符 | 待做 | 虚拟机里两次都报 `testProxyOnSubscriptionRulesSwitchAndOff` 端口差 2；这组在日常电脑上排除，只能在虚拟机查 |
 
 滚动边缘根因已找到并修掉（页面容器 `.clipped()`），不再以“根因未定位”开新调查；系统分组底色已与系统设置核对。当前用户决定以 `design-system.md` 第 7 节为准，整改清单以 6.8 为准，不在本页复制。
 

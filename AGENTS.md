@@ -38,7 +38,7 @@ cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 1
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI（`.github/workflows/ci.yml`）每次推送都跑 `build`（依赖审计、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。最近的 CI 阻塞与实时核对状态见 `docs/development.md`；账单恢复后按需运行 `gh workflow enable CI`，不以仓库中的工作流定义推断它已执行。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较。
+- CI 的检查清单只在 `scripts/ci/checks.sh`：`.github/workflows/ci.yml` 每次推送跑它的 `build`（依赖审计、脚本检查、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。GitHub 停用期间由本机虚拟机 CI 离线自动跑同一份（`scripts/vm/ci-*.sh`，见 `docs/acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。最近的 CI 阻塞与实时核对状态见 `docs/development.md`；账单恢复后按需运行 `gh workflow enable CI`，不以仓库中的工作流定义推断它已执行。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例、环境和验证边界见 `docs/acceptance.md`。
 
 ## 版本与发布
