@@ -66,6 +66,14 @@ class HandoffTests(unittest.TestCase):
         self.assertTrue(any("await the user" in p for p in self.check(HANDOFF + rows)))
         self.assertEqual(self.check(HANDOFF + rows.split("\n", 2)[0] + "\n"), [])
 
+    def test_a_commit_state_on_the_card_is_rejected(self):
+        text = HANDOFF.replace("**事项**：整理流程（L0）。", "**事项**：整理流程（L0）；已交付，未提交。")
+        self.assertTrue(any("commit state" in p for p in self.check(text)))
+
+    def test_commit_states_in_the_queue_are_left_alone(self):
+        text = HANDOFF + "| 2 | 界面 | 已提交 `abc1234`（未发布） | 看对比 |\n"
+        self.assertEqual(self.check(text), [])
+
     def test_second_current_task_is_rejected(self):
         self.assertTrue(any("当前任务" in p for p in self.check(HANDOFF + "\n### 当前任务\n")))
 
