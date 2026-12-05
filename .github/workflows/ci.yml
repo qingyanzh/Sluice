@@ -70,7 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-logs/e2e/screenshots
-          if ! bash scripts/build-app.sh 2>&1 | tee ci-logs/e2e/build-app.log; then
+          # A development build on purpose: the screens run without a license (`unchecked`).
+          if ! ALLOW_UNLICENSED_BUILD=1 bash scripts/build-app.sh 2>&1 | tee ci-logs/e2e/build-app.log; then
             echo '::error::App build failed; see ci-logs/e2e/build-app.log'
             exit 1
           fi

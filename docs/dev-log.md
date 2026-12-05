@@ -2,12 +2,20 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
-## 2026-12-05：秒级检查进提交前检查（检查 L2，未提交）
+## 2026-12-05：秒级检查进提交前检查（检查 L2）
 
 - **为什么**：CI 停的四周里网络盘点和图标检查在主线上一直红，提交前检查只跑界面核对和文档检查。
 - **改动**：`checks.sh` 新增 `fast` 组，每个快速步骤只写一次（名称、触发路径、命令），`build` 组照样全跑；hook 把暂存路径（含删除）交给它，选中的步骤并行。网络盘点去掉逐字符切片，15 秒→1.7 秒，全量输出与改前逐字节一致。`docs_check.py` 不再指向已删的 `codemap.md`。共享文件（`development.md`、`dev-log.md`、快照基线）有未放进提交的改动时提醒。修了 bash 3.2 下空 `offline` 数组在 `set -u` 时报错。
 - **验证**：新回归 `test_pre_commit.py` 9 项（去掉快速检查或提醒各有 3 项失败）；`scripts/ci` 全部 104 项与 `docs_check.py` 通过。真实工作目录里删 `.actionHelp`、给 `src/policy.rs` 加一处 `thread::spawn`，hook 都拒绝，随后还原；提醒实测出现且不拒绝。耗时：文档 1.2 秒，Rust/Swift 整次提交 2.2–2.5 秒，其他 <0.1 秒。
 - **未验证**：新测试未在虚拟机 CI 里跑过。`engineering.md` 第 193 行列的 hook 行为没含快速检查与提醒（流程冻结，未改）。本工作目录的 `config.worktree` 把 `core.hooksPath` 设成主检出的绝对路径，在工作目录里提交跑的是主检出的 hook，实测时用 `git -c core.hooksPath=.githooks`。
+
+## 2026-12-05：正式构建必须内嵌许可证公钥（脚本 L1）
+
+- **根因**：`release.yml` 没传 `LICENSE_PUBLIC_KEY`，`build-app.sh` 缺值只警告，打出的应用没有 `SluiceLicensePublicKey`，运行时 `unchecked`、不校验许可证。
+- **改了什么**：新增 `scripts/ci/license_key.py`（严格 base64、32 字节；给了 `LICENSE_PUBLIC_KEY` 时产物须与之相同）；`build-app.sh` 构建前与改完 `Info.plist` 后、`build-dmg.sh` 封装前各查一次；缺失默认失败，开发构建须 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过。Release 工作流取 Secret、声明正式构建并与线上公钥比对；`site-release.sh` 发布前挂载两份 DMG 核对线上公钥。CI e2e、`local-check.sh`、用户指南的从源码构建改为显式声明开发构建。应用侧 `unchecked` 不改，理由见 `release.md` 开头。
+- **独立审查**：查出 `site-release.sh` 可发布开发包、e2e 与 `local-check.sh` 会失败、产物不比对公钥、检查早于最后一次改 `Info.plist`、坏 plist 出 traceback，均已读代码确认并修复。
+- **验证到**：`test_license_key.py` 16 项、`test-site-release.py` 6 项（真实小 DMG）通过，前者接进 `checks.sh`；临时还原旧脚本，6 项接线测试与 2 项发布测试报错；线上公钥过检查。
+- **未验证**：没有真的打包；两个工作流没在 GitHub 上跑，仓库还要配 Secret `LICENSE_PUBLIC_KEY`；没检查已发布的 2.1.8 安装包是否含公钥。
 
 ## 2026-12-05：本机虚拟机 CI 的 6 项失败（检查 L2、应用 L2）
 
@@ -87,7 +95,7 @@
 - **验证到**：回归 27 项、`docs_check.py` 通过；注入一条旧引用时报出；核对了架构文档新增内容的符号、日志保留期限与断网保护周期。
 - **未验证**：用户指南（约 2000 行）、发布与部署手册、服务端与网站说明只经自动核对，叙述内容未逐条对照代码；Apple 研究报告与 Muse 任务书按原样保留。
 
-## 2026-12-05：去掉核对记录失效、快照读时钟与环境性假失败（检查 L2，未提交）
+## 2026-12-05：去掉核对记录失效、快照读时钟与环境性假失败（检查 L2）
 
 - **改了什么**：`scripts/ui/gate.py` 的核对记录从“diff 文本哈希”改为“每个改动文件的内容哈希”，暂存新文件或分批提交已核对的改动不再让记录失效，改任何一个文件仍要重核；`Core.ipLookupTime` 可注入，夹具固定为 3 小时前；`test_protocol_interop.py` 的严格证书测试在无 TLS 1.3 的 Python 上标为跳过。
 - **为什么**：本会话分三组提交时比对重跑了三次（每次约 3 分钟），两次只因暂存和提交改变了 diff 文本；活动页复跑每次差约 0.1%（“N 秒钟前”）；系统 Python 3.9 的 LibreSSL 让一项测试每次报错。
