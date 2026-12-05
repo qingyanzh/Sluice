@@ -422,6 +422,12 @@ enum HelperClient {
 
     static func status() async throws -> Int32 { try await call(timeout: 2) { p, done in p.status(reply: done) } }
 
+    /// One chunk for the protected log store (`ProtectedLogForwarder`).
+    static func appendLog(stream: HelperLogStream, data: Data) async throws {
+        let error: String? = try await call(timeout: 5) { p, done in p.appendLog(stream: stream.rawValue, data: data, reply: done) }
+        if let error { throw APIError(message: error) }
+    }
+
     /// XPC replies arrive on its own queue, so applicationWillTerminate can wait
     /// synchronously without needing the main actor to resume an async Task.
     static func stopSynchronously() {

@@ -19,7 +19,10 @@ let coreBinary = env["SLUICE_HELPER_CORE"]
 let allowedClient = env["SLUICE_HELPER_CLIENT"] ?? selfDir.appendingPathComponent("Sluice").path
 
 /// Where the core's output goes; overridable only through the daemon's own plist.
-let coreLog = env["SLUICE_HELPER_LOG"] ?? SluiceHelperInfo.logPath
+/// The protected log store (docs/design-notes.md “受保护的日志库”): `SLUICE_HELPER_LOG` names
+/// its `core.log` for tests; the store is that file's folder.
+let logDirectory = URL(fileURLWithPath: env["SLUICE_HELPER_LOG"] ?? SluiceHelperInfo.logPath).deletingLastPathComponent().path
+let coreLog = LogStreams.path(.core, directory: logDirectory)
 /// Configured by launchd's plist, never by an XPC caller.
 let coreStageDirectory = env["SLUICE_HELPER_STAGE_DIR"] ?? "/Library/Application Support/Sluice/Helper"
 
@@ -134,98 +137,6 @@ private func setDNSServers(service: String, servers: [String]) -> Bool {
         p.waitUntilExit()
         return p.terminationStatus == 0
     } catch { return false }
-}
-
-/// Confined to the pipe's reader. At most two files of `limit` bytes, including
-/// during a single run; reopening checks inode identity so external cleanup heals
-/// on the next write. Opening never follows a planted file or directory symlink.
-///
-/// Rotation is by size only. A new run appends to the current file after a marker line, so
-/// the core restarts that network changes and profile switches cause do not push earlier runs
-/// out of a diagnostics bundle: the two files always hold the latest `2 × limit` bytes.
-final class RotatingCoreLog {
-    let path: String
-    let previousPath: String
-    let limit: Int
-    private var handle: FileHandle?
-    private var size = 0
-
-    init(path: String, limit: Int = 10 * 1024 * 1024, runMarker: String? = nil) throws {
-        precondition(limit > 0)
-        self.path = path
-        self.previousPath = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("previous.log").path
-        self.limit = limit
-        try ensureDirectory()
-        var st = stat()
-        if lstat(path, &st) == 0, st.st_size >= limit { try rotate() }
-        try reopenIfNeeded()
-        if let runMarker { try write(Data(((size > 0 ? "\n" : "") + runMarker + "\n").utf8)) }
-    }
-
-    deinit { try? handle?.close() }
-
-    private func ensureDirectory() throws {
-        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o755])
-        var st = stat()
-        guard lstat(directory, &st) == 0, st.st_mode & S_IFMT == S_IFDIR,
-              st.st_uid == geteuid(), st.st_mode & 0o022 == 0 else {
-            throw CocoaError(.fileWriteNoPermission)
-        }
-    }
-
-    private func rotate() throws {
-        try? handle?.close(); handle = nil
-        if rename(path, previousPath) != 0, errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        // A previous installation may have produced an unbounded log. Keep only
-        // a bounded prefix when adopting it so the budget applies immediately.
-        let fd = open(previousPath, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
-        if fd >= 0 {
-            defer { close(fd) }
-            var st = stat()
-            guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG,
-                  st.st_uid == geteuid(), st.st_nlink == 1 else { throw CocoaError(.fileWriteNoPermission) }
-            if st.st_size > limit, ftruncate(fd, off_t(limit)) != 0 { throw POSIXError(.EIO) }
-        }
-        size = 0
-    }
-
-    private func reopenIfNeeded() throws {
-        var named = stat(), opened = stat()
-        if let handle, lstat(path, &named) == 0,
-           fstat(handle.fileDescriptor, &opened) == 0,
-           named.st_dev == opened.st_dev, named.st_ino == opened.st_ino {
-            size = Int(opened.st_size)
-            return
-        }
-        try? handle?.close(); handle = nil
-        try ensureDirectory()
-        let fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o644)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard fstat(fd, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG,
-              opened.st_uid == geteuid(), opened.st_nlink == 1 else {
-            close(fd); throw CocoaError(.fileWriteNoPermission)
-        }
-        handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        size = Int(opened.st_size)
-    }
-
-    func write(_ data: Data) throws {
-        var offset = 0
-        do {
-            while offset < data.count {
-                try reopenIfNeeded()
-                if size >= limit { try rotate(); try reopenIfNeeded() }
-                let count = min(data.count - offset, limit - size)
-                try handle?.write(contentsOf: data.subdata(in: offset..<(offset + count)))
-                size += count; offset += count
-            }
-        } catch {
-            try? handle?.close(); handle = nil
-            throw error
-        }
-    }
 }
 
 /// Hands over whatever a pipe holds as soon as it arrives, until EOF. `FileHandle.read(upToCount:)`
@@ -385,8 +296,10 @@ final class CoreRunner: NSObject {
             var launched = false
             defer { if !launched { try? FileManager.default.removeItem(at: stagedCore.deletingLastPathComponent()) } }
             let writer: RotatingCoreLog
-            do { writer = try RotatingCoreLog(path: coreLog, runMarker: "=== Sluice Helper started the core at \(ISO8601DateFormatter().string(from: Date())) ===") }
-            catch { return reply(0, "", "can't write \(coreLog): \(error.localizedDescription)") }
+            do {
+                writer = try LogStreams.writer(.core, directory: logDirectory)
+                try writer.mark("=== Sluice Helper started the core at \(ISO8601DateFormatter().string(from: Date())) ===")
+            } catch { return reply(0, "", "can't write \(coreLog): \(error.localizedDescription)") }
             let output = Pipe()
             let drained = DispatchGroup()
             let p = Process()
@@ -568,6 +481,9 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
         runner.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: reply)
     }
     func killSwitchStatus(reply: @escaping (Bool) -> Void) { runner.killSwitchStatus(reply: reply) }
+    func appendLog(stream: String, data: Data, reply: @escaping (String?) -> Void) {
+        reply(LogStreams.append(stream: stream, data: data, directory: logDirectory))
+    }
     func adopt(appPID: Int32, reply: @escaping (Int32) -> Void) {
         // Only the app itself, on its own long-lived connection, can become the owner.
         guard appPID == pid else { return reply(0) }
@@ -661,13 +577,20 @@ func client(_ args: [String]) -> Int32 {
                 done.signal()
             }
         }
+    case "log" where args.count >= 3:
+        // Reads the chunk from a file (`-` for stdin) so tests can send exact bytes.
+        let data = args[2] == "-" ? FileHandle.standardInput.readDataToEndOfFile() : (FileManager.default.contents(atPath: args[2]) ?? Data())
+        proxy.appendLog(stream: args[1], data: data) { error in
+            if let error { print("error: \(error)"); code = 1 } else { print("appended \(data.count) bytes to \(args[1])") }
+            done.signal()
+        }
     case "stop":
         proxy.stop { error in
             if let error { print("error: \(error)"); code = 1 } else { print("stopped") }
             done.signal()
         }
     default:
-        print("usage: SluiceHelper client hello | status | start <config> [watch-pid] | stop | killswitch on [cidr] | off | status")
+        print("usage: SluiceHelper client hello | status | start <config> [watch-pid] | stop | log <stream> <file|-> | killswitch on [cidr] | off | status")
         return 2
     }
     if done.wait(timeout: .now() + 30) == .timedOut { print("error: timed out"); return 1 }

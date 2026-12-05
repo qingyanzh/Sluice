@@ -53,7 +53,11 @@ impl Source for HashMap<String, Dict> {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::Store;
+pub use imp::{Publisher, Store};
+
+/// A dictionary to publish: field name → text or list of texts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Field { Text(String), List(Vec<String>) }
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -88,6 +92,82 @@ mod imp {
         fn SCDynamicStoreCreate(alloc: CFRef, name: CFRef, callout: *const c_void, context: *mut c_void) -> CFRef;
         fn SCDynamicStoreCopyValue(store: CFRef, key: CFRef) -> CFRef;
         fn SCDynamicStoreCopyKeyList(store: CFRef, pattern: CFRef) -> CFRef;
+        fn SCDynamicStoreAddTemporaryValue(store: CFRef, key: CFRef, value: CFRef) -> u8;
+        fn SCDynamicStoreRemoveValue(store: CFRef, key: CFRef) -> u8;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFTypeArrayCallBacks: c_void;
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFArrayCreate(alloc: CFRef, values: *const CFRef, count: isize, callbacks: *const c_void) -> CFRef;
+        fn CFDictionaryCreate(alloc: CFRef, keys: *const CFRef, values: *const CFRef, count: isize,
+                              key_callbacks: *const c_void, value_callbacks: *const c_void) -> CFRef;
+    }
+
+    /// A session that publishes temporary keys: configd removes them when the session ends,
+    /// so they never outlive the process that wrote them (a crash included). Writing needs root.
+    pub struct Publisher(CFRef);
+
+    // SAFETY: an SCDynamicStore session may be used from any thread; callers serialize use.
+    unsafe impl Send for Publisher {}
+
+    impl Publisher {
+        pub fn open() -> Option<Self> { Store::open().map(|store| { let session = Publisher(store.0); std::mem::forget(store); session }) }
+
+        /// Replaces `key` with `fields` as a temporary value of this session.
+        pub fn publish(&self, key: &str, fields: &[(&str, super::Field)]) -> bool {
+            let Some(cf_key) = cf_string(key) else { return false };
+            let mut owned: Vec<CFRef> = Vec::new();
+            let mut keys: Vec<CFRef> = Vec::new();
+            let mut values: Vec<CFRef> = Vec::new();
+            // SAFETY: every CF object created here is pushed to `owned` and released once at
+            // the end; arrays and dictionaries retain what they hold.
+            unsafe {
+                for (name, field) in fields {
+                    let Some(name) = cf_string(name) else { continue };
+                    owned.push(name);
+                    let value = match field {
+                        super::Field::Text(text) => cf_string(text).unwrap_or(std::ptr::null()),
+                        super::Field::List(items) => {
+                            let strings: Vec<CFRef> = items.iter().filter_map(|i| cf_string(i)).collect();
+                            let array = CFArrayCreate(std::ptr::null(), strings.as_ptr(), strings.len() as isize, &kCFTypeArrayCallBacks);
+                            owned.extend(strings);
+                            array
+                        }
+                    };
+                    if value.is_null() { continue; }
+                    owned.push(value);
+                    keys.push(name);
+                    values.push(value);
+                }
+                let dict = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize,
+                                              &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                SCDynamicStoreRemoveValue(self.0, cf_key);
+                let ok = !dict.is_null() && SCDynamicStoreAddTemporaryValue(self.0, cf_key, dict) != 0;
+                if !dict.is_null() { CFRelease(dict); }
+                CFRelease(cf_key);
+                for cf in owned { CFRelease(cf); }
+                ok
+            }
+        }
+
+        /// Removes `key`; true when it is gone (also when it was not there).
+        pub fn remove(&self, key: &str) -> bool {
+            let Some(cf_key) = cf_string(key) else { return false };
+            // SAFETY: the key is owned here and released once.
+            unsafe {
+                SCDynamicStoreRemoveValue(self.0, cf_key);
+                CFRelease(cf_key);
+            }
+            Store::open().is_some_and(|store| store.get(key).is_none())
+        }
+    }
+
+    impl Drop for Publisher {
+        // SAFETY: the session was created by SCDynamicStoreCreate and is released once; its
+        // temporary keys go with it.
+        fn drop(&mut self) { unsafe { CFRelease(self.0) } }
     }
 
     /// An open connection to the dynamic store (configd), for one reading.
@@ -192,6 +272,18 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// Writing needs root: a test (a user) is refused without side effects, and removing
+        /// a key that is not there succeeds. Root's path is checked in the test VM.
+        #[test]
+        fn publishing_is_refused_to_a_user_and_removing_nothing_succeeds() {
+            if unsafe { libc::geteuid() } == 0 { return; }
+            let publisher = Publisher::open().expect("configd");
+            let key = "State:/Network/Service/dev.sluice.Sluice.unit-test/DNS";
+            assert!(!publisher.publish(key, &[("ServerAddresses", super::super::Field::List(vec!["192.0.2.1".into()]))]));
+            assert!(Store::open().unwrap().get(key).is_none());
+            assert!(publisher.remove(key));
+        }
 
         /// The live store answers on any Mac with networking configured; a key that does
         /// not exist is None, not an error.

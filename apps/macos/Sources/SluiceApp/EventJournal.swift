@@ -6,8 +6,11 @@ import Foundation
 struct EventJournal {
     let url: URL
     var limit = 1 << 20
+    /// Also hands each line to the protected log store; only the app's own journal does.
+    var forward: (@Sendable (Data) -> Void)? = nil
 
-    static let standard = EventJournal(url: Core.logDir.appendingPathComponent("events.log"))
+    static let standard = EventJournal(url: Core.logDir.appendingPathComponent("events.log"),
+                                       forward: { ProtectedLogForwarder.shared.append(.events, $0) })
 
     func record(_ event: AppEvent, resolved: Bool = false, now: Date = Date()) {
         let clock = ISO8601DateFormatter()
@@ -18,6 +21,7 @@ struct EventJournal {
     }
 
     private func append(_ line: String) {
+        forward?(Data(line.utf8))
         let fm = FileManager.default
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > limit {

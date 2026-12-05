@@ -7,6 +7,9 @@
 #   scripts/vm/run-t86.sh --fresh   start from the clean copy (no state from earlier runs)
 #   scripts/vm/run-t86.sh --no-build  use the binaries already in target/ and apps/macos/.build
 #   scripts/vm/run-t86.sh --test privacy run only offline privacy checks (including packet capture)
+#   scripts/vm/run-t86.sh --test logvault check the helper's protected log store
+#   scripts/vm/run-t86.sh --test captive  reproduce a captive portal; SLUICE_VM_EXTRA_CORES="name=path …"
+#                                         adds earlier cores to compare (e.g. sluice-2.1.8=/path/to/sluice)
 #   scripts/vm/run-t86.sh --test ipv6 run T-87 (scripts/vm/ipv6.sh, IPv6 following the network) instead
 #
 # Exit status: the number of failed checks.
@@ -20,11 +23,11 @@ while [ $# -gt 0 ]; do
     --fresh) fresh=1 ;;
     --no-build) build=0 ;;
     --test) test=${2:-}; shift ;;
-    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive]" >&2; exit 2 ;;
   esac
   shift
 done
-case $test in t86|ipv6|privacy|network) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
+case $test in t86|ipv6|privacy|network|logvault|captive) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
 
 command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
 vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
@@ -59,6 +62,15 @@ vm_scp "$core" "$helper" scripts/tun-check.sh scripts/record-core-cdhash.sh scri
 vm_scp examples/tun-test.conf "$remote/tun-test.conf"
 # tun-check.sh reads the API token through ci/api_auth.sh beside it.
 vm_scp scripts/ci/api_auth.sh "$remote/ci/"
+cores=sluice
+if [[ $test == captive ]]; then
+  tools=$(mktemp -d)
+  for tool in fakeportal scopedprobe; do swiftc -O -o "$tools/$tool" "scripts/vm/captive/$tool.swift"; done
+  vm_scp "$tools/fakeportal" "$tools/scopedprobe" "$remote/"
+  for extra in ${SLUICE_VM_EXTRA_CORES:-}; do
+    vm_scp "${extra#*=}" "$remote/${extra%%=*}"; cores="${extra%%=*} $cores"
+  done
+fi
 # The guest pings this Mac's LAN address through its tunnel: the host answers it itself, while
 # a proxy running here need not pass ICMP to the internet.
 host_iface=$(netstat -rn -f inet | awk '$1 == "default" && $NF !~ /^(utun|bridge|lo)/ { print $NF; exit }')
@@ -68,7 +80,7 @@ vm_ssh "echo '$host_ip' > ~/$remote/host-ip"
 echo "== running $test in the guest (about 3 minutes)"
 # Detached in the guest: the test changes the guest's routes and DNS while it runs, and an SSH
 # session that drops must not stop it half way.
-vm_ssh "cd ~/$remote && nohup env SLUICE_VM_GUEST=1 bash $source_test.sh $test_args > /dev/null 2>&1 < /dev/null &"
+vm_ssh "cd ~/$remote && nohup env SLUICE_VM_GUEST=1 CORES='$cores' bash $source_test.sh $test_args > /dev/null 2>&1 < /dev/null &"
 deadline=$((SECONDS + 1200))
 until vm_ssh "test -e ~/$remote/logs/done" 2>/dev/null; do
   if (( SECONDS > deadline )); then echo "$test did not finish within 20 minutes" >&2; break; fi

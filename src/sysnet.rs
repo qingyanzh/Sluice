@@ -137,11 +137,6 @@ mod journal {
         DnsJournal::system().read()
     }
 
-    pub(super) fn write(text: &str) -> Result<()> {
-        if privileged::remote() { return privileged::journal(JournalOp::Write { text: text.to_string() }).map(|_| ()); }
-        DnsJournal::system().write(text)
-    }
-
     pub(super) fn owns(generation: &str) -> bool {
         read().is_ok_and(|text| text.as_deref() == Some(generation))
     }
@@ -268,23 +263,8 @@ fn nameserver_address(line: &str) -> Option<IpAddr> {
     value.trim().parse().ok()
 }
 
-fn network_services() -> Result<Vec<String>> {
-    Ok(sh("networksetup", &["-listallnetworkservices"])?
-        .lines()
-        .skip(1)
-        .filter(|l| !l.starts_with('*') && !l.trim().is_empty())
-        .map(String::from)
-        .collect())
-}
-
-/// The service's manual DNS servers; empty means automatic ("There aren't any DNS Servers
-/// set"). A failed or timed-out read is an error, never "automatic": restoring that backup
-/// would erase the user's manual servers.
-fn get_dns(service: &str) -> Result<Vec<String>> {
-    let out = sh("networksetup", &["-getdnsservers", service]).with_context(|| format!("read DNS servers of {service:?}"))?;
-    Ok(out.lines().filter(|l| l.parse::<IpAddr>().is_ok()).map(String::from).collect())
-}
-
+/// Restoring a backup older versions left (they pointed every network service at the
+/// fake-IP resolver); this version never changes a physical service's DNS.
 fn set_dns(service: &str, servers: &[String]) -> Result<()> {
     let mut args = vec!["-setdnsservers", service];
     if servers.is_empty() {
@@ -371,6 +351,8 @@ pub struct SystemGuard {
     reclaim_cancelled: Arc<AtomicBool>,
     dns_backup: Vec<(String, Vec<String>)>,
     dns_journal: Option<String>,
+    /// The tunnel's DNS key is published (`TUNNEL_DNS_KEY`).
+    tunnel_dns: bool,
     /// `None` when netops holds it for this core.
     _dns_lock: Option<std::fs::File>,
     /// Interface we added an interface-scoped default route for, to remove on exit.
@@ -1048,7 +1030,59 @@ pub fn tunnel_addresses_held_elsewhere(range: Option<IpNet>) -> std::collections
 }
 
 /// Expected values belong to the guards that installed them, not to the audit.
-struct OwnedDns { services: Vec<String>, server: String }
+struct OwnedDns { tun: String, server: String }
+
+/// The system's DNS through Sluice lives on the tunnel's own service, never on a physical
+/// one (docs/design-notes.md “认证网络与系统 DNS”): an interface-bound lookup, which is how
+/// macOS checks for a captive portal, keeps using the network's own resolver.
+pub const TUNNEL_DNS_KEY: &str = "State:/Network/Service/dev.sluice.Sluice.tunnel/DNS";
+
+/// The fields of [`TUNNEL_DNS_KEY`]: these servers for every name (`""` matches all domains).
+fn tunnel_dns_fields(interface: &str, servers: &[IpAddr]) -> Vec<(&'static str, crate::sysconfig::Field)> {
+    use crate::sysconfig::Field;
+    vec![
+        ("ServerAddresses", Field::List(servers.iter().map(ToString::to_string).collect())),
+        ("InterfaceName", Field::Text(interface.to_string())),
+        ("SupplementalMatchDomains", Field::List(vec![String::new()])),
+    ]
+}
+
+/// This process's configd session for the key: its values are temporary, so configd drops
+/// them when the session (this process) ends, a crash included.
+#[cfg(target_os = "macos")]
+static TUNNEL_DNS: parking_lot::Mutex<Option<crate::sysconfig::Publisher>> = parking_lot::Mutex::new(None);
+
+/// Publishes (Some) or removes (None) the tunnel's DNS key here; needs root. Reached only
+/// through `privileged::tunnel_dns`, which sends it to netops when the core is not root.
+#[cfg(target_os = "macos")]
+pub fn tunnel_dns_local(dns: Option<(&str, &[IpAddr])>) -> Result<()> {
+    let mut session = TUNNEL_DNS.lock();
+    match dns {
+        Some((interface, servers)) => {
+            if session.is_none() { *session = crate::sysconfig::Publisher::open(); }
+            let publisher = session.as_ref().ok_or_else(|| anyhow!("configd is not reachable"))?;
+            anyhow::ensure!(publisher.publish(TUNNEL_DNS_KEY, &tunnel_dns_fields(interface, servers)), "configd refused the tunnel's DNS (not root?)");
+            Ok(())
+        }
+        None => {
+            let gone = session.as_ref().is_none_or(|p| p.remove(TUNNEL_DNS_KEY));
+            *session = None;
+            anyhow::ensure!(gone, "the tunnel's DNS is still published");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn tunnel_dns_local(_dns: Option<(&str, &[IpAddr])>) -> Result<()> { Ok(()) }
+
+/// The servers and interface of the published key, as read back from configd.
+fn read_tunnel_dns() -> Result<(Vec<String>, Option<String>)> {
+    use crate::sysconfig::Source;
+    let store = crate::sysconfig::Store::open().ok_or_else(|| anyhow!("configd is not reachable"))?;
+    let dict = store.get(TUNNEL_DNS_KEY);
+    Ok((crate::sysconfig::list(dict.as_ref(), "ServerAddresses"), crate::sysconfig::text(dict.as_ref(), "InterfaceName")))
+}
 static OWNED_DNS: parking_lot::Mutex<Option<OwnedDns>> = parking_lot::Mutex::new(None);
 static FORWARDING_AUDIT: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
 
@@ -1074,20 +1108,18 @@ pub fn reconcile_owned_settings() {
     let Some(cancelled)=OWNED_ROUTES.lock().as_ref().map(|o|o.reclaim_cancelled.clone()) else { return; };
     let dns=OWNED_DNS.lock();
     if let Some(dns)=dns.as_ref() {
-        let (mut failed,mut unknown,mut repaired)=(0,0,0);
-        let expected=vec![dns.server.clone()];
-        for service in &dns.services {
-            if cancelled.load(Ordering::Acquire) { return; }
-            let check=audit_value(&expected,|| {
-                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
-                get_dns(service)
-            },|| {
-                if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
-                set_dns(service,&expected)
-            });
-            failed+=check.0;unknown+=check.1;repaired+=check.2;
-        }
-        if !cancelled.load(Ordering::Acquire) { crate::capability::record_check("system-dns",dns.services.len(),failed,unknown,repaired); }
+        // Only the tunnel's own key; physical services are never read back or written.
+        let expected=(vec![dns.server.clone()], Some(dns.tun.clone()));
+        let server: IpAddr = dns.server.parse().unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        let check=audit_value(&expected,|| {
+            if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+            read_tunnel_dns()
+        },|| {
+            if cancelled.load(Ordering::Acquire) { bail!("session stopped"); }
+            crate::privileged::tunnel_dns(&dns.tun,&[server])
+        });
+        if cancelled.load(Ordering::Acquire) { return; }
+        crate::capability::record_check("system-dns",1,check.0,check.1,check.2);
     }
     if cancelled.load(Ordering::Acquire) { return; }
     let forwarding=FORWARDING_AUDIT.lock();
@@ -1173,6 +1205,7 @@ impl SystemGuard {
             reclaim_cancelled: Arc::new(AtomicBool::new(false)),
             dns_backup: Vec::new(),
             dns_journal: None,
+            tunnel_dns: false,
             _dns_lock: journal::lock()?,
             scoped_default: None,
             excluded_routes4: Vec::new(),
@@ -1205,18 +1238,14 @@ impl SystemGuard {
         check_startup()?;
         start_ipv6(tun, egress, plan)?;
         check_startup()?;
-        let services = network_services()?;
-        guard.dns_backup = services.iter().map(|s| Ok((s.clone(), get_dns(s)?))).collect::<Result<_>>()?;
-        let text: String = guard.dns_backup.iter().map(|(s, d)| format!("{s}\t{}\n", d.join("\t"))).collect();
-        journal::write(&text).context("write DNS backup")?;
-        guard.dns_journal = Some(text);
-        for s in &services {
-            check_startup()?;
-            set_dns(s, &[dns_ip.to_string()])?;
-        }
+        // The system's DNS goes through the tunnel's own service; physical services keep
+        // theirs, so an interface-bound lookup (a captive portal check) still works.
+        let server: IpAddr = dns_ip.parse().context("tunnel DNS address")?;
+        crate::privileged::tunnel_dns(tun, &[server]).context("publish the tunnel's DNS")?;
+        guard.tunnel_dns = true;
         check_startup()?;
-        info!("system routes -> {tun}, DNS -> {dns_ip} on {} network services", services.len());
-        *OWNED_DNS.lock()=Some(OwnedDns {services: services.clone(), server:dns_ip.to_string()});
+        info!("system routes -> {tun}, DNS -> {dns_ip} through {tun}'s own service");
+        *OWNED_DNS.lock()=Some(OwnedDns {tun: tun.to_string(), server:dns_ip.to_string()});
         *OWNED_ROUTES.lock() = Some(OwnedRoutes { tun: tun.to_string(), v4: guard.routes.clone(), reclaim_cancelled: guard.reclaim_cancelled.clone() });
         Ok(guard)
     }
@@ -1237,6 +1266,9 @@ impl Drop for SystemGuard {
         // DNS must stop pointing at the fake-IP listener before route cleanup,
         // which may exhaust the shutdown deadline on slow network services.
         if let Some(generation) = &self.dns_journal { restore_dns(&self.dns_backup, generation); }
+        if self.tunnel_dns {
+            if let Err(e) = crate::privileged::tunnel_dns(&self.tun, &[]) { warn!("remove the tunnel's DNS: {e:#}"); }
+        }
         let mut commands: Vec<Vec<String>> = Vec::new();
         for net in &self.routes {
             commands.push(vec!["-n".into(), "delete".into(), "-net".into(), net.clone(), "-interface".into(), self.tun.clone()]);

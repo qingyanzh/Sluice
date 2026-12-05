@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：工作区功能改动按主题提交（L0 整理，未推送）
+
+- **改了什么**：三个提交：互通夹具 UDP 端口 `3070442`；活动页与系统表面 `a8b4eaf`（`EventJournal`、`Core` 中转发日志的一段留给下一组）；Helper 协议 10 受保护日志库与认证网络 DNS（本条所在提交）。没有改功能代码。
+- **验证到**：`cargo test` 814 项、clippy（只有 vendor/h3 旧警告）、`swift build`、Activity/DesignTokenLint/ProtectedLogForwarder 42 项与 Helper 14 项通过；`review.py` 76 个快照，27 处变化逐张核对为已登记改动后接受。
+- **未验证**：`test_protocol_interop.py` 的严格证书一项在系统 Python 3.9（LibreSSL 2.8.3 无 TLS 1.3）上报错，其余 32 项通过；中间两个提交没有单独构建；界面观感仍待用户确认。
+- **新发现**：活动页快照显示“N 秒钟前”，读真实时钟，复跑时深色快照差约 0.1%；已登记待办第 11 项。
+
 ## 2026-12-05：修设计文档矛盾与开发记录检查漏洞（文档 L0、检查 L2，未提交）
 
 - **改了什么**：`design-system.md` 第 3 节与 9.1 `PageToolbar` 改为“接管开关在侧栏、活动页工具栏另加”（按 `Components.swift` 的 `PageToolbar`、`SidebarTakeover` 核实）；删 6.2 标着“旧写法”的字号表，只留 6.6；评审表字号引用改指 6.6；活动页那条开发记录从 10 行压到 8 行，事实不变。

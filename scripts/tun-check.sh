@@ -33,6 +33,7 @@ if [ "$1" = "after" ]; then
     check "split default routes removed" "! netstat -rn -f inet | grep -E '^(0/1|128.0/1) ' | grep -q utun"
     check "system DNS no longer $dns_ip" "! scutil --dns | grep -q 'nameserver\[[0-9]*\] : $dns_ip\$'"
     check "DNS backup file cleaned up" "[ ! -e /var/tmp/sluice-dns-backup ]"
+    check "the tunnel's DNS key is gone" "! scutil <<< 'show State:/Network/Service/dev.sluice.Sluice.tunnel/DNS' | grep -q ServerAddresses"
     check "internet still works" "[ \"\$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://example.com/)\" = 200 ]"
     echo; [ $fails = 0 ] && echo "All cleanup checks passed." || echo "$fails check(s) failed."
     exit $fails
@@ -43,6 +44,12 @@ utun=$(ifconfig | awk -v a="$tun_ip" '/^utun/ {iface=$1} $1 == "inet" && $2 == a
 check "utun device with $tun_ip" "[ -n '$utun' ]" "is Sluice running with enhanced-mode = true?"
 check "routes 0/1 and 128/1 via $utun" "[ \$(netstat -rn -f inet | grep -E '^(0/1|128.0/1) ' | grep -c '$utun') = 2 ]"
 check "system DNS points at $dns_ip" "scutil --dns | grep -q 'nameserver\[[0-9]*\] : $dns_ip\$'"
+# The DNS sits on the tunnel's own service; physical services keep theirs, so a lookup bound
+# to the physical interface (how macOS checks for a captive portal) uses the network's DNS.
+physical=$(route -n get -ifscope "$(netstat -rn -f inet | awk '$1 == "default" && $NF !~ /^utun/ { print $NF; exit }')" default 2>/dev/null | awk '/interface:/{print $2}')
+scoped=$(scutil --dns | awk -v i="($physical)" '/scoped queries/{s=1} s && /nameserver\[0\]/{n=$3} s && /if_index/ && index($0, i){print n; exit}')
+check "the tunnel's DNS is on its own service" "scutil <<< 'show State:/Network/Service/dev.sluice.Sluice.tunnel/DNS' | grep -q '$dns_ip'"
+check "$physical keeps its own resolver" "[ -n '$scoped' ] && [ '$scoped' != '$dns_ip' ]" "scoped resolver '$scoped'"
 
 ip=$(dig +short +time=3 +tries=1 example.com A | head -1)
 check "fake-IP answer for example.com" "in_fake '$ip'" "got '$ip'"
