@@ -162,7 +162,7 @@ def section(text: str, heading: str) -> list[str]:
 def check_sizes(problems: list[str]) -> None:
     agents = (ROOT / "AGENTS.md").read_bytes()
     if len(agents) > AGENTS_MAX_BYTES:
-        problems.append(f"AGENTS.md: {len(agents)} bytes, over {AGENTS_MAX_BYTES}; module detail belongs in docs/codemap.md")
+        problems.append(f"AGENTS.md: {len(agents)} bytes, over {AGENTS_MAX_BYTES}; AGENTS.md holds only the entry points; module detail lives with its owner document in the docs/README.md list")
     dev = (DOCS / "development.md").read_text(encoding="utf-8")
     size = len(dev.encode("utf-8"))
     if size > DEVELOPMENT_MAX_BYTES:
