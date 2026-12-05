@@ -74,6 +74,28 @@
   许可证、守护清单、账号额度的后台请求经 `NetworkGate.shared` 等待（内核运行时问内核，否则看物理连接并避开唤醒后 10 秒）。
   新增定时联网的工作一律先等 `netstate::wait_ready`（内核）或 `NetworkGate`（应用），失败用 `Attempt` 判断归属，不要再自己定时。
 
+### 网络监视任务归属于它的 runtime（2026-12-05，L3）
+
+- **问题与证据**：`spawn_monitor` 用进程级 `static STARTED: AtomicBool` 保证只启动一次，监视任务却是 `tokio::spawn` 在调用时的 runtime 上。系统扩展（NE）每次开启都在同一进程里新建 Tokio runtime（`tunnel_ffi::sluice_tunnel_start`），停止时 `shutdown_timeout` 结束 runtime 和其上全部任务；第二次开启时标志仍为真，不再创建任务。12-05 架构审查的隔离夹具里两个 runtime 的任务数分别为 1、0。后果（推断，原生 NE 未实测）：同一个扩展进程第二次开启起，netstate 不再读物理网络、不再探测，状态停在上次的值；停在 `Online` 时换网、断网后后台工作照常联网，失败记成资源失败；停在 `Offline` 时后台工作一直等。内核 CLI（`main.rs`）一个进程一个 runtime，不受影响。
+- **同类排查**：`live::spawn_identifier`、`fdguard::watch_violations` 用进程级 `Once` 起的是系统线程，不依赖 runtime，所盯的连接表和异常端口也是进程级的，一个进程一个正确，不属同类；`live::policies_changed` 每次取当前 runtime，任务被丢弃时 `Drop` 复位标志，已正确；`script::events` 的 `cron_started` 是对象级。全仓进程级 `Once`/`AtomicBool` 只有 netstate 这一处守着 Tokio 任务。
+- **规则**：监视任务属于启动它的 runtime：进程里至多一个活着的监视任务，在最近一次调用 `spawn_monitor` 的 runtime 上；同一 runtime 重复调用不新建；runtime 结束，任务随之结束，下一个 runtime 调用时重新建立。不用进程级“启动过”标志判断任务是否存在，看任务本身（`JoinHandle::is_finished` 与 `runtime::Id`）。新建任务时状态机重新从“未读取”开始（`Machine::start_watching`）：上一个任务停掉期间网络没人看，旧的 `Online`/签名不能沿用，正在进行的探测标志随旧 runtime 一起作废。网络状态这个事实仍是进程级的一份（`shared()`），监视任务只是它的输入。
+- **状态与切换**：
+
+| 情形 | Helper+utun（内核 CLI） | 系统扩展（NE，`tunnel_ffi`） |
+| --- | --- | --- |
+| 首次启动 | `main` 调一次，建 1 个任务 | `sluice_tunnel_start` 调一次，建 1 个任务 |
+| 同一 runtime 重复调用（重载等） | 任务活着，不新建 | 同左 |
+| 停止 | 进程退出 | runtime 关闭，任务结束；状态机保留最后读数，没人读 |
+| 同进程再次开启（新 runtime） | 不发生 | 旧任务已结束，建 1 个新任务；状态从未读取开始，第一次读数开新代次，要重新证实 |
+| 旧 runtime 尚未结束又有新 runtime 调用 | 不发生 | `tunnel_ffi` 一次只许一个 runtime，不发生；若发生，新 runtime 接管，旧任务被中止，仍是一个 |
+| 监视任务所在 runtime 关闭时正在探测 | 进程退出 | 探测任务随 runtime 结束；新任务启动时清掉 `probing`，不会永远不再探测 |
+| 休眠唤醒、换网 | 不变（`observe_clock`/`observe_network`） | 同左 |
+| `SLUICE_NETSTATE=off` | 不调用，状态 `unknown` | 同左 |
+
+- **归属**：网络是否可用归 netstate（`architecture.md` 第 3 节，不变）；监视任务的生命周期归调用它的 runtime 所有者（CLI 主流程或 `tunnel_ffi` 的工作线程），netstate 只保证每个所有者恰好一个。
+- **系统改动五点**：不改系统状态，不适用。
+- **验证方案**：单元测试按上表，用注入的空转任务代替真实监视循环（测试不读本机网络、不发探测）：同进程依次建两个 runtime，各自任务数为 1；同一 runtime 重复调用不新建；runtime 关闭后旧任务已结束；两个 runtime 同时活着时新者接管、旧任务被中止。状态机重启：沿用同一签名也要回到 `Connected` 重新证实、代次前进、探测标志清除。源码检查：进程级 `Once`/`AtomicBool` 不得守着 `tokio::spawn`。原生 NE 连续开关两次后的 `connectivity` 跟随换网，只能在专用机上确认。
+
 ### IPv6 跟随网络：一个判定、双向原地切换（2026-11-30）
 
 - **问题的根源**：微信图片加载不出来修了四次（复盘见 `postmortems.md`）。

@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：网络监视任务随 runtime 重建（内核 L3）
+
+- **根因**：`netstate::spawn_monitor` 用进程级 `STARTED` 只建一次任务；系统扩展每次开启在同一进程新建 runtime，停止时旧任务随 runtime 结束，再次开启不再建，netstate 停在上次状态。
+- **改动**：`ensure_running` 按 `runtime::Id` 与 `JoinHandle::is_finished` 判断，同一 runtime 不重复建，新 runtime 重建，并存时新者接管；新任务经 `Machine::start_watching` 从未读取开始、清掉旧探测标志。设计见 `design-notes.md`“网络监视任务归属于它的 runtime”，规则进 `architecture.md` 6.1，网络盘点索引按新站点记录。`live::spawn_identifier` 是系统线程，不属同类。
+- **验证到**：4 项新测试（两个 runtime 依次各 1、并存接管、状态机重启、源码检查），前三项在旧语义上失败，源码检查对临时放回的旧写法报错；`cargo test`、clippy、`checks.sh fast` 通过。测试用空转任务，不读本机网络。
+- **未验证**：原生 NE 连续开关两次后 `connectivity` 跟随换网（专用机）。
+
 ## 2026-12-05：秒级检查进提交前检查（检查 L2）
 
 - **为什么**：CI 停的四周里网络盘点和图标检查在主线上一直红，提交前检查只跑界面核对和文档检查。

@@ -147,6 +147,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 增强模式的隧道路由都指向自己的隧道 | `reclaim_routes` | T-82 | 已有（每 4 秒，事件 `takeover`） |
 | 增强模式不改任何物理网络服务的 DNS；Sluice 的 DNS 只挂在隧道自己的服务上（configd 临时键 `sysnet::TUNNEL_DNS_KEY`），写入它的进程消失时随之消失 | netops 的 `Op::TunnelDns`、`reconcile_owned_settings` 只核对并补回这个键 | `netops`、`sysconfig` 单元测试，T-86、T-90 | 维护循环补回被删的键 |
 | 后台联网工作（订阅、规则集、测速、守护检测、应用的许可证与清单）先等网络就绪，网络造成的失败不记成资源或出口失败 | 内核 `netstate::wait_ready` 与 `Attempt`；应用 `NetworkGate` | `netstate` 测试 | — |
+| 内核运行期间恰好一个网络监视任务，属于当前 runtime：同一 runtime 重复调用不新建，runtime 结束任务随之结束，同进程新 runtime（NE 再次开启）重新建立并从未读取开始；不用进程级“启动过”标志守 Tokio 任务 | `netstate::spawn_monitor`（`ensure_running` 按 `runtime::Id` 与任务存活判断） | `netstate::tests::each_runtime_gets_its_own_monitor`、`no_process_flag_guards_a_runtime_task` | — |
 | 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
 | 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |
 | Sluice 自己的出站连接不回到自己的隧道 | `util::egress_socket`、`bind_egress` | `util::tests`、T-14 | — |
@@ -197,7 +198,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 挂在无关条件上 | 其余定时任务与后台工作 | 已完成本轮生产入口/所有者盘点，见 7.3；登记扩展至服务端、页面任务、Dispatch 回调与直接 HTTP。索引不是全仓安全证明 |
 | 两后端差异 | 第 6.2 节的路由例外、ICMP、MITM、局域网监听 | 已按所有者核对代码路径，沙盒/系统实际效果保留专用机验收 |
 | 生命周期与收尾 | 崩溃、强制结束、休眠时系统网络是否还原 | 虚拟机验证了一部分（T-86），真机待验 |
-| 生命周期与收尾 | `netstate::spawn_monitor` 用进程级 `STARTED`，NE 在同进程重建 Tokio runtime 后不再创建监视任务 | 12-05 审查确认；缓存生产库的隔离夹具不轮询任务，两个 runtime 的任务数分别为 1、0；未修复，原生 NE 后果未实测 |
+| 生命周期与收尾 | `netstate::spawn_monitor` 用进程级 `STARTED`，NE 在同进程重建 Tokio runtime 后不再创建监视任务 | 已修（12-05）：任务归属于所在 runtime（`ensure_running` 按 `runtime::Id` 与任务存活判断），新任务让状态机从未读取开始；同进程两个 runtime 依次各 1 个、重复调用不新建、并存时新者接管，源码检查禁止进程级标志守 Tokio 任务（6.1）。`live::spawn_identifier` 起的是系统线程，不属同类。原生 NE 连续开关两次后跟随换网未实测 |
 | 发布与授权 | Release 工作流未传 `LICENSE_PUBLIC_KEY`，构建只警告，应用缺失或无法解析公钥时进入 `unchecked` | 已修（12-05）：打包脚本缺失或无效公钥即失败，开发构建须显式 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过；Release 工作流取 Secret 并与线上公钥比对，`site-release.sh` 发布前挂载两份 DMG 核对；`test_license_key.py`、`test-site-release.py`。应用侧 `unchecked` 未改（理由见 `release.md` 开头）。未真打包、未在 GitHub 跑工作流（需先配 Secret）；未检查线上安装包 |
 | 判定语义 | netstate 的基础网络/后台就绪与应用 NetworkHealth 的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 源码已核对；应明确证据与结论的归属，不用某个检测目标失败直接代表所有网络不可用；未改代码 |
 | 时机与并发 | 唤醒瞬间、多个定时任务同时到期、重载与换网同时发生 | 待在网络实验室里造 |
