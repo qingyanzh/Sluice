@@ -4,9 +4,22 @@
 
 源码列写“文件 · 符号”（类型.成员或函数名），不写行号；移动或重命名代码时同步更新。手工清单的“结果”栏在专用机上执行后填写结果和日期，未执行的保持空白，不以编译、扫描或帮助输出代替。到 2026-12-04 还没有专用机，全部未执行；发布时按 `engineering.md` 第 9 节把相关项作为未验证项交用户决定。
 
-归属与生命周期回归：`TokenLoginTests`、`TokenUsageTests` 验证旧聚合多账号、磁盘日志保留时重启、未知证据稳定、workspace 冲突、续接副本排序、Codex 截去累计前缀与事件重数；`ClaudeRestoreLifetimeTests` 用挂起点和临时目录验证 stop 后无延迟动作、旧代退出前不开始新 key、检查进程后取消不会写身份或移动目录。H2 的 `config::tests::h2_switch_is_a_strict_boolean` 和 `yaml_nodes::tests::h2_options_are_typed_and_unknown_keys_are_reported` 覆盖严格类型及报告/往返。仅本地夹具，未运行真实账号切换。
+归属与生命周期回归：`TokenLoginTests`、`TokenUsageTests` 验证旧聚合多账号、磁盘日志保留时重启、未知证据稳定、workspace 冲突、续接副本排序、Codex 截去累计前缀与事件重数；`ClaudeRestoreLifetimeTests` 用挂起点和临时目录验证 stop 后无延迟动作、旧代退出前不开始新 key、检查进程后取消不会写身份或移动目录。
+H2 的 `config::tests::h2_switch_is_a_strict_boolean` 和 `yaml_nodes::tests::h2_options_are_typed_and_unknown_keys_are_reported` 覆盖严格类型及报告/往返。
+仅本地夹具，未运行真实账号切换。
+
+<!-- toc -->
+- [1. 自动化测试](#1-自动化测试)
+- [2. 执行环境与本地夹具](#2-执行环境与本地夹具)
+- [3. 发版前手工验证](#3-发版前手工验证)
+- [4. 验证边界](#4-验证边界)
+- [5. 开发机：测试命令、约束、环境的坑与代码审查](#5-开发机测试命令约束环境的坑与代码审查)
+<!-- /toc -->
 
 ## 1. 自动化测试
+
+本节是覆盖目录与复现入口，描述“测什么”，不是当前工作区的完成清单。结果须绑定源码/产物身份，统一查第 1 节的互通证据与 `dev-log.md`；手工表的“待执行”只表示该表没有登记本轮结果，不能据此抹掉已有 VM 批次。
+
 
 | 命令 | 范围 |
 | --- | --- |
@@ -30,11 +43,22 @@ SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-narrow SLUICE_SNAPSHOT_WIDTH=620 swift te
 SLUICE_RETINA_SNAPSHOTS=/tmp/sluice-ui-states swift test --filter 'AcceptanceSnapshotTests|RichPageSnapshotTests'
 ```
 
-Liquid Glass 只有窗口服务器合成后才看得到，基准图（`cacheDisplay`）画不出。`SLUICE_LIVE_CAPTURE=<目录>` 让 `PageSnapshotTests` 把每个夹具放进同一个屏幕上的审查窗口并用 `screencapture -l` 截图；进程没有屏幕录制权限时窗口会停住，`<目录>/current` 写出夹具名与窗口号，外部截图工具截完后创建 `<目录>/<夹具名>.done` 继续（每个最多等 180 秒）。挂起时窗口处理事件，人点一下即成为前台窗口，可看活动外观与悬停（测试进程自己不能抢前台）；仅供人工审查，不做比较。夹具根部带应用同样的 `.tint(DS.accent)`（系统会用继承的强调色给玻璃按钮染色，缺了它审查结果与应用不同；`SnapshotEnvironmentTests` 检查）。基准图由离屏渲染生成，系统玻璃（按钮外形、玻璃底）画不出，只剩文字；按钮外观的验收以实窗审查为准。
+Liquid Glass 只有窗口服务器合成后才看得到，基准图（`cacheDisplay`）画不出。
+`SLUICE_LIVE_CAPTURE=<目录>` 让 `PageSnapshotTests` 把每个夹具放进同一个屏幕上的审查窗口并用 `screencapture -l` 截图；进程没有屏幕录制权限时窗口会停住，`<目录>/current` 写出夹具名与窗口号，外部截图工具截完后创建 `<目录>/<夹具名>.done` 继续（每个最多等 180 秒）。
+挂起时窗口处理事件，人点一下即成为前台窗口，可看活动外观与悬停（测试进程自己不能抢前台）；仅供人工审查，不做比较。
+夹具根部带应用同样的 `.tint(DS.accent)`（系统会用继承的强调色给玻璃按钮染色，缺了它审查结果与应用不同；`SnapshotEnvironmentTests` 检查）。
+基准图由离屏渲染生成，系统玻璃（按钮外形、玻璃底）画不出，只剩文字；按钮外观的验收以实窗审查为准。
 
-`SLUICE_SNAPSHOT_FILTER` 可按逗号分隔的夹具名限制页面/表单。普通页面默认为 820 pt，多数据节点/策略页默认为 1100 pt，可用同一宽度变量检查 620 pt；设置窗口保留自己的 860 pt 最小宽度。`AcceptanceSnapshotTests` 导出节点/策略的空、加载、错误状态，以及请求、日志、订阅、DNS 缓存空状态，组合 620/820 pt 与浅深色。多数据与状态图仅供原图验收，AppKit 动画进度不作为确定性基准；整窗图含部分系统读数，也只导出。页面/对话框渲染通过独立 XCTest 子进程隔离全量测试的 AppKit/SwiftUI 缓存及偏好，父测试核对执行标记与退出状态，超时终止并保留日志。`SnapshotEnvironmentTests` 验证传统滚动条先初始化后的布局及偏好恢复，`NodesLayoutTests` 验证窄来源摘要分行；语言资源回归见 `ConfigurationPagesLocalizationTests`。夹具使用私有配置、偏好和固定数据，MITM 页注入证书状态，不运行真实代理/账号操作。
+`SLUICE_SNAPSHOT_FILTER` 可按逗号分隔的夹具名限制页面/表单。
+普通页面默认为 820 pt，多数据节点/策略页默认为 1100 pt，可用同一宽度变量检查 620 pt；设置窗口保留自己的 860 pt 最小宽度。
+`AcceptanceSnapshotTests` 导出节点/策略的空、加载、错误状态，以及请求、日志、订阅、DNS 缓存空状态，组合 620/820 pt 与浅深色。
+多数据与状态图仅供原图验收，AppKit 动画进度不作为确定性基准；整窗图含部分系统读数，也只导出。
+页面/对话框渲染通过独立 XCTest 子进程隔离全量测试的 AppKit/SwiftUI 缓存及偏好，父测试核对执行标记与退出状态，超时终止并保留日志。
+`SnapshotEnvironmentTests` 验证传统滚动条先初始化后的布局及偏好恢复，`NodesLayoutTests` 验证窄来源摘要分行；语言资源回归见 `ConfigurationPagesLocalizationTests`。
+夹具使用私有配置、偏好和固定数据，MITM 页注入证书状态，不运行真实代理/账号操作。
 
-CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试；实际启用与运行状态见 `development.md`“当前状态”，有工作流不代表已执行通过。手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria（v2 和 v1.3.5）、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3、原版 Python ShadowsocksR、shadowsocks-rust 的 Shadowsocks 2022 与流加密，以及 Xray 的 Shadowsocks 2022 多用户服务端）、tun、helper、rules、mitm、subscription 套件。
+CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`scripts/ci/api_security.py`、`swift test` 和 server 测试；实际启用与运行状态见 `development.md`“当前状态”，有工作流不代表已执行通过。
+手动触发时可运行 `scripts/ci/` 下的 e2e（API 与界面截图）、interop（与 shadowsocks-rust、xray、hysteria（v2 和 v1.3.5）、sing-box、mihomo 等参考实现互通，含 sing-box 的 ShadowTLS v3、原版 Python ShadowsocksR、shadowsocks-rust 的 Shadowsocks 2022 与流加密，以及 Xray 的 Shadowsocks 2022 多用户服务端）、tun、helper、rules、mitm、subscription 套件。
 
 发布流程回归：`python3 scripts/ci/test-appcasts.py` 检查仅有两份原生安装包、空旧源及后续签名失败时保留全部旧源；`python3 scripts/ci/test-server-build.py` 检查服务端缓存复用、源码/依赖/工具链/产物变化时重验、强制重验、失败与验证中源码变化不写成功记录。`python3 scripts/ci/test-site-release.py` 用伪安装包与签名器验证实际发布脚本默认不发布模板、不拷通用包、缺少原生包时不发布更新源；官网 Node 测试确认只有 Apple 芯片与 Intel 下载入口、更新日志读取原生源。
 
@@ -42,7 +66,9 @@ CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`
 
 `KillSwitchTests` 验证断网保护规则先在回环接口以任意 TCP 标志、无状态方式放行 TCP/UDP，再只放行 Helper 内核自己的 utun 网卡（没有内核时不放行任何隧道，不按 198.18.0.0/15 地址放行），再检查本地网络与用户进程的外网拦截；`TunnelOwner` 从进程自己的 utun 控制套接字读出网卡；本机监听器的 SYN-ACK 不能依赖 pf 的回环状态匹配。修改该规则时，真机上还需核对 IPv4/IPv6 TCP 双向通信与 UDP 回包、桌面登录回调、本机后台启动，以及绑定物理网卡的用户进程外网连接仍被拒绝。
 
-`netstate::tests` 覆盖离线/已连接/已联网与代次、唤醒开始新代次而同一网络不再开始、一分钟后无证实也就绪、探测退避、只有公网地址算证实、本机网络层错误与网络标记优先于其他代码；`ruleset::tests::a_download_the_network_kept_from_running_keeps_the_cache_without_counting_as_a_failure`、`a_slow_download_that_keeps_sending_is_not_a_timeout` 与 `guard::tests::a_check_the_network_kept_from_measuring_records_nothing` 覆盖网络造成的失败不算资源或出口失败、手动更新仍报告、慢而持续的下载不超时。`NetworkHealthTests` 覆盖连接正常但外网不可用、宽限期内恢复不提示、唤醒后更长的宽限期、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。测试使用注入的探测结果，不切断本机网络。
+`netstate::tests` 覆盖离线/已连接/已联网与代次、唤醒开始新代次而同一网络不再开始、一分钟后无证实也就绪、探测退避、只有公网地址算证实、本机网络层错误与网络标记优先于其他代码；`ruleset::tests::a_download_the_network_kept_from_running_keeps_the_cache_without_counting_as_a_failure`、`a_slow_download_that_keeps_sending_is_not_a_timeout` 与 `guard::tests::a_check_the_network_kept_from_measuring_records_nothing` 覆盖网络造成的失败不算资源或出口失败、手动更新仍报告、慢而持续的下载不超时。
+`NetworkHealthTests` 覆盖连接正常但外网不可用、宽限期内恢复不提示、唤醒后更长的宽限期、连续失败阈值、多网卡汇总、认证重定向与错误页、沿用代理路由、重复提醒去重、恢复、休眠、同网卡换网的过期结果与并发检测，以及断网时保留真实出口异常和直连拒绝。
+测试使用注入的探测结果，不切断本机网络。
 
 `NodeLibraryCoreTests · testNewProfilesKeepTheChosenScopeBeforeTemplateExpansion` 用本地订阅和真实内核核对节点范围在模板展开前保存；配置的原有界面保持不变。
 
@@ -64,9 +90,16 @@ CI（`.github/workflows/ci.yml`）定义了推送时的内核测试、clippy、`
 
 `Core` 默认不发现本机进程，只有正式应用入口显式启用启动清理。`CoreProfileTests · testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner` 验证隔离实例不注册启动发现任务且保留应用许可证回调；`TakeoverLifecycleTests · testSystemProxyActionStartsAndStopsRealCoreAndReleasesItsPort` 还验证创建同 API 端口的第二个状态实例不会关闭测试自有的内核，系统代理操作仍由模拟边界替代。
 
-Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。`CodexAccountTests` 使用临时目录和内存凭据存储，验证 ChatGPT/API Key 往返切换、添加账号前备份与登录准备失败保护、登录方式限制、API 密钥不进入元数据、运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标，以及两页共用的额度颜色边界、重置倒计时单位、分钟进位、整分钟刷新时间比真实时间早导致五小时多一分钟的回归、过期等待与缺失时间。`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。`CodexAccountLoginTests` 验证正常退出→备份并准备登录→重开→自动捕获、重复登录同一账号、独立 CLI 拦截、取消等待与打开失败恢复。测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
+Codex 扩展的离线逻辑测试：`cd apps/macos && swift test --filter Codex`。
+`CodexAccountTests` 使用临时目录和内存凭据存储，验证 ChatGPT/API Key 往返切换、添加账号前备份与登录准备失败保护、登录方式限制、API 密钥不进入元数据、运行中拦截、凭据不匹配、钥匙串失败、同账号令牌保留、工作区限制、并发锁、损坏元数据保护、符号链接保护及会话文件逐字节保留；`CodexRPCTests` 用本地假服务验证官方登录地址限制、登录完成事件、接口错误脱敏和拒绝轮换令牌；`CodexExtensionTests` 验证下载来源限制、签名程序安装、篡改后拒绝启动、无效文件拒绝、未安装时不运行及卸载保留账号；`CodexLocationTests` 验证自定义目录持久化、迁移与恢复默认、失败保持原安装、符号链接拒绝、其他文件保留及原目录重装；`CodexQuotaPresentationTests` 验证五小时/周额度依实际周期命名，未知周期不误标，以及两页共用的额度颜色边界、重置倒计时单位、分钟进位、整分钟刷新时间比真实时间早导致五小时多一分钟的回归、过期等待与缺失时间。
+`CodexAccountSwitchingTests` 用模拟桌面验证运行中可选其他账号、正常退出→写入→重开的顺序、拒绝退出、后台退出等待、持续存活的后台/独立 CLI 拦截、取消、写入结果不匹配及打开失败。
+`CodexExtensionTests` 还验证双账号在常用宽度下的布局高度。
+`CodexAccountLoginTests` 验证正常退出→备份并准备登录→重开→自动捕获、重复登录同一账号、独立 CLI 拦截、取消等待与打开失败恢复。
+测试不退出真实 Codex，不切换真实个人账号、不读取真实钥匙串，也不发起模型请求。
 
-桌面卡片布局回归：`swift test --filter DesktopCardsTests` 覆盖中/大尺寸的双应用、仅 ChatGPT、仅 Claude 及读取失败状态，检查内容高度；设置 `SLUICE_ACTION_SNAPSHOTS` 导出截图，`SLUICE_APPEARANCE=dark` 复核深色。单应用中卡片应为完整账号和并排额度，大卡片应为上下两条全宽额度及底部用量。`PageSnapshotTests` 的 `live-traffic-narrow` / `live-traffic` / `live-traffic-wide` 覆盖 320、336、480 点流量卡片，检查数值、应用速率和路由比例均在卡片内。
+桌面卡片布局回归：`swift test --filter DesktopCardsTests` 覆盖中/大尺寸的双应用、仅 ChatGPT、仅 Claude 及读取失败状态，检查内容高度；设置 `SLUICE_ACTION_SNAPSHOTS` 导出截图，`SLUICE_APPEARANCE=dark` 复核深色。
+单应用中卡片应为完整账号和并排额度，大卡片应为上下两条全宽额度及底部用量。
+`PageSnapshotTests` 的 `live-traffic-narrow` / `live-traffic` / `live-traffic-wide` 覆盖 320、336、480 点流量卡片，检查数值、应用速率和路由比例均在卡片内。
 
 Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeUsageTests`，使用临时账号资料与模拟响应验证有效登录的请求头、过期登录在请求前拦截、401 提示、账号组织变更拦截，以及五小时和全模型周额度解析。
 
@@ -76,7 +109,10 @@ Claude 额度的离线测试运行 `cd apps/macos && swift test --filter ClaudeU
 
 `AccountUsageRefreshTests` 验证三分钟调度、手动更新延后自动查询、只刷新当前实际打开的 Claude 桌面档案、客户端关闭或未登录时手动/自动查询均被拦截、被拒绝凭据不重复请求、重新登录后恢复，以及账号操作时暂停。重置卡解析测试区分官方有效期、已使用/过期卡、缺失详情与空列表；没有兑换或消耗重置卡的请求。
 
-`resource_cache::tests` 验证配置所属用户的缓存定位、失败与取消不覆盖旧数据、候选缓存可供同一构建读取、成功提交后的 `0600` 权限和符号链接拒绝。`reload::tests::downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds` 验证新节点下载成功但完整配置无效时保留旧缓存；已被切换配置取代的后台下载也不得提交缓存。`subscription::tests::remote_empty_or_notice_only_responses_are_not_valid_replacements` 验证远程空白、注释和通知不覆盖节点，明确空列表和用户清空本地文件保留既有语义。`resource_cache::tests::privileged_writer_keeps_cache_readable_by_the_profile_owner` 默认忽略，需 root 与 `SUDO_UID` 执行；仅使用独立临时目录验证 root 写入及修复旧所有权后普通用户仍可读取，不接管网络。
+`resource_cache::tests` 验证配置所属用户的缓存定位、失败与取消不覆盖旧数据、候选缓存可供同一构建读取、成功提交后的 `0600` 权限和符号链接拒绝。
+`reload::tests::downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds` 验证新节点下载成功但完整配置无效时保留旧缓存；已被切换配置取代的后台下载也不得提交缓存。
+`subscription::tests::remote_empty_or_notice_only_responses_are_not_valid_replacements` 验证远程空白、注释和通知不覆盖节点，明确空列表和用户清空本地文件保留既有语义。
+`resource_cache::tests::privileged_writer_keeps_cache_readable_by_the_profile_owner` 默认忽略，需 root 与 `SUDO_UID` 执行；仅使用独立临时目录验证 root 写入及修复旧所有权后普通用户仍可读取，不接管网络。
 
 ### 独立协议服务端与真实订阅
 
@@ -90,16 +126,26 @@ Rust单元测试的电源适配器使用确定的awake输入，避免宿主显�
 
 | 证据 | 结果 | 不能据此声称 |
 | --- | --- | --- |
-| 当前源码（内核 `89c34c5f…`，与 `1e9b105` 同源），macOS，2026-12-03 | 有效一轮 155 通过、2 失败（juicity 参考端把 4096 字节截到 2048）、2 缺参考（Snell 4/5） | 稳定性已过：UDP32 首包丢失、SS2022→TUIC 超时等历史失败只是这一轮未复现，未结案（`development.md` 待办第 2 项） |
-| AnyTLS UDP 重复关联 | 超时有逐包证据；不启动 Sluice 的官方客户端对照也复现 | 已排除内核问题；待独立 Linux 复核 |
+| 2026-12-03 源码批次（内核 `89c34c5f…`，与 `1e9b105` 同源），macOS | 有效一轮 155 通过、2 失败（juicity 参考端把 4096 字节截到 2048）、2 缺参考（Snell 4/5） | 稳定性已过：SS2022→TUIC 超时等历史失败只是这一轮未复现，未结案（`development.md` 待办第 2 项）；UDP32 首包丢失已查明是夹具端口与 macOS 端口分配（见下文“夹具的 UDP 端口”），不是内核问题 |
+| AnyTLS UDP 重复关联（12-04，改过的夹具，内核 `89c34c5f…`） | 3 轮 × 180 次新关联、1620 个包全部收到回包，0 超时；此前约每 40–90 次失败一次，留证的一次回包端口是 mihomo 的 127.0.0.1 UDP 监听端口，与 UDP32 同因（夹具端口与 macOS 端口分配） | Linux 或公网下的 AnyTLS UDP 稳定性 |
 | 历史批次：Linux 138/138（更早）、macOS 140/140（12-02，内核 `bdb004a0…`） | 只证明当时的源码与参考集合 | 当前源码已在 Linux 或公网环境验证 |
-| 当前工作区的单元、API 与生命周期回归 | 见 `dev-log.md` 最新一条 | 等同独立参考互通、原生 NE 或 24/72 小时长跑 |
+| 当前工作区的单元、API 与生命周期回归 | 按模块与源码批次查 `dev-log.md`；文档整理或其他模块的新记录不代表产品测试已重跑 | 等同独立参考互通、原生 NE 或 24/72 小时长跑 |
 
-服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
+服务端历史边界：`visits::tests::scheduled_sweep_expires_identifiers_without_a_new_visit` 与 `guard::tests::scheduled_sweep_expires_inactive_guard_details` 验证无流量时的跨日/30 天清理、当前日保留与 400 天聚合到期。
+`gateway::body_deadline_tests` 用 `Router.oneshot`、Channel Body 和暂停时钟验证普通/报告正文永不完成、持续小块也会在总期限后返回 408/request_timeout，并释放接收端；不访问网络，正常转发与原大小上限沿用 `server/tests/flows.rs`。
 
 本地配置与配置包的故障检查使用临时文件（`ProfileStoreTests`、`ProfileBundleTests`）：复制目标遗留 sidecar 拒绝覆盖；复制/删除逐步写入失败后原配置与选择文件保留；恢复校验期间当前或输入文件集合、字节改变时拒绝覆盖；同一秒连续恢复产生独立 UUID 备份；替换失败保留备份，撤回失败不得宣称已还原。不得操作实际用户配置或节点库。
 
-`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。本机也可使用相同固定版本的原生参考程序，但必须使用支持 TLS 1.3 的 Python；旧 LibreSSL 运行时会在启动前拒绝。源站逐连接握手并限时，测试 CA/服务端/客户端证书带 AKI/SKI 等完整扩展，保持严格校验。OpenSSH 用实际 UID 对应的用户，不以 root 身份运行日用机器的测试。`test_protocol_interop.py` 验证半握手不能堵住后续连接、坏握手隔离及证书严格校验。WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。每个负向用例立即先确认同一服务的正确凭据能返回预期内容，控制路径失败不得计作拒绝成功。Snell v5 原生 QUIC 单独验证 HTTP/3 下载。缺失参考实现或失败均不计作通过。
+`scripts/ci/protocol_interop.py` 在隔离 Linux 测试机上运行独立参考实现，所有代理、源站和 OpenSSH 监听仅限 loopback。
+本机也可使用相同固定版本的原生参考程序，但必须使用支持 TLS 1.3 的 Python；旧 LibreSSL 运行时会在启动前拒绝。
+源站逐连接握手并限时，测试 CA/服务端/客户端证书带 AKI/SKI 等完整扩展，保持严格校验。
+OpenSSH 用实际 UID 对应的用户，不以 root 身份运行日用机器的测试。
+`test_protocol_interop.py` 验证半握手不能堵住后续连接、坏握手隔离及证书严格校验。
+WireGuard 使用 wireguard-go + gVisor，MASQUE 使用 connect-ip-go / Go HTTP/2 + gVisor，不创建主机接口或路由。
+每个普通正向用例验证两轮 1 MiB 下载、上传 SHA-256、4 个同时请求及多种大小的 UDP 回包，另有错误密码、证书、REALITY short ID、SSH 主机密钥与 mTLS 身份的拒绝用例。
+每个负向用例立即先确认同一服务的正确凭据能返回预期内容，控制路径失败不得计作拒绝成功。
+Snell v5 原生 QUIC 单独验证 HTTP/3 下载。
+缺失参考实现或失败均不计作通过。
 
 ```sh
 python3 scripts/ci/download_protocol_refs.py --output /absolute/private/test-root
@@ -108,16 +154,30 @@ python3 scripts/ci/protocol_interop.py --core /absolute/path/sluice --tools /abs
 python3 scripts/ci/subscription_live.py --core /absolute/path/sluice --sources /absolute/private/urls.json --output /absolute/private/live-results --reference /absolute/private/test-root/tools/sing-box
 ```
 
-本轮新参考含 Hysteria v1.3.5（`hysteria1`，同版本 `hashes.txt` 校验）、juicity v0.5.0 及 sing-box 1.14.4 H1/sing-mux。空过滤或全部缺参考非零退出，初始化/清理异常仍保存结果，负向请求失败后再次检查参考存活。每项结果包含 `udp_sizes`、`udp_parallel`、`tcp_parallel`、`phase` 与 `case_round`；默认一轮，`--case-rounds N`对同一内核/参考重复并保存每项结果（不覆盖失败）；所有正向用例继续验证 32/1024/4096（既有明示参考限制除外），不通过改为小包消除失败。
+本轮新参考含 Hysteria v1.3.5（`hysteria1`，同版本 `hashes.txt` 校验）、juicity v0.5.0 及 sing-box 1.14.4 H1/sing-mux。
+空过滤或全部缺参考非零退出，初始化/清理异常仍保存结果，负向请求失败后再次检查参考存活。
+每项结果包含 `udp_sizes`、`udp_parallel`、`tcp_parallel`、`phase` 与 `case_round`；默认一轮，`--case-rounds N`对同一内核/参考重复并保存每项结果（不覆盖失败）；所有正向用例继续验证 32/1024/4096（既有明示参考限制除外），不通过改为小包消除失败。
 
 UDP 守护的队列/代次回归在 `router::privacy::tests`、`guard::udp::tests` 与 `inbound::tests`：先占满实际 transport 通道，再撤销 TCP、换网/relay、刷新 TCP/UDP 证据或关闭客户端，恢复等待后旧包不得移交；正常许可仍可发送。挂起 SOCKS 建关联再换网应拒绝并关闭控制连接；过期证据不能提交；两个守护同出口/目标键隔离。它们验证内核移交边界，不证明已提交 OS 数据可撤回，也不证明所有目标公网出口一致。说明文案的浅深色、正常/窄宽度已复用 `guard-protocols` 夹具。
 
 SS/SS2022/SSR 的 `owner_close_cancels_blocked_udp_send` 直接占满256槽上游通道，确认当前线程runtime中的worker已消费业务包并等待发送，再关闭整个app或仅接收端（保留发送端）。不释放队列空间也须100ms内结束，排空只能见原占位包；覆盖普通AEAD/旧流、2022三个kind及SSR五种protocol。它们验证协议worker的关闭传播，不证明历史TUIC握手超时或外网稳定性已修。
 `inbound::tests::closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task` 用真实SOCKS TCP/UDP与测试专用raw pipe串起这条取消链：活动流建立后确认协议消费业务包，再关闭控制连接，不释放上游槽仍须释放下游；回复任务随关联的JoinSet结束，完成句柄随清理轮回收。
-SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒仍可持续下行且该目标保留在连接列表，再隔31秒仍在列，关闭后不再回包，随后双向静默61秒才回收并可重开。alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
+SOCKS闲置关联回归同在 `inbound::tests`：实际TCP/UDP加Tokio暂停/推进/恢复时钟，61秒只淘汰未刷新的目标，92秒仍可持续下行且该目标保留在连接列表，再隔31秒仍在列，关闭后不再回包，随后双向静默61秒才回收并可重开。
+alias分别关闭，共享通道在一个目标空闲后仍能回包；显式关闭最后引用则不受近期活动续期，冻结时钟确保下一包走入口关闭分支而非清理tick；还有共享其他引用的保留检查。
+另测完整guard键独立回收/关闭标记保留、4096关联边界只拒新key、首send失败无新flow/接收任务、失效通道替换后旧任务关闭。
+测试不真实等一分钟，不把主循环常规清理说成独立于阻塞发送的绝对60秒销毁期限。
 
 
-模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。地区筛选不证明公网服务解锁。H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。
+模板服务地区回归位于config/profile_import/subscription/reload/ruleset：确认地区覆盖误名、独立倍率过滤、两个模板、手动节点和relay末跳、旧选择失效、空候选/空范围拒绝、取消托管保留动态参数、旧2.1.8拒绝新模板；check-templates.py使用实际GeoSite检查两模板共67个主机。
+地区筛选不证明公网服务解锁。
+H1 vendor补丁的独立队列容量、原始帧边界与恶意加密peer回归运行 `cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib`，主CI已登记，远端账单/停用状态单列。
+
+**夹具的 UDP 端口不用临时端口段**（2026-12-04 查明 UDP32 首个回包丢失）：macOS 给绑定 `[::]:0` 的 IPv6 通配 UDP 套接字分配临时端口时，不避开 IPv4 UDP 套接字（127.0.0.1 或 0.0.0.0）已占的同号端口，发往 `127.0.0.1:该端口` 的数据报交给 IPv4 那一个。
+xray、mihomo 等 Go 参考端为每个 UDP 关联开的出站套接字就是这种，回包会落到矩阵里别的 UDP 套接字上。
+所以夹具自己的 UDP 套接字（参考端监听、源站、SOCKS UDP 客户端、端口跳跃转发）一律用 `bind_fixture` / `port()` 取 20000–32767，`FixturePortTests` 扫描源码不许再出现绑定 0 号端口。
+剩下的撞号来源（Sluice 自己与其他参考端的临时 UDP 套接字、本机其他程序）无法消除：UDP 超时时用 `lsof` 记下参考端回包端口的全部持有者（`udp-evidence.jsonl` 的 `reply_port_holders`），被共享就记为夹具失败并列出持有者，仍是 FAIL。
+mihomo 参考端设 `DISABLE_LOOPBACK_DETECTOR=1`：它的回环检测只比端口号、不分 TCP/UDP，客户端 TCP 源端口与它某个活着的 UDP 端口同号就拒绝首包。
+证据在 `/tmp/sluice-local-completion/udp32-root-cause/`。
 
 TLS源站阶段证据写入 `tls-origin-evidence.jsonl`：接受处理、握手成功/失败、单调时间、回环peer与处理开始时冻结的case/phase观察标签（不单独证明请求归属）。TUIC错误链区分QUIC握手、认证、TCP开流，原时限不变；历史偶发的根因仍按实际证据结案。
 
@@ -125,13 +185,27 @@ TLS源站阶段证据写入 `tls-origin-evidence.jsonl`：接受处理、握手�
 
 WireGuard的IPv4/IPv6两个独立节点必须使用独立peer密钥与参考服务器，防止旧节点keepalive抢同一服务器endpoint；来源参数隔离回归先红后绿，实际完整矩阵另验。
 
-Go 依赖由 `go.mod` / `go.sum` 固定。SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，子进程使用运行矩阵的 Python；只在启动器内兼容 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。macOS 的系统 libcrypto 是终止进程的兼容桩，须通过 `--ssr-libcrypto /absolute/path/libcrypto.dylib` 显式指定可用的 OpenSSL 共享库；原版 ChaCha20 另需 libsodium，可用 `--ssr-libsodium /absolute/path/libsodium.dylib` 指定。记录库版本/来源与实际摘要，不修改上游协议源码，不自动搜宿主路径。启动器回归用真实 Python 子进程确认选库生效、源文件不变。Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
+Go 依赖由 `go.mod` / `go.sum` 固定。
+SSR 使用原版 shadowsocksrr 的 `b365980a82d7309f4ed368c6bd958ee080cdd37b`，子进程使用运行矩阵的 Python；只在启动器内兼容 `collections.MutableMapping` 和 OpenSSL legacy provider，并显式允许测试用 loopback 目标。
+macOS 的系统 libcrypto 是终止进程的兼容桩，须通过 `--ssr-libcrypto /absolute/path/libcrypto.dylib` 显式指定可用的 OpenSSL 共享库；原版 ChaCha20 另需 libsodium，可用 `--ssr-libsodium /absolute/path/libsodium.dylib` 指定。
+记录库版本/来源与实际摘要，不修改上游协议源码，不自动搜宿主路径。
+启动器回归用真实 Python 子进程确认选库生效、源文件不变。
+Snell v1/v2/v3 使用 Mihomo 独立实现，v4/v5 使用官方二进制。
 
 Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿名trace、version/obfs模式、上传/下载方向、盐/长度帧/正文读取及认证阶段和数字拒绝码；不记密钥、盐、nonce、正文或远端错误文字。客户端drop可以直接取消任务，没有worker-ended日志不能反推成功；UDP的worker错误传播仍需单独定位。帧截断与认证破坏的阶段回归在 `snell::tests::frame_errors_retain_the_read_and_authentication_stage`。
 
-当前固定mihomo参考（build revision `0455d0d28c4526937380505153e65a843d8612e8`）已在不启动Sluice的独立控制中证实合法拆帧缺陷：raw Snell v3客户端随机盐，参考端经受控SOCKS上游拨号；完整加密帧先到再放行拨号时ping/pong成功，若先发18字节认证长度、在预读等待正文时放行拨号、再发原正文，服务端返回Command2/code101，目标收到0字节。两组独立编译控制均复现；原矩阵FAIL保留，不靠合包、延时、缩负载或修改上游代码改PASS。源码的预读取消deadline与AEAD记录读取进度丢失是具体机制证据；仍需健康的独立参考/官方服务端重新验收，并不能据此解释UDP首包或其他协议握手。各批身份和失败前置控制见 `dev-log.md`。
+当前固定mihomo参考（build revision `0455d0d28c4526937380505153e65a843d8612e8`）已在不启动Sluice的独立控制中证实合法拆帧缺陷：raw Snell v3客户端随机盐，参考端经受控SOCKS上游拨号；完整加密帧先到再放行拨号时ping/pong成功，若先发18字节认证长度、在预读等待正文时放行拨号、再发原正文，服务端返回Command2/code101，目标收到0字节。
+两组独立编译控制均复现；原矩阵FAIL保留，不靠合包、延时、缩负载或修改上游代码改PASS。
+源码的预读取消deadline与AEAD记录读取进度丢失是具体机制证据；仍需健康的独立参考/官方服务端重新验收，并不能据此解释UDP首包或其他协议握手。
+各批身份和失败前置控制见 `dev-log.md`。
 
-结果目录须为空，已有证据不会被覆盖。重复探测用 `--filter '^anytls-go$' --udp-rounds 180 --core-log sluice=debug`；每次建立新的 UDP 关联，出现一次失败即失败，不自动重试为 PASS。UDP 负载每关联带独立 nonce，`udp-evidence.jsonl` 固定用例、轮次并记录单调时间、发送、源站地址、回包来源与超时；`echo_received` 只证明收到，`echo_sent` 才证明完整交给源站OS发送，仍不证明对端收到。源站异常、短写或证据写入失败传回主用例，结果标 `failure_kind=fixture`，不得充作协议丢包或PASS。旧 `echo` 在sendto之前记录，仅证明源站收到。只记录回环测试数据。完整矩阵单次通过不等于重复探测稳定。
+结果目录须为空，已有证据不会被覆盖。
+重复探测用 `--filter '^anytls-go$' --udp-rounds 180 --core-log sluice=debug`；每次建立新的 UDP 关联，出现一次失败即失败，不自动重试为 PASS。
+UDP 负载每关联带独立 nonce，`udp-evidence.jsonl` 固定用例、轮次并记录单调时间、发送、源站地址、回包来源与超时；`echo_received` 只证明收到，`echo_sent` 才证明完整交给源站OS发送，仍不证明对端收到。
+源站异常、短写或证据写入失败传回主用例，结果标 `failure_kind=fixture`，不得充作协议丢包或PASS。
+旧 `echo` 在sendto之前记录，仅证明源站收到。
+只记录回环测试数据。
+完整矩阵单次通过不等于重复探测稳定。
 
 真实订阅输入是权限 `0600` 的 URL JSON 数组，输出只写来源编号和节点编号，不写真实 URL、节点名或凭据。每个来源独立缓存并逐节点选择，验证 HTTPS 内容、1 MiB 下载和并发；来源的 `udp=false` 如实保留，不把禁用 UDP 计作成功转发。JSON 出站可另用 sing-box 原始配置对照；其官方版本不接受供应商自定义 AnyTLS `padding_scheme` 时，对照会明确记录去掉该扩展，不能据此声称完整配置被无损转换。测试后停止所属进程、删除私有临时配置，并比较网关 PID/健康、监听、路由和防火墙基线。
 
@@ -143,19 +217,41 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 
 `transport::tests::websocket_commits_short_data_and_pong_over_a_buffered_wire` 用带缓冲的双工流验证短数据与 Ping/Pong 不依赖下一次写入，修复前会确定超时。
 
-`yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。Hysteria v1：`hysteria::peer_tests::relays_tcp_and_fragmented_udp_with_and_without_xplus` 用内存 QUIC 链路和按上游 v1.3.5 `core/cs` 逐字节实现的服务端，验证版本 3 握手、速率字段、TCP 请求、UDP 会话与分片、xplus 混淆；`wrong_auth_and_wrong_obfs_fail` 验证认证失败（含服务端回复后立刻以代码 2 关闭的竞争）和混淆密码不符；`hysteria::parse_tests` 验证原生行、Clash YAML、`hysteria://` 链接和 sing-box 四种写法得到同一个节点，以及端口跳跃、非 udp 的 `protocol` 和缺少速率时的拒绝；`salamander::tests::xplus_matches_the_v1_layout` 按上游 `XPlusObfuscator` 核对混淆格式。与官方 v1.3.5 服务端的真实互通在 CI 的 interop 任务里（`Hysteria1`、`Hy1-Obfs` 节点，`scripts/ci/install-hysteria1.sh` 按发布的 hashes.txt 校验后安装）；该句所属早期批次未运行本机官方服务端；当前H1官方参考结果见本节最新覆盖与开发记录。 `profile_import::tests::template_rules_expand_sub_rules_inline_providers_and_mrs_sets` 覆盖模板规则里的 `SUB-RULE`、inline 规则集和 meta-rules-dat 的 `.mrs`；`rule::tests` 覆盖 `DOMAIN-WILDCARD` 等规则的匹配与回写。
+`yaml_nodes::tests::stream_tls_options_and_udp_policy_survive_every_supported_layer` 覆盖 TCP、WS、HTTPUpgrade、gRPC、XHTTP 的 TLS 参数与 UDP 开关。
+`tuic::tests::memory_peer_verifies_v5_exporter_and_relays_tcp_and_both_udp_modes` 使用内存 QUIC 链路验证 TUIC v5 的 exporter 认证、TCP 和两种 UDP 模式；不涉及本机接管。
+Hysteria v1：`hysteria::peer_tests::relays_tcp_and_fragmented_udp_with_and_without_xplus` 用内存 QUIC 链路和按上游 v1.3.5 `core/cs` 逐字节实现的服务端，验证版本 3 握手、速率字段、TCP 请求、UDP 会话与分片、xplus 混淆；`wrong_auth_and_wrong_obfs_fail` 验证认证失败（含服务端回复后立刻以代码 2 关闭的竞争）和混淆密码不符；`hysteria::parse_tests` 验证原生行、Clash YAML、`hysteria://` 链接和 sing-box 四种写法得到同一个节点，以及端口跳跃、非 udp 的 `protocol` 和缺少速率时的拒绝；`salamander::tests::xplus_matches_the_v1_layout` 按上游 `XPlusObfuscator` 核对混淆格式。
+与官方 v1.3.5 服务端的真实互通在 CI 的 interop 任务里（`Hysteria1`、`Hy1-Obfs` 节点，`scripts/ci/install-hysteria1.sh` 按发布的 hashes.txt 校验后安装）；该句所属早期批次未运行本机官方服务端；当前H1官方参考结果见本节最新覆盖与开发记录。
+`profile_import::tests::template_rules_expand_sub_rules_inline_providers_and_mrs_sets` 覆盖模板规则里的 `SUB-RULE`、inline 规则集和 meta-rules-dat 的 `.mrs`；`rule::tests` 覆盖 `DOMAIN-WILDCARD` 等规则的匹配与回写。
 
-节点与 mihomo 对照：`scripts/ci/node_compat.py <目录> <工作目录> [--baseline scripts/ci/node-compat-baseline.json]`，需要本机安装 mihomo，只用 Python 标准库。每个文件交给 `sluice import-nodes`，同时把 `proxies:` 的每个条目单独交给 `mihomo -t`，再把 mihomo 接受的条目整体载入、从 Unix 套接字读取 `/proxies`，逐节点比较：mihomo 接受而 Sluice 跳过（`skipped`）、Sluice 接受而 mihomo 拒绝（`lenient`）、协议不同（`type`）、`dialer-proxy` 没有变成链路（`chain`）。除了 `scripts/ci/node-compat-corpus.json` 列出的公开文件（`fetch_compat_corpus.py` 下载，含 mihomo 官方 `docs/config.yaml`），总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法，文档地址段，不连接任何地方）。分享链接列表另走一条路：语料目录里的 `*.txt` 和 `scripts/ci/node-compat-links.txt`（按 V2Board、Xboard、SSPanel 常见写法自备的 30 条链接，含 SIP002、旧式 base64 SS、SSR、VMess JSON、VLESS、Trojan、Hysteria v1/v2、TUIC、AnyTLS、SOCKS、HTTP），以及它的 base64 形式（面板常这样返回），由 mihomo 作为文件型 proxy provider 读入，逐节点与 `sluice import-nodes` 比较；mihomo 读不了的链接直接不出现。只忽略了部分参数、节点照常使用的条目（`kept`）不算差异。2026-11-27 首次加入时找到并修复：TUIC 链接写作 `udp_relay_mode` 等带下划线的参数被丢掉（`subscription::tests::share_link_parameters_match_what_mihomo_reads`）；YAML 节点里 mihomo 认作同一键的 `skip_cert_verify` 这类下划线写法被整个跳过（`yaml_nodes::dash_keys`）；Trojan 的 `security=tls` 与 gRPC 的 `mode=gun` 被误报为忽略；不支持的 SS 插件（jls、shadow-tls v2）和传输被报成 `client-fingerprint` 或 `node:invalid`。有基线时只在出现新差异时失败，消失的差异列为已修复；`.github/workflows/node-compat.yml` 每周一和手动触发时用最新的 Homebrew mihomo 运行，产物里的 `baseline-now.json` 用来更新基线。同一工作流先取 mihomo `Meta` 分支源码运行 `scripts/ci/mihomo_options.py --check resources/mihomo-node-options.json`：mihomo 各类节点读取的参数（顶层和各选项表）有任何增减都会失败，在 Sluice 里归类（实现、作为性能参数、或保持“暂不支持”）后用 `--write` 更新文件。2026-11-21 用 mihomo 1.19.34 运行：自备样本 24 个条目全部一致；官方示例 55 个条目中 mihomo 接受 47 个，Sluice 取 22 个，其余 25 个是 Sluice 不支持的协议或选项（tailscale、openvpn、SSR `auth_sha1_v4`、VMess `h2-opts`/`mkcp` 等），记入基线。这次对照修好了文字形式的 VMess/VLESS `uuid`（`vless::tests`）和 VMess `network: http`（`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`，链接写法在 `subscription::tests::to_line_roundtrips`）。
+节点与 mihomo 对照：`scripts/ci/node_compat.py <目录> <工作目录> [--baseline scripts/ci/node-compat-baseline.json]`，需要本机安装 mihomo，只用 Python 标准库。
+每个文件交给 `sluice import-nodes`，同时把 `proxies:` 的每个条目单独交给 `mihomo -t`，再把 mihomo 接受的条目整体载入、从 Unix 套接字读取 `/proxies`，逐节点比较：mihomo 接受而 Sluice 跳过（`skipped`）、Sluice 接受而 mihomo 拒绝（`lenient`）、协议不同（`type`）、`dialer-proxy` 没有变成链路（`chain`）。
+除了 `scripts/ci/node-compat-corpus.json` 列出的公开文件（`fetch_compat_corpus.py` 下载，含 mihomo 官方 `docs/config.yaml`），总会加上 `scripts/ci/node-compat-fixture.yaml`（各协议和传输的典型写法，文档地址段，不连接任何地方）。
+分享链接列表另走一条路：语料目录里的 `*.txt` 和 `scripts/ci/node-compat-links.txt`（按 V2Board、Xboard、SSPanel 常见写法自备的 30 条链接，含 SIP002、旧式 base64 SS、SSR、VMess JSON、VLESS、Trojan、Hysteria v1/v2、TUIC、AnyTLS、SOCKS、HTTP），以及它的 base64 形式（面板常这样返回），由 mihomo 作为文件型 proxy provider 读入，逐节点与 `sluice import-nodes` 比较；mihomo 读不了的链接直接不出现。
+只忽略了部分参数、节点照常使用的条目（`kept`）不算差异。
+2026-11-27 首次加入时找到并修复：TUIC 链接写作 `udp_relay_mode` 等带下划线的参数被丢掉（`subscription::tests::share_link_parameters_match_what_mihomo_reads`）；YAML 节点里 mihomo 认作同一键的 `skip_cert_verify` 这类下划线写法被整个跳过（`yaml_nodes::dash_keys`）；Trojan 的 `security=tls` 与 gRPC 的 `mode=gun` 被误报为忽略；不支持的 SS 插件（jls、shadow-tls v2）和传输被报成 `client-fingerprint` 或 `node:invalid`。
+有基线时只在出现新差异时失败，消失的差异列为已修复；`.github/workflows/node-compat.yml` 每周一和手动触发时用最新的 Homebrew mihomo 运行，产物里的 `baseline-now.json` 用来更新基线。
+同一工作流先取 mihomo `Meta` 分支源码运行 `scripts/ci/mihomo_options.py --check resources/mihomo-node-options.json`：mihomo 各类节点读取的参数（顶层和各选项表）有任何增减都会失败，在 Sluice 里归类（实现、作为性能参数、或保持“暂不支持”）后用 `--write` 更新文件。
+2026-11-21 用 mihomo 1.19.34 运行：自备样本 24 个条目全部一致；官方示例 55 个条目中 mihomo 接受 47 个，Sluice 取 22 个，其余 25 个是 Sluice 不支持的协议或选项（tailscale、openvpn、SSR `auth_sha1_v4`、VMess `h2-opts`/`mkcp` 等），记入基线。
+这次对照修好了文字形式的 VMess/VLESS `uuid`（`vless::tests`）和 VMess `network: http`（`transport::tests::http_header_camouflage_sends_one_request_head_and_drops_one_response_head`、`yaml_nodes::tests::vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line`，链接写法在 `subscription::tests::to_line_roundtrips`）。
 
-节点库：`subscription::tests` 覆盖节点库载入与名称冲突、`use=*`、链路、`[Node Scope]`、provider 节点与 `dialer-proxy` 链路，以及节点库订阅下载失败只算这条订阅的错误；应用侧 `NodeLibraryTests`、`NodeScopeTests`、`NodeLibraryCoreTests` 覆盖增删改、改名同步全部配置、删除影响分析和写入前的内核检查；`NodeLibraryMigrationTests` 与 `NodeLibraryMigrationCoreTests`（真实内核）覆盖升级迁移前后 `sluice route` 一致、已选节点跟着改名、只迁移一次、恢复，以及完整导入转为自定义和转不了时原样保留。智能配置：`profile_import::tests::smart_profiles_show_only_regions_that_have_nodes_and_leave_out_high_rates`、`smart_profiles_hold_up_with_one_node_unknown_names_and_many_nodes`、`smart_profiles_list_the_subscription_entries_they_cannot_use`、`confirmed_exit_regions_place_nodes_whatever_their_names_say`，取消托管 `cancelling_management_of_a_smart_profile_leaves_its_rules_on_every_node`。签名模板与分批推送：`ruleset::tests`。节点改名后的选择：`reload::tests::a_renamed_node_stays_chosen_by_its_server`。`mrs::tests` 覆盖 `.mrs` 域名与 IP 两种格式的读取和损坏文件的拒绝。界面没有截图确认。
+节点库：`subscription::tests` 覆盖节点库载入与名称冲突、`use=*`、链路、`[Node Scope]`、provider 节点与 `dialer-proxy` 链路，以及节点库订阅下载失败只算这条订阅的错误；应用侧 `NodeLibraryTests`、`NodeScopeTests`、`NodeLibraryCoreTests` 覆盖增删改、改名同步全部配置、删除影响分析和写入前的内核检查；`NodeLibraryMigrationTests` 与 `NodeLibraryMigrationCoreTests`（真实内核）覆盖升级迁移前后 `sluice route` 一致、已选节点跟着改名、只迁移一次、恢复，以及完整导入转为自定义和转不了时原样保留。
+智能配置：`profile_import::tests::smart_profiles_show_only_regions_that_have_nodes_and_leave_out_high_rates`、`smart_profiles_hold_up_with_one_node_unknown_names_and_many_nodes`、`smart_profiles_list_the_subscription_entries_they_cannot_use`、`confirmed_exit_regions_place_nodes_whatever_their_names_say`，取消托管 `cancelling_management_of_a_smart_profile_leaves_its_rules_on_every_node`。
+签名模板与分批推送：`ruleset::tests`。
+节点改名后的选择：`reload::tests::a_renamed_node_stays_chosen_by_its_server`。
+`mrs::tests` 覆盖 `.mrs` 域名与 IP 两种格式的读取和损坏文件的拒绝。
+界面没有截图确认。
 
 `router::tests::balance_preview_and_guard_paths_do_not_consume_extra_connections` 验证路由预览、守护健康候选与真实连接不重复消耗轮询；`router::tests::guarded_sticky_sessions_use_the_client_source_address` 验证守护路由按客户端地址保持粘性。
 
 
 
-参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。不能把参考实现丢包通过降低所有用例大小隐藏起来。
+参考服务端边界也须保留：[v2fly 的 Mux 数据报读取上限为 2048 字节](https://github.com/v2fly/v2ray-core/blob/master/common/mux/reader.go)，该参考用例按此测试；Sluice 的 VMess 4096 字节数据报另与 sing-box 验证。
+[Hysteria 官方服务端的 UDP 回复缓冲区](https://github.com/apernet/hysteria/blob/master/core/server/udp.go) 对包含头部后的大包有额外限制；官方参考验证到 3072 字节，4096 字节另与 sing-box 验证。
+不能把参考实现丢包通过降低所有用例大小隐藏起来。
 
-`guard::tests::status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks` 验证守护状态中的节点状态、双栈布尔值和检测进度；`router::guard_tests::manual_checks_follow_watch_rules_and_preserve_the_selected_node` 验证无固定策略的仅验证守护能按当前规则执行手动检查，且不更改节点选择。`EgressGuardTests` 覆盖检测中、状态读取失败、无候选节点，以及模拟系统规则撤销失败与再次成功；不操作本机 pf。`ActionControlsTests` 覆盖隐藏页面与指针移出后的悬停提示清理，`NodePickerTests` 的可选截图覆盖守护页宽窄布局和重复出口的检测结果。
+`guard::tests::status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks` 验证守护状态中的节点状态、双栈布尔值和检测进度；`router::guard_tests::manual_checks_follow_watch_rules_and_preserve_the_selected_node` 验证无固定策略的仅验证守护能按当前规则执行手动检查，且不更改节点选择。
+`EgressGuardTests` 覆盖检测中、状态读取失败、无候选节点，以及模拟系统规则撤销失败与再次成功；不操作本机 pf。
+`ActionControlsTests` 覆盖隐藏页面与指针移出后的悬停提示清理，`NodePickerTests` 的可选截图覆盖守护页宽窄布局和重复出口的检测结果。
 
 
 ## 2. 执行环境与本地夹具
@@ -170,7 +266,15 @@ Snell TCP故障可用 `--core-log 'sluice=info,sluice::snell=debug'` 查看匿�
 - 虚拟机只有一块 NAT 虚拟网卡：Wi-Fi 换网、SSID、真实休眠唤醒和 Network Extension 仍要真机。
 - 虚拟机的 NAT 流量经过宿主机的路由表，宿主机开着代理的增强模式时会被它接管（DNS 返回 fake IP，直连 1.1.1.1、8.8.8.8 不通）。所以 T-86 的配置以虚拟机 DHCP 给的 DNS（192.168.64.1）作上游，fake IP 段用 100.100.0.0/16，跳过加密 DNS 与按 IP 访问，ping 宿主机的局域网地址；每项隧道检查先在 root 单进程跑一遍，只在降权时失败的才算失败。不要用 Tart 的桥接网络：桥接到宿主机正在用的网卡时，宿主机会断网。
 
-`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、连续悬停 1.5 秒后显示完整说明、等待期间刷新不重新计时、换按钮后重新等待、禁用控件仍能显示提示、空提示不创建窗口，以及提示不拦截点击、控件移除后清理。另用浅色与深色的多行说明和长列表检查提示窗口高度，并反复显示、更新和关闭提示以验证短说明不换行、原生浮窗没有 hosting-controller 布局约束反馈。离开控件、关闭窗口、应用失活或移除控件均取消未显示的提示。`NodePickerTests` 验证取消或替换选择后清除规则选中说明，以及迟到的查询不恢复旧选择。`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。 本轮相关 Swift 回归共 38 项通过，浅色、深色的完整说明、短说明及 18 行清单截图均已检查。`MenuBarBridgeTests` · `testHelperAppearanceNotificationsDoNotStartARedrawLoop` 使用独立 PID 的 Mach 端口启动辅助进程，更新速度与模式并检查其 CPU 时间；图像赋值引起的外观通知不得清空缓存并反复重绘。相同隔离夹具下，修复前静置 CPU 为 97–98%，修复后为 0.0%；本轮不修改系统代理、Helper 或 TUN。
+`ActionControlsTests` 验证工具栏窄→宽→窄切换时文字自动收起与恢复、按钮不越界、连续悬停 1.5 秒后显示完整说明、等待期间刷新不重新计时、换按钮后重新等待、禁用控件仍能显示提示、空提示不创建窗口，以及提示不拦截点击、控件移除后清理。
+另用浅色与深色的多行说明和长列表检查提示窗口高度，并反复显示、更新和关闭提示以验证短说明不换行、原生浮窗没有 hosting-controller 布局约束反馈。
+离开控件、关闭窗口、应用失活或移除控件均取消未显示的提示。
+`NodePickerTests` 验证取消或替换选择后清除规则选中说明，以及迟到的查询不恢复旧选择。
+`NodesLayoutTests` 覆盖节点页宽窄布局及各页面最小宽度，`ConfigLayoutTests` 覆盖长配置编辑器布局。
+共用实现：`apps/macos/Sources/SluiceApp/ActionControls.swift` · `AdaptiveToolbar`、`ActionHelpPresenter`。
+本轮相关 Swift 回归共 38 项通过，浅色、深色的完整说明、短说明及 18 行清单截图均已检查。
+`MenuBarBridgeTests` · `testHelperAppearanceNotificationsDoNotStartARedrawLoop` 使用独立 PID 的 Mach 端口启动辅助进程，更新速度与模式并检查其 CPU 时间；图像赋值引起的外观通知不得清空缓存并反复重绘。
+相同隔离夹具下，修复前静置 CPU 为 97–98%，修复后为 0.0%；本轮不修改系统代理、Helper 或 TUN。
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
 - 本地只用 DIRECT/REJECT 出站、loopback、`python3 -m http.server 18080 --bind 127.0.0.1 --directory <临时目录>` 和 `file://` 订阅；HTTP API 请求显式使用 `curl --noproxy '*'`，避免环境代理。配置、日志、证书与导出文件放临时目录；测试不得改动个人配置。依赖安装/构建联网不计入用例“需外网”。
@@ -201,11 +305,18 @@ FINAL,REJECT
 
 部署预检入口为 `scripts/network-lab/preflight.py <隔离配置.json>`：默认只生成依赖、拓扑和 root-owned marker 的可审阅计划，不联网；`--apply` 仅通过 SSH 读取两端实际状态，不安装依赖、不创建 marker、不改网桥、地址、路由或 forwarding。预检核对独立管理路径、数据路由、IPv4/IPv6 forwarding、原始 qdisc、服务/控制端口冲突、内核摘要与现存会话；失败须先完成隔离 guest 配置。生成的 marker 脚本只能在明确指定的专用 guest 上显式执行。预检通过不代表故障矩阵通过。
 
-控制器在 `scripts/network-lab/lab.py`，配置示例为同目录 `example.json`。默认 dry-run，`plan` 不连接 SSH、不改网络。`python3 -I scripts/network-lab/lab.py <隔离配置.json> matrix --apply --core target/release/sluice --output <临时结果.json>` 才运行两份配置的场景矩阵：最简，以及本轮涉及的守护/脚本/模块同时开启（不是全部产品功能）。场景为 baseline、断网、DNS 超时/劫持、20% 丢包、200 ms 延迟、1280 MTU、只通告路由不通告前缀、HTTP 强制门户。每个用例先在 baseline 启动内核并取得 `core_ready` 检查点，再施加故障并确认 `fault_observed`，最后在同一个运行中的内核恢复 baseline 并确认业务恢复；不能先断网再把启动失败当作运行中故障验收。
+控制器在 `scripts/network-lab/lab.py`，配置示例为同目录 `example.json`。
+默认 dry-run，`plan` 不连接 SSH、不改网络。
+`python3 -I scripts/network-lab/lab.py <隔离配置.json> matrix --apply --core target/release/sluice --output <临时结果.json>` 才运行两份配置的场景矩阵：最简，以及本轮涉及的守护/脚本/模块同时开启（不是全部产品功能）。
+场景为 baseline、断网、DNS 超时/劫持、20% 丢包、200 ms 延迟、1280 MTU、只通告路由不通告前缀、HTTP 强制门户。
+每个用例先在 baseline 启动内核并取得 `core_ready` 检查点，再施加故障并确认 `fault_observed`，最后在同一个运行中的内核恢复 baseline 并确认业务恢复；不能先断网再把启动失败当作运行中故障验收。
 
 先准备专用 Linux 路由器和独立 macOS 测试机，两者必须有独立管理通道。macOS 的数据接口只连路由器 LAN，默认网关为配置的 gateway；不得桥接宿主机正在使用的网卡。Linux 需已启用 IPv4/IPv6 转发并安装 `ip`、`tc`、`nft`、`dnsmasq`、`radvd`，LAN 是无其他业务、无自定义 qdisc 的专用接口。控制器不安装软件、不配置宿主桥接、不修改路由器上联网卡/默认路由或全局防火墙。
 
-两端的 `/etc/sluice-network-lab.json` 必须为 root 所有且非组/其他人可写的普通文件。路由器标记为 `{"role":"router","interface":"eth1","wan":"eth0"}`；macOS 标记为 `{"role":"client","interface":"en1","service":"Lab","core":"/opt/sluice-lab/sluice","uid":501}`，与实际配置一致。测试内核为 root 所有不可由普通用户改写、摘要与本地 `--core` 一致；客户端已有 Sluice 进程时拒绝操作。示例里的文档网段、接口名与 DNS 均为占位，须在隔离拓扑中配置后使用。
+两端的 `/etc/sluice-network-lab.json` 必须为 root 所有且非组/其他人可写的普通文件。
+路由器标记为 `{"role":"router","interface":"eth1","wan":"eth0"}`；macOS 标记为 `{"role":"client","interface":"en1","service":"Lab","core":"/opt/sluice-lab/sluice","uid":501}`，与实际配置一致。
+测试内核为 root 所有不可由普通用户改写、摘要与本地 `--core` 一致；客户端已有 Sluice 进程时拒绝操作。
+示例里的文档网段、接口名与 DNS 均为占位，须在隔离拓扑中配置后使用。
 
 控制器读取真实接口、qdisc、防火墙，客户端核对 DNS 回答、IPv6 地址/路由器和经真实内核的 HTTP 正文/门户重定向，再通过检查点允许撤回故障；不能把“命令返回成功”当验收。`prepare` 保存原 MTU/链路及本次新增地址归属，手动后续操作需同一 `--session`；异常先撤故障再收客户端，恢复失败保留归属记录。输出的 passed 只代表实际跑过的矩阵；Python mock/生成器测试不代表 Linux/NE 实测。无专用拓扑时该矩阵仍为待执行。
 
@@ -237,14 +348,18 @@ FINAL,REJECT
 | T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，DNS 指向 `198.18.0.2`；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/Views.swift` `MainView.topPills` |  |
 | T-14 | 增强模式下验证不走系统代理的程序 | TCP、UDP、fake-IP DNS 和域名规则生效；Sluice 自身连接不回环 | 否 | `src/tun.rs` |  |
 | T-15 | 有可用 IPv6（有路由器，且有链路本地以外的地址）的网络开启增强模式 | 额外捕获 `::/1`、`8000::/1`，隧道带 `fdfe:dcba:9876::1`；AAAA 为空；直连 IPv6 地址经过 Sluice；“内核实际状态”的 IPv6 为“经隧道” | 是 | `src/ipv6net.rs` · `usable`<br>`src/sysnet.rs` · `Ipv6Routes::follow` |  |
-| T-16 | 增强模式运行中强制结束内核，再次启动 | 下次启动从 `/var/tmp/sluice-dns-backup` 恢复 DNS | 否 | `src/sysnet.rs` |  |
+| T-16 | 增强模式运行中强制结束内核，再次启动 | 系统 DNS 的临时键随进程消失，DNS 立即回到网络自己的设置；旧版本留下的 `/var/tmp/sluice-dns-backup` 仍在下次启动时恢复 | 否 | `src/sysnet.rs` |  |
 | T-17 | 增强模式下睡眠、唤醒，切换 Wi-Fi 和有线 | 休眠前后系统代理和增强模式一直保持（唤醒后立即访问网页，请求页里没有直连、出口不是真实 IP）；唤醒回到同一网络时增强模式不重启，换网后重启并恢复流量，不残留错误路由；全程不弹窗；通知列表里没有订阅、规则集、数据库的更新失败，没有“出口检测失败”，网络 30 秒内恢复时也没有“网络不可用/已恢复”；日志有 `network connected (generation N, after sleep)` 和随后的 `network online`，过期资源在其后各下载一次 | 否 | `apps/macos/Sources/SluiceApp/Core+SystemProxy.swift` `Core.systemWillSleep` `Core.systemDidWake` `Core.networkEnvironmentChanged`<br>`apps/macos/Sources/SluiceApp/SluiceApp.swift` · `SleepPaths.isNewNetwork` |  |
 | T-18 | 已签名构建启用 Network Extension 模式 | 系统扩展批准、VPN 配置建立和断开正常；ICMP 可用 | 否 | `apps/macos/Sources/SluiceApp/NetworkExtensionController.swift` `NetworkExtensionController` |  |
 | T-19 | 连着另一个全局 VPN（公司 VPN 或其他代理的 Network Extension）时开启增强模式，再先后反过来启动一次 | 两种顺序下 Sluice 自身连接都走物理网卡（`lsof` 看本端地址）；`direct, interface=<VPN 的 utun>, dns-follow-interface=true` 的策略经该 VPN 访问内网并用它的 DNS；退出后限定该网卡的默认路由被删除 | 否 | `src/policy.rs` `physical_network`<br>`src/direct.rs` `BoundDirect`<br>`src/sysnet.rs` `ensure_bound_scoped_default` |  |
 
-地址冲突的离线测试：`EnhancedModePreflightTests` 覆盖默认/自定义 fake-IP 网段、地址归一化和接口识别；`TakeoverLifecycleTests` 在模拟系统边界下验证冲突前不安装辅助程序、不保存配置、不切换系统代理，并保留正在运行的普通内核及 PID。测试不创建真实 TUN、不改动本机网络。源码：`apps/macos/Sources/SluiceApp/EnhancedModePreflight.swift` · `EnhancedModePreflight.conflict`，`apps/macos/Sources/SluiceApp/Core+Profiles.swift` · `Core.changeTakeover`。
+地址冲突的离线测试：`EnhancedModePreflightTests` 覆盖默认/自定义 fake-IP 网段、地址归一化和接口识别；`TakeoverLifecycleTests` 在模拟系统边界下验证冲突前不安装辅助程序、不保存配置、不切换系统代理，并保留正在运行的普通内核及 PID。
+测试不创建真实 TUN、不改动本机网络。
+源码：`apps/macos/Sources/SluiceApp/EnhancedModePreflight.swift` · `EnhancedModePreflight.conflict`，`apps/macos/Sources/SluiceApp/Core+Profiles.swift` · `Core.changeTakeover`。
 
-事件提示的离线测试：`NoticeCatalogTests` 检查每个问题代码在内核、`resources/problem-codes.txt` 与目录三处一致、每条文案符合 design-language“Copy → Notices”，并覆盖订阅无节点、动作失败取内核原因、命令行 `@problem` 行和网络未恢复；`AppEventsTests` 覆盖历史容量、合并、未读、清除、内核问题按状态同步与“已恢复”、延迟执行操作和小窗口布局；`ProblemNoticeTests`、`SleepWakeTests` 验证普通失败仅入事件、日志行不生成事件、网络未恢复仍弹窗、休眠不弹窗；`HelperPromptTests`、`ReportCenterTests` 验证辅助程序修复只触发一次、取消后不追问及崩溃报告等待用户点击，后台更新不会自动打开窗口。内核侧 `problem::tests` 验证分类只看类型（最内层 `Cause`、HTTP 状态、I/O、TLS）、分区整体替换后旧问题消失、配置问题带缓存日期。源码：`src/problem.rs` · `Code`、`classify`、`Board`、`of_config`，`apps/macos/Sources/SluiceApp/NoticeCatalog.swift` · `NoticeCatalog`，`apps/macos/Sources/SluiceApp/AppEvents.swift` · `AppEvents.sync`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.report`、`Core.fail`。
+事件提示的离线测试：`NoticeCatalogTests` 检查每个问题代码在内核、`resources/problem-codes.txt` 与目录三处一致、每条文案符合 design-language“Copy → Notices”，并覆盖订阅无节点、动作失败取内核原因、命令行 `@problem` 行和网络未恢复；`AppEventsTests` 覆盖历史容量、合并、未读、清除、内核问题按状态同步与“已恢复”、延迟执行操作和小窗口布局；`ProblemNoticeTests`、`SleepWakeTests` 验证普通失败仅入事件、日志行不生成事件、网络未恢复仍弹窗、休眠不弹窗；`HelperPromptTests`、`ReportCenterTests` 验证辅助程序修复只触发一次、取消后不追问及崩溃报告等待用户点击，后台更新不会自动打开窗口。
+内核侧 `problem::tests` 验证分类只看类型（最内层 `Cause`、HTTP 状态、I/O、TLS）、分区整体替换后旧问题消失、配置问题带缓存日期。
+源码：`src/problem.rs` · `Code`、`classify`、`Board`、`of_config`，`apps/macos/Sources/SluiceApp/NoticeCatalog.swift` · `NoticeCatalog`，`apps/macos/Sources/SluiceApp/AppEvents.swift` · `AppEvents.sync`，`apps/macos/Sources/SluiceApp/Core.swift` · `Core.report`、`Core.fail`。
 
 ### 应用、菜单栏与更新
 
@@ -332,18 +447,27 @@ FINAL,REJECT
 | T-86 | 自动执行：`scripts/vm/run-t86.sh`（本机虚拟机，见第 2 节）。安装协议 9 的辅助程序，用户自己的配置开启增强模式（开着断网保护）；`ps -o user,group,pid,ppid,command -ax \| grep 'sluice run'`；访问网页、ping 一个外网地址、用 `hping3 --icmp-ts` 发一次 Timestamp 查询；查看“内核实际状态”；再 `sudo kill -9` 内核本体（子进程），之后另做一次 `sudo kill -9` netops；最后正常停止 | 两个进程：`run --as-owner` 为 root，`run --netops-child` 为当前用户、组为 1397506885；网页正常，局域网地址的 DNS 上游可用（降权内核的出站套接字由 netops 建立），断网保护下 Sluice 自己的连接不被拦，当前用户、root（`sudo curl`）和系统账户（`sudo -u nobody curl`）绑定网卡的直连都被拒绝；Timestamp 查询有回应；“权限”为 user，进程识别能看到 root 的系统服务；杀掉内核本体后 netops 恢复 DNS（`scutil --dns` 不再指向 fake IP）和路由并退出，杀掉 netops 后内核本体随即退出；`core.log` 里有 `sluice netops:` 的恢复记录 | 是 | `src/privileged.rs` · `prepare`、`split`（netops 的有效组）、`become_user`、`serve`、`serve_sockets`、`egress_socket`、`Ledger::undo`<br>`src/util.rs` · `egress_socket`<br>`src/sysnet.rs` · `journal`<br>`src/process.rs` · `Query`、`answer`<br>`apps/macos/Sources/SluiceHelper/KillSwitch.swift` · `KillSwitch.rules`、`TunnelOwner.core` |  |
 | T-87 | 自动执行：`scripts/vm/run-t86.sh --test ipv6`（本机虚拟机）。手动配置虚拟机网卡的 IPv6，用 `ifconfig` 去掉、加回地址，造出“有路由没地址”“可用”“完全没有”三种网络，开着增强模式依次切换；让地址在 10 秒内出现又消失一次；另用 `ipv6 = false` 的配置在有 IPv6 的网络上开启 | 有路由没地址、完全没有时：IPv6 为“已阻断”，两段是隧道上的阻断路由，隧道只有 `fe80::1`，除回环外没有网卡带链路本地以外的 IPv6 地址，连微信 IPv6 服务器的 TCP 与 UDP 在 200 ms 内得到 `EHOSTUNREACH`；地址出现约 10 秒后改为“经隧道”（两段指向隧道，隧道带 `fdfe:dcba:9876::1`，有限定 en0 的 IPv6 默认路由）；地址消失后 6 秒内恢复阻断并删去这些；短暂出现的地址不改变状态；`ipv6 = false` 时有 IPv6 也阻断；切换过程中连续采样两个 IPv6 半区，始终指向隧道；成功后不留临时 `/2` 阻断，停止后不留 IPv6 路由；netops 没有拒绝命令 | 是 | `src/ipv6net.rs` · `usable`、`Tracker`<br>`src/sysnet.rs` · `Ipv6Routes`、`reconcile_ipv6`<br>`src/privileged.rs` · `check`<br>`scripts/vm/ipv6.sh` |  |
 | T-88 | 隔离内核的 HTTPS/SVCB、STUN 与回环 SOCKS UDP 夹具；`scripts/vm/run-t86.sh --test privacy`。公网/专用机另核对启用 ECH 的浏览器与 HTTP/3 | ECH 默认关闭；开启后仅经原守护出口查询，保留 ECH、不下发真实地址 hints；失败无物理 DNS 补查，跨域/别名及解密主机安全回退。UDP 三次采样匹配 TCP，错配/旧代次/过期不发送，后续 STUN 不能借 QUIC 流发出；旧配置/未知内核/窄窗口/浅深色可用。VM 抓包无守护域名 DNS 外发，HTTP-only 节点 QUIC 被拒绝；空范围重载后全局只剩 DIRECT，API 拒绝选择范围外节点，撤回配置后恢复 | 是（离线夹具与 VM）；公网浏览器待验 | `src/dns/https.rs`、`src/guard/udp.rs`、`src/router/privacy.rs`、`GuardPrivacyTests`、页面快照 |  |
+| T-89 | 自动执行：`scripts/vm/run-t86.sh --test logvault`（本机虚拟机）。以 root 运行 Helper，预置不同年龄的归档与旧版 `core.previous.log`，经 `SluiceHelper client log` 写入，再以普通用户和 root 删除 | 72 小时内归档保留、超过 7 天删除、各流各管；10 MB 切出有效 gzip；目录与当前文件 `sappnd`、归档 `schg`；`rm -rf`、`sudo rm -rf`、`sudo mv`、root 清空当前文件都失败；Helper 启动的内核写入日志库 | 否 | `apps/macos/Sources/SluiceHelper/LogVault.swift` | 12-05 虚拟机 25 项通过 |
+| T-90 | 自动执行：`scripts/vm/run-t86.sh --test captive`（本机虚拟机；`SLUICE_VM_EXTRA_CORES="sluice-2.1.8=<路径>"` 加旧内核对照）。en0 别名地址上的假认证网络（`scripts/vm/captive/fakeportal.swift`）接管全部域名并返回登录页，服务 DNS 指向它；`scopedprobe` 像系统检测一样把连接绑在 en0 上 | 不开 Sluice 与开增强模式时，绑 en0 的检测都到达认证页；未限定的查询仍经 Sluice；en0 的限定解析器不是隧道 DNS | 否 | `src/sysnet.rs`（`TUNNEL_DNS_KEY`）、`src/privileged.rs` | 12-05 虚拟机：修复后通过；2.1.8 对照 16 秒超时（复现）。虚拟机是有线网卡，系统自己的 Wi-Fi 认证检测与弹窗要专用机或用户确认 |
 
 ### JavaScript 脚本
 
-自动测试不依赖回环套接字：`src/script/mod.rs` · `tests`、`phase_two_tests`、`boundary_tests`、`capability_limit_tests` 验证严格参数/引用、首次 `$done`、异常（含未处理 Promise）、超时和内存炸弹后恢复、Realm 隔离、存储的作用域/持久化/1 MiB 单键与 16 MiB 总上限、64 个定时器/20 个 HTTP 回调、200 并发/满队列、取消执行、cron 固定时钟及通知防递归。`tests/fixtures/scripts/` 是本仓库原创的客户端检测、嵌套回调/Promise、JSON 改写、存储、DNS 与通知样例。
+自动测试不依赖回环套接字：`src/script/mod.rs` · `tests`、`phase_two_tests`、`boundary_tests`、`capability_limit_tests` 验证严格参数/引用、首次 `$done`、异常（含未处理 Promise）、超时和内存炸弹后恢复、Realm 隔离、存储的作用域/持久化/1 MiB 单键与 16 MiB 总上限、64 个定时器/20 个 HTTP 回调、200 并发/满队列、取消执行、cron 固定时钟及通知防递归。
+`tests/fixtures/scripts/` 是本仓库原创的客户端检测、嵌套回调/Promise、JSON 改写、存储、DNS 与通知样例。
 
-`src/mitm_script.rs` · `tests`、`integration_tests` 使用内存正文和 `tokio::io::duplex` 验证 URL/头/正文顺序、模拟响应、gzip、超限原样继续、二进制/多值头、非法返回不产生部分修改、内部请求跳过及 abort 关闭连接并保留记录。`src/script/http_client.rs` · `tests::script_http_client_routes_internal_callbacks_and_validates_policies_without_sockets` 验证真实 HTTP/1.1 回调、JSON POST、策略组、Cookie、原域名与 no-resolve 分流、内部标记和本地/无效策略拒绝；`cookie_tests` 验证 Cookie 的主机/路径/Secure/到期限制。只有出站流替换成内存流，没有访问本机 HTTP 服务。
+`src/mitm_script.rs` · `tests`、`integration_tests` 使用内存正文和 `tokio::io::duplex` 验证 URL/头/正文顺序、模拟响应、gzip、超限原样继续、二进制/多值头、非法返回不产生部分修改、内部请求跳过及 abort 关闭连接并保留记录。
+`src/script/http_client.rs` · `tests::script_http_client_routes_internal_callbacks_and_validates_policies_without_sockets` 验证真实 HTTP/1.1 回调、JSON POST、策略组、Cookie、原域名与 no-resolve 分流、内部标记和本地/无效策略拒绝；`cookie_tests` 验证 Cookie 的主机/路径/Secure/到期限制。
+只有出站流替换成内存流，没有访问本机 HTTP 服务。
 
-`src/dns.rs` · `script_tests::script_dns_addresses_cache_only_with_ttl_and_internal_queries_bypass` 验证 DNS 线包、显式 TTL 缓存、无 TTL 不缓存及引导/节点/内部排除条件；返回地址、上游与 `{}` 的类型和排他性另由 `src/script/mod.rs` · `phase_two_tests::script_dns_answers_are_exclusive_and_typed_and_cron_uses_fixed_clock` 验证。`src/api.rs` · `script_tests::script_api_lists_runs_and_disables_cron_over_a_duplex_stream` 验证列表、缓冲通知、POST 鉴权、手动执行、开关及 404/409。模块前置顺序、路径重定位与远程本地文件拒绝见 `src/module.rs` · `script_tests`；Surge 风格脚本/Host/SCRIPT 与路径、generic/webview 拒绝见 `src/profile_import.rs` · `script_tests`。
+`src/dns.rs` · `script_tests::script_dns_addresses_cache_only_with_ttl_and_internal_queries_bypass` 验证 DNS 线包、显式 TTL 缓存、无 TTL 不缓存及引导/节点/内部排除条件；返回地址、上游与 `{}` 的类型和排他性另由 `src/script/mod.rs` · `phase_two_tests::script_dns_answers_are_exclusive_and_typed_and_cron_uses_fixed_clock` 验证。
+`src/api.rs` · `script_tests::script_api_lists_runs_and_disables_cron_over_a_duplex_stream` 验证列表、缓冲通知、POST 鉴权、手动执行、开关及 404/409。
+模块前置顺序、路径重定位与远程本地文件拒绝见 `src/module.rs` · `script_tests`；Surge 风格脚本/Host/SCRIPT 与路径、generic/webview 拒绝见 `src/profile_import.rs` · `script_tests`。
 
 应用的 `ScriptTests` 验证保留引用参数的配置编辑、状态与 HTTP 执行记录解码、旧内核兼容、通知 SSE/缓冲去重、只允许用户点击打开 Web 链接，以及命令面板的 cron 状态筛选；相关 `ModuleConfigTests`、`CommandPaletteTests`、`HTTPExchangeTests` 一起运行。不申请系统通知权限、不运行应用、不写用户 Library。
 
-复现：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint`（本机已知回环测试见 development）；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。Swift：`swift build`、`swift test --filter 'ScriptTests|CommandPaletteTests|ModuleConfigTests|HTTPExchangeTests'`。NE 只编译/链接：先按 macOS 14 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
+复现：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint`（本机已知回环测试见 development）；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。
+Swift：`swift build`、`swift test --filter 'ScriptTests|CommandPaletteTests|ModuleConfigTests|HTTPExchangeTests'`。
+NE 只编译/链接：先按 macOS 14 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
 
 以下运行边界仍须在满足本节网络前提的真机上验证，自动测试和链接成功不代表已经执行：
 
@@ -362,7 +486,7 @@ FINAL,REJECT
 - Codex 账号扩展的正式下载源部署、真实 OAuth、钥匙串授权、真实账号用量，以及跨账号重启桌面后的实际登录与原会话续接。保留文件的离线测试不能证明原对话在另一个账号下可继续，也不能证明云端历史可用。
 
 - Network Extension 的签名激活、真实 VPN 路由、与其他 VPN 共存，以及睡眠和唤醒后的行为。
-- 出口守护的断网保护（pf 规则与 `user` 匹配）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；本地测试只覆盖规则文本、配置解析、出口判定和路由选择。
+- 出口守护的断网保护（pf 规则与 `user` 匹配）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；已有证据包括规则/判定测试及部分 Helper 虚拟机场景，不能替代专用机保护连续性和原生 NE 验收；具体结果按源码批次见开发记录。
 - 与 Cloudflare 真实设备账号的 MASQUE 互通；通用 CONNECT-IP / mTLS 测试不能证明某个厂商账户服务兼容。旧版 Snell v1/v2/v3 的官方历史安装包未取得，使用独立 Mihomo 服务端验证，不标为官方二进制验证。
 - QUIC v2 的原生终结和 ECH 隐藏的 SNI；MITM 不会绕过 ECH。
 - 与其他代理客户端的同机速度、稳定性和功耗对比。
@@ -371,6 +495,8 @@ FINAL,REJECT
 ## 5. 开发机：测试命令、约束、环境的坑与代码审查
 
 ### 测试命令
+
+本节包含不同环境的入口，不是本机可无条件执行的清单。启动真实内核、Helper、TUN 的条目只在 VM/专用机执行；日常 Mac 的选定 Swift 检查按 `release.md` 0.2 排除真实内核测试组。普通单元与静态检查可按任务范围运行。
 
 - 提交前跑与改动相关的测试，常用命令见 `AGENTS.md`“构建与测试”。性能对比 `python3 -I scripts/perf-check.py`（基线在 `scripts/perf-baseline.json`），长时间运行 `cargo bench --bench soak -- --minutes <分钟>`（只用 127.0.0.1；跑长的时候把 `soak` 二进制复制到临时目录单独运行，避免占住 Cargo 的构建锁）。
 - 导入与节点库相关的内核测试：`cargo test --lib -- profile_import subscription:: yaml_nodes rule:: config:: dns::tests mrs:: geosite ruleset::tests::templ reload::tests::a_renamed hysteria salamander tuic`；应用 `swift test --filter 'NodeLibrary|NodeScope|SubscriptionSkipped|PolicyGroupNote'`。
@@ -403,7 +529,6 @@ FINAL,REJECT
 
 ### 代码审查
 
-- 2026-11-21–25 用 codex CLI 按 `.codex-brief/review/shards.txt` 把源码分 28 片做了全量只读审查，发现都已核实处理；脚本与报告在 `.codex-brief/`（被 `.gitignore` 忽略，只在本机）。未修的发现以 `.codex-brief/review/deferred.md` 为准，只剩需要真机或真实服务端验证的条目。
-- **CLI 历史标记**：`review/last-reviewed` 仍是 `3ab1c6b`，不能当作本轮进度。2026-11-27 先人工审了 `3ab1c6b..53b7b8d` 的高风险部分；后续批次见开发记录。本轮补查剩余业务与任务路径，具体范围见 `dev-log.md`；未运行旧 CLI 分片，也没有伪造其完成标记。
-- **codex CLI**：ChatGPT.app 自带一份（`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`，2026-11-27 为 0.171），`run.sh`、`diff.sh` 先找 PATH 里的 `codex`，没有就用它。`diff.sh` 按 `JOBS`（默认 4）并行跑分片。2026-11-27 对 `3ab1c6b` 以来的改动分出 33 片，33 片同时启动后很快用完账号额度，只审完 D16、D28、D33（无发现）；用户决定先不跑，太费额度。以后继续：`JOBS=2 zsh .codex-brief/review/diff.sh 3ab1c6b`（已完成的分片会跳过）。
-- 方法不变：按约 4 千行分块，界面、展示、CI 脚本、网站、打包看正确性，内核、服务端、Helper、Tunnel、菜单 IPC 还要看安全边界；每条发现读代码核实后再改，改完跑相关测试，并和审查开始前的提交对比失败清单。
+按本次任务的模块、数据与权限边界审查，再核对相关回归；不要默认重新启动历史全仓分片。界面、网站和构建脚本关注正确性，内核、服务端、Helper、NE 与 IPC 还要核对身份、输入、资源与收尾边界。每条发现先读代码确认，不把工具猜测直接改成代码或结论。
+
+2026-11 的旧 CLI 分片、`last-reviewed` 标记和被忽略的 `.codex-brief/` 仅为历史执行材料，可能不在当前机器上；不能作为当前未修项的所有者或完成证明。未修问题统一在 `architecture.md` 7.2，安排与恢复条件在 `development.md`，历史批次见 `dev-log.md`。没有新证据时不自动重跑高消耗分片；并发和外部执行按 `engineering.md` 第 13 节。

@@ -15,6 +15,14 @@ browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (
 | `sluice-account` | Email + key accounts: codes, keys, sessions, devices, notices, licenses and orders, app crash/diagnostics reports, the shared egress guard presets, and the admin analytics. Listens on localhost. |
 | `sluice-gateway` | The only public listener: serves the site and DMGs, forwards `/api/*`, limits per IP, caps bodies at 16 KB (8 MB for `POST /api/v1/reports`) with a 30-second total body reception deadline, adds request IDs and security headers (CSP, HSTS, `nosniff`, frame denial). Optional HTTPS. |
 
+<!-- toc -->
+- [Run locally](#run-locally)
+- [Configuration](#configuration)
+- [Correctness and lifecycle](#correctness-and-lifecycle)
+- [Production checklist](#production-checklist)
+- [Tests](#tests)
+<!-- /toc -->
+
 ## Run locally
 
 ```bash
@@ -38,6 +46,9 @@ account service's log. The website notices the gateway and stops using demo mode
 | `SERVER_SECRET` | random per start | At least 32 characters. Keys the MACs of codes and tokens; changing it ends every session. Required in production. |
 | `SMTP_URL` | empty (log only) | `smtps://user:pass@smtp.example.com:465`, or `smtp://…:587` for STARTTLS. |
 | `MAIL_FROM` | `Sluice <no-reply@sluice.top>` | |
+| `LICENSE_SIGNING_KEY` | random per start (development only) | Stable base64 32-byte Ed25519 seed in production. Changing it invalidates license tokens already verified by shipped app keys. |
+| `ADMIN_EMAILS` | empty | Comma-separated administrator emails; keep the service and deployment configuration aligned. |
+| `TRIAL_DAYS` | `14` | Trial duration; account-device trial markers prevent reuse. |
 | `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development. |
 | `GUARD_SEED` | `/srv/website/…` (Compose), `/srv/sluice/website/…` (systemd), then `../website/guard/presets.json` | The egress guard preset seed merged at every start: new entries are added, entries it retires are retired, an admin's decisions are kept. While the list is empty, `GET /v1/guard/presets` answers 503 so installations keep their copy. |
 
@@ -74,6 +85,10 @@ Key replacement rechecks the authenticated key snapshot, enabled account and (fo
 Account IDs come from a transactional, persistent high-water mark. Migration seeds it from accounts and historical trial-device markers, so deleting and recreating even the last account cannot restart a Mac’s trial.
 
 Reported guard hosts remain pending for admin approval regardless of device count. The console’s “守护主机审核” page approves or rejects them through the existing guard admin API; three installation IDs are only a review signal. Previously published hosts are preserved.
+
+## Correctness and lifecycle
+
+The guarantees above describe server implementation, not a fresh production verification. Full request/response fields belong to [AUTH.md](../website/AUTH.md); production migration, backup and restart steps belong to the [upgrade guide](../deploy/UPGRADE-GUIDE.zh.md).
 
 ## Production checklist
 

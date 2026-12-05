@@ -1,6 +1,6 @@
 # 发布流程
 
-当前发布版本为 `2.1.8`。从本次流程调整起，只构建、签名和发布 Apple 芯片与 Intel 两种安装包；不再生成或上传通用 DMG，官网也只保留两个下载入口。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
+已发布版本、构建号与接受的验证限制以本文件“发布历史”为准；工作区状态见 `development.md`。从本次流程调整起，只构建、签名和发布 Apple 芯片与 Intel 两种安装包；不再生成或上传通用 DMG，官网也只保留两个下载入口。应用目前使用 ad-hoc 签名，尚未完成 Apple 公证，下载页应如实说明首次打开时的确认步骤。
 
 推送 `v*` tag 会触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)：
 
@@ -18,11 +18,33 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 
 应用和智能配置模板按各自周期发布。`site-release.sh` 默认只准备两包、更新源、校验和与官网版本号，复用线上现有模板，不再每次应用发布都重新下载 GeoSite、重复检查 67 个主机路由并签名。模板或数据库确实更新时执行“只更新智能配置模板”，或显式设置 `PUBLISH_TEMPLATES=1` 一起准备；首次部署没有模板时也必须执行该步骤。模板的签名、版本门槛和路由检查保持不变。
 
-所有 secrets 都是可选的：缺哪一组就跳过对应步骤，构建本身总能完成。
+### 发布路径的边界
+
+| 路径 | 当前实际行为 | 发布前必须核对 |
+| --- | --- | --- |
+| `scripts/site-release.sh` | 缺少 Sparkle 私钥或签名失败就停止，不替换已发布更新源 | 两包版本/构建号、公钥、校验和及更新源签名 |
+| GitHub Release 工作流 | 证书/公证配置缺失时跳过对应步骤；缺 Sparkle 私钥时允许生成未签名源，客户端会拒绝；当前没有传入许可证公钥 | 不能把工作流完成等同正式包可用；必须核对产物中的许可证公钥和更新签名 |
+
+许可证公钥缺失或无法解析时，应用进入 `unchecked`，允许使用；当前构建脚本只警告。这个缺口登记在 `architecture.md` 7.2，尚未修复。用户要求正式发布时先核对完整产物，不把文档要求冒充已有脚本门槛。
+
+<!-- toc -->
+- [0. 发布一个版本的可执行清单](#0-发布一个版本的可执行清单)
+- [1. 创建 Developer ID 证书](#1-创建-developer-id-证书)
+- [2. App 专用密码与 Team ID](#2-app-专用密码与-team-id)
+- [3. 生成 Sparkle 密钥](#3-生成-sparkle-密钥)
+- [4. 在 GitHub 中配置](#4-在-github-中配置)
+- [5. 发布新版本](#5-发布新版本)
+- [本地构建](#本地构建)
+- [Codex 账号扩展的独立发布](#codex-账号扩展的独立发布)
+- [Network Extension 构建与签名](#network-extension-构建与签名)
+- [发布历史](#发布历史)
+<!-- /toc -->
 
 ## 0. 发布一个版本的可执行清单
 
 > 供执行发布的人或 AI 助手照做；每步执行完核对输出，异常就停下来报告。
+
+本节命令在仓库根目录执行。先把 `V` 设为用户指定的发布版本（不是历史示例版本），再执行相应步骤；未获发布指令时不要运行打包命令。
 
 一次发布依次是：**改版本号 → 本地验证 → 打包两条 DMG → 生成官网更新源 → 部署到网关**。
 
@@ -30,8 +52,8 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 
 版本号以根目录 `Cargo.toml` 的 `version` 为准，以下两处必须一致：
 
-1. `Cargo.toml` → `version = "0.1.14"`
-2. `apps/macos/Tunnel/Info.plist` → `CFBundleShortVersionString` = `0.1.14`
+1. `Cargo.toml` → `version = "<本版版本号>"`
+2. `apps/macos/Tunnel/Info.plist` → `CFBundleShortVersionString` = `<本版版本号>`
 
 `scripts/build-app.sh` 会把发布版本（`VERSION` 环境变量，缺省取 `Cargo.toml`）通过
 `SLUICE_VERSION` 戳进 Rust 内核（`build.rs` 读取），因此内核的崩溃报告、`Sluice/<版本>` 请求头都会
@@ -47,16 +69,18 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 (cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests|PageSnapshotTests')
 (cd apps/macos && swift test --filter PageSnapshotTests)
-(cd server && cargo deny check)
+(cd server && cargo deny check && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings)
 node --test website/tests/*.test.js
 python3 scripts/ci/test-appcasts.py
 python3 scripts/ci/test-server-build.py
 python3 scripts/ci/test-site-release.py
 ```
 
-遵守 `test-matrix.md` 第 5 节的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。真实网络接管在虚拟机或专用机验收，并记录未验证项。快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
+遵守 `test-matrix.md` 第 5 节的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。
+真实网络接管在虚拟机或专用机验收，并记录未验证项。
+快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
 
-**发布门槛**（`engineering.md` 第 9 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“当前状态 → 需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
+**发布门槛**（`engineering.md` 第 9 节）：本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
 
 打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。只改网站或应用且服务端源码未变时，不在服务器上构建、不重启服务。服务端有变化时 `deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。数据库只在迁移有新增时先在副本上验证。
 
@@ -67,15 +91,15 @@ python3 scripts/ci/test-site-release.py
 ```bash
 LICENSE_PUBLIC_KEY=$(curl -fsS https://sluice.top/api/v1/license/public-key \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["key"])') \
-VERSION=0.1.14 scripts/build-dmgs.sh
+VERSION="$V" scripts/build-dmgs.sh
 ```
 
-产物：`dist/Sluice-0.1.14-{apple-silicon,intel}.dmg`，默认 ad-hoc 签名；有 Developer ID
+产物：`dist/Sluice-<本版版本号>-{apple-silicon,intel}.dmg`，默认 ad-hoc 签名；有 Developer ID
 时追加 `SIGN_IDENTITY="Developer ID Application: …"`（配套 `TEAM_ID` 与两个
 `*_PROVISIONING_PROFILE`，用于 `NETWORK_EXTENSION=1`）。
 
 > `build-dmgs.sh` 会把**同一个** `BUILD_NUMBER`（UTC 时间戳，可用环境变量 `BUILD_NUMBER` 固定）写进
-> 两条 DMG；Sparkle 用这个构建号（`<sparkle:version>`）而不用「0.1.14」来比较新旧。若两条包各自
+> 两条 DMG；Sparkle 用这个构建号（`<sparkle:version>`）而不用营销版本号来比较新旧。若两条包各自
 > 取了不同构建号，安装非最后一个架构的包后 appcast 会一直高于已装构建号，出现“刚升完又提示升级
 > 同一版本”的循环。改完版本号后如果只重打包，务必用新的 `BUILD_NUMBER` 重新 `site-release`。
 
@@ -83,7 +107,7 @@ VERSION=0.1.14 scripts/build-dmgs.sh
 
 ```bash
 SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key \
-VERSION=0.1.14 scripts/site-release.sh deploy/downloads
+VERSION="$V" scripts/site-release.sh deploy/downloads
 ```
 
 这一步会：把两份原生 DMG 拷进 `deploy/downloads/`、写 `SHA256SUMS`、生成并签名
@@ -174,31 +198,20 @@ SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
 
 ## 5. 发布新版本
 
-`scripts/build-app.sh` 会把发布版本（`VERSION` 环境变量或 tag）通过 `SLUICE_VERSION` 戳进 Rust
-内核，因此内核的崩溃报告、`Sluice/<版本>` 请求头都与应用版本一致；不设 `VERSION` 时内核回退到
-`Cargo.toml` 的 `version`。仍建议每次发布把根目录 `Cargo.toml` 的 `version` 同步到 tag，作为无
-环境变量的裸构建的兜底，避免出现应用与内核版本串不一致的情况。
+正式发布按第 0 节执行，不再维护第二套发布步骤。版本以根目录 `Cargo.toml` 为准，tag 与 `VERSION` 应一致；用户要求创建 tag 后，推送 `v<本版版本号>` 才触发 GitHub Release。自动流程的缺口见“发布路径的边界”。
 
-```bash
-git checkout main && git pull
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-在 Actions 页面等 Release workflow 完成，Release 页面即出现 Apple 芯片、Intel 两份 DMG、各自更新源和校验和。
-建议先推一个 `v0.2.0-rc1` 之类的 pre-release 验证，确认无误后删掉：
-
-```bash
-gh release delete v0.2.0-rc1 --cleanup-tag --yes
-```
+预发布 tag 可用 `v<本版版本号>-rc1`，只作为独立测试发布，不自动同步正式网站。保留测试产物和回滚材料；清理 Release 或 tag 必须有明确指令，不能作为例行发布的默认步骤。
 
 ## 本地构建
 
 ```bash
-VERSION=0.2.0 scripts/build-dmg.sh
+VERSION="$V" scripts/build-dmg.sh
 ```
 
-默认打包只生成两份 DMG：`Sluice-0.2.0-intel.dmg`（x86_64）和 `Sluice-0.2.0-apple-silicon.dmg`（arm64）。`scripts/build-dmgs.sh` 依次构建并校验，`scripts/build-dmg.sh` 是日常入口；两个架构共用 `dist/Sluice.app`，不要并发执行应用组装。显式 `BUILD_ARCH=arm64` 或 `x86_64` 可只构建一个架构；`UNIVERSAL=1` 或 `BUILD_ARCH=universal` 会立即报错；封装前还核对主程序、内核、Helper 和菜单栏程序均只有指定架构，防止旧通用应用混入分包。Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
+默认打包只生成两份 DMG：`Sluice-<本版版本号>-intel.dmg`（x86_64）和 `Sluice-<本版版本号>-apple-silicon.dmg`（arm64）。
+`scripts/build-dmgs.sh` 依次构建并校验，`scripts/build-dmg.sh` 是日常入口；两个架构共用 `dist/Sluice.app`，不要并发执行应用组装。
+显式 `BUILD_ARCH=arm64` 或 `x86_64` 可只构建一个架构；`UNIVERSAL=1` 或 `BUILD_ARCH=universal` 会立即报错；封装前还核对主程序、内核、Helper 和菜单栏程序均只有指定架构，防止旧通用应用混入分包。
+Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
 
@@ -261,7 +274,10 @@ Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带�
 
 ## 发布历史
 
-发布流程见 `docs/release.md` 第 0 节，服务器步骤见 `deploy/UPGRADE-GUIDE.zh.md`（2026-11-30 起按改动只做对应步骤）。每次都做的核对不再逐条记录：两份原生 DMG 的镜像完整性、版本与构建号、架构、授权与更新公钥、代码签名、hardened runtime 和 Helper `RunAtLoad`；服务器上 `sha256sum -c` 核对安装包；按安装包 → 网站 → 更新源的顺序上线；健康接口、两份更新源与版本提醒的构建号、两包 HTTP 200 且大小一致。服务端变化时另做二进制与数据库备份、迁移副本验证和接口检查。按本机约定不安装应用、不更新 Helper。
+发布流程见 `docs/release.md` 第 0 节，服务器步骤见 `deploy/UPGRADE-GUIDE.zh.md`（2026-11-30 起按改动只做对应步骤）。
+每次都做的核对不再逐条记录：两份原生 DMG 的镜像完整性、版本与构建号、架构、授权与更新公钥、代码签名、hardened runtime 和 Helper `RunAtLoad`；服务器上 `sha256sum -c` 核对安装包；按安装包 → 网站 → 更新源的顺序上线；健康接口、两份更新源与版本提醒的构建号、两包 HTTP 200 且大小一致。
+服务端变化时另做二进制与数据库备份、迁移副本验证和接口检查。
+按本机约定不安装应用、不更新 Helper。
 
 | 版本 | 日期 | 发布提交（基于主线） | 构建号（UTC） | 测试（内核 / Swift 选定） | 回滚备份（`/root/sluice-upgrade-backups/`） | Apple 芯片包 SHA-256 |
 | --- | --- | --- | --- | --- | --- | --- |

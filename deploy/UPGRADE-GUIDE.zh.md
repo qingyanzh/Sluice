@@ -2,6 +2,18 @@
 
 > 写给执行部署的人或 AI 助手。先按第 1 节判断这次要做哪几项，**只做对应的步骤**；每步核对输出，与预期不符就停下来报告，不要猜测或跳过。新服务器的首次安装见 [`README.md`](README.md)。
 
+<!-- toc -->
+- [0. 生产环境](#0-生产环境)
+- [1. 判断这次要做什么](#1-判断这次要做什么)
+- [2. 部署前检查](#2-部署前检查)
+- [3. 发布新版应用](#3-发布新版应用)
+- [4. 只更新智能配置模板](#4-只更新智能配置模板)
+- [5. 服务端有变化时](#5-服务端有变化时)
+- [6. 回滚](#6-回滚)
+- [7. 安全规则](#7-安全规则)
+- [8. 交付](#8-交付)
+<!-- /toc -->
+
 ## 0. 生产环境
 
 线上 `https://sluice.top` 是一台 Ubuntu 主机，用 systemd 运行（不是 Docker）：
@@ -24,7 +36,7 @@
 
 ## 1. 判断这次要做什么
 
-先找上次发布的提交（`docs/development.md`“发布历史”表第一行的“发布提交”，下称 `$PREV`），再看改了什么：
+先找上次发布的提交（`docs/release.md`“发布历史”表第一行的“发布提交”，下称 `$PREV`），再看改了什么：
 
 ```bash
 git diff --stat $PREV HEAD -- server/ website/ scripts/templates.py
@@ -176,8 +188,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/order
 ## 6. 回滚
 
 - **应用**：把 `/root/sluice-upgrade-backups/release-<版本>/` 里的更新源与 `SHA256SUMS` 复制回 `/srv/sluice/downloads/`。安装包不删。
-- **网站**：`git checkout $PREV -- website` 后按 3.4 同步，再 `git checkout HEAD -- website`。
-- **服务端**：把 `server-<提交>/` 里的二进制装回 `/usr/local/bin/` 并重启。迁移只增加表和字段，旧版本一般能直接运行；数据确实损坏时才停止 `sluice-account`，用 `pre-<提交>.db` 替换 `/var/lib/sluice/accounts.db` 后启动。
+- **网站**：从 `$PREV` 导出 `website/` 到独立临时目录，再按 3.4 的排除规则同步；不在有未提交改动的本地工作区用 `git checkout` 覆盖当前网站。
+- **服务端**：把 `server-<提交>/` 里的二进制装回 `/usr/local/bin/` 并重启。回滚前核对本次迁移与旧二进制的兼容性，不能只凭“增加表和字段”判断。需要恢复数据库时先停止 `sluice-account`，保留当前数据库及 WAL/SHM 供排查，按已验证的 SQLite 备份恢复程序处理后再启动；不要让旧 sidecar 与恢复副本混用。
 
 ## 7. 安全规则
 
@@ -188,4 +200,4 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/order
 
 ## 8. 交付
 
-把以下内容记进 `docs/development.md`：“发布历史”表加一行（发布提交、构建号、回滚备份目录、Apple 芯片包 SHA-256），开发记录写明做了第 1 节里的哪几项、各项验证结果，以及没有做的验证。
+在 `docs/release.md`“发布历史”表加一行（发布提交、构建号、回滚备份目录、Apple 芯片包 SHA-256），在 `docs/dev-log.md` 写明做了第 1 节里的哪几项，更新 `docs/development.md` 当前状态；记录、各项验证结果，以及没有做的验证。

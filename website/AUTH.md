@@ -4,6 +4,17 @@ Status: implemented in `server/` (account service and gateway). The website uses
 the gateway answers and falls back to a simulated backend (demo mode) otherwise. This
 document is the contract the server and the macOS app follow.
 
+<!-- toc -->
+- [Model](#model)
+- [Key format](#key-format)
+- [Flows](#flows)
+- [Security requirements](#security-requirements)
+- [Website integration](#website-integration)
+- [Client responsibilities](#client-responsibilities)
+- [Licenses, orders and the admin API](#licenses-orders-and-the-admin-api)
+- [Egress guard presets](#egress-guard-presets)
+<!-- /toc -->
+
 ## Model
 
 - An account is one verified email address.
@@ -72,6 +83,7 @@ All need a session (cookie or `Authorization: Bearer <token>`).
 | `POST /v1/account/key/rotate` | `{key}`; keeps the requesting session and its registered Mac/seat, revokes every other session and device. Authorization, expiry, enabled state and the authenticated key snapshot are rechecked in the replacement transaction; a revoked/stale rotation returns `unauthorized` (401). |
 | `DELETE /v1/account/devices/{id}` | Revoke one device token |
 | `DELETE /v1/auth/session` | Sign out this session |
+| `DELETE /v1/account` | Delete the signed-in account and its associated records |
 
 Errors are `{error, message}` with a stable `error` code (`email_invalid`, `email_taken`,
 `code_invalid`, `code_expired`, `too_many_attempts`, `credentials_invalid`, `unauthorized`,
@@ -94,22 +106,19 @@ The gateway applies per-IP limits before reading API request bodies. It allows a
   last until revoked or the key changes.
 - Notify the address by email when a key is issued, rotated or recovered, and when a new
   device signs in.
-- Never log keys, codes or tokens. Serve the site and API over HTTPS only, with HSTS.
+- Production must use SMTP and HTTPS/HSTS and must not log keys, codes or tokens. The explicit local development mail mode without `SMTP_URL` prints codes to the service log; do not use it as a production mail configuration.
 - CORS: allow only the website's origin; send credentials only to it.
 
 ## Website integration
 
-Each account page sets `<meta name="sluice-api" content="">`. Left empty, the page asks
+Shipping account pages set `<meta name="sluice-api" content="/api">`. With automatic discovery (empty content), the page asks
 `/api/v1/health` on its own origin: when the gateway answers, it uses `/api`; otherwise it
 runs in demo mode, simulating the endpoints in the browser, accepting the code shown in
-the banner, and keeping accounts in `localStorage` (keys hashed with SHA-256). Set the
-content to a server origin, for example `https://api.sluice.app`, to call that instead.
+the banner, and keeping accounts in `localStorage` (keys hashed with SHA-256). A different API origin also requires compatible CSP and CORS configuration; the shipping gateway uses same-origin `/api`, so changing this meta tag alone is insufficient.
 
-## Next steps
+## Client responsibilities
 
-1. Terms of Service and Privacy Policy pages, linked from sign-up.
-2. App: Settings › Account to sign in with email and key, store the device token in the
-   Keychain, and show the signed-in account.
+The website already links `terms.html` and `privacy.html`; the macOS account screen stores the device token in Keychain. Keep these implementations aligned with this contract. Payment-provider integration remains deferred; current orders require an administrator to confirm payment.
 
 ## Licenses, orders and the admin API
 
@@ -142,8 +151,32 @@ where allowed, `upgrade {amount, seats_after}`, so the account page can offer th
 | (orders) | — | an upgrade is bound to the entitlement revision used for its quote; any intervening purchase, refund or admin edit/extension makes settlement return `order_state` (409), leaving it unpaid and requiring a new order. Pre-migration pending upgrades also need a new quote. A pending order's price holds for 24 hours, after which it becomes `expired` (the account service marks such orders within a minute) and cannot be confirmed; an account has at most 3 pending orders, and creating another cancels the oldest |
 | `DELETE /v1/orders/{id}` | signed in | removes the order from the user's own list; an unpaid one is canceled first, paid and refunded ones stay on record for the admin |
 | `GET /v1/orders/options` | signed in | prices for stacking and upgrading, and the license |
-| `POST /v1/reports?kind=crash\|core\|diagnostics&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`, `contact` (an email to reply to; defaults to the account's); 20 per IP an hour, 60 per account a day → `{id}` |
-| `/v1/admin/*` | `ADMIN_EMAILS` | stats, `overview?days=` (daily series, active Macs, licence/seat/order mix, versions, macOS, models, crashes), accounts (`q`, `offset`, `more`; detail has `reports`, `history`, `active_days_30`), license edits, disable, devices, `devices` (all Macs, `q`, `version`), end sessions, orders (`status`, `q`, `offset`), `orders.csv`, paid/refund, `reports` (`kind`, `status`, `version`, `q`), `reports/{id}` (detail with a text preview; `POST {status, note}`; `DELETE`), `reports/{id}/file`, `import-compat?days=&version=` (import compatibility counters from `import-compat` reports summed per key: `{key, count, reports, devices}`, most reports first), `reports/{id}/reply {message, status?}` (emails `contact` or the account; `no_contact` 409), `orders/find` (`status`, `q`, `plan`, `from`, `to` as Beijing `YYYY-MM-DD`; with `totals`), `orders/{id}/detail` (license now and before, history), `orders/{id}/cancel`, `orders/{id}/note {method, note}`, `batch {kind, action, ids, note?}` (orders `cancel`/`delete` — paid orders must be refunded first; reports `open`/`resolve`/`ignore`/`delete`; accounts `extend` (with `days`, 1–3650, onto the yearly or trial term) and `disable`/`enable`/`end_sessions`/`delete`, never an admin; devices `remove` with `email|device-id`; at most 200 ids, each checked on its own → `{done, skipped: [{id, reason}]}`, all audited), `system` (version, admins, trial days, payment note, mail mode, captcha, database size and row counts), `summary?by=month\|year&count=` (Beijing-time periods: revenue by plan, upgrades, refunds, sign-ups, new paying, active, reports), audit |
+| `POST /v1/reports?kind=crash\|core\|diagnostics\|import-compat&…` | anyone (a device token links it) | the file as a raw body (≤ 8 MB); metadata in the query: `app_version`, `core_version`, `os`, `model`, `summary`, `description`, `file_name`, `contact` (an email to reply to; defaults to the account's); 20 per IP an hour, 60 per account a day → `{id}` |
+| `/v1/admin/*` | `ADMIN_EMAILS` | Common administrator authorization; endpoint groups and mutation limits are listed below. |
+
+### Admin endpoints
+
+All paths below start with `/v1/admin`. Account path emails must be URL-encoded. Routes are defined by `server/src/admin.rs`, `manage.rs`, `reports.rs` and `guard.rs`; the following table separates resource access from cross-resource batch operations.
+
+| Method and resource | Main fields or behavior |
+| --- | --- |
+| `GET /stats`, `GET /overview?days=` | Current counts; daily activity, licences/seats/orders, app/OS/model versions and crashes |
+| `GET /accounts` | `q`, `offset`, `more`, sorting; account detail at `/accounts/{email}` includes reports, entitlement history and `active_days_30` |
+| `POST /accounts/{email}/{license,disabled,note,orders}` (four routes) | Edit entitlement, enabled state, private note or record a payment; each mutation is audited |
+| `DELETE /accounts/{email}/devices/{id}`, `/accounts/{email}/sessions` | Revoke a device or end account sessions |
+| `GET /devices` | All Macs, filtered by `q` and `version` |
+| `GET /orders`, `/orders/find`, `/orders.csv` | List/filter/export; find supports `status`, `q`, `plan`, Beijing `from`/`to`, sorting and totals |
+| `GET /orders/{id}/detail` | Order, current/prior entitlement and history |
+| `POST /orders/{id}/paid`, `/refund`, `/cancel`, `/note` | Settle/refund/cancel or edit `{method, note}`; state/revision conflicts return 409 |
+| `GET /reports`, `GET/POST/DELETE /reports/{id}` | Filters `kind`, `status`, `version`, `q`; detail with text preview; update `{status, note}`; delete |
+| `GET /reports/{id}/file`, `POST /reports/{id}/reply` | Attachment; reply `{message, status?}` by email to contact/account, `no_contact` returns 409 |
+| `GET /import-compat?days=&version=` | Import counters `{key, count, reports, devices}`, ordered by report count |
+| `GET /summary?by=month\|year&count=` | Beijing-time revenue, plans, upgrades/refunds, sign-ups, new paying/active accounts and reports |
+| `GET /system`, `/audit` | Version, admins, trial/payment/mail/captcha configuration, database size/counts; audit log |
+| `GET/POST /guard` | Guard publication and moderation contract below |
+| `POST /batch` | `{kind, action, ids, note?}`; at most 200 ids; each checked individually; `{done, skipped: [{id, reason}]}` |
+
+Batch order actions are `cancel`/`delete`; paid orders require refund first. Report actions are `open`/`resolve`/`ignore`/`delete`. Account actions are `extend` (also `days`, 1–3650), `disable`/`enable`/`end_sessions`/`delete`, excluding administrators. Device removal uses `email|device-id`. Batch operations are audited and can have partial success; clients must inspect `skipped`.
 
 The console loads `assets/admin.js` and `assets/admin.css` independently of the public
 site. Its seven destinations are Inbox, Orders, Customers (including the Macs view),

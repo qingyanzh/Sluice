@@ -1,12 +1,22 @@
 # Deploying the Sluice website and account service
 
-Two ways to run the same pieces: Docker Compose (recommended) or systemd on a Linux host.
+This document describes first installation and host layout. Existing production upgrades use [UPGRADE-GUIDE.zh.md](UPGRADE-GUIDE.zh.md), selecting only the steps required by the changed components. All deployment and packaging commands require the user's instruction.
+
+Two ways to run the same pieces: Docker Compose or systemd on a Linux host.
 Both put Caddy in front for HTTPS; Caddy obtains and renews certificates by itself.
 
 ```
 internet ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ website/, downloads/
                                                  └─ /api ─▶ sluice-account :8081 ─▶ SQLite, SMTP
 ```
+
+<!-- toc -->
+- [Before you start](#before-you-start)
+- [Docker Compose](#docker-compose)
+- [systemd (bare host)](#systemd-bare-host)
+- [After deploying](#after-deploying)
+- [Notes](#notes)
+<!-- /toc -->
 
 ## Before you start
 
@@ -36,8 +46,7 @@ docker compose -f deploy/compose.yaml exec account sluice-account backup /data/b
 docker compose -f deploy/compose.yaml cp account:/data/backup-$(date +%F).db ./
 ```
 
-Upgrade: pull the repository, then `scripts/site-release.sh` (for new DMGs) and
-`docker compose -f deploy/compose.yaml up -d --build`.
+For upgrades, compare the deployed revision and changed services first. Regenerate feeds only for an app release, and rebuild/recreate only changed service images. Do not turn the first-install command into an unconditional rebuild of every service. Production systemd upgrades follow the dedicated upgrade guide.
 
 ## systemd (bare host)
 
