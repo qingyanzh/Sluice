@@ -8,6 +8,7 @@ missing references from failures; neither counts as a verified protocol.
 import argparse
 import base64
 import concurrent.futures
+import errno
 import hashlib
 import http.client
 import http.server
@@ -15,6 +16,7 @@ import ipaddress
 import json
 import os
 import pwd
+import random
 import re
 from pathlib import Path
 import signal
@@ -49,10 +51,68 @@ NEGATIVE_CONTROLS = {
 }
 
 
+# macOS gives an IPv6 wildcard UDP socket bound to port 0 (the outbound socket of the Go
+# reference servers: xray, mihomo, sing-box) an ephemeral port that an IPv4 UDP socket already
+# holds, on 127.0.0.1 or 0.0.0.0; datagrams to 127.0.0.1:<port> then reach the IPv4 socket and
+# the reference never sees its reply. Every UDP socket this fixture owns therefore takes a port
+# below the ephemeral ranges (macOS 49152+, Linux 32768+ by default). TCP is not affected.
+FIXTURE_PORTS = range(20000, 32768)
+_listener_ports = set()
+_listener_ports_lock = threading.Lock()
+
+
+def bind_fixture(sock, host="127.0.0.1"):
+    """Bind `sock` to a free non-ephemeral port and return that port."""
+    for _ in range(256):
+        candidate = random.choice(FIXTURE_PORTS)
+        with _listener_ports_lock:
+            if candidate in _listener_ports:
+                continue
+        try:
+            sock.bind((host, candidate))
+        except OSError as error:
+            if error.errno == errno.EADDRINUSE:
+                continue
+            raise
+        return candidate
+    raise OSError(errno.EADDRINUSE, "no free fixture port below the ephemeral range")
+
+
 def port(udp=False):
-    with socket.socket(type=socket.SOCK_DGRAM if udp else socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """A port for a reference listener. References often open TCP and UDP on the same number,
+    so both must be free; a number is never handed out twice in one run."""
+    for _ in range(256):
+        with socket.socket(type=socket.SOCK_DGRAM) as datagram, socket.socket() as stream:
+            candidate = bind_fixture(datagram)
+            try:
+                stream.bind(("127.0.0.1", candidate))
+            except OSError as error:
+                if error.errno == errno.EADDRINUSE:
+                    continue
+                raise
+        with _listener_ports_lock:
+            if candidate in _listener_ports:
+                continue
+            _listener_ports.add(candidate)
+        return candidate
+    raise OSError(errno.EADDRINUSE, "no free fixture listener port")
+
+
+def udp_port_holders(number, run=subprocess.run):
+    """Every socket whose local side is UDP <number>, read with lsof; [] when none."""
+    try:
+        output = run(["lsof", "-nP", f"-iUDP:{number}"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        return [dict(error=f"{type(error).__name__}: {error}")]
+    holders = []
+    for line in output.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 9:
+            continue
+        name = fields[-1]
+        if name.split("->")[0].rsplit(":", 1)[-1] == str(number):
+            holders.append(dict(command=fields[0], pid=fields[1], family=fields[4], name=name))
+    return holders
 
 
 def read_exact(sock, size):
@@ -179,9 +239,8 @@ class UDPPortForward:
         self.front = []
         for _ in range(3):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.bind(("127.0.0.1", 0))
+            self.front.append(bind_fixture(sock))
             sock.setblocking(False)
-            self.front.append(sock.getsockname()[1])
             self.sockets.append(sock)
             self.selector.register(sock, selectors.EVENT_READ, None)
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -195,7 +254,7 @@ class UDPPortForward:
                     if key.data is None:
                         if peer not in self.paths:
                             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                            sock.bind(("127.0.0.1", 0))
+                            bind_fixture(sock)
                             sock.connect(self.dest)
                             sock.setblocking(False)
                             self.sockets.append(sock)
@@ -1175,7 +1234,10 @@ class Suite:
                 "rules": ["MATCH,DIRECT"],
             },
         )
-        self.spawn("mihomo", [binary, "-d", str(self.root), "-f", str(path)])
+        # Mihomo's loopback detector rejects a UDP dial whose client TCP source port equals the
+        # number of any live mihomo UDP socket, protocol aside; on loopback that is chance.
+        self.spawn("mihomo", [binary, "-d", str(self.root), "-f", str(path)],
+                   extra_env={"DISABLE_LOOPBACK_DETECTOR": "1"})
 
     def setup_v2ray(self):
         binary = self.binary("v2ray")
@@ -1713,6 +1775,7 @@ class Suite:
                 raise UDPFixtureError(f"UDP evidence write failed: {type(error).__name__}: {error}") from error
 
         origin = thread = control = sock = None
+        echo_peers = []
         thread_started = False
         stop = threading.Event()
 
@@ -1729,6 +1792,7 @@ class Suite:
                     if sent != len(data):
                         raise OSError(f"short UDP echo send: {sent} of {len(data)} bytes")
                     evidence("echo_sent", peer=peer, origin=origin.getsockname(), size=sent)
+                    echo_peers.append(peer)
             except Exception as error:
                 failure.set_result(error)
                 try:
@@ -1741,7 +1805,7 @@ class Suite:
         try:
             try:
                 origin = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                origin.bind(("127.0.0.1", 0))
+                bind_fixture(origin)
                 origin.settimeout(1)
                 thread = threading.Thread(target=echo, daemon=True)
                 thread.start()
@@ -1761,6 +1825,7 @@ class Suite:
             )
             control, relay = socks_connect(self.socks_port, ("0.0.0.0", 0), command=3)
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            bind_fixture(sock)
             sock.settimeout(5)
             for size in self.current_node["udp_sizes"]:
                 payload = (nonce + PAYLOAD)[:size]
@@ -1769,7 +1834,19 @@ class Suite:
                 try:
                     reply, reply_peer = sock.recvfrom(65535)
                 except socket.timeout as error:
-                    evidence("timeout", relay=relay, client=sock.getsockname(), origin=origin.getsockname(), size=size)
+                    # The reference sends its reply to the port its outbound socket holds; when
+                    # another socket shares that port (see FIXTURE_PORTS), the reply never
+                    # reaches the reference, and the loss says nothing about the protocol.
+                    reply_port = echo_peers[-1][1] if echo_peers else None
+                    holders = udp_port_holders(reply_port) if reply_port is not None else []
+                    evidence("timeout", relay=relay, client=sock.getsockname(), origin=origin.getsockname(), size=size,
+                             reply_port=reply_port, reply_port_holders=holders)
+                    sockets = [row for row in holders if "error" not in row]
+                    if len(sockets) > 1:
+                        raise UDPFixtureError(
+                            f"UDP {size}-byte reply lost: the reference's reply port {reply_port} is shared by "
+                            + ", ".join(f"{row['command']} {row['family']} {row['name']}" for row in sockets)
+                        ) from error
                     raise TimeoutError(
                         f"UDP {size}-byte packet did not return"
                     ) from error
