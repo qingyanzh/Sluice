@@ -1,6 +1,8 @@
 #!/bin/bash
-# Runs on every commit, whoever commits: a person or any AI assistant. Kept under a second.
-# Enabled once per clone with scripts/setup-hooks.sh (git config core.hooksPath .githooks).
+# Runs on every commit, whoever commits: a person or any AI assistant. Enabled once per clone
+# with scripts/setup-hooks.sh (git config core.hooksPath .githooks). Measured on the main Mac
+# (2026-12): about 1.2 s with documents (the document check), about 2 s with Rust or Swift
+# sources (the network inventory runs beside it), well under 0.1 s for other files.
 # Process: docs/engineering.md section 6; design basis and the user's decisions: docs/design-system.md.
 set -u
 root=$(git rev-parse --show-toplevel)
@@ -13,11 +15,19 @@ if [ -n "$ui" ] && ! python3 -I "$root/scripts/ui/gate.py" < /dev/null; then
   exit 1
 fi
 
-docs=$(printf '%s\n' "$staged" | grep -E '\.md$' || true)
-# Code too: a removed test, file or symbol must not stay described in a document.
-if { [ -n "$docs" ] || [ -n "$code" ]; } && ! python3 -I "$root/scripts/ci/docs_check.py"; then
-  echo "提交被拒绝：文档检查未通过（docs/README.md 第 3 节）。" >&2
-  exit 1
+# The quick CI steps these paths reach, from the one check list (scripts/ci/checks.sh fast_steps),
+# so drift is stopped here and not weeks later in CI. Deleted and renamed-away paths count too.
+touched=()
+while IFS= read -r -d '' path; do touched+=("$path"); done \
+  < <(git diff --cached --name-only --no-renames -z)
+if [ ${#touched[@]} -gt 0 ]; then
+  tmp=${TMPDIR:-/tmp}
+  logs=$(mktemp -d "${tmp%/}/sluice-pre-commit.XXXXXX")
+  if ! CHECKS_LOG_DIR=$logs bash "$root/scripts/ci/checks.sh" fast "${touched[@]}" >&2; then
+    echo "提交被拒绝：提交前快速检查未通过（上面是失败步骤的输出；步骤清单在 scripts/ci/checks.sh 的 fast_steps）。" >&2
+    exit 1
+  fi
+  rm -rf "$logs"
 fi
 
 process=$(printf '%s\n' "$staged" | grep -xE 'docs/(engineering|README).md' || true)
@@ -27,5 +37,17 @@ fi
 
 if [ -n "$code" ] && ! printf '%s\n' "$staged" | grep -qxE 'docs/(development|dev-log).md'; then
   echo "提醒：这次提交改了代码，没有更新 docs/development.md 或 docs/dev-log.md。工作结束前要在 dev-log.md 写清验证到哪一级、没验证什么，并更新 development.md 的状态（docs/engineering.md 第 1 节）。" >&2
+fi
+
+# Files every session writes to. Changes to them left out of this commit may be another session's
+# work in the same directory (docs/engineering.md section 13: parallel work, separate worktrees).
+# Porcelain "XY path": Y is the working tree against the index, "??" is untracked.
+shared=$(git status --porcelain --no-renames --untracked-files=all -- \
+    docs/development.md docs/dev-log.md apps/macos/Tests/SluiceAppTests/Snapshots \
+  | grep -E '^(.[^ ]|\?\?) ' | cut -c4- || true)
+if [ -n "$shared" ]; then
+  echo "提醒：工作区里还有没放进这次提交的共享文件改动：" >&2
+  printf '%s\n' "$shared" | sed 's/^/  /' >&2
+  echo "可能有其他会话在共用这个工作目录。提交前确认这些改动归谁；并行工作各用独立工作目录（docs/engineering.md 第 13 节）。" >&2
 fi
 exit 0

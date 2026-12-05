@@ -69,6 +69,11 @@ OWNERS={
 }
 
 
+RAW_STRING=re.compile(r'(?:br|r)(#*)"')
+LITERAL_START=re.compile(r'[/"\']|b?r#*"')
+CHAR_LITERAL=re.compile(r"'(?:[^'\\\n]|\\(?:[^\n]|u\{[0-9a-fA-F]+\}))'")
+
+
 def code_mask(text):
     """Mask comments and string/character literals, preserving all source offsets.
 
@@ -91,9 +96,10 @@ def code_mask(text):
                 else:i+=1
             hide(start,i);continue
         # Rust raw strings; Swift # strings are covered from their quote below.
-        raw=re.match(r'(?:br|r)(#*)"',text[i:]) if i==0 or not (text[i-1].isalnum() or text[i-1]=='_') else None
+        # Match in place: slicing text[i:] at every offset copied the file per character.
+        raw=RAW_STRING.match(text,i) if i==0 or not (text[i-1].isalnum() or text[i-1]=='_') else None
         if raw:
-            end_token='"'+raw[1];end=text.find(end_token,i+raw.end())
+            end_token='"'+raw[1];end=text.find(end_token,raw.end())
             i=n if end<0 else end+len(end_token);hide(start,i);continue
         if text.startswith('"""',i):
             end=text.find('"""',i+3);i=n if end<0 else end+3;hide(start,i);continue
@@ -106,9 +112,10 @@ def code_mask(text):
             hide(start,i);continue
         # Do not consume Rust lifetime annotations such as 'a and 'static.
         if text[i]=="'":
-            char=re.match(r"'(?:[^'\\\n]|\\(?:[^\n]|u\{[0-9a-fA-F]+\}))'",text[i:])
-            if char:i+=char.end();hide(start,i);continue
-        i+=1
+            char=CHAR_LITERAL.match(text,i)
+            if char:i=char.end();hide(start,i);continue
+        # Skip to the next place a comment or literal can start; every other character is kept.
+        following=LITERAL_START.search(text,i+1);i=following.start() if following else n
     return ''.join(out)
 
 

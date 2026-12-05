@@ -5,6 +5,10 @@
 #   scripts/ci/checks.sh build    the macOS build job: lint scripts, core, app
 #   scripts/ci/checks.sh server   the account service and gateway
 #   scripts/ci/checks.sh all      both
+#   scripts/ci/checks.sh fast [path ...]
+#                                 the pure-script steps that take seconds (fast_steps below), run
+#                                 side by side; with paths, only those the paths trigger. The
+#                                 pre-commit hook passes the staged paths; the build job runs all.
 #
 # Every step runs even after an earlier one fails, so one run reports every failure. Each step's
 # output goes to $CHECKS_LOG_DIR/<step>.log (default ci-logs/checks) and its result to
@@ -17,7 +21,13 @@ set -u
 cd "$(dirname "$0")/../.."
 root=$PWD
 group=${1:-all}
-logs=${CHECKS_LOG_DIR:-$root/ci-logs/checks}
+shift $(( $# > 0 ? 1 : 0 ))
+paths=("$@")
+if [[ $group == fast ]]; then
+  logs=${CHECKS_LOG_DIR:-$root/ci-logs/fast}
+else
+  logs=${CHECKS_LOG_DIR:-$root/ci-logs/checks}
+fi
 mkdir -p "$logs"
 : > "$logs/results.tsv"
 failed=0
@@ -46,22 +56,65 @@ step() {
   printf '%s\t%s\t%ss\n' "$name" "$status" "$(( $(date +%s) - start ))" | tee -a "$logs/results.tsv"
 }
 
+# Pure scripts, no build, a few seconds at most. Each: name, the repository paths that make it
+# worth running before a commit (extended regex; deleted and renamed-away paths count), command.
+fast_steps() {
+  fast network-inventory '^(src|server/src)/.*\.rs$|^apps/macos/Sources/.*\.swift$|^resources/network-audit\.json$|^scripts/ci/network_inventory\.py$' \
+    python3 -I scripts/ci/network_inventory.py
+  fast network-inventory-tests '^scripts/ci/(test_)?network_inventory\.py$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_network_inventory.py
+  fast docs-check-tests '^scripts/ci/(test_)?docs_check\.py$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_docs_check.py
+  fast ui-gate-tests '^scripts/(ui/gate|ci/test_ui_gate)\.py$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_ui_gate.py
+  fast pre-commit-tests '^(\.githooks/|scripts/ci/(checks\.sh|test_pre_commit\.py)$)' \
+    python3 -I -m unittest discover -s scripts/ci -p test_pre_commit.py
+  # Code too: a removed test, file or symbol must not stay described in a document.
+  fast docs-check '\.md$|^(src|apps|server|website)/|^scripts/ci/docs_check\.py$' \
+    python3 -I scripts/ci/docs_check.py
+  fast icon-buttons '^apps/macos/Sources/SluiceApp/.*\.swift$|^scripts/ci/icon_buttons\.py$' \
+    python3 -I scripts/ci/icon_buttons.py
+  fast templates '^resources/templates/|^scripts/(templates|check-templates)\.py$' \
+    python3 -I scripts/templates.py --check
+}
+
+# In the build job a fast step is an ordinary step. Under `fast` it runs in the background when
+# no paths were given or one of them matches its trigger; its report waits in <step>.report.
+fast() {
+  local name=$1 trigger=$2
+  shift 2
+  if [[ $group != fast ]]; then
+    step "$name" "$@"
+  elif [[ ${#paths[@]} == 0 ]] || printf '%s\n' "${paths[@]}" | grep -qE "$trigger"; then
+    step "$name" "$@" > "$logs/$name.report" &
+  fi
+}
+
+run_fast() {
+  local report
+  fast_steps
+  wait
+  # Only failures are worth a commit's screen; every result is in results.tsv.
+  for report in "$logs"/*.report; do
+    [[ -e $report ]] || continue
+    grep -q $'\tfail\t' "$report" && cat "$report"
+    rm -f "$report"
+  done
+  failed=$(grep -c $'\tfail\t' "$logs/results.tsv")
+  if (( failed )); then echo "== $failed failed; logs in $logs"; fi
+  exit $(( failed > 100 ? 100 : failed ))
+}
+
 build_checks() {
-  step deny cargo deny "${offline[@]}" check
+  step deny cargo deny ${offline[@]+"${offline[@]}"} check
   step tun-lifecycle bash scripts/ci/test_tun_lifecycle.sh
   step appcasts python3 scripts/ci/test-appcasts.py
   step server-build-script python3 scripts/ci/test-server-build.py
   step site-release python3 scripts/ci/test-site-release.py
-  step network-inventory python3 -I scripts/ci/network_inventory.py
-  step network-inventory-tests python3 -I -m unittest discover -s scripts/ci -p test_network_inventory.py
   step protocol-interop-tests python3 -I -m unittest discover -s scripts/ci -p test_protocol_interop.py
   step protocol-refs-tests python3 -I -m unittest discover -s scripts/ci -p test_protocol_refs.py
   step network-lab-tests python3 -I -m unittest discover -s scripts/network-lab -p test_lab.py
-  step docs-check-tests python3 -I -m unittest discover -s scripts/ci -p test_docs_check.py
-  step ui-gate-tests python3 -I -m unittest discover -s scripts/ci -p test_ui_gate.py
-  step docs-check python3 -I scripts/ci/docs_check.py
-  step icon-buttons python3 -I scripts/ci/icon_buttons.py
-  step templates python3 -I scripts/templates.py --check
+  fast_steps
   step quinn-proto cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib
   step cargo-test cargo test --locked
   step clippy cargo clippy --locked --all-targets -- -D warnings
@@ -85,7 +138,8 @@ case $group in
   build) build_checks ;;
   server) server_checks ;;
   all) build_checks; server_checks ;;
-  *) echo "usage: $0 build|server|all" >&2; exit 2 ;;
+  fast) run_fast ;;
+  *) echo "usage: $0 build|server|all|fast [path ...]" >&2; exit 2 ;;
 esac
 
 echo "== $failed failed; logs in $logs"

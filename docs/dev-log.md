@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：秒级检查进提交前检查（检查 L2，未提交）
+
+- **为什么**：CI 停的四周里网络盘点和图标检查在主线上一直红，提交前检查只跑界面核对和文档检查。
+- **改动**：`checks.sh` 新增 `fast` 组，每个快速步骤只写一次（名称、触发路径、命令），`build` 组照样全跑；hook 把暂存路径（含删除）交给它，选中的步骤并行。网络盘点去掉逐字符切片，15 秒→1.7 秒，全量输出与改前逐字节一致。`docs_check.py` 不再指向已删的 `codemap.md`。共享文件（`development.md`、`dev-log.md`、快照基线）有未放进提交的改动时提醒。修了 bash 3.2 下空 `offline` 数组在 `set -u` 时报错。
+- **验证**：新回归 `test_pre_commit.py` 9 项（去掉快速检查或提醒各有 3 项失败）；`scripts/ci` 全部 104 项与 `docs_check.py` 通过。真实工作目录里删 `.actionHelp`、给 `src/policy.rs` 加一处 `thread::spawn`，hook 都拒绝，随后还原；提醒实测出现且不拒绝。耗时：文档 1.2 秒，Rust/Swift 整次提交 2.2–2.5 秒，其他 <0.1 秒。
+- **未验证**：新测试未在虚拟机 CI 里跑过。`engineering.md` 第 193 行列的 hook 行为没含快速检查与提醒（流程冻结，未改）。本工作目录的 `config.worktree` 把 `core.hooksPath` 设成主检出的绝对路径，在工作目录里提交跑的是主检出的 hook，实测时用 `git -c core.hooksPath=.githooks`。
+
 ## 2026-12-05：本机虚拟机 CI 的 6 项失败（检查 L2、应用 L2）
 
 - **依赖**：内核与服务端 `pin-project-lite` 0.2.17→0.2.19，内核 `sha2` 0.11.2→0.11.3（均被撤回）。服务端只改了 `server/Cargo.lock`，下次部署要带上。
