@@ -2,6 +2,14 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：主窗口信息架构方案（界面文档 L2，只改文档）
+
+- **起因**：评审发现三处重复入口（配置页、高级配置窗口、侧栏都列各页；面板窗口与请求页同一视图两套样子；账号切换与规则同级、空“扩展”标题），参照访达和 Claude 让节点、策略成了稀疏列表。用户采纳四条修正。
+- **改动**：四条决定写进 `design-system.md` 第 7 节；第 2 节入口表与旧链接兼容表，第 3 节侧栏结构、请求页五个视图与请求窗口、命令模型草案、迁移清单、待拍板取舍；第 5 节归属表加参照列；第 6 节标题与 6.5 改为按页面类型参照；第 1、6.3、6.6、9 节的旧写法同步。`user-guide.md` 第 2 节按新结构写并注明源码迁移前的现状，其余“高级配置 → X”改为不依赖位置的页名；`acceptance.md` 两条用例同步。
+- **依据**：HIG Sidebars、The menu bar、Context menus、Toolbars 原文（内置浏览器读取）；本机 SDK 核实 `Section(isExpanded:)`、`WindowGroup(id:for:)`、`contextMenu(forSelectionType:)`、`TableColumnCustomization`、`SidebarCommands`、`InspectorCommands`。
+- **验证到**：`docs_check.py` 通过。没有改界面代码，没有运行界面。
+- **未验证**：系统侧栏能否保留自绘选中样子（3.1 风险，需最小实验）；HIG 的“关键操作不放侧栏底部”与接管开关位置的取舍待用户定。
+
 ## 2026-12-05：网络监视任务随 runtime 重建（内核 L3）
 
 - **根因**：`netstate::spawn_monitor` 用进程级 `STARTED` 只建一次任务；系统扩展每次开启在同一进程新建 runtime，停止时旧任务随 runtime 结束，再次开启不再建，netstate 停在上次状态。
