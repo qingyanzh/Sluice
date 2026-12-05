@@ -13,6 +13,7 @@
 - [协议与传输](#协议与传输)
 - [权限、数据与服务端](#权限数据与服务端)
 - [工程与验证](#工程与验证)
+- [活动页的内核能力](#活动页的内核能力)
 <!-- /toc -->
 
 ## 网络与接管
@@ -596,3 +597,72 @@
 - `$httpClient` 先解析/校验目标与每次重定向，保留原域名参与分流，用任务内 pin 把实际连接固定到校验过的 IP；显式策略先经 `Router::resolve`。`ConnInfo.internal`、script::INTERNAL 与 DNS BOOTSTRAP/PROXY_ENDPOINT 一起阻止重入。测试出站流在 cfg(test) 下替换成 duplex，不能用于生产。
 - 持久化按脚本路径隔离，使用 profile-owner 的资源缓存写入机制；一个执行里的写入在结束时合并原子保存。通知跨 router 热重载保留最近五十条，应用连接与隐藏窗口补取共用 ID 去重；应用退出后不依赖 osascript。cron 绑定 router 的停止令牌，用本地墙钟跳过睡眠错过的触发。
 - 应用 `Scripts.swift` / `ScriptsView.swift`；配置开关写回配置，模块脚本开关只在内核运行期间继承。有限的 `$sluice`/`$surge`/`$httpAPI` 范围以用户指南第 7 节为准。
+
+## 活动页的内核能力
+
+活动页依赖的四项内核能力（K1–K4），2026-12-05 由独立工作树实现、经单元验证后合入主线；应用尚未接入。
+
+### K3 服务检测与临时检测网址（2026-12-05，L2）
+
+- **需求与证据**：route 的 preview_route/decide_with 已给出规则、策略组和叶节点，trace 也用同一入口。当前 design-system 9.4 没有“服务”或 K3 条目，依据用户本次明确需求实现纯内核接口，不改该文档或应用。守护预设实际位于 website/guard/presets.json（version/updated/presets）；resources 下没有独立守护预设，新增检测数据沿用版本、日期、按服务组织及来源维护约定。
+- **唯一所有者**：services::Checker 持有本次内核运行期间的限频与结果（Reloader 持有，重载/切配置不重置）；Router 新增仅打开已决定线路的探测入口，保留守护 exit-family，不走日志和 K1 真实质量登记。网络前提只读 netstate；路由与 K4 错误仍归原所有者。预览决定只取一次，执行同一 Decision，不另 resolve 策略组。
+- **判定**：available = 一次经过证书验证的 HTTPS 请求收到 2xx/3xx 且未命中特征，只表示该 URL 可达，不证明登录、生成或播放成功；region_restricted = 服务域名匹配且命中数据文件里有来源的明确受限应答；unavailable = 其他 HTTP/路由/连接/协议失败；timeout = 类型化时限或 K4 timeout。403、451、连接失败本身都不能证明地区受限。断网/网络未就绪不发请求，返回 skipped=network_not_ready，不伪造探测时间。
+- **探测与边界**：只接受 HTTPS URL/域名（名称解析内置服务），一次小 GET，Range 0–16383、identity 编码、响应正文最多 16 KiB、总时限 8 秒；不跟随任何跳转，保留 Location 和状态。响应标记只在已验证 HTTPS 的服务主机上匹配，名称不能把任意主机冒充服务。YouTube 仅在完整 JSON 的播放器错误路径匹配文字，不从翻译字典或截断 JSON 推测；数据指定路径和可选网页赋值前缀。临时网址也走同一入口和限频。
+- **限频与生命周期**：按规范化 host:port（忽略名称/path/query）一分钟最多一次，进行中的相同目标共用结果；取消保留占位失败防止再次发起。最多 256 个尚在一分钟内的目标，不驱逐仍受限目标绕过限频；批量最多 32、并行最多 4。缓存带原始检测时间、线路、URL、网络代次与 cached，换网/选择/重载不把旧证据改写成当前结果。
+
+| 输入/切换 | 输出与测试 |
+| --- | --- |
+| 2xx、小 GET、普通登录跳转 | available，保存 HTTP/Location，不跟随 |
+| 明确受限跳转 / 403 特征页 | region_restricted，保存 feature 名与 HTTP 证据 |
+| 普通 403/451、验证码、节点拒绝、目标连接失败 | unavailable，失败不算受限，K4 保留 code/stage |
+| HTTP/连接/TLS/路由超时 | timeout；已有 HTTP 头仍保留 |
+| 离线 / 网络未稳定 | skipped，零探测；恢复后允许第一次检测 |
+| 同目标别名/path、并发、取消、满容量、过一分钟 | 同一结果与时间；取消不重复；满容量拒绝；到期可重测 |
+| 策略组嵌套/负载均衡、重载与切配置 | 决定等于 route 预览，执行该节点；缓存仍标原线路 |
+| 无来源的服务 | 只做可达性判断，数据记录说明；不推测地区 |
+
+- **验证结果**：保留上次 API 实现前返回 404 的失败日志 `/tmp/k3-red.log`。续做时新增 YouTube 翻译字典反例，实际失败为 RegionRestricted（`/tmp/k3-resume-red.log`），改为 JSON 路径匹配后通过；14 项可运行测试通过（`/tmp/k3-resume-green.log`），严格 clippy 通过（`/tmp/k3-resume-clippy.log`）。5 项回环 TLS/SOCKS 测试仍在 bind(127.0.0.1) 返回 EPERM（`/tmp/k3-resume-all.log`），未跑到业务断言，须主会话补跑。没有公网探测、系统网络改动或 VM/专用机验收。
+
+### K2 DNS 判定（L2）
+
+- **证据与范围**：DNS 有 fake IP、静态 Host/脚本、缓存、UDP/system、DoH/DoT/DoQ/H3、规则匹配预解析、接口 DNS 和守护远程查询。DIRECT 和加密上游都不能单凭配置判为本机解析。当前 design-system 9.4 没有用户提及的“出口与泄露”/K2 行，本项依据用户明确需求；不改该文档及应用。
+- **所有者与定义**：每个 Resolver 持有 `dns::privacy::Evidence`。只有完整 DNS 查询正文已交给实际直连的出站传输，才累计 `local_queries`；不是“调用了解析器”或“配置了本机上游”。UDP 在 send_to 成功后、DoT 在正文写入后、DoH 在 h2 DATA 正文被 TLS 写入端接受后、DoQ/H3 在正文交给 QUIC 流后登记，不等待 DNS 答案，超时/坏响应仍算。它证明传输移交，不承诺 DNS 服务商收到或成功应答；完整正文之前的部分写入不做已发送查询统计。被拒绝、尚在连接/TLS 握手、缓存、静态应答、脚本直接应答、fake IP 均不计 local。系统 getaddrinfo 是否命中 OS 缓存不可观测，另记 `system_resolver_calls` 并令 complete=false，不冒充已确认发送。
+- **服务商边界**：加密直连仍属 local（该 DNS 服务商能读域名）；经代理递归解析的远端 DNS 服务商也能读域名，本机配置的物理 DNS 服务商看不到这份代理内查询。fake IP 只证明此次没有外发，`fake_ip_resolution=deferred`，不能承诺后续一定经代理；后续 DIRECT 或 IP 规则发出查询时仍计 local。引导解析代理/加密 DNS 服务器名称与访问域名分别统计为 `local_bootstrap_queries` / `local_target_queries`；原因有 purpose，不能把只泄露代理主机名说成泄露了访问域名。
+- **接口选择**：新增鉴权 `GET /v1/dns/privacy`，现有 `/v1/dns` 保持缓存列表契约。只回 `verdict`、`facts`、`local_causes`，没有中文文案，也不在应用复制判断。scope=resolver_lifetime、basis=observed_paths、coverage=kernel_dns_only；这是当前 Resolver 创建以来的观察，不是配置风险预测、实时路由预言或本机全部 DNS 抓包。清缓存不清证据，换网/组选项切换保留已发生的发送；重载/重启创建新实例，旧任务只写旧实例。
+- **判定**：没有已观察到的 local → proxied；有 local 且有 fake IP/经代理 DNS/代理域名交接 → mixed；只有 local → local。空样本保留三值契约的 proxied，但 observed=false，应用必须先看 observed，显示“无观测”语义，不能当成已证明无泄露。`complete` 仅描述内核路径可观测性；OS 解析器调用或 h2 观测容量溢出会使它为 false。内核外的 DNS/浏览器 DoH 一直是 outside_core_dns=unobserved。
+- **事实与归因**：facts 单列 local/remote_queries、fake_ip_answers、proxy_domain_handoffs、local_target/bootstrap_queries、system_resolver_calls；远端查询与域名交接不混为一个计数。local_causes 的每项是 `{kind,name,purpose,queries}`，name 是具体规则（含策略）、DNS Rule matcher、Host 模式、Network DNS 条件或配置键（dns-server/encrypted-dns-server/dns-bootstrap-server/DNS Fallback/always-real-ip/dns-follow-interface 等）。同一次发送可有多个原因，queries 不可相加当总数。IP 规则即使未命中，只要为匹配触发了实际解析就保留该规则名称；no-resolve、短路和缓存不捏造原因。
+- **异步与副本**：规则匹配、TCP/UDP 建立用对应 Router 的 Resolver；UDP 后台解析和并发上游任务显式继承上下文。h2/DoT 复用保存连接建立时的实际路由，h2 每个 stream 保存提交者上下文，只有真正写出的 DATA 计数；不按当前组选项猜旧连接。UDP 的大型协议 future 在加入上下文前装箱，避免测试线程栈溢出。记录不增加后台任务、系统调用或探测。
+- **容量**：原因最多 256 项，超出保留总计数并报告 causes_truncated/omitted_cause_occurrences；h2 每连接最多 1024 个待观察 stream，溢出增加 transport_observation_overflows 并令 complete=false。与 conns 和全局 DNS 缓存无关；容量测试只填局部 Evidence，不挤并行测试的数据。
+
+| 状态 | 处理与证据 |
+| --- | --- |
+| 静态、禁用 AAAA、缓存、fake IP、守护拦下所有类型 | local=0；K2 静态/fake/guard 测试 |
+| DNS 正文已写出、无答案 / 写入前失败 | 前者 local、后者不计；DoT 和 h2 对照例 |
+| h2 正文仅排队 / 部分 DATA / 完整 DATA / RST | 未完整移交不计；完整才计；RST 清待观察项；先红后绿与拆帧测试 |
+| 直连加密 DNS / 经代理加密 DNS | local / proxied；DoT/h2 两种实际连接路由的内存上游 |
+| DIRECT 选择 / 实际解析；未命中 IP 规则预解析 | 只有实际发送才累计；规则原因由内核传到发送点 |
+| no-resolve、前置规则命中 | 不发查询；规则与索引回归 |
+| DNS Rule / Host / Network DNS / fallback / bootstrap / always-real-ip | 只记实际使用项；内存假上游验证具体名称及 bootstrap purpose |
+| UDP 延迟到首包解析 | 后台任务保留 Resolver 与触发规则；K2 worker 测试 |
+| 本机和受保护路径共存 / 容量 / 重载实例 | mixed；局部实例容量与隔离验证；计数不依赖全局日志或缓存 |
+| 实际 UDP 上游与 IP 规则回环 | 两项夹具 bind 被沙盒 EPERM 拒绝，尚未验证 |
+
+- **验证结果**：API 红例先实际返回 404（0 通过、1 失败，`/tmp/k2-red.log`）；h2 排队红例错误计为 local=1（0 通过、1 失败，`/tmp/k2-h2-red.log`），修复后两者通过。K2 可运行 16 项通过（`/tmp/k2-green.log`），离线 DNS 41 项、规则索引 2 项及规则集 no-resolve 1 项通过；严格 clippy 通过。较广 DNS 批次与已有 readiness 鉴权测试发生 SIGTRAP，不能记作全量通过；K2 自身鉴权双工夹具通过。两项 K2 回环需主会话在允许 bind 的环境运行，真实 QUIC/加密公网与 VM/专用机未验证；本轮不改宿主网络、不安装 Helper、不启动已安装内核、不提交推送。
+
+### K1 节点真实质量（L2）
+
+- **证据与范围**：现有 stats 只有字节累计和速率，conns 列表最多保留 500 条已结束记录，不能拿它计算完整五分钟质量。9.4 当前没有 K1/K4 条目，本项按用户明确要求；不改界面和 Swift。
+- **所有者**：内核 `stats::quality` 独立保存每个出站的五分钟窗口，Router 在真实 TCP / UDP 建立尝试结束时登记，成功项共享 `Traffic`，后续结构化 node 失败会修正成功计数。探测用的原始 connect/open_udp 不入窗口；智能重试每个实际出站各记一次，REJECT 不记。
+- **口径**：total 是已完成建立尝试数（含目标失败）；success 是建立成功且当前无失败的数量（TCP 建立后不必等长连接结束；UDP 是 pipe 准备成功）；node_failures 只取 failure_stage=node；目标失败不进节点判定的分母。success_rate = success / (success + node_failures)，有效样本不足 10 时省略 verdict。connect_ms 中位数只取成功 TCP 连接的握手耗时，偶数取两中间值平均数；UDP 可能延迟握手，计时缺省，不把 pipe 准备时间冒充握手；缺测不凭空判正常。
+- **阈值**：内核一处定义 300 / 500 ms，与实际位于 `SluiceMenuKit/LatencyClassification.swift` 的 good / ok / slow 边界一致；Rust 测试读取 Swift 源码核对。<300 正常、[300,500) 偏慢、>=500 很慢。有效样本 >=10：成功率 <90% 或很慢→problem；<98% 或偏慢→attention；>=98% 且正常→ok；零成功时由失败率判 problem。
+- **输出与切换**：扩展 `/v1/stats.quality`（按出站名），复用统计轮询且不改变旧字段；每个节点和有唯一当前出口的策略组都有一项，组的 outbound 指向当前叶节点，嵌套组逐层解析，切换立即改读新节点。load-balance 没有单一选择，省略该组；REJECT 不输出。窗口按单调时钟、建立完成时刻计时，恰好 300 秒过期；每次登记和读取淘汰，休眠后读取清旧值，不新增后台任务。配置重载只共享定义完全相同节点的窗口，旧连接的延迟失败仍可见；定义改变、停止重启不继承。
+- **验证表**：0/9/10 样本、90/98% 边界与三档握手、奇偶中位数/缺测、target 与 REJECT 排除、TCP/UDP/MITM 建立入口、后续失败、重试、窗口边界与超出 conns 保留量、嵌套组切换与配置重载、Swift 阈值契约；先运行 API 红例，再实现，全量 cargo test 与严格 clippy。仅纯内存与 127.0.0.1 夹具，不改系统网络。
+- **边界**：五分钟内每次尝试保存一份轻量条目及共享 Traffic，内存随窗口流量增长、读写时回收；不持久化，不新增主动测速或自动切换决策。relay 按逻辑出站统计，不把整条链的失败猜分到某一跳；K4 未能观察到的静默 EOF、UDP 异步后台错误也不能凭空记作 node 失败。
+
+### K4 连接失败代码（L2）
+
+- **证据**：`dispatch_with` 仅写 notes，`connect_decided`、UDP 准备及已建立流的错误没有统一结构化结果；应用不能解析错误文字。当前 `design-system.md` 9.4 没有 K4 条目，本项依据用户明确要求。
+- **所有者与副本**：新增内核 `connection_failure`，独立 `resources/connection-failure-codes.txt` 固定名称并校验；不扩充问题板 `Code`，因此原 `problem-codes.txt` 与应用 NoticeCatalog 三方契约不变。`Traffic` 共享最终失败，API 只读。
+- **规则**：字段成对出现；成功（含重试后成功）、REJECT、正常 EOF、主动关闭不标失败；错误在发生处携带类型/阶段，绝不检查文字。DIRECT/命名直连归 target；代理建立期间默认 node，只有协议明确报告目标失败才归 target。relay 中间跳的目标错误归 node，最后一跳归 target。
+- **状态表**：TCP 拒绝/不可达→refused/unreachable；解析出错→dns；握手关闭/非法回复→handshake；认证拒绝→authentication；超时→timeout；TLS 失败→tls；明确代理目标拒绝/不可达→target 对应代码；其余→failed。代理的未知远端错误保留 node，不能凭文字细分；透明 TLS 无法观察目标 TLS。失败记录在结束后保留，重试成功清空，已有字段语义不变。
+- **验证**：先用 API 回环夹具证明节点拒绝、握手关闭、SOCKS/HTTP 目标失败、认证、超时缺字段，再测试分类、代码表、DIRECT、成功/REJECT、重试、MITM、UDP、流错误；运行全量 cargo test 和严格 clippy。全部构建用用户指定 CARGO_TARGET_DIR；不启动已安装内核、Helper 或系统代理，不访问公网。

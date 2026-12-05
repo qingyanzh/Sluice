@@ -117,3 +117,38 @@ and `cargo test ip_info::tests --offline` when the core API changes.
 `problem-codes.txt` lists every problem code in the order of `Code` in `src/problem.rs`. The
 app catalog (`NoticeCatalog.swift`) has one entry per code; kernel and app tests both read
 this file, so a code added on one side only fails the build.
+
+## 连接失败代码
+
+`connection-failure-codes.txt` 是 `src/connection_failure.rs::Code` 的稳定名称清单，由内核测试核对顺序、唯一性和序列化；与 `problem-codes.txt`、应用 `NoticeCatalog` 分开，原问题板的三方契约不变。应用后续应直接读取 API 的代码，不解析 notes。
+
+| 代码（前缀 `connection.`） | 含义 |
+| --- | --- |
+| failed | 已知失败，但协议只给成功/失败或没有足够类型信息 |
+| connect | 底层连接建立失败，没有更具体的 I/O 分类 |
+| handshake | 节点握手关闭、损坏回复或不支持的请求 |
+| authentication | 节点认证或认证方法被拒绝 |
+| denied | 权限或访问策略拒绝 |
+| refused | TCP 被拒绝，或 SOCKS 明确报告目标拒绝 |
+| unreachable | I/O 或 SOCKS 明确报告主机/网络不可达 |
+| timeout | 类型化时限、I/O 超时、SOCKS TTL 到期或 HTTP CONNECT 504 |
+| dns | 本地或受守护的名字解析失败，包括没有地址 |
+| tls | 节点 TLS/REALITY 或 MITM 目标 TLS 建立失败 |
+
+`failure_stage` 独立表示观察到失败的连接段：直连的连接和 DNS 属于 target；代理端点的连接、TLS、认证和握手默认 node；SOCKS CONNECT 的明确失败、HTTP CONNECT 403/502/504、Hysteria 的目标失败和 MITM 目标 TLS 属于 target。HTTP 401/407 属于 node；其他 HTTP 状态保留 node/handshake，不猜服务器文字。relay 中间跳的目标重新归 node。它不等同于认定物理故障根因：代理静默关闭、隧道断连等可能无法辨认是代理本身还是它后面的目标造成。
+
+## 服务检测特征（K3）
+
+`service-checks.json` 内嵌于 `src/services.rs`，结构沿用出口守护的 `website/guard/presets.json`：`version`（schema）、`updated`（人工复核日期）和按服务键组织的 `presets`。守护预设本身不在 resources 下；本文件只管检测，不改变守护域名或路由。当前没有远程自动更新或运行时覆盖；更换数据后随内核构建交付。初版人工复核于 2026-12-05，没有对公网服务发送检测请求。
+
+每个服务有 `name/url/domains/features`。特征有稳定 `name`、允许的 HTTP `statuses`、`body_contains` 或同源的 `redirect_path`、`sources` 和适用边界 `scope`。`body_json_pointer` 可把文字匹配限定到完整 JSON 的具体字段；`body_json_prefix` 允许从 HTML 中指定的赋值前缀后读取一个完整 JSON 值，不能把截断对象当成证据。域名按完整主机匹配，显示名称不能扩大作用范围；跳转只认同源的确切路径，跳转始终不跟随。状态码只是特征的条件，普通 403/451 不等于地区受限。字符串来自公开应答观察或服务方文档，测试只合成最小应答，不冒充抓取的真实服务页面。
+
+| 服务 / 特征 | 公开依据及范围 |
+| --- | --- |
+| ChatGPT / `chatgpt.unsupported_country` | [RegionRestrictionCheck 的 MediaUnlockTest_ChatGPT](https://github.com/1-stream/RegionRestrictionCheck/blob/main/check.sh) 记录 ios.chat.openai.com 的 `unsupported_country_region_territory`；[OpenAI 官方说明](https://help.openai.com/en/articles/9131992-chatgpt-and-api-services-in-unsupported-countries-and-territories) 解释 unsupported-country 错误。该代码不代表普通 Cloudflare 拒绝，也不保证 chatgpt.com 首页会返回它。 |
+| Claude / `claude.unavailable_redirect`、`claude.unavailable_region_page` | 同一公开检测脚本的 AIUnlockTest_Claude 观察 unavailable 目标；[Claude 官方安装排查](https://code.claude.com/docs/en/troubleshoot-install) 明确解释 `App unavailable in region`。本实现只接受同源 `/unavailable` 跳转，或应答中完整的明确地区文案；没有沿用公开脚本把连接错误算作不可用地区的做法。跳转路径归属是公开检测观察，并非官方稳定 API 契约。 |
+| Netflix / `netflix.title_region_message` | [官方错误 10013](https://help.netflix.com/en/node/59986) 给出当前地区不能观看该标题的文字。只证明该应答所述内容受限，不证明全站或全片库；官方没有承诺匿名首页会暴露此文字，statuses 仅为保守匹配门槛，不是已抓取的状态码样本。 |
+| YouTube / `youtube.video_country_reason` | [Vevo 官方地域策略说明](https://support.vevo.com/hc/en-us/articles/16537396139291-How-to-Update-a-Video-s-Available-Territories) 给出版权地区限制的播放器文字；[yt-dlp 原始实现](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_video.py) 读取 playabilityStatus 下的 errorScreen.playerErrorMessageRenderer.subreason。本实现解析完整 JSON，只在该路径的值里匹配；网页仅支持 `ytInitialPlayerResponse = ` 前缀后完整的 JSON。对象在 16 KiB 上限处截断、前缀不同或文字仅在翻译字典时不判受限；仍是单视频范围。 |
+| Gemini、Disney+ | 暂无经复核的匿名小 GET 明确受限特征，`features=[]`，只做可达性判断；不从支持地区表、IP 属地或未公开 RPC 标记猜测。 |
+
+维护时逐条打开来源，核对服务主机、确切文字/跳转路径和含义；来源变更或特征失效时删除或收紧，不能用普通 403/验证码代替。新增来源、适用范围和最小正反样例，更新 `updated`；仅 schema 不兼容时增加 `version` 并同步解析器。运行 `CARGO_TARGET_DIR=/Users/aurora/Code/Sluice/target cargo test --lib k3_ --offline` 与严格 clippy；回环测试必须在允许 bind(127.0.0.1) 的环境补跑。纯内存的数据唯一性/来源、分类和限频测试可单独用 `-- --skip k3_loopback` 运行。
