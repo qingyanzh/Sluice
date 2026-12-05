@@ -306,11 +306,11 @@ impl WireGuard {
                 {
                     Ok(Ok(stream)) => return Ok(crate::util::keep_stream(Box::new(stream), live)),
                     Ok(Err(e)) => error = e.into(),
-                    Err(_) => error = anyhow!("WireGuard TCP connect timed out"),
+                    Err(elapsed) => error = elapsed.into(),
                 }
             }
         }
-        Err(error)
+        Err(crate::connection_failure::tag(error, crate::connection_failure::Stage::Target, crate::connection_failure::Code::Connect))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let live = self.current().await?;
@@ -343,7 +343,7 @@ impl WireGuard {
             });
         }
         let mtu = self.config.mtu;
-        tokio::spawn(async move {
+        tokio::spawn(crate::dns::privacy::inherit(async move {
             let _live = live;
             tokio::select! {
                 _ = side.tx.closed() => {},
@@ -361,7 +361,7 @@ impl WireGuard {
                     }
                 } => {},
             }
-        });
+        }));
         Ok(app)
     }
 

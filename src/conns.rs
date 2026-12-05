@@ -15,6 +15,9 @@ const CEILING: usize = 8 * KEEP;
 /// Shared with the live stream so totals remain available after it closes.
 #[derive(Debug, Default)]
 pub struct Traffic {
+    /// Final outcome shared by routing, protocol setup and live I/O.
+    pub failure: Mutex<Option<crate::connection_failure::Failure>>,
+    pub failure_stage: Mutex<crate::connection_failure::Stage>,
     pub up: Arc<AtomicU64>,
     pub down: Arc<AtomicU64>,
     /// Unix ms when the connection closed or failed; 0 while it is open.
@@ -28,6 +31,18 @@ pub struct Traffic {
 }
 
 impl Traffic {
+    pub fn fail(&self, error: &anyhow::Error, fallback: crate::connection_failure::Code) {
+        *self.failure.lock() = Some(crate::connection_failure::Failure::of(error, *self.failure_stage.lock(), fallback));
+        self.end();
+    }
+
+    pub fn fail_io(&self, error: &std::io::Error) {
+        let mut failure = self.failure.lock();
+        if failure.is_none() {
+            *failure = Some(crate::connection_failure::Failure::of_io(error, *self.failure_stage.lock()));
+        }
+    }
+
     pub fn end(&self) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let _ = self.ended_ms.compare_exchange(0, now.max(1), Ordering::Relaxed, Ordering::Relaxed);

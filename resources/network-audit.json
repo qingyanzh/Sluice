@@ -4054,9 +4054,9 @@
         [
           "async",
           "query_upstreams",
-          "set.spawn(async move {",
+          "set.spawn(privacy::inherit(async move {",
           1,
-          "322f3f962e6586fee40fd1d008482b7d0c38165c564ceb93bcb1c4a497e1439c"
+          "91b9b4fa62bc4389cac3390a6a3854da2579430167816b5dce831cb1593e6554"
         ]
       ]
     },
@@ -4350,9 +4350,9 @@
         [
           "async",
           "open_udp",
-          "tokio::spawn(async move {",
+          "tokio::spawn(crate::dns::privacy::inherit(async move {",
           1,
-          "357ec76f4a8845155432a5e50ab1fecd18cb77fac4e7bdc788c2bd2c71535c34"
+          "043fe7ceae6f6924a37e7139638d6967f996f8ddd2ae0341089016ec25ca01f8"
         ]
       ]
     },
@@ -4770,7 +4770,7 @@
       "sites": [
         [
           "async",
-          "open_udp_decided",
+          "open_udp_decided_inner",
           "tokio::spawn(async move {",
           1,
           "fed9200db5797f17437e6f4e322cad242eba2cc641306e05f84f6b41e8991564"
@@ -5390,9 +5390,9 @@
         [
           "async",
           "open_udp",
-          "tokio::spawn(async move {",
+          "tokio::spawn(crate::dns::privacy::inherit(async move {",
           1,
-          "755bf2b69f9f3ddafe9cf7715ab4ade1a6cbc4a25e7a1912ca3fcfff4ac7268d"
+          "1b7b229f4bafe094f15b965cede0cf6f344b80d5f543f802315fd689df91ee99"
         ]
       ]
     },
@@ -5533,9 +5533,9 @@
         [
           "async",
           "direct_with_lookup",
-          "tokio::spawn(crate::util::with_binding(binding, async move {",
+          "tokio::spawn(crate::dns::privacy::inherit(crate::util::with_binding(binding, async move {",
           1,
-          "bb6fe19e0dcf635ad1ae23bcd93584b31e87e563f0c8e05d0b24c19e1cf8b3d5"
+          "b0460e84c7be0efeb0fa56a43b3a88a0dfb1f296cbc15a0fbe0184d5487bb386"
         ],
         [
           "async",
@@ -5668,9 +5668,9 @@
         [
           "async",
           "open_udp",
-          "tokio::spawn(async move {",
+          "tokio::spawn(crate::dns::privacy::inherit(async move {",
           1,
-          "91d80cdb6cc9bd3de5be90545ddcf658ab4881560331b10358e2b56ff9c4bc14"
+          "82c384e2b9f2fe906b0a402c386f5dce37ac8b4af72123d557ada76d478617e5"
         ],
         [
           "timer",
@@ -5678,6 +5678,19 @@
           "let mut timer = tokio::time::interval(Duration::from_millis(250));",
           1,
           "9bc555883f72fe40a5738a52cdeb329e027ffa54162c7d1b6e9de3028f149516"
+        ]
+      ]
+    },
+    "src/services.rs": {
+      "owner": "services",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "drop",
+          "let _driver = Driver(tokio::spawn(async move {",
+          1,
+          "e19975703b25e601b99d07e6431a9608638ec7c7a5bfb80fc6a4207934ebf8e3"
         ]
       ]
     }

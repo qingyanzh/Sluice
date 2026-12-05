@@ -22,6 +22,9 @@ use crate::reload::RouterHandle;
 use crate::util::{udp_socket, udp_socket_std, BoxStream, Target};
 
 pub(crate) mod https;
+pub(crate) mod privacy;
+#[cfg(test)]
+mod privacy_tests;
 
 const TYPE_A: u16 = 1;
 const TYPE_AAAA: u16 = 28;
@@ -83,6 +86,13 @@ impl FakeDns {
     }
 
     pub(crate) async fn handle_routed(&self, query: &[u8], router: Option<&crate::router::Router>) -> Option<Vec<u8>> {
+        if let Some(router) = router {
+            return privacy::using(router.dns(), privacy::Cause::new("entry", "fake_dns"), self.handle_routed_inner(query, Some(router))).await;
+        }
+        self.handle_routed_inner(query, None).await
+    }
+
+    async fn handle_routed_inner(&self, query: &[u8], router: Option<&crate::router::Router>) -> Option<Vec<u8>> {
         if let (Some(router), Some(q)) = (router, parse_question(query)) {
             let guard = router.guard();
             if q.qtype == 65 && guard.config.ech && guard.config.local_dns && guard.domain_guard(&q.name).is_some() {
@@ -102,17 +112,19 @@ impl FakeDns {
         // gets nothing, so the name stays visible to the guard and no resolver learns it.
         if guard.is_some_and(|guard| guard.config.local_dns && guard.domain_guard(&q.name).is_some()) {
             return Some(match q.qtype {
-                TYPE_A => build_response(query, &q, &[IpAddr::V4(self.alloc(&q.name))], FAKE_TTL),
+                TYPE_A => { privacy::fake_answer(); build_response(query, &q, &[IpAddr::V4(self.alloc(&q.name))], FAKE_TTL) },
                 _ => build_response(query, &q, &[], FAKE_TTL),
             });
         }
         let r = resolver();
-        if r.hosts.lookup(&q.name).is_some() || r.always_real(&q.name) {
-            return r.query(query).await.ok();
+        if r.hosts.lookup(&q.name).is_some() { return r.query(query).await.ok(); }
+        if let Some(pattern) = r.always_real_pattern(&q.name) {
+            return privacy::because(privacy::Cause::new("always_real_ip", pattern), r.query(query)).await.ok();
         }
         match q.qtype {
             TYPE_A => {
                 let ip = self.alloc(&q.name);
+                privacy::fake_answer();
                 Some(build_response(query, &q, &[IpAddr::V4(ip)], FAKE_TTL))
             }
             TYPE_AAAA => Some(build_response(query, &q, &[], FAKE_TTL)),
@@ -121,7 +133,7 @@ impl FakeDns {
                 // The live egress servers: they follow a same-interface network change.
                 Err(_) => {
                     let live = crate::util::egress_dns();
-                    exchange(query, if live.is_empty() { &self.upstream } else { &live }).await.ok()
+                    privacy::because(privacy::Cause::new("config", "fake-dns-fallback"), exchange(query, if live.is_empty() { &self.upstream } else { &live })).await.ok()
                 }
             },
         }
@@ -411,10 +423,12 @@ impl std::fmt::Display for Server {
 #[cfg(test)]
 type TestExchange = Arc<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send + Sync>;
 
+type H2Session = (h2::client::SendRequest<Bytes>, privacy::Route, Arc<Mutex<privacy::H2Witness>>);
+
 struct Upstream {
     server: Server,
-    h2: tokio::sync::Mutex<Option<h2::client::SendRequest<Bytes>>>,
-    dot: parking_lot::Mutex<Vec<(BoxStream, Instant)>>,
+    h2: tokio::sync::Mutex<Option<H2Session>>,
+    dot: parking_lot::Mutex<Vec<(BoxStream, Instant, privacy::Route)>>,
     #[cfg(test)]
     test_exchange: Option<TestExchange>,
 }
@@ -432,16 +446,16 @@ impl Upstream {
         Arc::new(Upstream { server, h2: tokio::sync::Mutex::new(None), dot: parking_lot::Mutex::new(Vec::new()), #[cfg(test)] test_exchange: None })
     }
 
-    fn idle_dot(&self) -> Option<BoxStream> {
+    fn idle_dot(&self) -> Option<(BoxStream, privacy::Route)> {
         let mut pool = self.dot.lock();
-        pool.retain(|(_, since)| since.elapsed() < DOT_IDLE);
-        pool.pop().map(|(stream, _)| stream)
+        pool.retain(|(_, since, _)| since.elapsed() < DOT_IDLE);
+        pool.pop().map(|(stream, _, route)| (stream, route))
     }
 
-    fn keep_dot(&self, stream: BoxStream) {
+    fn keep_dot(&self, stream: BoxStream, route: privacy::Route) {
         let mut pool = self.dot.lock();
         if pool.len() >= DOT_POOL { pool.remove(0); }
-        pool.push((stream, Instant::now()));
+        pool.push((stream, Instant::now(), route));
     }
 }
 
@@ -461,6 +475,11 @@ pub(crate) async fn bootstrap_with<T>(resolver: Arc<Resolver>, future: impl std:
 }
 
 pub(crate) async fn for_proxy_endpoint<T, F>(resolve: impl Fn() -> F) -> Result<T>
+where F: std::future::Future<Output = Result<T>> {
+    privacy::because(privacy::Cause::new("purpose", "proxy_endpoint"), for_proxy_endpoint_inner(resolve)).await
+}
+
+async fn for_proxy_endpoint_inner<T, F>(resolve: impl Fn() -> F) -> Result<T>
 where F: std::future::Future<Output = Result<T>> {
     let resolver = resolver();
     let scoped = !resolver.bootstrap.is_empty()
@@ -488,7 +507,7 @@ pub async fn lookup_via(name: &str, servers: &[SocketAddr]) -> Result<Vec<IpAddr
     let types: &[u16] = if resolver().ipv6_enabled() { &[TYPE_A, TYPE_AAAA] } else { &[TYPE_A] };
     for &qtype in types {
         let (id, query) = build_query(name, qtype)?;
-        if let Ok(reply) = exchange(&query, servers).await {
+        if let Ok(reply) = privacy::because(privacy::Cause::new("config", "dns-follow-interface"), exchange(&query, servers)).await {
             if be16(&reply, 0) == Some(id) { ips.extend(answer_ips(&reply)); }
         }
     }
@@ -514,6 +533,7 @@ async fn udp_exchange(query: &[u8], server: &SocketAddr) -> std::io::Result<Vec<
     if wire.len() >= 2 { wire[..2].copy_from_slice(&id); }
     let sock = udp_socket(server)?;
     sock.send_to(&wire, server).await?;
+    privacy::sent(&privacy::Route::local(server.to_string()));
     let mut buf = vec![0u8; 4096];
     loop {
         let (n, from) = sock.recv_from(&mut buf).await?;
@@ -563,6 +583,7 @@ fn question_end(message: &[u8]) -> Option<usize> {
 /// Answers an A query from the system resolver (for `system` when nothing else is known).
 async fn getaddrinfo_exchange(query: &[u8]) -> Result<Vec<u8>> {
     let q = parse_question(query).ok_or_else(|| anyhow!("bad query"))?;
+    privacy::system_call();
     let ips: Vec<IpAddr> = tokio::net::lookup_host((q.name.as_str(), 0)).await?.map(|a| a.ip()).collect();
     Ok(build_response(query, &q, &ips, STATIC_TTL))
 }
@@ -610,8 +631,11 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
             if let Some(outbound) = outbound.filter(|name| name != "DIRECT") {
                 let router = current_router().ok_or_else(|| anyhow!("DNS outbound {outbound:?} is not ready"))?;
                 let target = Target::new(host, port);
-                return router.connect(&router.resolve(&outbound)?, &target).await?
-                    .ok_or_else(|| anyhow!("DNS outbound {outbound:?} rejected the server"));
+                let node = router.resolve(&outbound)?;
+                let stream = router.connect(&node, &target).await?
+                    .ok_or_else(|| anyhow!("DNS outbound {outbound:?} rejected the server"))?;
+                privacy::routed(&target, router.is_proxy(&node), &outbound, &node);
+                return Ok(stream);
             }
             if follow {
                 let handle = ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade);
@@ -631,23 +655,23 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
         .await
 }
 
-async fn tls_stream(host: &str, port: u16, follow: bool, alpn: &[&[u8]]) -> Result<BoxStream> {
+async fn tls_stream(host: &str, port: u16, follow: bool, alpn: &[&[u8]]) -> Result<(BoxStream, privacy::Route)> {
     let (connector, sni) = crate::trojan::tls_client_alpn(host, None, false, alpn)?;
-    let tcp = open_stream(host, port, follow).await?;
-    Ok(Box::new(connector.connect(sni, tcp).await.with_context(|| format!("TLS with {host}:{port}"))?))
+    let (tcp, route) = privacy::probe(&Target::new(host, port), open_stream(host, port, follow)).await;
+    Ok((Box::new(connector.connect(sni, tcp?).await.with_context(|| format!("TLS with {host}:{port}"))?), route))
 }
 
 /// RFC 8484: POST the message (with id 0) as application/dns-message over h2.
 async fn doh_exchange(up: &Upstream, host: &str, port: u16, path: &str, msg: &[u8], follow: bool) -> Result<Vec<u8>> {
     let mut slot = up.h2.lock().await;
-    let mut send = match slot.take() {
-        Some(s) => match s.ready().await {
-            Ok(s) => s,
+    let (mut send, route, witness) = match slot.take() {
+        Some((s, route, witness)) => match s.ready().await {
+            Ok(s) => (s, route, witness),
             Err(_) => doh_connect(host, port, follow).await?,
         },
         None => doh_connect(host, port, follow).await?,
     };
-    *slot = Some(send.clone());
+    *slot = Some((send.clone(), route.clone(), witness.clone()));
     drop(slot);
     let authority = Target::new(host, port).to_string();
     let req = http::Request::builder()
@@ -658,7 +682,12 @@ async fn doh_exchange(up: &Upstream, host: &str, port: u16, path: &str, msg: &[u
         .header("content-length", msg.len())
         .body(())?;
     let (resp, mut body) = send.send_request(req, false)?;
-    body.send_data(Bytes::copy_from_slice(msg), true)?;
+    let stream_id = body.stream_id().as_u32();
+    witness.lock().register(stream_id, route, msg.len());
+    if let Err(error) = body.send_data(Bytes::copy_from_slice(msg), true) {
+        witness.lock().cancel(stream_id);
+        return Err(error.into());
+    }
     let resp = resp.await?;
     if resp.status() != http::StatusCode::OK {
         bail!("DoH {host}: HTTP {}", resp.status());
@@ -680,15 +709,17 @@ async fn doh_exchange(up: &Upstream, host: &str, port: u16, path: &str, msg: &[u
     Ok(out)
 }
 
-async fn doh_connect(host: &str, port: u16, follow: bool) -> Result<h2::client::SendRequest<Bytes>> {
-    let tls = tls_stream(host, port, follow, &[b"h2"]).await?;
-    let (send, conn) = h2::client::handshake(tls).await?;
+async fn doh_connect(host: &str, port: u16, follow: bool) -> Result<H2Session> {
+    let (tls, route) = tls_stream(host, port, follow, &[b"h2"]).await?;
+    let witness = Arc::new(Mutex::new(privacy::H2Witness::new()));
+    let io = privacy::H2Writer { io: tls, witness: witness.clone() };
+    let (send, conn) = h2::client::handshake(io).await?;
     tokio::spawn(async move {
         if let Err(e) = conn.await {
             debug!("DoH connection closed: {e}");
         }
     });
-    Ok(send.ready().await?)
+    Ok((send.ready().await?, route, witness))
 }
 
 /// RFC 7858: two-byte length prefix on a TLS stream.
@@ -696,22 +727,23 @@ async fn doh_connect(host: &str, port: u16, follow: bool) -> Result<h2::client::
 /// `encrypted-dns-follow-outbound-mode`, filled the request list with Sluice's own
 /// connections. Idle connections are reused; one that fails is dropped, never retried.
 async fn dot_exchange(up: &Upstream, host: &str, port: u16, msg: &[u8], follow: bool) -> Result<Vec<u8>> {
-    while let Some(mut stream) = up.idle_dot() {
-        if let Ok(Ok(reply)) = tokio::time::timeout(DOT_REUSE_TIMEOUT, framed_exchange(&mut stream, msg)).await {
-            up.keep_dot(stream);
+    while let Some((mut stream, route)) = up.idle_dot() {
+        if let Ok(Ok(reply)) = tokio::time::timeout(DOT_REUSE_TIMEOUT, framed_exchange(&mut stream, msg, &route)).await {
+            up.keep_dot(stream, route);
             return Ok(reply);
         }
     }
-    let mut stream = tls_stream(host, port, follow, &[]).await?;
-    let reply = framed_exchange(&mut stream, msg).await?;
-    up.keep_dot(stream);
+    let (mut stream, route) = tls_stream(host, port, follow, &[]).await?;
+    let reply = framed_exchange(&mut stream, msg, &route).await?;
+    up.keep_dot(stream, route);
     Ok(reply)
 }
 
-async fn framed_exchange(s: &mut BoxStream, msg: &[u8]) -> Result<Vec<u8>> {
+async fn framed_exchange(s: &mut BoxStream, msg: &[u8], route: &privacy::Route) -> Result<Vec<u8>> {
     let mut framed = (msg.len() as u16).to_be_bytes().to_vec();
     framed.extend_from_slice(msg);
     s.write_all(&framed).await?;
+    privacy::sent(route);
     s.flush().await?;
     let len = s.read_u16().await? as usize;
     let mut out = vec![0u8; len];
@@ -753,6 +785,7 @@ async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
     let mut framed = (msg.len() as u16).to_be_bytes().to_vec();
     framed.extend_from_slice(msg);
     tx.write_all(&framed).await?;
+    privacy::sent(&privacy::Route::local(format!("quic://{host}:{port}")));
     tx.finish()?;
     let resp = rx.read_to_end(65537).await?;
     conn.close(0u32.into(), b"");
@@ -799,6 +832,7 @@ async fn doh3_exchange(host: &str, port: u16, path: &str, msg: &[u8]) -> Result<
             .body(())?;
         let mut stream = sender.send_request(request).await?;
         stream.send_data(Bytes::copy_from_slice(msg)).await?;
+        privacy::sent(&privacy::Route::local(format!("h3://{host}:{port}{path}")));
         stream.finish().await?;
         let response = stream.recv_response().await?;
         if response.status() != http::StatusCode::OK { bail!("DoH3 {host}: HTTP {}", response.status()); }
@@ -1183,6 +1217,7 @@ fn domain_rule_matches(rule: &crate::rule::Matcher, name: &str) -> Option<bool> 
 fn script_allowed(proxy_endpoint: bool) -> bool { !bootstrapping() && !proxy_endpoint && !crate::script::internal() }
 
 pub struct Resolver {
+    privacy: Arc<Mutex<privacy::Evidence>>,
     scripts: RwLock<std::sync::Weak<crate::script::ScriptHost>>,
     ipv6: bool,
     dns_ipv6: bool,
@@ -1265,6 +1300,7 @@ impl Resolver {
             }
         }
         Ok(Resolver {
+            privacy: Default::default(),
             scripts: RwLock::new(std::sync::Weak::new()),
             ipv6: g.ipv6.unwrap_or(true),
             dns_ipv6: g.dns_ipv6.or(g.ipv6).unwrap_or(true),
@@ -1312,13 +1348,14 @@ impl Resolver {
         (*self.network.read()).map(|i| self.networks[i].condition.clone())
     }
 
-    fn always_real(&self, name: &str) -> bool {
+    fn always_real_pattern(&self, name: &str) -> Option<&str> {
         let name = name.trim_end_matches('.').to_ascii_lowercase();
-        self.always_real_ip.iter().any(|pat| glob(pat.as_bytes(), name.as_bytes()))
+        self.always_real_ip.iter().find(|pat| glob(pat.as_bytes(), name.as_bytes())).map(String::as_str)
     }
 
     fn empty() -> Self {
         Resolver {
+            privacy: Default::default(),
             scripts: RwLock::new(std::sync::Weak::new()),
             ipv6: true,
             dns_ipv6: true,
@@ -1374,13 +1411,39 @@ impl Resolver {
         vec![Upstream::new(Server::System)]
     }
 
+    fn privacy_source(&self, name: &str) -> privacy::Cause {
+        use privacy::Cause;
+        if bootstrapping() {
+            if BOOTSTRAP_SYSTEM.try_with(|_| ()).is_ok() { return Cause::new("config", "dns-bootstrap-system-fallback"); }
+            if !self.bootstrap.is_empty() && BOOTSTRAP_SERVER.try_with(|_| ()).is_err() { return Cause::new("config", "dns-bootstrap-server"); }
+            if let Some(index) = *self.network.read() {
+                if !self.networks[index].plain.is_empty() { return Cause::new("network_dns", &self.networks[index].condition); }
+            }
+            return Cause::new("config", "dns-server");
+        }
+        if self.hosts.exact.contains_key(name) { return Cause::new("host", name); }
+        if let Some((pattern,_)) = self.hosts.patterns.iter().find(|(p,_)| glob(p.as_bytes(),name.as_bytes())) {
+            return Cause::new("host", pattern);
+        }
+        if let Some(condition) = self.network_condition() { return Cause::new("network_dns", condition); }
+        Cause::new("config", if self.encrypted.is_empty() { "dns-server" } else { "encrypted-dns-server" })
+    }
+
     /// Answers a raw DNS query: `[Host]` static entries, then the cache, then all
     /// upstreams at once (the first good answer wins).
     pub(crate) fn script_servers(&self) -> Vec<String> { self.plain.iter().chain(&self.encrypted).map(|s| s.server.to_string()).collect() }
 
     pub(crate) fn set_scripts(&self, host: &Arc<crate::script::ScriptHost>) { *self.scripts.write() = Arc::downgrade(host); }
 
+    pub(crate) fn record_remote_dns(&self) { self.privacy.lock().remote_query(); }
+
+    pub fn privacy_json(&self) -> serde_json::Value { self.privacy.lock().json() }
+
     pub async fn query(&self, query: &[u8]) -> Result<Vec<u8>> {
+        privacy::with_evidence(self.privacy.clone(), self.query_inner(query)).await
+    }
+
+    async fn query_inner(&self, query: &[u8]) -> Result<Vec<u8>> {
         let q = parse_question(query).ok_or_else(|| anyhow!("malformed DNS query"))?;
         if q.qtype == TYPE_AAAA && !self.dns_ipv6 { return Ok(build_response(query, &q, &[], NEGATIVE_TTL)); }
         if let Some(HostValue::Static(ips)) = self.hosts.lookup(&q.name) {
@@ -1418,7 +1481,7 @@ impl Resolver {
         }
         if let Some(ups) = script_servers {
             let mut wire=query.to_vec();wire[..2].copy_from_slice(&[0,0]);
-            let mut response=crate::script::INTERNAL.scope((),self.query_upstreams(&q,ups,wire.into(),None,false)).await?;
+            let mut response=crate::script::INTERNAL.scope((),self.query_upstreams(&q,ups,wire.into(),None,false, self.privacy_source(&q.name))).await?;
             response[..2].copy_from_slice(&q.id.to_be_bytes());
             store(&response);
             return Ok(response);
@@ -1430,11 +1493,11 @@ impl Resolver {
         let mut wire = query.to_vec();
         wire[..2].copy_from_slice(&[0, 0]);
         let wire: Arc<[u8]> = wire.into();
-        let primary = self.query_upstreams(&q, ups, wire.clone(), outbound.clone(), proxy_endpoint);
+        let primary = self.query_upstreams(&q, ups, wire.clone(), outbound.clone(), proxy_endpoint, selected.map_or_else(|| self.privacy_source(&q.name), |r| privacy::Cause::new("dns_rule", r.matcher.to_string())));
         let filter = self.fallback_for(&q, selected);
         let mut response = if let Some(filter) = filter {
             select_fallback(filter, filter.only_fallback(&q.name)?, primary,
-                self.query_upstreams(&q, filter.servers.clone(), wire, outbound, proxy_endpoint)).await?
+                self.query_upstreams(&q, filter.servers.clone(), wire, outbound, proxy_endpoint, privacy::Cause::new("config", "DNS Fallback"))).await?
         } else { primary.await? };
         response[..2].copy_from_slice(&q.id.to_be_bytes());
         if proxy_endpoint {
@@ -1456,21 +1519,24 @@ impl Resolver {
         self.fallback.as_ref()
     }
 
-    async fn query_upstreams(&self, q: &Question, ups: Vec<Arc<Upstream>>, wire: Arc<[u8]>, outbound: Option<String>, proxy_endpoint: bool) -> Result<Vec<u8>> {
+    async fn query_upstreams(&self, q: &Question, ups: Vec<Arc<Upstream>>, wire: Arc<[u8]>, outbound: Option<String>, proxy_endpoint: bool, source: privacy::Cause) -> Result<Vec<u8>> {
         let mut set = tokio::task::JoinSet::new();
         for up in ups {
             let (wire, follow) = (wire.clone(), follows_rules(outbound.is_some(), self.follow_outbound, proxy_endpoint));
             let outbound = outbound.clone();
             let boot = bootstrapping();
             let build_resolver = BUILD_RESOLVER.try_with(Clone::clone).ok();
-            set.spawn(async move {
+            let source = source.clone();
+            set.spawn(privacy::inherit(async move {
                 let started = Instant::now();
-                let run = DNS_OUTBOUND.scope(outbound, ask(up.clone(), wire, follow));
+                let run = privacy::because(source, DNS_OUTBOUND.scope(outbound, ask(up.clone(), wire, follow)));
                 let res = if let Some(resolver) = build_resolver {
-                    bootstrap_with(resolver, BOOTSTRAP_SERVER.scope((), run)).await
+                    BUILD_RESOLVER.scope(resolver, async {
+                        if boot { BOOTSTRAP.scope((), BOOTSTRAP_SERVER.scope((), run)).await } else { run.await }
+                    }).await
                 } else if boot { BOOTSTRAP.scope((), BOOTSTRAP_SERVER.scope((), run)).await } else { run.await };
                 (up.server.to_string(), started.elapsed(), res)
-            });
+            }));
         }
         let mut last = anyhow!("no DNS server configured");
         // SERVFAIL or REFUSED from a fast server must not cancel one that is about to answer;
@@ -1695,14 +1761,14 @@ mod tests {
                 if server.write_all(&out).await.is_err() { return; }
             }
         });
-        up.keep_dot(Box::new(client));
+        up.keep_dot(Box::new(client), privacy::Route::local("fixture"));
         for query in [b"first".as_slice(), b"second"] {
             assert_eq!(super::dot_exchange(&up, "dot.invalid", 853, query, false).await.unwrap(), query);
         }
         assert_eq!(up.dot.lock().len(), 1, "the same connection went back to the pool");
 
         let (dead, _quiet) = tokio::io::duplex(64);
-        *up.dot.lock() = vec![(Box::new(dead) as super::BoxStream, std::time::Instant::now())];
+        *up.dot.lock() = vec![(Box::new(dead) as super::BoxStream, std::time::Instant::now(), privacy::Route::local("fixture"))];
         // After the dead one it dials anew, which cannot succeed here: only the pool matters.
         let attempt = tokio::time::timeout(std::time::Duration::from_secs(3), super::dot_exchange(&up, "dot.invalid", 853, b"q", false)).await;
         assert!(!matches!(attempt, Ok(Ok(_))));
@@ -1734,8 +1800,8 @@ mod tests {
     fn always_real_patterns_normalize_names_and_keep_other_domains_fake() {
         let config=Config::parse("[General]\nalways-real-ip=*.LAN, Exact.Example.\n[Rule]\nFINAL,DIRECT").unwrap();
         let resolver=Resolver::new(&config).unwrap();
-        assert!(resolver.always_real("Router.Lan."));assert!(resolver.always_real("exact.example"));
-        assert!(!resolver.always_real("other.example"));assert!(!resolver.always_real("notlan"));
+        assert!(resolver.always_real_pattern("Router.Lan.").is_some());assert!(resolver.always_real_pattern("exact.example").is_some());
+        assert!(resolver.always_real_pattern("other.example").is_none());assert!(resolver.always_real_pattern("notlan").is_none());
     }
 
     fn query(name: &str, qtype: u16) -> Vec<u8> {

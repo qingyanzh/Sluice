@@ -82,6 +82,7 @@ mod mrs;
 pub mod script;
 pub mod capability;
 pub mod problem;
+pub mod connection_failure;
 pub mod privileged;
 pub mod fakeip;
 
@@ -95,3 +96,5 @@ pub mod fuzzing {
         let _ = crate::srs::parse(bytes);
     }
 }
+
+pub(crate) mod services;

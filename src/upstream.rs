@@ -1,6 +1,7 @@
 //! Standard TCP proxy outbounds, reusable at every ordered relay hop.
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
+use crate::connection_failure::{Code, Failure, Stage, tag};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::{transport::Transport, util::{BoxStream, Target}};
 
@@ -44,12 +45,13 @@ impl Upstream {
         self.program_ready().await?;
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             let wire = self.transport.connect().await.context("connect to upstream proxy")?;
-            match self.protocol {
+            let result = match self.protocol {
                 Protocol::Socks5 => self.socks(wire, target).await,
                 Protocol::HttpConnect => self.http(wire, target).await,
                 Protocol::H2Connect => crate::h2_connect::connect(wire, target, self.username.as_deref().zip(self.password.as_deref())).await,
-            }
-        }).await.map_err(|_| anyhow!("upstream proxy handshake timed out"))?
+            };
+            result.map_err(|e| tag(e, Stage::Node, Code::Handshake))
+        }).await.map_err(|elapsed| tag(anyhow::Error::new(elapsed).context("upstream proxy handshake timed out"), Stage::Node, Code::Timeout))?
     }
     async fn socks(&self, mut wire: BoxStream, target: &Target) -> Result<BoxStream> {
         self.socks_command(&mut wire, 1, target).await?;
@@ -60,18 +62,18 @@ impl Upstream {
         wire.write_all(&[5, 1, method]).await?;
         wire.flush().await?;
         let mut reply = [0; 2]; wire.read_exact(&mut reply).await?;
-        if reply != [5, method] { bail!("SOCKS5 server rejected the requested authentication method"); }
+        if reply != [5, method] { return Err(Failure::new(Code::Authentication, Stage::Node).error("SOCKS5 server rejected the requested authentication method")); }
         if let (Some(user), Some(pass)) = (&self.username, &self.password) {
             let mut auth = vec![1, user.len() as u8]; auth.extend_from_slice(user.as_bytes()); auth.push(pass.len() as u8); auth.extend_from_slice(pass.as_bytes());
             wire.write_all(&auth).await?; wire.flush().await?;
             wire.read_exact(&mut reply).await?;
-            if reply != [1, 0] { bail!("SOCKS5 authentication failed"); }
+            if reply != [1, 0] { return Err(Failure::new(Code::Authentication, Stage::Node).error("SOCKS5 authentication failed")); }
         }
         let mut request = vec![5, command, 0]; target.write_socks_addr(&mut request)?;
         wire.write_all(&request).await?; wire.flush().await?;
         let mut response = [0; 3]; wire.read_exact(&mut response).await?;
         if response[0] != 5 || response[2] != 0 { bail!("invalid SOCKS5 connect response"); }
-        if response[1] != 0 { bail!("SOCKS5 connect rejected (status {})", response[1]); }
+        if response[1] != 0 { return Err(if command == 1 { Failure::socks_status(response[1]) } else { Failure::new(Code::Handshake, Stage::Node) }.error(format!("SOCKS5 connect rejected (status {})", response[1]))); }
         crate::udp::read_socks_addr(wire).await.context("SOCKS5 bound address")
     }
     pub async fn open_udp<F, Fut>(&self, server: &Target, path: F) -> Result<crate::udp::UdpPipe>
@@ -148,7 +150,7 @@ impl Upstream {
             }
             wire = limited.into_inner();
             if (200..300).contains(&status) { return Ok(Box::new(wire)); }
-            if !(100..200).contains(&status) { bail!("HTTP CONNECT rejected (status {status})"); }
+            if !(100..200).contains(&status) { return Err(Failure::http_status(status).error(format!("HTTP CONNECT rejected (status {status})"))); }
         }
         bail!("too many informational CONNECT responses")
     }

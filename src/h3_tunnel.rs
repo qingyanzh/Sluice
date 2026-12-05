@@ -197,7 +197,7 @@ pub async fn open(
         let mut stream = sender.send_request(request).await?;
         let response = stream.recv_response().await?;
         if !response.status().is_success() {
-            bail!("HTTP/3 CONNECT rejected (status {})", response.status());
+            return Err(crate::connection_failure::Failure::http_status(response.status().as_u16()).error(format!("HTTP/3 CONNECT rejected (status {})", response.status())));
         }
         let packets = (datagrams && sender.peer_supports_datagrams()).then(|| Datagrams {
             session: session.clone(),

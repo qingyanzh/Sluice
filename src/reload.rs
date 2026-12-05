@@ -225,6 +225,7 @@ pub fn sibling_profiles(path: &str) -> Vec<String> {
 }
 
 pub struct Reloader {
+    pub(crate) services: crate::services::Checker,
     pub handle: Arc<RouterHandle>,
     pub subscriptions: RwLock<Vec<subscription::SubscriptionInfo>>,
     /// What loading each `[Module]` line did.
@@ -287,6 +288,7 @@ impl Reloader {
         crate::dns::set_router(handle.clone());
         ruleset::set_download_router(&handle);
         Arc::new(Reloader {
+            services: crate::services::Checker::default(),
             handle,
             subscriptions: RwLock::new(cfg.subscriptions.clone()),
             modules: RwLock::new(cfg.module_status.clone()),

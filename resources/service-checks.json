@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "updated": "2026-12-05",
+  "presets": {
+    "chatgpt": {
+      "name": "ChatGPT",
+      "url": "https://chatgpt.com/",
+      "domains": [
+        "chatgpt.com",
+        "ios.chat.openai.com"
+      ],
+      "features": [
+        {
+          "name": "chatgpt.unsupported_country",
+          "statuses": [
+            403
+          ],
+          "body_contains": "unsupported_country_region_territory",
+          "sources": [
+            "https://github.com/1-stream/RegionRestrictionCheck/blob/main/check.sh",
+            "https://help.openai.com/en/articles/9131992-chatgpt-and-api-services-in-unsupported-countries-and-territories"
+          ],
+          "scope": "Public check's MediaUnlockTest_ChatGPT observes this code at ios.chat.openai.com; the default web root may never expose it. No generic Cloudflare or ISP denial is treated as region restriction."
+        }
+      ]
+    },
+    "claude": {
+      "name": "Claude",
+      "url": "https://claude.ai/",
+      "domains": [
+        "claude.ai"
+      ],
+      "features": [
+        {
+          "name": "claude.unavailable_redirect",
+          "statuses": [
+            301,
+            302,
+            303,
+            307,
+            308
+          ],
+          "redirect_path": "/unavailable",
+          "sources": [
+            "https://github.com/1-stream/RegionRestrictionCheck/blob/main/check.sh",
+            "https://code.claude.com/docs/en/troubleshoot-install"
+          ],
+          "scope": "AIUnlockTest_Claude observes an unavailable destination; require exact same-origin /unavailable, never an arbitrary substring in a URL."
+        },
+        {
+          "name": "claude.unavailable_region_page",
+          "statuses": [
+            200,
+            403
+          ],
+          "body_contains": "App unavailable in region",
+          "sources": [
+            "https://code.claude.com/docs/en/troubleshoot-install"
+          ],
+          "scope": "Official installation troubleshooting identifies this literal HTML text as a country restriction. Only a received page on claude.ai is eligible; a bare 403 is insufficient."
+        }
+      ]
+    },
+    "gemini": {
+      "name": "Gemini",
+      "url": "https://gemini.google.com/",
+      "domains": [
+        "gemini.google.com"
+      ],
+      "features": [],
+      "scope": "Reachability only: no verified anonymous small-GET response signature. Supported-country lists or undocumented RPC eligibility flags do not prove the requested URL is restricted."
+    },
+    "netflix": {
+      "name": "Netflix",
+      "url": "https://www.netflix.com/",
+      "domains": [
+        "netflix.com",
+        "www.netflix.com"
+      ],
+      "features": [
+        {
+          "name": "netflix.title_region_message",
+          "statuses": [
+            200,
+            403
+          ],
+          "body_contains": "This title is not available in your current region.",
+          "sources": [
+            "https://help.netflix.com/en/node/59986"
+          ],
+          "scope": "Official error 10013 text describes a title-level restriction; not an all-catalog unlock claim. Official source does not guarantee this text is exposed by the anonymous web root."
+        }
+      ]
+    },
+    "youtube": {
+      "name": "YouTube",
+      "url": "https://www.youtube.com/",
+      "domains": [
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com"
+      ],
+      "features": [
+        {
+          "name": "youtube.video_country_reason",
+          "statuses": [
+            200,
+            403
+          ],
+          "body_contains": "The uploader has not made this video available in your country",
+          "sources": [
+            "https://support.vevo.com/hc/en-us/articles/16537396139291-How-to-Update-a-Video-s-Available-Territories",
+            "https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_video.py"
+          ],
+          "scope": "Vevo documents this player message; yt-dlp reads errorScreen.playerErrorMessageRenderer.subreason under playabilityStatus. Require a complete JSON response or complete JSON after the literal ytInitialPlayerResponse = prefix, and match only that error field. Incomplete or differently embedded player JSON is not evidence. A video restriction does not imply every video is unavailable.",
+          "body_json_pointer": "/playabilityStatus/errorScreen/playerErrorMessageRenderer/subreason",
+          "body_json_prefix": "ytInitialPlayerResponse = "
+        }
+      ]
+    },
+    "disney": {
+      "name": "Disney+",
+      "url": "https://www.disneyplus.com/",
+      "domains": [
+        "www.disneyplus.com"
+      ],
+      "features": [],
+      "scope": "Reachability only: no reviewed anonymous small-GET signature in this version."
+    }
+  }
+}

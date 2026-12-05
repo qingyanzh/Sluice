@@ -41,39 +41,39 @@ impl Router {
             let outbound = &self.outbounds[last];
             let result = match outbound {
                 Outbound::Hysteria2(node) => {
-                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)? };
                     let isolated = node.isolated();
                     let wire = crate::quic_pipe::through_route(path, prefix, isolated.connect(target)).await?;
                     Ok(crate::util::keep_stream(wire, isolated))
                 },
                 Outbound::Hysteria(node) => {
-                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)? };
                     let isolated = node.isolated();
                     let wire = crate::quic_pipe::through_route(path, prefix, isolated.connect(target)).await?;
                     Ok(crate::util::keep_stream(wire, isolated))
                 },
                 Outbound::Tuic(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::Juicity(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::WireGuard(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::Masque(node) if node.requires_udp() => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 Outbound::TrustTunnel(node) if node.requires_udp() => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.connect(target)).await
                 },
                 _ => {
-                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    let wire = self.nodes_tcp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::with_route(prefix, crate::transport::through(wire, async {
                         match outbound {
                             Outbound::Upstream(node) => node.connect(target).await,
@@ -157,63 +157,63 @@ impl Router {
             let endpoint = &self.proxy_targets[last];
             let result = match &self.outbounds[last] {
                 Outbound::Upstream(node) => {
-                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    let wire = self.nodes_tcp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::transport::through(wire, node.open_udp(endpoint, |relay| async move { self.nodes_udp(prefix, &relay).await })).await
                 },
                 Outbound::Shadowsocks(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Ssr(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Tuic(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Juicity(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp(first)).await
                 },
                 Outbound::WireGuard(node) => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Hysteria2(node) => {
-                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)? };
                     let isolated = node.isolated();
                     let pipe = crate::quic_pipe::through_route(path, prefix, isolated.open_udp()).await?;
                     Ok(crate::udp::keep_pipe(pipe, isolated))
                 },
                 Outbound::Hysteria(node) => {
-                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await? };
+                    let path = if node.hopping() { self.hopping_udp_prefix(prefix)? } else { self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)? };
                     let isolated = node.isolated();
                     let pipe = crate::quic_pipe::through_route(path, prefix, isolated.open_udp()).await?;
                     Ok(crate::udp::keep_pipe(pipe, isolated))
                 },
                 Outbound::Masque(node) if node.requires_udp() => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::TrustTunnel(node) if node.requires_udp() => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp()).await
                 },
                 Outbound::Mux(node) if node.udp_requires_datagrams() => {
-                    let path = self.nodes_udp(prefix, endpoint).await?;
+                    let path = self.nodes_udp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::quic_pipe::through_route(path, prefix, node.open_udp_unshared(first)).await
                 },
                 Outbound::Mux(node) => {
-                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    let wire = self.nodes_tcp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::transport::through(wire, node.open_udp_unshared(first)).await
                 },
                 Outbound::Mieru(node) => {
-                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    let wire = self.nodes_tcp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     crate::transport::through(wire, node.open_udp()).await
                 },
                 Outbound::Masque(_) | Outbound::TrustTunnel(_) | Outbound::Snell(_) | Outbound::Trojan(_) | Outbound::Vless(_) | Outbound::Vmess(_) | Outbound::AnyTls(_) => {
-                    let wire = self.nodes_tcp(prefix, endpoint).await?;
+                    let wire = self.nodes_tcp(prefix, endpoint).await.map_err(relay_node_failure)?;
                     match &self.outbounds[last] {
                         Outbound::Masque(node) => crate::transport::through(wire, node.open_udp()).await,
                         Outbound::TrustTunnel(node) => crate::transport::through(wire, node.open_udp()).await,
@@ -230,4 +230,11 @@ impl Router {
             result.with_context(|| format!("relay UDP hop {last:?}"))
         })
     }
+}
+
+/// A prefix's target is the next proxy server, not the user's destination.
+fn relay_node_failure(error: anyhow::Error) -> anyhow::Error {
+    use crate::connection_failure::{Code, Failure, Stage};
+    let failure = Failure::of(&error, Stage::Node, Code::Handshake);
+    Failure::new(failure.code, Stage::Node).wrap(error)
 }

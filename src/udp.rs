@@ -235,7 +235,7 @@ pub(crate) fn direct_proxy() -> UdpPipe {
 
 fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: bool) -> UdpPipe {
     let (app, mut side) = pipe_pair();
-    tokio::spawn(crate::util::with_binding(binding, async move {
+    tokio::spawn(crate::dns::privacy::inherit(crate::util::with_binding(binding, async move {
         let mut socks: [Option<Arc<UdpSocket>>; 2] = [None, None];
         let mut resolved: HashMap<String, SocketAddr> = HashMap::new();
         let (back_tx, mut back_rx) = mpsc::channel::<Packet>(256);
@@ -301,7 +301,7 @@ fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: boo
             }
         }
         debug!("UDP direct association closed: {sent} sent, {received} received");
-    }));
+    })));
     app
 }
 

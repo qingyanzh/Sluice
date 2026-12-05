@@ -1,0 +1,11 @@
+# Connection failures only; not current problems or NoticeCatalog entries.
+connection.failed
+connection.connect
+connection.handshake
+connection.authentication
+connection.denied
+connection.refused
+connection.unreachable
+connection.timeout
+connection.dns
+connection.tls

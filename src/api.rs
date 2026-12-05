@@ -12,6 +12,7 @@
 //!   GET  /v1/policies                       groups, current selection and options
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
+//!   POST /v1/services/check               bounded HTTPS checks: {services:[{name?,target?}]} or {target}
 //!   GET  /v1/route?target=<host[:port]>     explain which rule and outbound a target hits
 //!   POST /v1/network/refresh                after a network change: `unchanged`, `repaired` (enhanced mode's scoped
 //!                                           route moved to the new gateway in place) or `restart` (another interface)
@@ -28,6 +29,7 @@
 //!   GET  /v1/global                         selected global outbound and available nodes
 //!   POST /v1/global?select=<node>           select global outbound independently of rule groups
 //!   GET  /v1/traffic                        total bytes up/down and open connections
+//!   GET  /v1/dns/privacy                    observed DNS resolution paths and local causes
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
 //!   GET  /v1/connections                    recent routing decisions, newest last (`rate_up`/`rate_down`
@@ -81,6 +83,12 @@
 //! "history":[{time_ms,up,down,policies:[{policy,up,down}]}]}`: totals in bytes since start,
 //! history one sample per second (bytes/s, oldest first, at most 600), with only the policies
 //! that moved data in that second.
+//! `quality` is an additive map keyed by outbound or currently selected policy group:
+//! `{outbound,total,success,node_failures,success_rate,connect_ms,verdict?}` over five minutes.
+//! Target failures are in total but excluded from success_rate's denominator; REJECT is
+//! excluded entirely. connect_ms is the median successful opening time (null if unknown).
+//! verdict is omitted below ten eligible samples, or when normal cannot be established
+//! without timing. Group aliases follow the current leaf; load-balance has no single leaf.
 //!
 //! `/v1/policies/<group>/test` answers `{"tested","selected","results":[{name,latency_ms,error}]}`,
 //! `latency_ms` is null and `error` contains the full error chain for a failed option;
@@ -382,6 +390,43 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     let public = matches!(method, "GET" | "HEAD") && path == "/v1/status";
     if !public && !caller_authorized {
         sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
+        return Ok(());
+    }
+    if (method, path) == ("POST", "/v1/services/check") {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let headers = &req[..head_end];
+        let lengths: Vec<_> = headers.lines().filter_map(|l| l.split_once(':'))
+            .filter(|(k,_)| k.eq_ignore_ascii_case("content-length")).map(|(_,v)| v.trim().parse::<usize>()).collect();
+        let length = if headers.lines().filter_map(|l| l.split_once(':')).any(|(k,_)| k.eq_ignore_ascii_case("transfer-encoding")) || lengths.len() != 1 {
+            None
+        } else { lengths.into_iter().next().and_then(Result::ok) };
+        let (status, body) = match length {
+            None => ("400 Bad Request", serde_json::json!({"error":"one Content-Length is required; Transfer-Encoding is unsupported"}).to_string()),
+            Some(length) if length > 65536 => ("413 Payload Too Large", serde_json::json!({"error":"body exceeds 64 KiB"}).to_string()),
+            Some(length) => {
+                let mut data = buf[head_end..n].to_vec();
+                // One deadline for the entire body, not one timeout per byte.
+                let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while data.len() < length {
+                        let mut more = vec![0; (length-data.len()).min(8192)];
+                        let read = sock.read(&mut more).await?;
+                        if read == 0 { break; }
+                        data.extend_from_slice(&more[..read]);
+                    }
+                    Ok::<_,std::io::Error>(())
+                }).await;
+                if !matches!(received, Ok(Ok(()))) || data.len() != length {
+                    ("400 Bad Request", serde_json::json!({"error":"incomplete body"}).to_string())
+                } else {
+                    match std::str::from_utf8(&data).map_err(anyhow::Error::from).and_then(crate::services::parse_request) {
+                        Ok(probes) => ("200 OK", serde_json::json!({"results": reloader.services.batch(&router,probes).await}).to_string()),
+                        Err(error) => ("400 Bad Request", serde_json::json!({"error":error.to_string()}).to_string()),
+                    }
+                }
+            }
+        };
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+        sock.write_all(reply.as_bytes()).await?;
         return Ok(());
     }
     if (method, path) == ("POST", "/v1/guard/flows") {
@@ -701,6 +746,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let (up, down, active) = crate::stats::snapshot();
             ("200 OK", format!("{{\"up\":{up},\"down\":{down},\"active\":{active}}}"))
         }
+        ("GET", "/v1/dns/privacy") => ("200 OK", router.dns().privacy_json().to_string()),
         ("GET", "/v1/dns") => {
             let items: Vec<String> = crate::dns::cached_answers()
                 .iter()
@@ -747,10 +793,11 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             (
                 "200 OK",
                 format!(
-                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"history\":[{}]}}",
+                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"history\":[{}],\"quality\":{}}}",
                     totals_json(crate::stats::Kind::Policy),
                     totals_json(crate::stats::Kind::Node),
-                    history.join(",")
+                    history.join(","),
+                    router.connection_quality_json()
                 ),
             )
         }
@@ -928,7 +975,7 @@ fn recent_connections_json() -> String {
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]{}}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -959,6 +1006,7 @@ fn recent_connections_json() -> String {
                 c.timing.rule_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.timing.connect_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.notes.iter().map(note_json).collect::<Vec<_>>().join(","),
+                c.traffic.failure.lock().map_or(String::new(), |failure| format!(",\"failure\":\"{}\",\"failure_stage\":\"{}\"", failure.code.name(), failure.stage.name())),
             )
         })
         .collect();
@@ -1338,8 +1386,21 @@ mod script_tests {
         assert!(open.starts_with("HTTP/1.1 200") && open.contains("\"ready\"") && !open.contains("config") && !open.contains("capabilities"), "{open}");
         let full=get(core.clone(),"/v1/status",true).await;
         assert!(full.contains("\"config\"") && full.contains("\"capabilities\""), "{full}");
-        for path in ["/v1/connections","/v1/connections/active","/v1/dns","/v1/events","/v1/stats","/v1/profile","/v1/guard","/v1/policies","/v1/route?target=example.com"] {
+        for path in ["/v1/connections","/v1/connections/active","/v1/dns","/v1/dns/privacy","/v1/events","/v1/stats","/v1/profile","/v1/guard","/v1/policies","/v1/route?target=example.com"] {
             assert!(get(core.clone(),path,false).await.starts_with("HTTP/1.1 401"),"{path}");
         }
     }
 }
+
+#[cfg(test)]
+#[path = "api/connection_failure_tests.rs"]
+mod connection_failure_tests;
+
+#[cfg(test)]
+mod quality_tests;
+
+#[cfg(test)]
+mod dns_privacy_tests;
+
+#[cfg(test)]
+mod services_tests;

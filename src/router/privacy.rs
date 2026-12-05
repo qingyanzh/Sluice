@@ -71,7 +71,7 @@ impl Router {
             let request = crate::ip_info::fetch_accepting(self,node,&target,host,&path,accept);
             let request = async { if family == crate::guard::ExitFamily::V6 {REMOTE_V6.scope(true,request).await} else {request.await} };
             match tokio::time::timeout(Duration::from_secs(3), request).await {
-                Ok(Ok(body)) => return Ok(body),
+                Ok(Ok(body)) => { self.dns().record_remote_dns(); return Ok(body); },
                 Ok(Err(error)) => last=error,
                 Err(_) => last=anyhow!("guarded DNS query timed out"),
             }
@@ -140,6 +140,19 @@ impl Router {
     /// All local-client UDP inbounds must use this; open_udp is the raw transport used
     /// by probes and relay hops. Each returned association belongs to exactly one guard.
     pub async fn open_udp_decided(self: &Arc<Self>, decision: &Decision, first: &Target) -> Result<crate::udp::UdpPipe> {
+        *decision.traffic.failure_stage.lock() = self.failure_stage(&decision.outbound);
+        let result = crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("rule", format!("{},{}", decision.rule, decision.policy)), Box::pin(self.open_udp_decided_inner(decision, first))).await;
+        // A UDP pipe can defer its handshake until the first datagram: no invented timing.
+        match &result {
+            Ok(_) => self.record_connection_quality(&decision.outbound, None, decision.traffic.clone()),
+            Err(error) => self.record_quality_failure(&decision.outbound, error),
+        }
+        if decision.outbound == "REJECT" { decision.traffic.end(); }
+        else if let Err(error) = &result { decision.traffic.fail(error, crate::connection_failure::Code::Handshake); }
+        result
+    }
+
+    async fn open_udp_decided_inner(self: &Arc<Self>, decision: &Decision, first: &Target) -> Result<crate::udp::UdpPipe> {
         let Some(index) = decision.guard else { return self.open_udp(&decision.outbound, first).await; };
         let node = &decision.outbound;
         let def = &self.guard.config.defs[index];
