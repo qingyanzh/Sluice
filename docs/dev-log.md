@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：修设计文档矛盾与开发记录检查漏洞（文档 L0、检查 L2，未提交）
+
+- **改了什么**：`design-system.md` 第 3 节与 9.1 `PageToolbar` 改为“接管开关在侧栏、活动页工具栏另加”（按 `Components.swift` 的 `PageToolbar`、`SidebarTakeover` 核实）；删 6.2 标着“旧写法”的字号表，只留 6.6；评审表字号引用改指 6.6；活动页那条开发记录从 10 行压到 8 行，事实不变。
+- **为什么**：提交 `4d2de9d` 后复查仍有三处与第 7 节相反或被取代的条文；流程写八行而检查放行 10 行且只查最新一条。
+- **新检查**：`docs_check.py` 对 12-05 起每条记录查八行与单行 400 字符，并拒绝“下表是旧写法 / 旧写法，以…”注记；回归 18 项通过，临时还原提交版时报出两处。
+- **未验证**：接管开关的说法只对照了代码，未在实窗核对；同义的其他旧说法只能靠人工复查，检查只拦这一种写法。没有提交。
+
 ## 2026-12-05：提交文档整理与文档检查
 
 - **改了什么**：将本轮全部文档整理、检查脚本及其 CI 回归入口作为一个独立提交；应用、内核、协议夹具与 VM 脚本的改动保留在工作区，K1–K4 工作树不合并。
@@ -86,10 +93,8 @@
 ## 2026-12-05：活动页按 9.4 第四稿做第一步（L2 界面，对比已交，待用户确认，未提交）
 
 - **改了什么**：`ActivityView` 改为 `Form` + `Section`（`.grouped`），四组：状态（结论行、问题逐条成行带各自动作、正在失败的目标、未完成时的“开始使用”三行单独成组）→ 默认线路与出口（标题随出站模式；线路一行“规则判定 › Proxy › 香港 01”加测速结果，点开策略页；IPv4、IPv6 各一行，检测时保留旧值；接管范围行只在接管时出现；全页唯一的“重新检测”在组标题右侧）→ 服务（已守护的服务和配置了账号的 ChatGPT/Claude，各写 `/v1/route` 的实际线路与“守护中”；守护拦下时只把“出口未通过核实，已拦截”着色；不做可达性探测）→ 流量（速率一行、80 pt 系统坐标轴曲线、最忙的 3 个应用带“代理/直连/混合”、在请求页查看全部）。
-  新纯函数 `ActivityFacts.failingTargets`（10 分钟内同一主机失败 ≥2 次，REJECT 与守护拦截不算）、`busiestApps`，`ActivityFactsTests` 6 项先写失败。
-  结论在有问题时只计数不点名，`showProblems` 动作删除；“开始使用”在显示时，结论不再重复“开启系统代理”的下一步。
-  `GettingStartedStep.current` 收为活动页与引导窗口的唯一来源；`DashboardRequest.host(of:)` 收为主机名解析的唯一来源；`Core.ipInfoLoadedAt` 改为只读公开（“3 分钟前”）。
-  撤回被否版本留在工作区的 `DS.hero`、`overviewBlockHeight`、`distributionBarHeight` 与 6.6 的 `hero` 行，`RouteChain`、`TrafficCard` 恢复为已提交版本。
+  新纯函数 `ActivityFacts.failingTargets`（10 分钟内同一主机失败 ≥2 次，REJECT 与守护拦截不算）、`busiestApps`，`ActivityFactsTests` 6 项先写失败；结论在有问题时只计数不点名，删 `showProblems`；“开始使用”显示时结论不再重复“开启系统代理”。
+  唯一来源：`GettingStartedStep.current`（活动页与引导窗口）、`DashboardRequest.host(of:)`（主机名）；`Core.ipInfoLoadedAt` 只读公开。撤回被否版本的 `DS.hero`、`overviewBlockHeight`、`distributionBarHeight` 与 6.6 的 `hero` 行，`RouteChain`、`TrafficCard` 恢复已提交版本。
 - **为什么这样**：依据 Codex 的 Apple 规范报告第 2–4 节（系统容器 + `LabeledContent` + Swift Charts，不自绘表面），信息架构按 9.4 第四稿。与 9.4 文字的出入：“开始使用”单独成组（放在状态组的标题上会把结论命名为“开始使用”）；线路按独立评审意见做成一行表单行而不是三栏 `RouteChain`（三栏的小标题对不齐、空出大片）；守护拦截写“出口未通过核实”而不是“出口不符”（`/v1/route` 只说拒绝，原因可能是出口还没核实）；IPv6 检测失败写“—”加原因而不是“无 IPv6 出口”。请把这几条并入 9.4。
 - **实时数据的坑**：`traffic`、`rateHistory`、`activeConnections`、`connections` 在 `LiveFeed` 里，只有 `LiveScope` 那一层会随之刷新；拆成独立子视图后各自去读会停在第一次渲染。改为在 `ActivityView`（`LiveScope` 内）读出后作为参数传下去。
 - **验证到**：单元（`ActivityFactsTests` 6、`ActivitySummaryTests` 10、`DesignTokenLintTests` 21 等 48 项通过）；虚拟机 sluice-test 实窗（附着模式，内核运行未接管、节点超时、本地直连下载、一条 ChatGPT 守护）：1280 与 900、浅色与深色、顶部与滚到底各一张，截图在 `/private/tmp/claude-501/s/343159776468/scratchpad/vm/final/`；独立评审 12 条，改 10 条，2 条核实后不改（同数失败是造流量脚本的均匀请求；`0.0 KB/s` 出自全应用共用的速率格式化）。

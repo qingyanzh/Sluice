@@ -6,7 +6,8 @@
 - every `name.md` a live document refers to exists;
 - numbered section references, local Markdown links, anchors, titles and fences are valid;
 - AGENTS.md stays an entry page; the handoff has a byte/line budget and one task card;
-- the newest entry in docs/dev-log.md keeps to the fixed short form.
+- every docs/dev-log.md entry from DEVLOG_LIMIT_FROM on keeps to the fixed short form.
+- a superseded rule is replaced, not left in place with an "old wording" note.
 
 Run by .githooks/pre-commit when a Markdown file is staged, and in CI. Reads files only.
 Exit 0 when clean, 1 with one line per problem otherwise.
@@ -35,7 +36,8 @@ STATUS_MAX_LINES = 40      # development.md section 1, without the real-machine 
 DEVELOPMENT_MAX_LINES = 150
 DEVELOPMENT_MAX_BYTES = 12 * 1024
 DEVELOPMENT_MAX_LINE_CHARS = 400
-DEVLOG_ENTRY_MAX_LINES = 10
+DEVLOG_ENTRY_MAX_LINES = 8        # engineering.md section 1.1
+DEVLOG_LIMIT_FROM = "2026-12-05"  # earlier entries are history and are not rewritten
 
 
 def maintained_documents() -> list[Path]:
@@ -194,9 +196,26 @@ def check_devlog(problems: list[str]) -> None:
     if not entries:
         problems.append("docs/dev-log.md: no dated entries ('## YYYY-MM-DD：…')")
         return
-    newest = [l for l in entries[0].split("\n")[1:] if l.strip()]
-    if len(newest) > DEVLOG_ENTRY_MAX_LINES:
-        problems.append(f"docs/dev-log.md: newest entry has {len(newest)} lines, over {DEVLOG_ENTRY_MAX_LINES} (engineering.md section 1.1)")
+    for entry in entries:
+        date, title = entry[:10], entry.split("\n", 1)[0]
+        if date < DEVLOG_LIMIT_FROM:
+            continue
+        lines = [l for l in entry.split("\n")[1:] if l.strip()]
+        if len(lines) > DEVLOG_ENTRY_MAX_LINES:
+            problems.append(f"docs/dev-log.md: '{title}' has {len(lines)} lines, over {DEVLOG_ENTRY_MAX_LINES} (engineering.md section 1.1)")
+        if any(len(l) > DEVELOPMENT_MAX_LINE_CHARS for l in lines):
+            problems.append(f"docs/dev-log.md: '{title}' has a line over {DEVELOPMENT_MAX_LINE_CHARS} characters; lines are not merged to fit the limit")
+
+
+# A superseded rule is replaced, not kept with a note pointing at the new one (docs/README.md 3).
+SUPERSEDED_NOTE = re.compile(r"(?:下表|上表|下文|上文|本节|这段)(?:是|为)旧写法|旧写法[，,]\s*以")
+
+
+def check_superseded(problems: list[str]) -> None:
+    for doc in live_documents():
+        for number, line in prose_lines(doc)[0]:
+            if SUPERSEDED_NOTE.search(line):
+                problems.append(f"{doc.relative_to(ROOT)}:{number}: superseded text kept with a note; replace it instead")
 
 
 def main() -> int:
@@ -207,6 +226,7 @@ def main() -> int:
     check_sizes(problems)
     check_handoff(problems)
     check_devlog(problems)
+    check_superseded(problems)
     for p in problems:
         print(p)
     return 1 if problems else 0

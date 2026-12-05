@@ -107,6 +107,30 @@ class DocumentTests(unittest.TestCase):
                  "docs/engineering.md": "# 流程\n## 3. 决定权\n## 10. 复盘\n"}
         self.assertEqual(self.run_check(files, CHECK.check_references), [])
 
+    def devlog(self, entries):
+        text = "# 开发记录\n" + "".join(f"## {title}\n\n" + "".join(f"- {line}\n" for line in lines) + "\n"
+                                       for title, lines in entries)
+        return self.run_check({"docs/dev-log.md": text}, CHECK.check_devlog)
+
+    def test_every_recent_devlog_entry_is_short_not_only_the_newest(self):
+        problems = self.devlog([("2026-12-06：新", ["行"] * 4), ("2026-12-05：旧", ["行"] * 9)])
+        self.assertTrue(any("2026-12-05：旧" in p and "9 lines" in p for p in problems), problems)
+
+    def test_devlog_lines_cannot_be_joined_to_fit(self):
+        problems = self.devlog([("2026-12-06：长", ["证" * 401])])
+        self.assertTrue(any("characters" in p for p in problems), problems)
+
+    def test_devlog_history_before_the_limit_is_left_alone(self):
+        self.assertEqual(self.devlog([("2026-12-06：新", ["行"] * 3), ("2026-12-04：历史", ["行"] * 14)]), [])
+
+    def test_superseded_table_kept_with_a_note_is_rejected(self):
+        files = {"docs/README.md": "# 地图\n", "docs/a.md": "# 标准\n字号见 6.6；下表是旧写法，以 6.6 为准：\n"}
+        self.assertTrue(any("superseded" in p for p in self.run_check(files, CHECK.check_superseded)))
+
+    def test_recording_a_rejected_wording_is_allowed(self):
+        files = {"docs/README.md": "# 地图\n", "docs/a.md": "# 决定\n否决过：“表头不透明”（文档里的旧写法）。\n"}
+        self.assertEqual(self.run_check(files, CHECK.check_superseded), [])
+
 
 if __name__ == "__main__":
     unittest.main()
