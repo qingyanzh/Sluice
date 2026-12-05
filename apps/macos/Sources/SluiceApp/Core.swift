@@ -221,6 +221,8 @@ final class Core {
     /// on every live redraw).
     @ObservationIgnored var mitmCache: (stamp: FileStamp, settings: MitmSettings)?
     @ObservationIgnored var ipLookup: (@Sendable (IPFamily) async throws -> PublicIPInfo)?
+    /// When a lookup counts as done (shown as “N 分钟前”); fixed for isolated runs, as `ipLookup`.
+    @ObservationIgnored var ipLookupTime: () -> Date = Date.init
     /// This Mac's own addresses for the IP card; fixed for isolated runs, as `ipLookup`.
     @ObservationIgnored var localAddresses: () -> [LocalIPAddress] = LocalIPAddress.current
     /// How the system proxy is read: this Mac's settings, or a fixed answer for isolated runs.
@@ -308,7 +310,7 @@ final class Core {
                     }
                 }
                 ipInfoErrors[family] = error
-                ipInfoLoadedAt[family] = Date()
+                ipInfoLoadedAt[family] = ipLookupTime()
                 loadingIPFamilies.remove(family)
             }
         }

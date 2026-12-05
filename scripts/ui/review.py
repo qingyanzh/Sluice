@@ -13,7 +13,8 @@ the empty and error states. Unchanged images are not shown at all. Each change i
 More than six changes also get `overview.png`, one sheet of them all at reduced size.
 
 The record (`<git dir>/ui-review/record.json`) is what the pre-commit gate (`gate.py`) checks; it
-names the exact diff, so any later edit needs another review.
+holds each changed file's content hash, so any later edit needs another review, while staging or
+committing the reviewed change in parts does not.
 """
 from __future__ import annotations
 
@@ -104,7 +105,7 @@ def render(args: argparse.Namespace, result: dict) -> int:
         print(f"渲染：{'、'.join(t.replace('SnapshotTests', '') for t in tests)}"
               f"{'（页面：' + page_filter + '）' if page_filter else ''}，{time.time() - started:.0f} 秒。")
     found = changes(run)
-    pending = {"hash": gate.diff_hash(result["files"]), "changes": found, "uncovered": result["uncovered"]}
+    pending = {"state": gate.file_states(result["files"]), "changes": found, "uncovered": result["uncovered"]}
     (gate.state_dir() / "pending.json").write_text(json.dumps(pending, ensure_ascii=False, indent=1))
     if not found:
         print("没有图像变化。")
@@ -126,7 +127,7 @@ def render(args: argparse.Namespace, result: dict) -> int:
 
 
 def write_record(kind: str, note: str, result: dict, accepted: list[str]) -> None:
-    record = {"hash": gate.diff_hash(result["files"]), "kind": kind, "note": note, "accepted": accepted,
+    record = {"state": gate.file_states(result["files"]), "kind": kind, "note": note, "accepted": accepted,
               "files": result["files"], "time": time.strftime("%Y-%m-%d %H:%M:%S")}
     (gate.state_dir() / "record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1))
 
@@ -137,7 +138,7 @@ def accept(args: argparse.Namespace, result: dict) -> int:
     except (OSError, ValueError):
         print("还没有运行过 review.py。")
         return 1
-    if pending.get("hash") != gate.diff_hash(result["files"]):
+    if not gate.covers(pending.get("state"), result["files"]):
         print("代码在检查之后又改过，重新运行 review.py。")
         return 1
     if result["uncovered"] and not args.covered_by:

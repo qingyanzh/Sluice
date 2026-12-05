@@ -116,6 +116,9 @@ class TLSOriginTests(unittest.TestCase):
         self.assertGreaterEqual(failed["monotonic"], failed["started"])
         self.assertEqual(failed["peer"][0], "127.0.0.1")
 
+    # The suite's origins require TLS 1.3; macOS's system Python (LibreSSL 2.8) has none, so the
+    # test says it was skipped instead of failing on the interpreter.
+    @unittest.skipUnless(ssl.HAS_TLSv1_3, "this Python's TLS library has no TLS 1.3")
     def testSuiteCertificatePassesStrictVerification(self):
         with tempfile.TemporaryDirectory(prefix="sluice-cert-fixture-") as directory:
             suite = Suite(SimpleNamespace(output=Path(directory)))

@@ -41,6 +41,7 @@ jobs:
       - name: Documentation map and references
         run: |
           python3 -I -m unittest discover -s scripts/ci -p test_docs_check.py
+          python3 -I -m unittest discover -s scripts/ci -p test_ui_gate.py
           python3 -I scripts/ci/docs_check.py
       - name: Icon-only controls have accessible names
         run: python3 -I scripts/ci/icon_buttons.py

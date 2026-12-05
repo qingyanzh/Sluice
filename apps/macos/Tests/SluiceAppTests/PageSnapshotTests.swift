@@ -51,6 +51,8 @@ final class PageSnapshotTests: XCTestCase {
             return PublicIPInfo(ip: "203.0.113.8", country: "美国", countryCode: "US", region: "加利福尼亚", regionCode: "CA", city: "圣何塞",
                                 isp: "Example Networks", policy: "DIRECT", provider: "test")
         }
+        // Three hours back, so “N 小时前” reads the same however long rendering takes.
+        core.ipLookupTime = { Date(timeIntervalSinceNow: -3 * 3600) }
         core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
         // Nor this Mac's system proxy: the pages draw a Mac with none set.
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
