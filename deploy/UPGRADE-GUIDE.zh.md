@@ -153,7 +153,7 @@ ssh root@SERVER "cd /opt/sluice-releases/$C && python3 deploy/build-server.py --
 5.2 备份当前二进制和数据库（数据库备份放在服务账户能写的 `/var/lib/sluice/backups/`，名字不以 `accounts-` 开头，不会被每日备份轮换删掉）：
 
 ```bash
-ssh root@SERVER "B=/root/sluice-upgrade-backups/server-$C && mkdir -p \$B && cp -a /usr/local/bin/sluice-account /usr/local/bin/sluice-gateway \$B/ && sudo -u sluice /usr/local/bin/sluice-account backup /var/lib/sluice/backups/pre-$C.db && ls -l \$B /var/lib/sluice/backups/pre-$C.db"
+ssh root@SERVER "B=/root/sluice-upgrade-backups/server-$C && mkdir -p \$B && cp -a /usr/local/bin/sluice-account /usr/local/bin/sluice-gateway \$B/ && sudo -u sluice env DATABASE_PATH=/var/lib/sluice/accounts.db /usr/local/bin/sluice-account backup /var/lib/sluice/backups/pre-$C.db && ls -l \$B /var/lib/sluice/backups/pre-$C.db"
 ```
 
 5.3 `server/src/store.rs` 的 `MIGRATIONS` 有新增时，先在副本上试迁移（`backup` 子命令打开数据库时会执行迁移），成功才继续：
