@@ -28,6 +28,18 @@ import Foundation
     /// watched against `appPID` and owned by this connection from now on. Replies with the
     /// core's PID, or 0 when no core runs.
     func adopt(appPID: Int32, reply: @escaping (_ pid: Int32) -> Void)
+    /// Appends to one stream of the protected log store (`HelperLogStream`) for what does not
+    /// pass through the helper: a core the app runs itself and the app's event journal. At most
+    /// `HelperLogStream.maxChunk` bytes per call. Replies with an error message or nil.
+    func appendLog(stream: String, data: Data, reply: @escaping (_ error: String?) -> Void)
+}
+
+/// The streams of the protected log store in `/Library/Logs/Sluice` (docs/design-notes.md
+/// “受保护的日志库”): each is `<name>.log` plus its `<name>-<UTC>.log.gz` archives.
+public enum HelperLogStream: String, CaseIterable, Sendable {
+    case core, events
+    public static let directory = "/Library/Logs/Sluice"
+    public static let maxChunk = 1 << 20
 }
 
 /// The helper could not begin a proxy transaction. It made no preference or journal writes.
@@ -60,11 +72,13 @@ public enum SluiceHelperInfo {
     /// 8: starts at boot (`RunAtLoad`) and pins ad-hoc callers to a hardened build's cdhash.
     /// 9: starts the core as `run --as-owner`, so it runs as the profile's owner with root only
     /// in its netops half, and lets that core's group through the kill switch.
-    public static let version = "9"
+    /// 10: keeps its logs in a protected store (archives, `SF_NOUNLINK`, 7-day retention) and
+    /// takes the app's own log streams through `appendLog`.
+    public static let version = "10"
     /// The effective group of a core that runs as a user (the kernel's `privileged::CORE_GID`).
     /// No group record has it; only root can give it to a process.
     public static let coreGroup: gid_t = 1_397_506_885
-    public static let logPath = "/Library/Logs/Sluice/core.log"
+    public static let logPath = HelperLogStream.directory + "/core.log"
 
     public static func pinnedRequirement(_ hash: String) -> String? {
         guard hash.count == 40, hash.unicodeScalars.allSatisfy({ "0123456789abcdef".unicodeScalars.contains($0) }) else { return nil }

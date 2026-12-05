@@ -530,6 +530,69 @@ fn copy_dir_redacted(src: &Path, dst: &Path, keep: impl Fn(&str) -> bool) -> Res
     Ok(n)
 }
 
+/// The helper's protected log store (docs/design-notes.md “受保护的日志库”).
+const PROTECTED_LOGS: &str = "/Library/Logs/Sluice";
+/// How far back a bundle reaches into the store's archives.
+const BUNDLE_ARCHIVE_WINDOW: Duration = Duration::from_secs(72 * 3600);
+
+/// The cut time in an archive name: `core-20261205T063000Z.log.gz` (or `-2.log.gz` …).
+fn archive_time(name: &str) -> Option<SystemTime> {
+    let (_, rest) = name.split_once('-')?;
+    if !(name.ends_with(".log.gz") || name.ends_with(".log")) || rest.len() < 16 { return None; }
+    let stamp = rest.get(..16)?;
+    let b = stamp.as_bytes();
+    if b[8] != b'T' || b[15] != b'Z' { return None; }
+    let n = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, s) = (n(0..4)?, n(4..6)?, n(6..8)?, n(9..11)?, n(11..13)?, n(13..15)?);
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (y2, m2) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * m2 + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    let secs = days * 86_400 + h * 3600 + mi * 60 + s;
+    u64::try_from(secs).ok().map(|s| UNIX_EPOCH + Duration::from_secs(s))
+}
+
+/// Archives cut within `BUNDLE_ARCHIVE_WINDOW` before `now`, unpacked and redacted like the
+/// rest. An archive that does not unpack is noted rather than copied as bytes.
+fn copy_archives_redacted(src: &Path, dst: &Path, now: SystemTime) -> Result<usize> {
+    use std::io::Read;
+    let Ok(entries) = fs::read_dir(src) else { return Ok(0) };
+    let mut n = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !e.file_type().is_ok_and(|t| t.is_file()) { continue; }
+        let Some(cut) = archive_time(&name) else { continue };
+        if now.duration_since(cut).is_ok_and(|age| age > BUNDLE_ARCHIVE_WINDOW) { continue; }
+        let Ok(bytes) = read_nofollow(&e.path()) else { continue };
+        let text = if name.ends_with(".gz") {
+            let mut out = Vec::new();
+            match flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut out) {
+                Ok(_) => String::from_utf8_lossy(&out).into_owned(),
+                Err(err) => format!("# could not unpack {name}: {err}\n"),
+            }
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        fs::create_dir_all(dst)?;
+        write_redacted(&dst.join(name.trim_end_matches(".gz")), &text)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Whether the store exists and carries the root-only append-only flag, said plainly.
+fn protected_store_state(dir: &Path) -> String {
+    use std::os::macos::fs::MetadataExt;
+    const SF_APPEND: u32 = 0x0004_0000;
+    match fs::symlink_metadata(dir) {
+        Err(_) => format!("{}: missing; logs are only in the user folder and are not protected\n", dir.display()),
+        Ok(m) if m.st_flags() & SF_APPEND != 0 => format!("{}: protected (sappnd)\n", dir.display()),
+        Ok(_) => format!("{}: present but not protected (no sappnd; helper older than protocol 10?)\n", dir.display()),
+    }
+}
+
 /// Reads a regular file, refusing a symlink swapped in after the directory listing.
 fn read_nofollow(path: &Path) -> io::Result<Vec<u8>> {
     use std::io::Read;
@@ -580,7 +643,9 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
     // Helper-owned cores write outside the invoking user's log directory. Keep
     // the file separate and pass it through the same no-symlink/redaction path.
-    copy_dir_redacted(Path::new("/Library/Logs/Sluice"), &root.join("helper-logs"), |name| name == "core.log" || name == "core.previous.log" || name == "capabilities.json")?;
+    copy_dir_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), |name| matches!(name, "core.log" | "events.log" | "core.previous.log" | "capabilities.json"))?;
+    copy_archives_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), SystemTime::now())?;
+    fs::write(root.join("helper-logs-state.txt"), protected_store_state(Path::new(PROTECTED_LOGS)))?;
     copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;
     // macOS crash reports of the app (SluiceApp) and the core.
     let user_reports = crate::resource_cache::user_home().ok().map(|home| home.join("Library/Logs/DiagnosticReports"));
@@ -842,6 +907,33 @@ mod tests {
         log.write_file(b"hello\n").unwrap();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archive_names_give_their_cut_time_and_bundles_take_only_the_last_72_hours() {
+        assert_eq!(archive_time("core-19700102T000001Z.log.gz"), Some(UNIX_EPOCH + Duration::from_secs(86_401)));
+        assert_eq!(archive_time("core-20261205T063000Z-2.log.gz"), archive_time("events-20261205T063000Z.log"));
+        assert_eq!(archive_time("core.log"), None);
+        assert_eq!(archive_time("core-2026-12-05.log.gz"), None);
+        let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-archives-{}", rand::random::<u64>())));
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        fs::create_dir_all(&src).unwrap();
+        let now = archive_time("core-20261205T120000Z.log.gz").unwrap();
+        let gz = |text: &str| {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            std::io::Write::write_all(&mut e, text.as_bytes()).unwrap();
+            e.finish().unwrap()
+        };
+        fs::write(src.join("core-20261205T060000Z.log.gz"), gz("recent password=hunter2\n")).unwrap();
+        fs::write(src.join("core-20261201T060000Z.log.gz"), gz("old\n")).unwrap();
+        fs::write(src.join("core-20261205T070000Z.log.gz"), b"not gzip").unwrap();
+        assert_eq!(copy_archives_redacted(&src, &dst, now).unwrap(), 2);
+        let recent = fs::read_to_string(dst.join("core-20261205T060000Z.log")).unwrap();
+        assert!(recent.starts_with("recent") && !recent.contains("hunter2"), "unpacked and redacted: {recent}");
+        assert!(!dst.join("core-20261201T060000Z.log").exists(), "older than 72 hours stays out");
+        assert!(fs::read_to_string(dst.join("core-20261205T070000Z.log")).unwrap().starts_with("# could not unpack"));
+        assert!(protected_store_state(&base.join("missing")).contains("not protected"));
+        assert!(protected_store_state(&src).contains("not protected"));
     }
 
     #[test]

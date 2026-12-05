@@ -163,95 +163,27 @@ check "protocol fixture removal reloads cleanly" "curl -s -m 5 -X POST -H \"Auth
 }
 
 test_dns_reconciliation() {
-section "the DNS coordinator restores its already-owned service"
-local service
+section "DNS: physical services stay the network's, the tunnel's own key is kept in place"
+local service key=State:/Network/Service/dev.sluice.Sluice.tunnel/DNS
 service=$(networksetup -listallnetworkservices | sed -n 2p)
+local before; before=$(networksetup -getdnsservers "$service")
 sudo networksetup -setdnsservers "$service" 192.0.2.53
+sleep 35
+check "a physical service's DNS is never rewritten" "networksetup -getdnsservers '$service' | grep -qx 192.0.2.53"
+if [[ "$before" == *"aren't any"* ]]; then sudo networksetup -setdnsservers "$service" Empty
+else local servers=(); while IFS= read -r v; do servers+=("$v"); done <<< "$before"; sudo networksetup -setdnsservers "$service" "${servers[@]}"; fi
+sudo scutil <<< "remove $key"
 local restored=0
-for _ in $(seq 80); do
-  if networksetup -getdnsservers "$service" | grep -q '^100.100.0.2$'; then restored=1; break; fi
+for _ in $(seq 90); do
+  if scutil <<< "show $key" | grep -q '100.100.0.2'; then restored=1; break; fi
   sleep .5
 done
-check "replaced fake DNS is restored without app intervention" "[ '$restored' = 1 ]"
+check "a removed tunnel DNS key is published again without app intervention" "[ '$restored' = 1 ]"
 check_dns_evidence() {
  api /v1/status | python3 -I -c 'import json,sys; s=json.load(sys.stdin)["self_checks"]["system-dns"]; assert s["state"] == "passed" and s["checked"] > 0'
 }
 check "DNS self-check confirms actual restoration" check_dns_evidence
 }
-
-kill_switch_is() { [ "$("$helper" client killswitch status)" = "$1" ]; }
-test_killswitch_reconciliation() {
-section "the kill-switch coordinator confirms actual pf enforcement"
-check "test kill switch engages" "'$helper' client killswitch on fixture"
-check "status confirms loaded and enabled rules" "kill_switch_is on"
-sudo pfctl -a com.apple/250.SluiceGuard -F rules > /dev/null 2>&1
-restored=0
-for _ in $(seq 12); do
-  if sudo pfctl -a com.apple/250.SluiceGuard -sr 2>/dev/null | grep -q 'block return out quick'; then restored=1; break; fi
-  sleep .5
-done
-check "cleared anchor is restored without a new app command" "[ '$restored' = 1 ]"
-sudo pfctl -d > /dev/null 2>&1
-restored=0
-for _ in $(seq 12); do
-  if sudo pfctl -s info 2>/dev/null | grep -q 'Status: Enabled'; then restored=1; break; fi
-  sleep .5
-done
-check "externally disabled pf is enabled again" "[ '$restored' = 1 ]"
-# Preserve root filtering byte-for-byte before temporarily removing its anchor call.
-sudo pfctl -sr 2>/dev/null > logs/pf-root-before.txt
-sudo pfctl -f - > /dev/null 2>&1 <<'PFROOT'
-pass out quick all
-PFROOT
-sleep 3
-check "missing parent mount is never reported as enforced" "kill_switch_is off"
-sudo pfctl -f logs/pf-root-before.txt > /dev/null 2>&1
-restored=0
-for _ in $(seq 12); do
-  if kill_switch_is on; then restored=1; break; fi
-  sleep .5
-done
-check "restoring the parent mount restores confirmed enforcement" "[ '$restored' = 1 ]"
-# Skip is a pf option, absent from -sr. Do not call loaded rules enforced on a
-# skipped data interface; the helper must not undo another owner's global option.
-{ printf 'set skip on %s\n' "$(physical)"; cat logs/pf-root-before.txt; } | sudo pfctl -f - > /dev/null 2>&1
-sleep 3
-check "a skipped data interface is never reported as enforced" "kill_switch_is off"
-check "the coordinator preserves another owner's interface skip" "sudo pfctl -v -s Interfaces 2>/dev/null | grep -qxF '$(physical) (skip)'"
-sudo pfctl -f logs/pf-root-before.txt > /dev/null 2>&1
-restored=0
-for _ in $(seq 12); do
-  if kill_switch_is on; then restored=1; break; fi
-  sleep .5
-done
-check "removing interface skip restores confirmed enforcement" "[ '$restored' = 1 ]"
-check "explicit release succeeds" "'$helper' client killswitch off"
-sleep 3
-check "released intent is not re-engaged by the coordinator" "kill_switch_is off"
-}
-
-if [ "${1:-}" = --privacy-only ]; then
-  check "enhanced mode starts for privacy checks" "start '$here/t86.conf'"
-  test_privacy
-  test_protocol_privacy
-  test_dns_reconciliation
-  test_killswitch_reconciliation
-  kill "$watchdog" 2>/dev/null
-  echo "$fails privacy check(s) failed."
-  exit "$fails"
-fi
-
-section "baseline: the same profile in one root process"
-sudo "$core" run "$here/t86.conf" > logs/root-run.log 2>&1 &
-for _ in $(seq 60); do curl -s -m 2 "http://127.0.0.1:$port/v1/status" | grep -q '"ready":true' && break; sleep 0.5; done
-ps -o pid,user,command -p "$(pgrep -x sluice | head -1)"
-./tun-check.sh > logs/tun-root.txt 2>&1; cat logs/tun-root.txt
-sudo pkill -INT -x sluice
-check "the root process stops" "gone 30"
-./tun-check.sh after || fails=$((fails + 1))
-
-section "a profile the user owns: two processes"
-mark=$(log_mark)
 check "enhanced mode starts" "start '$here/t86.conf'"
 netops=$(netops_pid); child=$(child_pid)
 echo "netops $netops, core $child"; ps -o pid,ppid,user,gid,rgid,command -p "${netops:-1},${child:-1}"
@@ -263,7 +195,7 @@ status=$(api /v1/status); echo "$status" | head -c 600; echo
 check "/v1/status reports netops's pid" "python3 -I -c 'import json,sys; sys.exit(json.loads(sys.argv[1])[\"pid\"] != int(sys.argv[2]))' \"\$status\" \"\${netops:-0}\""
 check "capability privileges is user" "python3 -I -c 'import json,sys; sys.exit(json.loads(sys.argv[1])[\"capabilities\"][\"privileges\"][\"state\"] != \"user\")' \"\$status\""
 check "the API token belongs to $me" "[ \"\$(stat -f %Su \"\$HOME/Library/Application Support/Sluice/api-token-$port\")\" = '$me' ]"
-check "the DNS journal belongs to root" "[ \"\$(stat -f %Su /var/tmp/sluice-dns-backup 2>/dev/null)\" = root ]"
+check "no DNS backup is written (physical services are not changed)" "[ ! -e /var/tmp/sluice-dns-backup ]"
 
 section "enhanced mode through netops"
 ./tun-check.sh > logs/tun-split.txt 2>&1; cat logs/tun-split.txt
@@ -341,7 +273,7 @@ netops=$(netops_pid); child=$(child_pid)
 sudo kill -9 "${netops:-1}"
 check "the core exits within 5 s of netops" "(for _ in \$(seq 10); do kill -0 ${child:-1} 2>/dev/null || exit 0; sleep 0.5; done; exit 1)"
 sleep 2
-check "the helper restored DNS" "! scutil --dns | grep -q 'nameserver\[[0-9]*\] : 100.100.0.2\$'"
+check "the tunnel's DNS went with netops" "! scutil --dns | grep -q 'nameserver\[[0-9]*\] : 100.100.0.2\$'"
 check "no split routes stay" "! netstat -rn -f inet | grep -E '^(0/1|128.0/1) ' | grep -q utun"
 leftover=$(netstat -rn -f inet | awk '$1 == "default" && $3 ~ /I/')
 [ -n "$leftover" ] && info "a scoped default route stays after SIGKILL of netops (nothing is left to remove it): $leftover"

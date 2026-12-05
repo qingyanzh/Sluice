@@ -72,5 +72,5 @@ install_helper() {
 PLIST
   sudo launchctl bootstrap system "$plist" || fail "launchctl bootstrap"
   hello=$("$helper" client hello); echo "$hello"
-  check "helper protocol 9 answers as root" "[[ '$hello' == *'version 9'* && '$hello' == *'uid 0'* ]]"
+  check "helper protocol 10 answers as root" "[[ '$hello' == *'version 10'* && '$hello' == *'uid 0'* ]]"
 }

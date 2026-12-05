@@ -903,12 +903,16 @@ final class Core {
             return
         }
         process = p
+        // A core run without the helper reaches the protected log store through the app.
+        let forwarder = ProtectedLogForwarder.shared
+        forwarder.append(.core, Data("\n=== Sluice started the core at \(ISO8601DateFormatter().string(from: Date())) ===\n".utf8))
         // Read through EOF before reporting exit, so short-lived startup errors are
         // always ingested before the failure is presented. The main queue preserves order.
         DispatchQueue.global(qos: .utility).async { [weak self] in
             while true {
                 let data = pipe.fileHandleForReading.availableData
                 if data.isEmpty { break }
+                forwarder.append(.core, data)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.process === p else { return }
                     self.ingest(data)

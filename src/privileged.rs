@@ -40,6 +40,10 @@ pub enum Op {
     /// A raw ICMP (or ICMPv6) socket for DIRECT queries other than Echo; the reply carries its
     /// fd. The core already holds the utun, so this gives it nothing it could not send anyway.
     RawIcmp { v6: bool },
+    /// The system's default resolver through the core's own utun (docs/design-notes.md
+    /// “认证网络与系统 DNS”): a temporary configd key of netops' session, gone when netops is.
+    /// No servers removes it. Physical services' DNS is never changed.
+    TunnelDns { interface: String, servers: Vec<IpAddr> },
 }
 
 /// What a core that runs as a user asks of the DNS journal netops keeps for it.
@@ -260,6 +264,8 @@ fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, 
 pub type ExecFn = Box<dyn Fn(&str, &[String]) -> Result<String> + Send>;
 pub type OpenUtunFn = Box<dyn Fn(Ipv4Addr, Ipv4Addr, u16) -> Result<(OwnedFd, String)> + Send>;
 pub type BindUdpFn = Box<dyn Fn(SocketAddr) -> Result<OwnedFd> + Send>;
+/// Publishes (Some) or removes (None) the tunnel's DNS key.
+pub type TunnelDnsFn = Box<dyn Fn(Option<(&str, &[IpAddr])>) -> Result<()> + Send>;
 
 /// How netops carries out a checked operation: the real system, or a test's stand-in.
 pub struct Host {
@@ -267,6 +273,7 @@ pub struct Host {
     pub open_utun: OpenUtunFn,
     pub bind_udp: BindUdpFn,
     pub journal: crate::sysnet::DnsJournal,
+    pub tunnel_dns: TunnelDnsFn,
 }
 
 impl Host {
@@ -283,6 +290,7 @@ impl Host {
                 Ok(OwnedFd::from(socket))
             }),
             journal: crate::sysnet::DnsJournal::system(),
+            tunnel_dns: Box::new(crate::sysnet::tunnel_dns_local),
         }
     }
 }
@@ -330,6 +338,8 @@ impl RouteKey {
 #[derive(Default)]
 struct Ledger {
     routes: Vec<RouteKey>,
+    /// The tunnel's DNS key is published.
+    tunnel_dns: bool,
     /// Forwarding keys with the value each had before the core first changed it.
     forwarding: Vec<(String, String)>,
 }
@@ -360,6 +370,10 @@ impl Ledger {
     /// Puts back what the core left: DNS first (nothing resolves while it points at the
     /// stopped fake-IP listener), then forwarding, then routes, newest first.
     fn undo(&mut self, host: &Host, journal_held: bool) {
+        if std::mem::take(&mut self.tunnel_dns) {
+            report(format_args!("the core ended without removing its DNS; removing it"));
+            if let Err(e) = (host.tunnel_dns)(None) { report(format_args!("remove the tunnel's DNS: {e:#}")); }
+        }
         if journal_held {
             if let Ok(Some(text)) = host.journal.read() {
                 report(format_args!("the core ended without restoring DNS; restoring it"));
@@ -448,6 +462,19 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
                     fd = Some(device.try_clone()?);
                     own_utun = Some((name.clone(), device));
                     Ok(name)
+                }
+                Op::TunnelDns { interface, servers } => {
+                    let own = own_utun.as_ref().map(|(name, _)| name.as_str());
+                    ensure!(own == Some(interface.as_str()), "DNS only on this core's own tunnel");
+                    ensure!(servers.len() <= 4, "at most four DNS servers");
+                    if servers.is_empty() {
+                        (host.tunnel_dns)(None)?;
+                        ledger.tunnel_dns = false;
+                    } else {
+                        (host.tunnel_dns)(Some((&interface, &servers)))?;
+                        ledger.tunnel_dns = true;
+                    }
+                    Ok(String::new())
                 }
                 Op::BindUdp { addr } => {
                     ensure!(addr.port() == 53, "only the DNS port is bound here");
@@ -543,6 +570,15 @@ pub fn open_utun(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<Option<(
     if !remote() { return Ok(None); }
     let (name, fd) = call(Op::OpenUtun { address, peer, mtu })?;
     Ok(Some((fd.ok_or_else(|| anyhow!("netops sent no tunnel"))?, name)))
+}
+
+/// Publishes (servers) or removes (none) the system's DNS through `interface`: here when
+/// root, else through netops. See `Op::TunnelDns`.
+pub fn tunnel_dns(interface: &str, servers: &[IpAddr]) -> Result<()> {
+    if !remote() {
+        return crate::sysnet::tunnel_dns_local((!servers.is_empty()).then_some((interface, servers)));
+    }
+    call(Op::TunnelDns { interface: interface.to_string(), servers: servers.to_vec() }).map(|_| ())
 }
 
 /// A DNS journal operation in netops; only for a core connected to it.
@@ -862,6 +898,8 @@ mod tests {
         let (core, ops) = UnixStream::pair().unwrap();
         let ran = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
         let log = ran.clone();
+        let dns_calls = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let dns_log = dns_calls.clone();
         let (tunnel_end, test_end) = UnixStream::pair().unwrap();
         let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
         let server = std::thread::spawn(move || serve(ops, Host {
@@ -869,6 +907,7 @@ mod tests {
             open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
             bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
             journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
+            tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
         }));
         let remote = Remote { stream: Mutex::new(core), next: 0.into() };
         let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
@@ -879,7 +918,9 @@ mod tests {
             Ok((reply.result.map_err(|e| anyhow!(e))?, fd))
         };
         let route = |args: &[&str]| Op::Exec { program: "route".into(), args: s(args) };
+        let dns = |interface: &str, servers: &[&str]| Op::TunnelDns { interface: interface.into(), servers: servers.iter().map(|a| a.parse().unwrap()).collect() };
         assert!(call(route(&["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun7"])).is_err(), "before the tunnel exists");
+        assert!(call(dns("utun7", &["198.18.0.2"])).is_err(), "no DNS before the tunnel exists");
         let (name, fd) = call(Op::OpenUtun { address: Ipv4Addr::new(198, 18, 0, 1), peer: Ipv4Addr::new(198, 18, 0, 2), mtu: 1500 }).unwrap();
         assert_eq!(name, "utun7");
         let fd = fd.expect("the tunnel descriptor");
@@ -891,6 +932,11 @@ mod tests {
         (&test_end).read_exact(&mut buf).unwrap();
         assert_eq!(&buf, b"packet", "the descriptor is the tunnel itself");
         assert!(call(Op::OpenUtun { address: Ipv4Addr::new(198, 18, 0, 1), peer: Ipv4Addr::new(198, 18, 0, 2), mtu: 1500 }).is_err(), "one tunnel per core");
+        assert!(call(dns("en0", &["198.18.0.2"])).is_err(), "never on a physical interface");
+        assert!(call(dns("utun7", &["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"])).is_err(), "at most four servers");
+        call(dns("utun7", &["198.18.0.2"])).unwrap();
+        call(dns("utun7", &[])).unwrap();
+        assert_eq!(*dns_calls.lock(), [Some("utun7 [198.18.0.2]".to_string()), None], "refused DNS requests never ran");
         assert_eq!(call(route(&["-n", "add", "-net", "0.0.0.0/1", "-interface", "utun7"])).unwrap().0, "done");
         assert!(call(route(&["-n", "add", "-net", "default", "10.0.0.1"])).is_err());
         assert!(call(Op::Exec { program: "/bin/sh".into(), args: s(&["-c", "id"]) }).is_err());
@@ -933,6 +979,8 @@ mod tests {
         let (core, ops) = UnixStream::pair().unwrap();
         let ran = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
         let log = ran.clone();
+        let dns_calls = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let dns_log = dns_calls.clone();
         let (tunnel_end, _test_end) = UnixStream::pair().unwrap();
         let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
         let at = journal.clone();
@@ -944,6 +992,7 @@ mod tests {
             open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
             bind_udp: Box::new(|_| bail!("unused")),
             journal: crate::sysnet::DnsJournal::at(at),
+            tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
         }));
         let remote = Remote { stream: Mutex::new(core), next: 0.into() };
         let call = |op: Op| -> Result<String> {
@@ -971,7 +1020,9 @@ mod tests {
         call(exec("/usr/sbin/sysctl", &["-w", "net.inet.ip.forwarding=1"])).unwrap();
         call(exec("/usr/sbin/sysctl", &["-w", "net.inet6.ip6.forwarding=1"])).unwrap();
         call(exec("/usr/sbin/sysctl", &["-w", "net.inet6.ip6.forwarding=0"])).unwrap();
+        call(Op::TunnelDns { interface: "utun7".into(), servers: vec!["198.18.0.2".parse().unwrap()] }).unwrap();
         ran.lock().clear();
+        dns_calls.lock().clear();
         drop(remote);
         server.join().unwrap().unwrap();
         assert_eq!(*ran.lock(), [
@@ -982,6 +1033,7 @@ mod tests {
             "route -n delete -net 0.0.0.0/1",
         ]);
         assert!(!std::path::Path::new(&journal).exists(), "a restored journal is removed");
+        assert_eq!(*dns_calls.lock(), [None], "the tunnel's DNS a vanished core left is removed");
     }
 
     #[test]
