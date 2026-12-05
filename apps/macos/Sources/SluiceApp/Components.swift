@@ -508,12 +508,6 @@ extension View {
     /// return marks) reach the edge: no scroll bar drawn over them. Page-level scroll areas
     /// keep theirs in the page margin.
     func nestedScroll() -> some View { scrollIndicators(.never) }
-
-    /// Scroll areas end on the system's hard edge (HIG → Scroll views: for dense text and tables),
-    /// not the soft progressive blur, which smears every line of text near the top.
-    @ViewBuilder func sharpScrollEdges() -> some View {
-        if #available(macOS 26, *) { scrollEdgeEffectStyle(.hard, for: .all) } else { self }
-    }
 }
 
 /// A search field shaped like the other glass controls.
@@ -1511,9 +1505,11 @@ struct SidebarTakeover: View {
     private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
                      set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 8) {
+            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-review.md 5):
+            // the names go to the hint colour, not only the mini switch.
             Image(systemName: icon).font(DS.body)
-                .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
-            Text(LocalizedStringKey(title)).font(DS.navigation).foregroundStyle(DS.ink).lineLimit(1)
+                .foregroundStyle(enabled ? DS.ink.opacity(0.78) : DS.ink3).frame(width: 20, height: 20)
+            Text(LocalizedStringKey(title)).font(DS.navigation).foregroundStyle(enabled ? DS.ink : DS.ink3).lineLimit(1)
             Spacer(minLength: 0)
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden()

@@ -2,154 +2,373 @@ import SluiceMenuKit
 import Charts
 import SwiftUI
 
-/// The dashboard uses one column grid and one card shell for all four metrics.
+/// The activity page (`docs/design-system.md` 9.4), written the way macOS writes its status
+/// pages: a grouped form of sections and rows, every size and surface the system's. Four
+/// sections in order of what a proxy user comes for: is it working, where does the default
+/// traffic leave, can I reach the services I use, and (smallest) who is using the network.
 struct ActivityView: View {
     @Environment(Core.self) var core
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
-    @State private var topBy = 0
 
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
-        ScrollViewReader { _ in
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.sectionGap) {
-                    // `docs/design-system.md` 9.4: the conclusion (and the setup steps while
-                    // unfinished), the route out, then live traffic and who is online. Nothing
-                    // here repeats the sidebar, the toolbar or another page.
-                    ActivityConclusion(events: core.events, pane: $pane, nodesIntent: $nodesIntent).entrance(0)
-                    ExitRouteCard(pane: $pane).entrance(1)
-                    // The two blocks carry their own titles; no section title over them.
-                    VStack(alignment: .leading, spacing: 12) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: DS.sectionGap) {
-                                trafficCard.frame(minWidth: 0, maxWidth: .infinity)
-                                connectionsCard.frame(minWidth: 0, maxWidth: .infinity)
-                            }
-                            .frame(minWidth: 640)
-                            VStack(spacing: DS.sectionGap) {
-                                trafficCard
-                                connectionsCard
+        // The live feed is read here, inside `LiveScope`, and handed down: a section reading it
+        // itself would not redraw when it changes.
+        let running = core.state == .running
+        ActivityColumns(events: core.events, pane: $pane, nodesIntent: $nodesIntent,
+                        failing: running ? ActivityFacts.failingTargets(core.connections, now: Date()) : [],
+                        rates: core.displayedRates, history: core.rateHistory,
+                        connections: core.activeConnections, traffic: core.traffic)
+        .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }
+        // The traffic section reads live per-connection speeds: without this the core was never
+        // asked for them here, and they stayed at zero.
+        .onPageVisibility { visible in core.observeActiveConnections(visible, source: "activity") }
+    }
+}
+
+/// The page's layout (`design-system.md` 9.4): one column of system groups, or two when the
+/// page is wide enough for two groups side by side. In two columns the left one answers "is it
+/// working, where does traffic leave" and the right one "can I reach my services, who uses the
+/// network"; the setup steps, while unfinished, take the right of a first row beside the
+/// status, so exceptions stay first. Columns keep their own heights.
+struct ActivityColumns: View {
+    @Environment(Core.self) private var core
+    @ObservedObject var events: AppEvents
+    @Binding var pane: Pane?
+    @Binding var nodesIntent: NodesIntent?
+    let failing: [ActivityFacts.FailingTarget]
+    let rates: DisplayedRates
+    let history: [TrafficRatePoint]
+    let connections: [ActiveConnection]
+    let traffic: Traffic?
+    @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
+    @AppStorage(GettingStartedStep.customKey) private var customChosen = false
+    @State private var width: CGFloat = 0
+    /// Two grouped forms side by side need about this much room; below it, one column.
+    static let twoColumnWidth: CGFloat = 1000
+
+    var body: some View {
+        let setup = !setupHidden && GettingStartedStep.current(core, customChosen: customChosen).contains { !$0.done }
+        Group {
+            if width >= Self.twoColumnWidth {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        // Every row is two columns, so the groups' edges line up (a grouped form
+                        // spanning the page keeps the system's narrower reading width). The status
+                        // with its exceptions always opens the left column.
+                        if setup {
+                            HStack(alignment: .top, spacing: 0) {
+                                column { conclusion(.status) }
+                                column { conclusion(.setup) }
                             }
                         }
-                    }.entrance(2)
+                        HStack(alignment: .top, spacing: 0) {
+                            column {
+                                if !setup { conclusion(.status) }
+                                ExitRouteCard(pane: $pane)
+                            }
+                            column {
+                                ActivityServicesSection(pane: $pane)
+                                trafficSection
+                            }
+                        }
+                    }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-                .pageScrollContent()
-                // The page is the one surface: blocks sit on it (design-system.md 4.7).
-                .environment(\.flatSurfaces, true)
-            }
-            .paneHeader { PaneHeader(title: "活动", subtitle: Pane.activity.subtitle) }
-            // The cards read live per-connection speeds (who is downloading, the proxy share):
-            // without this the core was never asked for them here, and they stayed at zero.
-            .onPageVisibility { visible in core.observeActiveConnections(visible, source: "activity") }
-        }
-    }
-
-    private var trafficCard: some View {
-        // Who is moving data right now, and how much of it goes through the proxy.
-        var byApp: [String: Double] = [:]
-        var proxied: Double = 0, direct: Double = 0
-        for connection in core.activeConnections where connection.rateDown > 0 || connection.rateUp > 0 {
-            let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
-                ?? connection.process ?? L("未知")
-            byApp[app, default: 0] += Double(connection.rateDown)
-            if connection.outbound.uppercased() == "DIRECT" { direct += Double(connection.rateDown) + Double(connection.rateUp) }
-            else if !connection.outbound.uppercased().hasPrefix("REJECT") { proxied += Double(connection.rateDown) + Double(connection.rateUp) }
-        }
-        let top = byApp.max { $0.value < $1.value }.flatMap { $0.value > 0 ? $0 : nil }
-        return TrafficCard(up: core.displayedRates.up, down: core.displayedRates.down, history: core.rateHistory, running: core.state == .running,
-                           waiting: waiting(for: "流量"),
-                           totalUp: core.traffic?.up, totalDown: core.traffic?.down,
-                           topApp: top.map { ($0.key, $0.value) },
-                           proxyShare: proxied + direct > 0 ? Double(proxied) / Double(proxied + direct) : nil)
-    }
-
-    /// Why a block has nothing to read yet, or nil when it has: a zero reading means something
-    /// only while Sluice runs and carries traffic (`design-system.md` 4.2).
-    private func waiting(for what: String) -> String? {
-        if core.state != .running { return L(what == "流量" ? "内核运行后显示经过 Sluice 的流量" : "内核运行后显示正在联网的应用") }
-        let takingOver = core.displayedSystemProxyOn || core.displayedEnhancedModeOn
-        let moved = (core.traffic?.up ?? 0) + (core.traffic?.down ?? 0) > 0 || !core.activeConnections.isEmpty
-        if !takingOver && !moved { return L(what == "流量" ? "接管后显示经过 Sluice 的流量" : "接管后显示正在联网的应用") }
-        return nil
-    }
-
-    /// Who is online right now and how it leaves: the total, one bar split into proxy, direct and
-    /// reject, then the apps holding the most connections with their live download speed.
-    private var connectionsCard: some View {
-        struct App { var count = 0; var down: Double = 0 }
-        var byApp: [String: App] = [:]
-        var proxied = 0, direct = 0, rejected = 0
-        for connection in core.activeConnections {
-            let outbound = connection.outbound.uppercased()
-            if outbound == "DIRECT" { direct += 1 } else if outbound.hasPrefix("REJECT") { rejected += 1 } else { proxied += 1 }
-            let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
-                ?? connection.process ?? L("未知")
-            byApp[app, default: App()].count += 1
-            byApp[app, default: App()].down += Double(connection.rateDown)
-        }
-        let apps = byApp.sorted { $0.value.count == $1.value.count ? $0.key < $1.key : $0.value.count > $1.value.count }.prefix(3)
-        let total = max(core.traffic?.active ?? 0, core.activeConnections.count)
-        let routes: [(String, Int, Color)] = [("代理", proxied, DS.accent), ("直连", direct, DS.ok), ("拒绝", rejected, DS.fail)]
-        return DashboardCard(title: "活动连接", icon: "point.3.connected.trianglepath.dotted", tint: DS.Hue.teal.color,
-                             action: ("在请求页查看", "arrow.up.forward", { pane = .requests })) {
-            if let waiting = waiting(for: "连接") {
-                Text(waiting).font(DS.body).foregroundStyle(DS.ink2)
-            } else if total == 0 {
-                Text("暂无活动连接").font(DS.body).foregroundStyle(DS.ink2)
+                // One surface under both columns, as the single grouped form has: columns of
+                // different heights then end on the same colour, not on the page backdrop.
+                .background(Color(nsColor: .windowBackgroundColor))
             } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(verbatim: "\(total)").font(DS.figure).monospacedDigit().liveFigure(Double(total))
-                    Text("个连接").font(DS.body).foregroundStyle(DS.ink2)
+                Form {
+                    conclusion(.both)
+                    ExitRouteCard(pane: $pane)
+                    ActivityServicesSection(pane: $pane)
+                    trafficSection
                 }
-                Spacer(minLength: 8)
-                ForEach(routes, id: \.0) { name, count, color in
-                    HStack(spacing: 4) {
-                        Circle().fill(color).frame(width: 6, height: 6)
-                        Text(L(name)).font(DS.footnote).foregroundStyle(DS.ink2)
-                        Text(verbatim: "\(count)").font(DS.captionStrong.monospacedDigit()).liveFigure(Double(count))
-                    }
-                }
+                .formStyle(.grouped)
             }
-            // One bar, three segments: how the live connections leave.
-            GeometryReader { g in
-                let sum = max(proxied + direct + rejected, 1)
-                HStack(spacing: 2) {
-                    ForEach(routes.filter { $0.1 > 0 }, id: \.0) { _, count, color in
-                        Capsule().fill(color).frame(width: max(4, (g.size.width - 4) * CGFloat(count) / CGFloat(sum)))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Capsule().fill(DS.hairline))
-                .animation(DS.spring, value: [proxied, direct, rejected])
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { if width != $0 { width = $0 } }
+    }
+
+    private func conclusion(_ part: ActivityConclusion.Part) -> some View {
+        ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: failing, part: part)
+    }
+
+    private var trafficSection: some View {
+        ActivityTrafficSection(pane: $pane, rates: rates, history: history, connections: connections, traffic: traffic)
+    }
+
+    /// A system grouped form sized to its content, so columns scroll together in the page.
+    private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Form { content() }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A section's title: the category's coloured line symbol and the name, in the system's section
+/// header style (`design-system.md` 7: the coloured line icons stay; no filled tiles), with
+/// the section's one action on the right.
+struct FormSectionTitle<Trailing: View>: View {
+    let text: String
+    let icon: String
+    var tint: Color
+    var trailing: Trailing
+
+    init(text: String, icon: String, tint: Color, @ViewBuilder trailing: () -> Trailing) {
+        self.text = text; self.icon = icon; self.tint = tint; self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label {
+                Text(L(text))
+            } icon: {
+                Image(systemName: icon).foregroundStyle(tint).frame(width: 18)
             }
-            .frame(height: 6)
-            .accessibilityLabel(L("代理 \(proxied)，直连 \(direct)，拒绝 \(rejected)"))
-            VStack(spacing: 0) {
-                ForEach(Array(apps.enumerated()), id: \.element.key) { index, app in
-                    HStack(spacing: DS.gap) {
-                        Image(nsImage: AppNames.icon(app.key)).resizable().frame(width: 18, height: 18)
-                        Text(app.key).font(DS.body).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 8)
+            trailing
+        }
+    }
+}
+
+extension FormSectionTitle where Trailing == EmptyView {
+    init(text: String, icon: String, tint: Color) {
+        self.text = text; self.icon = icon; self.tint = tint; self.trailing = EmptyView()
+    }
+}
+
+/// The services the user cares about (9.4 section 3): the guarded ones and those with an account
+/// in Sluice, each with the line its traffic actually takes (`/v1/route`) and whether it is
+/// guarded. No reachability probe yet: that is the core's job (K3), so a row never pretends.
+struct ActivityServicesSection: View {
+    @Environment(\.pageActive) private var pageActive
+    @Environment(Core.self) private var core
+    @ObservedObject private var chatGPT = CodexExtensionManager.shared
+    @ObservedObject private var claude = CodexExtensionManager.claude
+    @Binding var pane: Pane?
+    /// Each service's route as worded and whether the core refuses it, by entry name; nil while
+    /// it is being looked up. Starts from the last answers, so a section rebuilt (the page
+    /// switching between one and two columns) keeps them instead of showing 查询中 again.
+    @State private var routes: [String: (words: String, held: Bool)] = Self.lastRoutes
+    @MainActor private static var lastRoutes: [String: (words: String, held: Bool)] = [:]
+
+    private var services: [(entry: EgressGuardSettings.Entry, guarded: Bool)] {
+        let guarded = core.guardSettings.entries
+        var out = guarded.map { ($0, true) }
+        for (id, accounts) in [("chatgpt", chatGPT.snapshot?.accounts.count ?? 0), ("claude", claude.snapshot?.accounts.count ?? 0)]
+        where accounts > 0 && !guarded.contains(where: { $0.name == id }) {
+            if let preset = EgressGuardPreset.all.first(where: { $0.id == id }) { out.append((preset.entry(policy: "", expect: []), false)) }
+        }
+        return out
+    }
+
+    var body: some View {
+        let services = services
+        Section {
+            if services.isEmpty {
+                Button { pane = .egressGuard } label: {
+                    HStack {
+                        Text("添加要守护的服务").font(DS.body)
                         Spacer(minLength: 8)
-                        Text(app.value.down > 0 ? "↓ " + formatBytes(Double(app.value.down)) + "/s" : "")
-                            .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
-                        Text("\(app.value.count)").font(DS.bodyStrong.monospacedDigit())
-                            .frame(minWidth: 24, alignment: .trailing)
+                        Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
                     }
-                    .padding(.vertical, 4)
-                    if index < apps.count - 1 { Divider().opacity(0.45) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(services, id: \.entry.name) { service in
+                LabeledContent {
+                    let route = core.state == .running ? routes[service.entry.name] : nil
+                    let held = route?.held == true
+                    HStack(spacing: 8) {
+                        Text(core.state == .running ? route?.words ?? L("查询中") : "—")
+                            .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        // A guarded service the core refuses is the guard holding it until its exit
+                        // passes the check (mismatched or not yet verified), not a rule's REJECT.
+                        // Only that exception is coloured.
+                        if service.guarded {
+                            Text(held ? L("出口未通过核实，已拦截") : L("守护中")).font(DS.footnote).foregroundStyle(held ? DS.fail : DS.ink2)
+                        }
+                    }
+                } label: {
+                    Label {
+                        Text(verbatim: L(service.entry.title)).font(DS.body).lineLimit(1)
+                    } icon: {
+                        GuardIcon(entry: service.entry, size: 18)
+                    }
                 }
             }
+        } header: {
+            FormSectionTitle(text: "服务", icon: "checkmark.shield", tint: DS.Hue.violet.color)
+        }
+        .task(id: "\(pageActive)|\(core.ipInfoRouteKey)|\(services.map(\.entry.name).joined(separator: ","))") {
+            guard pageActive, core.state == .running else { return }
+            var next: [String: (words: String, held: Bool)] = [:]
+            for service in services {
+                guard let domain = service.entry.domains.first(where: { !$0.contains("*") }) else { continue }
+                if let route = try? await core.route("\(domain):443") {
+                    next[service.entry.name] = (Self.words(route), route.outbound.uppercased().hasPrefix("REJECT"))
+                }
             }
-            // Top-aligned like the traffic block beside it, so the two figures sit on one line.
-            Spacer(minLength: 0)
+            routes = next
+            Self.lastRoutes = next
         }
     }
 
+    /// "直连", "经 Proxy", or "经 AI › 美国 02" when a group picked the node.
+    static func words(_ route: RouteResult) -> String {
+        let outbound = route.outbound.uppercased()
+        if outbound == "DIRECT" { return L("直连") }
+        if outbound.hasPrefix("REJECT") {
+            let policy = route.policy.components(separatedBy: " → ").first ?? route.policy
+            return policy.isEmpty || policy.uppercased().hasPrefix("REJECT") ? L("已拒绝") : String(format: L("经 %@"), policy)
+        }
+        let node = subscriptionNodeLabel(route.outbound)
+        let policy = route.policy.components(separatedBy: " → ").first ?? route.policy
+        return policy.isEmpty || policy == route.outbound ? String(format: L("经 %@"), node) : String(format: L("经 %@ › %@"), policy, node)
+    }
+}
 
+/// Live traffic, the smallest section (9.4 section 4): the two rates, a low chart of the last
+/// minute with the system's axes, the three busiest apps with where their traffic goes, and
+/// the way to every connection.
+struct ActivityTrafficSection: View {
+    @Environment(Core.self) private var core
+    @Binding var pane: Pane?
+    let rates: DisplayedRates
+    let history: [TrafficRatePoint]
+    let connections: [ActiveConnection]
+    let traffic: Traffic?
+    @State private var calmRates = DashboardRateSampler()
+
+    private var waiting: String? {
+        if core.state != .running { return L("内核运行后显示经过 Sluice 的流量") }
+        let takingOver = core.displayedSystemProxyOn || core.displayedEnhancedModeOn
+        // Manual use through the ports counts too: whatever the last minute's rates show.
+        let moved = (traffic?.up ?? 0) + (traffic?.down ?? 0) > 0 || !connections.isEmpty
+            || history.contains { $0.up + $0.down > 0 }
+        return !takingOver && !moved ? L("接管后显示经过 Sluice 的流量") : nil
+    }
+
+    var body: some View {
+        Section {
+            if let waiting {
+                Text(waiting).font(DS.body).foregroundStyle(DS.ink2)
+            } else {
+                HStack(spacing: 16) {
+                    rate("↓", calmRates.rates.down, color: DS.trafficDown)
+                    rate("↑", calmRates.rates.up, color: DS.trafficUp)
+                    Spacer(minLength: 0)
+                }
+                chart(history)
+                ForEach(apps, id: \.app) { use in
+                    LabeledContent {
+                        HStack(spacing: 12) {
+                            Text("↓ " + formatBytes(use.rate) + "/s").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
+                            Text(Self.word(use.route)).font(DS.footnote).foregroundStyle(Self.tone(use.route))
+                                .frame(minWidth: 28, alignment: .trailing)
+                        }
+                    } label: {
+                        Label {
+                            Text(use.app).font(DS.body).lineLimit(1).truncationMode(.tail)
+                        } icon: {
+                            Image(nsImage: AppNames.icon(use.app)).resizable().frame(width: 18, height: 18)
+                        }
+                    }
+                }
+                Button { pane = .requests } label: {
+                    HStack {
+                        Text(String(format: L("在请求页查看全部 %lld 个连接"), max(traffic?.active ?? 0, connections.count))).font(DS.body)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            FormSectionTitle(text: "流量", icon: "waveform.path", tint: DS.Hue.sapphire.color)
+        }
+        .onChange(of: history.last?.time, initial: true) {
+            if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
+        }
+        .onChange(of: core.state == .running) { _, running in if !running { calmRates = DashboardRateSampler() } }
+    }
+
+    private var apps: [ActivityFacts.AppUse] {
+        ActivityFacts.busiestApps(connections.map { connection in
+            let app = AppNames.client(name: connection.process, path: connection.processPath, ownRequest: false, pid: connection.pid)
+                ?? connection.process ?? L("未知")
+            return .init(app: app, outbound: connection.outbound, rate: Double(connection.rateDown) + Double(connection.rateUp))
+        }).filter { $0.rate > 0 }
+    }
+
+    static func word(_ route: ActivityFacts.Route) -> String {
+        switch route {
+        case .proxy: L("代理")
+        case .direct: L("直连")
+        case .mixed: L("混合")
+        }
+    }
+
+    /// The outbound category colours (`Semantic`); both at once has no category of its own.
+    static func tone(_ route: ActivityFacts.Route) -> Color {
+        switch route {
+        case .proxy: Semantic.outbound("PROXY")
+        case .direct: Semantic.outbound("DIRECT")
+        case .mixed: DS.ink2
+        }
+    }
+
+    private func rate(_ arrow: String, _ value: DisplayedRate, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(arrow + " " + value.formatted.number + " " + value.formatted.unit + "/s").font(DS.bodyStrong.monospacedDigit())
+                .liveFigure(value.value)
+        }
+    }
+
+    private func chart(_ history: [TrafficRatePoint]) -> some View {
+        let last = history.last?.time ?? Date()
+        let start = last.addingTimeInterval(-60)
+        let recent = history.filter { $0.time >= start }
+        let peak = recent.map { max($0.up, $0.down) }.max() ?? 0
+        return Chart {
+            ForEach(recent) { value in
+                AreaMark(x: .value("时间", value.time), y: .value("速率", value.down), series: .value("方向", "下载"))
+                    .foregroundStyle(LinearGradient(colors: [DS.trafficDown.opacity(0.24), DS.trafficDown.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.monotone)
+                LineMark(x: .value("时间", value.time), y: .value("速率", value.down), series: .value("方向", "下载"))
+                    .foregroundStyle(DS.trafficDown).interpolationMethod(.monotone)
+                LineMark(x: .value("时间", value.time), y: .value("速率", value.up), series: .value("方向", "上传"))
+                    .foregroundStyle(DS.trafficUp).interpolationMethod(.monotone)
+            }
+        }
+        .chartXScale(domain: start...last, range: .plotDimension(padding: 0))
+        .chartYScale(domain: 0...max(peak * 1.15, 1024))
+        .chartXAxis {
+            AxisMarks(values: [start, last]) { value in
+                AxisValueLabel(anchor: value.index == 0 ? .topLeading : .topTrailing) {
+                    Text(value.index == 0 ? L("60 秒前") : L("现在"))
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 2)) { value in
+                AxisGridLine()
+                AxisValueLabel { if let rate = value.as(Double.self) { Text(formatBytes(rate) + "/s") } }
+            }
+        }
+        .frame(height: 80)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("最近 60 秒的流量")
+        .accessibilityValue("下载每秒 \(rates.down.formatted.text)，上传每秒 \(rates.up.formatted.text)")
+    }
 }
 
 /// A single header, inset, height and baseline rhythm for dashboard cards.

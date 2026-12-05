@@ -21,58 +21,42 @@ struct GettingStartedStep: Identifiable, Equatable {
         ]
     }
 
+    /// The steps for the app's state now: the one reading the activity page and the guide share.
+    @MainActor static func current(_ core: Core, customChosen: Bool) -> [GettingStartedStep] {
+        let kind = core.activeProfileName.flatMap { core.profileKinds[$0] } ?? .custom
+        return all(hasNodes: core.hasNodes, smart: kind != .custom, customChosen: customChosen,
+                   proxyOn: core.displayedSystemProxyOn || core.displayedEnhancedModeOn)
+    }
+
     static let hiddenKey = "gettingStarted.hidden"
     static let customKey = "gettingStarted.customRules"
 }
 
-struct GettingStartedCard: View {
-    @Environment(Core.self) private var core
-    @AppStorage(GettingStartedStep.hiddenKey) private var hidden = false
-    @AppStorage(GettingStartedStep.customKey) private var customChosen = false
-    @Binding var pane: Pane?
-    @Binding var nodesIntent: NodesIntent?
-
-    private var steps: [GettingStartedStep] {
-        let kind = core.activeProfileName.flatMap { core.profileKinds[$0] } ?? .custom
-        return GettingStartedStep.all(hasNodes: core.hasNodes, smart: kind != .custom, customChosen: customChosen,
-                                      proxyOn: core.displayedSystemProxyOn || core.displayedEnhancedModeOn)
-    }
+/// The setup steps as rows of the activity page's status section (`design-system.md` 9.4):
+/// done ones ticked, the next with the guide that walks through it, the later ones dimmed.
+/// The section header carries 不再显示.
+struct GettingStartedRows: View {
+    let steps: [GettingStartedStep]
 
     var body: some View {
-        let steps = steps
-        if !hidden, let next = steps.first(where: { !$0.done }) {
-            // The steps under the conclusion (`design-system.md` 9.4): each says where it stands,
-            // and only the next one has a button, the guide that walks through it at the controls.
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("开始使用").font(DS.heading)
-                    Text(String(format: L("已完成 %lld/%lld"), steps.filter(\.done).count, steps.count))
-                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
-                    Spacer(minLength: 8)
-                    Button("不再显示") { hidden = true }.inlineLink(faint: true).focusEffectDisabled()
-                }
-                .padding(.bottom, 8)
-                ForEach(steps) { step in
-                    Divider()
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(L(step.done ? "已完成" : step.id == next.id ? "下一步" : "之后"))
-                            .font(DS.body).foregroundStyle(DS.ink2).frame(width: 52, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L(step.title)).font(DS.body).foregroundStyle(step.done ? DS.ink2 : DS.ink)
-                            if step.id == next.id {
-                                Text(L(step.detail)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        if step.id == next.id {
-                            Button("打开引导") { AppWindows.showGuide?() }.glassButton()
-                        }
+        let next = steps.first { !$0.done }
+        ForEach(steps) { step in
+            let isNext = step.id == next?.id
+            HStack(spacing: 8) {
+                Image(systemName: step.done ? "checkmark.circle.fill" : isNext ? "circle" : "circle.dotted")
+                    .foregroundStyle(step.done ? DS.ok : isNext ? DS.accent : DS.ink3).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    // Done steps in the secondary ink, later ones in the hint ink (6.2).
+                    Text(L(step.title)).font(DS.body).foregroundStyle(isNext ? DS.ink : step.done ? DS.ink2 : DS.ink3)
+                    if isNext {
+                        Text(L(step.detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 8)
                 }
-                Divider()
+                Spacer(minLength: 8)
+                if isNext { Button("打开引导") { AppWindows.showGuide?() }.glassButton() }
             }
-            .animation(DS.spring, value: steps.map(\.done))
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(L(step.done ? "已完成" : isNext ? "下一步" : "之后"))
         }
     }
 }

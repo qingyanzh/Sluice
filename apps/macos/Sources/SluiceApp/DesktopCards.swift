@@ -859,7 +859,7 @@ struct AccountList: View {
             }.buttonStyle(.plain).heroSecondary(DS.ink2)
         }
         .frame(width: 340)
-        .background(DS.sheet).sharpScrollEdges()
+        .background(DS.sheet)
     }
 
     private func row(_ choice: AccountSummary.Choice) -> some View {

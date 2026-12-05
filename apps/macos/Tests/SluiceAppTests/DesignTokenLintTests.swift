@@ -147,6 +147,78 @@ final class DesignTokenLintTests: XCTestCase {
     /// it migrates them to the tokens itself. Remove a name once its file passes.
     private static let migrating: Set<String> = []
 
+    /// Effects the system draws itself (scroll edges, the toolbar's backing, scrollers) follow
+    /// the system, so they change with it (docs/design-system.md 6.3). A view that overrides one
+    /// must be registered there with its reason, one table row per spelling and file; a row
+    /// whose override is gone fails too, so the table stays the true list.
+    func testSystemDefaultOverridesAreRegistered() throws {
+        let overrides = ["scrollEdgeEffectStyle(", "scrollEdgeEffectHidden(", "preferredScrollEdgeEffectStyle",
+                         "NSScrollEdgeEffectStyle", "toolbarBackgroundVisibility(", "scrollerStyle =",
+                         // design-system.md 6.8: what keeps the system's surfaces, materials and
+                         // inactive-window selection from showing.
+                         "ignoresSafeArea(", "effect.isHidden", "scrollContentBackground(.hidden)",
+                         "isEmphasized: Bool { get { true }"]
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let spec = try String(contentsOf: root.appendingPathComponent("docs/design-system.md"), encoding: .utf8)
+        let section = spec.components(separatedBy: "#### 覆盖系统默认的登记").dropFirst().first?.components(separatedBy: "\n### ").first ?? ""
+        let row = try NSRegularExpression(pattern: #"^\| `([^`]+)` \| `([^`]+)` \| [^|]*\S[^|]* \|"#, options: .anchorsMatchLines)
+        let registered = Set(row.matches(in: section, range: NSRange(section.startIndex..., in: section)).map {
+            "\((section as NSString).substring(with: $0.range(at: 1))) in \((section as NSString).substring(with: $0.range(at: 2)))"
+        })
+        XCTAssertFalse(section.isEmpty, "the override table in design-system.md 6.3 was not found")
+        let folder = root.appendingPathComponent("apps/macos/Sources/SluiceApp")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        var used: Set<String> = []
+        var unregistered: [String] = []
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                for spelling in overrides where line.contains(spelling) {
+                    let key = "\(spelling) in \(file.lastPathComponent)"
+                    used.insert(key)
+                    if !registered.contains(key) { unregistered.append("\(file.lastPathComponent):\(number + 1) \(spelling)") }
+                }
+            }
+        }
+        XCTAssertEqual(unregistered, [], "overrides of a system default: use the default, or register the reason in docs/design-system.md 6.3")
+        XCTAssertEqual(registered.subtracting(used).sorted(), [], "rows in docs/design-system.md 6.3 whose override is gone")
+    }
+
+    /// The main window's pages must reach under the toolbar: the system draws its scroll-edge
+    /// effect only where content passes beneath it. A clip on the page container cut every page
+    /// off at the toolbar's edge, so no page had the effect (found 2026-12-05, `dev-log.md`).
+    func testMainWindowPagesAreNotClippedAtTheToolbar() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let views = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/Views.swift"), encoding: .utf8)
+        let clips = views.components(separatedBy: "\n").enumerated()
+            .filter { !$0.element.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.element.contains(".clipped(") }
+            .map { "Views.swift:\($0.offset + 1)" }
+        XCTAssertEqual(clips, [], "the main window's page container must not clip: content has to pass under the toolbar")
+    }
+
+    /// Table headers are the system's, translucent as Finder's (`docs/design-system.md` 6.3 item 4):
+    /// no header cell draws its own background or highlight, and no header gets its own height.
+    func testTableHeadersAreDrawnByTheSystem() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let dir = root.appendingPathComponent("apps/macos/Sources")
+        let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        var found: [String] = []
+        for file in files {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            var inHeaderCell = false
+            for (index, line) in lines.enumerated() {
+                if line.contains("class "), line.contains(": NSTableHeaderCell") { inHeaderCell = true }
+                else if line.hasPrefix("}") { inHeaderCell = false }
+                let ownDrawing = inHeaderCell && (line.contains("func draw(withFrame") || line.contains("func highlight("))
+                let ownHeight = line.range(of: #"[hH]eader(View)?\??\.frame\.size\.height"#, options: .regularExpression) != nil
+                    || line.contains("NSTableHeaderView(frame:")
+                if ownDrawing || ownHeight { found.append("\(file.lastPathComponent):\(index + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "table headers are the system's: no own background, highlight or height")
+    }
+
     /// `docs/design-system.md` 6.6 is the only source of the type scale: each role is a macOS
     /// text style. The `DS` token of every row must be written as that style, and point sizes
     /// appear in `DS` only for the listed exceptions.
@@ -163,7 +235,9 @@ final class DesignTokenLintTests: XCTestCase {
         var wrong: [String] = []
         for (token, style) in rows {
             let line = tokens.components(separatedBy: "\n").first { $0.contains("static let \(token) = ") } ?? ""
-            if !(line.contains("Font.\(style)") || line.contains("(.\(style),")) { wrong.append("\(token) should be .\(style): \(line.trimmingCharacters(in: .whitespaces))") }
+            // `Font.title` must not pass for `Font.title2`: the style name ends where a letter or digit would go on.
+            let written = try NSRegularExpression(pattern: "(Font\\.\(style)|\\(\\.\(style),)(?![A-Za-z0-9])")
+            if written.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) == nil { wrong.append("\(token) should be .\(style): \(line.trimmingCharacters(in: .whitespaces))") }
         }
         XCTAssertEqual(wrong, [], "DS type tokens differ from docs/design-system.md 6.6")
         let exceptions = ["navigation", "navigationSelected", "micro", "regionCode"]

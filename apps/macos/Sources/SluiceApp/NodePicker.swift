@@ -167,7 +167,7 @@ struct ExitFinder: View {
             footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
-        .background(DS.sheet).sharpScrollEdges()
+        .background(DS.sheet)
         .onDisappear { selection.cancelLookup(); measuring?.cancel(); measuring = nil }
     }
 
@@ -486,6 +486,6 @@ struct RouteNodePicker: View {
             .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 460, height: 580)
-        .background(DS.sheet).sharpScrollEdges()
+        .background(DS.sheet)
     }
 }

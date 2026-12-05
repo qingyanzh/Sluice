@@ -21,9 +21,7 @@ struct GuideStep: Identifiable, Equatable {
     var optional = false
 
     @MainActor static func all(core: Core, customChosen: Bool) -> [GuideStep] {
-        let kind = core.activeProfileName.flatMap { core.profileKinds[$0] } ?? .custom
-        let basics = GettingStartedStep.all(hasNodes: core.hasNodes, smart: kind != .custom, customChosen: customChosen,
-                                            proxyOn: core.displayedSystemProxyOn || core.displayedEnhancedModeOn)
+        let basics = GettingStartedStep.current(core, customChosen: customChosen)
         func done(_ id: GettingStartedStep.ID) -> Bool { basics.first { $0.id == id }?.done ?? false }
         return [
             .init(id: .nodes, title: "添加节点", why: "节点是流量出去的地方：机场的订阅一次导入一批，也可以粘贴单个节点",

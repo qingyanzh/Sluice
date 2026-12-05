@@ -184,7 +184,7 @@ struct AppPicker: View {
             .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
         }
         .frame(width: 420, height: 560)
-        .background(DS.sheet).sharpScrollEdges()
+        .background(DS.sheet)
         .task {
             running = GuardableApp.running()
             installed = await GuardableApp.installed()

@@ -35,7 +35,7 @@ extension Verdict {
 /// A pure reading of facts other owners decide (core state, takeover, `NetworkHealth`, the
 /// core's problem board); it adds no judgement of its own.
 struct ActivitySummary: Equatable {
-    enum Action: Equatable { case startCore, turnOnProxy, addSubscription, showProblems, showSubscriptions }
+    enum Action: Equatable { case startCore, turnOnProxy, addSubscription, showSubscriptions }
 
     struct Facts: Equatable {
         var state: Core.State
@@ -88,11 +88,12 @@ struct ActivitySummary: Equatable {
             return .init(title: L("已连接网络，但暂时无法联网"), basis: L("网络恢复后自动重新检查"), verdict: .problem, action: nil)
         default: break
         }
-        if let first = f.problems.first {
+        if !f.problems.isEmpty {
+            // Each problem is its own row under the conclusion, with its own action
+            // (`design-system.md` 9.4): the conclusion counts them and repeats none.
             let title = f.problems.count == 1 ? L("1 个问题需要处理") : String(format: L("%d 个问题需要处理"), f.problems.count)
-            let next = f.problems.count == 1 ? L("原因和处理办法在通知列表里") : String(format: L("其余 %d 个在通知列表里"), f.problems.count - 1)
-            return .init(title: title, basis: first.title, verdict: f.problems.contains { $0.error } ? .problem : .attention,
-                         action: .showProblems, next: next)
+            return .init(title: title, basis: L("处理后自动重新检查"), verdict: f.problems.contains { $0.error } ? .problem : .attention,
+                         action: nil)
         }
         if f.state == .starting {
             return .init(title: L("正在启动"), basis: f.profile, verdict: .checking, action: nil)
@@ -105,7 +106,7 @@ struct ActivitySummary: Equatable {
             let basis = f.state == .running && !f.listening.isEmpty
                 ? String(format: L("应用可手动使用 %@"), f.listening) : f.profile
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
-                         next: L("开启工具栏的“系统代理”后，流量经 Sluice 分流"))
+                         next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
         }
         let basis = L("已联网，没有待处理的问题")
         if let first = f.attention.first {
@@ -147,7 +148,7 @@ struct RouteStep: Identifiable {
     /// A judgement on the value (a node's latency, the network): a dot before it in its colour;
     /// the value itself turns that colour only when it is an exception.
     var verdict: Verdict? = nil
-    /// The page's largest reading (the exit IP, `design-system.md` 9.4): 18 pt, digits aligned.
+    /// The block's key reading (the exit IP): larger, digits aligned.
     var prominent = false
     /// Text a copy button next to the value puts on the clipboard.
     var copy: String? = nil
@@ -318,21 +319,98 @@ extension Core {
     }
 }
 
-/// The top of the activity page (`design-system.md` 9.4): the conclusion with its next step and
-/// the buttons that step needs, then the setup steps while they are unfinished. The takeover
-/// switches stay in the sidebar and toolbar; nothing here repeats what the route below shows.
+/// The activity page's first section (`design-system.md` 9.4): the conclusion; each standing
+/// problem with its own action; the targets that keep failing; the setup steps while they are
+/// unfinished. When everything is fine it is one row.
 struct ActivityConclusion: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
+    /// The targets that keep failing, read from the live feed by the page.
+    var failing: [ActivityFacts.FailingTarget] = []
+    /// Which groups to draw: two columns put the status and the setup steps side by side.
+    enum Part { case status, setup, both }
+    var part: Part = .both
+    @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
+    @AppStorage(GettingStartedStep.customKey) private var customChosen = false
 
     var body: some View {
-        let summary = ActivitySummary.make(core.activityFacts(problems: events.standingProblems))
-        VStack(alignment: .leading, spacing: DS.sectionGap) {
-            ConclusionHeader(summary: summary) { actions(summary.action) }
-            GettingStartedCard(pane: $pane, nodesIntent: $nodesIntent)
+        let problems = events.standingProblems
+        let summary = ActivitySummary.make(core.activityFacts(problems: problems))
+        let steps = GettingStartedStep.current(core, customChosen: customChosen)
+        let setup = !setupHidden && steps.contains { !$0.done }
+        if part != .setup { statusSection(summary: summary, problems: problems, setup: setup) }
+        // The setup steps right under the conclusion, in a group of their own so its title names
+        // only them (a title over the status group would name the conclusion "开始使用").
+        if part != .status, setup {
+            Section {
+                GettingStartedRows(steps: steps)
+            } header: {
+                HStack {
+                    Text("开始使用")
+                    Spacer(minLength: 8)
+                    Button("不再显示") { setupHidden = true }.glassButton().focusEffectDisabled()
+                }
+            }
         }
+    }
+
+    private func statusSection(summary: ActivitySummary, problems: [AppEvent], setup: Bool) -> some View {
+        Section {
+            // While the setup steps show, their "开启系统代理" step is the next step: the
+            // conclusion's own next-step row would say it twice (6.7 rule 5).
+            ConclusionHeader(summary: summary, showsNext: !(setup && summary.action == .turnOnProxy)) { actions(summary.action) }
+            ForEach(problems.prefix(3)) { problem in problemRow(problem) }
+            if problems.count > 3 {
+                Button { core.requestedEvents = true } label: {
+                    rowLink(String(format: L("另有 %lld 项"), problems.count - 3))
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(failing, id: \.host) { target in
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn).accessibilityHidden(true)
+                    Text(target.host).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                    Text(String(format: L("%lld 次失败"), target.count)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Spacer(minLength: 8)
+                    Button("查看") {
+                        core.dashboardFocus = DashboardFocus(requestID: nil, host: target.host)
+                        pane = .requests
+                    }
+                    .inlineLink()
+                    .actionHelp("查看", detail: L("在请求页列出这个主机的请求"))
+                }
+            }
+        }
+    }
+
+    /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.
+    @ViewBuilder private func problemRow(_ problem: AppEvent) -> some View {
+        let error = problem.level == .error || problem.level == .critical
+        HStack(spacing: 8) {
+            Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(error ? DS.fail : DS.warn).accessibilityHidden(true)
+            Text(problem.title).font(DS.body).lineLimit(2)
+            Spacer(minLength: 8)
+            if let custom = problem.custom {
+                Button(custom.title) { custom.perform() }.glassButton()
+            } else if let action = problem.notice.action {
+                Button(action.title) { events.perform?(action) }.glassButton()
+            } else {
+                Button("查看") { core.requestedEvents = true }.glassButton()
+            }
+        }
+        .help(problem.hint ?? "")
+    }
+
+    private func rowLink(_ title: String) -> some View {
+        HStack {
+            Text(title).font(DS.body)
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+        }
+        .contentShape(Rectangle())
     }
 
     /// Standard buttons only: the one solid accent on the screen is the toolbar's takeover switch.
@@ -349,8 +427,6 @@ struct ActivityConclusion: View {
         case .addSubscription:
             Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton()
             Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
-        case .showProblems:
-            Button("查看问题") { core.requestedEvents = true }.glassButton()
         case .showSubscriptions:
             Button("查看订阅") { pane = .nodes }.glassButton()
         case nil:
@@ -359,39 +435,42 @@ struct ActivityConclusion: View {
     }
 }
 
-/// A page's conclusion (design-system.md 4.1): the verdict's mark, the sentence, the line it
-/// rests on, and the actions it calls for. On the page itself, no surface of its own.
+/// A page's conclusion (design-system.md 4.1) as form rows, the way System Settings opens a
+/// status page: the verdict's symbol, the sentence and the line it rests on; then, only when
+/// the user has something to do, a row saying what the buttons cannot, with the buttons.
 struct ConclusionHeader<Actions: View>: View {
     let summary: ActivitySummary
+    var showsNext = true
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            StateOrb(symbol: symbol, tone: summary.verdict == .neutral ? DS.ink3 : summary.verdict.color, pulsing: summary.verdict == .ok)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(summary.title).font(DS.display)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: symbol)
+                .font(DS.toolbarTitle).foregroundStyle(summary.verdict == .neutral || summary.verdict == .checking ? DS.ink3 : summary.verdict.color)
+                .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summary.title).font(DS.toolbarTitle)
                     .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                Text(summary.basis).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                // Only when the user has something to do: what the buttons cannot say, then them.
-                if let next = summary.next {
-                    AdaptiveToolbar(spacing: 8) {
-                        Circle().fill(summary.verdict == .neutral ? DS.ink3 : summary.verdict.color).frame(width: 7, height: 7)
-                        Text(next).font(DS.body).foregroundStyle(DS.ink).lineLimit(2)
-                        actions.padding(.leading, 4)
-                    }
-                    .padding(.top, 8)
-                }
+                Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
             }
             Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        if showsNext, let next = summary.next {
+            HStack(spacing: 8) {
+                Text(next).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                actions
+            }
         }
     }
 
     private var symbol: String {
         switch summary.verdict {
-        case .ok: "checkmark"
-        case .attention, .problem: "exclamationmark"
-        case .neutral: "power"
-        case .checking: "ellipsis"
+        case .ok: "checkmark.circle.fill"
+        case .attention: "exclamationmark.triangle.fill"
+        case .problem: "xmark.octagon.fill"
+        case .neutral, .checking: "circle.dashed"
         }
     }
 }
