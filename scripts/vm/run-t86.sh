@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs T-86 (docs/test-matrix.md) in the test VM from scripts/vm/prepare.sh: builds the core and
+# Runs T-86 (docs/acceptance.md) in the test VM from scripts/vm/prepare.sh: builds the core and
 # the helper here, copies them into the guest with the test files, runs scripts/vm/t86.sh
 # there and brings its logs back to ci-logs/vm-t86/. This Mac's network is never changed.
 #

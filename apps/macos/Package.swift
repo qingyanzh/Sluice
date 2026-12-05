@@ -33,7 +33,7 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                                            "-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])]
         ),
-        // Privileged launchd daemon that runs the core as root for enhanced mode (docs/helper.md).
+        // Privileged launchd daemon that runs the core as root for enhanced mode (docs/architecture.md section 8).
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),
         .testTarget(name: "SluiceHelperTests", dependencies: ["SluiceHelper"]),
         .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp", "SluiceMenuKit", "SluiceClaudeExtension", "SluiceClaudeShared", "SluiceTestSupport"], resources: [.copy("Fixtures")]),

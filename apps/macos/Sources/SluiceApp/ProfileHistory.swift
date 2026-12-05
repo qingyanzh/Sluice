@@ -158,7 +158,7 @@ import SwiftUI
 
 /// “历史版本”: the active profile's kept versions on the left, grouped by day, each with what
 /// restoring it would change; on the right that change line by line; then a checked restore.
-/// Built from the sheet parts (docs/design-language.md, "Dialogs"): content on grouped cards,
+/// Built from the sheet parts (docs/design-system.md 12.3): content on grouped cards,
 /// rows selected with `rowHighlight`, never the system list's blue selection.
 struct ProfileHistorySheet: View {
     @Environment(Core.self) var core

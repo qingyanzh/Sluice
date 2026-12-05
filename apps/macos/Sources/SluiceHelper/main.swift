@@ -3,7 +3,7 @@ import Security
 import SluiceHelperShared
 
 // Privileged helper: a launchd daemon (registered by the app with SMAppService) that runs the
-// Rust core as root for enhanced mode. See docs/helper.md for the security model.
+// Rust core as root for enhanced mode. See docs/architecture.md section 8 for the security model.
 //
 //   SluiceHelper                 run as the daemon (launchd starts it this way)
 //   SluiceHelper client <cmd>    talk to a running daemon: hello | status | start <config> | stop
@@ -523,7 +523,7 @@ final class Listener: NSObject, NSXPCListenerDelegate {
             // Ad-hoc build: no identity to check. The caller must be the app's own program
             // (path, at connect) and, on every message, exactly the hardened build now on disk
             // (cdhash, checked by the kernel: no PID reuse, no injected code). Whoever can
-            // rewrite the app bundle still wins; see docs/helper.md.
+            // rewrite the app bundle still wins; see docs/architecture.md section 8.
             let path = executablePath(of: c.processIdentifier)
             guard path == URL(fileURLWithPath: allowedClient).resolvingSymlinksInPath().path,
                   let hash = hardenedCDHash(of: allowedClient), let requirement = SluiceHelperInfo.pinnedRequirement(hash) else {

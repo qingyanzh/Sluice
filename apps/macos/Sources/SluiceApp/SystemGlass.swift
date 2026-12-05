@@ -8,7 +8,7 @@ import SwiftUI
 //
 // Sizes are the system's control sizes (measured from AppKit on macOS 26): small 20 pt,
 // regular 24 pt, large 28 pt, extra large 36 pt (toolbar items, as Finder's); the title is
-// the system font at 13 pt regular in every size. See docs/design-language.md, "Controls".
+// the system font at 13 pt regular in every size. See docs/design-system.md 6.
 
 /// The control size a Sluice button asks the system for.
 enum GlassButtonSize {

@@ -51,7 +51,7 @@ enum NoticeCode: String, CaseIterable {
     static var core: [NoticeCode] { allCases.filter { !$0.rawValue.hasPrefix("app.") } }
 }
 
-/// The one place notice text is written. Rules (docs/design-language.md, "Copy → Notices"):
+/// The one place notice text is written. Rules (docs/design-system.md 11.1):
 /// the title is the subject and its outcome, at most 20 characters besides names, no full
 /// stop and no 请; the reason is one sentence, what was done first and then why, at most 40
 /// characters; the action is a 2–4 character verb; the raw error is only a detail field.

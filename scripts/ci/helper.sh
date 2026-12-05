@@ -1,5 +1,5 @@
 #!/bin/bash
-# The privileged helper (docs/helper.md) on a proxy-free runner with passwordless sudo:
+# The privileged helper (docs/architecture.md section 8) on a proxy-free runner with passwordless sudo:
 # loads it as a system launchd daemon (what SMAppService does after approval, which CI can't
 # click), then drives it over XPC with `SluiceHelper client`:
 #   1. handshake runs as root; a different executable is rejected

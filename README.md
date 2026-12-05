@@ -29,7 +29,7 @@ Start with the [Chinese user guide](docs/user-guide.md):
 - System proxy and enhanced-mode capture; observed egress guards, runtime checks and redacted diagnostics.
 - Optional desktop account and Token-usage extensions, with separate extension installation and data-access boundaries.
 
-The [protocol matrix and compatibility limits](docs/user-guide.md#10-兼容范围与未实现功能) distinguish configuration support from independently tested interoperability. The [test matrix](docs/test-matrix.md) records which evidence is unit, fixture, VM or dedicated-machine evidence. Neither a successful build nor one protocol run proves every backend or network scenario.
+The [protocol matrix and compatibility limits](docs/user-guide.md#10-兼容范围与未实现功能) distinguish configuration support from independently tested interoperability. [Acceptance](docs/acceptance.md) lists what still needs a VM or a dedicated machine. Neither a successful build nor one protocol run proves every backend or network scenario.
 
 ## Build and contribute
 
@@ -43,20 +43,32 @@ cargo build --release
 (cd apps/macos && swift build)
 ```
 
-The [engineering workflow](docs/engineering.md) defines scope, design, implementation, validation and delivery. The [test matrix](docs/test-matrix.md#5-开发机测试命令约束环境的坑与代码审查) defines safe test selection. App/DMG packaging, merging, pushing and deployment require the user's instruction; use the [release checklist](docs/release.md#0-发布一个版本的可执行清单) when authorized.
+The [engineering workflow](docs/engineering.md) defines scope, design, implementation, validation and delivery. [Acceptance](docs/acceptance.md#2-开发机约束与已知的坑) lists what may and may not run on the everyday Mac. App/DMG packaging, merging, pushing and deployment require the user's instruction; use the [release checklist](docs/release.md#0-发布一个版本的可执行清单) when authorized.
 
 ## Repository and documentation
 
+| 路径 | 内容 |
+| --- | --- |
+| `src/` | Rust 内核（crate `sluice`）：入站、各出站协议、规则与路由、DNS、TUN、MITM、订阅、控制 API。 |
+| `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，`SluiceHelper` 是特权辅助程序（系统代理、root 内核），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是两者共用的 XPC 协议。 |
+| `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。`entitlement.rs` 保存只追加的授权流水与重放，`licenses` 是事务内更新的投影；旧订单不能可靠重建时标 `manual_review`，不能自动退款。 |
+| `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。后台逻辑在 `assets/admin.js`，仅 `admin.html` 加载；通过 `window.SluiceSite` 复用站点工具。后台样式独立在 `assets/admin.css`，不加载 `site.css`；不要再往 `site.js` / `site.css` 加后台页面逻辑或规则。 |
+| `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
+| `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）；界面改动的影响清单、截图比对与提交前门禁在 `scripts/ui/`。 |
+| `vendor/h3/`、`vendor/h3-quinn/`、`vendor/ipstack/`、`vendor/quinn-proto/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传）、ipstack（先连上游再回 SYN-ACK，丢弃即 RST，UDP 可回 ICMP 不可达）、quinn-proto（H1独立DATAGRAM广告上限，保留大接收队列；其他协议默认不变），补丁说明见各自的 `SLUICE-PATCH.md`。 |
+| `resources/` | 内置 GeoIP 数据库与 Sparkle 公钥，来源和校验值见 `resources/README.md`。 |
+| `docs/` | 全部文档；地图与维护规则见 `docs/README.md`。 |
+
 | Area | Entry |
 | --- | --- |
-| Product architecture and ownership | [Architecture](docs/architecture.md) |
-| Source modules and implementation conventions | [Code map](docs/codemap.md) |
+| Product architecture, ownership, invariants and the privileged helper's trust boundaries | [Architecture](docs/architecture.md) |
 | Current work and the ordered backlog | [Development status](docs/development.md) |
-| UI decisions, components and review | [Design standard](docs/design-system.md), [component guide](docs/design-language.md), [review checklist](docs/design-review.md) |
-| Privileged helper and trust boundaries | [Helper](docs/helper.md) |
+| How work is done | [Engineering workflow](docs/engineering.md) |
+| UI rules, the user's decisions, review checklist and copy | [Design standard](docs/design-system.md) |
+| Test environments and manual acceptance cases | [Acceptance](docs/acceptance.md) |
 | Account service and API | [Server](server/README.md), [account contract](website/AUTH.md) |
 | Website development | [Website](website/README.md) |
 | Initial server installation and production upgrades | [Deployment](deploy/README.md), [upgrade procedure](deploy/UPGRADE-GUIDE.zh.md) |
 | Bundled data and local dependency patches | [Resources](resources/README.md), [document map](docs/README.md) |
 
-The [document map](docs/README.md) names each document's responsibility and when it changes. Keep user instructions, implementation conventions, current status and historical evidence in their respective owners; do not append change reports to this overview.
+The [document map](docs/README.md) names each document's responsibility. Where code lives is found by searching the code; there is no separate code map.

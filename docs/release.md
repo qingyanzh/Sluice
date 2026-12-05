@@ -67,7 +67,7 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 cargo deny check
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
-(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests|PageSnapshotTests')
+(cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|ProxyChainTests|PageSnapshotTests')
 (cd apps/macos && swift test --filter PageSnapshotTests)
 (cd server && cargo deny check && cargo test --locked && cargo clippy --locked --all-targets -- -D warnings)
 node --test website/tests/*.test.js
@@ -76,7 +76,7 @@ python3 scripts/ci/test-server-build.py
 python3 scripts/ci/test-site-release.py
 ```
 
-遵守 `test-matrix.md` 第 5 节的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的七组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|NodeLibraryMigrationCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。
+遵守 `acceptance.md` 第 2 节的本机约束：日常电脑上的 Swift 检查排除会启动真实内核的六组测试（`MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|ProxyChainTests`，传给 `swift test --skip`），保留快照与隔离测试。
 真实网络接管在虚拟机或专用机验收，并记录未验证项。
 快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；两组一起覆盖完整的选定测试，不删除基准或放宽阈值。
 
@@ -270,7 +270,7 @@ NETWORK_EXTENSION=1 scripts/build-app.sh
 
 Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带这些权限会被 macOS 拒绝启动，即使 `codesign --verify` 通过。构建脚本会拒绝缺少正式签名参数或配置文件的扩展打包；本地安装使用默认的 `scripts/build-dmg.sh`，通过 helper 提供增强模式。
 
-配置和运行行为见[用户指南](user-guide.md#network-extension-与-icmp)。当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](test-matrix.md#4-验证边界)。
+配置和运行行为见[用户指南](user-guide.md#network-extension-与-icmp)。当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](acceptance.md)。
 
 ## 发布历史
 

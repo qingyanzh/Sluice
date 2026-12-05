@@ -1,6 +1,6 @@
 import Foundation
 
-/// The XPC interface between the app and the privileged helper (docs/helper.md).
+/// The XPC interface between the app and the privileged helper (docs/architecture.md section 8).
 @objc public protocol SluiceHelperProtocol {
     /// Handshake: the helper's version and the uid it runs as.
     func hello(reply: @escaping (_ version: String, _ uid: Int32) -> Void)

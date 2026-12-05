@@ -1,5 +1,5 @@
 #!/bin/bash
-# Creates the macOS VM for real Helper and enhanced-mode tests (docs/test-matrix.md T-86),
+# Creates the macOS VM for real Helper and enhanced-mode tests (docs/acceptance.md T-86),
 # so they never change this Mac's network. Run once; `run-t86.sh` uses it afterwards.
 #
 #   scripts/vm/prepare.sh            create $SLUICE_VM (default sluice-test) and its clean copy

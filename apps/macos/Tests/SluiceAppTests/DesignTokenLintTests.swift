@@ -1,6 +1,6 @@
 import XCTest
 
-/// The design language (`docs/design-language.md`) says every radius, button style and text
+/// The design standard (`docs/design-system.md`) says every radius, button style and text
 /// style comes from `DS`. This reads the app's sources and fails on a new exception, so the
 /// interface cannot drift back one literal at a time.
 final class DesignTokenLintTests: XCTestCase {
@@ -411,7 +411,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use the cached report, decoder or config")
     }
 
-    /// One motion per kind of feedback (docs/design-language.md, "Motion"): a press sinks through
+    /// One motion per kind of feedback (docs/design-system.md 12.2): a press sinks through
     /// `pressFeedback`, whose animation covers only the press (an `.animation(value: isPressed)` on
     /// a whole button also animated the selection the click made, so one list faded while the
     /// next snapped); hover and selection fade with `DS.highlight`, never a spring or a duration
@@ -448,7 +448,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use reorderRow for reordering and liveFigure for changing figures")
     }
 
-    /// Things appear one of three ways (docs/design-language.md, "Motion"): in-flow content with
+    /// Things appear one of three ways (docs/design-system.md 12.2): in-flow content with
     /// `.reveal`, marks and floating bars with `.float`, content swapped in place with `.opacity`.
     /// Sliding a block from its own top edge or popping a badge from nothing gave each its own.
     func testAppearingUsesTheSharedTransitions() throws {
@@ -463,7 +463,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use .reveal, .float or .opacity")
     }
 
-    /// The copy glossary (docs/design-language.md, "Copy"): one term per concept and a tool's
+    /// The copy glossary (docs/design-system.md 11): one term per concept and a tool's
     /// neutral voice. Checked in every interface string of the app and the menu kit; comments
     /// are not interface text. A new exception means the glossary or the text is wrong.
     func testCopyFollowsTheGlossary() throws {
@@ -491,7 +491,7 @@ final class DesignTokenLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(found, [], "follow the copy glossary in docs/design-language.md")
+        XCTAssertEqual(found, [], "follow the copy glossary in docs/design-system.md 11")
     }
 
     /// A key written twice in the English table: the later line silently wins, so a fix to the

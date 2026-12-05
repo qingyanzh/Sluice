@@ -77,7 +77,7 @@ app=dist/Sluice.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks" "$app/Contents/Library/LaunchDaemons"
 cp "$bin/SluiceApp" "$app/Contents/MacOS/Sluice"
-# Privileged helper for enhanced mode, registered by the app with SMAppService (docs/helper.md).
+# Privileged helper for enhanced mode, registered by the app with SMAppService (docs/architecture.md section 8).
 cp "$bin/SluiceHelper" "$app/Contents/MacOS/SluiceHelper"
 cp apps/macos/Helper/dev.sluice.Sluice.helper.plist "$app/Contents/Library/LaunchDaemons/"
 # Menu-bar-only app: the main app launches it with --app-pid (MenuBarBridge.swift).
@@ -173,7 +173,7 @@ fi
 # Sign inside-out. With a real identity everything gets the hardened runtime (notarization needs it).
 # Ad-hoc builds keep it on the programs the root helper trusts or runs: the app, the helper, the core
 # and the menu bar app. Without it any process of the user could inject code into the app through
-# DYLD_INSERT_LIBRARIES and drive the helper (docs/helper.md). The ad-hoc app also needs
+# DYLD_INSERT_LIBRARIES and drive the helper (docs/architecture.md section 8). The ad-hoc app also needs
 # disable-library-validation to load the ad-hoc Sparkle framework (library validation compares team
 # IDs, and ad-hoc code has none); DYLD variables stay blocked. Sparkle's own programs keep plain
 # ad-hoc signatures, as before.

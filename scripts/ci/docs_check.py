@@ -15,6 +15,7 @@ Exit 0 when clean, 1 with one line per problem otherwise.
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import os
 from urllib.parse import unquote, urlsplit
@@ -36,6 +37,7 @@ STATUS_MAX_LINES = 40      # development.md section 1, without the real-machine 
 DEVELOPMENT_MAX_LINES = 150
 DEVELOPMENT_MAX_BYTES = 12 * 1024
 DEVELOPMENT_MAX_LINE_CHARS = 400
+AWAITING_USER_MAX = 2
 DEVLOG_ENTRY_MAX_LINES = 8        # engineering.md section 1.1
 DEVLOG_LIMIT_FROM = "2026-12-05"  # earlier entries are history and are not rewritten
 
@@ -188,6 +190,10 @@ def check_handoff(problems: list[str]) -> None:
             problems.append(f"docs/development.md: current task needs a nonempty '{field}' field")
     if not re.search(r"^### 待办表\s*$", dev, re.M):
         problems.append("docs/development.md: missing '### 待办表' queue")
+    waiting = [row for row in section(dev, "### 待办表") if row.startswith("|") and "待用户确认" in row]
+    if len(waiting) > AWAITING_USER_MAX:
+        problems.append(f"docs/development.md: {len(waiting)} queue items await the user, over {AWAITING_USER_MAX}; "
+                        "get those confirmed before starting more (engineering.md section 1)")
 
 
 def check_devlog(problems: list[str]) -> None:
@@ -207,6 +213,92 @@ def check_devlog(problems: list[str]) -> None:
             problems.append(f"docs/dev-log.md: '{title}' has a line over {DEVELOPMENT_MAX_LINE_CHARS} characters; lines are not merged to fit the limit")
 
 
+# Facts a document states about the repository: paths, files, `file · symbol` and test classes
+# must exist, so a removed test or renamed file cannot stay described as current.
+REPO_ROOTS = ("src/", "apps/", "scripts/", "server/", "website/", "docs/", "deploy/", "resources/",
+              "tests/", "vendor/", "benches/", "fuzz/", ".github/", ".githooks/", ".claude/")
+CODE_SUFFIXES = (".swift", ".rs", ".py", ".sh")
+# Paths that live outside this checkout, named on purpose (each with where it lives).
+EXTERNAL_PATHS = {
+    "website/extensions/": "the deployed site's extension feeds on the server, kept when syncing",
+    ".claude/settings.local.json": "a person's local Claude Code settings, never committed",
+    "docs/config.yaml": "mihomo's upstream example configuration, fetched into the corpus",
+}
+
+
+def source_files() -> list[Path]:
+    found = []
+    for directory, subdirs, names in os.walk(ROOT):
+        subdirs[:] = [n for n in subdirs if not n.startswith(".") and n not in GENERATED_DIRECTORIES
+                      and n not in {"Snapshots", "build"}]
+        found.extend(Path(directory) / n for n in names if n.endswith(CODE_SUFFIXES))
+    return found
+
+
+def git_ignored(path: str) -> bool:
+    result = subprocess.run(["git", "check-ignore", "-q", "--no-index", path], cwd=ROOT, capture_output=True)
+    return result.returncode == 0
+
+
+def check_facts(problems: list[str]) -> None:
+    sources = source_files()
+    by_name: dict[str, list[Path]] = {}
+    for path in sources:
+        by_name.setdefault(path.name, []).append(path)
+    test_classes = set()
+    for path in sources:
+        if path.suffix in {".swift", ".py"} and "test" in path.as_posix().lower():
+            test_classes.update(re.findall(r"\b(?:class|struct)\s+(\w+Tests)\b",
+                                           path.read_text(encoding="utf-8", errors="replace")))
+    texts: dict[Path, str] = {}
+    code = "\n".join(texts.setdefault(f, f.read_text(encoding="utf-8", errors="replace"))
+                     for f in sources if f.suffix in {".swift", ".rs"})
+    own_types = set(re.findall(r"\b(?:struct|class|enum|protocol|actor|extension|trait|type)\s+([A-Z]\w*)", code))
+    words = set(re.findall(r"\b\w+\b", code))
+    for doc in live_documents():
+        where = doc.relative_to(ROOT)
+        # Test names in commands, code blocks included: a skip list naming a removed class
+        # silently runs everything else.
+        for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+            for match in re.finditer(r"(?:swift test[^'\n]*--(?:skip|filter)\s+|--skip`?\s*)'([\w|]+)'", line):
+                for name in match[1].split("|"):
+                    if name.endswith("Tests") and name not in test_classes:
+                        problems.append(f"{where}:{number}: test class `{name}` in a test command does not exist")
+        for number, line in prose_lines(doc)[0]:
+            for match in re.finditer(r"`([^`\s]+)`", line):
+                token = match[1]
+                if token.startswith(REPO_ROOTS) and not re.search(r"[<{*?$]", token):
+                    path = re.split(r"[:#]", token)[0]
+                    if path in EXTERNAL_PATHS or path.rstrip("/") + "/" in EXTERNAL_PATHS:
+                        continue
+                    if not any((base / path).exists() for base in (ROOT, doc.parent)) and not git_ignored(path):
+                        problems.append(f"{where}:{number}: `{token}` does not exist")
+                elif re.fullmatch(r"[A-Z]\w*Tests", token) and token not in test_classes:
+                    problems.append(f"{where}:{number}: test class `{token}` does not exist")
+                elif re.fullmatch(r"[\w-]+\.(?:swift|rs|py|sh)", token) and token not in by_name:
+                    problems.append(f"{where}:{number}: `{token}` is not a file in the repository")
+            # `module::…::name` naming a Rust module of the core: the last name must exist.
+            for match in re.finditer(r"`((?:[a-z_][a-z0-9_]*::)+)([a-z_][a-z0-9_]*)`", line):
+                module = match[1].split("::")[0]
+                if ((ROOT / "src" / f"{module}.rs").exists() or (ROOT / "src" / module).is_dir()) \
+                        and match[2] not in words:
+                    problems.append(f"{where}:{number}: `{match[1]}{match[2]}` is not in the code")
+            # `Type.member` for a type this repository defines: the member must exist too.
+            for match in re.finditer(r"`([A-Z]\w*)\.([a-z_]\w*)(?:\([^`]*\))?`", line):
+                if match[1] in own_types and match[2] not in words:
+                    problems.append(f"{where}:{number}: `{match[1]}.{match[2]}` is not in the code")
+            # `file` · `symbol` (or `file` `symbol`, with more symbols after 、): each in that file.
+            for match in re.finditer(r"`([\w./-]+\.(?:swift|rs|py|sh))`\s*(?:·\s*)?((?:`[\w.:()]+`(?:、|，|\s)*)+)", line):
+                files = by_name.get(Path(match[1]).name, [])
+                for named in re.findall(r"`([\w.:()]+)`", match[2]):
+                    symbol = re.split(r"[.:]+", re.sub(r"\(.*", "", named).rstrip(".:"))[-1]
+                    if files and symbol and not any(
+                            re.search(rf"\b{re.escape(symbol)}\b",
+                                      texts.setdefault(f, f.read_text(encoding="utf-8", errors="replace")))
+                            for f in files):
+                        problems.append(f"{where}:{number}: `{named}` is not in {match[1]}")
+
+
 # A superseded rule is replaced, not kept with a note pointing at the new one (docs/README.md 3).
 SUPERSEDED_NOTE = re.compile(r"(?:下表|上表|下文|上文|本节|这段)(?:是|为)旧写法|旧写法[，,]\s*以")
 
@@ -218,6 +310,41 @@ def check_superseded(problems: list[str]) -> None:
                 problems.append(f"{doc.relative_to(ROOT)}:{number}: superseded text kept with a note; replace it instead")
 
 
+# Code and scripts that point at a document: the document must exist, so a comment never sends
+# the reader to a file that was merged away.
+CODE_MENTION_SUFFIXES = (".swift", ".rs", ".py", ".sh", ".yml", ".yaml", ".toml", ".css", ".js", ".html")
+
+
+def removed_documents() -> set[str]:
+    """Documents this repository once had under docs/ and no longer has. A mention of any other
+    `docs/<name>.md` is an upstream project's document (anytls-go, mieru) and is left alone."""
+    result = subprocess.run(["git", "log", "--format=", "--name-only", "--diff-filter=D", "--", "docs/"],
+                            cwd=ROOT, capture_output=True, text=True)
+    head = subprocess.run(["git", "ls-tree", "--name-only", "HEAD", "docs/"], cwd=ROOT, capture_output=True, text=True)
+    names = result.stdout.split() + head.stdout.split()
+    return {Path(line).name for line in names if line.endswith(".md") and not (DOCS / Path(line).name).is_file()}
+
+
+def check_code_mentions(problems: list[str], removed: set[str] | None = None) -> None:
+    removed = removed_documents() if removed is None else removed
+    roots = ("src", "apps", "scripts", "server", "website", "fuzz", "benches", ".github", ".githooks")
+    for top in roots:
+        for directory, subdirs, names in os.walk(ROOT / top):
+            subdirs[:] = [n for n in subdirs if not n.startswith(".") and n not in GENERATED_DIRECTORIES
+                          and n not in {"Snapshots", "build", "corpus", "artifacts"}] if top != ".github" else subdirs
+            for name in names:
+                path = Path(directory) / name
+                if not name.endswith(CODE_MENTION_SUFFIXES) and path.parent.name != ".githooks":
+                    continue
+                if path.name in {"docs_check.py", "test_docs_check.py"}:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for number, line in enumerate(text.splitlines(), 1):
+                    for match in re.finditer(r"\bdocs/([\w.-]+\.md)\b", line):
+                        if match[1] in removed and not (DOCS / match[1]).is_file():
+                            problems.append(f"{path.relative_to(ROOT)}:{number}: docs/{match[1]} does not exist")
+
+
 def main() -> int:
     problems: list[str] = []
     check_map(problems)
@@ -227,6 +354,8 @@ def main() -> int:
     check_handoff(problems)
     check_devlog(problems)
     check_superseded(problems)
+    check_facts(problems)
+    check_code_mentions(problems)
     for p in problems:
         print(p)
     return 1 if problems else 0

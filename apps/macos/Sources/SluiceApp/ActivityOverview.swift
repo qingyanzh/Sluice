@@ -223,7 +223,7 @@ struct RouteChain: View {
 }
 
 /// A link whose value is picked in place: a popover list of its choices (many nodes read
-/// better in a list than in a menu, `design-review.md` 5).
+/// better in a list than in a menu, `design-system.md` 10.8).
 private struct RouteChoiceLink<Label: View>: View {
     let step: RouteStep
     @ViewBuilder let label: () -> Label

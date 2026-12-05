@@ -1,8 +1,10 @@
-# 关键设计
+# 设计决定记录
 
-本文件按主题保存 L2/L3 的设计原因、规则、状态切换、归属和验证方案。先按目录定位当前任务；新增设计归入所属主题，同一设计被取代时改原节，不再按日期不断叠加方案。
+带日期的设计决定记录（相当于 ADR）：每节写当时的问题与证据、定下的规则、状态切换和验证方案，按主题归组。
 
-设计日期标识当时的输入和证据。当前实现、集成与验收状态只在 `development.md`；长期事实归属与不变量以 `architecture.md` 为准。后续设计已改变的行为（如隧道 DNS 替代物理服务 DNS）以对应的新规则为准，旧机制只作为设计依据。具体测试执行记录在 `dev-log.md`。
+- **它是历史记录，不是现行说明。** 现行的规则、归属和不变量以 `architecture.md` 为准；当前行为以代码和测试为准；进度以 `development.md` 为准。
+- **只追加，不回改结论。** 新的设计推翻旧的时，在所属主题新写一节并注明取代哪一节；旧节保留当时的原因。文中提到的文件与符号由文档检查核对仍然存在，已删除的写成普通文字并注明删除它的提交。
+- L2、L3 的新设计按 `engineering.md` 第 5.1 节写在这里。
 
 <!-- toc -->
 - [网络与接管](#网络与接管)
@@ -100,7 +102,7 @@
 
 ### 虚拟地址（fake IP）：一张表、一个入口（2026-11-26）
 
-- **问题的根源**：fake IP 的对应表原来由 `main.rs`（增强模式）和 `tunnel_ffi.rs`（系统扩展）各建一份，只以参数交给隧道；隧道 TCP/UDP（`tun::to_target`）和 ICMP 各写一套转换，HTTP/SOCKS5 监听（含 SOCKS5 UDP）完全没有。增强模式同时打开系统代理，读系统代理、但自己先用系统 DNS 解析的应用（Gemini 桌面应用）对代理发 `CONNECT <fake IP>`，假地址被原样交给节点，永远没有回应。表只在内存里，内核重启后旧地址在所有入口都失效；路由也不检查目标是不是假地址。
+- **问题的根源**：fake IP 的对应表原来由 `main.rs`（增强模式）和 `tunnel_ffi.rs`（系统扩展）各建一份，只以参数交给隧道；隧道 TCP/UDP（原 tun::to_target，已在 `b4bdcca` 收进统一入口）和 ICMP 各写一套转换，HTTP/SOCKS5 监听（含 SOCKS5 UDP）完全没有。增强模式同时打开系统代理，读系统代理、但自己先用系统 DNS 解析的应用（Gemini 桌面应用）对代理发 `CONNECT <fake IP>`，假地址被原样交给节点，永远没有回应。表只在内存里，内核重启后旧地址在所有入口都失效；路由也不检查目标是不是假地址。
 - **设计**：
   - `src/fakeip.rs` 的 `Pool` 是唯一的表，增强模式运行期间 `fakeip::install`（`Installed` 释放时写回并卸下），`FakeDns` 只负责回答 DNS、从它分配。
   地址按最近使用回收（DNS 回答和连接都算使用，顺序用递增序号，不按毫秒），每 30 秒把有变化的表写到配置所属用户缓存的 `fake-ip.tsv`（`resource_cache::atomic_write`，root 内核以该用户身份写；读回只认同一网段、普通文件、不跟随符号链接，坏行跳过）。
@@ -275,7 +277,7 @@
   `Core` 扩展：`addLibrarySubscription`、`addManualNodes`（经 `sluice import-nodes`）、`renameLibraryItem`（全部配置一起改，任何一份保存失败就全部撤回）、`removeLibraryItem`（规则、网络策略或链路还在用时拒绝，请用户先改）、`libraryImpact`；`Core.saveProfileText(_:_:expected:choices:)` 保存一份配置并按映射迁移已选节点（当前配置经内核校验并重载，其他直接写文件）。
 - 删除时，规则、subnet 组的网络策略直接用到它就拒绝，不会替用户删规则或改路由；组里的成员和 `use=` 会被去掉，变空的组在确认时单独列出。
 
-**已删除**（2026-11-21）：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（`singbox_profile.rs` 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 `import_compat.py`、基线和每周工作流（改为节点级对照）。
+**已删除**（2026-11-21）：导入完整配置窗口、跟随来源与“完整导入”类型；订阅库第一版的引用写法、存入开关、移入、合并、撤销和窗口；外部来源的托管展开（`import-groups`、`SUBSCRIPTION-RULES` 只留给 Sluice 模板）；完整导入时转换 Surge、sing-box 的组、规则、DNS、重写、MITM 的代码（singbox_profile.rs 和 `profile_import.rs` 的对应部分）；`= library` 引用；只比较组和规则的 import_compat.py、基线和每周工作流（改为节点级对照）。已删除的文件不加代码格式，见 `054d14d`、`7c94fa2`。
 
 **会被用户察觉的行为变化**：完整导入不再跟随来源更新组和规则；所有订阅都在后台更新。写进迁移通知和发布说明。
 
@@ -304,7 +306,7 @@
   策略组仍按 `subscription::GROUP_COSMETIC/GROUP_DEGRADABLE` 分级。
 - **原生与外部程序的分界**（2026-11-28 定）：订阅里常见、协议稳定可互通验证、需要和 Sluice 深度配合（UDP、测速、出口守护、链路、复用）或影响新手默认体验的协议和传输，原生实现并与真实服务端互通验证；小众或私有协议、完整组网系统（tailscale、zerotier、easytier）、变化快的对抗性混淆和用户自己的程序，不原生做，由外部程序节点（`src/external.rs`）接入，订阅卡片对“暂不支持”的协议提示可用其客户端作外部程序节点。是否从外部程序升级为原生，看“导入兼容”上报的数量，有相当用户在用才做；组网系统默认一直走外部程序。
 - **兼容上报**：`# sluice-import-issues:` 的键由 `subscription::issue_key` 生成，只含族名和字段名。应用上报为 `import-compat`，后台在“报告 → 导入兼容”按键汇总（`/v1/admin/import-compat`）。
-- **订阅库第一版**：已删除（第 6 步）。只留 `SubscriptionLibrary.swift` 里读旧文件的 `entries(in:)`、`isReference`，给升级迁移用；内核遇到 `名称 = library` 直接报错，提示打开 Sluice 迁移。
+- **订阅库第一版**：已删除（第 6 步）；读旧文件的升级迁移（原 SubscriptionLibrary.swift）也在 `7c94fa2` 随全部升级迁移删除，当前只认节点库。
 - **模板组的说明**：`GroupDef::note`（只在载入时设置，不解析）。`prune_empty_template_groups` 发现一个原本按地区组选择的模板组（如 AI）的地区组全被去掉时，标记 `regions-unavailable`；经 `/v1/policies` 和 `sluice catalog` 的 `note` 字段到应用，`PolicyGroup.noteText` 在策略页组卡片上显示。
 - **Hysteria v1**：`src/hysteria.rs`，协议版本 3，按上游 v1.3.5 `core/cs` 实现；控制流在连接存续期间保持打开，每个 UDP 会话占一条保持打开的流。xplus 混淆与 Hysteria2 的 Salamander 共用 `salamander::Salamander`（`Scheme::XPlus`）。速率在配置里以 Mbps 保存（`hysteria::parse_rate_mbps` 读 `50`、`100 Mbps`、`1 Gbps` 等）。
 - **订阅里跳过的节点**：解析失败或无法构建的条目记为 `subscription::SkippedNode`（名称、原因、上报键；`kept` 为真的是照常使用的节点上去掉的一个参数），经 `SubscriptionInfo.skipped` 出现在 `/v1/subscriptions` 和 `sluice catalog`，按订阅过滤后再列出。
@@ -500,7 +502,7 @@
   旧自绘样式改名`Legacy…`只在macOS 14–25使用，尺寸用`DS.legacy…`保持不变。
 - **状态表**：浅/深色 × 活动/非活动窗口 × 启用/禁用 × 主/次/着色/图标/下拉/分段/工具栏，全部由系统绘制；非活动窗口系统会把玻璃按钮文字与强调色压灰，这是系统行为，不另做处理。内容层（卡片、表格、文字）仍为实色，不加玻璃。
 - **自动检查**：`DesignTokenLintTests.testGlassComesFromTheSystemStyles`——页面直接选玻璃样式、调用`Legacy…`或在共享表面外写`glassEffect`即失败；已用临时违规文件确认能报出。
-- **验证方法**：玻璃由窗口服务器合成，`cacheDisplay`基准图画不出，且本机终端无屏幕录制权限。`SLUICE_LIVE_CAPTURE=<目录>`让页面快照把夹具放进同一个屏幕上的审查窗口；`screencapture`失败时把窗口挂住，写`current`（名称与窗口号），由外部截图工具截完写`<名称>.done`再继续。用法见`docs/test-matrix.md`。窗口挂起时处理事件，人点一下即成为前台，能看到活动窗口外观（程序自己不能抢前台）。
+- **验证方法**：玻璃由窗口服务器合成，`cacheDisplay`基准图画不出，且本机终端无屏幕录制权限。`SLUICE_LIVE_CAPTURE=<目录>`让页面快照把夹具放进同一个屏幕上的审查窗口；`screencapture`失败时把窗口挂住，写`current`（名称与窗口号），由外部截图工具截完写`<名称>.done`再继续。用法见`docs/acceptance.md`。窗口挂起时处理事件，人点一下即成为前台，能看到活动窗口外观（程序自己不能抢前台）。
 - **未完成/未验证**：页面头部的控件仍在页面里，没有移入窗口工具栏（访达把视图切换放在工具栏，属版面重排，另行决定）；`GlassLens`/`StateOrb`仍是自绘的玻璃质感圆片，未换成系统玻璃；活动窗口下主按钮的蓝色玻璃没有在真实Sluice窗口里看过；macOS 14–25的旧外观未在旧系统上验证（代码路径未改）。截图基准图已在用户认可外观后重录（旧图备份在会话临时目录）。离屏基准图画不出玻璃，按钮只剩文字，仍能拦住版面、文字与颜色回退；按钮外观靠`SLUICE_LIVE_CAPTURE`实窗审查。
 
 ### 隔离测试的宿主暗唤醒输入（2026-12-02，L2测试隔离）
@@ -565,7 +567,7 @@
 
 ### 问题与提示：结构化上报、一份目录（2026-11-27）
 
-- **问题的根源**：内核遇到问题只写一行英文日志或 `error` 字符串；应用用 `FriendlyError` 的 29 条关键词规则按顺序匹配，套一段固定中文，`AppEvents.statusTitle` 再把应用自己的英文日志翻成状态事件。结果：原因被先命中的规则盖掉（任何用了缓存的失败都叫“远程资源更新失败”）；规则不知道对象和数据，只能写泛泛的长说明，建议常与原因无关；事件按标题去重，同一次启动的多次下载合成 ×N，问题解决后也不消失；四处界面各自翻译。
+- **问题的根源**：内核遇到问题只写一行英文日志或 `error` 字符串；应用用 `FriendlyError` 的 29 条关键词规则按顺序匹配，套一段固定中文，AppEvents.statusTitle（已在 `53b7b8d` 删除）再把应用自己的英文日志翻成状态事件。结果：原因被先命中的规则盖掉（任何用了缓存的失败都叫“远程资源更新失败”）；规则不知道对象和数据，只能写泛泛的长说明，建议常与原因无关；事件按标题去重，同一次启动的多次下载合成 ×N，问题解决后也不消失；四处界面各自翻译。
 - **内核**（`src/problem.rs`）：
   - `Code` 是封闭的原因清单，名称稳定（`fetch.no_nodes`、`config.line`…），全部列在 `resources/problem-codes.txt`；内核与应用的测试都读这个文件，任何一边多了或少了代码都过不了。
   - 在知道原因的地方分类一次：`Cause` 放进错误链（`ResultExt::cause`、`Cause::http`、`Cause::new(...).wrapping(e)`），显示文字不变，日志照旧；`classify` 取最内层的 `Cause`，再看带类型的超时、I/O、TLS、hyper 错误，从不读错误文字。
@@ -585,7 +587,7 @@
   - 日志只是日志：`appendLog` 不再生成事件，内核日志行也不再被解析成提示。状态事件（内核启动、代理服务端口、网络变化、断网保护开关）在发生处直接发。
   - 应用与 Helper 之间仍是字符串 RPC，会留下网络改动的回复（恢复原网络设置失败、内核 SIGKILL 后未退出）由 `SluiceHelperShared.HelperReply` 的常量写出和识别，`APIError(helperReply:)` 转成 `network.restore_failed`；接管回滚未完成（`TakeoverTransition`）直接带这个问题。增强模式预检的地址冲突带 `tun.conflict`；`SystemProxyPreferencesBusy` 对应 `app.system_busy`。
   - 只有文字的错误（旧状态字段、表单检查）经 `NoticeCatalog.explain`：有 `@problem` 行按代码写；应用自己写给人看的中文保留第一行；其余一律“操作未完成”加原文。诊断包的事件带代码（`key`）和恢复时间，兜底出现的错误能从这里补进目录。
-- **文案规范**见 `docs/design-language.md`“Copy → Notices”。`NoticeCatalogTests` 检查每个代码都有条目、每条文案符合规范（标题长度、不加句号、禁用词、说明一句不超过 40 字），并覆盖本次的 GLaDOS 案例（订阅返回只有占位内容：标题“订阅「测试」未返回可用节点”，说明“已沿用 11月26日 的缓存，订阅链接可能已失效”，按钮“编辑订阅”）。
+- **文案规范**见 `design-system.md` 第 11.1 节。`NoticeCatalogTests` 检查每个代码都有条目、每条文案符合规范（标题长度、不加句号、禁用词、说明一句不超过 40 字），并覆盖本次的 GLaDOS 案例（订阅返回只有占位内容：标题“订阅「测试」未返回可用节点”，说明“已沿用 11月26日 的缓存，订阅链接可能已失效”，按钮“编辑订阅”）。
 
 ### JavaScript 脚本
 

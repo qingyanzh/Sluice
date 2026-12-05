@@ -1,5 +1,5 @@
 # Fuzz targets for the parsers that read outside data (`cargo +nightly fuzz run <target>`).
-# Separate from the core's build; docs/test-matrix.md says how to run them.
+# Separate from the core's build; docs/acceptance.md says how to run them.
 [package]
 name = "sluice-fuzz"
 version = "0.0.0"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# T-86 (docs/test-matrix.md): a Helper-started core that runs as the profile's owner. Runs
+# T-86 (docs/acceptance.md): a Helper-started core that runs as the profile's owner. Runs
 # INSIDE the test VM (scripts/vm/run-t86.sh copies it there with its files), as the guest's
 # admin account with passwordless sudo. It changes the guest's routes, DNS and pf; never run
 # it on a Mac in daily use.
