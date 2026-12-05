@@ -124,12 +124,26 @@ final class ActionHelpAnchorView: NSView {
 /// A mouse-transparent child window escapes card clipping, stays on screen, and
 /// never expands the control's hit target over a neighbouring action.
 @MainActor final class ActionHelpPresenter {
-    static let shared = ActionHelpPresenter()
+    /// Runs `action` after a delay and returns how to cancel it. The app waits on the clock;
+    /// tests pass one they fire by hand, so no result depends on how busy the machine is.
+    typealias Schedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> @MainActor () -> Void
+    nonisolated static let afterDelay: Schedule = { delay, action in
+        let task = Task { @MainActor in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled else { return }
+            action()
+        }
+        return { task.cancel() }
+    }
+    /// One for the app; tests install their own with a hand-driven schedule.
+    static var shared = ActionHelpPresenter()
     nonisolated static let hoverDelay: Duration = .milliseconds(1500)
     private let delay: Duration
+    private let schedule: Schedule
     private weak var anchor: NSView?
     private var panel: NSPanel?
-    private var pending: Task<Void, Never>?
+    /// Cancels the wait before the hint appears.
+    private var pending: (@MainActor () -> Void)?
     private var title = ""
     private var detail = ""
     private var eventMonitor: Any?
@@ -137,7 +151,9 @@ final class ActionHelpAnchorView: NSView {
     private(set) var visibleTitle: String?
     private(set) var visibleDetail: String?
 
-    init(delay: Duration = ActionHelpPresenter.hoverDelay) { self.delay = delay }
+    init(delay: Duration = ActionHelpPresenter.hoverDelay, schedule: @escaping Schedule = ActionHelpPresenter.afterDelay) {
+        self.delay = delay; self.schedule = schedule
+    }
 
     /// Includes the waiting period, so mouse movement does not restart its timer.
     func isTracking(from source: NSView) -> Bool { anchor === source }
@@ -180,11 +196,7 @@ final class ActionHelpAnchorView: NSView {
         })
         if delay == .zero { present() }
         else {
-            pending = Task { [weak self, delay] in
-                do { try await Task.sleep(for: delay) } catch { return }
-                guard !Task.isCancelled else { return }
-                self?.present()
-            }
+            pending = schedule(delay) { [weak self] in self?.present() }
         }
     }
 
@@ -217,7 +229,7 @@ final class ActionHelpAnchorView: NSView {
 
     func hide(from source: NSView? = nil) {
         if let source, anchor !== source { return }
-        pending?.cancel(); pending = nil
+        pending?(); pending = nil
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }; eventMonitor = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }; observers = []
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil) }

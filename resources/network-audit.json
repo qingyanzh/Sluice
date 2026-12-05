@@ -115,10 +115,10 @@
       "sites": [
         [
           "async",
-          "show",
-          "pending = Task { [weak self, delay] in",
+          "viewDidMoveToWindow",
+          "let task = Task { @MainActor in",
           1,
-          "b061a44c5db636386ea55d3c27a9682e3c46da828a9e1a12a728af1be1d610af"
+          "96459e98e061865ee9081f164317481cb2b91ba9a109a7d12651f827950f4f06"
         ],
         [
           "callback",
@@ -136,23 +136,29 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/ActivityOverview.swift": {
+      "owner": "ActivityOverview",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "system-write",
+          "actions",
+          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
+          1,
+          "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/ActivityView.swift": {
       "owner": "ActivityView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
           "async",
-          "file",
-          ".task {",
+          "column",
+          ".task(id: \"\\(pageActive)|\\(core.ipInfoRouteKey)|\\(services.map(\\.entry.name).joined(separator: \",\"))\") {",
           1,
-          "b45eb66f2e80fd588fbf7ce94e4b2464c06ad8713d9fe80da9f8fdfa95a75b2b"
-        ],
-        [
-          "system-write",
-          "port",
-          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton()",
-          1,
-          "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
+          "cdc7db2cb99a0e6d5546ff708ac1f214f71ee80b05b862f1cca61f5887ff0f8b"
         ]
       ]
     },
@@ -166,6 +172,13 @@
           ".task(id: items.map(\\.id)) {",
           1,
           "744144f0be047dbd0879bc18c3bc129c237bc9b022702ce436c22026a0864647"
+        ],
+        [
+          "async",
+          "standingItems",
+          ": AppEventAction(title: \"重新检测\") { Task { await core.checkNetworkHealth() } }",
+          1,
+          "798857e468093f9945d958c31eecc6667d28725cb677da4cf21f0771aa22f48d"
         ]
       ]
     },
@@ -501,6 +514,13 @@
         [
           "callback",
           "viewDidMoveToWindow",
+          "DispatchQueue.main.async { self?.watch() }",
+          1,
+          "301f1da860b3229d1a8375f965558d9be4dd07a2cac86a998d02cc9d79e32817"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in",
           1,
           "4b647a486e9d9c835fb3fea8d8eda2339d55113b9398a41565fff932426c10f7"
@@ -513,11 +533,39 @@
           "eb125d173672ce5a2ec0b8a7e186c402b4794fefe14861fb781779fa14d63652"
         ],
         [
+          "callback",
+          "watch",
+          "DispatchQueue.main.async {",
+          1,
+          "564bcb312d553925596cb1c96d5637020f68ca167388cd1e1de1e05700004b9a"
+        ],
+        [
           "system-write",
-          "file",
+          "body",
           "Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {",
           1,
           "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
+        ],
+        [
+          "system-write",
+          "file",
+          "warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
+          1,
+          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
+        ],
+        [
+          "system-write",
+          "watch",
+          "Toggle(isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) })) {",
+          1,
+          "317d6705af4c5b992451cc350765faab2ad87c4b585ac4a8e4445854c568d195"
+        ],
+        [
+          "system-write",
+          "watch",
+          "core.setSystemProxy($0)",
+          1,
+          "317d6705af4c5b992451cc350765faab2ad87c4b585ac4a8e4445854c568d195"
         ]
       ]
     },
@@ -540,27 +588,6 @@
       "sites": [
         [
           "async",
-          "file",
-          "Button(\"从配置包恢复…\", systemImage: \"square.and.arrow.down\") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }",
-          1,
-          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
-        ],
-        [
-          "async",
-          "file",
-          "Button(\"导出配置包…\", systemImage: \"square.and.arrow.up\") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }",
-          1,
-          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
-        ],
-        [
-          "async",
-          "file",
-          "Task { do { try await core.detachProfile(name) } catch { core.fail(L(\"取消托管\"), error) } }",
-          1,
-          "06c6dcf0381a8f6fa66edcf5cdce5eb9d1e3c1c93e224777a05eb37f0eea70d2"
-        ],
-        [
-          "async",
           "run",
           "Task {",
           1,
@@ -572,6 +599,27 @@
           "Task {",
           1,
           "74a211fa1bf494cb60582b97f2d4ce3411109dcf470468ee10cb0c92d72e8ace"
+        ],
+        [
+          "async",
+          "toolbarItems",
+          "Button(\"从配置包恢复…\", systemImage: \"square.and.arrow.down\") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }",
+          2,
+          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
+        ],
+        [
+          "async",
+          "toolbarItems",
+          "Button(\"导出配置包…\", systemImage: \"square.and.arrow.up\") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }",
+          2,
+          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
+        ],
+        [
+          "async",
+          "toolbarItems",
+          "Task { do { try await core.detachProfile(name) } catch { core.fail(L(\"取消托管\"), error) } }",
+          1,
+          "06c6dcf0381a8f6fa66edcf5cdce5eb9d1e3c1c93e224777a05eb37f0eea70d2"
         ],
         [
           "callback",
@@ -1088,26 +1136,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DashboardRequests.swift": {
-      "owner": "DashboardRequests",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "actions",
-          "Button { Task { replayNote = await core.replay(exchange) } } label: { Label(\"重放\", systemImage: \"arrow.clockwise\") }.fixedSize()",
-          1,
-          "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
-        ],
-        [
-          "async",
-          "flush",
-          ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
-          1,
-          "52a02c5e9988ac9703457fafc68af45a160c86f9d176f231d01b80eaed69dcc2"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/DashboardView.swift": {
       "owner": "DashboardView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -1458,8 +1486,22 @@
           "93b6f81968fedbff6948627bdb988e1b2b2ab4f665369ace2ce33a1ce00d50fd"
         ],
         [
+          "async",
+          "toolbarItems",
+          "Button { Task { await core.refreshGuardFully() } } label: {",
+          1,
+          "9e8ab2c3ad724cecff253b8ac3b1a32cef4534a396a89275ddb5eb49cdd8fdd9"
+        ],
+        [
           "callback",
           "addMenu",
+          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
+          1,
+          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
+        ],
+        [
+          "callback",
+          "toolbarItems",
           "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
           1,
           "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
@@ -1799,7 +1841,7 @@
         ],
         [
           "async",
-          "placeSubviews",
+          "refresh",
           "Task { await core.refreshIPInfo(force: true) }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
@@ -2167,6 +2209,13 @@
         [
           "async",
           "status",
+          "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
+          1,
+          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
+        ],
+        [
+          "async",
+          "status",
           "Button { Task { await core.refreshModules() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }",
           1,
           "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
@@ -2217,13 +2266,6 @@
           "networkHealthTask = Task { [weak self] in",
           1,
           "5f0235f3a1e472252b98248826b45e6872087c96d1bd5acc57e3b4b3b5535b88"
-        ],
-        [
-          "async",
-          "wait",
-          "Task { await core.checkNetworkHealth() }",
-          1,
-          "798857e468093f9945d958c31eecc6667d28725cb677da4cf21f0771aa22f48d"
         ],
         [
           "network-read",
@@ -2306,6 +2348,13 @@
           "Task {",
           1,
           "92d87f39c9c08779ce8c24fe6465bf5f7b3bcc3c652833e6652edd2f4133e1a5"
+        ],
+        [
+          "async",
+          "toolbarItems",
+          "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
+          1,
+          "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
         ]
       ]
     },
@@ -2422,6 +2471,13 @@
       "sites": [
         [
           "async",
+          "body",
+          "Task {",
+          1,
+          "7c24c2902bb1e9e5dcb1f3d9bb97c7767672abfc2ec997ab7c5c417cf99b40de"
+        ],
+        [
+          "async",
           "delete",
           "Task {",
           1,
@@ -2440,13 +2496,6 @@
           ".task(id: \"\\(core.configPath)|\\(core.state == .running)\") {",
           1,
           "630695df7f671c7c1ee13b0a0d3b6061afcb23e44ff7287152c11d2aef005817"
-        ],
-        [
-          "async",
-          "references",
-          "Task {",
-          1,
-          "7c24c2902bb1e9e5dcb1f3d9bb97c7767672abfc2ec997ab7c5c417cf99b40de"
         ]
       ]
     },
@@ -2583,6 +2632,26 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/ProtectedLogForwarder.swift": {
+      "owner": "ProtectedLogForwarder",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "enqueue",
+          "if !flushing { flushing = true; Task { await self.flush() } }",
+          1,
+          "bb6e6bda35d03f6c585b4f8e0f0996d937860c8a6f4760c4dd4d67fb2aeb5d06"
+        ],
+        [
+          "async",
+          "file",
+          "Task { [weak self] in",
+          1,
+          "05d56954685d416675dd5fb0781fe95f62345f4d19c7617912bbae576b302a72"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/ProxyChainView.swift": {
       "owner": "ProxyChainView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2673,6 +2742,26 @@
           "Task {",
           1,
           "d3b8f9e52560b6f72b19c2d0da62b9cd4f2067c5238c3ab9d2b54874005ff2bc"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/RequestInspector.swift": {
+      "owner": "RequestInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "actions",
+          "Button(L(\"重放\")) { Task { replayNote = await core.replay(exchange) } }",
+          1,
+          "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
+        ],
+        [
+          "async",
+          "verdict",
+          ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
+          1,
+          "659c632cb741a8d860a96a7bf7bdbfe4b41bd3eeb5105682d6d250bf0b7c5a6a"
         ]
       ]
     },
@@ -2787,7 +2876,14 @@
           "matches",
           "Task {",
           1,
-          "918264a23c109d24603e1c8d761d5ff12821029a173b49f6000d629339d0a415"
+          "76955c1d1e4f246973e077d01bd18e1643e83ebf72152a384980e8af0451b989"
+        ],
+        [
+          "async",
+          "matches",
+          "Task {",
+          1,
+          "a57582d0e49234ea139e723bb01b20000c684fc7efc607afddd40fb79bc30a08"
         ]
       ]
     },
@@ -2950,6 +3046,13 @@
         [
           "async",
           "file",
+          "Button { Task { await refresh() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
+          1,
+          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
+        ],
+        [
+          "async",
+          "file",
           "Button { Task { await refresh() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }.glassButton().disabled(busy)",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
@@ -2965,7 +3068,7 @@
           "async",
           "file",
           "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
-          1,
+          2,
           "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ],
         [
@@ -3679,7 +3782,7 @@
           "startOwned",
           "queue.async {",
           1,
-          "671fa9f480be08699571bb1ba30d23a2825375a01e0cf878214aebaa2a7e755d"
+          "cf19d81433bf7520dbe426148782dfca42c8452b992c014a85fdc883680d2985"
         ],
         [
           "callback",
@@ -4938,6 +5041,19 @@
         ]
       ]
     },
+    "src/services.rs": {
+      "owner": "services",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "drop",
+          "let _driver = Driver(tokio::spawn(async move {",
+          1,
+          "e19975703b25e601b99d07e6431a9608638ec7c7a5bfb80fc6a4207934ebf8e3"
+        ]
+      ]
+    },
     "src/shadowtls.rs": {
       "owner": "shadowtls",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -5157,7 +5273,7 @@
     },
     "src/sysconfig.rs": {
       "owner": "sysconfig",
-      "lifecycle": "read-only FFI storage adapter; release CoreFoundation values; no routing policy",
+      "lifecycle": "FFI storage adapter; reads release CoreFoundation values; Publisher writes only temporary keys for sysnet::tunnel_dns_local (root via netops) and configd drops them with the session; no routing policy",
       "sites": [
         [
           "network-read",
@@ -5179,6 +5295,27 @@
           "let store = SCDynamicStoreCreate(std::ptr::null(), name, std::ptr::null(), std::ptr::null_mut());",
           1,
           "f521a29fc9d25ba35cd648abf84c41e37c9a852bcb32e24cd77874c3b53bfee3"
+        ],
+        [
+          "system-write",
+          "publish",
+          "SCDynamicStoreRemoveValue(self.0, cf_key);",
+          1,
+          "e1821d702328d7869a444059dba51487ece3c7f5f8486f5f114c4bc62e559216"
+        ],
+        [
+          "system-write",
+          "publish",
+          "let ok = !dict.is_null() && SCDynamicStoreAddTemporaryValue(self.0, cf_key, dict) != 0;",
+          1,
+          "fc99b52a9a4561f545695a05fb8342015ff29840294f31846586f82918048242"
+        ],
+        [
+          "system-write",
+          "remove",
+          "SCDynamicStoreRemoveValue(self.0, cf_key);",
+          1,
+          "e1821d702328d7869a444059dba51487ece3c7f5f8486f5f114c4bc62e559216"
         ]
       ]
     },
@@ -5678,19 +5815,6 @@
           "let mut timer = tokio::time::interval(Duration::from_millis(250));",
           1,
           "9bc555883f72fe40a5738a52cdeb329e027ffa54162c7d1b6e9de3028f149516"
-        ]
-      ]
-    },
-    "src/services.rs": {
-      "owner": "services",
-      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "drop",
-          "let _driver = Driver(tokio::spawn(async move {",
-          1,
-          "e19975703b25e601b99d07e6431a9608638ec7c7a5bfb80fc6a4207934ebf8e3"
         ]
       ]
     }

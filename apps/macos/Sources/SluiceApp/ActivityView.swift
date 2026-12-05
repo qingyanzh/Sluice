@@ -213,6 +213,8 @@ struct ActivityServicesSection: View {
                 if let route = try? await core.route("\(domain):443") {
                     next[service.entry.name] = (Self.words(route), route.outbound.uppercased().hasPrefix("REJECT"))
                 }
+                // A replaced or hidden page's partial answers must not overwrite the current ones.
+                if Task.isCancelled { return }
             }
             routes = next
             Self.lastRoutes = next

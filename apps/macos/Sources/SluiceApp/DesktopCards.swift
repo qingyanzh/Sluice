@@ -444,6 +444,7 @@ struct GuardDesktopCard: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        .appTypesetting()
     }
 
     // Saturating sum, clamped into Int: counters come from the core and must not trap here.
@@ -957,6 +958,7 @@ struct AccountsDesktopCard: View {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
+        .appTypesetting()
     }
 
     /// One service gets the whole card: medium keeps the two quotas side by side;

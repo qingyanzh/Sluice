@@ -39,13 +39,13 @@
 | 9 | 当前界面收尾 | 已提交 `a8b4eaf`（未发布），观感待用户确认 | 活动页宽窄双栏、滚动边缘修复、日志系统表头的对比与交互验证；详情见 `dev-log.md` 当日各条 |
 | 10 | 后续界面队列 | 待做，依赖第 9 项确认 | 按 `design-system.md` 6.8、9 节逐页做：其余系统表头、Token 用量、剩余工作页、面板/桌面卡片；不重提已否决方案 |
 | 11 | 代理链弹框快照不稳定 | 待做 | 两次渲染之间名称栏以下整体差 1 像素（约 1%），基线在两种状态间来回；查弹框内滚动区与字段高度的布局来源 |
-| 12 | 网络生命周期盘点未登记的应用入口 | 待做 | 本机虚拟机 CI 报 7 个应用文件与登记不符（`ActivityOverview`、`ProtectedLogForwarder`、`RequestInspector`、`DashboardRequests`、`DashboardView`、`ActivityView`、`ResizableSheet`）；逐处审查后用 `--record-reviewed` 记录 |
+| 12 | 网络生命周期盘点未登记的应用入口 | 已修，待虚拟机 CI 复核 | 当前源码与登记差 19 个文件，逐处审过后登记。改了两处代码：活动页服务路由在页面换掉或隐藏后不再发布半截结果；受保护日志转发改成单一有序队列（原来每块一个 Task，可能乱序）。盘点把 configd 写入（`SCDynamicStoreAdd/Set/Remove…Value`）归为系统写入，`sysconfig` 所有者说明改为含隧道 DNS 的临时键 |
 | 13 | netops 通道的 EBADF 来源 | 后果已修；诊断、守卫默认打开、只开增强模式时的自动重启已提交；起因未复现 | 随下一版发布安装。再次发生时看内核日志里的 `descriptor guard`（带调用栈，用 `atos -o <镜像> -l <基址>` 还原）、`egress socket for … : <步骤>`、`read the reply to`。发布前在虚拟机或专用机走一次应用加 Helper 的端到端自动重启 |
 | 14 | 服务端名额已满的报错用了“反激活” | 待做 | `server/src/account.rs` 的 `seats_full` 文案改为“取消授权”，与应用按钮和文案词汇表一致；改服务端需部署 |
-| 15 | 依赖里有被撤回的 crate | 待做 | `pin-project-lite 0.2.17`、`sha2 0.11.2` 已被 crates.io 撤回，`cargo deny` 在内核与服务端都失败；本机日常 cargo 索引过期，本地跑会假通过。`cargo update -p` 后重跑 CI |
-| 16 | 控制 API 安全检查过时 | 待做 | `scripts/ci/api_security.py` 仍不带令牌读 `GET /v1/mode`，内核现在只开放 `GET /v1/status`；按现行鉴权改检查，不放宽内核 |
-| 17 | 图标按钮缺无障碍名称 | 待做 | `scripts/ci/icon_buttons.py` 报 `DesktopCards.swift:327`；界面改动按 `engineering.md` 第 6 节 |
-| 18 | Swift 测试依赖所在机器 | 待做 | 干净的英文 macOS 虚拟机里稳定失败、宿主机通过：`NodeLibraryCoreTests` 三项保存配置时下载 GeoSite（需公网）；`MenuPresentationTests`、`DesktopCardsTests` 依赖本机装的应用与系统语言；`ActionControlsTests` 按 90–110 毫秒真实时间判断，两次挂的用例不同。按 `engineering.md` 第 7 节改成可注入，不在 CI 里跳过 |
+| 15 | 依赖里有被撤回的 crate | 已修，下次部署要带上服务端锁文件 | 内核与服务端 `pin-project-lite` 升到 0.2.19，内核 `sha2` 升到 0.11.3；两边 `cargo deny`、测试、clippy 通过 |
+| 16 | 控制 API 安全检查过时 | 已修 | 内核自 `36a70ab` 有意只开放 `GET /v1/status`；检查改为不带令牌读 `/v1/mode`、`/v1/connections` 须 401，`/v1/status` 不带配置，带令牌读模式 |
+| 17 | 图标按钮缺无障碍名称 | 已修（检查误报） | `DesktopCards.swift` 的图钉按钮本有 `.actionHelp`，检查把修饰链中间的注释行当成链结束；改为跳过注释与空行，界面未改 |
+| 18 | Swift 测试依赖所在机器 | 部分已修 | `ActionControlsTests` 改为注入定时、测试手动触发；桌面卡片按界面语言排版（用户 2026-12-05 确认，`design-system.md` 第 7 节），原因见 `dev-log.md` 本日“6 项失败”。`NodeLibraryCoreTests` 需公网、`MenuPresentationTests` 依赖本机应用未处理 |
 | 19 | `MainFlowTests` 系统代理端口不符 | 待做 | 虚拟机里两次都报 `testProxyOnSubscriptionRulesSwitchAndOff` 端口差 2；这组在日常电脑上排除，只能在虚拟机查 |
 
 滚动边缘根因已找到并修掉（页面容器 `.clipped()`），不再以“根因未定位”开新调查；系统分组底色已与系统设置核对。当前用户决定以 `design-system.md` 第 7 节为准，整改清单以 6.8 为准，不在本页复制。

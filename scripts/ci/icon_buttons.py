@@ -25,14 +25,20 @@ def block(s, i):
 
 
 def modifiers(s, i):
-    """The modifier chain after index i: following lines that start with '.'."""
+    """The modifier chain after index i: following lines that start with '.'.
+
+    Comment lines and blank lines between modifiers do not end the chain: Swift reads
+    `.a()\n// why\n.b()` as one expression."""
     out = []
     rest = s[i:]
     first, _, tail = rest.partition("\n")
     out.append(first)
     for line in tail.split("\n"):
-        if line.strip().startswith("."):
+        stripped = line.strip()
+        if stripped.startswith("."):
             out.append(line)
+        elif stripped.startswith("//") or not stripped:
+            continue
         else:
             break
     return "\n".join(out)

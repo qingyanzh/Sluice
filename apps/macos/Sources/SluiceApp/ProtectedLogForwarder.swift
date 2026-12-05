@@ -24,14 +24,26 @@ actor ProtectedLogForwarder {
     private var flushing = false
     /// Why the last chunk did not reach the store, nil once one did.
     private(set) var lastError: String?
+    /// Chunks in the order `append` was called. One `Task` per chunk would reach the actor in
+    /// no particular order and could interleave a core's output out of sequence.
+    private nonisolated let inbox: AsyncStream<(HelperLogStream, Data)>.Continuation
 
     init(enabled: Bool = true, limit: Int = 4 << 20, retry: Duration = .seconds(30), send: @escaping Send) {
         self.enabled = enabled; self.limit = limit; self.retry = retry; self.send = send
+        let (chunks, inbox) = AsyncStream.makeStream(of: (HelperLogStream, Data).self)
+        self.inbox = inbox
+        // Ends when the forwarder goes away: its continuation finishes the stream.
+        Task { [weak self] in
+            for await (stream, data) in chunks {
+                guard let self else { return }
+                await self.enqueue(stream, data)
+            }
+        }
     }
 
     nonisolated func append(_ stream: HelperLogStream, _ data: Data) {
         guard enabled, !data.isEmpty else { return }
-        Task { await self.enqueue(stream, data) }
+        inbox.yield((stream, data))
     }
 
     func enqueue(_ stream: HelperLogStream, _ data: Data) {
