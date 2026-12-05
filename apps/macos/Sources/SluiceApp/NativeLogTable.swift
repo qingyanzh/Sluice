@@ -17,9 +17,9 @@ struct NativeLogTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         let table = LogTableView()
-        let header = NSTableHeaderView()
-        header.frame.size.height = 32
-        table.headerView = header
+        // The system's header, as Finder's list: translucent, so rows scroll under it and the
+        // toolbar's scroll edge works (design-system.md 6.3).
+        table.headerView = NSTableHeaderView()
         table.autosaveName = "SluiceLogs.Columns.v2"
         table.autosaveTableColumns = true
         table.rowHeight = 28
@@ -170,7 +170,7 @@ struct NativeLogTable: NSViewRepresentable {
             field.translatesAutoresizingMaskIntoConstraints = false
             cell.addSubview(field)
             cell.textField = field
-            // Every column's text starts the same distance in, the header's too (`LogHeaderCell`).
+            // Every column's text starts under its title in the header (`LogHeaderCell.inset`).
             NSLayoutConstraint.activate([
                 field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: LogHeaderCell.inset),
                 field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
@@ -243,27 +243,17 @@ private final class LogTableView: NSTableView {
     @objc func copy(_ sender: Any?) { copyAction?() }
 }
 
-/// A column title in the app's caption style, starting where the column's text starts and
-/// centred in the header's height; no column lines, one hairline under the row.
+/// The system's column title, moved in to where the column's text starts. It draws nothing of
+/// its own: background, translucency, separators and the title's font are the system's, so rows
+/// scroll under the header as in Finder's list (design-system.md 6.3).
 final class LogHeaderCell: NSTableHeaderCell {
     /// From a column's edge to its text, in cells and header alike.
     static let inset: CGFloat = 12
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        // Opaque in the page's own colour: rows scrolling under it never show through.
-        NSColor(DS.page).setFill(); cellFrame.fill()
-        NSColor.labelColor.withAlphaComponent(0.08).setFill()
-        NSRect(x: cellFrame.minX, y: cellFrame.maxY - 1, width: cellFrame.width, height: 1).fill()
-        drawInterior(withFrame: cellFrame, in: controlView)
-    }
-    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
-        let title = NSAttributedString(string: stringValue, attributes: [
-            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(DS.ink2)]) // TODO(type): system text style
-        let size = title.size()
-        // The table's half cell spacing (5) plus the cell inset.
-        title.draw(at: NSPoint(x: cellFrame.minX + 5 + Self.inset, y: cellFrame.midY - size.height / 2))
-    }
-    override func highlight(_ flag: Bool, withFrame cellFrame: NSRect, in controlView: NSView) {
-        draw(withFrame: cellFrame, in: controlView)
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        var rect = super.drawingRect(forBounds: rect)
+        rect.origin.x += Self.inset
+        rect.size.width -= Self.inset
+        return rect
     }
 }
 

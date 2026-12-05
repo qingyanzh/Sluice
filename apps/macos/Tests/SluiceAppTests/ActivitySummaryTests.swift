@@ -25,14 +25,16 @@ final class ActivitySummaryTests: XCTestCase {
         XCTAssertEqual(s.action, .showSubscriptions)
         XCTAssertEqual(s.next, "订阅“机场 B”3 天后到期")
         XCTAssertTrue(s.title.contains("1"))
-        // A core problem still comes first.
-        XCTAssertEqual(ActivitySummary.make(facts { $0.attention = ["x"]; $0.problems = [("y", true)] }).action, .showProblems)
+        // A core problem still comes first; its own row carries its action.
+        let withProblem = ActivitySummary.make(facts { $0.attention = ["x"]; $0.problems = [("y", true)] })
+        XCTAssertEqual(withProblem.verdict, .problem)
+        XCTAssertNil(withProblem.action)
     }
 
     func testEveryActionComesWithANextStepThatDoesNotRepeatItsButton() {
-        let cases = [facts(.failed("x")), facts(.stopped) { $0.proxyWithoutCore = true }, facts { $0.problems = [("a", true)] },
+        let cases = [facts(.failed("x")), facts(.stopped) { $0.proxyWithoutCore = true },
                      facts(.stopped) { $0.hasNodes = false }, facts { $0.takingOver = false }, facts { $0.attention = ["订阅“A”已用 95%"] }]
-        let buttons = ["启动内核", "关闭系统代理", "查看问题", "添加订阅", "添加节点", "查看订阅"]
+        let buttons = ["启动内核", "关闭系统代理", "添加订阅", "添加节点", "查看订阅"]
         for f in cases {
             let s = ActivitySummary.make(f)
             XCTAssertNotNil(s.action)
@@ -60,11 +62,15 @@ final class ActivitySummaryTests: XCTestCase {
         XCTAssertNil(s.action)
     }
 
-    func testProblemsAreCountedAndTheWorstNamed() {
+    /// Each problem is its own row with its own action (`design-system.md` 9.4): the conclusion
+    /// counts them, names none and offers no button of its own.
+    func testProblemsAreCountedAndListedBelowNotInTheConclusion() {
         let warnings = ActivitySummary.make(facts { $0.problems = [("订阅即将到期", false)] })
         XCTAssertEqual(warnings.verdict, .attention)
-        XCTAssertEqual(warnings.basis, "订阅即将到期")
-        XCTAssertEqual(warnings.action, .showProblems)
+        XCTAssertTrue(warnings.title.contains("1"))
+        XCTAssertFalse(warnings.basis.contains("订阅即将到期"))
+        XCTAssertNil(warnings.action)
+        XCTAssertNil(warnings.next)
         XCTAssertEqual(ActivitySummary.make(facts { $0.problems = [("a", true), ("b", false)] }).verdict, .problem)
     }
 

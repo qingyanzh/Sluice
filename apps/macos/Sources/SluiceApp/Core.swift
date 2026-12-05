@@ -207,7 +207,8 @@ final class Core {
     var loadingIPInfo: Bool { !loadingIPFamilies.isEmpty }
     private var ipInfoGenerations: [IPFamily: UUID] = [:]
     private var ipInfoLoadedKey = ""
-    private var ipInfoLoadedAt: [IPFamily: Date] = [:]
+    /// When each family's exit address was last looked up (the activity page says how old it is).
+    private(set) var ipInfoLoadedAt: [IPFamily: Date] = [:]
     private var ipRegionTranslationTasks: [IPFamily: Task<Void, Never>] = [:]
     var ipInfoRouteKey: String {
         [configPath, state == .running ? "running" : "stopped", mode, currentPolicyReference,

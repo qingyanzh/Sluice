@@ -75,9 +75,9 @@ final class PageSnapshotTests: XCTestCase {
         }
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
-            // The route on the flat page, nothing folded (design-system.md 9.4).
-            ("activity-route", AnyView(ExitRouteCard(pane: .constant(.activity))
-                .environment(\.flatSurfaces, true).padding(.horizontal, DS.gutter).frame(width: 820, alignment: .top))),
+            // The route section as the page draws it, in the system grouped form (design-system.md 9.4).
+            ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
+                .frame(width: 820, alignment: .top))),
             // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
             ("activity-conclusions", AnyView(Self.activityConclusions())),
             ("requests", AnyView(RequestsView())),

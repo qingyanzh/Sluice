@@ -495,7 +495,8 @@ struct MainView: View {
                 .transaction { $0.animation = nil }
             }
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
-            .clipped()
+            // No clip: a page's scroll view passes under the toolbar, where the system draws its
+            // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             .background(Backdrop().ignoresSafeArea())
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
@@ -513,7 +514,6 @@ struct MainView: View {
         }
         .overlay { UndoToast() }
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
-        .sharpScrollEdges()
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
         .themeRoot()

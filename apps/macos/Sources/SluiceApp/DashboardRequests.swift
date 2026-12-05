@@ -85,9 +85,13 @@ final class DashboardRequest: Identifiable, Equatable {
     static func hops(_ names: [String]) -> [String] {
         names.filter { !$0.isEmpty }.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
     }
+    /// A target's host without its port: the one reading the request page groups by and the
+    /// activity page counts failures by.
+    static func host(of target: String) -> String { URLComponents(string: "tcp://" + target)?.host ?? target }
+
     private func keys() {
         application = ApplicationRequestFilter.key(clientIdentity)
-        host = URLComponents(string: "tcp://" + target)?.host ?? target
+        host = Self.host(of: target)
         searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? ""].joined(separator: "\u{0}")
     }
 

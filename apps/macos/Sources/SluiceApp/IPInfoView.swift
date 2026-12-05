@@ -297,74 +297,72 @@ struct ExitRouteCard: View {
 
     private var direct: Bool { core.state != .running || core.currentPolicyReference == "DIRECT" }
 
+    private var running: Bool { core.state == .running }
+    private var mode: OutboundMode? { OutboundMode(rawValue: core.mode) }
+
+    /// The route the default traffic takes (FINAL): the outbound mode, the group, the node with
+    /// its last measurement. Services that rules send elsewhere have their own rows below.
     private var steps: [RouteStep] {
-        let lan = local.first { $0.family == .ipv4 } ?? local.first
-        let network = core.activityNetworkSignal
-        var steps = [RouteStep(label: L("本机网络"), value: lan?.displayName ?? "—",
-                               detail: [lan?.address, network.0 == "—" ? nil : network.0].compactMap { $0 }.joined(separator: " · "),
-                               icon: lan?.interfaceSymbol ?? "network", verdict: network.1 == .checking ? nil : network.1)]
-        let running = core.state == .running
-        let takeover = core.takeoverDescription
-        steps.append(RouteStep(label: "Sluice",
-                               value: running ? (OutboundMode(rawValue: core.mode)?.title ?? core.mode) : L("未运行"),
-                               detail: running && takeover.on ? String(format: L("经%@接管"), takeover.title) : nil,
-                               icon: "arrow.triangle.branch", dimmed: !running) { pane = .policy })
-        if running && !direct {
-            let policy = core.currentPolicyReference
-            let node = core.currentOutboundReference
-            if policy != node {
-                let kind = core.policyGroups.first { $0.group == policy }.map { L(GroupSection.kindLabel($0.type)) }
-                steps.append(RouteStep(label: L("策略组"), value: subscriptionNodeLabel(policy), detail: kind,
-                                       icon: "square.stack") { pane = .policy })
-            }
-            let latency = core.networkLatency
-            let judged = Verdict.latency(latency)
-            var detail = L("未测速")
-            if let judged {
-                // "120 ms · 正常"; a timeout has no figure, only its word.
-                detail = (latency.flatMap { $0 < 0 ? nil : "\($0) ms · " } ?? "") + judged.word
-            }
-            steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
-                                   icon: "server.rack", open: { pane = .policy }, verdict: judged?.verdict))
+        var steps = [RouteStep(label: L("出站模式"), value: running ? (mode?.title ?? core.mode) : L("未运行"),
+                               icon: mode?.icon ?? "arrow.triangle.branch", dimmed: !running) { pane = .policy }]
+        guard running, !direct else { return steps }
+        let policy = core.currentPolicyReference
+        let node = core.currentOutboundReference
+        if policy != node {
+            let kind = core.policyGroups.first { $0.group == policy }.map { L(GroupSection.kindLabel($0.type)) }
+            steps.append(RouteStep(label: L("策略组"), value: subscriptionNodeLabel(policy), detail: kind,
+                                   icon: "square.stack") { pane = .policy })
         }
-        steps.append(addressStep)
+        let latency = core.networkLatency
+        let judged = Verdict.latency(latency)
+        var detail = L("未测速")
+        if let judged {
+            // "测速 120 ms · 正常"; a timeout has no figure, only its word: "测速超时".
+            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, judged.word) }
+            else { detail = String(format: L("测速%@"), judged.word) }
+        }
+        steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
+                               icon: "server.rack", open: { pane = .policy }, verdict: judged?.verdict))
         return steps
     }
 
-    private var addressStep: RouteStep {
-        let label = direct ? L("出口 IP（直连）") : L("出口 IP")
-        let ipv6: String? = {
-            if let info = core.publicIPAddresses[.ipv6] { return [L("IPv6 ") + info.ip, info.location].filter { !$0.isEmpty }.joined(separator: " · ") }
-            if core.loadingIPFamilies.contains(.ipv6) { return L("IPv6 检测中") }
-            return nil
-        }()
-        if let info = core.publicIPAddresses[.ipv4] {
-            let place = [info.flag, info.location].compactMap { $0 }.joined(separator: " ")
-            return RouteStep(label: label, value: info.ip, detail: [place, info.isp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
-                             icon: "mappin.and.ellipse", prominent: true, copy: info.ip, extra: ipv6)
+    /// The section's name says what the route stands for (9.4): in rule mode only the traffic
+    /// no other rule matched.
+    private var title: String {
+        switch mode {
+        case .global: L("全局线路与出口")
+        case .direct: L("直连出口")
+        default: L("默认线路与出口")
         }
-        if core.loadingIPFamilies.contains(.ipv4) { return RouteStep(label: label, value: L("检测中"), icon: "mappin.and.ellipse", prominent: true, extra: ipv6) }
-        // Through a node the cause is the node (judged on the link before); direct, the explained
-        // reason, never the core's raw error line (`NoticeCatalog.explain`).
-        let failure = core.ipInfoErrors[.ipv4].map { error in
-            direct ? NoticeCatalog.explain(error).title : L("经这个节点检测失败")
-        }
-        return RouteStep(label: label, value: "—", detail: failure,
-                         icon: "mappin.and.ellipse", prominent: true, extra: ipv6)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("出口路线").font(DS.heading)
-                Spacer()
+        let takeover = core.takeoverDescription
+        Section {
+            routeRow(steps)
+            addressRow(.ipv4)
+            if core.summary.ipv6Enabled { addressRow(.ipv6) }
+            if running && takeover.on {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Text(core.displayedEnhancedModeOn ? L("接管全部流量") : L("只接管读取系统代理的应用，UDP 不经 Sluice"))
+                            .font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.trailing)
+                        if !core.displayedEnhancedModeOn {
+                            Button("改用增强模式") { core.requestEnhancedMode(true) }.glassButton().disabled(!core.canRequestTakeover)
+                        }
+                    }
+                } label: {
+                    Text("接管范围")
+                }
+            }
+        } header: {
+            FormSectionTitle(text: title, icon: "point.topleft.down.to.point.bottomright.curvepath", tint: DS.Hue.sapphire.color) {
                 Button("重新检测") { refresh() }
                     .glassButton()
-                    .actionHelp("重新检测", detail: "重新查询本机网络与出口 IP")
+                    .actionHelp("重新检测", detail: "重新查询线路与出口 IP")
                     .disabled(core.loadingIPInfo)
             }
-            RouteChain(steps: steps)
-        }.card()
+        }
         .task(id: "\(pageActive)|\(core.ipInfoRouteKey)") {
             guard pageActive else { return }
             local = core.localAddresses()
@@ -389,6 +387,75 @@ struct ExitRouteCard: View {
             let next = core.localAddresses(), changed = next != local
             local = next
             Task { await core.refreshIPInfo(force: changed) }
+        }
+    }
+
+    /// The route as one form row (9.4): the outbound mode › the group › the node, the node's last
+    /// measurement under it; only a judged exception colours its value. The row opens the
+    /// policy page, where each link is set.
+    @ViewBuilder private func routeRow(_ steps: [RouteStep]) -> some View {
+        Button { pane = .policy } label: {
+            LabeledContent {
+                HStack(spacing: 8) {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HStack(spacing: 4) {
+                            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                                if index > 0 {
+                                    Image(systemName: "chevron.forward").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+                                }
+                                Text(step.value).font(DS.body).lineLimit(1)
+                                    .foregroundStyle(step.dimmed ? DS.ink3 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : DS.ink)
+                            }
+                        }
+                        if let detail = steps.last?.detail, steps.count > 1 {
+                            Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
+                        }
+                    }
+                    Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+                }
+            } label: {
+                Text("线路")
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(steps.map { "\($0.label)：\($0.value)" }.joined(separator: "\n"))
+    }
+
+    /// An exit address (9.4): the address in code type, selectable, copy on the right; its place
+    /// and provider under the name; how old the reading is. While a new check runs the old value
+    /// stays, dimmed, so nothing jumps.
+    @ViewBuilder private func addressRow(_ family: IPFamily) -> some View {
+        let info = core.publicIPAddresses[family]
+        let checking = core.loadingIPFamilies.contains(family)
+        let failure = core.ipInfoErrors[family]
+        let name = family == .ipv4 ? L("IPv4 出口") : L("IPv6 出口")
+        LabeledContent {
+            HStack(spacing: 8) {
+                if let info {
+                    Text(info.ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled).opacity(checking ? 0.5 : 1)
+                    Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
+                        .buttonStyle(InlineIconStyle()).actionHelp("复制", detail: info.ip)
+                } else {
+                    Text(checking ? L("检测中") : "—")
+                        .font(DS.body).foregroundStyle(DS.ink2)
+                }
+                if checking, info != nil {
+                    Text("检测中").font(DS.footnote).foregroundStyle(DS.ink3)
+                } else if info != nil, let at = core.ipInfoLoadedAt[family] {
+                    Text(at, format: .relative(presentation: .named)).font(DS.footnote).foregroundStyle(DS.ink3)
+                }
+            }
+        } label: {
+            Text(direct && family == .ipv4 && !running ? L("IPv4 出口（未经 Sluice）") : name)
+            if let info {
+                let place = [info.flag, info.location].compactMap { $0 }.joined(separator: " ")
+                Text([place, info.isp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            } else if let failure, !checking {
+                // Through a node the cause is the node (judged in the route); direct, the explained
+                // reason, never the core's raw error line (`NoticeCatalog.explain`).
+                Text(direct ? NoticeCatalog.explain(failure).title : L("经这个节点检测失败"))
+            }
         }
     }
 

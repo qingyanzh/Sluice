@@ -45,7 +45,6 @@ struct AdvancedConfigWindow: View {
                 // Deletions here (hosts, DNS rules, rewrites) offer the same undo as the main window.
                 .overlay { UndoToast() }
         }
-        .sharpScrollEdges()
         .hidingSystemToolbarTitle()
         .background(WindowGlass(vivid: false))
         .frame(minWidth: 900, minHeight: 600)

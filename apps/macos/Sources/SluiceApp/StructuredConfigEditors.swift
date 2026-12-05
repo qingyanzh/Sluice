@@ -346,7 +346,6 @@ struct RuleConfigSheet: View {
                         cancel: { dismiss() }, action: save)
                 .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, DS.sheetInset)
         }
-        .sharpScrollEdges()
         // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
         // list and footer lay out their own `DS.sheetInset` edges.
         .resizableSheet(width: 900, minWidth: 760, minHeight: 560, idealHeight: 720, inset: false)

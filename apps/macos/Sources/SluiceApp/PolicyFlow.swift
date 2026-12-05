@@ -68,7 +68,6 @@ struct PolicyFlowWindow: View {
         .frame(minWidth: 980, minHeight: 600)
         .background(Backdrop().ignoresSafeArea())
         .hidingSystemToolbarTitle()
-        .sharpScrollEdges()
         .background(WindowGlass(vivid: false))
         .task(id: core.configPath) {
             do { (rules, loadedGroups) = try await core.loadedRulesAndGroups(path: core.configPath) } catch { self.error = error.localizedDescription }
