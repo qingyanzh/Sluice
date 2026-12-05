@@ -379,7 +379,7 @@ apps/macos/Sources/SluiceApp
 | 同文件 · `GlassLens`、`StateOrb`、`StatusOrb` | 渐变、径向光、边缘与扫光模拟玻璃；注释明确为保留非活动窗口状态色而不用系统玻璃 | 状态图形不是按钮，不必强塞 `.glass`。保留状态色和符号，可简化仿玻璃光学；若试系统材质，先核对失焦状态 | **中**；不改类别图标与状态含义 |
 | [DesignSystem.swift](../apps/macos/Sources/SluiceApp/DesignSystem.swift) · `EmptyState` | 自排标题、说明、动作，使用 `GlassLens` 空状态圆片 | 使用 `ContentUnavailableView`，保留现有中文说明和次要按钮原则 | **低中** |
 | [ActionControls.swift](../apps/macos/Sources/SluiceApp/ActionControls.swift) · `actionHelp`、`appHelp`、`ActionHelpPresenter`、`ActionHelpBubble` | TrackingArea＋无边框 NSPanel＋手工测字绘制，整套替代系统 tooltip | 优先 `.help`／`toolTip`；复杂帮助改为明确可打开的帮助内容。先验证禁用控件帮助这一原有需求 | **高**；调用面广、涉及生命周期 |
-| [MenuBar.swift](../apps/macos/Sources/SluiceApp/MenuBar.swift) · `MenuBarStatusItem.applyColumns`、`sectionTitle`、测速项 | `NSMenu` 本身是系统的，但大量 `NSMenuItem.view` 换成自定义行，标题、右列、行高由应用绘制 | 普通动作／选择先保留标准 NSMenuItem 的 title、image、state、shortcut；丰富实时界面再评估 MenuBarExtra `.window` | **高**；全屏、测速、子菜单与辅助进程需专项验证 |
+| [MenuBar.swift](../apps/macos/Sources/SluiceApp/MenuBar.swift) · `MenuBarStatusItem.sectionTitle`、自定义列的菜单行、测速项（原写的 applyColumns 在仓库历史中不存在，2026-12-05 更正） | `NSMenu` 本身是系统的，但大量 `NSMenuItem.view` 换成自定义行，标题、右列、行高由应用绘制 | 普通动作／选择先保留标准 NSMenuItem 的 title、image、state、shortcut；丰富实时界面再评估 MenuBarExtra `.window` | **高**；全屏、测速、子菜单与辅助进程需专项验证 |
 | 同文件 · `readableInfo` | 使用 attributedTitle 强制字体和颜色 | 信息项确有可读性需要时局部保留，不扩展成全菜单样式；默认标题优先 | **低中** |
 | [CommandPalette.swift](../apps/macos/Sources/SluiceApp/CommandPalette.swift) · `CommandPalette` | 自定义遮罩、卡片、搜索、结果和事件监视 | macOS 没有在本次核实到完整替代该业务命令面板的单一公开组件；可保留外层，内部搜索和结果优先系统控件 | **中高**；不能承诺换一个 API 就完全原生 |
 

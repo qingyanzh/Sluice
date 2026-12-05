@@ -1,6 +1,6 @@
 # 架构：现状、目标与重构路线
 
-这份文档写 Sluice 由哪些部分组成、每个事实和决定归谁、要演进到什么结构、按什么顺序改。怎么开发（排查、设计、测试、发布、复盘的流程）写在 `engineering.md`；进度写在 `development.md`；代码分布的细节写在 `codemap.md`。三者分工固定，不互相复制内容。
+这份文档写 Sluice 由哪些部分组成、每个事实和决定归谁、必须始终成立的规则、特权与安全边界、要演进到什么结构。这里只写现行规则；某条规则当初为什么这样定，见 `design-notes.md` 里带日期的决定记录。怎么开发在 `engineering.md`，进度在 `development.md`。代码在哪里，用搜索定位，不另写代码地图。
 
 <!-- toc -->
 - [0. 产品定位（2026-11-20 定）](#0-产品定位2026-11-20-定)
@@ -11,6 +11,7 @@
 - [5. 重构路线](#5-重构路线)
 - [6. 不变量与两种后端](#6-不变量与两种后端)
 - [7. 隐患盘点](#7-隐患盘点)
+- [8. 特权边界与安全模型](#8-特权边界与安全模型)
 <!-- /toc -->
 
 ## 0. 产品定位（2026-11-20 定）
@@ -139,6 +140,10 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 断网保护只由用户的操作解除 | `KillSwitchPolicy` | `KillSwitchTests`、T-80 | — |
 | 隧道对连不上的目标立即回应（TCP 复位、UDP 端口不可达），不让应用等超时 | `tun::handle_tcp` / `handle_udp`、`vendor/ipstack` 补丁 | `tun::tests`、T-86 | — |
 | 增强模式的隧道路由都指向自己的隧道 | `reclaim_routes` | T-82 | 已有（每 4 秒，事件 `takeover`） |
+| 增强模式不改任何物理网络服务的 DNS；Sluice 的 DNS 只挂在隧道自己的服务上（configd 临时键 `sysnet::TUNNEL_DNS_KEY`），写入它的进程消失时随之消失 | netops 的 `Op::TunnelDns`、`reconcile_owned_settings` 只核对并补回这个键 | `netops`、`sysconfig` 单元测试，T-86、T-90 | 维护循环补回被删的键 |
+| 后台联网工作（订阅、规则集、测速、守护检测、应用的许可证与清单）先等网络就绪，网络造成的失败不记成资源或出口失败 | 内核 `netstate::wait_ready` 与 `Attempt`；应用 `NetworkGate` | `netstate` 测试 | — |
+| 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
+| 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |
 | Sluice 自己的出站连接不回到自己的隧道 | `util::egress_socket`、`bind_egress` | `util::tests`、T-14 | — |
 
 ### 6.2 两种增强模式后端的能力
@@ -215,3 +220,37 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | Service、HTTP 请求、Store | 进程级 sweeper；密码哈希有界池；HTTP/邮件已有时限 | 请求后复核凭据；Store 事务拥有提交，取消不回滚已经提交的操作；停机后维护在下次启动续做 |
 
 取消是协作边界：已经提交的事务、已发送的请求、同步文件/OS 读取不能撤回，不能声称取消后从未发生。Token 扫描在开始写账本前复核取消，不承诺中断已开始的原子写；通用命令工具管理直属子进程，只有 external 管理它创建的整个进程组。原生 NE、真实休眠/换网、Linux 专用拓扑及长跑属于运行验收，仍按测试矩阵待验。
+
+## 8. 特权边界与安全模型
+
+增强模式的系统操作需要 root。这一节写谁以什么身份运行、谁能驱动谁、靠什么校验，以及目前已知的弱点。具体的重试间隔、超时等数值以代码为准。
+
+### 8.1 安装与协议
+
+- Helper 以 root 由 launchd 运行。正式的 Developer ID 构建走 `SMAppService` 注册（用户在“系统设置 › 登录项与扩展”批准一次）；ad-hoc 构建优先复用已能握手的 Helper，不可用时走兼容安装：把 Helper 和内核装到 root 所有的 `/Library/PrivilegedHelperTools/dev.sluice.Sluice`，由系统请求一次管理员授权。两种方式的 launchd 配置都带 `RunAtLoad`，开机时在任何用户登录前启动。
+- 协议版本以 `apps/macos/Sources/SluiceHelperShared/HelperProtocol.swift` 为准（当前 10）；已安装版本以实际握手为准。版本过旧时，启动检查、设置页和接管共用 `HelperClient.once` 的同一个修复任务，同一时间只做一次重新注册或安装。
+- 系统代理也经 Helper 的 XPC 写入：只接受本机回环地址；首次接管前把各服务原有的代理设置备份到 root 所有、仅所有者可读写的文件，关闭时只恢复仍由 Sluice 接管的字段。
+
+### 8.2 进程拆分（netops）
+
+- 配置属于普通用户时，内核在启动任何线程前拆成两个进程（`privileged::prepare`）：root 的 netops，和降为配置所属用户的内核本体。内核本体的有效组是专用组号 `privileged::CORE_GID`（系统里没有这个组，只有 root 能给），断网保护据此放行它自己的连接。
+- 路由、DNS、IP 转发、utun、53 端口和读取其他进程的套接字都经 netops，命令按白名单检查（`privileged::check`）。内核自己出站用的空套接字也由 netops 建好交给内核：开着隧道时，macOS 的“本地网络”隐私会拒绝普通用户进程自己建的套接字连接局域网，root 建的不受限。
+- netops 记下内核做过的系统改动（`Ledger`）；内核没有自己还原就退出时，由 netops 还原后再退出。netops 不在了，内核本体立即退出。
+- Helper 只看到一个进程：停止请求发给 netops，由它转给内核。
+
+### 8.3 调用方与内核的校验
+
+- **调用方**：Developer ID 构建对每个连接要求同一团队、指定标识的签名，由系统按 audit token 检查。ad-hoc 构建没有身份可验，改为：调用方可执行文件必须是同一 bundle 里的 `Contents/MacOS/Sluice`，并把磁盘上这个程序的 cdhash 设为签名要求；同时要求它带 hardened runtime（`hardenedCDHash`），防止 `DYLD_INSERT_LIBRARIES` 注入。
+- **内核**：调用方不能指定要执行的程序。Helper 每次启动都把内核复制到受保护的暂存目录（`/Library/Application Support/Sluice/Helper`，只能由 plist 的 `SLUICE_HELPER_STAGE_DIR` 覆盖），只校验并执行这份副本。Developer ID 构建要求同一团队的 `dev.sluice.core` 签名；ad-hoc 构建要求 cdhash 等于构建时写进 Helper 的列表（`SluiceCoreHash`，由 `scripts/record-core-cdhash.sh` 在 Helper 签名前写入）。
+- **菜单栏程序**与主应用之间的 Mach 端口按 audit token 校验发送方在同一个 Sluice.app 内。
+- **已知弱点（ad-hoc 构建）**：能写入 `Sluice.app` 的人可以替换应用本体去驱动 Helper；root 会读取调用方给出的任意配置路径，配置能让内核监听端口、改路由和 DNS。正式发布应使用 Developer ID 签名并公证。整个模型以 launchd 运行的 Helper 本身可信为前提。
+
+### 8.4 崩溃、退出与断网保护
+
+- App 崩溃或被强杀时，增强模式的内核继续运行，路由、DNS、断网保护和系统代理保持原样，等重新打开的 App 用 `adopt` 接管（同一配置、同一 PID 才接管）。没有 Helper 内核时（普通系统代理），App 结束立即恢复系统代理。
+- 断网保护是 pf 锚点 `com.apple/250.SluiceGuard`（规则见 `KillSwitch.rules`）：用户进程（uid ≥ 501）的 TCP、UDP 只能经内核自己的 utun（`TunnelOwner.core` 从进程持有的控制套接字读出）或发往本机、私有网段、组播与广播。pf 的 `user` 条件只对 TCP 和 UDP 生效，ICMP 不在保护范围内。保护只由用户的操作解除；Helper 每两秒对照 pf 的实际状态，偏差重新加载并确认（不变量见第 6.1 节）。
+- 休眠不停代理：系统代理、隧道和路由保留，内核按休眠时钟识别唤醒后重建会话。
+
+### 8.5 受保护日志
+
+日志的唯一留存处是 Helper 管理的 `/Library/Logs/Sluice`（协议 10 起）：`core.log` 收内核输出（Helper 启动的直接写，应用自己启动的经 XPC `appendLog` 交来），`events.log` 收应用的事件；`~/Library/Logs/Sluice` 只是工作副本。Helper 不可用时应用退回未保护的本地日志，并在诊断包里注明。这些标记挡得住普通用户、清理工具和不先清标记的删除，挡不住持有 root 并专门清除标记的人。

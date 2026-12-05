@@ -1,5 +1,5 @@
 /* Sluice website. Colours and type follow the macOS app's design language
-   (docs/design-language.md): sapphire accent, deep ink, quiet surfaces. */
+   (docs/design-system.md): sapphire accent, deep ink, quiet surfaces. */
 
 :root {
   --accent: #2F5BD3;
@@ -618,7 +618,7 @@ p.quote { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--acce
 .system { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 
 /* ---- Aurora refresh: lit backdrop, gradient accent, deeper cards. Follows the app
-   (docs/design-language.md, "Colour and surfaces"). ---- */
+   (docs/design-system.md 6 and surfaces"). ---- */
 :root {
   --violet: #6A4FE0;
   --grad: linear-gradient(135deg, #4A78EC 0%, #3B5BD6 48%, #5647D2 100%);

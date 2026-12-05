@@ -13,6 +13,12 @@ English, light and dark. Demo orders use the purchase cards' existing price tabl
 | `account.html` | Account details, key rotation, signed-in devices |
 | `admin.html` | Admin console for addresses in `ADMIN_EMAILS`. A fixed app frame: the sidebar (pages, pending counts, service version and mail mode) and the top bar (global search, refresh, a bell listing what waits on the admin, the account menu with “back to site” and sign-out) stay in place while only the page scrolls. Each page has its own history entry, so Back and Forward move between pages. Shortcuts: `/` search, `R` refresh, `[` fold the sidebar, `G` then a letter to jump, `?` lists them. |
 
+Console pages are organised around the admin's tasks (what needs action, then the records behind it), not as raw tables of data (user, 2026-11-28: “数据摆出来就叫设计？”). Review rule:
+
+- 每一页从“管理员在这里要做什么决定、凭什么决定、决定错了会怎样”出发，不从数据库里有什么出发；待办只放需要人决定且有足够依据的事，无法据此决定的条目在源头和入口挡掉。
+- 定信息架构前先看同类成熟产品的做法（分诊队列、列表与详情、批量操作）；用接近线上规模、带脏数据的样本看效果。
+- 整体重做先出可点的完整原型给用户认可，再落到代码里。
+
 `assets/site.css` holds public-site styles, `assets/admin.css` the isolated console styles; the native-app component catalog is not a CSS specification.
 `assets/site.js` handles account flows and shared site helpers;
 `assets/i18n.js` holds the English strings. The account model and API contract are in

@@ -121,7 +121,7 @@ final class HelperSettings: ObservableObject {
     }
 }
 
-/// Client for the privileged helper daemon that runs the core as root (docs/helper.md).
+/// Client for the privileged helper daemon that runs the core as root (docs/architecture.md section 8).
 /// One approved daemon handles both enhanced mode and system proxy changes.
 enum HelperClient {
     enum Readiness: Equatable, Sendable {

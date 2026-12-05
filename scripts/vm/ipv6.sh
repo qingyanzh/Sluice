@@ -1,5 +1,5 @@
 #!/bin/bash
-# T-87 (docs/test-matrix.md): enhanced mode's IPv6 follows the network, both ways, in place.
+# T-87 (docs/acceptance.md): enhanced mode's IPv6 follows the network, both ways, in place.
 # Runs INSIDE the test VM (scripts/vm/run-t86.sh --test ipv6 copies it there), as the guest's
 # admin account with passwordless sudo. It changes the guest's IPv6 configuration, routes and DNS;
 # never run it on a Mac in daily use. Writes logs/ipv6-output.txt and logs/done.

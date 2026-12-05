@@ -61,6 +61,11 @@ class HandoffTests(unittest.TestCase):
         text = HANDOFF.replace("**范围**：流程文档与检查脚本。", "**范围**：")
         self.assertTrue(any("范围" in p for p in self.check(text)))
 
+    def test_more_than_two_items_awaiting_the_user_are_rejected(self):
+        rows = "".join(f"| {n} | 界面 {n} | 待用户确认 | 看对比 |\n" for n in range(2, 5))
+        self.assertTrue(any("await the user" in p for p in self.check(HANDOFF + rows)))
+        self.assertEqual(self.check(HANDOFF + rows.split("\n", 2)[0] + "\n"), [])
+
     def test_second_current_task_is_rejected(self):
         self.assertTrue(any("当前任务" in p for p in self.check(HANDOFF + "\n### 当前任务\n")))
 
@@ -130,6 +135,46 @@ class DocumentTests(unittest.TestCase):
     def test_recording_a_rejected_wording_is_allowed(self):
         files = {"docs/README.md": "# 地图\n", "docs/a.md": "# 决定\n否决过：“表头不透明”（文档里的旧写法）。\n"}
         self.assertEqual(self.run_check(files, CHECK.check_superseded), [])
+
+    FACT_SOURCES = {"docs/README.md": "# 地图\n",
+                    "apps/Tests/LiveTests.swift": "@MainActor final class LiveTests: XCTestCase {}\n",
+                    "src/route.rs": "pub fn decide() {}\n"}
+
+    def facts(self, text):
+        return self.run_check({**self.FACT_SOURCES, "docs/a.md": "# 测试\n" + text}, CHECK.check_facts)
+
+    def test_existing_facts_pass(self):
+        self.assertEqual(self.facts("`LiveTests` 覆盖；`src/route.rs` · `decide`；`route.rs`。\n"), [])
+
+    def test_removed_test_class_is_reported(self):
+        self.assertTrue(any("GoneTests" in p for p in self.facts("`GoneTests` 覆盖迁移。\n")))
+
+    def test_removed_test_in_a_skip_list_is_reported(self):
+        text = "```bash\nswift test --skip 'LiveTests|GoneTests'\n```\n"
+        self.assertTrue(any("GoneTests" in p for p in self.facts(text)))
+
+    def test_missing_path_file_and_symbol_are_reported(self):
+        problems = self.facts("`src/old.rs`；`old.swift`；`src/route.rs` · `gone`。\n")
+        self.assertEqual(len(problems), 3, problems)
+
+    def test_type_members_and_rust_paths_are_checked(self):
+        self.assertEqual(self.facts("系统类型不查：`NSToolbar.displayMode`；`route::decide`。\n"), [])
+        problems = self.facts("`LiveTests.removedHelper`；`route::tests::gone_case`。\n")
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_a_table_cell_naming_a_file_and_several_symbols_checks_each(self):
+        problems = self.facts("| 源码 | `src/route.rs` `decide`、`gone_fn` |\n")
+        self.assertEqual([p for p in problems if "gone_fn" in p] != [], True, problems)
+        self.assertFalse(any("`decide`" in p for p in problems), problems)
+
+    def test_code_comments_cannot_point_at_a_removed_document(self):
+        files = {"docs/README.md": "# 地图\n", "src/a.rs": "// see docs/helper.md\n// anytls-go/docs/protocol.md\n"}
+        problems = self.run_check(files, lambda found: CHECK.check_code_mentions(found, removed={"helper.md"}))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("docs/helper.md", problems[0])
+
+    def test_placeholders_and_named_external_paths_pass(self):
+        self.assertEqual(self.facts("`fuzz/artifacts/<目标>/`；`website/extensions/`。\n"), [])
 
 
 if __name__ == "__main__":

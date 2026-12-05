@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// One colour for each kind of thing, used the same way in logs, rules, requests and the
-/// dashboard (see docs/design-language.md, "Semantic colours"):
+/// dashboard (see docs/design-system.md 6):
 ///
 /// - Outbounds are state: DIRECT green, REJECT red, any proxy or group sapphire.
 /// - Rule types are categories: domain conditions sapphire, address and port conditions

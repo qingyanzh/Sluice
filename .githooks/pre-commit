@@ -14,9 +14,15 @@ if [ -n "$ui" ] && ! python3 -I "$root/scripts/ui/gate.py" < /dev/null; then
 fi
 
 docs=$(printf '%s\n' "$staged" | grep -E '\.md$' || true)
-if [ -n "$docs" ] && ! python3 -I "$root/scripts/ci/docs_check.py"; then
+# Code too: a removed test, file or symbol must not stay described in a document.
+if { [ -n "$docs" ] || [ -n "$code" ]; } && ! python3 -I "$root/scripts/ci/docs_check.py"; then
   echo "提交被拒绝：文档检查未通过（docs/README.md 第 3 节）。" >&2
   exit 1
+fi
+
+process=$(printf '%s\n' "$staged" | grep -xE 'docs/(engineering|README).md' || true)
+if [ -n "$process" ] && ! printf '%s\n' "$staged" | grep -qx 'docs/postmortems.md'; then
+  echo "提醒：这次提交改了工作流程（$process），没有同时在 docs/postmortems.md 记下带来这条改动的教训。流程冻结，只在复盘有新教训时改，一次一条（docs/engineering.md 第 1 节）。" >&2
 fi
 
 if [ -n "$code" ] && ! printf '%s\n' "$staged" | grep -qxE 'docs/(development|dev-log).md'; then

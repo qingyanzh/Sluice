@@ -2,7 +2,9 @@
 
 界面设计的唯一依据。顺序是：先弄清用户要做什么（第 1 节），再定信息放在哪里（第 2–3 节）、怎么呈现（第 4 节）、页面长什么样（第 5 节），最后才是控件和视觉（第 6 节）。外观问题多半是前面几层没定好的表现，修外观之前先查前面几层。
 
-`design-review.md` 按本文件逐条检查；`design-language.md` 记录各部件现在的具体做法，与本文件冲突时以本文件为准，改到那个部件时顺手更正。用户对界面的决定和纠正，当天写进第 7 节，并补上能自动检查的部分。
+评审清单在第 10 节，文案规则在第 11 节，交互约定在第 12 节；部件在代码里搜索（`Components.swift`、`Sheets.swift`、`DesignSystem.swift`），本文件不另列部件目录。
+
+**按需阅读**：改已有页面时只读第 6 节（规格）、第 7 节（用户的决定）、第 9 节里那一页和第 10 节清单；改文案读第 11 节；新建页面或改结构时再读第 1–5 节。用户对界面的决定和纠正，当天写进第 7 节，并补上能自动检查的部分。
 
 <!-- toc -->
 - [1. 用户和任务](#1-用户和任务)
@@ -14,6 +16,9 @@
 - [7. 用户的决定（不再重提；主线代码还没做到的，改到对应页面时按此做）](#7-用户的决定不再重提主线代码还没做到的改到对应页面时按此做)
 - [8. 落地方式：底层先定，页面后做](#8-落地方式底层先定页面后做)
 - [9. 逐页方案（定稿，2026-12-04）](#9-逐页方案定稿2026-12-04)
+- [10. 评审清单](#10-评审清单)
+- [11. 文案](#11-文案)
+- [12. 交互约定](#12-交互约定)
 <!-- /toc -->
 
 ## 1. 用户和任务
@@ -114,7 +119,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
    - 页面里不放状况卡片（如联网失败）：持续的状况是通知列表顶部的“当前”项（`NoticeStrip.standingItems`，带处理按钮），铃铛角标表示；宣告它的那条事件在状况持续时不再重复显示（用户选的方案 A，2026-12-04）。
    - 并列的视图选项照访达的“显示方式”：系统分段 `Picker`（`.segmented`），选中项是系统的浅灰；日志的四段用文字（全部、路由、系统、问题），用户认为比图标直观（2026-12-04）。
   访达在窄窗口把它收成下拉、把搜索收成放大镜，靠的是 AppKit 的 `NSToolbarItemGroup.controlRepresentation` 与 `NSSearchToolbarItem`；SwiftUI 没有对应接口（实测 `.segmented`、`.palette`、`ControlGroup` 都只会被挤进 `>>`，`.searchable` 位置固定在最右，`searchToolbarBehavior(.minimize)` 在 macOS 上不可用）。
-  用户决定留在 SwiftUI（2026-12-04）：页面按自己的宽度先把搜索框变短，再把分段收成下拉（`Menu`）；两种显示模式各有一组切换点（`ToolbarShowsTextReader` 读 `NSToolbar.displayMode`，日志页见 `LogsView.searchFullFrom` / `kindSegmentsFrom`），在真实窗口里量，要求两种模式、最小窗口宽度和每个切换点两侧都没有项进 `>>`。
+  用户决定留在 SwiftUI（2026-12-04）：页面按自己的宽度先把搜索框变短，再把分段收成下拉（`Menu`）；两种显示模式各有一组切换点（`ToolbarShowsTextReader` 读 `NSToolbar.displayMode`，日志页见 `LogsView.swift` · `searchFits` / `kindsFit`（`ToolbarFit`）），在真实窗口里量，要求两种模式、最小窗口宽度和每个切换点两侧都没有项进 `>>`。
   不同形态必须是不同标识的工具栏项（`if` 分出两个 `ToolbarItem(id:)`），不能在同一项里换内容或改宽度：系统不会重排，拉宽跨过切换点后整行间隔丢失、项叠进相邻胶囊（用户在虚拟机里发现，2026-12-04）。
   验收要来回拖过切换点，不能只直接设定尺寸。
   接管开关 `visibilityPriority(.high)`，最后才进溢出菜单（因此这套工具栏要求 macOS 26.1）。
@@ -454,6 +459,220 @@ Sluice 是给专业代理用户的（第 1 节、`architecture.md` 第 0 节）�
 
 交付分三步，每步单独可用：①页面结构与已有数据（服务组先显示各服务的实际线路与守护状态，不探测；失败目标先只写次数）；②K4、K1、K2；③K3 与“检测网址…”。
 
-#### 10 轮推敲记了什么（详见 `dev-log.md` 2026-12-04）
+## 10. 评审清单
 
-用户旅程走查、篇幅与首屏、状态组细节、默认线路的语义、节点质量的口径、出口与泄露、服务组、流量组、状态切换与不跳动、一致性与无障碍。
+改界面时逐条对照；规则本身在本文件前面各节，括号里是出处。标 **[自动]** 的项由 `DesignTokenLintTests` 或 `scripts/ui/impact.py` 检查，评审时不用再看。流程（分档、截图比对、记录）见 `engineering.md` 第 6 节。
+
+### 10.1 先查结构，再查外观（每次改界面必读）
+
+- 这一页回答什么问题（第 5 节的表）？第一眼能看到答案吗？
+- 属于哪个模板（A 概览、B 表格、C 分组列表、D 表单）？有没有在同一页并列两种以上版式？
+- 结论先行：有结论、有依据，下一步只在需要用户动手时出现；细节收起（第 4 节第 1 条）。
+- 每个数字带判定和参照；没有数据写“—”；列表先计数、再突出例外（第 4 节第 2、3 条）。
+- 判定从已有的所有者读取，视图里没有另写一套判断（第 4 节第 8 条）。
+- 页面里没有自己的操作行，没有重复工具栏里已有的开关；工具栏的顺序和控件高度按 6.1。
+- 控件不着色：分段选中、按钮式开关的“开”、主按钮都不是实心强调色（6.1 第 2 条，接管按钮除外）；在前台窗口里看，非活动窗口会把蓝色画成灰色。
+- 文字：正文比例字体、主文字色；等宽只给机器值；没有整行底色的状态（6.2、6.4）。
+- 一个区块一个表面：表面里没有带边框或底色的子框（展开、折叠、悬停后都要看）；单字段的小格合在一条带里，不各自成卡（第 4 节第 7 条）。
+- 导航：按钮、链接、通知、菜单项去的地方和它的名字一致；“编辑 X”打开 X 的编辑器，不只停在页面上。
+- 反馈：每个操作都有可见的结果或进度；做完没有任何变化的按钮就是坏的。
+- 没有违反第 7 节的用户决定，没有重提被否决过的做法。
+- 草图、原型和实现一样按本表核对，交给用户前先过一遍。参照物只取它负责的维度（6.5）：ipnet.coffee 只管信息怎么呈现（结论先行、数字带判定、只突出例外），字号、字重、颜色和控件仍按 6.1–6.4。（来历：2026-12-04 活动页草图照搬 ipnet.coffee 的 24–26 号粗体、12 号说明和实心蓝按钮，用户指出忘了规范。）
+
+#### 整窗一致性（先看整窗，再逐页；逐页验收容易漏）
+
+在真实窗口里（`SLUICE_LIVE_CAPTURE` 或 `scripts/vm/` 虚拟机）看整个窗口：
+- 同一层的控件只有一种高度：数一数同一屏有几种按钮高度。
+- 一个窗口只有一层工具栏、一处搜索。
+- 侧栏、工具栏、内容区像同一个应用：圆角、选中样式、表面颜色一致。
+- 各页同一组按钮的位置相同。
+- 启动时没有控件带焦点框；默认窗口不超出屏幕。
+- 工具栏一排不超过约六项（本页项加搜索和通知）；全局状态不和页面操作挤在一排（2026-12-04 用户：一排九项“太多太乱”）。
+
+（来历：2026-12 逐页验收都通过，整窗一看五种按钮高度、两层工具栏，用户评价“很割裂”。）
+
+### 10.2 系统效果（6.8，清单出自 `apple-platform-report.md` 第 4 节）
+
+- [ ] 本页每个表格、列表、搜索、表单、菜单、检查器都用了系统组件；自绘例外已登记理由（6.3 登记表）。
+- [ ] 跑报告第 4 节的四条 `rg` 搜索，命中逐条归为：必要覆盖、兼容分支、用户保留项、待移除项。
+- [ ] 慢慢滚过顶边、底边和表头，和同版本访达并排看：内容滑到工具栏与表头下面时由系统渐隐（用户要求照访达）；不只看静止截图。
+- [ ] 窗口失焦：切到别的应用，选中行、按钮、材质变成系统的非活动样子，不再显示前台选中。
+- [ ] 减少透明度、增强对比度各开一次，再同时开；系统控件和自己画的内容都可读。
+- [ ] 系统设置里“显示滚动条”选“始终”：末列、行尾按钮和计数不被遮住。
+- [ ] 浅色、深色；最窄、常用、最大窗口；工具栏只显示图标与图标加文字两种模式。
+
+### 10.3 底层（6.6、6.7、第 8 节）
+
+- 令牌的值与 6.6 的表逐项相同；视图里没有表外的字号、`.system(size:)` 和不在网格上的间距。**[自动：`testTypeTokensAreTheSpecTable`、`testViewsWriteNoPointSizes`、`testSpacingIsOnTheGrid`]**
+- 截断方向按内容（6.7 第 1 条）；没有读数写“—”（第 2 条）；数字等宽、右对齐（第 3 条）。
+- 对齐：同列左缘、名称列等宽、并排的栏共用表头线与底线（第 4 条）。
+- 一个事实一屏一次；一行最多两种强调手段；选中只有一种表示（第 5、7、8 条）。
+
+### 10.4 结构与层级
+
+- 一页只做一件事；不同功能各占一页或一个窗口，不用标签挤在一页。
+- 同类条目用列对齐的表格（模板 B），不用一叠宽卡片；空分区收成标题行加“暂无条目”。
+- 一屏只有一个主操作，偶尔用到的操作收进 “…”。
+- 控件紧挨它所控制的内容；标题和说明仍然描述重排后的内容。
+
+### 10.5 间距与对齐
+
+- 间距和圆角只用 `DS` 令牌。**[自动：圆角]**
+- 弹框边距一律由外壳提供（`fittedSheet` / `resizableSheet`），视图自己不加。**[自动：外壳]**
+- 细线从文字起点开始，不从图标开始；同一列的文字起点、数字右缘对齐。
+- 并列的栏高低一致、不留空洞；窄窗口（680）下按钮不需要横向滚动，标签会一起收起。
+
+### 10.6 字体与文字颜色
+
+- 只用 `DS` 字体令牌，按角色选，不按页面加粗。**[自动]**
+- 字号与层级按 6.6 的文字样式；半粗只用于标题和当前导航，说明和元数据用常规。
+- 等宽字体只给需要逐字对齐的机器值；名称用正文字体。
+- `ink` 写被命名的东西，`ink2` 写说明，`ink3` 写元数据和时间；灰色不用透明度调。
+
+### 10.7 颜色
+
+- 颜色按含义分配：强调色只给选中标记、开关、跳转链接，不填充控件（接管按钮除外）；绿、橙、红只表示判定；类别色只给类别图标和图表系列。
+- 内容层是实色，玻璃只给控件层；文字不放在玻璃里。**[自动：玻璃来源]**
+- 深色模式只换颜色，不改布局；没有色块，颜色留在数字和状态点上。
+- 列表逐行阅读时不加颜色；状态用点或文字，不做整行底色。
+
+### 10.8 控件
+
+- 先找现成部件：按钮 `glassButton()`，下拉 `glassMenu()`，跳转链接 `inlineLink()`（原地操作不用它），整行可点用 `RowButtonStyle`；`glassButton(prominent:)` 只给接管流量的动作（第 7 节）。**[自动：系统按钮样式、菜单样式]**
+- 工具栏以图标为主，纯图标按钮有名字和 `.help`，命中区至少 20 pt。**[自动：命中区]**
+- 不能用的控件要看起来不能用，并在帮助里说明原因。
+- 从很多项里挑选（应用、节点）用停留式弹出列表，不用子菜单。
+- 窗口工具栏（macOS 26.1 起，第 3、9 节）：标题单独在左；本页项都是 `PageItem` / `PageChoice` / `PageSearch` / `PageStateButton`，每项一个胶囊，名称在图标下由系统显示；每页最多三个常用操作，其余进“更多”；通知在最右；接管开关只在侧栏“接管”组和活动页工具栏。工具栏菜单声明 `toolbarMenu`。**[自动：菜单样式]**
+- 宽窄切换：同一项的不同形态是不同标识的项；两种显示模式（仅图标、图标和文本）各量一组 `ToolbarFit`；验收时来回拖过每个切换点，并在两种模式下看最窄窗口，不能有项被并进同一胶囊或进 `>>`。
+- 内容区的系统分段选中是浅灰浮起块（`GlassSegmented` 的 `controlColor` 着色），不是实心蓝；空状态的按钮是次要按钮。
+
+### 10.9 文案
+
+- 用词表：经代理、最终规则、规则开头、暂无…、正在…、好、托管、尝试其他关键词。**[自动：禁用词]**
+- 不用第二人称；标题陈述动作或状态，不用问句；单句不加句号。**[自动：你、您、我们]**
+- 同一条警告只在一处说一次；显示的状态和实际一致。
+- 改一句文案前先查全部副本，旧说法不能留在别处。**[自动：impact.py 报出]**
+- 新文案要加英文（`Localization/en.lproj`）。**[自动：impact.py 报出]**
+
+### 10.10 状态
+
+每个改动的视图都要看：有数据、空、加载、出错、悬停/按下、深色、窄窗口，并在原始分辨率下看（缩放截图只能看布局）。
+空状态说清为什么空（还没有内容和被筛选掉要分开说），只在被筛选掉时提供“清除筛选”。
+加载用 `LoadingRows` / `LoadingCards`；后台刷新时保留已有内容，在原处显示进度。
+
+### 10.11 动效
+
+按压用 `pressFeedback`，悬停与选中用 `DS.highlight`，变化的数字用 `liveFigure`，出现用 `.reveal` / `.float` / `.opacity`。**[自动]**
+不要永远循环的动画；动效只标记一次变化。
+
+### 10.12 精修（高级感从这里来）
+
+基本规则都满足后，对照改动后的截图再过一遍：
+
+1. **对齐**：卡片、行、标题的左缘是否落在同一条线上；图标和文字是否视觉居中（图标要看光学中心，不只看框）。
+2. **节奏**：间距是否只用了令牌里的几个值；同类元素的间距是否一致。
+3. **重复**：同一件事是否说了两遍（标题和说明、徽标和文字、警告和底注）。
+4. **密度**：最重要的信息是否第一眼就能看到；次要信息是否退到 `ink3` 或 “…” 里。
+5. **截断**：中英文、长名称、窄窗口下有没有被截断或换行难看的地方。
+6. **重量**：一屏里是否只有一个最重的元素；多处加粗、多种颜色是否在抢注意力。
+
+范围内发现的问题直接修。范围外值得做的，最多提三条，每条一句话加一张前后对比图，由用户决定。
+
+## 11. 文案
+
+Use short Chinese phrases for labels, status messages and guidance. Omit full stops
+from titles, buttons and brief hints; separate necessary instructions with a comma
+or line break. Keep permissions, consequences and recovery actions clear. Hide
+internal identifiers unless people need them to complete an action. Name quota
+periods using the actual service window, such as “五小时额度” and “周额度”.
+
+The voice is a professional tool's: neutral, exact, no second person and no chatty phrasing.
+One term per concept, everywhere (UI, help, notifications, docs):
+
+| Concept | Use | Never |
+| --- | --- | --- |
+| Routing through something | 经代理, 使用默认出口 | 走代理, 走默认出口 |
+| The `FINAL` rule | 最终规则 | 兜底, 其余所有请求 |
+| Rule position | 规则开头 / 最终规则之前 | 最前面, 最后面 |
+| `DOMAIN` / `DOMAIN-SUFFIX` / `URL-REGEX` | 完整域名 / 域名后缀 / URL 正则 | 精确域名, 域名及子域名, 网址正则 |
+| Sluice's own login | 账户 (Sluice 账户, 账户密钥) | — |
+| ChatGPT / Claude logins | 账号 | 账户 |
+| Removing this Mac's licence | 取消授权 | 反激活 |
+| Empty list | 暂无… | 还没有…, 没有… |
+| Work in progress | 正在… (正在保存…) | …中… (保存中…) |
+| Acknowledging a notice | 好 | 知道了 |
+| A smart profile | 托管 (badge), 规则由 Sluice 托管 | 推荐新手, 开箱即用 |
+| Suggesting another search | 尝试其他关键词 | 试试… |
+
+`DesignTokenLintTests.testCopyFollowsTheGlossary` fails on a word from the "Never" column, on 你/您/我们 and on “…中…”.
+No 你/你的/帮你/我们 in interface text: say what happens (“仅在 Sluice 中显示，用于区分账号”, not
+“帮你分辨各个账号”). Titles, including dialog and alert titles, are statements of the action or
+state, never questions: “删除订阅「香港」”, “取消这台 Mac 的授权”, “放弃未保存的修改”; the button
+repeats the verb and the line under the title says the consequence. A single-sentence message
+ends without “。”; full stops only separate sentences inside longer guidance.
+
+### 11.1 提示（Notices）
+
+Every event, notice-strip message and problem dialog is written in one place,
+`NoticeCatalog.swift`, and only from a code: the core's problem codes
+(`resources/problem-codes.txt`) and the app's own (`NoticeCode`). No text is derived from log
+lines or error wording.
+
+- **Title**: the subject and its outcome — “订阅「测试」未返回可用节点”, “端口 6252 已被占用”,
+  “切换配置未完成”. At most 20 characters besides names, no full stop, no 请.
+- **Reason**: one sentence, at most 40 characters: what was done about it first, then why —
+  “已沿用 11月26日 的缓存，订阅链接可能已失效”. No instruction to wait, no list of steps.
+- **Action**: one button, a 2–4 character verb that goes where it is fixed (编辑订阅, 重试,
+  改用系统代理). None when nothing can be done.
+- **Detail**: fields (对象, HTTP 状态, 缓存, …) then 原始错误. English from the core or the
+  system appears only there.
+- A failed action is “<action>未完成”; when the core classified the failure, its words are
+  the reason. A condition that ends is marked 已恢复 in the list, not posted again.
+- Only a notice that leaves the Mac's network changed opens a dialog.
+
+## 12. 交互约定
+
+### 12.1 浏览与编辑
+
+- 列表选择、上下键、⌘/⇧多选、⌘A、Esc、Return、删除按系统习惯；右键与主操作入口一致。
+- 自定义重排用 `reorderRow`、`ReorderSlot`、`InsertionMarker`、`ReorderPreview`，把插入位置与当前选择整体表达清楚。
+- 可撤销删除使用 `UndoToast`/`UndoOffer`；恢复前核对对象与配置没有改变。影响其他配置的节点库删除先说明影响，不能用撤销掩盖依赖关系。
+- `ConfigDraft` 保留未保存文本；写入前检测外部变化。保存成功与应用成功分开显示，过期异步回复不能覆盖当前配置。
+- 搜索提供焦点和清除动作；暂无内容与筛选无结果分别表达。请求页暂停更新只暂停显示，不暂停流量。
+- 节点详情不暴露密码或带令牌的订阅地址；原始错误只在相应详情中出现。
+
+### 12.2 动效
+
+- 系统控件保留系统反馈；自绘兼容部件的按压走 `pressFeedback`，悬停和高亮走 `DS.highlight`，导航选择走 `DS.slide`。
+- 数值变化走 `liveFigure`，加载走 `LoadingRows`/`LoadingCards`；后台刷新保留已有内容，不用清空和闪烁表示工作。
+- 出现/离开复用 `.reveal`、`.float`、`.opacity`，重排复用 `reorderRow`；不在页面各定一套动画。
+- 尊重减少动态效果；状态常驻不持续逐帧脉动。操作期间原地显示进度，保留标题、尺寸及禁用原因。
+- `DesignTokenLintTests` 的反馈、数字与过渡检查防止重复实现；实际流畅度仍需目标机器验证。
+
+### 12.3 弹框
+
+| 职责 | 现有入口 |
+| --- | --- |
+| 弹框外壳与尺寸 | `resizableSheet`、`fittedSheet`、`DS.sheet` |
+| 标题、标签与底部操作 | `SheetHeader`、`SheetLabel`、`SheetFooter` |
+| 输入与选项 | `SheetField`、`SheetPicker`、`sheetWell`、`sheetInvalid` |
+| 开关分组 | `SheetSwitchRow`、`SheetRowGroup` |
+| 错误详情 | `ProblemNoticeView` |
+
+这是现有部件目录。系统表单、原生字段与弹框材质优先；旧文档“禁止原生下拉/复选框”“所有弹框再铺自绘卡片”“保存必须用显著主按钮”等规则不再有效。替换现有包装时逐页核对焦点、Return/Esc、多行编辑、禁用及错误状态。
+
+尺寸由内容和系统布局决定；现有 resizable/fitted 包装只保留确有必要的最小边界。切换字段不重置用户窗口尺寸，外壳和内容不重复添加边距。现有默认覆盖的退出条件见 6.3。
+
+### 12.4 桌面卡片
+
+`DesktopCards.swift`、`DashboardCard` 与 `EgressGuardPresentation` 持有卡片显示与数据。桌面卡片是浮层，按用户已定方向采用系统 Liquid Glass；减少透明度时提供相应回退。此方向不授权把工作页重新包进自绘卡片。
+
+中、大尺寸有独立布局，内容须在固定边界内完整显示。单一账号服务利用整块宽度，双服务并列时保持对应额度和元数据对齐；布局由 `DesktopCardsTests` 与快照覆盖，实窗核对背景、拖动与非活动状态。拖动、网格吸附及设置保持现有用户行为，修改它们另按任务定范围。
+
+桌面卡片与页面读取同一业务呈现模型，不新增出口、守护或网络状态判断。
+
+### 12.5 菜单栏
+
+状态项由 `SluiceMenuBar` 与 `SluiceMenuKit` 管理；AppKit 负责菜单跟踪、键盘和子菜单关系，`MenuColumnView` 绘制业务行。菜单更新保留跟踪中的行高、布局与操作对象，不重建整棵树造成子菜单关闭。
+
+图标/速率显示模式与单位是用户行为，见 `user-guide.md`；颜色和延迟分级读共享 `LatencyClassification` 与菜单绘制实现。菜单选中由系统画，不能把固定矩形覆盖在原生材质上。主应用与菜单栏程序通信的安全边界见 `architecture.md` 第 8.3 节。

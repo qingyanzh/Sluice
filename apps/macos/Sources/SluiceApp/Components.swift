@@ -773,7 +773,7 @@ extension View {
     }
 
     /// A popover on the sheet surface instead of the system's frosted material, so lists and
-    /// details that open from a page look like the page (docs/design-language.md, Surfaces).
+    /// details that open from a page look like the page (docs/design-system.md 6).
     func solidPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
                                      @ViewBuilder content: @escaping () -> Content) -> some View {
         popover(isPresented: isPresented, arrowEdge: arrowEdge) {
@@ -1505,7 +1505,7 @@ struct SidebarTakeover: View {
     private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
                      set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 8) {
-            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-review.md 5):
+            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-system.md 10.8):
             // the names go to the hint colour, not only the mini switch.
             Image(systemName: icon).font(DS.body)
                 .foregroundStyle(enabled ? DS.ink.opacity(0.78) : DS.ink3).frame(width: 20, height: 20)

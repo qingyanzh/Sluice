@@ -5,7 +5,7 @@
 # `sluice import-nodes`, and compares them node by node with the latest Homebrew mihomo.
 # Fails only when something is new against scripts/ci/node-compat-baseline.json: a node
 # mihomo loads that Sluice now skips, a different protocol, a lost relay chain, or a node
-# Sluice takes that mihomo rejects. After checking, refresh the baseline (docs/test-matrix.md).
+# Sluice takes that mihomo rejects. After checking, refresh the baseline (docs/acceptance.md).
 # Also fails when mihomo's node options differ from resources/mihomo-node-options.json.
 name: Node compatibility
 

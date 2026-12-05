@@ -27,13 +27,13 @@
 
 本任务的业务测试流量限于回环：IPv4 `127.0.0.1`，矩阵已有的 IPv6 回环 `::1`，用户态 WireGuard/MASQUE 的地址只存在私有测试栈。下载工具、Cargo/Go 依赖及 GitHub 拉取需要正常 HTTPS。不要运行会访问公网目标或修改系统的旧 `scripts/ci/interop.sh`。
 
-本任务不包含 Linux 路由器故障实验室、主机 TUN/路由/DNS/防火墙修改、真实订阅或账号、macOS Helper/pf、原生 NE、Wi-Fi 换网、真实休眠或 Sparkle 升级保护。那些项目仍按 [test-matrix.md](test-matrix.md) 验收，不得因本任务成功而标记通过。依赖仅放用户目录；缺少系统软件时先报告具体依赖与平台安装方式，不自行改云电脑网络或服务。
+本任务不包含 Linux 路由器故障实验室、主机 TUN/路由/DNS/防火墙修改、真实订阅或账号、macOS Helper/pf、原生 NE、Wi-Fi 换网、真实休眠或 Sparkle 升级保护。那些项目仍按 [acceptance.md](acceptance.md) 验收，不得因本任务成功而标记通过。依赖仅放用户目录；缺少系统软件时先报告具体依赖与平台安装方式，不自行改云电脑网络或服务。
 
 ## 2. 拉取、固定源码和预检
 
-先读根目录 `AGENTS.md`、`docs/development.md` 的当前状态与待办，再查 `docs/engineering.md` 第 1 节、相关架构边界与 `docs/test-matrix.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
+先读根目录 `AGENTS.md`、`docs/development.md` 的当前状态与待办，再查 `docs/engineering.md` 第 1 节、相关架构边界与 `docs/acceptance.md` 的独立协议互通部分。后续逻辑修改遵守 L2 设计、复现、测试要求。
 
-Muse 的 GitHub 连接须能读取本仓库；认证失败时通过平台连接授权，不索取或打印个人访问令牌。在普通用户下执行，`id -u` 为 0 时先使用独立的普通测试账号。以下块在同一个 Bash 会话执行；重连时从保存的 `context.sh` 恢复变量。
+Muse 的 GitHub 连接须能读取本仓库；认证失败时通过平台连接授权，不索取或打印个人访问令牌。在普通用户下执行，`id -u` 为 0 时先使用独立的普通测试账号。以下块在同一个 Bash 会话执行；重连时从保存的 `$SLUICE_RUN/context.sh` 恢复变量。
 
 ```bash
 set -euo pipefail
@@ -144,7 +144,7 @@ python3 -I scripts/ci/protocol_interop.py \
 
 ## 5. AnyTLS UDP 重复关联与独立对照
 
-macOS 历史超时已确认是参考端与夹具的 UDP 端口共享；修正夹具后的重复关联结果见 `test-matrix.md`。Linux 运行须包含修正后的夹具，新的失败仍需区分 Sluice、参考端与夹具，不能套用旧结论自动排除。
+macOS 历史超时已确认是参考端与夹具的 UDP 端口共享；修正夹具后的重复关联结果见 `dev-log.md`。Linux 运行须包含修正后的夹具，新的失败仍需区分 Sluice、参考端与夹具，不能套用旧结论自动排除。
 
 先用本次内核单独执行：
 
@@ -219,7 +219,7 @@ sha256sum "$SLUICE_RUN/bin/soak" > "$SLUICE_RUN/soak.sha256"
 
 ## 7. 独立 24／72 小时与持续跟进
 
-把下面包装器保存为本批私有产物 `soak-sequence.sh`。它逐次创建新目录，记录真实起止时间、退出码与 boot ID，并在第一阶段失败时停止；不是后台启动后无人管理的保证。
+把下面包装器保存为本批私有产物（例如 `$SLUICE_RUN/soak-sequence.sh`）。它逐次创建新目录，记录真实起止时间、退出码与 boot ID，并在第一阶段失败时停止；不是后台启动后无人管理的保证。
 
 ```bash
 #!/usr/bin/env bash

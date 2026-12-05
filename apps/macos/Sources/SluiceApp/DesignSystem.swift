@@ -5,7 +5,7 @@ import SwiftUI
 // Every view in the app draws from these; nothing else defines colours or surfaces.
 
 /// Shared layout, colour, type and motion tokens for the macOS interface.
-/// See docs/design-language.md for the rules that use them.
+/// See docs/design-system.md for the rules that use them.
 enum DS {
     static let gutter: CGFloat = 20
     static let gap: CGFloat = 12
@@ -55,7 +55,7 @@ enum DS {
     // lightness steps, so layers read as one family; sapphire is the single action colour;
     // state colours share one lightness and chroma band per mode, so none shouts. Text colours
     // hold 4.5:1 on every surface they sit on; chart series were checked for colour-blind
-    // separation (docs/design-language.md, "Colour").
+    // separation (docs/design-system.md 6).
     //
     //   layer        light      dark       OKLCH L light / dark
     //   page         #ECEFF3    #0E1114    0.950 / 0.175   window background
@@ -901,7 +901,7 @@ struct LegacyTintedCapsuleStyle: ButtonStyle {
 /// Every state carries its colour in the words, a light wash and a faint rim of the same
 /// hue (green working, blue proxy or active, violet licence, orange attention, red failure),
 /// so it reads at a glance; neutral states stay in secondary ink on a neutral wash (see
-/// “Colour hierarchy” in docs/design-language.md).
+/// docs/design-system.md 6).
 struct StatusBadge: View {
     let text: String
     var tone: Color = .secondary
@@ -940,7 +940,7 @@ struct StatusBadge: View {
 //
 // No grey wells, no light-blue washes: a group inside a card is set off by a hairline, a tile
 // or a highlighted row by Liquid Glass. Colour appears only where it means something (state
-// badges, alerts, bars in their hue). See “Surfaces” in docs/design-language.md.
+// badges, alerts, bars in their hue). See docs/design-system.md 6.
 extension View {
     /// A group, code block or chip inside a card: the card's white with a hairline edge.
     func quietPanel<S: InsettableShape>(in shape: S) -> some View {
