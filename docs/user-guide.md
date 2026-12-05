@@ -1451,6 +1451,8 @@ Swift provider 已完成类型检查和 Rust 静态库链接；签名激活、�
 
 ### 网络与 DNS 行为
 
+控制 API `GET /v1/dns/privacy`（需要令牌）给出内核观察到的 DNS 解析路径及本机解析的规则/配置原因。统计范围是当前解析器创建以来；fake IP 不外发，但后续 DIRECT 或 IP 规则仍可能触发本机解析。加密直连的 DNS 服务商仍能看到域名；经代理查询仅使本机配置的 DNS 服务商看不到这份查询。没有样本、OS 解析器是否命中缓存、内核之外的 DNS 均不能当成“已证明没有泄露”，详见接口 facts 的 observed/complete/coverage。应用展示尚未接入。
+
 在“高级配置 → DNS”中，“缓存”保留域名搜索、每秒刷新和清空缓存；少量记录时表格随记录数收起。“设置”编辑当前配置的普通、加密和引导 DNS 服务器、引导失败时回退系统 DNS、加密 DNS 跟随出站规则、DNS IPv6 查询（可继承全局 IPv6 设置）和 Fake IP 地址段。留空恢复默认值，多台服务器用逗号分隔。
 
 同页的“静态域名与分域解析”和“DNS 规则”表格支持添加、编辑、删除。DNS 规则用匹配类型、匹配内容、服务器和可选出站的表单编辑，不需要填写 JSON；从上到下匹配，指定代理出站时只支持 DoH 或 DoT。匹配类型包含域名、后缀、关键词、正则、通配符、GEOSITE、域名规则集、逻辑条件和 FINAL。保存先经内核检查，通过后写入当前配置并重新加载；配置已切换或在别处更新时拒绝旧编辑，需关闭后重新打开。未识别的行、注释和其他配置内容原样保留，表格会提示未显示的条目。
@@ -1885,6 +1887,12 @@ DNS 分流写在 `[DNS Rule]`。每行是一个 JSON 对象，可用 `match` 指
 curl -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/Sluice/api-token-6170")" http://127.0.0.1:6170/v1/connections
 ```
 
+服务检测使用鉴权 `POST /v1/services/check`，请求为 `{"services":["ChatGPT",{"name":"自定义服务","target":"https://example.com/path"},"gemini.google.com"]}`；临时检测网址用同一接口的 `{"target":"example.com"}`，也接受 `{"name":"Claude"}`。只接受 HTTPS，省略协议时补 HTTPS；最多 32 项，JSON 正文最多 64 KiB，必须有一个 Content-Length，不支持 Transfer-Encoding。此接口尚未接入 macOS 界面。
+
+响应 `results` 保持输入顺序。每项包含 `status`（available、region_restricted、unavailable、timeout）、`route.rule/policy/path/outbound`、`evidence.http_status/redirect_target/feature/feature_sources/failure_code/failure_stage/phase`；不存在的证据为 null。只发一次经实际线路的有界 GET，不跟随跳转。available 仅表示该 URL 收到 2xx/3xx，不等于可以登录或播放；region_restricted 必须命中数据中有来源的服务应答特征，连接失败、普通 403 和验证码不算受限。无特征的服务只做可达性判断；数据来源见 resources/README 的 K3 节。
+
+同一个规范化主机和端口每分钟最多检测一次，名称、路径和查询参数不另计；重复调用返回 `cached=true`、原始 `checked_at`（Unix 毫秒）、URL、线路与 `network_generation`，`retry_after_ms` 提示剩余限频时间。切节点、重载、切配置和换网都不会让这一分钟的旧证据变成新证据。缓存容量为 256 个尚受限目标，全内核最多 4 个检测同时执行，等待和 I/O 共用 8 秒时限。调用方先检查 `skipped`：network_not_ready 表示现有网络所有者不允许探测，capacity 表示缓存满，queue_timeout 表示排队超时，cancelled 表示原请求取消后保留的限频占位。没有实际探测时 `checked_at=null`；中途取消的占位保留尝试开始时间，不能当作测得的 HTTP 结果。
+
 先查看“日志”的第一条具体错误，再核对“请求”中的规则和实际出站。普通模式的内核输出显示在应用日志页或运行它的终端。
 
 **日志保存在哪里**：安装了辅助程序时，内核输出（系统代理模式和增强模式都算）和事件存在受保护的日志库 `/Library/Logs/Sluice`：当前文件是 `core.log`、`events.log`，每满 10 MB 压缩成一份 `core-<时间>.log.gz`（用 `zcat` 查看）。
@@ -1995,3 +2003,7 @@ Sluice 使用 Surge 风格的配置语法，功能范围以本指南和当前实
 | 平台与远程管理 | 当前提供 macOS 应用和命令行内核；没有 iOS/tvOS 客户端、Ponte 或远程设备管理产品。 |
 
 协议参数和传输限制见[协议与链式能力](#协议与链式能力)，系统扩展的验证边界见 [Network Extension 与 ICMP](#network-extension-与-icmp)。未进行两款产品的同机速度、稳定性或功耗对比测试。
+
+### 控制 API 的连接失败字段
+
+`GET /v1/connections` 的失败记录增加 `failure`（稳定代码字符串）与 `failure_stage`（`node` 或 `target`）。两个字段成对出现；成功（包括重试后成功）、规则 REJECT、正常 EOF 和主动关闭不带这两个字段，原 notes 与统计字段含义不变。代码含义与判断边界见 `resources/README.md`“连接失败代码”。透明转发不解密目标 TLS，无法报告目标证书错误；有些协议后台只传递 EOF，没有失败信号，内核不能把所有 EOF 当作失败。

@@ -52,8 +52,12 @@
 | 物理网络（网卡、路由器、DNS） | 内核 `policy::physical_network` | 内核内部；系统扩展经 FFI | NE 经 `sluice_physical_dns` 读取 DNS；接口/路由/DNS 恢复决定由 Rust FFI 提供 |
 | 网络发生了变化 | 内核（维护循环每 2 秒读一次） | 事件 `/v1/events` | 应用订阅 connectivity 并轮询 netstate 代次；NWPath 只供启动/旧内核后备；NE 定时读取 Rust 恢复决定 |
 | 哪些网卡是隧道 | 内核 `policy::is_tunnel` | 系统扩展经 FFI | 已删除 NE 前缀副本，FFI 共用 policy |
+| DNS 解析隐私及本机解析原因 | 内核 `dns::privacy`，各 Resolver 独立持有证据 | 鉴权 `/v1/dns/privacy` | 按实际查询传输移交判定；无样本与不可观测项显式输出，应用只显示 |
 | fake IP 与目标还原 | 内核 `fakeip::Pool`、`Router::destination` | 所有入口 | 已统一 |
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
+| 单条连接的失败代码与阶段 | 内核 `connection_failure`（协议事实与类型），`conns::Traffic` 保存 | `/v1/connections` 的 `failure`、`failure_stage` | 独立连接代码表，不从 notes 推断；不属于当前问题板 |
+| 服务可达性、明确地区受限与检测限频 | 内核 `services::Checker`（Reloader 持有），特征 `resources/service-checks.json` | 鉴权 `POST /v1/services/check` | 路由用同一 preview Decision；网络读 netstate；失败用 K4；应用只显示，首页可达不证明播放或登录 |
+| 节点真实连接质量 | 内核 `stats::quality`；Router 登记尝试和投影当前组选择 | `/v1/stats.quality` | 五分钟窗口，目标失败不惩罚节点；300/500 ms 档位由 Rust 源码契约测试核对 Swift |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一；UDP 的 `DatagramPermit` 在队列同步移交时核对网络、地址族与探测证据；`expected_guard` 与路由决定有一致性测试 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router / Guard，DNS 重建 HTTPS 记录 | `/v1/guard`、路由追踪；应用只显示 | 配置许可、静态能力和实际检测分开 |
 | 当前配置的节点范围 | 内核订阅展开 `AllNodes`，`Config.scoped_node_options` | `use=*`、Router 全局候选；停机预览按 NodeScope 与目录生成 | 缺省全部，空节为空；显式规则/策略引用保留 |
