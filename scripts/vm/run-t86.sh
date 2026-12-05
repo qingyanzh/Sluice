@@ -8,6 +8,7 @@
 #   scripts/vm/run-t86.sh --no-build  use the binaries already in target/ and apps/macos/.build
 #   scripts/vm/run-t86.sh --test privacy run only offline privacy checks (including packet capture)
 #   scripts/vm/run-t86.sh --test logvault check the helper's protected log store
+#   scripts/vm/run-t86.sh --test fdstress look for a stray close of the core's netops channels under load
 #   scripts/vm/run-t86.sh --test captive  reproduce a captive portal; SLUICE_VM_EXTRA_CORES="name=path …"
 #                                         adds earlier cores to compare (e.g. sluice-2.1.8=/path/to/sluice)
 #   scripts/vm/run-t86.sh --test ipv6 run T-87 (scripts/vm/ipv6.sh, IPv6 following the network) instead
@@ -23,11 +24,11 @@ while [ $# -gt 0 ]; do
     --fresh) fresh=1 ;;
     --no-build) build=0 ;;
     --test) test=${2:-}; shift ;;
-    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive|fdstress]" >&2; exit 2 ;;
   esac
   shift
 done
-case $test in t86|ipv6|privacy|network|logvault|captive) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
+case $test in t86|ipv6|privacy|network|logvault|captive|fdstress) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
 
 command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
 vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
