@@ -1,5 +1,6 @@
 pub mod singmux;
 pub mod external;
+pub mod fdguard;
 pub mod juicity;
 pub mod brutal;
 pub mod mieru;

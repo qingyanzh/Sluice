@@ -463,6 +463,11 @@ final class Core {
     var testingTotal = 0
     var reloading = false
     private(set) var restarting = false
+    /// Enhanced mode's core ended without being asked to (a crash, or the core stopping itself
+    /// when it lost netops or a guarded descriptor was closed, `src/fdguard.rs`). Network
+    /// recovery starts it again even without the system proxy (`NetworkRecoveryGate.recovers`);
+    /// any start clears it.
+    var enhancedEndedUnexpectedly = false
     var profileNames: [String] = []
     /// Where each profile's groups and rules come from, read with the list.
     var profileKinds: [String: ProfileKind] = [:]
@@ -880,6 +885,7 @@ final class Core {
         startupError = nil
         startupNotice = nil
         fatalProblem = nil
+        enhancedEndedUnexpectedly = false
         resetStats()
         runningSummary = summary
 
@@ -1226,6 +1232,7 @@ final class Core {
 
     private func exited(code: Int32, statusKnown: Bool = true) {
         let wasStopping = stopping
+        enhancedEndedUnexpectedly = !wasStopping && code != 0 && rootPID != nil && attachment == nil
         if let last = outputLines.finish() { parse(last) }
         pollTask?.cancel()
         eventTask?.cancel()

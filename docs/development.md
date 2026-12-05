@@ -40,7 +40,7 @@
 | 10 | 后续界面队列 | 待做，依赖第 9 项确认 | 按 `design-system.md` 6.8、9 节逐页做：其余系统表头、Token 用量、剩余工作页、面板/桌面卡片；不重提已否决方案 |
 | 11 | 代理链弹框快照不稳定 | 待做 | 两次渲染之间名称栏以下整体差 1 像素（约 1%），基线在两种状态间来回；查弹框内滚动区与字段高度的布局来源 |
 | 12 | 网络生命周期盘点未登记三处应用入口 | 待做 | `scripts/ci/network_inventory.py` 报 `ActivityOverview.swift`、`ProtectedLogForwarder.swift`、`RequestInspector.swift` 新增入口未审、`DashboardRequests.swift` 条目已失效；逐处审查后用 `--record-reviewed` 记录 |
-| 13 | netops 通道的 EBADF 来源 | 后果已修（跳过无人读的回复），诊断与虚拟机测试已提交；三轮虚拟机压力未复现 | 用户 12-05 定：诊断随下一版发布安装，等再次发生时看日志里的 `egress socket for … : <步骤>` 与 `read the reply to`。发布前须定两件事：通道丢帧时内核退出（`Remote::lose`）改为自动重启或去掉退出；描述符守卫（`SLUICE_GUARD_CHANNEL_FDS`，违规即被系统杀掉）是否默认打开 |
+| 13 | netops 通道的 EBADF 来源 | 后果已修；诊断、守卫默认打开、只开增强模式时的自动重启已提交；起因未复现 | 随下一版发布安装。再次发生时看内核日志里的 `descriptor guard`（带调用栈，用 `atos -o <镜像> -l <基址>` 还原）、`egress socket for … : <步骤>`、`read the reply to`。发布前在虚拟机或专用机走一次应用加 Helper 的端到端自动重启 |
 | 14 | 服务端名额已满的报错用了“反激活” | 待做 | `server/src/account.rs` 的 `seats_full` 文案改为“取消授权”，与应用按钮和文案词汇表一致；改服务端需部署 |
 
 滚动边缘根因已找到并修掉（页面容器 `.clipped()`），不再以“根因未定位”开新调查；系统分组底色已与系统设置核对。当前用户决定以 `design-system.md` 第 7 节为准，整改清单以 6.8 为准，不在本页复制。
