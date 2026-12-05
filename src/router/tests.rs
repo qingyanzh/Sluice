@@ -385,6 +385,13 @@ async fn smart_retries_a_failed_handshake_through_select_and_subnet_and_observes
     let target = Target::new("target.test", 443);
     assert_eq!(r.decide(&target).await.unwrap().path, vec!["Main", "Network", "Pool", "Adaptive", "Bad"]);
     let mut stream = r.dispatch_with(&target, &ConnInfo::default()).await.unwrap().unwrap();
+    let record = crate::conns::recent().into_iter().rev().find(|c| c.target == target.to_string() && c.policy == "Main").unwrap();
+    assert!(record.notes.iter().any(|n| n.kind == "failed"));
+    assert!(record.traffic.failure.lock().is_none(), "a retry that succeeds is a successful connection");
+    let quality = r.connection_quality_json();
+    assert_eq!(quality["Bad"]["total"], 1);
+    assert_eq!(quality["Bad"]["node_failures"], 1);
+    assert_eq!(quality["Good"]["success"], 1, "a successful retry belongs to Good");
     stream.write_all(b"hello").await.unwrap();
     let mut data = [0; 5]; stream.read_exact(&mut data).await.unwrap(); assert_eq!(&data, b"reply");
     server.await.unwrap();

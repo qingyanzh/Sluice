@@ -248,6 +248,15 @@ pub(crate) fn ipv6_unroutable(dest: &SocketAddr) -> bool {
 }
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+    let result = resolve_inner(host, port).await;
+    if host.parse::<IpAddr>().is_ok() { return result; }
+    result.and_then(|addresses| {
+        anyhow::ensure!(!addresses.is_empty(), "{host}: no addresses");
+        Ok(addresses)
+    }).map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Dns, crate::connection_failure::Stage::Target).wrap(e))
+}
+
+async fn resolve_inner(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     if let Some(ip)=crate::script::pinned(host,port) {return Ok(vec![SocketAddr::new(ip,port)]); }
     if let Ok(ip) = host.parse::<IpAddr>() {
         if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() { bail!("IPv6 is disabled in the current profile"); }
@@ -261,11 +270,16 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
         let ips = crate::dns::resolver().lookup_ips(host).await?;
         return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
     }
+    crate::dns::privacy::system_call();
     Ok(tokio::net::lookup_host((host, port)).await?.collect())
 }
 
 pub(crate) async fn resolve_proxy(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
-    crate::dns::for_proxy_endpoint(|| resolve(host, port)).await
+    crate::dns::for_proxy_endpoint(|| resolve(host, port)).await.map_err(|error| {
+        use crate::connection_failure::{Code, Failure, Stage};
+        let failure = Failure::of(&error, Stage::Node, Code::Connect);
+        Failure::new(failure.code, Stage::Node).wrap(error)
+    })
 }
 
 /// The physical interface enhanced mode binds Sluice's own sockets to, if it runs.
@@ -279,13 +293,17 @@ pub fn egress_dns() -> Vec<SocketAddr> {
 }
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
+    use crate::connection_failure::{Code, Failure, Stage, tag};
     let addrs = resolve(host, port).await.with_context(|| format!("resolve {host}"))?;
-    connect_tcp_addresses(host, port, addrs).await
+    if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Target).error(format!("{host}: no addresses"))); }
+    connect_tcp_addresses(host, port, addrs).await.map_err(|e| tag(e, Stage::Target, Code::Connect))
 }
 
 pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream> {
     let addrs = resolve_proxy(host, port).await.with_context(|| format!("resolve proxy endpoint {host}"))?;
-    connect_tcp_addresses(host, port, addrs).await
+    use crate::connection_failure::{Code, Failure, Stage, tag};
+    if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Node).error(format!("{host}: no addresses"))); }
+    connect_tcp_addresses(host, port, addrs).await.map_err(|e| tag(e, Stage::Node, Code::Connect))
 }
 
 async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>) -> Result<TcpStream> {
@@ -302,14 +320,17 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
             }));
         }
+        let mut last_error = None;
         while let Some(result) = attempts.join_next().await {
             if let Ok(Ok(socket)) = result {
                 if let Ok(peer) = socket.peer_addr() { crate::netstate::note_success(&peer); }
                 socket.set_nodelay(true)?;
                 return Ok(socket);
             }
+            if let Ok(Err(error)) = result { last_error = Some(error); }
         }
-        bail!("connect to {host}:{port}: no reachable IPv4/IPv6 address");
+        return Err(last_error.map(anyhow::Error::new).unwrap_or_else(|| anyhow!("no reachable IPv4/IPv6 address"))
+            .context(format!("connect to {host}:{port}")));
     }
     let mut last = anyhow!("{host}: no addresses");
     for addr in addrs {
@@ -322,7 +343,7 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
                 return Ok(s);
             }
             Ok(Err(e)) => last = e.into(),
-            Err(_) => last = anyhow!("timed out"),
+            Err(elapsed) => last = elapsed.into(),
         }
     }
     Err(last.context(format!("connect to {host}:{port}")))

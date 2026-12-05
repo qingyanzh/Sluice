@@ -1,6 +1,6 @@
 //! RFC 9113 CONNECT: the request URI contains only the destination authority.
 use crate::util::{BoxStream, Target};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use base64::Engine;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,7 +45,7 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
         let (response, send) = client.ready().await?.send_request(request, false)?;
         let response = response.await?;
         if !response.status().is_success() {
-            bail!("HTTP/2 CONNECT rejected (status {})", response.status());
+            return Err(crate::connection_failure::Failure::http_status(response.status().as_u16()).error(format!("HTTP/2 CONNECT rejected (status {})", response.status())));
         }
         Ok((send, response.into_body()))
     }

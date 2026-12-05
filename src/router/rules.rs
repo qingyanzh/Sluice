@@ -43,7 +43,8 @@ impl Router {
             // `eval` needs for the rules that may wait (DNS, process lookup, scripts).
             let hit = match Self::eval_plain(&rule.matcher, target, ctx, domain, resolved) {
                 Some(hit) => hit,
-                None => self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await,
+                None => crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("rule_match", format!("{rule},{}", rule.policy)),
+                    self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache)).await,
             };
             if hit {
                 return rule;

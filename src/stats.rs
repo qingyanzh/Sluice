@@ -13,6 +13,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::util::BoxStream;
 
+pub(crate) mod quality;
+
 static UP: AtomicU64 = AtomicU64::new(0);
 static DOWN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicI64 = AtomicI64::new(0);
@@ -197,6 +199,12 @@ impl Drop for Counted {
 }
 
 impl Counted {
+    fn observe_error<T>(&self, result: &Poll<io::Result<T>>) {
+        if let (Some(live), Poll::Ready(Err(error))) = (&self.live, result) {
+            live.meta.traffic.fail_io(error);
+        }
+    }
+
     /// Fails I/O once the API closed this connection; otherwise registers for that wake-up.
     fn check_closed(&self, cx: &Context<'_>) -> io::Result<()> {
         match &self.live {
@@ -223,6 +231,7 @@ impl AsyncRead for Counted {
         if let Some(c) = &self.live {
             c.add(0, n);
         }
+        self.observe_error(&r);
         r
     }
 }
@@ -237,13 +246,18 @@ impl AsyncWrite for Counted {
                 c.add(n, 0);
             }
         }
+        self.observe_error(&r);
         r
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        let result = Pin::new(&mut self.inner).poll_flush(cx);
+        self.observe_error(&result);
+        result
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
+        let result = Pin::new(&mut self.inner).poll_shutdown(cx);
+        self.observe_error(&result);
+        result
     }
 }
 
@@ -269,6 +283,38 @@ pub fn counted_registered(inner: BoxStream, live: std::sync::Arc<crate::live::Li
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn k4_live_io_failure_survives_drop_but_control_close_is_not_failure() {
+        struct Failing;
+        impl AsyncRead for Failing {
+            fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, _: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Err(io::Error::new(io::ErrorKind::TimedOut, "fixture")))
+            }
+        }
+        impl AsyncWrite for Failing {
+            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> { Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture"))) }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> { Poll::Ready(Ok(())) }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> { Poll::Ready(Ok(())) }
+        }
+        for stage in [crate::connection_failure::Stage::Node, crate::connection_failure::Stage::Target] {
+            let traffic = Arc::new(crate::conns::Traffic::default());
+            *traffic.failure_stage.lock() = stage;
+            let mut stream = counted_live(Box::new(Failing), crate::live::ConnMeta { traffic: traffic.clone(), ..Default::default() });
+            assert!(stream.read_u8().await.is_err());
+            let _ = stream.write_all(b"x").await;
+            drop(stream);
+            assert_eq!(*traffic.failure.lock(), Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, stage)), "keep the first failure");
+            assert!(traffic.ended_ms.load(Ordering::Relaxed) > 0);
+        }
+        let traffic = Arc::new(crate::conns::Traffic::default());
+        let live = crate::live::register(crate::live::ConnMeta { traffic: traffic.clone(), ..Default::default() });
+        let mut stream = counted_registered(Box::new(Failing), live.clone());
+        live.close();
+        assert!(stream.read_u8().await.is_err());
+        drop(stream);
+        assert!(traffic.failure.lock().is_none());
+    }
 
     /// Both stream tests read the process-wide counters, so they must not overlap.
     static COUNTERS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

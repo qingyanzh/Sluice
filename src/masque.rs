@@ -405,11 +405,11 @@ impl Masque {
                 match tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address)).await {
                     Ok(Ok(wire)) => return Ok(crate::util::keep_stream(Box::new(wire), live)),
                     Ok(Err(e)) => last = Some(anyhow::Error::from(e).context(format!("connect {address}"))),
-                    Err(_) => last = Some(anyhow!("connect {address} timed out")),
+                    Err(elapsed) => last = Some(elapsed.into()),
                 }
             }
         }
-        Err(last.unwrap_or_else(|| anyhow!("MASQUE has no address for destination family")))
+        Err(crate::connection_failure::tag(last.unwrap_or_else(|| anyhow!("MASQUE has no address for destination family")), crate::connection_failure::Stage::Target, crate::connection_failure::Code::Connect))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let live = self.current().await?;
@@ -439,7 +439,7 @@ impl Masque {
                 }
             });
         }
-        tokio::spawn(async move {
+        tokio::spawn(crate::dns::privacy::inherit(async move {
             let _live = live;
             loop {
                 tokio::select! {
@@ -452,7 +452,7 @@ impl Masque {
                     },None=>break},
                 }
             }
-        });
+        }));
         Ok(app)
     }
 

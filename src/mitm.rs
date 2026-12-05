@@ -814,6 +814,7 @@ impl Session {
         let mut resp = match sent {
             Ok(resp) => resp,
             Err(error) => {
+                d.traffic.fail(&error, crate::connection_failure::Code::Failed);
                 exchange.error = Some(error.to_string());
                 crate::conns::attach_http(d.record, exchange);
                 return Err(error);
@@ -883,14 +884,27 @@ impl Session {
     }
 
     async fn connect(&self, d: &crate::router::Decision, target: &Target, ctx: &crate::rule::ConnInfo, https: bool, upgrade: bool) -> Result<Option<Sender>> {
-        self.setup_upstream(self.router.connect_decided(d, target, ctx), target, https, upgrade, crate::router::OPEN_TIMEOUT).await
+        let result = self.setup_upstream(self.router.connect_decided(d, target, ctx), target, https, upgrade, crate::router::OPEN_TIMEOUT).await;
+        if let Err(error) = &result { d.traffic.fail(error, crate::connection_failure::Code::Handshake); }
+        result
     }
 
     async fn setup_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool, timeout: Duration) -> Result<Option<Sender>> {
         // One absolute budget covers the proxy's own handshake, destination TLS,
         // and the HTTP handshake; no stage gets to restart the clock.
+        let stage = std::sync::atomic::AtomicBool::new(false);
+        let opening = async {
+            let result = opening.await;
+            if matches!(result, Ok(Some(_))) { stage.store(true, std::sync::atomic::Ordering::Relaxed); }
+            result
+        };
         tokio::time::timeout(timeout, self.connect_upstream(opening, target, https, upgrade))
-            .await.context("MITM upstream setup timed out")?
+            .await.map_err(|elapsed| {
+                let error = anyhow::Error::new(elapsed).context("MITM upstream setup timed out");
+                if stage.load(std::sync::atomic::Ordering::Relaxed) {
+                    crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, crate::connection_failure::Stage::Target).wrap(error)
+                } else { error }
+            })?
     }
 
     async fn connect_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
@@ -903,8 +917,9 @@ impl Session {
                 Host::Domain(d) => Some(d.clone()),
                 Host::Ip(_) => None,
             };
-            let (conn, name) = crate::trojan::tls_client_alpn(&target.host_str(), sni, skip, alpn)?;
-            let tls = conn.connect(name, stream).await.with_context(|| format!("TLS to {target}"))?;
+            let tls_failure = crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target);
+            let (conn, name) = crate::trojan::tls_client_alpn(&target.host_str(), sni, skip, alpn).map_err(|e| tls_failure.wrap(e))?;
+            let tls = conn.connect(name, stream).await.map_err(|e| tls_failure.wrap(e)).with_context(|| format!("TLS to {target}"))?;
             let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
             (Box::new(tls), h2)
         } else {
@@ -963,6 +978,8 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
 
 #[cfg(test)]
 mod tests {
+    #[allow(unused_imports)]
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     /// A replaced CA key is owner-only even when the old file was not, a link planted at
     /// either name is replaced instead of written through, and the pair loads.
     #[test]
@@ -989,6 +1006,27 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn k4_mitm_origin_tls_failure_is_recorded_as_target_tls() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let peer = tokio::spawn(async move {
+            let (mut wire, _) = listener.accept().await.unwrap();
+            let mut hello = [0; 1024];
+            let _ = wire.read(&mut hello).await;
+            wire.write_all(b"HTTP/1.1 400 Plaintext\r\n\r\n").await.unwrap();
+        });
+        let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()).unwrap());
+        let target = Target::new("127.0.0.1", port);
+        let context = ConnInfo::new(Proto::Https, None, None, 443).with_process("k4-mitm-tls");
+        let decision = router.decide_logged(&target, &context).await.unwrap();
+        let session = Session::new(router, ConnInfo::new(Proto::Https, None, None, 443), "https", target.clone());
+        assert!(session.connect(&decision, &target, &context, true, false).await.is_err());
+        assert_eq!(*decision.traffic.failure.lock(), Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target)));
+        assert!(decision.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed) > 0);
+        peer.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn upstream_setup_deadline_closes_stalled_proxy_and_origin_tls() {
         use tokio::io::AsyncReadExt;
         for stalled_open in [false, true] {
@@ -1007,6 +1045,9 @@ mod tests {
             };
             let result = session.setup_upstream(opening, &target, true, false, Duration::from_millis(60)).await;
             assert!(matches!(result, Err(ref error) if error.to_string().contains("setup timed out")));
+            let failure = crate::connection_failure::Failure::of(result.as_ref().err().unwrap(), crate::connection_failure::Stage::Node, crate::connection_failure::Code::Failed);
+            assert_eq!(failure.code, crate::connection_failure::Code::Timeout);
+            assert_eq!(failure.stage, if stalled_open { crate::connection_failure::Stage::Node } else { crate::connection_failure::Stage::Target });
             tokio::time::timeout(Duration::from_secs(2), peer).await.expect("timing out drops the upstream socket").unwrap();
         }
     }

@@ -290,7 +290,7 @@ impl HysteriaServer {
         client_config.transport_config(Arc::new(transport(brutal.clone())?));
         let conn = tokio::time::timeout(TIMEOUT, endpoint.connect_with(client_config, addr, &self.sni)?)
             .await
-            .map_err(|_| anyhow!("QUIC handshake with {addr} timed out"))?
+            .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
             .context("QUIC handshake")?;
         let handshake = async {
             let (mut send, mut recv) = conn.open_bi().await?;
@@ -300,20 +300,20 @@ impl HysteriaServer {
             Ok::<_, anyhow::Error>((ok, message, send, recv))
         };
         let answered = tokio::time::timeout(TIMEOUT, handshake).await
-            .map_err(|_| anyhow!("hysteria handshake with {addr} timed out"))?;
+            .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("hysteria handshake with {addr} timed out")))?;
         // The server sends its hello and closes with code 2 right away when auth fails,
         // so the close can arrive before the hello is read.
         let (ok, message, send, recv) = match answered {
             Ok(answer) => answer,
             Err(error) => match conn.close_reason() {
                 Some(quinn::ConnectionError::ApplicationClosed(close)) if close.error_code == quinn::VarInt::from_u32(2) =>
-                    bail!("hysteria auth rejected: {}", String::from_utf8_lossy(&close.reason)),
+                    return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria auth rejected: {}", String::from_utf8_lossy(&close.reason)))),
                 _ => return Err(error),
             },
         };
         if !ok {
             conn.close(2u32.into(), b"auth error");
-            bail!("hysteria auth rejected: {}", if message.is_empty() { "wrong auth?" } else { &message });
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria auth rejected: {}", if message.is_empty() { "wrong auth?" } else { &message })));
         }
         info!("hysteria connected to {}:{}", self.server, self.port);
         let udp = Arc::new(UdpDemux::default());
@@ -351,9 +351,9 @@ impl HysteriaServer {
         let (_, _, mut send, mut recv) = self.open_bi().await?;
         send.write_all(&client_request(false, Some(target))).await?;
         let (ok, _, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv)).await
-            .map_err(|_| anyhow!("hysteria server did not answer for {target}"))??;
+            .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("hysteria server did not answer for {target}")))??;
         if !ok {
-            bail!("hysteria server refused {target}: {message}");
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target).error(format!("hysteria server refused {target}: {message}")));
         }
         Ok(Box::new(tokio::io::join(recv, send)))
     }
@@ -366,7 +366,7 @@ impl HysteriaServer {
         }
         send.write_all(&client_request(true, None)).await?;
         let (ok, session, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv)).await
-            .map_err(|_| anyhow!("hysteria server did not answer the UDP request"))??;
+            .map_err(|elapsed| anyhow::Error::new(elapsed).context("hysteria server did not answer the UDP request"))??;
         if !ok {
             bail!("hysteria server refused UDP: {message}");
         }

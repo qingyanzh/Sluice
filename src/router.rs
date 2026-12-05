@@ -116,6 +116,8 @@ pub struct Router {
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
     quality: crate::policy::SharedHistory,
+    /// Per-node windows are shared across reloads only when their definition is unchanged.
+    connection_quality: RwLock<std::collections::BTreeMap<String, Arc<parking_lot::Mutex<crate::stats::quality::Window>>>>,
     network: RwLock<crate::policy::NetworkEnvironment>,
     network_initialized: std::sync::atomic::AtomicBool,
     network_refresh: tokio::sync::Mutex<()>,
@@ -287,6 +289,10 @@ pub struct Decision {
     path: Vec<String>,
     /// The `[Egress Guard]` entry that decided this connection.
     pub(crate) guard: Option<usize>,
+}
+
+impl Decision {
+    pub(crate) fn path(&self) -> &[String] { &self.path }
 }
 
 /// The outbound for one proxy definition. Fails when its settings cannot be used
@@ -471,6 +477,8 @@ impl Router {
             rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()
                 .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
             rule_index: Default::default(),
+            connection_quality: RwLock::new(outbounds.iter().filter(|(_, out)| !matches!(out, Outbound::Reject))
+                .map(|(name, _)| (name.clone(), Arc::new(parking_lot::Mutex::new(Default::default())))).collect()),
             outbounds,
             library_chains: cfg.library_chains.iter().cloned().collect(),
             global_nodes: crate::subscription::scoped_node_names(cfg)?.map(|names|names.into_iter().collect()),
@@ -826,6 +834,7 @@ impl Router {
             internal: ctx.is_internal(),
             hidden_owner: ctx.known_owner().is_none() && ctx.is_local_client() && !crate::process::sees_all_processes(),
         };
+        *d.traffic.failure_stage.lock() = self.failure_stage(&d.outbound);
         let remote = self.remote_of(&d.outbound, target);
         let proc_note = d.process.as_deref().map_or(String::new(), |p| format!(" ({p})"));
         info!("{} {target}{proc_note} -> {} [{}] via {}", ctx.proto.name(), d.policy, d.rule, d.outbound);
@@ -938,16 +947,19 @@ impl Router {
             if index > 0 { d.notes.push(crate::conns::Note::new("retry").node(&candidate)); }
             let opening = std::time::Instant::now();
             let attempt = async {
-                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, self.open_as(&candidate, target, family)).await
+                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, crate::dns::privacy::because(crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)), self.open_as(&candidate, target, family))).await
             }.await;
             let took = opening.elapsed().as_millis() as u64;
             match attempt {
                 Ok(Ok(opened)) => {
+                    if opened.is_some() { self.record_connection_quality(&candidate, Some(took), d.traffic.clone()); }
                     d.timing.connect_ms = Some(took);
                     d.notes.push(if opened.is_some() { crate::conns::Note::new("connected").node(&candidate).ms(took) } else { crate::conns::Note::new("rejected").node(&candidate) });
                     d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break;
                 },
                 Ok(Err(error)) => {
+                    let error = crate::connection_failure::tag(error, self.failure_stage(&candidate), crate::connection_failure::Code::Handshake);
+                    self.record_quality_failure(&candidate, &error);
                     // The caller logs the final failure once (`util::warn_failed_connection`);
                     // each attempt is only worth a debug line.
                     debug!("connection via {candidate} failed: {error:#}");
@@ -955,17 +967,23 @@ impl Router {
                     d.notes.push(crate::conns::Note::new("failed").node(&candidate).ms(took).detail(crate::diag::redact(&format!("{error:#}"))));
                     last_error = Some(error);
                 },
-                Err(_) => {
+                Err(elapsed) => {
                     if smart { self.quality.lock().record(&candidate, Some(&target.host_str()), None); }
                     warn!("connection via {candidate} timed out");
                     d.notes.push(crate::conns::Note::new("timeout").node(&candidate).ms(took));
-                    last_error = Some(anyhow!("connection via {candidate} timed out"));
+                    let error = crate::connection_failure::tag(anyhow::Error::new(elapsed).context(format!("connection via {candidate} timed out")), self.failure_stage(&candidate), crate::connection_failure::Code::Timeout);
+                    self.record_quality_failure(&candidate, &error);
+                    last_error = Some(error);
                 },
             }
         }
         self.log_decision(target, ctx, &mut d).await;
         if last_error.is_some() || stream.is_none() { d.traffic.end(); }
-        if let Some(error) = last_error { return Err(error); }
+        if let Some(error) = last_error {
+            d.traffic.fail(&error, crate::connection_failure::Code::Handshake);
+            return Err(error);
+        }
+        if stream.is_some() { crate::dns::privacy::routed(target, self.is_proxy(&d.outbound), &d.rule, &d.outbound); }
         let meta = self.live_meta(&d, target, ctx);
         Ok(stream.map(|s| self.counted_live(s, meta)))
     }
@@ -1035,6 +1053,10 @@ impl Router {
 
     /// Opens a UDP association through `outbound`; `first` is where its first packet goes.
     pub async fn open_udp(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
+        crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("outbound", outbound), Box::pin(self.open_udp_inner(outbound, first))).await
+    }
+
+    async fn open_udp_inner(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         self.refuse_fake_dial(outbound, first)?;
         self.require_udp_capability(self.udp_capability(outbound,first.port),outbound)?;
         #[cfg(test)]
@@ -1078,7 +1100,7 @@ impl Router {
         }) });
         let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, crate::util::with_binding(binding, setup)).await {
             Ok(result) => result,
-            Err(_) => Err(anyhow!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs())),
+            Err(elapsed) => Err(anyhow::Error::new(elapsed).context(format!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs()))),
         };
         if self.smart_node(outbound) {
             return match result {
@@ -1151,6 +1173,13 @@ impl Router {
         Ok(self.open(outbound, target).await?.map(crate::stats::counted))
     }
 
+    /// A service probe uses exactly the previewed decision and guard family, without
+    /// connection-log or real-traffic quality registration.
+    pub(crate) async fn open_probe_decided(&self, decision: &Decision, target: &Target) -> Result<Option<BoxStream>> {
+        self.open_as(&decision.outbound, target, self.exit_family(decision)).await
+            .map_err(|e| crate::connection_failure::tag(e, self.failure_stage(&decision.outbound), crate::connection_failure::Code::Handshake))
+    }
+
     /// The exit address family a decision's guard requires (`Any` when unguarded).
     pub(crate) fn exit_family(&self, d: &Decision) -> crate::guard::ExitFamily {
         d.guard.map_or(crate::guard::ExitFamily::Any, |i| self.guard.config.defs[i].family)
@@ -1161,8 +1190,69 @@ impl Router {
     /// The stream is listed as an active connection, so the guard's audit and reroutes can
     /// close it like any other (MITM upstreams included).
     pub async fn connect_decided(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
-        let opened = self.open_as(&d.outbound, target, self.exit_family(d)).await?;
-        Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
+        *d.traffic.failure_stage.lock() = self.failure_stage(&d.outbound);
+        let started = Instant::now();
+        let opening = tokio::time::timeout(OPEN_TIMEOUT, crate::dns::privacy::because(crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)), self.open_as(&d.outbound, target, self.exit_family(d)))).await;
+        let result = match opening {
+            Ok(result) => result,
+            Err(elapsed) => Err(elapsed.into()),
+        };
+        match result {
+            Ok(opened) => {
+                if opened.is_some() { self.record_connection_quality(&d.outbound, Some(started.elapsed().as_millis() as u64), d.traffic.clone()); }
+                if opened.is_none() { d.traffic.end(); }
+                Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
+            },
+            Err(error) => {
+                let error = crate::connection_failure::tag(error, self.failure_stage(&d.outbound), crate::connection_failure::Code::Handshake);
+                self.record_quality_failure(&d.outbound, &error);
+                d.traffic.fail(&error, crate::connection_failure::Code::Handshake);
+                Err(error)
+            },
+        }
+    }
+
+    pub(crate) fn failure_stage(&self, outbound: &str) -> crate::connection_failure::Stage {
+        if matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_))) {
+            crate::connection_failure::Stage::Target
+        } else { crate::connection_failure::Stage::Node }
+    }
+
+    fn record_connection_quality(&self, outbound: &str, connect_ms: Option<u64>, traffic: Arc<crate::conns::Traffic>) {
+        let window = self.connection_quality.read().get(outbound).cloned();
+        if let Some(window) = window { window.lock().record(crate::stats::quality::now(), connect_ms, traffic); }
+    }
+
+    fn record_quality_failure(&self, outbound: &str, error: &anyhow::Error) {
+        let traffic = Arc::new(crate::conns::Traffic::default());
+        *traffic.failure_stage.lock() = self.failure_stage(outbound);
+        traffic.fail(error, crate::connection_failure::Code::Handshake);
+        self.record_connection_quality(outbound, None, traffic);
+    }
+
+    /// Every concrete outbound, plus aliases for each group's currently selected leaf.
+    /// Resolving from one group snapshot avoids advancing load-balancers just to read stats.
+    pub fn connection_quality_json(&self) -> serde_json::Value {
+        let now = crate::stats::quality::now();
+        let mut entries = serde_json::Map::new();
+        for (name, window) in self.connection_quality.read().iter() {
+            let mut entry = serde_json::to_value(window.lock().snapshot(now)).expect("quality summary serializes");
+            entry["outbound"] = name.clone().into();
+            entries.insert(name.clone(), entry);
+        }
+        let groups = self.groups();
+        let selections: HashMap<_, _> = groups.iter().filter(|g| g.kind != "load-balance")
+            .map(|g| (g.name.as_str(), g.selected.as_str())).collect();
+        for group in &groups {
+            if self.outbounds.contains_key(&group.name) { continue; }
+            let mut node = group.name.as_str();
+            for _ in 0..16 {
+                let Some(next) = selections.get(node) else { break; };
+                node = next;
+            }
+            if let Some(entry) = entries.get(node).cloned() { entries.insert(group.name.clone(), entry); }
+        }
+        entries.into()
     }
 
     fn smart_node(&self, outbound: &str) -> bool {
@@ -1177,7 +1267,7 @@ impl Router {
     /// resolved through the node for that family and the node is handed the address, so it
     /// cannot pick the other family itself. An address of the other family is refused.
     fn open_as<'a>(&'a self, outbound: &'a str, target: &'a Target, family: crate::guard::ExitFamily) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
-        Box::pin(async move {
+        Box::pin(crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("outbound", outbound), async move {
             use crate::guard::ExitFamily;
             let pinned=crate::script::pinned(&target.host_str(),target.port).map(|ip|Target {host:Host::Ip(ip),port:target.port});
             let target=pinned.as_ref().unwrap_or(target);
@@ -1189,12 +1279,14 @@ impl Router {
             let target = match &target.host {
                 Host::Domain(name) if proxied && family != ExitFamily::Any => {
                     let ip = crate::guard::resolve_through(self, outbound, name, family).await
+                        .map_err(|e| crate::connection_failure::tag(e, crate::connection_failure::Stage::Target, crate::connection_failure::Code::Dns))
                         .with_context(|| format!("resolving guarded {name} through {outbound} for an {} exit", family.name()))?;
                     resolved = Target { host: Host::Ip(ip), port: target.port };
                     &resolved
                 }
                 Host::Domain(name) if !self.guard.is_empty() && self.guard.domain_guard(name).is_some() && self.resolves_locally(outbound) => {
                     let ip = crate::guard::resolve_through(self, outbound, name, ExitFamily::Any).await
+                        .map_err(|e| crate::connection_failure::tag(e, crate::connection_failure::Stage::Target, crate::connection_failure::Code::Dns))
                         .with_context(|| format!("resolving guarded {name} through {outbound}"))?;
                     resolved = Target { host: Host::Ip(ip), port: target.port };
                     &resolved
@@ -1206,7 +1298,7 @@ impl Router {
                 return REMOTE_V6.scope(true, self.open_measured(outbound, target)).await;
             }
             self.open_measured(outbound, target).await
-        })
+        }))
     }
 
     fn open_measured<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
@@ -1275,6 +1367,9 @@ impl Router {
             Outbound::Hysteria(h) => h.connect(target).await?,
             Outbound::Mux(m) => m.connect(target).await?,
         };
+        if self.is_proxy(outbound) && !self.resolves_locally(outbound) && matches!(target.host, Host::Domain(_)) {
+            crate::dns::privacy::domain_handoff();
+        }
         Ok(Some(stream))
         })
     }
@@ -1588,6 +1683,11 @@ impl Router {
         *self.quality.lock() = quality;
         let same_node = |name: &str| self.proxy_defs.iter().any(|(n, d)| n == name
             && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")));
+        for (name, window) in self.connection_quality.write().iter_mut() {
+            if name == "DIRECT" || same_node(name) {
+                if let Some(previous) = old.connection_quality.read().get(name) { *window = previous.clone(); }
+            }
+        }
         self.guard.inherit(&old.guard, &same_node);
         if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().clone()); }
         if let Some(global) = old.global_policy.read().clone().filter(|g| self.global_options().contains(g)) {

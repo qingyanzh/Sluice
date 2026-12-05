@@ -182,7 +182,7 @@ impl TrustTunnel {
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let (mut read, mut write) = tokio::io::split(self.tunnel("_udp2", "macos _udp2").await?);
         let (app, mut side) = pipe_pair();
-        tokio::spawn(async move {
+        tokio::spawn(crate::dns::privacy::inherit(async move {
             let upload = async {
                 while let Some(packet) = side.rx.recv().await {
                     if packet.data.len() > 65507 {
@@ -230,7 +230,7 @@ impl TrustTunnel {
                 Ok::<_, anyhow::Error>(())
             };
             tokio::select! { _ = side.tx.closed() => {}, _ = upload => {}, _ = download => {} }
-        });
+        }));
         Ok(app)
     }
 }

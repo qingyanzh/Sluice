@@ -91,7 +91,7 @@ async fn tcp_response<R: AsyncRead + Unpin>(recv: &mut R, target: &Target) -> Re
         bail!("hysteria2: truncated response padding");
     }
     if status != 0 {
-        bail!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg));
+        return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target).error(format!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg))));
     }
     Ok(())
 }
@@ -289,7 +289,7 @@ impl Hy2Server {
             endpoint.connect_with(client_config, addr, &self.sni)?,
         )
         .await
-        .map_err(|_| anyhow!("QUIC handshake with {addr} timed out"))?
+        .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
         .context("QUIC handshake")?;
 
         let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await?;
@@ -313,7 +313,7 @@ impl Hy2Server {
         };
         let (status, server_rx) = status;
         if status != AUTH_OK {
-            bail!("hysteria2 auth rejected (HTTP {status}): wrong password?");
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria2 auth rejected (HTTP {status}): wrong password?")));
         }
         if let Some(rate) = brutal_rate(self.up_bps, server_rx.as_deref()) {
             congestion.brutal.rate.store(rate, std::sync::atomic::Ordering::Relaxed);

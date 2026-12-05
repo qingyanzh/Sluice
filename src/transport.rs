@@ -306,9 +306,9 @@ impl Transport {
         #[cfg(not(test))]
         let tcp: BoxStream = dial_stream(&self.server, self.port).await?;
         let stream: BoxStream = match (&self.reality, &self.tls) {
-            (Some(r), _) => crate::reality::connect(tcp, r).await?,
+            (Some(r), _) => crate::reality::connect(tcp, r).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?,
             (None, Some((config, sni))) => {
-                let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await?;
+                let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?;
                 if self.requires_http2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
                     bail!("proxy server did not negotiate HTTP/2");
                 }

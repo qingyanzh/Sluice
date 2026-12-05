@@ -108,7 +108,7 @@ impl SshConfig {
                     .success()
             };
             if !authenticated {
-                bail!("SSH authentication failed");
+                return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error("SSH authentication failed"));
             }
             let channel = session
                 .channel_open_direct_tcpip(
@@ -117,14 +117,21 @@ impl SshConfig {
                     "127.0.0.1",
                     0,
                 )
-                .await?;
+                .await.map_err(|error| {
+                    use crate::connection_failure::{Code, Failure, Stage};
+                    match error {
+                        russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ConnectFailed) => Failure::new(Code::Failed, Stage::Target).wrap(error),
+                        russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::AdministrativelyProhibited) => Failure::new(Code::Denied, Stage::Target).wrap(error),
+                        _ => crate::connection_failure::tag(error, Stage::Node, Code::Handshake),
+                    }
+                })?;
             Ok(crate::util::keep_stream(
                 Box::new(channel.into_stream()),
                 (session, guard),
             ))
         })
         .await
-        .map_err(|_| anyhow!("SSH handshake timed out"))?
+        .map_err(|elapsed| anyhow::Error::new(elapsed).context("SSH handshake timed out"))?
     }
 }
 struct VerifyHost(SshConfig);
