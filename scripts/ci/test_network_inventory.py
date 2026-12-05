@@ -17,6 +17,11 @@ class InventoryTests(unittest.TestCase):
   }
   for source, kind in samples.items():
    self.assertIn(kind, [row[0] for row in ni.sites(source)], source)
+ def test_configd_writes_are_system_writes_not_reads(self):
+  for call in ('SCDynamicStoreAddTemporaryValue(store, key, dict);', 'SCDynamicStoreRemoveValue(store, key);',
+               'SCDynamicStoreSetValue(store, key, dict);', 'SCDynamicStoreAddValue(store, key, dict);'):
+   self.assertEqual([row[0] for row in ni.sites(call)], ['system-write'], call)
+  self.assertEqual([row[0] for row in ni.sites('SCDynamicStoreCopyValue(store, key);')], ['network-read'])
  def test_server_background_work_is_in_scope(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);(root/'server/src').mkdir(parents=True)

@@ -36,15 +36,16 @@ import XCTest
     func testHoverWaitsForOneAndAHalfSecondsAndCancelsOnExit() async throws {
         let window = ownerWindow()
         let anchor = try XCTUnwrap(window.contentView)
-        let presenter = ActionHelpPresenter()
+        let timer = ManualSchedule()
+        let presenter = ActionHelpPresenter(schedule: timer.schedule)
         defer { presenter.hide() }
         XCTAssertEqual(ActionHelpPresenter.hoverDelay, .milliseconds(1500))
         presenter.show(from: anchor, title: "刷新列表", detail: "重新读取节点和订阅")
         XCTAssertNil(presenter.visibleTitle)
         XCTAssertTrue(window.childWindows?.isEmpty ?? true)
-        try await Task.sleep(for: .milliseconds(1000))
+        XCTAssertEqual(timer.requested, [.milliseconds(1500)], "the hint waits one and a half seconds")
         XCTAssertNil(presenter.visibleDetail)
-        try await Task.sleep(for: .milliseconds(650))
+        timer.fire()
         XCTAssertEqual(presenter.visibleTitle, "刷新列表")
         XCTAssertEqual(presenter.visibleDetail, "重新读取节点和订阅")
         try snapshot(window.childWindows?.first?.contentView, name: "hover-description")
@@ -58,15 +59,16 @@ import XCTest
         let first = try XCTUnwrap(window.contentView)
         let second = NSView(frame: first.bounds)
         first.addSubview(second)
-        let presenter = ActionHelpPresenter(delay: .milliseconds(150))
+        let timer = ManualSchedule()
+        let presenter = ActionHelpPresenter(delay: .milliseconds(150), schedule: timer.schedule)
         defer { presenter.hide() }
         presenter.show(from: first, title: "刷新", detail: "旧说明")
-        try await Task.sleep(for: .milliseconds(100))
         presenter.show(from: second, title: "测速", detail: "新说明")
         presenter.hide(from: first)
-        try await Task.sleep(for: .milliseconds(90))
-        XCTAssertNil(presenter.visibleDetail, "the old action must not reveal the new hint early")
-        try await Task.sleep(for: .milliseconds(110))
+        XCTAssertNil(presenter.visibleDetail)
+        XCTAssertEqual(timer.requested.count, 2, "the new action starts its own full wait")
+        XCTAssertEqual(timer.pending, 1, "the old action must not reveal the new hint early")
+        timer.fire()
         XCTAssertEqual(presenter.visibleTitle, "测速")
         XCTAssertEqual(presenter.visibleDetail, "新说明")
         presenter.hide(from: second)
@@ -75,14 +77,14 @@ import XCTest
     }
 
     func testHoverAnchorDoesNotInterceptClicksAndUnmountClearsHint() async throws {
-        defer { ActionHelpPresenter.shared.hide() }
+        let timer = manualSharedPresenter()
         let window = ownerWindow()
         let anchor = ActionHelpAnchorView(frame: NSRect(x: 0, y: 0, width: 34, height: 34))
         window.contentView?.addSubview(anchor)
         anchor.update(title: "刷新", detail: "内核未运行")
         XCTAssertNil(anchor.hitTest(NSPoint(x: 10, y: 10)))
         anchor.beginHover()
-        try await Task.sleep(for: .milliseconds(1600))
+        timer.fire()
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "刷新")
         anchor.update(title: "正在刷新…", detail: "正在读取列表")
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "正在刷新…")
@@ -90,20 +92,20 @@ import XCTest
         anchor.update(title: "刷新完成", detail: "列表已更新")
         XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
         anchor.beginHover()
-        try await Task.sleep(for: .milliseconds(1600))
+        timer.fire()
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "刷新完成")
         anchor.removeFromSuperview()
         XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
     }
 
     func testInactivePagesAndPointerOutsideTheActionDismissItsHint() async throws {
-        defer { ActionHelpPresenter.shared.hide() }
+        let timer = manualSharedPresenter()
         let window = ownerWindow()
         let anchor = ActionHelpAnchorView(frame: NSRect(x: 0, y: 0, width: 34, height: 34))
         window.contentView?.addSubview(anchor)
         anchor.update(title: "新建链路", detail: "串联节点")
         anchor.beginHover()
-        try await Task.sleep(for: .milliseconds(1600))
+        timer.fire()
         XCTAssertEqual(ActionHelpPresenter.shared.visibleTitle, "新建链路")
         anchor.update(title: "新建链路", detail: "串联节点", active: false)
         XCTAssertNil(ActionHelpPresenter.shared.visibleTitle)
@@ -150,13 +152,14 @@ import XCTest
 
     func testInformationalHelpUsesTheSharedPresenterOnDisabledControls() async throws {
         let hosting = NSHostingView(rootView: Button("检测") {}.disabled(true).appHelp("需先开启代理"))
+        let timer = manualSharedPresenter()
         let window = ownerWindow()
         window.contentView = hosting
-        defer { window.contentView = nil; ActionHelpPresenter.shared.hide() }
+        defer { window.contentView = nil }
         settle(hosting)
         let anchor = try XCTUnwrap(helpAnchors(in: hosting).first)
         anchor.beginHover()
-        try await Task.sleep(for: .milliseconds(1600))
+        timer.fire()
         XCTAssertEqual(ActionHelpPresenter.shared.visibleDetail, "需先开启代理")
         XCTAssertNil(anchor.hitTest(NSPoint(x: 1, y: 1)))
         anchor.update(title: "", detail: "")
@@ -183,7 +186,8 @@ import XCTest
     func testPendingHelpIsCancelledByExitWindowCloseDeactivationAndControlRemoval() async throws {
         let window = ownerWindow()
         let anchor = try XCTUnwrap(window.contentView)
-        let presenter = ActionHelpPresenter(delay: .milliseconds(100))
+        let timer = ManualSchedule()
+        let presenter = ActionHelpPresenter(delay: .milliseconds(100), schedule: timer.schedule)
         defer { presenter.hide() }
         for cancel in [
             { presenter.hide(from: anchor) },
@@ -194,29 +198,31 @@ import XCTest
             presenter.show(from: anchor, title: "检测", detail: "检测出口")
             XCTAssertTrue(presenter.isTracking(from: anchor))
             cancel()
-            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(timer.pending, 0, "the wait is cancelled")
+            timer.fire()
             XCTAssertNil(presenter.visibleDetail)
             XCTAssertTrue(window.childWindows?.isEmpty ?? true)
         }
         presenter.show(from: anchor, title: "检测", detail: "检测出口")
         window.contentView = nil
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertNil(presenter.visibleDetail)
+        timer.fire()
+        XCTAssertNil(presenter.visibleDetail, "a control removed while waiting shows nothing")
     }
 
     func testRefreshAndPointerMovementDoNotRestartPendingHelp() async throws {
         let window = ownerWindow()
         let anchor = try XCTUnwrap(window.contentView)
-        let presenter = ActionHelpPresenter(delay: .milliseconds(200))
+        let timer = ManualSchedule()
+        let presenter = ActionHelpPresenter(delay: .milliseconds(200), schedule: timer.schedule)
         defer { presenter.hide() }
         presenter.show(from: anchor, title: "刷新", detail: "旧说明")
-        try await Task.sleep(for: .milliseconds(130))
         presenter.refresh(from: anchor, title: "刷新", detail: "新说明")
         presenter.show(from: anchor, title: "刷新", detail: "新说明")
-        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(timer.requested.count, 1, "refreshing and moving inside the action keep the first wait")
+        timer.fire()
         XCTAssertEqual(presenter.visibleDetail, "新说明")
         presenter.hide()
-        try await Task.sleep(for: .milliseconds(150))
+        timer.fire()
         XCTAssertNil(presenter.visibleDetail)
     }
 
@@ -246,6 +252,15 @@ import XCTest
         }
     }
 
+    /// Puts a presenter with a hand-fired timer in place of the app's for one test.
+    private func manualSharedPresenter() -> ManualSchedule {
+        let timer = ManualSchedule()
+        let original = ActionHelpPresenter.shared
+        ActionHelpPresenter.shared = ActionHelpPresenter(schedule: timer.schedule)
+        addTeardownBlock { await MainActor.run { ActionHelpPresenter.shared.hide(); ActionHelpPresenter.shared = original } }
+        return timer
+    }
+
     private func ownerWindow() -> NSWindow {
         NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 100, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
     }
@@ -268,5 +283,27 @@ import XCTest
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+}
+
+/// A presenter's timer that fires only when the test says so.
+@MainActor final class ManualSchedule {
+    private(set) var requested: [Duration] = []
+    private var waiting: [(id: Int, action: @MainActor () -> Void)] = []
+    private var next = 0
+    var pending: Int { waiting.count }
+    var schedule: ActionHelpPresenter.Schedule {
+        { [self] delay, action in
+            requested.append(delay)
+            next += 1
+            let id = next
+            waiting.append((id, action))
+            return { [weak self] in self?.waiting.removeAll { $0.id == id } }
+        }
+    }
+    func fire() {
+        let due = waiting
+        waiting = []
+        for item in due { item.action() }
     }
 }

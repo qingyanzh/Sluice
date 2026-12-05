@@ -18,9 +18,10 @@ REGISTER=ROOT/'resources/network-audit.json'
 PATTERNS={
  'async':r'(?:\b(?:tokio::(?:task::spawn_blocking|spawn)|(?:std::)?thread::spawn|Task(?:\.detached)?(?:<[^>\n]+>)?|[A-Za-z_][\w.]*\.spawn)|\.task)\s*(?:\(|\{)',
  'timer':r'\b(?:Timer\.[A-Za-z_]+|DispatchSource\.makeTimerSource|tokio::time::interval|spawn_monitor|spawn_refresh)\s*\(',
- 'network-read':r'\b(?:NWPathMonitor|SCDynamicStore[A-Za-z_]*|physical_network|read_physical_network|hasPrimaryService)\s*\(',
+ # configd writes are system writes, not reads: the DNS a tunnel publishes changes every resolver.
+ 'network-read':r'\b(?:NWPathMonitor|SCDynamicStore(?!(?:Add|Set|Remove|Notify)[A-Za-z_]*Value)[A-Za-z_]*|physical_network|read_physical_network|hasPrimaryService)\s*\(',
  'process':r'\b(?:Command::new|Process)\s*\(',
- 'system-write':r'\b(?:sysnet::sh|privileged::exec|takeoverSystem|setKillSwitch|setTunnelNetworkSettings|setSystemProxy|pfctl)\s*\(',
+ 'system-write':r'\b(?:sysnet::sh|privileged::exec|takeoverSystem|setKillSwitch|setTunnelNetworkSettings|setSystemProxy|pfctl|SCDynamicStore(?:Add|Set|Remove|Notify)[A-Za-z_]*Value)\s*\(',
  'socket-create':r'\b(?:TcpSocket::new(?:_v[46])?|UdpSocket::bind|socket2::Socket::new|libc::socket)\s*\(',
  'callback':r'\b(?:pathUpdateHandler\s*=\s*\{|setEventHandler\s*\(|[A-Za-z_][\w.]*\.(?:asyncAfter|async)\s*(?:\(|\{)|addObserver\s*\()',
  'network-request':r'(?:\b[\w.]+\.(?:data|bytes|upload|download)\s*\(\s*(?:for|from|with):|\b(?:reqwest::)?Client::new\s*\()',
@@ -46,7 +47,7 @@ OWNERS={
  'apps/macos/Sources/SluiceApp/TokenUsageView.swift':('TokenUsageStore','recorder/page task owns refresh; cancellation suppresses late publication; local scan checks cancellation before ledger save'),
  'apps/macos/Sources/SluiceApp/NodePicker.swift':('ExitMeasurement','explicit bounded measurement; current generation alone publishes; cancellation stops queued probes'),
  'apps/macos/Sources/SluiceApp/NetworkExtensionController.swift':('NetworkExtensionController','explicit tunnel operations; wait for acknowledged NE lifecycle; no independent physical-network judgment'),
- 'src/sysconfig.rs':('sysconfig','read-only FFI storage adapter; release CoreFoundation values; no routing policy'),
+ 'src/sysconfig.rs':('sysconfig','FFI storage adapter; reads release CoreFoundation values; Publisher writes only temporary keys for sysnet::tunnel_dns_local (root via netops) and configd drops them with the session; no routing policy'),
  'src/ipv6net.rs':('ipv6net','single IPv6 reach owner; unknown observation preserves prior state; settled gain and immediate loss'),
  'src/fakeip.rs':('fakeip::Installed','one shared pool; periodic persistence lives with installed pool; final write on drop'),
  'src/external.rs':('external program manager','trusted local executable; installed config owns lifetime; nonreaping exit check reserves group identity; bounded TERM/KILL and reap outside manager lock'),

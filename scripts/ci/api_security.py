@@ -63,14 +63,21 @@ def main():
             token = token_file.read_text()
             assert len(token) == 64
             assert request(port, "POST", "/v1/mode?set=global")[0] == 401
-            assert request(port, "GET", "/v1/mode")[1]["mode"] == "rule"
+            auth = {"Authorization": "Bearer " + token}
+            # Only `GET /v1/status` is open (readiness, says nothing else); every other read
+            # needs the token too, since recent requests and DNS answers are a browsing history.
+            assert request(port, "GET", "/v1/mode")[0] == 401
+            assert request(port, "GET", "/v1/connections")[0] == 401
+            status, body = request(port, "GET", "/v1/status")
+            assert status == 200 and "config" not in body, body
+            assert request(port, "GET", "/v1/mode", auth)[1]["mode"] == "rule"
             assert request(port, "POST", "/v1/mode?set=global", {"Authorization": "Bearer wrong"})[0] == 401
             assert request(port, "POST", "/v1/mode?set=global", {"Authorization": "Bearer " + token,
                                                                   "Origin": "http://evil.example"})[0] == 403
             assert request(port, "POST", "/v1/mode?set=global", {"Authorization": "Bearer " + token,
                                                                   "Host": "evil.example"})[0] == 403
             assert request(port, "POST", "/v1/mode?set=global", {"Authorization": "Bearer " + token})[0] == 200
-            assert request(port, "GET", "/v1/mode")[1]["mode"] == "global"
+            assert request(port, "GET", "/v1/mode", auth)[1]["mode"] == "global"
             assert request(port, "POST", "/v1/shutdown")[0] == 401
             assert process.poll() is None
             print("PASS control API token, permissions, request origin and state isolation")

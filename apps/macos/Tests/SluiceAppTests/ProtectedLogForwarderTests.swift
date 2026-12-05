@@ -35,6 +35,15 @@ final class ProtectedLogForwarderTests: XCTestCase {
         XCTAssertNil(lastError, "a delivered chunk clears the earlier failure")
     }
 
+    func testAppendKeepsTheCallersOrder() async throws {
+        let sink = Sink()
+        let forwarder = ProtectedLogForwarder(retry: .milliseconds(10)) { try sink.take($0, $1) }
+        let expected = (0..<500).map { "line \($0)\n" }.joined()
+        for i in 0..<500 { forwarder.append(.core, Data("line \(i)\n".utf8)) }
+        for _ in 0..<300 where sink.text[.core] != expected { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(sink.text[.core], expected)
+    }
+
     func testWithoutAHelperOnlyTheNewestWholeLinesWait() async {
         let forwarder = ProtectedLogForwarder(limit: 10, retry: .seconds(60)) { _, _ in throw URLError(.cannotConnectToHost) }
         await forwarder.enqueue(.core, Data("aaaa\nbbbb\ncccc\n".utf8))
