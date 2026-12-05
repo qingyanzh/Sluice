@@ -8,7 +8,7 @@ Custom profiles are the main workflow: define policy groups, ordered rules, DNS,
 
 Download the Apple Silicon or Intel installer from the [official download page](https://sluice.top/download.html). Published versions, signing state and accepted verification limits are recorded in the [release history](docs/release.md#发布历史). Unreleased source changes are tracked separately in [development status](docs/development.md).
 
-Start with the [Chinese user guide](docs/user-guide.md):
+End users read the help on the website (`website/help.html`, `website/guide.html`). The [usage and configuration reference](docs/user-guide.md) (Chinese) is the complete record of features, configuration syntax, control API and behaviour limits, for development, testing and advanced configuration:
 
 | Task | Reference |
 | --- | --- |
