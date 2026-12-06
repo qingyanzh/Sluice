@@ -268,7 +268,7 @@ struct ModulesView: View {
         .paneHeader {
             if #available(macOS 26.1, *) {
                 PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
                 PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
                     EmptyView()

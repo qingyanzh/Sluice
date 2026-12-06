@@ -1275,7 +1275,7 @@
           "listenForSnapshots",
           "DistributedNotificationCenter.default().addObserver(forName: Notification.Name(\"dev.sluice.e2e.snapshot\"), object: nil, queue: .main) { note in",
           1,
-          "c95717a2123f2dabe9f8b66c32756edcf17d73d39417d6cee006020f410afd2b"
+          "33abf6aeae567b48811318123b2d7f98d9722e9cf76eb4b3de7d6fc5e763b562"
         ],
         [
           "callback",
@@ -3072,7 +3072,7 @@
       "sites": [
         [
           "async",
-          "row",
+          "set",
           ".task {",
           1,
           "5853c8cb254730650040347752b1027389a70b4f1b05d6c164197ce7eadea93c"
@@ -3506,6 +3506,20 @@
           "8935db20b9c81cc08a12e7ab9e480d51aeb645d03947cace51c1c57079e7456d"
         ],
         [
+          "callback",
+          "rows",
+          "DispatchQueue.main.async { proxy.scrollTo(new) }",
+          1,
+          "fe458b3a7524e834914f7c3c4d3796922394ac73d8418f1d9fbc41ee15ccb4cd"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.async { [weak self] in self?.apply() }",
+          1,
+          "8ec6cd2bf6a9dbc0c55b41c69c7011280828c8af742692a3ed63244c37e78e8a"
+        ],
+        [
           "system-write",
           "page",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton()",
@@ -3521,7 +3535,7 @@
         ],
         [
           "system-write",
-          "row",
+          "walk",
           "warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
           1,
           "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"

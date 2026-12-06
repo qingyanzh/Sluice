@@ -58,6 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
+        AppWindows.showSettings = { section in
+            section.select()
+            core.preferences.set(section.rawValue, forKey: SettingsWindowPane.storageKey)
+            openWindow(id: "settings"); NSApp.activate(ignoringOtherApps: true)
+        }
         AppWindows.showPane = { pane in
             if let pane { core.requestedPane = pane }
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
@@ -332,10 +337,6 @@ struct SluiceApp: App {
         }
         .defaultSize(width: 1000, height: 720)
         .windowResizability(.contentMinSize)
-        Window("高级配置", id: "advanced") {
-            AdvancedConfigWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
-        }
-        .defaultSize(width: 1180, height: 760)
         Window("新手引导", id: "guide") {
             GuideWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }

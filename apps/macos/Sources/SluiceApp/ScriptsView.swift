@@ -65,7 +65,7 @@ struct ScriptsView: View {
         .paneHeader {
             if #available(macOS 26.1, *) {
                 PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
                 PaneHeader(title: Pane.scripts.title, subtitle: Pane.scripts.subtitle) {
                     HStack { SearchField(prompt: L("搜索脚本"), text: $filter, width: 180) }

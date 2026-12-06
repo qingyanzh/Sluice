@@ -61,17 +61,19 @@ final class PolicyFlowLayoutTests: XCTestCase {
 }
 
 final class SidebarOrderTests: XCTestCase {
-    func testTheSidebarHoldsDailyPlacesAndAdvancedPagesHaveAWindow() {
-        XCTAssertEqual(Pane.sections.map(\.1), [[.activity, .requests, .logs], [.policy, .nodes, .rule, .egressGuard], [.extensions]])
-        XCTAssertEqual(Pane.sections.map(\.0), ["概览", "代理", "扩展"], "each block is named")
-        XCTAssertEqual(Pane.advanced, [.ruleSets, .modules, .scripts, .rewrite, .dns, .service])
+    /// docs/design-system.md 3.1: three groups, 高级 last; ⌘1–⌘7 for the first seven pages.
+    func testTheSidebarHoldsThreeGroupsWithAdvancedLast() {
+        XCTAssertEqual(Pane.sections.map(\.1), [[.activity, .requests, .logs], [.policy, .nodes, .rule, .egressGuard],
+                                                [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]])
+        XCTAssertEqual(Pane.sections.map(\.0), ["概览", "代理", "高级"], "each block is named")
+        XCTAssertEqual(Pane.sections.last?.1, Pane.advanced)
+        XCTAssertEqual(Pane.numbered, [.activity, .requests, .logs, .policy, .nodes, .rule, .egressGuard])
         let listed = Pane.sections.flatMap(\.1)
-        XCTAssertTrue(Set(listed).isDisjoint(with: Pane.advanced), "advanced pages live in their own window")
         XCTAssertFalse(listed.contains(.profile), "the profile switcher is the profile page's entry")
         XCTAssertFalse(listed.contains(.overview), "settings are a window")
-        // Every page is reachable: the list, the 高级配置 window, the switcher, the settings row.
-        XCTAssertEqual(Set(listed + Pane.advanced + [.profile, .overview, .subscriptions]), Set(Pane.allCases))
-        // ⌘K and ⌘-numbers list the daily places first, then the advanced pages.
+        // Every page is reachable: the list, the switcher, the settings row.
+        XCTAssertEqual(Set(listed + [.profile, .overview, .subscriptions]), Set(Pane.allCases))
+        // ⌘K lists the sidebar's pages in its order, then the profile page and settings.
         XCTAssertEqual(Array(Pane.ordered.prefix(listed.count)), listed)
         XCTAssertEqual(Array(Pane.ordered.suffix(2)), [.profile, .overview])
         XCTAssertEqual(Set(Pane.ordered).count, Pane.ordered.count)

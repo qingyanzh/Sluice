@@ -201,7 +201,7 @@
 | 活动页信号块 `ActivityOverview.swift:121-129、290、310-318` | `phase.signal` 与停机时 `physicalConnected` | `signal` 与 `severity`；停机时下方注 `originText` |
 | 通知列表“当前”项 `AppEvents.swift:368-374` | `needsAttention`、`networkHealth.title`、按钮调 `checkNetworkHealth` | 条件 `networkDown`；标题 `title`；说明 `basis`（证据与来源）；按钮仍调 `checkNetworkHealth`（已改为请内核重测） |
 | 通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkHealth.swift` `publishNetworkHealthChange` | `needsAttention` 与 `networkHealth.title` | 以 `networkDown` 判定，标题用 `title`；`captive` 另一条“需要网页认证”；说明按设计“副本”表 |
-| 侧栏 `ProfileSwitcher.swift:75-87` | `needsAttention`，网络已断开 / 等待联网 | `networkDown` 时 `title`；出口异常走节点问题写法 |
+| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行”（用户 2026-12-06） |
 | 守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518` | `needsAttention` | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
 | 守护复检前提 `EgressGuard.swift:1201` | `!needsAttention` | `!networkDown`（确认中可以复检时再定） |
 | 守护拦截记录 `EgressGuardView.swift:587、653、784` | `needsAttention`，“等待联网，未验证的连接继续暂停” | `networkDown`；文字用 `waitingTitle` |
@@ -845,7 +845,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `PolicyGroupSection.swift` | 9 | 视图里判定 9：`GroupSection.body`、`PolicyGroupCard.body`、`PolicyGroupRow.countsTone`、`GroupMemberRow.body` |
 | 判定色 | `ProblemNotice.swift` | 3 | 视图里判定 3：`ProblemNoticeView.header`、`ProblemNoticeView.remedy`、`ProblemNoticeView.details` |
 | 判定色 | `ProfileHistory.swift` | 4 | 视图里判定 4：`ChangeCount.body`、`DiffLine.body` |
-| 判定色 | `ProfileSwitcher.swift` | 1 | 视图里判定 1：`ProfileSwitcher.body` |
 | 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
 | 判定色 | `QuotaAlert.swift` | 3 | 视图里判定 3：`QuotaAlertNotice.body`、`QuotaAlertEditor.body` |
 | 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |
@@ -896,17 +895,17 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 强调色 | `ProxyServicePage.swift` | 1 | 胶囊或徽标 1：`ProxyServicePage.hero` |
 | 强调色 | `QuotaAlert.swift` | 3 | 胶囊或徽标 2、选中或开关 1：`QuotaChoiceStyle.makeBody` |
 | 强调色 | `SemanticColors.swift` | 3 | 状态映射 3：`Semantic.outbound`、`Semantic.ruleType`、`LogLevel.color` |
-| 强调色 | `SettingsViews.swift` | 5 | 选中或开关 3、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`SettingsWindow.row`、`AppearancePicker.body`、`AppearancePicker.window` |
+| 强调色 | `SettingsViews.swift` | 4 | 选中或开关 2、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`AppearancePicker.body`、`AppearancePicker.window` |
 | 强调色 | `Sheets.swift` | 3 | 选中或开关 2、普通图标 1：`SheetWell.edge`、`SheetPicker.well`、`SheetChoiceList.body` |
 | 强调色 | `StructuredConfigEditors.swift` | 1 | 原地文字按钮 1：`RuleConfigSheet.conditionEditor` |
 | 强调色 | `SubscriptionTraffic.swift` | 1 | 其他 1：`SubscriptionTrafficLayout.body` |
 | 强调色 | `Subscriptions.swift` | 3 | 普通图标 1、描边或光晕 1、选中或开关 1：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body` |
-| 强调色 | `Theme.swift` | 2 | 其他 1、选中或开关 1：`ThemedGlyph.body`、`SidebarGlyph.body` |
+| 强调色 | `Theme.swift` | 1 | 其他 1：`ThemedGlyph.body` |
 | 强调色 | `TokenUsageView.swift` | 1 | 选中或开关 1：`TokenUsageSection.chart` |
 | 强调色 | `TrafficStatsView.swift` | 3 | 其他 3：`TrafficStatsView.rateChart` |
 | 强调色 | `UndoToast.swift` | 1 | 原地文字按钮 1：`UndoToast.body` |
 | 强调色 | `UpdateWindow.swift` | 6 | 状态映射 2、胶囊或徽标 2、标签文字 1、圆点 1：`UpdateView.tint`、`UpdateView.badge`、`UpdateView.chip`、`UpdateView.content` |
-| 强调色 | `Views.swift` | 2 | 胶囊或徽标 2：`SidebarSelection.body` |
+| 强调色 | `Views.swift` | 2 | 选中或开关 2：`SidebarSelection.body`、`SidebarRow.body`（主窗口与设置窗口侧栏共用） |
 | 格式 | `AccountManagementComponents.swift` | 7 | 日期时间 5、百分比 2：`SavedAccountCard.body`、`SavedAccountCard.compactDate`、`QuotaBar.body`、`SavedAccountQuotaRow.body` |
 | 格式 | `AppEvents.swift` | 2 | 日期时间 2：`AppEventsView.body` |
 | 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式 2（备份文件名与失败记录的时间戳）：`ClaudeCodeSessions.stamp`、`ClaudeSessionSaveLog.failures` |

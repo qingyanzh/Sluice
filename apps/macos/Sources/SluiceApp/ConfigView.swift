@@ -577,7 +577,7 @@ struct ProfilePartsList: View {
                     }
                     Spacer(minLength: 8)
                     if Pane.advanced.contains(pane) {
-                        Text("高级配置").font(DS.footnote).foregroundStyle(DS.ink3)
+                        Text("高级").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
                     Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
                 }

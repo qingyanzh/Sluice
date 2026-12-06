@@ -23,7 +23,7 @@ struct DNSSettingsView: View {
         .paneHeader {
             if #available(macOS 26.1, *) {
                 PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
             PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
                 EmptyView()

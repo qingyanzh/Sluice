@@ -1198,18 +1198,10 @@ extension View {
 @available(macOS 26.1, *)
 struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     let items: Items
-    /// The advanced configuration window: its own toolbar, the page's items only (the takeover
-    /// switches and notices belong to the main window).
-    var advanced = false
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var active
     @ViewBuilder func body(content: Content) -> some View {
-        if advanced {
-            content.toolbar(id: "advanced") {
-                ToolbarSpacer(.flexible)
-                items
-            }
-        } else if active {
+        if active {
             content
                 .toolbar(id: MainWindowToolbar.id) {
                     ToolbarSpacer(.flexible)
@@ -1498,7 +1490,7 @@ struct SidebarTakeover: View {
                 core.requestEnhancedMode($0)
             }
         }
-        // The same insets as the window rows below (高级配置, 面板, 设置), so the icons line up.
+        // The same insets as the window rows below (面板, 设置), so the icons line up.
         .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 4)
     }
 
