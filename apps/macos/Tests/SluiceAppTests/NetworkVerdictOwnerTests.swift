@@ -65,6 +65,39 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         XCTAssertTrue(monitors.first?.hasPrefix("SluiceApp/SluiceApp.swift:") == true, "\(monitors)")
     }
 
+    /// Pages stage 2b has moved to the verdict (docs/design-notes.md, “阶段 2b 交接清单”) read
+    /// only `Core.networkVerdict`: not the old phase, its title or attention flag, nor the
+    /// system's link report, and they write none of the network's words themselves (those come
+    /// from `NetworkVerdictPresentation`, so the sidebar and the activity page cannot disagree).
+    /// Each page joins this list when it moves; when the last one has, the old phase goes.
+    func testMovedPagesReadOnlyTheVerdict() throws {
+        let moved: Set<String> = [
+            "SluiceApp/ProfileSwitcher.swift",                // sidebar profile block (2026-12-06)
+            "SluiceApp/ActivityOverview.swift",               // activity: conclusion
+            "SluiceApp/ActivityView.swift",                   // activity: layout, services, traffic
+            "SluiceApp/IPInfoView.swift",                     // activity: default route and exits
+        ]
+        let old = try NSRegularExpression(pattern:
+            #"\bnetworkHealth\b|\bNetworkHealth\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkHealthChecking\b"#)
+        let words = ["网络已断开", "等待联网", "需要网页认证", "外网不通", "出口异常", "无法联网", "暂时无法联网",
+                     "已联网", "正在确认联网", "网络可用", "网络已连接"]
+        var offenders: [String] = []
+        let found = try files()
+        XCTAssertEqual(Set(found.map(\.0)).intersection(moved), moved, "a moved page was renamed: update the list")
+        for (path, text) in found where moved.contains(path) {
+            for (number, line) in lines(text) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("//") || trimmed.hasPrefix("///") { continue }
+                let code = line.components(separatedBy: "//").first ?? line
+                if old.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
+                    || words.contains(where: { code.contains("\"\($0)") }) {
+                    offenders.append("\(path):\(number): \(trimmed)")
+                }
+            }
+        }
+        XCTAssertEqual(offenders, [], "read `Core.networkVerdict` and its words (NetworkVerdictPresentation)")
+    }
+
     /// The core's layers become words in one model. Outside it (and the decoder, the stored
     /// reading in `Core`, and the `NetworkHealth` phase that pages read until stage 2b) no file
     /// reads the core's path, its layers or its `connectivity` to reach a conclusion of its own.

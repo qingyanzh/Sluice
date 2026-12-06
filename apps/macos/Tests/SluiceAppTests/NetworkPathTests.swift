@@ -114,11 +114,34 @@ final class NetworkPathTests: XCTestCase {
         }
         XCTAssertEqual(show(.init(layer: nil, state: .ok)).basis, "已联网，没有待处理的问题")
         let exit = show(.init(layer: .exit, state: .failed), code: .timeout, node: "HK 01")
-        XCTAssertEqual(exit.exitDetail, "HK 01 · 连接超时")
-        XCTAssertEqual(exit.basis, "出口：异常 · HK 01 · 连接超时（经出口的连接）")
+        XCTAssertEqual(exit.basis, "节点 HK 01 连接超时")
+        XCTAssertEqual(exit.basisHelp, "出口层 · 经出口的连接")
         let internet = show(.init(layer: .internet, state: .failed), code: .internetSilent)
-        XCTAssertEqual(internet.basis, "外网：异常 · 公网地址没有回应（Sluice 的连接）")
+        XCTAssertEqual(internet.basis, "公网探测无响应")
+        XCTAssertEqual(internet.basisHelp, "外网层 · Sluice 的连接")
         XCTAssertNotEqual(internet.basis, "已联网，没有待处理的问题", "“已联网” only when every layer is fine")
+    }
+
+    /// 9.4 “依据用语”: every code the core sends (resources/network-path.txt) has its sentence for
+    /// the layer that sends it; none falls through to the layer's catch-all or shows a code.
+    func testEveryFailureCodeHasItsSentence() {
+        typealias P = NetworkVerdictPresentation
+        XCTAssertEqual(P.failureText(layer: .link, code: .noRouter, node: nil), "未连接到路由器（无默认网关）")
+        XCTAssertEqual(P.failureText(layer: .captive, code: .captiveRedirect, node: nil), "联网检测被重定向至登录页")
+        XCTAssertEqual(P.failureText(layer: .captive, code: .captiveRewrite, node: nil), "联网检测页面被替换")
+        XCTAssertEqual(P.failureText(layer: .internet, code: .internetSilent, node: nil), "公网探测无响应")
+        let exits: [Path.Code] = [.failed, .connect, .handshake, .authentication, .denied, .refused, .unreachable, .timeout, .dns, .tls]
+        XCTAssertEqual(Set(exits).union([.noRouter, .captiveRedirect, .captiveRewrite, .internetSilent]), Set(Path.Code.allCases),
+                       "a new code needs its sentence here and in 9.4")
+        for code in exits {
+            let named = P.failureText(layer: .exit, code: code, node: "HK 01")
+            XCTAssertTrue(named.contains("HK 01"), named)
+            XCTAssertNotEqual(named, "节点 HK 01 不可用", "\(code) falls through")
+            XCTAssertFalse(P.failureText(layer: .exit, code: code, node: nil).contains("%@"))
+            XCTAssertFalse(named.hasSuffix("。"), named)
+        }
+        XCTAssertEqual(P.failureText(layer: .exit, code: .timeout, node: nil), "出口节点连接超时")
+        XCTAssertEqual(P.failureText(layer: .exit, code: .connect, node: nil), "无法连接出口节点")
     }
 
     /// Row “网络未证实时节点失败”: the core's verdict is confirming; the node's failure is evidence only.
@@ -127,7 +150,7 @@ final class NetworkPathTests: XCTestCase {
                              code: .timeout, node: "HK 01")
         let shown = NetworkVerdictPresentation.make(running: true, path: path, connectivity: nil, link: true)
         XCTAssertEqual(shown.conclusion, .confirming(.internet))
-        XCTAssertNil(shown.exitDetail)
+        XCTAssertEqual(shown.basis, "正在检测链路、网页认证与外网")
         XCTAssertFalse(shown.networkDown)
         XCTAssertEqual(shown.evidence.last?.state, .failed)
     }
@@ -139,11 +162,11 @@ final class NetworkPathTests: XCTestCase {
         XCTAssertEqual(stopped.conclusion, .linkConnected, "a stale core path is not shown once the core stopped")
         XCTAssertEqual(stopped.originText, "系统报告，Sluice 未运行")
         XCTAssertEqual(stopped.basis, "系统报告，Sluice 未运行")
-        XCTAssertEqual(stopped.signal, "已连接")
         XCTAssertTrue(stopped.evidence.isEmpty)
         let offline = NetworkVerdictPresentation.make(running: false, path: nil, connectivity: nil, link: false)
         XCTAssertEqual(offline.title, "网络已断开")
-        XCTAssertEqual(offline.basis, "系统报告，Sluice 未运行")
+        XCTAssertEqual(offline.basis, "系统报告无可用网络，Sluice 未运行")
+        XCTAssertEqual(offline.basisHelp, "链路层 · 系统报告，Sluice 未运行")
         XCTAssertEqual(NetworkVerdictPresentation.make(running: false, path: nil, connectivity: nil, link: nil).conclusion, .linkUnknown)
 
         let legacy = NetworkVerdictPresentation.make(running: true, path: nil,

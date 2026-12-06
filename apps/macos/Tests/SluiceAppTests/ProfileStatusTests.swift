@@ -21,13 +21,13 @@ final class ProfileStatusTests: XCTestCase {
             let status = ProfileStatus(verdict: running(verdict), coreState: .running)
             XCTAssertEqual(status.text, text)
             XCTAssertEqual(status.tone, Verdict.attention.color)
-            XCTAssertNil(status.note, "the core's own verdict needs no source note")
+            XCTAssertEqual(status.note, running(verdict).basis, "the help reads the verdict's one wording")
         }
         let exit = ProfileStatus(verdict: running(.init(layer: .exit, state: .failed), code: .timeout, node: "HK 01"), coreState: .running)
         XCTAssertEqual(exit.text, "出口异常")
         XCTAssertEqual(exit.tone, Verdict.problem.color)
         XCTAssertEqual(exit.textTone, Verdict.problem.color)
-        XCTAssertEqual(exit.note, "HK 01 · 连接超时")
+        XCTAssertEqual(exit.note, "节点 HK 01 连接超时")
     }
 
     func testOtherwiseItIsSluicesOwnState() {
@@ -42,7 +42,7 @@ final class ProfileStatusTests: XCTestCase {
         let offline = NetworkVerdictPresentation.make(running: false, path: nil, connectivity: nil, link: false)
         let status = ProfileStatus(verdict: offline, coreState: .stopped)
         XCTAssertEqual(status.text, L(Core.State.stopped.label) + " · 等待联网", "that Sluice is stopped leads")
-        XCTAssertEqual(status.note, "系统报告，Sluice 未运行")
+        XCTAssertEqual(status.note, "系统报告无可用网络，Sluice 未运行")
         XCTAssertFalse(status.showsKind, "the profile's kind gives way so the stopped state fits")
         let online = ProfileStatus(verdict: .make(running: false, path: nil, connectivity: nil, link: true), coreState: .stopped)
         XCTAssertEqual(online.text, L(Core.State.stopped.label))
