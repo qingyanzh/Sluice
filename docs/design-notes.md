@@ -183,6 +183,31 @@
 - 出口层：兜底节点最近连续两次节点阶段失败为失败，最新一次成功即正常，只有一次失败且之前无样本为未知；早于本代次的样本不算；DIRECT 作正常（外网层已覆盖），REJECT 与负载均衡为未知。按需检测经 `Checker` 的同一限频（每目标一分钟），结果五分钟内、同一节点且节点定义指纹相同（整行定义的哈希，`Router::node_fingerprint`；重载换了同名节点的服务器或参数即作废，`Checker` 的缓存键也带指纹）时代替空闲的被动证据，不写入 K1。
 - 链路、外网失败时出口层显示未知（不判）；认证失败时外网层显示未知（门户放行握手，证明不了外网）。
 
+**阶段 2a 实现记录（2026-12-05，应用侧模型与逻辑，未改页面）**：
+
+- 解码：`CoreNetworkPath`（`API.swift`）读 `/v1/status` 的 `path`、`connectivity` 事件的 `path`（`CoreConnectivityEvent`）与 `POST /v1/network/check` 的回答（`APIClient.checkNetwork`）；`CoreConnectivity` 加 `ready`。新内核多出的层名、状态名、来源名、原因代码一律解成“未知”，不当失败，也不让整个状态读不出来。契约测试 `NetworkPathTests.testThePathTablesMatchTheCoreContract` 逐段、按顺序核对 `resources/network-path.txt`（删一行已确认会报错）。应用不重算裁决，只读内核的 `verdict`。
+- 唯一呈现模型：`NetworkVerdictPresentation`（`NetworkVerdictPresentation.swift`），入口 `Core.networkVerdict`。由裁决生成结论（`title`）、出口的节点与原因（`exitDetail`）、各层证据（`evidence`、依据 `basis`）、来源（`originText`）、严重度（`severity`：正常 / 确认中 / 等待联网 / 出口异常）、`networkDown`（只有第 1–3 层失败）、守护与侧栏用语（`waitingTitle`：等待联网 / 需要网页认证 / 外网不通）、活动页信号字（`signal`）。内核停止只给链路，来源“系统报告，Sluice 未运行”；旧内核只给链路，来源“内核版本较旧，只报告链路”；内核运行而无任何网络读数时“系统报告，内核未提供网络状态”。英文已加。
+- `NetworkHealth.phase` 在内核运行时只由裁决决定：第 1 层失败为 disconnected，第 2、3 层失败为 unavailable，出口失败为 available（节点问题不算网络），确认中在断网之后为 recovering、否则为 checking；旧内核按 `connectivity.state`，没有 `connectivity` 时按 NWPath。应用的 HTTP 探测只在内核不运行时跑（阶段 3 删除）；内核运行时周期任务只重读 `/v1/status`。`NetworkHealth.title` 的五句旧文案没改，所以通知与各页文字本阶段不变；变化只在于出口失败不再显示成“无法联网”、不再发 `app.network_offline`。
+- 恢复：`checkNetworkHealth` 与任何检测结果都不再调用 `networkEnvironmentChanged`；接管恢复只在内核代次变化时（`Core.networkGenerationChanged`，同一控制代次内代次变大才算）。网络或出口在同一代次内恢复时只请守护复检（`Core.networkRecovered`），不碰接管。源码检查 `testTakeoverRecoveryFollowsTheGenerationInOnePlace` 要求 `NetworkHealth.swift` 只在 `networkGenerationChanged` 里调用它（放回旧写法已确认报错）。“重新检测”在内核运行时改为 `POST /v1/network/check`。
+- 后台闸门：`networkReadyForBackground` 读 `connectivity.ready`，旧内核回退 `settled`（`Core.coreAllowsBackground`）。
+- 偏离：出口失败的“节点问题”提示没有新增，仍由守护总览的失败节点与 K4 目标行表达（`EgressGuard.swift:1481` 在不需要关注网络时把失败节点算作问题，这条现在会因出口失败而成立）；阶段 2b 在活动页用 `severity == .exitProblem` 显示出口异常。认证网络本阶段仍发同一条“已连接网络，但暂时无法联网”通知（标题来自旧 `NetworkHealth.title`），单独的“需要网页认证”通知随 2b 改文案时加。
+
+**阶段 2b 交接清单**（每页一次，读 `core.networkVerdict`，改完删掉旧写法；行号按 main 上 7ab0975）：
+
+| 页面与位置 | 现在读的 | 改成 |
+| --- | --- | --- |
+| 活动页结论 `ActivityOverview.swift:46、59、84-88`（`ActivitySummary.Facts.network` 与 `make`） | `NetworkHealth.Phase`，断开 / 无法联网两句 | 事实改存 `NetworkVerdictPresentation`；`networkDown` 时结论 `title`、依据 `basis`；`exitProblem` 时结论“出口异常”加 `exitDetail`（红色）；确认中不出结论 |
+| 活动页依据 `ActivityOverview.swift:111` | 固定“已联网，没有待处理的问题” | `basis`（只有全部正常时是这句） |
+| 活动页信号块 `ActivityOverview.swift:121-129、290、310-318` | `phase.signal` 与停机时 `physicalConnected` | `signal` 与 `severity`；停机时下方注 `originText` |
+| 通知列表“当前”项 `AppEvents.swift:368-374` | `needsAttention`、`networkHealth.title`、按钮调 `checkNetworkHealth` | 条件 `networkDown`；标题 `title`；说明 `basis`（证据与来源）；按钮仍调 `checkNetworkHealth`（已改为请内核重测） |
+| 通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkHealth.swift` `publishNetworkHealthChange` | `needsAttention` 与 `networkHealth.title` | 以 `networkDown` 判定，标题用 `title`；`captive` 另一条“需要网页认证”；说明按设计“副本”表 |
+| 侧栏 `ProfileSwitcher.swift:75-87` | `needsAttention`，网络已断开 / 等待联网 | `networkDown` 时 `title`；出口异常走节点问题写法 |
+| 守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518` | `needsAttention` | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
+| 守护复检前提 `EgressGuard.swift:1201` | `!needsAttention` | `!networkDown`（确认中可以复检时再定） |
+| 守护拦截记录 `EgressGuardView.swift:587、653、784` | `needsAttention`，“等待联网，未验证的连接继续暂停” | `networkDown`；文字用 `waitingTitle` |
+| 桌面卡片 `DesktopCards.swift:480、509-510、523、554` | 同上 | 同上 |
+| `NetworkHealth.title` 与 `Phase` | 各页的旧来源 | 各页改完后删除 `title`，`Phase` 只留通知判定所需或并入模型（阶段 3 连同探测一起删） |
+
 ### 认证网络与系统 DNS（2026-12-05，L3）
 
 - **起因与证据**：用户反映需要网页认证的网络（N***T）频繁要求认证、认证窗口弹不出来。本机系统日志：自 12-04 14:00 起 macOS 在该网络上检测约 80 次，几乎都是 `probe result 'NetworkError', assuming online`，只有 4 次弹出认证窗口；当时 `scutil --dns` 中 en0 的限定解析器是 `198.18.0.2`。

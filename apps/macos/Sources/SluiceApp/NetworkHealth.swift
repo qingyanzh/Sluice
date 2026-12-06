@@ -2,13 +2,24 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// A connected Wi-Fi path does not prove that the internet (or the chosen proxy)
-/// works. Keep link availability and bounded, routed HTTP checks separate.
+/// The phase the pages read today (stage 2b moves them to `NetworkVerdictPresentation`).
+/// While the core runs, the phase is its verdict and nothing else: layers 1–3 failing are the
+/// network's problems, a failed exit is not (it is the node's). The app's own HTTP check only
+/// speaks while no core runs, until stage 3 removes it.
 struct NetworkHealth: Equatable {
     enum Phase { case unknown, checking, available, disconnected, unavailable, recovering }
+    /// What decides the phase while the core runs. nil: no core; the app's check decides.
+    enum CoreReading: Equatable {
+        case path(CoreNetworkPath)
+        /// A core older than the path: its `connectivity` states the link only.
+        case legacy(CoreConnectivity)
+        /// A core that sends no network reading at all: the system's link report.
+        case silent
+    }
     private(set) var phase: Phase = .unknown
     private(set) var physicalConnected: Bool?
     private(set) var failures = 0
+    private(set) var core: CoreReading?
 
     var needsAttention: Bool { [.disconnected, .unavailable, .recovering].contains(phase) }
     var title: String {
@@ -21,31 +32,72 @@ struct NetworkHealth: Equatable {
         }
     }
 
+    /// The system's link report (NWPath): the whole story only without a core reading.
     mutating func physicalPath(_ connected: Bool) {
+        if case .path = core { return }   // the core's link layer speaks for the link
+        if case .legacy = core { return }
         let wasDisconnected = physicalConnected == false
         physicalConnected = connected
-        if !connected { phase = .disconnected; failures = 0 }
-        else if wasDisconnected { phase = .recovering; failures = 0 }
+        switch core {
+        case .path, .legacy: return
+        case .silent: phase = connected ? .available : .disconnected
+        case nil:
+            if !connected { phase = .disconnected; failures = 0 }
+            else if wasDisconnected { phase = .recovering; failures = 0 }
+        }
+    }
+
+    /// The running core's reading. The phase follows the core's verdict: the lowest failed
+    /// layer; a layer still being proven after an outage keeps “recovering”.
+    mutating func receive(core reading: CoreReading) {
+        core = reading
+        failures = 0
+        let confirming: Phase = needsAttention ? .recovering : .checking
+        switch reading {
+        case .path(let path):
+            if let link = path.report(.link), link.state != .unknown { physicalConnected = link.state == .ok }
+            switch (path.verdict.state, path.verdict.layer) {
+            case (.ok, _), (.failed, .exit?): phase = .available
+            case (.failed, .link?): phase = .disconnected
+            case (.failed, .captive?), (.failed, .internet?): phase = .unavailable
+            case (.failed, nil), (.unknown, _): phase = confirming
+            }
+        case .legacy(let connectivity):
+            switch connectivity.state {
+            case "offline": physicalConnected = false; phase = .disconnected
+            case "online": physicalConnected = true; phase = .available
+            case "connected": physicalConnected = true; phase = confirming
+            default: phase = .unknown
+            }
+        case .silent:
+            phase = physicalConnected.map { $0 ? .available : .disconnected } ?? .unknown
+        }
+    }
+
+    /// The core stopped: the app's own check decides again (until stage 3), from the link.
+    mutating func coreStopped() {
+        guard core != nil else { return }
+        core = nil
+        failures = 0
+        phase = physicalConnected == false ? .disconnected : .unknown
     }
 
     mutating func beginCheck() {
-        if phase == .unknown { phase = .checking }
+        if core == nil, phase == .unknown { phase = .checking }
     }
 
     mutating func invalidateEvidence() {
         failures = 0
-        if phase == .checking { phase = .unknown }
+        if core == nil, phase == .checking { phase = .unknown }
     }
 
-    /// Two failed rounds, each checking independent endpoints, avoid declaring an
-    /// outage because one site failed. One successful check establishes recovery.
-    @discardableResult mutating func receive(success: Bool) -> Bool {
-        guard physicalConnected != false else { return false }
-        let recovering = needsAttention
-        if success { phase = .available; failures = 0; return recovering }
+    /// The app's own check, only while no core runs. Two failed rounds, each checking
+    /// independent endpoints, avoid declaring an outage because one site failed.
+    mutating func receive(success: Bool) {
+        guard core == nil, physicalConnected != false else { return }
+        if success { phase = .available; failures = 0; return }
         failures = min(failures + 1, 2)
         if failures >= 2 { phase = .unavailable }
-        return false
     }
 }
 
@@ -150,16 +202,23 @@ extension Core {
     }
 
     /// Only the real app opts in. Tests and screenshot cores never start probes.
+    /// While the core runs this only reads its verdict again (in case the event stream is
+    /// down); the core decides when to probe. The app's own check runs only without a core.
     func startNetworkHealthMonitoring() {
         guard networkHealthEligible, networkHealthTask == nil else { return }
         networkHealthTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                if !networkHealthSleeping { await checkNetworkHealth() }
+                if !networkHealthSleeping { await pollNetworkHealth() }
                 do { try await Task.sleep(for: .seconds(networkHealth.needsAttention || networkHealth.failures > 0 ? 5 : 15)) }
                 catch { return }
             }
         }
+    }
+
+    func pollNetworkHealth(probe: (String?) async -> Bool = { await NetworkHealthProbe.check(proxy: $0) }) async {
+        if state == .running, let api { await refreshCoreNetwork(api) }
+        else { await checkNetworkHealth(probe: probe) }
     }
 
     func stopNetworkHealthMonitoring() {
@@ -172,28 +231,70 @@ extension Core {
         networkHealth.invalidateEvidence()
     }
 
+    /// The network's conclusion in words, with its evidence and source: the one model every
+    /// page reads (stage 2b). The core's verdict while it runs; otherwise only the link.
+    var networkVerdict: NetworkVerdictPresentation {
+        NetworkVerdictPresentation.make(running: state == .running, path: corePath, connectivity: coreConnectivity,
+                                        link: networkHealth.physicalConnected)
+    }
+
     /// The running core is authoritative. A failed request keeps the last reading;
     /// the epoch includes the control generation so replacement cores cannot look stale.
     func refreshCoreNetwork(_ api: APIClient) async {
         let control = controlGeneration, path = configPath
         guard let status = try? await api.status(), !Task.isCancelled,
               controlGeneration == control, configPath == path, state == .running else { return }
-        if status.connectivity == nil { coreConnectivity = nil; coreNetworkEpoch = nil }
-        else { receiveCoreConnectivity(status.connectivity) }
+        receiveCoreNetwork(connectivity: status.connectivity, path: status.path)
     }
 
-    func receiveCoreConnectivity(_ reading: CoreConnectivity?) {
-        guard let reading else { return }
-        let next = CoreNetworkEpoch(control: controlGeneration, generation: reading.generation)
-        guard next.accepts(after: coreNetworkEpoch) else { return }
-        let changed = next.changed(from: coreNetworkEpoch)
-        coreNetworkEpoch = next
-        coreConnectivity = reading
-        if reading.state != "unknown" { physicalNetworkAvailabilityChanged(reading.state != "offline") }
-        if changed {
-            networkEnvironmentChanged()
-            networkChangedForGuard()
+    /// A `connectivity` event: its path is applied at once; the gate fields come with the
+    /// next status reading.
+    func receiveCoreNetworkEvent(_ event: CoreConnectivityEvent) {
+        guard let path = event.path else { return }
+        receiveCoreNetwork(connectivity: coreConnectivity, path: path)
+    }
+
+    /// The core's reading. Takeover recovery and the guard's recheck follow a change of the
+    /// network's generation only (design rule 6), never a layer's result: a check that starts
+    /// to succeed again is not a new network.
+    func receiveCoreNetwork(connectivity: CoreConnectivity?, path: CoreNetworkPath?) {
+        var changed = false
+        if let generation = path?.generation ?? connectivity?.generation {
+            let next = CoreNetworkEpoch(control: controlGeneration, generation: generation)
+            guard next.accepts(after: coreNetworkEpoch) else { return }
+            changed = next.changed(from: coreNetworkEpoch)
+            coreNetworkEpoch = next
+        } else {
+            coreNetworkEpoch = nil
         }
+        coreConnectivity = connectivity
+        let exitBefore = corePath?.verdict
+        corePath = path
+        if !networkHealthSleeping {
+            let before = networkHealth, announced = networkHealthAnnounced
+            networkHealth.receive(core: path.map { .path($0) } ?? connectivity.map { .legacy($0) } ?? .silent)
+            publishNetworkHealthChange(from: before)
+            // The network or the exit came back on the same network: the guard's exits are
+            // checked again (“网络已恢复，正在重新验证守护出口” when that notice went out).
+            // Never takeover recovery: that follows a new generation only.
+            let networkBack = before.needsAttention && networkHealth.phase == .available
+            let exitBack = exitBefore == .init(layer: .exit, state: .failed) && path?.verdict.state == .ok
+            if !changed, networkBack || exitBack { networkRecovered(announce: !announced) }
+        }
+        if changed { networkGenerationChanged() }
+    }
+
+    /// A new network under this Mac (the core's generation): takeover recovery and the guard.
+    func networkGenerationChanged() {
+        if let override = networkReactionOverride { override(.newGeneration); return }
+        networkEnvironmentChanged()
+        networkChangedForGuard()
+    }
+
+    /// The network or the exit works again on the same network: only the guard rechecks.
+    func networkRecovered(announce: Bool) {
+        if let override = networkReactionOverride { override(.recovered); return }
+        networkChangedForGuard(announce: announce)
     }
 
     func hasPrimaryNetworkService() async -> Bool {
@@ -209,32 +310,41 @@ extension Core {
         publishNetworkHealthChange(from: before)
     }
 
+    /// “重新检测”. While the core runs it asks the core to check the path again
+    /// (`POST /v1/network/check`); the results come back as `connectivity` events. Without a
+    /// core, the app's own check (until stage 3). Neither ever starts takeover recovery.
     func checkNetworkHealth(probe: (String?) async -> Bool = { await NetworkHealthProbe.check(proxy: $0) }) async {
+        if state == .running {
+            guard let api else { return }
+            await requestNetworkCheck { try await api.checkNetwork() }
+            return
+        }
+        if networkHealth.core != nil {
+            let before = networkHealth
+            corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
+            networkHealth.coreStopped()
+            publishNetworkHealthChange(from: before)
+        }
         guard !Task.isCancelled, !networkHealthSleeping, networkHealth.physicalConnected != false, !networkHealthChecking else { return }
         let context = connectivityContext, revision = networkHealthRevision
         networkHealthChecking = true
         defer { networkHealthChecking = false }
-        // While the core says the network has not settled (just woke, interface coming up),
-        // a failed probe says nothing: wait for it instead of counting failures.
-        if state == .running, let api {
-            await refreshCoreNetwork(api)
-            guard !Task.isCancelled, revision == networkHealthRevision, !networkHealthSleeping else { return }
-            if let connectivity = coreConnectivity, !connectivity.settled { return }
-        } else {
-            coreConnectivity = nil
-        }
         networkHealth.beginCheck()
         let success = await probe(context.proxy)
         guard !Task.isCancelled, revision == networkHealthRevision, context == connectivityContext, !networkHealthSleeping else { return }
         let before = networkHealth
-        let recovered = networkHealth.receive(success: success)
+        networkHealth.receive(success: success)
         publishNetworkHealthChange(from: before)
-        if recovered, state == .running {
-            // Recheck the actual exits before their traffic can resume. This
-            // never lifts the kill switch or changes a routing rule.
-            networkEnvironmentChanged()
-            networkChangedForGuard(announce: !networkHealthAnnounced)
-        }
+    }
+
+    /// Asks the core for a new check and applies the path it answers with.
+    func requestNetworkCheck(_ check: () async throws -> CoreNetworkPath) async {
+        guard !networkHealthChecking, !networkHealthSleeping else { return }
+        let control = controlGeneration
+        networkHealthChecking = true
+        defer { networkHealthChecking = false }
+        guard let path = try? await check(), !Task.isCancelled, controlGeneration == control else { return }
+        receiveCoreNetwork(connectivity: coreConnectivity, path: path)
     }
 
     /// One notice per outage, and none for a network that comes back within its grace
@@ -265,11 +375,18 @@ extension Core {
     func networkReadyForBackground() async -> Bool {
         guard !networkHealthSleeping else { return false }
         if state == .running, let api, let connectivity = (try? await api.status())?.connectivity {
-            coreConnectivity = connectivity
-            return connectivity.settled && connectivity.darkWake != true
+            return Self.coreAllowsBackground(connectivity)
         }
         return NetworkNoticeGrace.backgroundMayRun(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) },
                                                    physicalConnected: networkHealth.physicalConnected)
+    }
+}
+
+extension Core {
+    /// The core's background gate: `ready` (closed by a login page or an outage too), or
+    /// `settled` from a core older than the path; never in a dark wake.
+    nonisolated static func coreAllowsBackground(_ connectivity: CoreConnectivity) -> Bool {
+        (connectivity.ready ?? connectivity.settled) && connectivity.darkWake != true
     }
 }
 
