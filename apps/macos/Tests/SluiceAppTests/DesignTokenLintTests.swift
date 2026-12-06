@@ -508,4 +508,110 @@ final class DesignTokenLintTests: XCTestCase {
         }
         XCTAssertEqual(repeated, [], "write each key once in en.lproj/Localizable.strings")
     }
+
+    // MARK: Colour meanings and number formats (docs/design-system.md 6.4 and 6.7)
+
+    /// The verdict colours (green, orange, red) say only how a check came out, and come only
+    /// from `Verdict.color`: a view maps what an owner decided to a `Verdict`. Written anywhere
+    /// else they drift into policy actions (REJECT red, DIRECT green), counts and settings, where
+    /// a red dot reads as "this rule is broken" (review 2026-12-05).
+    func testVerdictColorsComeFromVerdict() throws {
+        try assertOnlyRegistered(
+            check: "判定色", pattern: #"DS\.(ok|warn|warnFill|fail)\b"#,
+            owners: [("ActivityOverview.swift", "enum Verdict")],
+            why: "take the colour from Verdict(...).color (design-system.md 6.4)")
+    }
+
+    /// The accent marks selection, a switch that is on, a link and input focus, and nothing
+    /// else: not a label ("默认出口"), an ordinary icon (a group's document icon), a capsule
+    /// (the chain's last "HK"), a count or a chart series. System controls take it through
+    /// `.tint(DS.accent)`; the shared styles own the rest.
+    func testAccentStaysOnSelectionSwitchesAndLinks() throws {
+        try assertOnlyRegistered(
+            check: "强调色", pattern: #"DS\.(accent|accentSolid|accentWash|accentGradient)\b|Color\.accentColor"#,
+            owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue"), ("DesignSystem.swift", "struct InlineLinkStyle")],
+            exempt: #"\.tint\(DS\.accent\)"#,
+            why: "the accent is for selection, switches and links only (design-system.md 6.4)")
+    }
+
+    /// Dates, durations, bytes, percentages and big numbers are written one way across the
+    /// app, by `DisplayFormat` in the interface language (design-system.md 6.7). A view that
+    /// formats on its own picks the system region instead ("更新于：11/20, 2:58 PM" on a Chinese
+    /// page) or its own digits ("0.00 M" for no tokens).
+    func testNumbersAndDatesAreFormattedInOnePlace() throws {
+        try assertOnlyRegistered(
+            check: "格式",
+            pattern: #"(?<![A-Za-z0-9])DateFormatter\(\)|RelativeDateTimeFormatter|ByteCountFormatter|NumberFormatter|DateComponentsFormatter|MeasurementFormatter|\.formatted\(|Text\(.*,\s*(format|style):|String\(format:.*%[0-9]*\.?[0-9]*f|\\\([^"]*\) ms\b"#,
+            owners: [("DisplayFormat.swift", ""), ("RateUnitFormatter.swift", "")],
+            folders: ["SluiceApp", "SluiceMenuKit", "SluiceMenuBar"],
+            why: "format numbers and dates with DisplayFormat (design-system.md 6.7)")
+    }
+
+    /// Counts each file's matches outside its owners and compares them with the backlog in
+    /// `docs/design-notes.md` ("颜色与格式的待整改名单"): a file over its count has a new use and
+    /// fails; a file under it has been cleaned up and its row must come down too, so the list
+    /// stays the true backlog and only shrinks.
+    private func assertOnlyRegistered(check: String, pattern: String, owners: [(file: String, block: String)],
+                                      exempt: String? = nil, folders: [String] = ["SluiceApp"], why: String) throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+        let notes = try String(contentsOf: root.appendingPathComponent("docs/design-notes.md"), encoding: .utf8)
+        let section = notes.components(separatedBy: "#### 颜色与格式的待整改名单").dropFirst().first?
+            .components(separatedBy: "\n### ").first ?? ""
+        XCTAssertFalse(section.isEmpty, "the backlog table in docs/design-notes.md was not found")
+        let row = try NSRegularExpression(pattern: #"^\| \#(check) \| `([^`]+)` \| ([0-9]+) \|"#, options: .anchorsMatchLines)
+        var registered: [String: Int] = [:]
+        for match in row.matches(in: section, range: NSRange(section.startIndex..., in: section)) {
+            let ns = section as NSString
+            registered[ns.substring(with: match.range(at: 1)), default: 0] += Int(ns.substring(with: match.range(at: 2))) ?? 0
+        }
+        let regex = try NSRegularExpression(pattern: pattern)
+        let skip = try exempt.map { try NSRegularExpression(pattern: $0) }
+        // Lines that define a token (`static let ok = …`) are the palette, not a use of it.
+        let definition = try NSRegularExpression(pattern: #"^\s*(?:private |fileprivate )?static (?:let|var) \w+(?:: [\w<>]+)? = "#)
+        var found: [String: [String]] = [:]
+        for folder in folders {
+            let directory = root.appendingPathComponent("apps/macos/Sources/\(folder)")
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "swift" }
+            for file in files {
+                let name = file.lastPathComponent
+                let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+                var owned = IndexSet()
+                for owner in owners where owner.file == name {
+                    owned.formUnion(owner.block.isEmpty ? IndexSet(integersIn: 0..<lines.count) : Self.block(owner.block, in: lines))
+                }
+                for (number, line) in lines.enumerated() where !owned.contains(number) {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("///") else { continue }
+                    var text = line
+                    if let skip { text = skip.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "") }
+                    if definition.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { continue }
+                    let hits = regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+                    if hits > 0 { found[name, default: []].append(contentsOf: Array(repeating: "\(name):\(number + 1)", count: hits)) }
+                }
+            }
+        }
+        var problems: [String] = []
+        for (file, uses) in found.sorted(by: { $0.key < $1.key }) where uses.count > registered[file, default: 0] {
+            problems.append("\(file): \(uses.count) uses, \(registered[file, default: 0]) registered — new: \(uses.joined(separator: ", "))")
+        }
+        for (file, count) in registered.sorted(by: { $0.key < $1.key }) where found[file, default: []].count < count {
+            problems.append("\(file): \(count) registered, \(found[file, default: []].count) left — lower the row in docs/design-notes.md")
+        }
+        XCTAssertEqual(problems, [], "\(check): \(why)")
+    }
+
+    /// The lines of a declaration's body, from the line that starts with `declaration` to its
+    /// closing brace.
+    private static func block(_ declaration: String, in lines: [String]) -> IndexSet {
+        guard let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(declaration) }) else { return [] }
+        var depth = 0, opened = false
+        for index in start..<lines.count {
+            for character in lines[index] {
+                if character == "{" { depth += 1; opened = true } else if character == "}" { depth -= 1 }
+            }
+            if opened && depth <= 0 { return IndexSet(integersIn: start...index) }
+        }
+        return IndexSet(integersIn: start..<lines.count)
+    }
 }

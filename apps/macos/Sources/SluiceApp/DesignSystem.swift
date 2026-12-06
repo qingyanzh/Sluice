@@ -127,9 +127,9 @@ enum DS {
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// State colour grammar. Blue (accent) is action, selection, current page and proxy
-    /// traffic; green is confirmed working or direct; orange is attention; red is failure
-    /// or reject; grey is off, unconfigured or no data.
+    /// Verdict colours (docs/design-system.md 6.4): green, orange and red say only how a check
+    /// came out, and views take them through `Verdict.color`, never by name. The accent marks
+    /// selection, a switch that is on and a link; grey is off, unconfigured or no data.
     static let ok = dynamic(light: hex(0x1B7A4E), dark: hex(0x68C894), vivid: (hex(0x0E9E5E), hex(0x5BD4A0)))
     static let warningColor = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0xF1 / 255, green: 0xB8 / 255, blue: 0x66 / 255, alpha: 1) :
@@ -152,7 +152,8 @@ enum DS {
     static let quotaTrack = Color.primary.opacity(0.08)
 
     /// The quota scale, by what is left: the accent blue from 40%, red below, darkening slightly
-    /// as the quota runs out. Subscription traffic uses the same line (red once less than 40% of
+    /// as the quota runs out. Kept as it is by the user's choice on 2026-12-05 (docs/design-system.md
+    /// 6.4): the one place a quota threshold is set. Subscription traffic uses the same line (red once less than 40% of
     /// the plan is left, i.e. more than 60% used).
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))

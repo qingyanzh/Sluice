@@ -1,0 +1,111 @@
+import Foundation
+import SluiceMenuKit
+import XCTest
+
+/// The table in `docs/design-system.md` 6.7 ("数字与时间的写法"), both language columns, with a
+/// fixed clock, time zone and locale so the result never depends on the machine running it.
+final class DisplayFormatTests: XCTestCase {
+    private var savedLocale = DisplayFormat.locale
+    private var savedZone = DisplayFormat.timeZone
+    private let zone = TimeZone(identifier: "Asia/Shanghai")!
+    private lazy var now = at("2026-11-20T20:00:00")
+
+    override func setUp() { savedLocale = DisplayFormat.locale; savedZone = DisplayFormat.timeZone; DisplayFormat.timeZone = zone }
+    override func tearDown() { DisplayFormat.locale = savedLocale; DisplayFormat.timeZone = savedZone }
+
+    private func at(_ local: String) -> Date {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime, .withDashSeparatorInDate]
+        parser.timeZone = zone
+        return parser.date(from: local)!
+    }
+    private func chinese() { DisplayFormat.locale = Locale(identifier: "zh-Hans") }
+    private func english() { DisplayFormat.locale = Locale(identifier: "en_US") }
+
+    func testDatesFollowTheInterfaceLanguageNotTheSystemRegion() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.date(at("2026-11-20T14:58:03"), now: now), "11月20日")
+        XCTAssertEqual(DisplayFormat.date(at("2025-03-02T09:00:00"), now: now), "2025年3月2日")
+        XCTAssertEqual(DisplayFormat.dateTime(at("2026-11-18T14:58:03"), now: now), "11月18日 14:58")
+        english()
+        XCTAssertEqual(DisplayFormat.date(at("2026-11-20T14:58:03"), now: now), "Nov 20")
+        XCTAssertEqual(DisplayFormat.date(at("2025-03-02T09:00:00"), now: now), "Mar 2, 2025")
+    }
+
+    func testPastMomentsAreTimeTodayThenYesterdayThenTheDay() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.moment(at("2026-11-20T14:58:03"), now: now), "14:58")
+        XCTAssertEqual(DisplayFormat.moment(at("2026-11-19T14:58:03"), now: now), "昨天 14:58")
+        XCTAssertEqual(DisplayFormat.moment(at("2026-11-18T14:58:03"), now: now), "11月18日 14:58")
+        english()
+        XCTAssertEqual(DisplayFormat.moment(at("2026-11-20T14:58:03"), now: now), "2:58\u{202F}PM")
+        XCTAssertEqual(DisplayFormat.moment(at("2026-11-19T14:58:03"), now: now), "Yesterday 2:58\u{202F}PM")
+    }
+
+    func testTimestampsAreTwentyFourHourInBothLanguages() {
+        for language in [chinese, english] {
+            language()
+            XCTAssertEqual(DisplayFormat.timestamp(at("2026-11-20T14:58:03")), "14:58:03")
+            XCTAssertEqual(DisplayFormat.timestamp(at("2026-11-20T04:05:06")), "04:05:06")
+        }
+    }
+
+    func testDurations() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.remaining(5400), "1小时30分钟")
+        XCTAssertEqual(DisplayFormat.remaining(3 * 86_400 + 12 * 3600), "3天12小时")
+        XCTAssertEqual(DisplayFormat.remaining(30), "不到1分钟")
+        XCTAssertEqual(DisplayFormat.remaining(nil), "—")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 850), "850 ms")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 12_400), "12.4秒")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 200_000), "3分钟20秒")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: nil), "—")
+        english()
+        XCTAssertEqual(DisplayFormat.remaining(5400), "1 hr, 30 min")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 12_400), "12.4 sec")
+        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 200_000), "3 min, 20 sec")
+    }
+
+    func testLatencyHasNoFigureWithoutAReading() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.latency(milliseconds: 120), "120 ms")
+        XCTAssertEqual(DisplayFormat.latency(milliseconds: nil), "—")
+        XCTAssertEqual(DisplayFormat.latency(milliseconds: -1), "—")
+    }
+
+    func testBytesAreBinaryAndZeroIsZero() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.bytes(0), "0")
+        XCTAssertEqual(DisplayFormat.bytes(nil), "—")
+        XCTAssertEqual(DisplayFormat.bytes(1_572_864), "1.5 MB")
+        XCTAssertEqual(DisplayFormat.bytes(100 * 1_073_741_824), "100 GB")
+        english()
+        XCTAssertEqual(DisplayFormat.bytes(300), "300 bytes")
+    }
+
+    func testPercentagesRoundTowardsWhatIsTrue() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.percent(0.076, rounding: .down), "7%")
+        XCTAssertEqual(DisplayFormat.percent(0.076, rounding: .up), "8%")
+        XCTAssertEqual(DisplayFormat.percent(0.004, rounding: .down), "<1%")
+        XCTAssertEqual(DisplayFormat.percent(0.996, rounding: .up), "99%")
+        XCTAssertEqual(DisplayFormat.percent(1, rounding: .up), "100%")
+        XCTAssertEqual(DisplayFormat.percent(0, rounding: .down), "0%")
+        XCTAssertEqual(DisplayFormat.percent(nil, rounding: .down), "—")
+    }
+
+    func testCountsAndLargeNumbers() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.count(12_345), "12,345")
+        XCTAssertEqual(DisplayFormat.large(0), "0")
+        XCTAssertEqual(DisplayFormat.large(nil), "—")
+        XCTAssertEqual(DisplayFormat.large(950), "950")
+        XCTAssertEqual(DisplayFormat.large(12_345), "12.3K")
+        XCTAssertEqual(DisplayFormat.large(9_200_000), "9.20M")
+        XCTAssertEqual(DisplayFormat.large(227_000_000), "227M")
+        XCTAssertEqual(DisplayFormat.large(999_960), "1.00M")
+        XCTAssertEqual(DisplayFormat.large(1_234_567_890), "1.23B")
+        english()
+        XCTAssertEqual(DisplayFormat.large(9_200_000), "9.20M")
+    }
+}
