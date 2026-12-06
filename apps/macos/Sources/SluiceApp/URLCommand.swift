@@ -2,7 +2,8 @@ import AppKit
 
 /// `sluice://` links, for Shortcuts ("Open URLs"), scripts and other apps:
 ///
-/// - `sluice://open/<page>`: show a page (`requests`, `policy`, `egressGuard`, …) or `dashboard`
+/// - `sluice://open/<page>`: show a page (`requests`, `policy`, `egressGuard`, `dns`, …) or `dashboard`;
+///   `extensions`, once a page, opens 设置 → 扩展 (docs/design-system.md 2, old links keep working)
 /// - `sluice://system-proxy/on|off|toggle`, `sluice://enhanced-mode/on|off|toggle`
 /// - `sluice://mode/rule|global|direct`
 /// - `sluice://profile?name=<profile>`, `sluice://select?group=<group>&node=<option>`
@@ -13,6 +14,7 @@ import AppKit
 enum URLCommand: Equatable {
     case open(Pane?)
     case dashboard
+    case settings(SettingsWindowPane)
     case systemProxy(Bool?)
     case enhancedMode(Bool?)
     case mode(OutboundMode)
@@ -45,6 +47,7 @@ enum URLCommand: Equatable {
         case "open":
             guard let argument else { return .open(nil) }
             if argument == "dashboard" { return .dashboard }
+            if argument == "extensions" { return .settings(.features) }
             return Pane.allCases.first { $0.rawValue.lowercased() == argument }.map { .open($0) }
         case "system-proxy": return onOff().map { .systemProxy($0) }
         case "enhanced-mode": return onOff().map { .enhancedMode($0) }
@@ -62,7 +65,7 @@ enum URLCommand: Equatable {
 
     /// Showing a page changes nothing; everything else does.
     var changesSomething: Bool {
-        switch self { case .open, .dashboard: false; default: true }
+        switch self { case .open, .dashboard, .settings: false; default: true }
     }
 
     /// Whether running it now would take protection away: turning the system proxy or enhanced
@@ -86,6 +89,7 @@ enum URLCommand: Equatable {
         switch self {
         case .open(let pane): return String(format: L("打开%@"), pane.map { L($0.title) } ?? "Sluice")
         case .dashboard: return L("打开面板")
+        case .settings(let section): return String(format: L("打开%@"), L("设置") + " → " + L(section.title))
         case .systemProxy(let on): return onOff(on, "系统代理")
         case .enhancedMode(let on): return onOff(on, "增强模式")
         case .mode(let mode): return String(format: L("出站模式改为%@"), L(mode.title))
@@ -101,6 +105,7 @@ enum URLCommand: Equatable {
         switch self {
         case .open(let pane): AppWindows.showPane?(pane)
         case .dashboard: AppWindows.showDashboard?()
+        case .settings(let section): AppWindows.showSettings?(section)
         case .systemProxy(let on): core.setSystemProxy(on ?? !core.displayedSystemProxyOn)
         case .enhancedMode(let on):
             let target = on ?? !core.displayedEnhancedModeOn

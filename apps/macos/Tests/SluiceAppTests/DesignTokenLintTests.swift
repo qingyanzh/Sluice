@@ -157,7 +157,9 @@ final class DesignTokenLintTests: XCTestCase {
                          // design-system.md 6.8: what keeps the system's surfaces, materials and
                          // inactive-window selection from showing.
                          "ignoresSafeArea(", "effect.isHidden", "scrollContentBackground(.hidden)",
-                         "isEmphasized: Bool { get { true }"]
+                         "isEmphasized: Bool { get { true }",
+                         // design-system.md 3.1: the sidebar table's own selection turned off.
+                         "selectionHighlightStyle = .none"]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
         let spec = try String(contentsOf: root.appendingPathComponent("docs/design-system.md"), encoding: .utf8)
         let section = spec.components(separatedBy: "#### 覆盖系统默认的登记").dropFirst().first?.components(separatedBy: "\n### ").first ?? ""

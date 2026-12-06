@@ -316,7 +316,7 @@ apps/macos/Sources/SluiceApp
 | 文件 | 符号 |
 |---|---|
 | `Views.swift` | `MainView` |
-| `AdvancedConfigWindow.swift` | `AdvancedConfigWindow` |
+| 原高级配置窗口（2026-12-06 删除，各页并入主窗口） | — |
 | `DashboardView.swift` | `DashboardView` |
 | `PolicyFlow.swift` | `PolicyFlowWindow` |
 | `AppPicker.swift` | `AppPicker` |
@@ -395,7 +395,7 @@ apps/macos/Sources/SluiceApp
 |---|---|---|
 | 直接 `.scrollIndicators(.never)` | `NodeBrowser.swift` · `NodeRegionFilter`、`NodeSourceList`；`SettingsViews.swift` · `SettingsWindow`；`EgressGuardView.swift` · `BlockFeed` | 优先恢复 automatic，解决行尾空间；**中风险** |
 | 通过 `.nestedScroll()` 隐藏 | `AppEvents.swift` · `AppEventsView`；`CommandPalette.swift` · `CommandPalette`；`DesktopCards.swift` · `AccountList`；`EgressGuardView.swift` · `AddGuardList`、`BlockFeed`、`EgressGuardEditor`；`ProfileConfigSection.swift` · `ProfileConfigSection` | 不应把“嵌套列表”自动等同“隐藏滚动条”；逐个检查可发现性；**中风险** |
-| `.scrollContentBackground(.hidden)` | `Views.swift` · `Sidebar`；`AdvancedConfigWindow.swift` · `AdvancedConfigWindow`；`DNSView.swift` · `DNSCacheView`；`DashboardView.swift` · `DashboardRequestsView`、`DashboardClientsView`；`LogsView.swift` · `glassPanelIf`；`PolicyGroupEditor.swift` · `GroupConfigSheet`；`Reports.swift` · `SendDiagnosticsSheet`；`TrafficStatsView.swift` · `TrafficStatsView`；`Components.swift` · `glassPanel` | 是明确的默认背景覆盖，但不全是问题。侧栏保留用户样式；编辑器透明可能合理；表格应核对实际底层表面；**中高风险** |
+| `.scrollContentBackground(.hidden)` | `Views.swift` · `Sidebar`；`DNSView.swift` · `DNSCacheView`；`DashboardView.swift` · `DashboardRequestsView`、`DashboardClientsView`；`LogsView.swift` · `glassPanelIf`；`PolicyGroupEditor.swift` · `GroupConfigSheet`；`Reports.swift` · `SendDiagnosticsSheet`；`TrafficStatsView.swift` · `TrafficStatsView`；`Components.swift` · `glassPanel` | 是明确的默认背景覆盖，但不全是问题。侧栏保留用户样式；编辑器透明可能合理；表格应核对实际底层表面；**中高风险** |
 
 来源：上述源码；系统依据为 **A/NSScrollView.h**、`S` 的 `scrollIndicators` 与 `scrollContentBackground`、[HIG：Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)。
 

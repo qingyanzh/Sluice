@@ -853,17 +853,17 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 强调色 | `ProxyServicePage.swift` | 1 | 胶囊或徽标 1：`ProxyServicePage.hero` |
 | 强调色 | `QuotaAlert.swift` | 3 | 胶囊或徽标 2、选中或开关 1：`QuotaChoiceStyle.makeBody` |
 | 强调色 | `SemanticColors.swift` | 3 | 状态映射 3：`Semantic.outbound`、`Semantic.ruleType`、`LogLevel.color` |
-| 强调色 | `SettingsViews.swift` | 5 | 选中或开关 3、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`SettingsWindow.row`、`AppearancePicker.body`、`AppearancePicker.window` |
+| 强调色 | `SettingsViews.swift` | 4 | 选中或开关 2、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`AppearancePicker.body`、`AppearancePicker.window` |
 | 强调色 | `Sheets.swift` | 3 | 选中或开关 2、普通图标 1：`SheetWell.edge`、`SheetPicker.well`、`SheetChoiceList.body` |
 | 强调色 | `StructuredConfigEditors.swift` | 1 | 原地文字按钮 1：`RuleConfigSheet.conditionEditor` |
 | 强调色 | `SubscriptionTraffic.swift` | 1 | 其他 1：`SubscriptionTrafficLayout.body` |
 | 强调色 | `Subscriptions.swift` | 3 | 普通图标 1、描边或光晕 1、选中或开关 1：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body` |
-| 强调色 | `Theme.swift` | 2 | 其他 1、选中或开关 1：`ThemedGlyph.body`、`SidebarGlyph.body` |
+| 强调色 | `Theme.swift` | 1 | 其他 1：`ThemedGlyph.body` |
 | 强调色 | `TokenUsageView.swift` | 1 | 选中或开关 1：`TokenUsageSection.chart` |
 | 强调色 | `TrafficStatsView.swift` | 3 | 其他 3：`TrafficStatsView.rateChart` |
 | 强调色 | `UndoToast.swift` | 1 | 原地文字按钮 1：`UndoToast.body` |
 | 强调色 | `UpdateWindow.swift` | 6 | 状态映射 2、胶囊或徽标 2、标签文字 1、圆点 1：`UpdateView.tint`、`UpdateView.badge`、`UpdateView.chip`、`UpdateView.content` |
-| 强调色 | `Views.swift` | 2 | 胶囊或徽标 2：`SidebarSelection.body` |
+| 强调色 | `Views.swift` | 2 | 选中或开关 2：`SidebarSelection.body`、`SidebarRow.body`（主窗口与设置窗口侧栏共用） |
 | 格式 | `AccountManagementComponents.swift` | 7 | 日期时间 5、百分比 2：`SavedAccountCard.body`、`SavedAccountCard.compactDate`、`QuotaBar.body`、`SavedAccountQuotaRow.body` |
 | 格式 | `AppEvents.swift` | 2 | 日期时间 2：`AppEventsView.body` |
 | 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式 2（备份文件名与失败记录的时间戳）：`ClaudeCodeSessions.stamp`、`ClaudeSessionSaveLog.failures` |

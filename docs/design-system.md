@@ -204,24 +204,21 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 | 文件或位置 | 改动 |
 | --- | --- |
-| `AdvancedConfigWindow.swift` | 删除；六页由主窗口详情区显示（`Pane.advanced` 并入 `Pane.sections` 的“高级”组）；偏好键 `advanced.pane` 不再使用，主窗口记住的页已是这六页之一时照常恢复 |
-| `Views.swift` | 侧栏改为 `List(selection:)` 加三个 `Section`；删除底部“高级配置”“面板”两行和“扩展”组；⌘ 数字只给前七页；删除打开高级配置窗口的转发（`sluiceOpenAdvanced`） |
+| `Views.swift` | 删除侧栏底部“面板”一行（随面板窗口，第二阶段） |
 | `DashboardView.swift` | 删除面板外壳 `DashboardView`；`DashboardRequestsView` 留作请求页的“最近 / 活动”视图；客户端、流量两个视图移到请求页；观察者名称改为按窗口区分（主窗口、请求窗口） |
 | `RequestsView.swift` | 视图从“最近 / 活动”两个扩到五个（3.3） |
 | `DNSView.swift`、`DNSSettingsView.swift` | 缓存视图（现在的 `compact` 分支）成为请求页“DNS”视图；DNS 设置页的“DNS 缓存”跳到请求页这个视图，不再打开面板 |
 | `LogsView.swift` | 删除只给面板用的 `compact` 分支 |
-| `SluiceApp.swift` | 删除“高级配置”“Sluice 面板”两个 `Window`；新增请求窗口；按 3.4 补主菜单（显示、配置、请求等），窗口菜单的“打开面板”（⌘D）改为文件菜单的“在新窗口打开请求”（⌥⌘R）；“测试延迟”由 ⌘T 改为 ⇧⌘T（`user-guide.md` 第 4 节“代理”菜单的快捷键说明随之改） |
-| `ExtensionsView.swift`、`SettingsViews.swift` | 账号管理与 Token 用量移到设置窗口“扩展”分类；主窗口的 `.extensions` 页删除 |
+| `SluiceApp.swift` | 删除“Sluice 面板” `Window`；新增请求窗口；按 3.4 补主菜单（显示、配置、请求等），窗口菜单的“打开面板”（⌘D）改为文件菜单的“在新窗口打开请求”（⌥⌘R）；“测试延迟”由 ⌘T 改为 ⇧⌘T（`user-guide.md` 第 4 节“代理”菜单的快捷键说明随之改） |
 | `MenuBar.swift` | “打开面板”改为“在新窗口打开请求”；新增 ChatGPT、Claude 的当前账号与切换子菜单（与桌面卡片读同一份账号数据） |
-| `CommandPalette.swift` | 页面列表跟新的侧栏（含“高级”组）；面板项改为“在新窗口打开请求” |
-| `URLCommand.swift` | 按第 2 节的兼容表处理旧链接，新增 `view` 参数 |
+| `CommandPalette.swift` | 面板项改为“在新窗口打开请求” |
+| `URLCommand.swift` | `sluice://open/dashboard` 改开请求窗口，新增 `requests?view=` 参数（第 2 节兼容表；高级六页与 `extensions` 已迁） |
 | `ConfigView.swift` | 删除 `ProfilePartsList`；配置页改成概况与模板差异（3.2） |
-| `DesktopCards.swift`、`EgressGuardView.swift` | “在面板中显示”改为“在请求页显示”，打开主窗口请求页并选中；“管理账号…”打开设置 → 扩展 |
+| `DesktopCards.swift`、`EgressGuardView.swift` | “在面板中显示”改为“在请求页显示”，打开主窗口请求页并选中 |
 | `Core.swift` | `dashboardTab`、`dashboardFocus` 改为请求页的视图与定位请求 |
-| `Components.swift` | 删除高级配置窗口的工具栏标识 |
-| 6.3 登记表 | `AdvancedConfigWindow.swift`、`DashboardView.swift` 的行随文件删除 |
-| 测试 | `CommandPaletteTests`、`URLCommandTests`、`DashboardTests`、页面快照（高级配置窗口、面板）随之改 |
-| 文档 | `user-guide.md` 第 2 节已按新结构写；`acceptance.md` 里涉及面板和高级配置窗口的用例随实现改 |
+| 6.3 登记表 | `DashboardView.swift` 的行随文件删除 |
+| 测试 | `CommandPaletteTests`、`URLCommandTests`、`DashboardTests`、面板的页面快照随之改 |
+| 文档 | `acceptance.md` 里涉及面板的用例随实现改 |
 
 ### 3.6 已定的取舍（用户 2026-12-05）
 
@@ -318,7 +315,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 系统自己画的效果（滚动边缘、工具栏的底、滚动条）默认交给系统。
 确实要覆盖的，在这张表里一行写一种写法和所在文件，并写明理由；`DesignTokenLintTests.testSystemDefaultOverridesAreRegistered` 查源码，没登记的覆盖和已经不存在的登记都会失败。
-受检查的写法：`scrollEdgeEffectStyle(`、`scrollEdgeEffectHidden(`、`preferredScrollEdgeEffectStyle`、`NSScrollEdgeEffectStyle`、`toolbarBackgroundVisibility(`、`scrollerStyle =`，以及 6.8 里能从源码搜出的 `ignoresSafeArea(`、`effect.isHidden`（隐藏系统材质）、`scrollContentBackground(.hidden)`、`isEmphasized: Bool { get { true }`。
+受检查的写法：`scrollEdgeEffectStyle(`、`scrollEdgeEffectHidden(`、`preferredScrollEdgeEffectStyle`、`NSScrollEdgeEffectStyle`、`toolbarBackgroundVisibility(`、`scrollerStyle =`、`selectionHighlightStyle = .none`，以及 6.8 里能从源码搜出的 `ignoresSafeArea(`、`effect.isHidden`（隐藏系统材质）、`scrollContentBackground(.hidden)`、`isEmphasized: Bool { get { true }`。
 另有两条不许登记、一处也不许出现的检查：主窗口页面容器的 `.clipped(`（`testMainWindowPagesAreNotClippedAtTheToolbar`），`NSTableHeaderCell` 子类覆写 `draw(withFrame:)`/`highlight` 或自定表头高度（`testTableHeadersAreDrawnByTheSystem`）。
 标“待整改”的行是 12-05 登记时已有的命中，按 6.8 的类别和 `development.md` 的当前页面队列逐页去掉，去掉后删行。
 
@@ -326,7 +323,6 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | --- | --- | --- |
 | `toolbarBackgroundVisibility(` | `Components.swift` | `hidingSystemToolbarTitle()`：页面自己画标题，工具栏不画底带，标题栏和页面连成一面。待复核：同时去掉了系统在滚动内容上方垫的工具栏背景（Apple 规范研究报告 5.1，见 `development.md` 待办） |
 | `scrollerStyle =` | `Components.swift` | `OverlayScrollerHost`：接了鼠标也用叠加滚动条，不让常显滚动条在页面侧边画灰轨。待复核：盖过了用户在系统设置里选的“显示滚动条”（同上） |
-| `ignoresSafeArea(` | `AdvancedConfigWindow.swift` | 侧栏洗色与 `Backdrop` 铺进标题栏。窗口按 3.5 删除时随文件去掉 |
 | `ignoresSafeArea(` | `CommandPalette.swift` | 命令面板的浅遮罩铺满窗口，点遮罩关闭；是临时覆盖层，不挡系统表面 |
 | `ignoresSafeArea(` | `Components.swift` | `Backdrop` 整窗不透明底。待整改（第 2 类） |
 | `ignoresSafeArea(` | `NewProfileSheet.swift` | 弹框自铺 `DS.sheet` 底。待整改（第 4 类） |
@@ -335,7 +331,6 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | `ignoresSafeArea(` | `Views.swift` | 主窗口侧栏洗色（侧栏样子按第 7 节保留）与详情栏 `Backdrop`。待整改（第 2 类，侧栏洗色单独复核） |
 | `effect.isHidden` | `Components.swift` | `WindowGlass` 遍历隐藏弹框的系统材质。待整改（第 2 类） |
 | `scrollContentBackground(.hidden)` | `ActivityView.swift` | 活动页宽窗两栏：每栏一张按内容定高的分组表单放进同一个滚动视图，表单自带底会在矮的一栏下留灰块，改由滚动视图铺窗口底色。待复核：系统没有并排分组的容器 |
-| `scrollContentBackground(.hidden)` | `AdvancedConfigWindow.swift` | 侧栏列表去掉系统底换洗色。窗口按 3.5 删除时随文件去掉 |
 | `scrollContentBackground(.hidden)` | `Components.swift` | `glassPanel()` 玻璃容器里的表格与列表。待整改（表格页铺满后不再需要） |
 | `scrollContentBackground(.hidden)` | `DashboardView.swift` | 请求表与客户端表（3.5 迁到请求页）。待整改（表格铺满内容区，用系统底） |
 | `scrollContentBackground(.hidden)` | `DNSView.swift` | DNS 表。待整改（同上） |
@@ -343,7 +338,8 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | `scrollContentBackground(.hidden)` | `PolicyGroupEditor.swift` | 策略组成员列表。待整改（第 4 类） |
 | `scrollContentBackground(.hidden)` | `Reports.swift` | `TextEditor` 去底放进自绘输入框 `sheetWell`。待整改（第 5 类） |
 | `scrollContentBackground(.hidden)` | `TrafficStatsView.swift` | 策略流量表。待整改 |
-| `scrollContentBackground(.hidden)` | `Views.swift` | 主窗口侧栏列表，侧栏样子按第 7 节保留 |
+| `scrollContentBackground(.hidden)` | `Views.swift` | 侧栏列表（`SidebarList`，主窗口与设置窗口共用），侧栏样子按第 7 节保留 |
+| `selectionHighlightStyle = .none` | `Views.swift` | `SidebarTableHighlight`：关掉侧栏 `List` 背后系统表格的选中底，只留第 7 节的自绘选中（3.1 实验结论）。依赖 SwiftUI 用 `NSTableView` 画侧栏列表，`SidebarTableTests` 找不到表即失败，升级 Xcode 或系统大版本后跑一次。退出条件：SwiftUI 提供不画列表选中底的公开接口，或用户改为接受系统选中底 |
 | `isEmphasized: Bool { get { true }` | `NativeLogTable.swift` | `LogRowView` 恒为强调，窗口失焦时选中行仍是蓝底白字。待整改（第 3 类） |
 
 ### 6.4 颜色的含义（全应用只有这一套）
