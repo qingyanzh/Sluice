@@ -201,7 +201,7 @@
 | 活动页信号块 `ActivityOverview.swift:121-129、290、310-318` | `phase.signal` 与停机时 `physicalConnected` | `signal` 与 `severity`；停机时下方注 `originText` |
 | 通知列表“当前”项 `AppEvents.swift:368-374` | `needsAttention`、`networkHealth.title`、按钮调 `checkNetworkHealth` | 条件 `networkDown`；标题 `title`；说明 `basis`（证据与来源）；按钮仍调 `checkNetworkHealth`（已改为请内核重测） |
 | 通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkHealth.swift` `publishNetworkHealthChange` | `needsAttention` 与 `networkHealth.title` | 以 `networkDown` 判定，标题用 `title`；`captive` 另一条“需要网页认证”；说明按设计“副本”表 |
-| 侧栏 `ProfileSwitcher.swift:75-87` | `needsAttention`，网络已断开 / 等待联网 | `networkDown` 时 `title`；出口异常走节点问题写法 |
+| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时的系统结论在提示和读屏注明“系统报告，Sluice 未运行”（这一行放不下） |
 | 守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518` | `needsAttention` | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
 | 守护复检前提 `EgressGuard.swift:1201` | `!needsAttention` | `!networkDown`（确认中可以复检时再定） |
 | 守护拦截记录 `EgressGuardView.swift:587、653、784` | `needsAttention`，“等待联网，未验证的连接继续暂停” | `networkDown`；文字用 `waitingTitle` |
@@ -845,7 +845,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `PolicyGroupSection.swift` | 9 | 视图里判定 9：`GroupSection.body`、`PolicyGroupCard.body`、`PolicyGroupRow.countsTone`、`GroupMemberRow.body` |
 | 判定色 | `ProblemNotice.swift` | 3 | 视图里判定 3：`ProblemNoticeView.header`、`ProblemNoticeView.remedy`、`ProblemNoticeView.details` |
 | 判定色 | `ProfileHistory.swift` | 4 | 视图里判定 4：`ChangeCount.body`、`DiffLine.body` |
-| 判定色 | `ProfileSwitcher.swift` | 1 | 视图里判定 1：`ProfileSwitcher.body` |
 | 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
 | 判定色 | `QuotaAlert.swift` | 3 | 视图里判定 3：`QuotaAlertNotice.body`、`QuotaAlertEditor.body` |
 | 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |

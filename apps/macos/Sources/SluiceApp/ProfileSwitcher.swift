@@ -56,6 +56,64 @@ struct ProfileBadge: View {
     }
 }
 
+/// The sidebar's state line under the profile name (docs/design-notes.md, “网络结论的归属”,
+/// stage 2b): words from the network's one verdict (`NetworkVerdictPresentation`), never a
+/// conclusion of its own. Layers 1–3 down: 等待联网 / 需要网页认证 / 外网不通 (warning). The
+/// fallback route's node broken: 出口异常 (red); a node problem, not the network's. Otherwise
+/// Sluice's own state. A conclusion from the system's link report while Sluice is not
+/// running says so (`note`).
+struct ProfileStatus: Equatable {
+    let text: String
+    let tone: Color
+    /// The words' colour: the line stays quiet unless the exit is broken.
+    let textTone: Color
+    /// Where a network conclusion comes from, when it is not the core's own (help, VoiceOver).
+    let note: String?
+
+    init(text: String, tone: Color, textTone: Color = DS.ink3, note: String? = nil) {
+        self.text = text; self.tone = tone; self.textTone = textTone; self.note = note
+    }
+
+    init(verdict: NetworkVerdictPresentation, coreState: Core.State) {
+        if verdict.networkDown, let waiting = verdict.waitingTitle {
+            text = waiting
+            tone = Verdict.attention.color
+            textTone = DS.ink3
+            note = verdict.origin == .core ? nil : verdict.originText
+        } else if verdict.severity == .exitProblem {
+            text = verdict.title
+            tone = Verdict.problem.color
+            textTone = Verdict.problem.color
+            note = verdict.exitDetail
+        } else {
+            text = L(coreState.label)
+            tone = coreState.tone
+            textTone = DS.ink3
+            note = nil
+        }
+    }
+}
+
+/// The line under the profile name: a dot, the state, then the profile's kind when it fits.
+struct ProfileStatusLine: View {
+    let status: ProfileStatus
+    let kind: ProfileKind
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(status.tone).frame(width: 6, height: 6)
+            // The state with the profile's kind when both fit; the state alone in a narrow
+            // sidebar (the badge already shows the kind), never a cut word.
+            // Only the state takes a verdict colour; the profile's kind stays quiet.
+            ViewThatFits(in: .horizontal) {
+                (Text(status.text).foregroundColor(status.textTone) + Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))
+                    .lineLimit(1).fixedSize()
+                Text(status.text).foregroundColor(status.textTone).lineLimit(1)
+            }
+            .font(DS.footnote)
+        }
+    }
+}
+
 /// The top of the sidebar: which profile every page shows. Drawn like a navigation row
 /// (no box of its own), opening a list of the profiles with their kinds, plus new and manage.
 struct ProfileSwitcher: View {
@@ -70,12 +128,8 @@ struct ProfileSwitcher: View {
     private var active: String { core.activeProfileName ?? core.profileNames.first ?? "" }
     private var kind: ProfileKind { core.profileKinds[active] ?? .custom }
     /// "运行中 · 智能": the state Sluice is in, then the profile's kind.
-    private var statusLine: String { stateText + " · " + kind.shortTitle }
-    private var stateText: String {
-        core.networkHealth.needsAttention
-            ? L(core.networkHealth.phase == .disconnected ? "网络已断开" : "等待联网")
-            : L(core.displayedCoreState.label)
-    }
+    private var statusLine: String { status.text + " · " + kind.shortTitle }
+    private var status: ProfileStatus { ProfileStatus(verdict: core.networkVerdict, coreState: core.displayedCoreState) }
 
     var body: some View {
         Button { open.toggle() } label: {
@@ -83,20 +137,7 @@ struct ProfileSwitcher: View {
                 ProfileBadge(kind: kind)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(active).font(DS.navigationSelected).lineLimit(1).foregroundStyle(DS.ink)
-                    HStack(spacing: 4) {
-                        if core.networkHealth.needsAttention {
-                            Circle().fill(DS.warn).frame(width: 6, height: 6)
-                        } else {
-                            Circle().fill(core.displayedCoreState.tone).frame(width: 6, height: 6)
-                        }
-                        // The state with the profile's kind when both fit; the state alone in a
-                        // narrow sidebar (the badge already shows the kind), never a cut word.
-                        ViewThatFits(in: .horizontal) {
-                            Text(statusLine).lineLimit(1).fixedSize()
-                            Text(stateText).lineLimit(1)
-                        }
-                        .font(DS.footnote).foregroundStyle(DS.ink3)
-                    }
+                    ProfileStatusLine(status: status, kind: kind)
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 4)
@@ -118,8 +159,8 @@ struct ProfileSwitcher: View {
         }
         .buttonStyle(PressableStyle())
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside } }
-        .accessibilityLabel("当前配置：\(active)，\(kind.caption)，\(statusLine)")
-        .appHelp("当前配置决定策略组和规则，节点由所有配置共用。点按可切换、新建或管理配置")
+        .accessibilityLabel("当前配置：\(active)，\(kind.caption)，\(statusLine)" + (status.note.map { "，" + $0 } ?? ""))
+        .appHelp((status.note.map { $0 + "\n" } ?? "") + L("当前配置决定策略组和规则，节点由所有配置共用。点按可切换、新建或管理配置"))
         .solidPopover(isPresented: $open, arrowEdge: .bottom) { list }
         .onChange(of: core.requestedProfileSheet) { _, request in
             guard let request else { return }
