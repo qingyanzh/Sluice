@@ -4,11 +4,11 @@ import SwiftUI
 
 /// The phase the pages read today (stage 2b moves them to `NetworkVerdictPresentation`).
 /// While the core runs, the phase is its verdict and nothing else: layers 1–3 failing are the
-/// network's problems, a failed exit is not (it is the node's). The app's own HTTP check only
-/// speaks while no core runs, until stage 3 removes it.
+/// network's problems, a failed exit is not (it is the node's). Without a core the app has no
+/// verdict of its own: the phase is the system's link report (NWPath) and nothing more.
 struct NetworkHealth: Equatable {
     enum Phase { case unknown, checking, available, disconnected, unavailable, recovering }
-    /// What decides the phase while the core runs. nil: no core; the app's check decides.
+    /// What decides the phase while the core runs. nil: no core; the system's link decides.
     enum CoreReading: Equatable {
         case path(CoreNetworkPath)
         /// A core older than the path: its `connectivity` states the link only.
@@ -18,7 +18,6 @@ struct NetworkHealth: Equatable {
     }
     private(set) var phase: Phase = .unknown
     private(set) var physicalConnected: Bool?
-    private(set) var failures = 0
     private(set) var core: CoreReading?
 
     var needsAttention: Bool { [.disconnected, .unavailable, .recovering].contains(phase) }
@@ -32,18 +31,14 @@ struct NetworkHealth: Equatable {
         }
     }
 
+    /// The link alone: no core, or a core that reports nothing about the network.
+    private var linkPhase: Phase { physicalConnected.map { $0 ? .available : .disconnected } ?? .unknown }
+
     /// The system's link report (NWPath): the whole story only without a core reading.
     mutating func physicalPath(_ connected: Bool) {
-        if case .path = core { return }   // the core's link layer speaks for the link
-        if case .legacy = core { return }
-        let wasDisconnected = physicalConnected == false
-        physicalConnected = connected
         switch core {
-        case .path, .legacy: return
-        case .silent: phase = connected ? .available : .disconnected
-        case nil:
-            if !connected { phase = .disconnected; failures = 0 }
-            else if wasDisconnected { phase = .recovering; failures = 0 }
+        case .path, .legacy: return   // the core's link layer speaks for the link
+        case .silent, nil: physicalConnected = connected; phase = linkPhase
         }
     }
 
@@ -51,7 +46,6 @@ struct NetworkHealth: Equatable {
     /// layer; a layer still being proven after an outage keeps “recovering”.
     mutating func receive(core reading: CoreReading) {
         core = reading
-        failures = 0
         let confirming: Phase = needsAttention ? .recovering : .checking
         switch reading {
         case .path(let path):
@@ -70,34 +64,15 @@ struct NetworkHealth: Equatable {
             default: phase = .unknown
             }
         case .silent:
-            phase = physicalConnected.map { $0 ? .available : .disconnected } ?? .unknown
+            phase = linkPhase
         }
     }
 
-    /// The core stopped: the app's own check decides again (until stage 3), from the link.
+    /// The core stopped: only the link is left (design decision 3).
     mutating func coreStopped() {
         guard core != nil else { return }
         core = nil
-        failures = 0
-        phase = physicalConnected == false ? .disconnected : .unknown
-    }
-
-    mutating func beginCheck() {
-        if core == nil, phase == .unknown { phase = .checking }
-    }
-
-    mutating func invalidateEvidence() {
-        failures = 0
-        if core == nil, phase == .checking { phase = .unknown }
-    }
-
-    /// The app's own check, only while no core runs. Two failed rounds, each checking
-    /// independent endpoints, avoid declaring an outage because one site failed.
-    mutating func receive(success: Bool) {
-        guard core == nil, physicalConnected != false else { return }
-        if success { phase = .available; failures = 0; return }
-        failures = min(failures + 1, 2)
-        if failures >= 2 { phase = .unavailable }
+        phase = linkPhase
     }
 }
 
@@ -112,131 +87,17 @@ struct PhysicalNetworkAvailability {
     }
 }
 
-enum NetworkHealthProbe {
-    struct Endpoint: Sendable {
-        let url: URL
-        let expectsSuccessPage: Bool
-    }
-    static let endpoints = [
-        Endpoint(url: URL(string: "https://www.gstatic.com/generate_204")!, expectsSuccessPage: false),
-        Endpoint(url: URL(string: "https://cp.cloudflare.com/generate_204")!, expectsSuccessPage: false),
-        Endpoint(url: URL(string: "https://www.apple.com/library/test/success.html")!, expectsSuccessPage: true),
-    ]
-
-    static func accepts(_ endpoint: Endpoint, status: Int, body: Data) -> Bool {
-        if !endpoint.expectsSuccessPage { return status == 204 }
-        guard status == 200, body.count <= 4096, let text = String(data: body, encoding: .utf8)?.lowercased() else { return false }
-        return text.contains("<title>success</title>") && text.contains(">success<")
-    }
-
-    static func configuration(proxy: String?) -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil; configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false; configuration.urlCredentialStorage = nil
-        configuration.waitsForConnectivity = false
-        configuration.timeoutIntervalForRequest = 4
-        configuration.timeoutIntervalForResource = 5
-        // Explicitly use Sluice when running: another app's PAC must not divert
-        // this measurement. Otherwise retain the system route (including TUN).
-        if let proxy, let (host, port) = SystemProxy.split(proxy) {
-            let host = ["0.0.0.0", "::", "*"].contains(host) ? "127.0.0.1" : host
-            configuration.connectionProxyDictionary = [
-                "HTTPEnable": 1, "HTTPProxy": host, "HTTPPort": port,
-                "HTTPSEnable": 1, "HTTPSProxy": host, "HTTPSPort": port,
-                "SOCKSEnable": 0, "ProxyAutoConfigEnable": 0, "ProxyAutoDiscoveryEnable": 0,
-            ]
-        }
-        return configuration
-    }
-
-    static func check(proxy: String?) async -> Bool {
-        let session = URLSession(configuration: configuration(proxy: proxy), delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        return await withTaskGroup(of: Bool.self) { group in
-            for endpoint in endpoints {
-                group.addTask {
-                    do {
-                        var request = URLRequest(url: endpoint.url)
-                        request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
-                        let (bytes, response) = try await session.bytes(for: request)
-                        guard let response = response as? HTTPURLResponse else { return false }
-                        if !endpoint.expectsSuccessPage { return accepts(endpoint, status: response.statusCode, body: Data()) }
-                        guard response.statusCode == 200 else { return false }
-                        var body = Data()
-                        for try await byte in bytes {
-                            guard body.count < 4096 else { return false }
-                            body.append(byte)
-                        }
-                        return accepts(endpoint, status: response.statusCode, body: body)
-                    } catch { return false }
-                }
-            }
-            while let success = await group.next() {
-                if success { group.cancelAll(); return true }
-            }
-            return false
-        }
-    }
-
-    /// A captive portal's redirect (and its HTML login page) is not connectivity.
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-    }
-}
-
 extension Core {
-    private struct ConnectivityContext: Equatable {
-        let path: String
-        let generation: UUID
-        let running: Bool
-        let proxy: String?
-        let mode: String
-        let outbound: String
-    }
-    private var connectivityContext: ConnectivityContext {
-        ConnectivityContext(path: configPath, generation: controlGeneration, running: state == .running,
-                            proxy: networkHealthProxy,
-                            mode: mode, outbound: currentOutboundReference)
-    }
-
-    /// Only the real app opts in. Tests and screenshot cores never start probes.
-    /// While the core runs this only reads its verdict again (in case the event stream is
-    /// down); the core decides when to probe. The app's own check runs only without a core.
-    func startNetworkHealthMonitoring() {
-        guard networkHealthEligible, networkHealthTask == nil else { return }
-        networkHealthTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                if !networkHealthSleeping { await pollNetworkHealth() }
-                do { try await Task.sleep(for: .seconds(networkHealth.needsAttention || networkHealth.failures > 0 ? 5 : 15)) }
-                catch { return }
-            }
-        }
-    }
-
-    func pollNetworkHealth(probe: (String?) async -> Bool = { await NetworkHealthProbe.check(proxy: $0) }) async {
-        if state == .running, let api { await refreshCoreNetwork(api) }
-        else { await checkNetworkHealth(probe: probe) }
-    }
-
-    func stopNetworkHealthMonitoring() {
-        networkHealthTask?.cancel(); networkHealthTask = nil
-        networkHealthRevision = UUID()
-    }
-
-    func invalidateNetworkHealth() {
-        networkHealthRevision = UUID()
-        networkHealth.invalidateEvidence()
-    }
-
     /// The network's conclusion in words, with its evidence and source: the one model every
     /// page reads (stage 2b). The core's verdict while it runs; otherwise only the link.
     var networkVerdict: NetworkVerdictPresentation {
         NetworkVerdictPresentation.make(running: state == .running, path: corePath, connectivity: coreConnectivity,
                                         link: networkHealth.physicalConnected)
     }
+
+    /// A running core that reports the network: NWPath (the fallback in `SluiceApp.swift`) is
+    /// then ignored, link and network changes included.
+    var coreOwnsTheNetwork: Bool { state == .running && coreConnectivity != nil }
 
     /// The running core is authoritative. A failed request keeps the last reading;
     /// the epoch includes the control generation so replacement cores cannot look stale.
@@ -304,37 +165,32 @@ extension Core {
 
     func physicalNetworkAvailabilityChanged(_ connected: Bool) {
         guard !networkHealthSleeping, networkHealth.physicalConnected != connected else { return }
-        invalidateNetworkHealth()
         let before = networkHealth
         networkHealth.physicalPath(connected)
         publishNetworkHealthChange(from: before)
     }
 
-    /// “重新检测”. While the core runs it asks the core to check the path again
-    /// (`POST /v1/network/check`); the results come back as `connectivity` events. Without a
-    /// core, the app's own check (until stage 3). Neither ever starts takeover recovery.
-    func checkNetworkHealth(probe: (String?) async -> Bool = { await NetworkHealthProbe.check(proxy: $0) }) async {
-        if state == .running {
-            guard let api else { return }
-            await requestNetworkCheck { try await api.checkNetwork() }
-            return
+    /// “重新检测”: asks the running core to check the path again (`POST /v1/network/check`);
+    /// the results come back as `connectivity` events. Without a core there is nothing to ask:
+    /// the app never checks the network itself. It never starts takeover recovery.
+    func checkNetworkHealth() async {
+        guard state == .running, let api else { return }
+        await requestNetworkCheck { try await api.checkNetwork() }
+    }
+
+    /// The core left `.running` (stopped, exited, failed, restarting): its verdict goes with
+    /// it and only the system's link is left. A notice about the core's verdict is withdrawn
+    /// without a “网络已恢复”: nothing came back, Sluice just no longer judges.
+    func coreLeftRunning() {
+        corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
+        guard networkHealth.core != nil else { return }
+        networkHealth.coreStopped()
+        guard !networkHealth.needsAttention else { return }
+        networkNoticeTask?.cancel(); networkNoticeTask = nil
+        if networkHealthAnnounced {
+            networkHealthAnnounced = false
+            events.remove([.networkOffline, .networkRestored])
         }
-        if networkHealth.core != nil {
-            let before = networkHealth
-            corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
-            networkHealth.coreStopped()
-            publishNetworkHealthChange(from: before)
-        }
-        guard !Task.isCancelled, !networkHealthSleeping, networkHealth.physicalConnected != false, !networkHealthChecking else { return }
-        let context = connectivityContext, revision = networkHealthRevision
-        networkHealthChecking = true
-        defer { networkHealthChecking = false }
-        networkHealth.beginCheck()
-        let success = await probe(context.proxy)
-        guard !Task.isCancelled, revision == networkHealthRevision, context == connectivityContext, !networkHealthSleeping else { return }
-        let before = networkHealth
-        networkHealth.receive(success: success)
-        publishNetworkHealthChange(from: before)
     }
 
     /// Asks the core for a new check and applies the path it answers with.

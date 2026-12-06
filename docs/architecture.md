@@ -44,9 +44,11 @@
 
 一个事实或决定只有一个所有者。其他部分只读取所有者的结果；需要在内核不运行时也能用的（例如应用启动前），在下表写明后备做法和它与所有者不一致时以谁为准。新增事实先在这里登记。
 
+界面上的结论 = 所有者的裁决 + 证据 + 来源；分层的问题显示最低一层的失败。
+
 | 事实或决定 | 所有者 | 读取方式 | 现状 |
 | --- | --- | --- | --- |
-| 网络是否可用（离线、已连接、已联网、代次、暗唤醒） | 内核 `netstate` | `/v1/status` 的 `connectivity`；应用后台请求经 `NetworkGate` | 后台联网就绪以 netstate 为准，停机时 NetworkGate 看物理连接；应用 HTTP 路径探测的语义缺口见 7.2。阶段 1 已实现（2026-12-05）：内核给出网络路径（链路、认证、外网、出口四层与一个裁决），经鉴权 `/v1/status` 的 `path` 与 `connectivity` 事件，名称表 `resources/network-path.txt`；`POST /v1/network/check` 请内核重测；应用尚未改读（阶段 2） |
+| 网络路径（链路、认证、外网）及裁决 | 内核 `netstate` | `/v1/status` 的 `path` 与事件；后台工作经 `netstate::wait_ready`，应用经 `NetworkGate` | 内核不运行或旧内核时只有链路层，取 NWPath，标注系统报告；内核运行即以内核为准。应用只读裁决（`NetworkVerdictPresentation`），自己不发任何网络健康类请求，由 `NetworkVerdictOwnerTests` 检查（2026-12-05 阶段 3 删除应用旧探测）；离线、已连接、已联网、代次、暗唤醒仍在 `connectivity`，名称表 `resources/network-path.txt`，`POST /v1/network/check` 请内核重测 |
 | 当前出口是否可用（兜底路由解析到的节点） | `stats::quality` / Router（`Router::exit_reading`），按需检测经 `services::Checker::exit` | `path` 的出口层 | 阶段 1 已实现：只看兜底路由当前节点，空闲且有请求时按需检测、限频；其他分组的节点问题不进裁决。停机时没有出口 |
 | 网络是否有可用 IPv6 | 内核 `ipv6net` | 增强模式 `Ipv6Routes`；系统扩展 `sluice_ipv6_reach` | 已统一（2026-11-30），有自动检查 |
 | 主网络服务是否存在 | 内核 `policy::primary_service` | 鉴权 `/v1/status` 的 `primary_service` | API 不可用、旧内核或启动前由 SystemProxy 后备 |
@@ -148,7 +150,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 增强模式的隧道路由都指向自己的隧道 | `reclaim_routes` | T-82 | 已有（每 4 秒，事件 `takeover`） |
 | 增强模式不改任何物理网络服务的 DNS；Sluice 的 DNS 只挂在隧道自己的服务上（configd 临时键 `sysnet::TUNNEL_DNS_KEY`），写入它的进程消失时随之消失 | netops 的 `Op::TunnelDns`、`reconcile_owned_settings` 只核对并补回这个键 | `netops`、`sysconfig` 单元测试，T-86、T-90 | 维护循环补回被删的键 |
 | 后台联网工作（订阅、规则集、测速、守护检测、应用的许可证与清单）先等网络就绪，网络造成的失败不记成资源或出口失败 | 内核 `netstate::wait_ready` 与 `Attempt`；应用 `NetworkGate` | `netstate` 测试 | — |
-| 网络结论只来自 netstate；判断网络的探测（直连、网页认证）只经物理网卡直连，不经规则和节点；节点或单个目标的失败不推出网络不可用 | `netstate`、`path` 裁决；第一跳在 `util` 出站套接字处登记 | `netstate::tests` 的源码唯一来源检查（探测只在 netstate、层状态与裁决只在 netstate 构造、`network.not_ready` 只经 `Attempt`、探测不经 Router）、`the_path_tables_match_the_contract`、状态与切换表行为测试 | 阶段 1 已实现（内核）；应用只显示与实验室用例待阶段 2、3 |
+| 网络结论只来自 netstate；判断网络的探测（直连、网页认证）只经物理网卡直连，不经规则和节点；节点或单个目标的失败不推出网络不可用 | `netstate`、`path` 裁决；第一跳在 `util` 出站套接字处登记 | `netstate::tests` 的源码唯一来源检查（探测只在 netstate、层状态与裁决只在 netstate 构造、`network.not_ready` 只经 `Attempt`、探测不经 Router）、`the_path_tables_match_the_contract`、状态与切换表行为测试；应用侧 `NetworkVerdictOwnerTests`（不发网络健康类请求、`NWPathMonitor` 只在后备一处、层状态只在呈现模型变成结论）、`NetworkPathTests` | 内核与应用已实现（阶段 1–3）；实验室用例待做 |
 | 内核运行期间恰好一个网络监视任务，属于当前 runtime：同一 runtime 重复调用不新建，runtime 结束任务随之结束，同进程新 runtime（NE 再次开启）重新建立并从未读取开始；不用进程级“启动过”标志守 Tokio 任务 | `netstate::spawn_monitor`（`ensure_running` 按 `runtime::Id` 与任务存活判断） | `netstate::tests::each_runtime_gets_its_own_monitor`、`no_process_flag_guards_a_runtime_task` | — |
 | 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
 | 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |
@@ -202,7 +204,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 生命周期与收尾 | 崩溃、强制结束、休眠时系统网络是否还原 | 虚拟机验证了一部分（T-86），真机待验 |
 | 生命周期与收尾 | `netstate::spawn_monitor` 用进程级 `STARTED`，NE 在同进程重建 Tokio runtime 后不再创建监视任务 | 已修（12-05）：任务归属于所在 runtime（`ensure_running` 按 `runtime::Id` 与任务存活判断），新任务让状态机从未读取开始；同进程两个 runtime 依次各 1 个、重复调用不新建、并存时新者接管，源码检查禁止进程级标志守 Tokio 任务（6.1）。`live::spawn_identifier` 起的是系统线程，不属同类。原生 NE 连续开关两次后跟随换网未实测 |
 | 发布与授权 | Release 工作流未传 `LICENSE_PUBLIC_KEY`，构建只警告，应用缺失或无法解析公钥时进入 `unchecked` | 已修（12-05）：打包脚本缺失或无效公钥即失败，开发构建须显式 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过；Release 工作流取 Secret 并与线上公钥比对，`site-release.sh` 发布前挂载两份 DMG 核对；`test_license_key.py`、`test-site-release.py`。应用侧 `unchecked` 未改（理由见 `release.md` 开头）。未真打包、未在 GitHub 跑工作流（需先配 Secret）；未检查线上安装包 |
-| 判定语义 | netstate 的基础网络/后台就绪与应用 NetworkHealth 的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 源码已核对；应明确证据与结论的归属，不用某个检测目标失败直接代表所有网络不可用；未改代码 |
+| 判定语义 | netstate 的基础网络/后台就绪与应用 NetworkHealth 的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 已收归：五层路径与裁决在内核，应用只显示，旧探测删除（2026-12-05，源码检查 `NetworkVerdictOwnerTests`）；页面文字改读呈现模型（阶段 2b）随界面迁移逐页完成；没有在真实网络里验证 |
 | 时机与并发 | 唤醒瞬间、多个定时任务同时到期、重载与换网同时发生 | 待在网络实验室里造 |
 | 平台行为 | 手动配置 IPv6 的路由器只在全局 IPv6 状态里（已处理）；本地网络隐私；沙盒；macOS 升级后的变化 | 只能实测，进网络实验室 |
 | 显示与实际不一致 | 界面上的“已生效”类状态 | capability/self_checks 接收所有者证据；Helper 不再以意图文件报告生效；未实测后端仍标 unknown，不以偏好冒充实际 |

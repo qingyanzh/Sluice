@@ -1,33 +1,19 @@
 import XCTest
 @testable import SluiceApp
 
+/// Without a core the app has no network verdict of its own (design decision 3): the phase is
+/// the system's link report and nothing else. The core's verdict is tested in `NetworkPathTests`.
 final class NetworkHealthTests: XCTestCase {
-    func testConnectedPathStillNeedsInternetAndTwoFailedRounds() {
+    func testWithoutACoreThePhaseIsTheLinkAlone() {
         var health = NetworkHealth()
+        XCTAssertEqual(health.phase, .unknown)
         health.physicalPath(true)
-        XCTAssertFalse(health.needsAttention)
-        health.receive(success: true)
-        health.receive(success: false)
-        XCTAssertFalse(health.needsAttention, "a transient failure must not declare an outage")
-        health.receive(success: false)
-        XCTAssertEqual(health.phase, .unavailable)
-        XCTAssertTrue(health.needsAttention)
-        health.receive(success: true)
         XCTAssertEqual(health.phase, .available)
-        XCTAssertEqual(health.failures, 0)
-    }
-
-    func testLinkRestorationWaitsForAnActualProbe() {
-        var health = NetworkHealth()
+        XCTAssertFalse(health.needsAttention)
         health.physicalPath(false)
         XCTAssertEqual(health.phase, .disconnected)
-        health.receive(success: true)
-        XCTAssertEqual(health.phase, .disconnected, "an old probe cannot override a disconnected path")
         health.physicalPath(true)
-        XCTAssertEqual(health.phase, .recovering)
-        XCTAssertTrue(health.needsAttention)
-        health.receive(success: true)
-        XCTAssertEqual(health.phase, .available)
+        XCTAssertEqual(health.phase, .available, "nothing waits for a check the app no longer makes")
     }
 
     func testUnusedInterfaceCannotDeclareWorkingNetworkDisconnected() {
@@ -38,34 +24,6 @@ final class NetworkHealthTests: XCTestCase {
         XCTAssertEqual(availability.update("ethernet", connected: true), true)
         XCTAssertEqual(availability.update("wifi", connected: false), true)
         XCTAssertEqual(availability.update("ethernet", connected: false), false)
-    }
-
-    func testCaptivePortalAndErrorPagesAreNotConnectivity() {
-        let empty = NetworkHealthProbe.endpoints[0], apple = NetworkHealthProbe.endpoints[2]
-        XCTAssertTrue(NetworkHealthProbe.accepts(empty, status: 204, body: Data()))
-        for status in [200, 302, 403, 503] {
-            XCTAssertFalse(NetworkHealthProbe.accepts(empty, status: status, body: Data("login".utf8)))
-        }
-        let success = Data("<HTML><TITLE>Success</TITLE><BODY>Success</BODY></HTML>".utf8)
-        XCTAssertTrue(NetworkHealthProbe.accepts(apple, status: 200, body: success))
-        XCTAssertFalse(NetworkHealthProbe.accepts(apple, status: 302, body: success))
-        XCTAssertFalse(NetworkHealthProbe.accepts(apple, status: 200, body: Data("<title>Login</title>".utf8)))
-        XCTAssertFalse(NetworkHealthProbe.accepts(apple, status: 200, body: success + Data(repeating: 32, count: 4096)))
-    }
-
-    func testProbeUsesSluiceListenerAndNeverCreatesADirectBypass() {
-        let proxy = NetworkHealthProbe.configuration(proxy: "0.0.0.0:6152")
-        let settings = proxy.connectionProxyDictionary
-        XCTAssertEqual(settings?["HTTPSProxy"] as? String, "127.0.0.1")
-        XCTAssertEqual(settings?["HTTPSPort"] as? Int, 6152)
-        XCTAssertEqual(settings?["HTTPSEnable"] as? Int, 1)
-        XCTAssertEqual(settings?["ProxyAutoConfigEnable"] as? Int, 0)
-        XCTAssertNil(settings?["ExceptionsList"])
-        XCTAssertNil(NetworkHealthProbe.configuration(proxy: nil).connectionProxyDictionary,
-                     "when stopped, retain system routing rather than installing a bypass")
-        XCTAssertLessThanOrEqual(proxy.timeoutIntervalForResource, 5)
-        XCTAssertNil(proxy.httpCookieStorage)
-        XCTAssertNil(proxy.urlCredentialStorage)
     }
 
     @MainActor private func withCore(_ body: (Core) async throws -> Void) async throws {
@@ -84,25 +42,20 @@ final class NetworkHealthTests: XCTestCase {
         try await body(core)
     }
 
-    @MainActor func testRepeatedFailuresPostOnceAndRecoveryReplacesNotice() async throws {
+    @MainActor func testALinkOutageIsAnnouncedOnceAndItsReturnReplacesTheNotice() async throws {
         try await withCore { core in
             core.networkNoticeGraceOverride = 0
             core.physicalNetworkAvailabilityChanged(true)
-            let original = core.readConfig()
-            for _ in 0..<6 { await core.checkNetworkHealth { _ in false } }
+            for _ in 0..<3 { core.physicalNetworkAvailabilityChanged(false) }
             await core.networkNoticeTask?.value
             let notices = core.events.items.filter { $0.notice.subject == "connectivity" }
             XCTAssertEqual(notices.count, 1)
-            XCTAssertEqual(notices.first?.count, 1, "retries do not update the notification or its count")
-            XCTAssertEqual(notices.first?.title, L("已连接网络，但暂时无法联网"))
-            await core.checkNetworkHealth { _ in true }
-            await core.checkNetworkHealth { _ in true }
+            XCTAssertEqual(notices.first?.count, 1, "repeats do not update the notification or its count")
+            XCTAssertEqual(notices.first?.title, L("网络已断开"))
+            core.physicalNetworkAvailabilityChanged(true)
             let recovery = core.events.items.filter { $0.notice.subject == "connectivity" }
             XCTAssertEqual(recovery.count, 1)
-            XCTAssertEqual(recovery.first?.count, 1)
             XCTAssertEqual(recovery.first?.title, L("网络已恢复"))
-            XCTAssertEqual(core.readConfig(), original, "connectivity detection cannot change guard or routing configuration")
-            XCTAssertNil(core.networkHealthTask, "isolated cores do not start internet requests")
         }
     }
 
@@ -110,11 +63,9 @@ final class NetworkHealthTests: XCTestCase {
         try await withCore { core in
             core.networkNoticeGraceOverride = 0.3
             core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in true }
             core.physicalNetworkAvailabilityChanged(false)
             XCTAssertTrue(core.networkHealth.needsAttention)
             core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in true }
             XCTAssertEqual(core.networkHealth.phase, .available)
             try await Task.sleep(for: .milliseconds(500))
             XCTAssertFalse(core.networkHealthAnnounced)
@@ -133,74 +84,32 @@ final class NetworkHealthTests: XCTestCase {
         XCTAssertFalse(NetworkNoticeGrace.backgroundMayRun(sinceWake: nil, physicalConnected: false))
     }
 
-    @MainActor func testStaleAndConcurrentResultsCannotOverwriteNewPath() async throws {
+    /// The background gate without a core: the link and a pause after waking, nothing else.
+    @MainActor func testWithoutACoreTheBackgroundGateIsTheLinkAndTheWakeDelay() async throws {
         try await withCore { core in
             core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in
-                var duplicateRan = false
-                await core.checkNetworkHealth { _ in duplicateRan = true; return false }
-                XCTAssertFalse(duplicateRan)
-                core.physicalNetworkAvailabilityChanged(false)
-                core.physicalNetworkAvailabilityChanged(true)
-                return true
-            }
-            XCTAssertEqual(core.networkHealth.phase, .recovering, "the success belongs to the old link")
-            XCTAssertFalse(core.networkHealthChecking)
-            await core.checkNetworkHealth { _ in true }
-            XCTAssertEqual(core.networkHealth.phase, .available)
+            let ready = await core.networkReadyForBackground()
+            XCTAssertTrue(ready)
+            core.lastWakeAt = Date()
+            let justWoke = await core.networkReadyForBackground()
+            XCTAssertFalse(justWoke)
+            core.lastWakeAt = nil
+            core.physicalNetworkAvailabilityChanged(false)
+            let offline = await core.networkReadyForBackground()
+            XCTAssertFalse(offline)
         }
     }
 
-    @MainActor func testSleepingDoesNotReportDisconnectedOrAcceptLateChecks() async throws {
+    @MainActor func testSleepingDoesNotReportDisconnected() async throws {
         try await withCore { core in
+            core.networkNoticeGraceOverride = 0
             core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in
-                core.systemWillSleep()
-                core.physicalNetworkAvailabilityChanged(false)
-                return false
-            }
-            XCTAssertEqual(core.networkHealth.failures, 0)
+            core.systemWillSleep()
+            core.physicalNetworkAvailabilityChanged(false)
             XCTAssertFalse(core.networkHealth.needsAttention)
+            let sleeping = await core.networkReadyForBackground()
+            XCTAssertFalse(sleeping)
             XCTAssertTrue(core.events.items.filter { $0.key == "network.connectivity" }.isEmpty)
-            await core.checkNetworkHealth { _ in XCTFail("no checks during sleep"); return false }
-        }
-    }
-
-    @MainActor func testSameInterfaceNetworkChangeDiscardsOldEvidence() async throws {
-        try await withCore { core in
-            core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in false }
-            XCTAssertEqual(core.networkHealth.failures, 1)
-            await core.checkNetworkHealth { _ in
-                core.invalidateNetworkHealth()
-                return false
-            }
-            XCTAssertEqual(core.networkHealth.failures, 0)
-            await core.checkNetworkHealth { _ in false }
-            XCTAssertFalse(core.networkHealth.needsAttention, "failures on different networks cannot be combined")
-            await core.checkNetworkHealth { _ in false }
-            XCTAssertEqual(core.networkHealth.phase, .unavailable)
-        }
-    }
-
-    @MainActor func testChangedRoutingAndCancelledChecksDoNotPublishResults() async throws {
-        try await withCore { core in
-            await core.checkNetworkHealth { _ in
-                core.setMode("direct")
-                return false
-            }
-            XCTAssertEqual(core.mode, "direct")
-            XCTAssertEqual(core.networkHealth.failures, 0, "the measurement used the previous routing mode")
-            let task = Task {
-                await core.checkNetworkHealth { _ in
-                    withUnsafeCurrentTask { $0?.cancel() }
-                    return false
-                }
-            }
-            await task.value
-            XCTAssertEqual(core.networkHealth.failures, 0)
-            XCTAssertTrue(core.events.items.filter { $0.key == "network.connectivity" }.isEmpty)
-            XCTAssertFalse(core.networkHealthChecking)
         }
     }
 
