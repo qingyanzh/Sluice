@@ -95,7 +95,7 @@ struct ProxyServicePage: View {
         .paneHeader {
             if #available(macOS 26.1, *) {
                 PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
                 PaneHeader(title: Pane.service.title, subtitle: Pane.service.subtitle) {
                     EmptyView()

@@ -380,7 +380,7 @@ final class Core {
         case .showProxyService: requestedPane = .service
         case .showLogs: requestedPane = .logs
         case .showEgressGuard: requestedPane = .egressGuard
-        case .showAccounts: requestedPane = .extensions
+        case .showAccounts: AppWindows.showSettings?(.features)
         case .useSystemProxy: requestOrdinaryProxy()
         case .repairHelper: HelperPrompt.ask(.failed(""), retry: { [weak self] in self?.start() })
         case .copyFileIntoSluice(let subscription):

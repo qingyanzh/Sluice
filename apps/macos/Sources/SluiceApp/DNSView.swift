@@ -45,7 +45,7 @@ private struct DNSCacheView: View {
         VStack(spacing: 0) {
             if !compact, #available(macOS 26.1, *) {
                 PaneHeader(title: L("DNS 缓存"), inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
                 PaneHeader(title: L("DNS 缓存"), subtitle: L("缓存的域名解析与剩余有效期"), compact: compact) {
                     SearchField(prompt: "域名、类型或解析结果", text: $search, width: 220)

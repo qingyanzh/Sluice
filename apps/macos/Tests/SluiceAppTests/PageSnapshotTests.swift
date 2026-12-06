@@ -98,19 +98,24 @@ final class PageSnapshotTests: XCTestCase {
             ("proxy-service", AnyView(ProxyServicePage())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
-            // Not the extension installed on this Mac, nor its token logs: no extension at a fixed
-            // path (shown on the page; /var/empty holds nothing) and fixed usage at a fixed time.
-            ("extensions", AnyView(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
-                                                  tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow))
+            // 设置 → 扩展 (the accounts' page until 2026-12-05). Not the extension installed on this
+            // Mac, nor its token logs: no extension at a fixed path (shown on the page; /var/empty
+            // holds nothing) and fixed usage at a fixed time.
+            ("extensions", AnyView(Self.extensionsSettings(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
+                                                                          tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))
                                         .defaultAppStorage(Self.featuresOn(defaults)))),
             // The ChatGPT account in use past the alert line, with a roomier saved account to go to.
-            ("extensions-quota", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
-                                                        tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow))
+            ("extensions-quota", AnyView(Self.extensionsSettings(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
+                                                                                tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))
                                         .defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             ("dashboard", AnyView(DashboardView())),
-            ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620))),
+            // The 高级 group collapsed (as first opened) and opened by choosing one of its pages.
+            ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620)
+                                    .defaultAppStorage(Self.sidebarDefaults(expanded: false)))),
+            ("sidebar-advanced", AnyView(Sidebar(pane: .constant(.dns), draft: draft).frame(width: 240, height: 620)
+                                             .defaultAppStorage(Self.sidebarDefaults(expanded: false)))),
         ] + (SnapshotBaseline.retinaFolder == nil || pageWidth != 820 ? [] : [
             // The whole window, for review only (it shows this Mac's own network, so it is never
             // recorded or compared): the sidebar, the page and how they sit together.
@@ -490,6 +495,25 @@ final class PageSnapshotTests: XCTestCase {
     static let tokenNow = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15))!
 
     /// Thirty days of Codex usage up to `tokenNow`, four models a day.
+    /// 设置 → 扩展 as the settings window lays it out, with the given accounts view.
+    static func extensionsSettings(_ accounts: ExtensionsView) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DS.sectionGap) {
+                OptionalFeatureSettings()
+                accounts
+            }
+            .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, DS.gutter)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// A sidebar's own remembered state, fresh for each render.
+    static func sidebarDefaults(expanded: Bool) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: "PageSnapshots.sidebar.\(UUID().uuidString)")!
+        defaults.set(expanded, forKey: Sidebar.advancedExpandedKey)
+        return defaults
+    }
+
     /// Both optional features on, in the test's own defaults (设置 → 扩展).
     static func featuresOn(_ defaults: UserDefaults) -> UserDefaults {
         for feature in OptionalFeature.allCases { defaults.set(true, forKey: feature.key) }

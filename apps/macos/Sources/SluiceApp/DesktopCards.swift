@@ -40,6 +40,8 @@ struct DesktopCardToolbarToggle: View {
 @MainActor enum AppWindows {
     static var showDashboard: (() -> Void)?
     static var showPane: ((Pane?) -> Void)?
+    /// The settings window on one subject (设置 → 扩展 manages the accounts).
+    static var showSettings: ((SettingsWindowPane) -> Void)?
     /// The getting-started guide window (`GuideWindow`).
     static var showGuide: (() -> Void)?
 }
@@ -319,7 +321,7 @@ struct DesktopCardRoot: View {
         }
         // A click anywhere that is not a control opens the page with the details.
         .contentShape(Rectangle())
-        .onTapGesture { AppWindows.showPane?(kind == .guardStatus ? .egressGuard : .extensions) }
+        .onTapGesture { kind == .guardStatus ? AppWindows.showPane?(.egressGuard) : AppWindows.showSettings?(.features) }
         .modifier(DesktopCardSurface(kind: kind, size: size))
         // The pin: shown under the pointer, or always while the card floats above windows.
         .overlay(alignment: .topTrailing) {
@@ -346,7 +348,7 @@ struct DesktopCardRoot: View {
             }
             Toggle("固定在窗口上方", isOn: $floating)
             Divider()
-            Button(kind == .guardStatus ? "打开出口守护" : "打开账号管理") { AppWindows.showPane?(kind == .guardStatus ? .egressGuard : .extensions) }
+            Button(kind == .guardStatus ? "打开出口守护" : "打开账号管理") { kind == .guardStatus ? AppWindows.showPane?(.egressGuard) : AppWindows.showSettings?(.features) }
             Button("隐藏此卡片") { DesktopCards.setEnabled(kind, false) }
         }
         .themeRoot()
@@ -854,7 +856,7 @@ struct AccountList: View {
                 .nestedScroll()
             }
             Divider().padding(.top, 8)
-            Button { close(); AppWindows.showPane?(.extensions) } label: {
+            Button { close(); AppWindows.showSettings?(.features) } label: {
                 Label("管理账号…", systemImage: "gearshape").font(DS.body).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 12).contentShape(Rectangle())
             }.buttonStyle(.plain).heroSecondary(DS.ink2)
@@ -998,7 +1000,7 @@ struct AccountsDesktopCard: View {
             Text("在扩展中启用账号管理后显示")
                 .font(DS.body).heroSecondary(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("打开账号切换") { AppWindows.showPane?(.extensions) }.glassButton()
+            Button("打开账号切换") { AppWindows.showSettings?(.features) }.glassButton()
         }
     }
 

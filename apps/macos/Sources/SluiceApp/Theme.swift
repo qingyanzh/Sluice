@@ -192,20 +192,3 @@ struct ThemedGlyph: View {
 
 // MARK: Navigation
 
-/// A page's icon in the sidebar. Clear: the bare symbol. Aurora: a small squircle in the
-/// page's own gradient with the symbol in white.
-struct SidebarGlyph: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let pane: Pane
-    let on: Bool
-
-    var body: some View {
-        // Both styles draw bare symbols: the sidebar is for finding a page, and a column of
-        // coloured tiles would compete with the content. The current page takes the accent.
-        Image(systemName: pane.icon)
-            .symbolVariant(on && (colorScheme == .dark) ? .fill : .none)
-            .font(DS.body)
-            .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
-            .frame(width: 20, height: 20)
-    }
-}
