@@ -32,8 +32,9 @@ extension Verdict {
 
 /// The activity page's conclusion: one sentence answering "is it working?", the line it rests
 /// on, and the one thing to do when something needs the user (`design-system.md` 4.1).
-/// A pure reading of facts other owners decide (core state, takeover, `NetworkHealth`, the
-/// core's problem board); it adds no judgement of its own.
+/// A pure reading of facts other owners decide (core state, takeover, the core's network
+/// verdict as `NetworkVerdictPresentation`, the core's problem board); it adds no judgement of
+/// its own.
 struct ActivitySummary: Equatable {
     enum Action: Equatable { case startCore, turnOnProxy, addSubscription, showSubscriptions }
 
@@ -43,7 +44,9 @@ struct ActivitySummary: Equatable {
         var takingOver = false
         var takeoverTitle = ""
         var hasNodes = true
-        var network: NetworkHealth.Phase = .available
+        /// The network's conclusion, worded once (`NetworkVerdictPresentation`): the page reads
+        /// its words, colour and evidence and never judges the network itself.
+        var network: NetworkVerdictPresentation = .allFine
         /// The core's standing problems, worst first: (title, is an error).
         var problems: [(title: String, error: Bool)] = []
         var mode = ""
@@ -70,9 +73,13 @@ struct ActivitySummary: Equatable {
     /// The "next step" line, only when the user has something to do: what the buttons cannot
     /// say themselves (why, or what else there is), never their own words again.
     var next: String?
+    /// The basis's hover text and VoiceOver detail: where a network conclusion comes from
+    /// (`NetworkVerdictPresentation.basisHelp`).
+    var help: String? = nil
 
     /// In order of what the user must know first: the core failing, the system left pointing at
-    /// nothing, no network, the core's problems, then the ordinary states.
+    /// nothing, no network (layers 1–3), a broken exit, the core's problems, then the ordinary
+    /// states. A network still being confirmed is no conclusion: only the basis says so.
     static func make(_ f: Facts) -> ActivitySummary {
         if case .failed(let why) = f.state {
             return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因在日志页"))
@@ -81,12 +88,13 @@ struct ActivitySummary: Equatable {
             return .init(title: L("代理未运行"), basis: L("系统代理仍指向 Sluice，但内核没有运行，读取系统代理的应用现在无法联网"),
                          verdict: .problem, action: .startCore, next: L("任选其一即可恢复联网"))
         }
-        switch f.network {
-        case .disconnected:
-            return .init(title: L("网络已断开"), basis: L("网络恢复后自动重新检查"), verdict: .problem, action: nil)
-        case .unavailable:
-            return .init(title: L("已连接网络，但暂时无法联网"), basis: L("网络恢复后自动重新检查"), verdict: .problem, action: nil)
-        default: break
+        // Design decision 4: layers 1–3 wait (a warning), in the sidebar's words; a broken exit
+        // is red and is never called a network outage. The basis is the deciding layer's evidence.
+        if let waiting = f.network.waitingLine(coreState: L(f.state.label)) {
+            return .init(title: waiting, basis: f.network.basis, verdict: .attention, action: nil, help: f.network.basisHelp)
+        }
+        if f.network.severity == .exitProblem {
+            return .init(title: f.network.title, basis: f.network.basis, verdict: .problem, action: nil, help: f.network.basisHelp)
         }
         if !f.problems.isEmpty {
             // Each problem is its own row under the conclusion, with its own action
@@ -108,25 +116,18 @@ struct ActivitySummary: Equatable {
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
                          next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
         }
-        let basis = L("已联网，没有待处理的问题")
+        // 9.4: while the core is still proving the network there is no conclusion to state, so
+        // the page says that it is confirming, in grey, instead of “运行正常”.
+        if f.network.severity == .confirming {
+            return .init(title: f.network.title, basis: f.network.basis, verdict: .checking, action: nil, help: f.network.basisHelp)
+        }
+        // “已联网” only when every layer is fine (a link-only report names its source instead).
+        let basis = f.network.basis
         if let first = f.attention.first {
             let title = f.attention.count == 1 ? L("运行正常，有 1 项需要留意") : String(format: L("运行正常，有 %d 项需要留意"), f.attention.count)
             return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
         }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
-    }
-}
-
-extension NetworkHealth.Phase {
-    /// The signal tile's one word and verdict for the network.
-    var signal: (String, Verdict) {
-        switch self {
-        case .available: (L("可用"), .ok)
-        case .unknown, .checking: (L("检查中"), .checking)
-        case .recovering: (L("恢复中"), .attention)
-        case .disconnected: (L("已断开"), .problem)
-        case .unavailable: (L("无法联网"), .problem)
-        }
     }
 }
 
@@ -287,7 +288,7 @@ extension Core {
         ActivitySummary.Facts(
             state: state, proxyWithoutCore: proxyWithoutCore,
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
-            hasNodes: hasNodes, network: networkHealth.phase,
+            hasNodes: hasNodes, network: networkVerdict,
             problems: problems.map { ($0.title, $0.level != .warning) },
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
@@ -304,17 +305,6 @@ extension Core {
                 return String(format: L("订阅“%@”%d 天后到期"), name, days)
             }
             return String(format: L("订阅“%@”已用 %d%%"), name, Int(((item.usedFraction ?? 0) * 100).rounded(.down)))
-        }
-    }
-
-    /// The network signal: the probe's answer while the core runs; before that only whether a
-    /// network is attached, never "checking" for a check that is not running.
-    var activityNetworkSignal: (String, Verdict) {
-        if state == .running { return networkHealth.phase.signal }
-        switch networkHealth.physicalConnected {
-        case false?: return (L("已断开"), .problem)
-        case true?: return (L("已连接"), .neutral)
-        case nil: return ("—", .neutral)
         }
     }
 }
@@ -452,6 +442,7 @@ struct ConclusionHeader<Actions: View>: View {
                 Text(summary.title).font(DS.toolbarTitle)
                     .contentTransition(.opacity).animation(DS.spring, value: summary.title)
                 Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                    .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
             }
             Spacer(minLength: 0)
         }

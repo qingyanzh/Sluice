@@ -2,6 +2,22 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-06：活动页网络措辞修订（用户看过第一版对比后的三处，界面 L1，待用户看对比）
+
+- **改动**：确认中不再写绿色“运行正常”，结论“正在确认联网”、灰色 `circle.dashed`、依据“正在检测链路、网页认证与外网”。第 1–3 层失败时 IPv4、IPv6 两行只写“—”，线路照常显示配置的路径、节点下的检测结果留空（用户看对比后要求保留路径：它是意图不是读数），原因只在结论和依据说一次；出口异常时两行出口写“节点不可达，未检测”；“经这个节点检测失败”改“经节点检测失败”。
+- **依据用语**：`NetworkVerdictPresentation.failureText` 按内核失败代码生成一句话（如“未连接到路由器（无默认网关）”“节点 HK 01 连接超时”），层名与检测来源进 `basisHelp`（悬停与读屏）；侧栏配置块的悬停改读同一个 `basis`，删 `exitDetail`。代码表写进 `design-system.md` 9.4“依据用语”，`testEveryFailureCodeHasItsSentence` 要求每个代码有句；英文另加整词“链路层”等（“链路”在英文表里是代理链）。内核不报“无网络接口”“外网 DNS 失败”，表里注明。
+- **验证到**：`swift build`；日常选定测试 989 项 0 失败（11 项跳过）；`review.py` 4 张 `activity-conclusions` 变化（措辞，新增确认中一行），已 `--accept`。对比图 `experiments/activity-verdict/compare/` 左为 `a0490e39`、右为本版，离屏渲染注入裁决，不是真实窗口。
+- **没验证**：真实窗口里的悬停提示与读屏；英文界面；本轮没进虚拟机（正常状态的显示未改）。
+
+## 2026-12-06：活动页改读网络裁决（网络裁决 2b 第二页，界面 L1，待用户看对比）
+
+- **改动**：活动页结论与线路、出口行只读 `Core.networkVerdict`：第 1–3 层结论“等待联网 / 需要网页认证 / 外网不通”（橙色，依据写该层证据），与侧栏共用 `waitingLine`，停机断网时同为“已停止 · 等待联网”、依据“系统报告，Sluice 未运行”；出口失败红色“出口异常”，依据写节点与原因，线路节点红色加原因；“已联网”只在全部正常，确认中依据写“正在确认联网”。断网时出口行“—”加原因、节点不着色。
+- **顺带**：“IPv6 出口：操作未完成”改为有主语的“直连检测失败（：原因）”，原始错误进悬停；“IPv4 出口（未经 Sluice）”字段名只写“IPv4 出口”，“未经 Sluice”进副行。删掉不再显示的信号块死代码（`activityNetworkSignal`、`Phase.signal`、模型的 `signal`）。`design-system.md` 9.4 状态表拆成断网、网页认证、外网不通、出口异常、确认中五行。
+- **检查**：`NetworkVerdictOwnerTests.testMovedPagesReadOnlyTheVerdict` 守住已迁移的页面（侧栏与活动页三个文件）不读旧 `NetworkHealth`、不自己写网络用语；临时放回旧 `activityNetworkSignal` 与“网络已断开”字面，三处都报出。
+- **验证到**：`swift build`；新增与改写的 `ActivitySummaryTests`、`ProfileStatusTests`、`NetworkPathTests`、`NetworkVerdictOwnerTests` 通过；日常选定测试 988 项 0 失败（11 项跳过，含快照比对）。`impact.py` 的旧说法警告逐条看过（守护页、`NetworkHealth.title` 属未迁移页，`需要认证`、`IPAddressTile` 的“已连接”是别的意思）；`review.py`（`SLUICE_CORE` 指向主工作区内核）13 张变化：12 张活动页为预期，`sheet-add-node` 来自主线 `f2ce97ed` 晚于基线，已 `--accept`。
+- **对比图**：`experiments/activity-verdict/compare/` 宽窄、浅深色四张，八种状态（正常、链路断开、网页认证、外网不通、出口异常、停机断网、确认中、停机联网），离屏渲染真实活动页并注入裁决（`ActivityVerdictCompareTests`，`SLUICE_VERDICT_COMPARE`），不是真实窗口。虚拟机附着模式真实窗口 1180、1600 宽改动前后一致（`vm-*`；虚拟机里节点不通、未接管，不是严格的全部正常）。
+- **没验证**：六种网络状态的真实窗口（附着模式造不出）；系统玻璃、非活动窗口；英文界面；VoiceOver；结论色由红改橙（第 1–3 层）是按决定 4 与侧栏一致，观感待用户看。
+
 ## 2026-12-06：主窗口结构迁移第三阶段：主菜单命令模型（界面 L2，待用户看对比）
 
 - **改动**：命令只在 `Commands.swift` 的 `AppCommand` 定义一次；主菜单（`MainMenu.swift`）补全文件、编辑（查找）、显示（系统侧栏/工具栏/检查器、⌘1–⌘5、高级、面板、⌘K）、规则与策略、请求、窗口、帮助；规则、节点、策略组（新增右键）、订阅、请求、配置条目、DNS、桌面卡片的右键与“…”、工具栏名称、⌘K 都改取这份定义。快捷键按 HIG 标准表核对：测试规则因 ⌥⌘T 是系统“隐藏工具栏”改 ⌃⌘T；测试延迟 ⇧⌘T。

@@ -61,13 +61,14 @@ struct ProfileBadge: View {
 /// conclusion of its own. Layers 1–3 down: 等待联网 / 需要网页认证 / 外网不通 (warning). The
 /// fallback route's node broken: 出口异常 (red); a node problem, not the network's. Otherwise
 /// Sluice's own state. A conclusion from the system's link report while Sluice is not
-/// running says so (`note`).
+/// running leads with Sluice's state. The help reads the verdict's basis (`note`).
 struct ProfileStatus: Equatable {
     let text: String
     let tone: Color
     /// The words' colour: the line stays quiet unless the exit is broken.
     let textTone: Color
-    /// Where a network conclusion comes from, when it is not the core's own (help, VoiceOver).
+    /// The network conclusion's basis, in the one wording of `NetworkVerdictPresentation`
+    /// (help, VoiceOver); nil when the line is Sluice's own state.
     let note: String?
     /// Whether the profile's kind may follow the state. Not when Sluice is stopped and the
     /// network is down: "已停止 · 等待联网" must fit, and the kind is the part to give up.
@@ -78,25 +79,20 @@ struct ProfileStatus: Equatable {
     }
 
     init(verdict: NetworkVerdictPresentation, coreState: Core.State) {
-        if verdict.networkDown, let waiting = verdict.waitingTitle {
+        if let waiting = verdict.waitingLine(coreState: L(coreState.label)) {
             tone = Verdict.attention.color
             textTone = DS.ink3
-            if verdict.origin == .core {
-                text = waiting
-                note = nil
-                showsKind = true
-            } else {
-                // The system's report while Sluice is not running: that Sluice is stopped is
-                // the first fact (user 2026-12-06), so it leads and the profile's kind drops.
-                text = L(coreState.label) + " · " + waiting
-                note = verdict.originText
-                showsKind = false
-            }
+            text = waiting
+            // The basis (one wording, `NetworkVerdictPresentation`) goes to the help. From the
+            // system's report Sluice's state leads the line (user 2026-12-06) and the profile's
+            // kind drops to fit.
+            note = verdict.basis
+            showsKind = verdict.origin == .core
         } else if verdict.severity == .exitProblem {
             text = verdict.title
             tone = Verdict.problem.color
             textTone = Verdict.problem.color
-            note = verdict.exitDetail
+            note = verdict.basis
             showsKind = true
         } else {
             text = L(coreState.label)

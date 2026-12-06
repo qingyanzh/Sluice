@@ -302,7 +302,11 @@ struct ExitRouteCard: View {
 
     /// The route the default traffic takes (FINAL): the outbound mode, the group, the node with
     /// its last measurement. Services that rules send elsewhere have their own rows below.
-    private var steps: [RouteStep] {
+    /// The network's state comes only from the verdict (`network`): while layers 1–3 are down
+    /// the route still shows (it is the configured intent, not a measurement) but the node's
+    /// line is empty, the conclusion having said why once (user 2026-12-06); a broken exit marks
+    /// the node red with the core's reason.
+    private func steps(_ network: NetworkVerdictPresentation) -> [RouteStep] {
         var steps = [RouteStep(label: L("出站模式"), value: running ? (mode?.title ?? core.mode) : L("未运行"),
                                icon: mode?.icon ?? "arrow.triangle.branch", dimmed: !running) { pane = .policy }]
         guard running, !direct else { return steps }
@@ -314,15 +318,21 @@ struct ExitRouteCard: View {
                                    icon: "square.stack") { pane = .policy })
         }
         let latency = core.networkLatency
-        let judged = Verdict.latency(latency)
-        var detail = L("未测速")
-        if let judged {
+        var judged = Verdict.latency(latency)?.verdict
+        var detail: String? = L("未测速")
+        if network.networkDown {
+            // Below the node the network is down: no measurement says anything about the node.
+            detail = nil; judged = nil
+        } else if network.severity == .exitProblem {
+            // The conclusion names the exit's failure; the node's link says only its reason.
+            detail = network.exitReason ?? network.title; judged = .problem
+        } else if let word = Verdict.latency(latency)?.word {
             // "测速 120 ms · 正常"; a timeout has no figure, only its word: "测速超时".
-            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, judged.word) }
-            else { detail = String(format: L("测速%@"), judged.word) }
+            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, word) }
+            else { detail = String(format: L("测速%@"), word) }
         }
         steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
-                               icon: "server.rack", open: { pane = .policy }, verdict: judged?.verdict))
+                               icon: "server.rack", open: { pane = .policy }, verdict: judged))
         return steps
     }
 
@@ -338,10 +348,11 @@ struct ExitRouteCard: View {
 
     var body: some View {
         let takeover = core.takeoverDescription
+        let network = core.networkVerdict
         Section {
-            routeRow(steps)
-            addressRow(.ipv4)
-            if core.summary.ipv6Enabled { addressRow(.ipv6) }
+            routeRow(steps(network))
+            addressRow(.ipv4, network)
+            if core.summary.ipv6Enabled { addressRow(.ipv6, network) }
             if running && takeover.on {
                 LabeledContent {
                     HStack(spacing: 8) {
@@ -424,10 +435,14 @@ struct ExitRouteCard: View {
 
     /// An exit address (9.4): the address in code type, selectable, copy on the right; its place
     /// and provider under the name; how old the reading is. While a new check runs the old value
-    /// stays, dimmed, so nothing jumps.
-    @ViewBuilder private func addressRow(_ family: IPFamily) -> some View {
-        let info = core.publicIPAddresses[family]
-        let checking = core.loadingIPFamilies.contains(family)
+    /// stays, dimmed, so nothing jumps. The name is only the field's; a state goes under it
+    /// (“未经 Sluice”, why there is no address). While layers 1–3 are down there is no exit: only
+    /// “—”, the conclusion having said why once (9.4). Behind a broken exit node the address is
+    /// not checked: “—” and “节点不可达，未检测”.
+    @ViewBuilder private func addressRow(_ family: IPFamily, _ network: NetworkVerdictPresentation) -> some View {
+        let down = network.networkDown, unreachable = network.severity == .exitProblem
+        let info = down || unreachable ? nil : core.publicIPAddresses[family]
+        let checking = !down && !unreachable && core.loadingIPFamilies.contains(family)
         let failure = core.ipInfoErrors[family]
         let name = family == .ipv4 ? L("IPv4 出口") : L("IPv6 出口")
         LabeledContent {
@@ -447,16 +462,30 @@ struct ExitRouteCard: View {
                 }
             }
         } label: {
-            Text(direct && family == .ipv4 && !running ? L("IPv4 出口（未经 Sluice）") : name)
-            if let info {
+            Text(name)
+            if down {
+                EmptyView()
+            } else if unreachable {
+                Text("节点不可达，未检测")
+            } else if let info {
                 let place = [info.flag, info.location].compactMap { $0 }.joined(separator: " ")
-                Text([place, info.isp].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                // Sluice not running: the Mac's own exit, and the line says so (9.4).
+                Text(([running ? nil : L("未经 Sluice"), place, info.isp] as [String?]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             } else if let failure, !checking {
-                // Through a node the cause is the node (judged in the route); direct, the explained
-                // reason, never the core's raw error line (`NoticeCatalog.explain`).
-                Text(direct ? NoticeCatalog.explain(failure).title : L("经这个节点检测失败"))
+                Text(Self.lookupFailure(failure, direct: direct)).help(failure)
             }
         }
+    }
+
+    /// Why an exit has no address, with its subject (9.4: “—” and a reason, never a bare
+    /// “操作未完成”). Through a node the cause is the node, judged once in the route; direct, the
+    /// explained reason when there is one, never the core's raw line (that stays in the help).
+    static func lookupFailure(_ failure: String, direct: Bool) -> String {
+        guard direct else { return L("经节点检测失败") }
+        let explained = NoticeCatalog.explain(failure)
+        guard explained.code != .failed else { return L("直连检测失败") }
+        let reason = explained.title.trimmingCharacters(in: CharacterSet(charactersIn: "。."))
+        return String(format: L("直连检测失败：%@"), reason)
     }
 
     private func refresh() {

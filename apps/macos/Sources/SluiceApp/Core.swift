@@ -153,6 +153,9 @@ final class Core {
     var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
     private(set) var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
     #if DEBUG
+    /// Snapshot fixtures only: draw the pages as if the core were in `state`, without starting
+    /// one (`ActivityVerdictCompareTests` renders the activity page in each network verdict).
+    func previewState(_ state: State) { self.state = state }
     #endif
     private(set) var activeConnectionsError: String?
     private(set) var activeConnectionsLoaded = false

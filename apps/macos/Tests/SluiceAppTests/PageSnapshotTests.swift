@@ -285,7 +285,7 @@ final class PageSnapshotTests: XCTestCase {
     /// The activity page's conclusion in each state `ActivitySummary` can reach.
     @MainActor static func activityConclusions() -> some View {
         func facts(_ state: Core.State, _ change: (inout ActivitySummary.Facts) -> Void = { _ in }) -> ActivitySummary.Facts {
-            var f = ActivitySummary.Facts(state: state, takingOver: true, takeoverTitle: "系统代理", hasNodes: true, network: .available,
+            var f = ActivitySummary.Facts(state: state, takingOver: true, takeoverTitle: "系统代理", hasNodes: true, network: .allFine,
                                           mode: "规则判定", exit: "HK", profile: "Default", listening: "HTTP 7890 · SOCKS5 7891")
             change(&f)
             return f
@@ -297,7 +297,10 @@ final class PageSnapshotTests: XCTestCase {
             facts(.stopped) { $0.takingOver = false; $0.hasNodes = false },
             facts(.running) { $0.problems = [("订阅“机场 A”将在 3 天后到期", false)] },
             facts(.running) { $0.attention = ["订阅“机场 B”3 天后到期"] },
-            facts(.running) { $0.network = .unavailable },
+            facts(.running) { $0.network = .make(running: true, path: NetworkPathTests.path(verdict: .init(layer: .internet, state: .failed), code: .internetSilent), connectivity: nil, link: true) },
+            facts(.running) { $0.network = .make(running: true, path: NetworkPathTests.path(verdict: .init(layer: .exit, state: .failed), code: .timeout, node: "HK 01"), connectivity: nil, link: true) },
+            facts(.stopped) { $0.takingOver = false; $0.network = .make(running: false, path: nil, connectivity: nil, link: false) },
+            facts(.running) { $0.network = .make(running: true, path: NetworkPathTests.path(verdict: .init(layer: .internet, state: .unknown)), connectivity: nil, link: true) },
             facts(.stopped) { $0.proxyWithoutCore = true },
             facts(.failed("端口 7890 已被其他程序占用")),
         ]

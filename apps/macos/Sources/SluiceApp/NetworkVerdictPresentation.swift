@@ -53,6 +53,9 @@ struct NetworkVerdictPresentation: Equatable {
         let layer: CoreNetworkPath.Layer
         let state: CoreNetworkPath.State
         let text: String
+        var source: CoreNetworkPath.Source? = nil
+        var code: CoreNetworkPath.Code? = nil
+        var node: String? = nil
     }
 
     let conclusion: Conclusion
@@ -61,6 +64,9 @@ struct NetworkVerdictPresentation: Equatable {
     /// The failed exit's node and reason, when the conclusion is `exitFailed`.
     let exitNode: String?
     let exitReason: String?
+
+    /// Every layer fine, by the core's verdict (a fixture's default; pages read `Core.networkVerdict`).
+    static let allFine = Self(conclusion: .normal, origin: .core, evidence: [], exitNode: nil, exitReason: nil)
 
     // MARK: Inputs
 
@@ -88,7 +94,7 @@ struct NetworkVerdictPresentation: Equatable {
     }
 
     private static func fromCore(_ path: CoreNetworkPath) -> Self {
-        let evidence = path.layers.map { Evidence(layer: $0.layer, state: $0.state, text: evidenceText($0)) }
+        let evidence = path.layers.map { Evidence(layer: $0.layer, state: $0.state, text: evidenceText($0), source: $0.source, code: $0.code, node: $0.node) }
         let conclusion: Conclusion
         switch (path.verdict.state, path.verdict.layer) {
         case (.ok, _): conclusion = .normal
@@ -133,13 +139,6 @@ struct NetworkVerdictPresentation: Equatable {
         }
     }
 
-    /// The failed exit's node and reason (“HK 01 · 连接超时”); nil for anything else.
-    var exitDetail: String? {
-        guard conclusion == .exitFailed else { return nil }
-        let parts = [exitNode, exitReason].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
     /// What the guard says while it holds unverified connections, and the sidebar's line:
     /// only for layers 1–3. A failed exit is shown as the exit's problem instead.
     var waitingTitle: String? {
@@ -151,35 +150,92 @@ struct NetworkVerdictPresentation: Equatable {
         }
     }
 
-    /// The activity page's signal block, one or two words.
-    var signal: String {
+    /// The line where Sluice's own state is shown too (the sidebar's profile line, the activity
+    /// page's conclusion): one sentence for both, so they never disagree. Only layers 1–3; from
+    /// the system's report (Sluice is not running, or its core sends no reading) Sluice's state
+    /// leads, because that it is stopped is the first fact (user 2026-12-06).
+    func waitingLine(coreState: String) -> String? {
+        guard networkDown, let waitingTitle else { return nil }
+        return origin == .core ? waitingTitle : coreState + " · " + waitingTitle
+    }
+
+    /// The layer that decides the conclusion, when one does.
+    private var decidingLayer: CoreNetworkPath.Layer? {
         switch conclusion {
-        case .normal: L("可用")
-        case .confirming, .linkUnknown: L("确认中")
-        case .disconnected: L("已断开")
-        case .captive: L("需要认证")
-        case .internetDown: L("外网不通")
-        case .exitFailed: L("出口异常")
-        case .linkConnected: L("已连接")
+        case .confirming(let layer): layer
+        case .disconnected: .link
+        case .captive: .captive
+        case .internetDown: .internet
+        case .exitFailed: .exit
+        default: nil
         }
     }
 
-    /// The basis under the conclusion: the evidence of the deciding layer. “已联网” only when
-    /// every layer is fine.
+    /// The basis under the conclusion: one sentence, the symptom and then its key evidence, no
+    /// subject and no full stop (`design-system.md` 9.4 “依据用语”). The layer's name and the
+    /// check that saw it are in `basisHelp`. “已联网” only when every layer is fine.
     var basis: String {
         switch conclusion {
         case .normal: return L("已联网，没有待处理的问题")
-        case .linkConnected, .linkUnknown, .disconnected where origin != .core: return originText
-        default:
-            let layer: CoreNetworkPath.Layer? = switch conclusion {
-            case .confirming(let layer): layer
-            case .disconnected: .link
-            case .captive: .captive
-            case .internetDown: .internet
-            case .exitFailed: .exit
-            default: nil
+        case .confirming(let layer):
+            return layer == .exit ? L("正在检测出口节点") : L("正在检测链路、网页认证与外网")
+        case .linkUnknown: return L("正在读取系统网络状态")
+        case .linkConnected: return originText
+        case .disconnected where origin != .core:
+            switch origin {
+            case .legacyCore: return L("内核报告无可用网络，内核版本较旧")
+            case .systemCoreSilent: return L("系统报告无可用网络，内核未提供网络状态")
+            default: return L("系统报告无可用网络，Sluice 未运行")
             }
-            return evidence.first { $0.layer == layer }?.text ?? originText
+        default:
+            guard let layer = decidingLayer, let report = evidence.first(where: { $0.layer == layer }) else { return originText }
+            return Self.failureText(layer: layer, code: report.code, node: report.node)
+        }
+    }
+
+    /// The hover text and VoiceOver detail of the basis: which layer decided and which check saw
+    /// it (“链路层 · 系统网络服务与路由器”); nil when every layer is fine.
+    var basisHelp: String? {
+        switch conclusion {
+        case .normal: return nil
+        case .linkConnected, .linkUnknown: return originText
+        case .disconnected where origin != .core: return Self.layerTitle(.link) + " · " + originText
+        default:
+            guard let layer = decidingLayer else { return originText }
+            let source = evidence.first { $0.layer == layer }?.source
+            return ([Self.layerTitle(layer)] + [source.map(Self.sourceName)].compactMap { $0 }).joined(separator: " · ")
+        }
+    }
+
+    /// The table in `design-system.md` 9.4 (“依据用语”): each code the core sends for a failed
+    /// layer, as the basis says it. A code or layer the table does not name falls back to the
+    /// layer's own sentence, never to the core's name.
+    static func failureText(layer: CoreNetworkPath.Layer, code: CoreNetworkPath.Code?, node: String?) -> String {
+        switch (layer, code) {
+        case (.link, .noRouter?): return L("未连接到路由器（无默认网关）")
+        case (.link, _): return L("链路不可用")
+        case (.captive, .captiveRedirect?): return L("联网检测被重定向至登录页")
+        case (.captive, .captiveRewrite?): return L("联网检测页面被替换")
+        case (.captive, _): return L("联网检测被拦截")
+        case (.internet, .internetSilent?): return L("公网探测无响应")
+        case (.internet, _): return L("公网不可达")
+        case (.exit, let code):
+            let key: String = switch code {
+            case .timeout?: "节点 %@ 连接超时"
+            case .refused?: "节点 %@ 拒绝连接"
+            case .tls?: "节点 %@ TLS 握手失败"
+            case .authentication?: "节点 %@ 认证失败"
+            case .connect?: "无法连接节点 %@"
+            case .handshake?: "节点 %@ 代理握手失败"
+            case .denied?: "节点 %@ 拒绝转发"
+            case .unreachable?: "节点 %@ 地址不可达"
+            case .dns?: "节点 %@ 域名解析失败"
+            case .failed?: "节点 %@ 连接失败"
+            default: "节点 %@ 不可用"
+            }
+            // Without the node's name the sentence names the exit's node instead.
+            guard let node else { return L(key.replacingOccurrences(of: "节点 %@ ", with: "出口节点").replacingOccurrences(of: "节点 %@", with: "出口节点")) }
+            return String(format: L(key), node)
         }
     }
 
@@ -201,6 +257,16 @@ struct NetworkVerdictPresentation: Equatable {
         case .captive: L("网页认证")
         case .internet: L("外网")
         case .exit: L("出口")
+        }
+    }
+
+    /// The layer as the help names it (“链路层”), a whole word in each language.
+    static func layerTitle(_ layer: CoreNetworkPath.Layer) -> String {
+        switch layer {
+        case .link: L("链路层")
+        case .captive: L("网页认证层")
+        case .internet: L("外网层")
+        case .exit: L("出口层")
         }
     }
 

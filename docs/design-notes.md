@@ -196,9 +196,9 @@
 
 | 页面与位置 | 现在读的 | 改成 |
 | --- | --- | --- |
-| 活动页结论 `ActivityOverview.swift:46、59、84-88`（`ActivitySummary.Facts.network` 与 `make`） | `NetworkHealth.Phase`，断开 / 无法联网两句 | 事实改存 `NetworkVerdictPresentation`；`networkDown` 时结论 `title`、依据 `basis`；`exitProblem` 时结论“出口异常”加 `exitDetail`（红色）；确认中不出结论 |
-| 活动页依据 `ActivityOverview.swift:111` | 固定“已联网，没有待处理的问题” | `basis`（只有全部正常时是这句） |
-| 活动页信号块 `ActivityOverview.swift:121-129、290、310-318` | `phase.signal` 与停机时 `physicalConnected` | `signal` 与 `severity`；停机时下方注 `originText` |
+| ~~活动页结论 `ActivityOverview.swift:46、59、84-88`~~ 已做（2026-12-06，`ActivitySummary.make`） | — | `Facts.network` 存 `NetworkVerdictPresentation`；第 1–3 层结论用 `waitingLine`（与侧栏 `ProfileStatus` 同一函数，停机时“已停止 · 等待联网”），橙色，依据 `basis`；出口失败红色“出口异常”，依据写节点与原因；确认中结论“正在确认联网”（灰）；依据措辞按 `design-system.md` 9.4“依据用语”，层名与来源在悬停（用户 12-06 第二轮） |
+| ~~活动页依据 `ActivityOverview.swift:111`~~ 已做 | — | `basis`，“已联网，没有待处理的问题”只在全部正常时 |
+| ~~活动页信号块~~ 已删 | — | 信号块早已不在页面上（`activityNetworkSignal`、`Phase.signal` 与模型的 `signal` 是死代码，一并删除）；线路与出口组按裁决：第 1–3 层出口“—”加 `waitingTitle`、节点不着色，出口失败节点红色加原因（`ExitRouteCard`） |
 | 通知列表“当前”项 `AppEvents.swift:368-374` | `needsAttention`、`networkHealth.title`、按钮调 `checkNetworkHealth` | 条件 `networkDown`；标题 `title`；说明 `basis`（证据与来源）；按钮仍调 `checkNetworkHealth`（已改为请内核重测） |
 | 通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkHealth.swift` `publishNetworkHealthChange` | `needsAttention` 与 `networkHealth.title` | 以 `networkDown` 判定，标题用 `title`；`captive` 另一条“需要网页认证”；说明按设计“副本”表 |
 | ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行”（用户 2026-12-06） |

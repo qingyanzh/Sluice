@@ -1869,38 +1869,38 @@
       "sites": [
         [
           "async",
-          "placeSubviews",
+          "refresh",
+          "Task { await core.refreshIPInfo(force: true) }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "steps",
           ".task(id: \"\\(pageActive)|\\(core.ipInfoRouteKey)\") {",
           1,
           "8a8c83b79752fe22eac18e21dca6bedc6ce14870a65231e5ef71e16218cf200f"
         ],
         [
           "async",
-          "placeSubviews",
+          "steps",
           ".task(id: pageActive) {",
           1,
           "1be9c453ed003fc759642c76fb56b215a4a30b5ba76e6ee09adfe7b8e9c799e7"
         ],
         [
           "async",
-          "placeSubviews",
+          "steps",
           "Task { await core.refreshIPInfo() }",
           1,
           "7f830dc03541f04485108aa415cf42b40862d0f49eb2fd1516c969b62e93a5ed"
         ],
         [
           "async",
-          "placeSubviews",
+          "steps",
           "Task { await core.refreshIPInfo(force: changed) }",
           1,
           "19908a57390b89e8ab00dcadafe6dd4c2ef04452bfacc80a0d7f8cb04c9a901b"
-        ],
-        [
-          "async",
-          "refresh",
-          "Task { await core.refreshIPInfo(force: true) }",
-          1,
-          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
         ]
       ]
     },
