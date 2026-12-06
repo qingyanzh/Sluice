@@ -24,7 +24,7 @@ final class CommandPaletteTests: XCTestCase {
     /// The panel and each of its views are destinations; the old words find it too.
     func testPanelAndItsViewsAreDestinations() {
         let commands = CommandPaletteModel.commands(CommandPaletteModel.Snapshot())
-        XCTAssertTrue(commands.contains { $0.action == .panel(nil) && $0.title == "面板" })
+        XCTAssertTrue(commands.contains { $0.action == .panel(nil) && $0.title == AppCommand.openPanel.title })
         XCTAssertEqual(commands.filter { if case .panel(.some) = $0.action { true } else { false } }.count, 6)
         XCTAssertEqual(CommandPaletteModel.filter(commands, query: "日志").first?.action, .panel(.logs))
         XCTAssertEqual(CommandPaletteModel.filter(commands, query: "dashboard").first?.action, .panel(nil))
@@ -33,11 +33,11 @@ final class CommandPaletteTests: XCTestCase {
     func testProfilesCanBeCreatedAndImportedAndSubscriptionsFoundByName() {
         var state = CommandPaletteModel.Snapshot()
         XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .newProfile })
-        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .addNodes(.subscription) })
+        XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .page(.addSubscription) })
         XCTAssertTrue(CommandPaletteModel.commands(state).contains { $0.action == .pane(.subscriptions) })
         XCTAssertEqual(CommandPaletteModel.filter(CommandPaletteModel.commands(state), query: "新建").first?.action, .newProfile)
         state.busy = true
-        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .newProfile || $0.action == .addNodes(.node) })
+        XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .newProfile || $0.action == .page(.addNode) })
     }
 
     func testRunningCoreOffersOtherModesAndOnlyUnselectedOptionsOfSelectableGroups() throws {

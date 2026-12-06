@@ -494,6 +494,61 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Commands.swift": {
+      "owner": "Commands",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "requestPageAction",
+          "Task {",
+          1,
+          "d508fda6bba0031f4877b7d316918b7136a96ad22bf80773b76524c45f66004d"
+        ],
+        [
+          "async",
+          "requestPageAction",
+          "Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L(\"导出配置包\"), message: error) } }",
+          1,
+          "6fd09e5605f69ae87a69d841a2bb6b7d44e4ac5632f1a2ab9abefc94a73e3d75"
+        ],
+        [
+          "async",
+          "requestPageAction",
+          "Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L(\"从配置包恢复\"), message: error) } }",
+          1,
+          "b591e525d5e94050cd503c80bda4e7faa03c37105abdf4117c41b0ae560d2a21"
+        ],
+        [
+          "async",
+          "requestPageAction",
+          "Task { if let error = await setEnhancedMode(target) { fail(L(\"切换增强模式\"), message: error) } }",
+          1,
+          "57bfc9796be5c2b7a85f12682c61911ddf72d8c4e02558b42d034ef9c92887fc"
+        ],
+        [
+          "async",
+          "requestPageAction",
+          "Task { if let error = await updateSubscriptions() { fail(L(\"更新订阅\"), message: error) } }",
+          1,
+          "0866846a2baeb6a24827cd299bbaeb3c503b1f47a9bfbb196dd85b4528f3c860"
+        ],
+        [
+          "async",
+          "requestPageAction",
+          "set.set(.checkGuard, enabled: state == .running && !guardSettings.entries.isEmpty) { [self] in Task { await checkGuardNow() } }",
+          1,
+          "398d3df8a09fd69c0ca28863f99494907f422093277a6c19c8f014a8066726b5"
+        ],
+        [
+          "system-write",
+          "requestPageAction",
+          "set.set(.systemProxy, enabled: canRequestTakeover, checked: displayedSystemProxyOn) { [self] in setSystemProxy(!displayedSystemProxyOn) }",
+          1,
+          "161e2d3fc3e5e559ed34f3ac097f209f6ed50f5606d7834855db2a9271f8a123"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/CompatibilityHelper.swift": {
       "owner": "CompatibilityHelper",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -603,15 +658,29 @@
         [
           "async",
           "toolbarItems",
+          "Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }",
+          1,
+          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
+        ],
+        [
+          "async",
+          "toolbarItems",
+          "Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
+          1,
+          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
+        ],
+        [
+          "async",
+          "toolbarItems",
           "Button(\"从配置包恢复…\", systemImage: \"square.and.arrow.down\") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }",
-          2,
+          1,
           "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
         ],
         [
           "async",
           "toolbarItems",
           "Button(\"导出配置包…\", systemImage: \"square.and.arrow.up\") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }",
-          2,
+          1,
           "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
         ],
         [
@@ -1998,6 +2067,26 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/MainMenu.swift": {
+      "owner": "MainMenu",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          "Button(script.name) { Task { if let error = await core.runScript(script.name) { core.fail(L(\"运行脚本\"), message: error) } } }",
+          1,
+          "e0a9d8021d625034d2185b5178ae462f7c631b7e8cc12be915c9d0d88d8ffbec"
+        ],
+        [
+          "async",
+          "file",
+          "Task {",
+          1,
+          "84e2f1dd8a68a072882fb77361a5d888f921c64d4e1a50afc0af54495cfcbffb"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/MaintenanceSettingsView.swift": {
       "owner": "MaintenanceSettingsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2737,17 +2826,17 @@
       "sites": [
         [
           "async",
-          "actions",
-          "Button(L(\"重放\")) { Task { replayNote = await core.replay(exchange) } }",
-          1,
-          "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
-        ],
-        [
-          "async",
           "verdict",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
           "659c632cb741a8d860a96a7bf7bdbfe4b41bd3eeb5105682d6d250bf0b7c5a6a"
+        ],
+        [
+          "async",
+          "verdict",
+          "set.set(.replay) { Task { replayNote = await core.replay(exchange) } }",
+          1,
+          "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
         ]
       ]
     },
@@ -3227,13 +3316,6 @@
           "let monitor = NWPathMonitor(requiredInterfaceType: type)",
           1,
           "ab1946ace8820326f88f210c12d9386f0596575ea159ad4cac67ba46635f821e"
-        ],
-        [
-          "system-write",
-          "showMainWindow",
-          "Toggle(\"系统代理\", isOn: Binding(get: { core.systemProxyOn }, set: { core.setSystemProxy($0) }))",
-          1,
-          "317d6705af4c5b992451cc350765faab2ad87c4b585ac4a8e4445854c568d195"
         ]
       ]
     },
@@ -3485,6 +3567,13 @@
       "owner": "UndoToast",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "body",
+          "Task { @MainActor in await core.undo(offer) }",
+          1,
+          "eefecbdbad42b1d5bff3f7edabd9f1a838da6b4c50df2863489c1c9beec3a1a7"
+        ],
         [
           "async",
           "undo",

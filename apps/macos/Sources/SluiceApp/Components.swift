@@ -337,7 +337,7 @@ struct TestAllLatencyButton: View {
     var body: some View {
         if toolbar {
             Button { core.testAll() } label: {
-                Label("测试延迟", systemImage: core.isMeasuringLatency ? "hourglass" : "speedometer")
+                Label(LocalizedStringKey(AppCommand.testLatency.title), systemImage: core.isMeasuringLatency ? "hourglass" : AppCommand.testLatency.icon)
             }
             .disabled(!core.canTestNodes || core.isMeasuringLatency)
             .actionHelp(core.isMeasuringLatency ? "正在测试…" : "测试延迟",

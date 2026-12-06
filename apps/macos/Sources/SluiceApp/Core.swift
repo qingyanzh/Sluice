@@ -479,14 +479,16 @@ final class Core {
     var requestedPane: Pane?
     /// The last deletion, which the window offers to undo for a few seconds (`UndoToast`).
     var undoOffer: UndoOffer?
+    /// The last offer taken back, from the toast or 编辑 → 撤销: neither runs it twice.
+    var undoneOffer: UUID?
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
     var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
     var focusedRule: String?
     /// A profile sheet another part of the app asks the sidebar's profile switcher to open.
     var requestedProfileSheet: ProfileSheetRequest?
-    /// Set by the command palette: the nodes page opens its add-subscription or add-node sheet.
-    var requestedNodesIntent: NodesIntent?
+    /// A main-menu or ⌘K command that opens a page's sheet (`requestPageAction`), consumed by that page.
+    var requestedPageAction: PageAction?
     /// A notice's “编辑策略组”: the policy page opens this group's editor, not just the page.
     var requestedGroupEdit: String?
     /// A notice's “编辑节点范围”: the nodes page opens the active profile's node scope sheet.

@@ -154,6 +154,18 @@ struct RequestInspector: View {
                                           keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
                                           failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留这个请求的 HTTP 详情") : $0.localizedDescription })
         }
+        // The same two in the main menu's 请求 while this request is selected.
+        .focusedSceneValue(\.exchangeCommands, exchangeCommands)
+    }
+
+    /// cURL and replay, when the core kept the request's HTTP content.
+    private var exchangeCommands: CommandSet {
+        var set = CommandSet()
+        if let exchange, exchange.canReplay {
+            set.set(.copyCurl) { copyText(exchange.curlCommand) }
+            set.set(.replay) { Task { replayNote = await core.replay(exchange) } }
+        }
+        return set
     }
 
     // MARK: Header: what it is and how it ended
@@ -246,28 +258,20 @@ struct RequestInspector: View {
                                        canClose: canClose, filters: filter != nil, guards: core.guardMenuTargets)
         // The new-rule menu has its own button; the rule is the chain's first link.
         more.removeAll { entry in
-            if case .submenu("新建规则", _) = entry { return true }
-            if case .action("在规则页查看", _, _) = entry { return true }
+            if case .submenu(AppCommand.newRuleFromRequest.title, _) = entry { return true }
+            if case .action(AppCommand.showRule.title, _, _) = entry { return true }
             return false
         }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 if !rules.isEmpty {
-                    Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Text(L("新建规则")) }
+                    Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Text(L(AppCommand.newRuleFromRequest.title)) }
                         .glassMenu().fixedSize()
                         .appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
-                    if let exchange, exchange.canReplay {
-                        Divider()
-                        Button(L("复制 cURL")) { copyText(exchange.curlCommand) }
-                        Button(L("重放")) { Task { replayNote = await core.replay(exchange) } }
-                    }
-                    if let path = row.processPath {
-                        Divider()
-                        Button(L("在访达中显示应用")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
-                    }
+                    ContextCommands([.separator, .command(.copyCurl), .command(.replay)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "复制、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)
@@ -445,7 +449,7 @@ struct RequestInspector: View {
                 }
                 .textSelection(.enabled).padding(.vertical, 4)
             }
-            Button(L("复制全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
+            Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
                 .inlineLink().padding(.top, 4)
         }
     }
@@ -456,8 +460,8 @@ struct RequestInspector: View {
                 Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                     .lineLimit(40).frame(maxWidth: .infinity, alignment: .leading)
                 HStack {
-                    Button(L("复制正文")) { copyText(text) }.inlineLink()
-                    if exchange.canReplay { Button(L("复制为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }
+                    Button(L("拷贝正文")) { copyText(text) }.inlineLink()
+                    if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }
                 }.font(DS.footnote).padding(.top, 4)
             } else {
                 Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码这种格式"), body.encoding ?? "") : L("不是文本内容，无法显示"))

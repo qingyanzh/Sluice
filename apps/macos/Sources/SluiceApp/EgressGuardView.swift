@@ -898,7 +898,7 @@ struct BlockDetail: View {
                 .glassButton()
                 .appHelp(L(block.requestID == nil ? "在面板的最近请求里搜索这个主机" : "打开面板，选中最近请求里的这一条"))
                 Spacer()
-                Button("复制详情") { copyText(summary) }.glassButton()
+                Button("拷贝详情") { copyText(summary) }.glassButton()
             }
         }
         .padding(16).frame(width: 420)

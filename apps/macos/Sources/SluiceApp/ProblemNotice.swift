@@ -70,12 +70,12 @@ struct ProblemNoticeView: View {
                     copyText(detail)
                     withAnimation(DS.spring) { copied = true }
                 } label: {
-                    Label(copied ? L("已复制") : L("复制"), systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L("已拷贝") : L("拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(DS.footnote)
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.plain).foregroundStyle(copied ? DS.ok : DS.accent)
-                .actionHelp("复制详情", detail: "把完整的错误文字复制到剪贴板")
+                .actionHelp("拷贝详情", detail: "把完整的错误文字复制到剪贴板")
             }
             ScrollView {
                 Text(verbatim: detail)

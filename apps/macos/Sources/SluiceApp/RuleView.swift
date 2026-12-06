@@ -106,33 +106,7 @@ struct RuleView: View {
                                                 allows: { ids, gap in Self.reordered(rows: rules, local: localLines, moving: ids, gap: gap) != nil },
                                                 perform: { ids, gap in dropRules(ids, at: gap) },
                                                 preview: { ids in ReorderPreview(title: rulePreviewTitle(ids), count: ids.count) })
-                                    .contextMenu {
-                                        // The requests this rule decided, in the panel (design-system.md 3.3).
-                                        Button("查看命中的请求") {
-                                            core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey)
-                                            core.showPanel(.recent)
-                                        }
-                                        Divider()
-                                        if selection.count > 1, selection.contains(rule.id), !deletableSelection.isEmpty {
-                                            Button(String(format: L("删除所选 %lld 条规则"), deletableSelection.count), role: .destructive) { deleteSelection() }
-                                            Divider()
-                                        }
-                                        if let source = rule.source, let id = rule.sourceID {
-                                            Button("停用这条来自「\(source)」的规则") { setSkipped(id, source: source, true) }
-                                        } else if let local {
-                                            Button("修改…") { ruleEdit = local }
-                                            Button("在上方插入规则…") { ruleEdit = local.inserting() }
-                                            Divider()
-                                            Button("上移") { moveLocal(local, by: -1) }.disabled(local.isFinal)
-                                            Button("下移") { moveLocal(local, by: 1) }.disabled(local.isFinal)
-                                            Button(edgeTitle("移到最前", for: rule.id)) { moveToEdge(from: rule.id, top: true) }.disabled(local.isFinal)
-                                            Button(edgeTitle("移到最后", for: rule.id)) { moveToEdge(from: rule.id, top: false) }.disabled(local.isFinal)
-                                            Divider()
-                                            Button("删除", role: .destructive) { delete(local) }.disabled(local.isFinal)
-                                        } else {
-                                            Button("编辑规则…") { editingRules = true }
-                                        }
-                                    }
+                                    .contextMenu { ContextCommands(Self.rowMenu, rowCommands(rule)) }
                             }
                         } header: { rulesHeader }
                     }
@@ -162,6 +136,11 @@ struct RuleView: View {
                     .onDeleteCommand {
                         guard core.canChangeProfile, !deletableSelection.isEmpty else { return }
                         deleteSelection()
+                    }
+                    // 编辑 → 拷贝: the selected rules as profile lines.
+                    .onCopyCommand {
+                        let lines = rows.filter { selection.contains($0.id) }.map(Self.line)
+                        return lines.isEmpty ? [] : [NSItemProvider(object: lines.joined(separator: "\n") as NSString)]
                     }
                 }
                 .padding(.horizontal, finderStyle ? 0 : DS.gutter).padding(.bottom, finderStyle ? 0 : DS.gutter)
@@ -207,10 +186,10 @@ struct RuleView: View {
                     Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
                         .appHelp("重新启用所有来自来源、已在本机停用的规则")
                 }
-                Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
-                    .glassButton().adaptiveAction("批量编辑", help: "在表格中多选、批量修改和排序本地规则").disabled(!core.canChangeProfile)
-                Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
-                    .glassButton(prominent: true).adaptiveAction("添加规则", help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
+                Button { editingRules = true } label: { CommandLabel(.batchEditRules) }
+                    .glassButton().adaptiveAction(AppCommand.batchEditRules.shortTitle, help: "在表格中多选、批量修改和排序本地规则").disabled(!core.canChangeProfile)
+                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }
+                    .glassButton(prominent: true).adaptiveAction(AppCommand.addRule.shortTitle, help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
                     .guideAnchor(.addRule)
             }
             }
@@ -241,6 +220,17 @@ struct RuleView: View {
             result = nil; error = nil
         }
         .onChange(of: target) { result = nil; error = nil; offline = false }
+        // The main menu acts on the selected rule (design-system.md 3.4).
+        .focusedSceneValue(\.pageCommands, pageCommands)
+        .onChange(of: core.requestedPageAction, initial: true) { _, action in
+            switch action {
+            case .addRule: ruleEdit = newRule()
+            case .testRule: testShown = true
+            case .batchEditRules: editingRules = true
+            default: return
+            }
+            core.requestedPageAction = nil
+        }
         // The answer points at its rule in the table: marked and scrolled into view.
         .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
     }
@@ -362,21 +352,21 @@ struct RuleView: View {
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         let disabled = skipped.values.map(\.count).reduce(0, +)
         PageItem("rules.test") {
-            Button { testShown.toggle() } label: { Label("测试规则", systemImage: "scope") }
-                .actionHelp("测试规则", detail: "输入主机，查看它会匹配哪条规则、交给哪个策略组")
+            Button { testShown.toggle() } label: { CommandLabel(.testRule) }
+                .actionHelp(AppCommand.testRule.shortTitle, detail: "输入主机，查看它会匹配哪条规则、交给哪个策略组")
                 .solidPopover(isPresented: $testShown, arrowEdge: .bottom) {
                     routeTestBody.padding(16).frame(width: 440)
                 }
         }
         PageItem("rules.batch") {
-            Button { editingRules = true } label: { Label("批量编辑", systemImage: "square.and.pencil") }
+            Button { editingRules = true } label: { CommandLabel(.batchEditRules) }
                 .disabled(!core.canChangeProfile)
-                .actionHelp("批量编辑", detail: "在表格中多选、批量修改和排序本地规则")
+                .actionHelp(AppCommand.batchEditRules.shortTitle, detail: "在表格中多选、批量修改和排序本地规则")
         }
         PageItem("rules.add") {
-            Button { ruleEdit = newRule() } label: { Label("添加规则", systemImage: "plus") }
+            Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }
                 .disabled(!core.canChangeProfile)
-                .actionHelp("添加规则", detail: "添加一条本地规则，放在最终规则之前")
+                .actionHelp(AppCommand.addRule.shortTitle, detail: "添加一条本地规则，放在最终规则之前")
                 .guideAnchor(.addRule)
         }
         if disabled > 0 {
@@ -638,6 +628,61 @@ struct RuleView: View {
     /// A rule as the list and the profile both name it.
     static func key(type: String, value: String, policy: String) -> String {
         "\(type.uppercased())|\(value.replacingOccurrences(of: " ", with: ""))|\(policy)"
+    }
+
+    /// A rule's menu, in groups; what cannot run for this rule is left out.
+    static let rowMenu: [CommandEntry] = [
+        .command(.showHitRequests), .separator,
+        .command(.edit), .command(.insertAbove), .command(.toggleEnabled), .command(.batchEditRules), .separator,
+        .command(.moveUp), .command(.moveDown), .command(.moveToTop), .command(.moveToBottom), .separator,
+        .command(.delete),
+    ]
+
+    /// What a rule's menu and the main menu can do with `rule` (and the selection it is in).
+    private func rowCommands(_ rule: RuleRow) -> CommandSet {
+        var set = CommandSet()
+        let editable = core.canChangeProfile
+        let local = localLines[rule.id]
+        // The requests this rule decided, in the panel (design-system.md 3.3).
+        set.set(.showHitRequests) {
+            core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey)
+            core.showPanel(.recent)
+        }
+        if selection.count > 1, selection.contains(rule.id), !deletableSelection.isEmpty {
+            set.set(.delete, enabled: editable, title: String(format: L("删除所选 %lld 条规则"), deletableSelection.count), destructive: true) { deleteSelection() }
+        } else if let local {
+            set.set(.delete, enabled: editable && !local.isFinal, destructive: true) { delete(local) }
+        }
+        if let source = rule.source, let id = rule.sourceID {
+            set.set(.toggleEnabled, enabled: editable, title: L("停用这条来自「\(source)」的规则")) { setSkipped(id, source: source, true) }
+        } else if let local {
+            let movable = editable && !local.isFinal
+            set.set(.edit, enabled: editable) { ruleEdit = local }
+            set.set(.insertAbove, enabled: editable) { ruleEdit = local.inserting() }
+            set.set(.moveUp, enabled: movable) { moveLocal(local, by: -1) }
+            set.set(.moveDown, enabled: movable) { moveLocal(local, by: 1) }
+            set.set(.moveToTop, enabled: movable, title: edgeTitle("移到最前", for: rule.id)) { moveToEdge(from: rule.id, top: true) }
+            set.set(.moveToBottom, enabled: movable, title: edgeTitle("移到最后", for: rule.id)) { moveToEdge(from: rule.id, top: false) }
+        } else {
+            set.set(.batchEditRules, enabled: editable) { editingRules = true }
+        }
+        return set
+    }
+
+    /// The main menu's 规则与策略 for this page: 新建 adds a rule; the rest act on the one selected rule.
+    private var pageCommands: CommandSet {
+        var set = CommandSet()
+        if selection.count == 1, let id = selection.first, let rule = rules.first(where: { $0.id == id }) {
+            set = rowCommands(rule)
+            set[.delete] = nil // 编辑 → 删除 (⌫) deletes the selection
+        }
+        set.set(.newItem, enabled: core.canChangeProfile, title: L("新建规则…")) { ruleEdit = newRule() }
+        return set
+    }
+
+    /// A rule as its profile line, for 拷贝.
+    static func line(_ rule: RuleRow) -> String {
+        ([rule.type, rule.value, rule.policy].filter { !$0.isEmpty } + (rule.options.isEmpty ? [] : [rule.options])).joined(separator: ",")
     }
 
     /// "移到最前" or, for a selection of several that includes this row, "将 N 条规则移到最前".

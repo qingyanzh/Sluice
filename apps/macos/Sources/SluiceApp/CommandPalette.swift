@@ -16,7 +16,8 @@ struct PaletteCommand: Identifiable, Equatable {
         case checkGuard
         case desktopCard(DesktopCardKind, Bool)
         case newProfile
-        case addNodes(NodesIntent)
+        /// A page's sheet (`Core.requestPageAction`).
+        case page(PageAction)
         case gettingStarted
         case panel(RequestsViewKind?)
     }
@@ -67,61 +68,60 @@ enum CommandPaletteModel {
     }
 
     static func commands(_ s: Snapshot) -> [PaletteCommand] {
+        // Every action is a main-menu command, named by `AppCommand` (design-system.md 3.4).
+        func command(_ c: AppCommand, _ action: PaletteCommand.Action, subtitle: String = "", keywords: String = "", section: PaletteCommand.Section = .action, title: String? = nil) -> PaletteCommand {
+            PaletteCommand(id: c.id, section: section, title: title ?? c.shortTitle, subtitle: subtitle, icon: c.icon, keywords: keywords, action: action)
+        }
         var out: [PaletteCommand] = []
         if s.canTakeOver {
-            out.append(PaletteCommand(id: "proxy", section: .action, title: s.systemProxyOn ? "关闭系统代理" : "开启系统代理",
-                                      subtitle: s.systemProxyOn ? "恢复直接上网" : "自动启动代理服务", icon: s.systemProxyOn ? "power" : "network",
-                                      keywords: "system proxy 代理 开关", action: .systemProxy(!s.systemProxyOn)))
+            out.append(command(.systemProxy, .systemProxy(!s.systemProxyOn), subtitle: s.systemProxyOn ? "关闭，恢复直接上网" : "开启，自动启动代理服务",
+                               keywords: "system proxy 代理 开关 开启 关闭"))
         }
         if s.running, !s.busy {
-            out.append(PaletteCommand(id: "reload", section: .action, title: "重载配置", subtitle: "重新读取配置并应用",
-                                      icon: "arrow.triangle.2.circlepath", keywords: "reload 重新载入", action: .reload))
+            out.append(command(.reload, .reload, subtitle: "重新读取配置并应用", keywords: "reload 重新载入"))
         }
         if s.canTest {
-            out.append(PaletteCommand(id: "test", section: .action, title: "测试全部节点", subtitle: "测量每个节点的延迟",
-                                      icon: "gauge.with.dots.needle.33percent", keywords: "test latency 测速 延迟", action: .testAll))
+            out.append(command(.testLatency, .testAll, subtitle: "测量每个节点的延迟", keywords: "test latency 测速 延迟 全部节点"))
         }
         if s.running, s.hasSubscriptions, !s.busy {
-            out.append(PaletteCommand(id: "subscriptions", section: .action, title: "更新全部订阅", subtitle: "立即下载订阅并应用",
-                                      icon: "arrow.down.circle", keywords: "update subscription 订阅 更新", action: .updateSubscriptions))
+            out.append(command(.updateSubscriptions, .updateSubscriptions, subtitle: "立即下载订阅并应用", keywords: "update subscription 订阅 更新"))
         }
         if s.running, s.scripting, !s.busy {
             for script in s.scripts where script.canRun {
-                out.append(PaletteCommand(id: "script.run." + script.name, section: .action, title: String(format: L("运行脚本「%@」"), script.name), icon: "play.circle", keywords: "cron script run 定时 脚本 运行", action: .runScript(script.name)))
+                out.append(PaletteCommand(id: AppCommand.runScript.id + "." + script.name, section: .action,
+                                          title: L(AppCommand.runScript.title) + "「" + script.name + "」", icon: AppCommand.runScript.icon,
+                                          keywords: "cron script run 定时 脚本 运行", action: .runScript(script.name)))
             }
         }
         if s.running, s.hasGuards {
-            out.append(PaletteCommand(id: "guard.check", section: .action, title: "立即检测出口", subtitle: "重新核实受守护服务的节点出口",
-                                      icon: "lock.shield", keywords: "egress guard exit ip 出口守护 检测", action: .checkGuard))
+            out.append(command(.checkGuard, .checkGuard, subtitle: "重新核实受守护服务的节点出口", keywords: "egress guard exit ip 出口守护 检测"))
         }
-        out.append(PaletteCommand(id: "card.guard", section: .action, title: s.guardCardShown ? "隐藏出口守护卡片" : "在桌面显示出口守护卡片",
-                                  subtitle: "守护状态与最近一次拦截", icon: "lock.shield",
-                                  keywords: "desktop card widget 桌面 卡片 出口守护", action: .desktopCard(.guardStatus, !s.guardCardShown)))
+        out.append(command(.guardCard, .desktopCard(.guardStatus, !s.guardCardShown), subtitle: s.guardCardShown ? "从桌面隐藏" : "显示在桌面",
+                           keywords: "desktop card widget 桌面 卡片 出口守护"))
         if s.accountsFeature {
-            out.append(PaletteCommand(id: "card.accounts", section: .action, title: s.accountCardShown ? "隐藏账号卡片" : "在桌面显示账号卡片",
-                                      subtitle: "ChatGPT 与 Claude 的当前账号和额度", icon: "person.crop.rectangle.stack",
-                                      keywords: "desktop card widget account 桌面 卡片 账号", action: .desktopCard(.accounts, !s.accountCardShown)))
+            out.append(command(.accountsCard, .desktopCard(.accounts, !s.accountCardShown), subtitle: s.accountCardShown ? "从桌面隐藏" : "显示在桌面",
+                               keywords: "desktop card widget account 桌面 卡片 账号 ChatGPT Claude"))
         }
-        out.append(PaletteCommand(id: "getting-started", section: .action, title: "显示新手引导", subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
-                                  icon: "list.bullet.clipboard", keywords: "getting started onboarding guide 新手 引导 开始使用", action: .gettingStarted))
+        out.append(command(.gettingStarted, .gettingStarted, subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
+                           keywords: "getting started onboarding guide 新手 引导 开始使用"))
         // The panel's views are destinations too: requests and the log live only there.
-        out.append(PaletteCommand(id: "panel", section: .page, title: "面板", subtitle: "请求、DNS、客户端、流量与日志，单独的窗口",
-                                  icon: "rectangle.split.3x1", keywords: "panel dashboard window requests 面板 窗口 请求", action: .panel(nil)))
+        out.append(command(.openPanel, .panel(nil), subtitle: "请求、DNS、客户端、流量与日志，单独的窗口",
+                           keywords: "panel dashboard window requests 面板 窗口 请求", section: .page))
         for view in RequestsViewKind.allCases {
-            out.append(PaletteCommand(id: "panel." + view.rawValue, section: .page, title: view.destinationTitle, subtitle: "在面板中打开",
-                                      icon: "rectangle.split.3x1", keywords: "panel " + view.rawValue + (view == .logs ? " logs" : " requests"),
-                                      action: .panel(view)))
+            out.append(command(.panelView(view), .panel(view), subtitle: "在面板中打开",
+                               keywords: "panel " + view.rawValue + (view == .logs ? " logs" : " requests"), section: .page))
         }
-        out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
-                                  icon: "bell", keywords: "events notifications 事件 通知", action: .events))
+        out.append(command(.events, .events, subtitle: "状态、警告与错误", keywords: "events notifications 事件 通知"))
         if !s.busy {
-            out.append(PaletteCommand(id: "profile.new", section: .action, title: "新建配置", subtitle: "智能配置或空白的自定义配置",
-                                      icon: "doc.badge.plus", keywords: "new profile smart custom 新建 智能 自定义 配置", action: .newProfile))
-            out.append(PaletteCommand(id: "nodes.subscription", section: .action, title: "添加订阅", subtitle: "节点列表或 Clash、Surge、sing-box 配置，只导入节点",
-                                      icon: "link.badge.plus", keywords: "add subscription import clash surge 添加 订阅 导入", action: .addNodes(.subscription)))
-            out.append(PaletteCommand(id: "nodes.node", section: .action, title: "添加节点", subtitle: "粘贴分享链接、代理行或节点片段",
-                                      icon: "server.rack", keywords: "add node share link paste 添加 节点 链接", action: .addNodes(.node)))
+            out.append(command(.newProfile, .newProfile, subtitle: "智能配置或空白的自定义配置", keywords: "new profile smart custom 新建 智能 自定义 配置"))
+            out.append(command(.addSubscription, .page(.addSubscription), subtitle: "节点列表或 Clash、Surge、sing-box 配置，只导入节点",
+                               keywords: "add subscription import clash surge 添加 订阅 导入"))
+            out.append(command(.addNode, .page(.addNode), subtitle: "粘贴分享链接、代理行或节点片段", keywords: "add node share link paste 添加 节点 链接"))
+            out.append(command(.newChain, .page(.newChain), subtitle: "经多个节点依次转发", keywords: "new chain relay 链路 新建"))
+            out.append(command(.addRule, .page(.addRule), subtitle: "放在最终规则之前", keywords: "add rule 添加 规则"))
+            out.append(command(.newGroup, .page(.newGroup), subtitle: "选择节点与出站方式", keywords: "new policy group 新建 策略组"))
         }
+        out.append(command(.testRule, .page(.testRule), subtitle: "查看主机会匹配哪条规则", keywords: "test rule route match 测试 规则"))
         // The subscriptions view lives on the nodes page but is still worth finding by name.
         for pane in Pane.ordered + [.subscriptions] {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
@@ -129,14 +129,13 @@ enum CommandPaletteModel {
         }
         if s.running, s.canChangeRouting {
             for mode in OutboundMode.allCases where mode.rawValue != s.mode {
-                out.append(PaletteCommand(id: "mode." + mode.rawValue, section: .mode, title: mode.title, subtitle: "切换出站模式",
-                                          icon: mode.icon, keywords: mode.rawValue + " mode 模式", action: .mode(mode.rawValue)))
+                out.append(command(.mode(mode), .mode(mode.rawValue), subtitle: "切换出站模式", keywords: mode.rawValue + " mode 模式", section: .mode))
             }
         }
         if !s.busy {
             for name in s.profiles where name != s.activeProfile {
                 out.append(PaletteCommand(id: "profile." + name, section: .profile, title: name, subtitle: "切换到这套配置",
-                                          icon: "doc.on.doc", keywords: "profile 配置", action: .profile(name)))
+                                          icon: AppCommand.switchProfile.icon, keywords: "profile 配置", action: .profile(name)))
             }
         }
         if s.running, !s.busy {
@@ -333,7 +332,7 @@ struct CommandPalette: View {
         case .gettingStarted:
             UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
             AppWindows.showGuide?()
-        case .addNodes(let intent): core.requestedNodesIntent = intent
+        case .page(let action): core.requestPageAction(action)
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)

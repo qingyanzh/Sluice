@@ -44,7 +44,7 @@ struct NativeLogTable: NSViewRepresentable {
         table.delegate = context.coordinator
         table.copyAction = { [weak coordinator = context.coordinator] in coordinator?.copy(clicked: false) }
         let menu = NSMenu()
-        let copy = NSMenuItem(title: "复制完整日志", action: #selector(Coordinator.copyClicked(_:)), keyEquivalent: "")
+        let copy = NSMenuItem(title: "拷贝完整日志", action: #selector(Coordinator.copyClicked(_:)), keyEquivalent: "")
         copy.target = context.coordinator
         menu.addItem(copy)
         table.menu = menu

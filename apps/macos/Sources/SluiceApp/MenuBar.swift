@@ -429,7 +429,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }
         add(to: menu, "增强模式", key: "e",
             enabled: state.canSetSystemProxy, checked: state.enhancedMode) { [core, on = !state.enhancedMode] in core.requestEnhancedMode(on) }
-        add(to: menu, "复制终端代理命令", key: "c", enabled: terminalProxyCommand != nil) { [weak self] in
+        add(to: menu, "拷贝终端代理命令", key: "c", enabled: terminalProxyCommand != nil) { [weak self] in
             if let command = self?.terminalProxyCommand { copyText(command) }
         }
 

@@ -1,0 +1,461 @@
+import AppKit
+import SwiftUI
+
+/// One command of the app: its name, symbol and main-menu shortcut, defined once here
+/// (design-system.md 3.4). The main menu, the context menus, the toolbars, the inspector's
+/// “…” menus and ⌘K all take a command from here; what it does and whether it can run now
+/// come from whoever offers it (a page, a row, the core) as a `CommandAction`.
+/// `CommandSourceLintTests` keeps menus, toolbars and the palette from naming commands themselves.
+struct AppCommand: Hashable, Identifiable {
+    let id: String
+    /// The menu title, with “…” when the command asks for more before it acts (HIG, Menus).
+    let title: String
+    let icon: String
+    /// Shown and used only in the main menu (HIG: context menus show no shortcuts).
+    var shortcut: KeyboardShortcut?
+    /// What the shortcut means to a text field (⌘⌫ deletes to the line's start, ↩ submits).
+    /// While the user types, the menu item hands the key to the field instead of acting.
+    var textAction: Selector?
+
+    /// The title without the ellipsis: toolbar items and buttons act or open at once.
+    var shortTitle: String { title.hasSuffix("…") ? String(title.dropLast()) : title }
+
+    static func == (a: AppCommand, b: AppCommand) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+// MARK: - The commands
+
+extension AppCommand {
+    // 文件
+    static let newItem = AppCommand(id: "file.new", title: "新建", icon: "plus", shortcut: KeyboardShortcut("n"))
+    static let newProfile = AppCommand(id: "file.newProfile", title: "新建配置…", icon: "doc.badge.plus", shortcut: KeyboardShortcut("n", modifiers: [.command, .shift]))
+    static let restoreBundle = AppCommand(id: "file.restoreBundle", title: "从配置包恢复…", icon: "square.and.arrow.down")
+    static let exportBundle = AppCommand(id: "file.exportBundle", title: "导出配置包…", icon: "square.and.arrow.up")
+    static let exportDiagnostics = AppCommand(id: "file.exportDiagnostics", title: "导出诊断信息…", icon: "doc.zipper")
+
+    // 编辑
+    static let find = AppCommand(id: "edit.find", title: "查找", icon: "magnifyingglass", shortcut: KeyboardShortcut("f"))
+
+    // 显示
+    static let commandPalette = AppCommand(id: "view.palette", title: "命令面板…", icon: "command", shortcut: KeyboardShortcut("k"))
+    static func page(_ pane: Pane) -> AppCommand {
+        let number = Pane.numbered.firstIndex(of: pane).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
+        return AppCommand(id: "view.page." + pane.rawValue, title: pane.title, icon: pane.icon, shortcut: number)
+    }
+    static func panelView(_ view: RequestsViewKind) -> AppCommand {
+        AppCommand(id: "view.panel." + view.rawValue, title: view.destinationTitle, icon: "rectangle.split.3x1")
+    }
+
+    // 代理
+    static let systemProxy = AppCommand(id: "proxy.systemProxy", title: "系统代理", icon: "network", shortcut: KeyboardShortcut("s", modifiers: [.command, .option]))
+    static let enhancedMode = AppCommand(id: "proxy.enhancedMode", title: "增强模式", icon: "shield.lefthalf.filled", shortcut: KeyboardShortcut("e", modifiers: [.command, .option]))
+    static func mode(_ mode: OutboundMode) -> AppCommand {
+        let index = OutboundMode.allCases.firstIndex(of: mode) ?? 0
+        return AppCommand(id: "proxy.mode." + mode.rawValue, title: mode.title, icon: mode.icon,
+                          shortcut: KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option]))
+    }
+    static let switchProfile = AppCommand(id: "proxy.switchProfile", title: "切换配置", icon: "doc.on.doc")
+    static let testLatency = AppCommand(id: "proxy.testLatency", title: "测试延迟", icon: "speedometer", shortcut: KeyboardShortcut("t", modifiers: [.command, .shift]))
+    static let updateSubscriptions = AppCommand(id: "proxy.updateSubscriptions", title: "更新全部订阅", icon: "arrow.down.circle", shortcut: KeyboardShortcut("u", modifiers: [.command, .shift]))
+    static let reload = AppCommand(id: "proxy.reload", title: "重载配置", icon: "arrow.triangle.2.circlepath", shortcut: KeyboardShortcut("r"))
+
+    // 规则与策略：新建
+    static let addRule = AppCommand(id: "rules.add", title: "添加规则…", icon: "plus")
+    static let testRule = AppCommand(id: "rules.test", title: "测试规则…", icon: "scope", shortcut: KeyboardShortcut("t", modifiers: [.command, .control]))
+    static let batchEditRules = AppCommand(id: "rules.batch", title: "批量编辑规则…", icon: "square.and.pencil")
+    static let newGroup = AppCommand(id: "groups.new", title: "新建策略组…", icon: "plus")
+    static let addSubscription = AppCommand(id: "nodes.addSubscription", title: "添加订阅…", icon: "link.badge.plus")
+    static let addNode = AppCommand(id: "nodes.add", title: "添加节点…", icon: "plus.circle")
+    static let newChain = AppCommand(id: "nodes.newChain", title: "新建链路…", icon: "point.3.connected.trianglepath.dotted")
+
+    // 规则与策略：所选对象
+    static let edit = AppCommand(id: "object.edit", title: "编辑…", icon: "pencil", shortcut: KeyboardShortcut(.return, modifiers: []),
+                                 textAction: #selector(NSResponder.insertNewline(_:)))
+    static let toggleEnabled = AppCommand(id: "object.toggle", title: "启用或停用", icon: "nosign")
+    static let moveUp = AppCommand(id: "object.moveUp", title: "上移", icon: "arrow.up", shortcut: KeyboardShortcut(.upArrow, modifiers: [.command, .option]))
+    static let moveDown = AppCommand(id: "object.moveDown", title: "下移", icon: "arrow.down", shortcut: KeyboardShortcut(.downArrow, modifiers: [.command, .option]))
+    static let moveToTop = AppCommand(id: "object.moveToTop", title: "移到最前", icon: "arrow.up.to.line")
+    static let moveToBottom = AppCommand(id: "object.moveToBottom", title: "移到最后", icon: "arrow.down.to.line")
+    static let insertAbove = AppCommand(id: "rules.insertAbove", title: "在上方插入规则…", icon: "text.insert")
+    static let showHitRequests = AppCommand(id: "rules.hits", title: "查看命中的请求", icon: "arrow.up.arrow.down.circle")
+    static let rename = AppCommand(id: "object.rename", title: "修改名称…", icon: "character.cursor.ibeam")
+    static let showDetails = AppCommand(id: "object.details", title: "查看详情", icon: "info.circle")
+    static let delete = AppCommand(id: "object.delete", title: "删除", icon: "trash")
+    static let copyName = AppCommand(id: "object.copyName", title: "拷贝名称", icon: "doc.on.doc")
+    static let copyServer = AppCommand(id: "nodes.copyServer", title: "拷贝服务器", icon: "doc.on.doc")
+    static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
+    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
+    static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
+    static let groupMembers = AppCommand(id: "groups.members", title: "查看全部节点…", icon: "list.bullet")
+    static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
+    static let overrideGroup = AppCommand(id: "groups.override", title: "在本机修改此组…", icon: "pencil")
+    static let setDefaultExit = AppCommand(id: "groups.defaultExit", title: "设为默认出口", icon: "flag")
+    static let relatedRule = AppCommand(id: "groups.rule", title: "关联专用规则…", icon: "line.3.horizontal.decrease.circle")
+    static let groupReferences = AppCommand(id: "groups.references", title: "查看引用与执行链", icon: "point.3.connected.trianglepath.dotted")
+    static let policyFlow = AppCommand(id: "groups.flow", title: "引用关系", icon: "point.3.connected.trianglepath.dotted")
+
+    // 请求
+    static let newRuleFromRequest = AppCommand(id: "request.newRule", title: "新建规则", icon: "plus")
+    static let copyRequest = AppCommand(id: "request.copy", title: "拷贝", icon: "doc.on.doc")
+    static let filterHost = AppCommand(id: "request.filterHost", title: "只看此主机的请求", icon: "line.3.horizontal.decrease")
+    static let filterApplication = AppCommand(id: "request.filterApp", title: "只看此应用的请求", icon: "line.3.horizontal.decrease")
+    static let showRule = AppCommand(id: "request.showRule", title: "在规则页查看", icon: "arrow.right.circle")
+    static let trace = AppCommand(id: "request.trace", title: "路由追踪…", icon: "point.topleft.down.to.point.bottomright.curvepath")
+    static let decrypt = AppCommand(id: "request.decrypt", title: "解密此主机的 HTTPS（MITM）", icon: "lock.open")
+    static let addToGuard = AppCommand(id: "request.guard", title: "加入出口守护", icon: "lock.shield")
+    static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
+    static let replay = AppCommand(id: "request.replay", title: "重放", icon: "arrow.clockwise")
+    static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
+    static let disconnect = AppCommand(id: "request.disconnect", title: "断开连接", icon: "xmark.circle",
+                                       shortcut: KeyboardShortcut(.delete, modifiers: .command),
+                                       textAction: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+    static let pauseUpdates = AppCommand(id: "request.pause", title: "暂停更新", icon: "pause")
+    static let clearRequests = AppCommand(id: "request.clear", title: "清除请求", icon: "trash")
+    static let copyDomain = AppCommand(id: "dns.copyDomain", title: "拷贝域名", icon: "doc.on.doc")
+    static let copyAnswers = AppCommand(id: "dns.copyAnswers", title: "拷贝解析结果", icon: "doc.on.doc")
+
+    // 代理（续）、窗口：⌘K 也有的
+    static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
+    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "lock.shield")
+    static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")
+    static let guardCard = AppCommand(id: "window.guardCard", title: "出口守护卡片", icon: "lock.shield")
+    static let accountsCard = AppCommand(id: "window.accountsCard", title: "账号卡片", icon: "person.crop.rectangle.stack")
+
+    // 桌面卡片
+    static let openGuardPage = AppCommand(id: "card.guard", title: "打开出口守护", icon: "lock.shield")
+    static let openAccounts = AppCommand(id: "card.accounts", title: "打开账号管理", icon: "person.crop.circle")
+    static let hideCard = AppCommand(id: "card.hide", title: "隐藏此卡片", icon: "eye.slash")
+
+    // 窗口与帮助
+    static let openPanel = AppCommand(id: "window.panel", title: "打开面板", icon: "rectangle.split.3x1", shortcut: KeyboardShortcut("r", modifiers: [.command, .option]))
+    static let gettingStarted = AppCommand(id: "help.guide", title: "新手引导", icon: "list.bullet.clipboard")
+    static let userGuide = AppCommand(id: "help.userGuide", title: "Sluice 用户指南", icon: "book")
+    static let reportProblem = AppCommand(id: "help.report", title: "报告问题…", icon: "exclamationmark.bubble")
+
+    /// Every fixed command, for the checks: one title and one shortcut each.
+    static let catalog: [AppCommand] = [
+        newItem, newProfile, restoreBundle, exportBundle, exportDiagnostics, find, commandPalette,
+        systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
+        addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
+        edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
+        delete, copyName, copyServer, copyAddress, updateSubscription, groupMembers, duplicateGroup, overrideGroup,
+        setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
+        newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
+        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
+        openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
+    ] + Pane.numbered.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
+}
+
+// MARK: - What can run now
+
+/// What a command does where it is offered, and whether it can run now. A page, a row or the
+/// core makes these; the command's name and shortcut stay in `AppCommand`.
+struct CommandAction {
+    var enabled = true
+    /// A title for this object (“停用这条来自「订阅」的规则”); the command's own otherwise.
+    var title: String?
+    /// Checked in the main menu (a mode in use, a switch that is on).
+    var checked: Bool?
+    var destructive = false
+    let perform: () -> Void
+}
+
+/// The commands a page, a row or a window offers, keyed by command.
+struct CommandSet {
+    var actions: [String: CommandAction] = [:]
+    subscript(_ command: AppCommand) -> CommandAction? {
+        get { actions[command.id] }
+        set { actions[command.id] = newValue }
+    }
+    mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, checked: Bool? = nil, destructive: Bool = false,
+                      _ perform: @escaping () -> Void) {
+        actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, destructive: destructive, perform: perform)
+    }
+    /// A set of one command, for a menu with a single item.
+    static func one(_ command: AppCommand, _ perform: @escaping () -> Void) -> CommandSet {
+        var set = CommandSet(); set.set(command, perform); return set
+    }
+    /// `other` wins where both offer a command.
+    func merging(_ other: CommandSet?) -> CommandSet {
+        guard let other else { return self }
+        return CommandSet(actions: actions.merging(other.actions) { _, new in new })
+    }
+}
+
+/// A context menu's shape: commands in order, separated into groups.
+enum CommandEntry {
+    case command(AppCommand)
+    case separator
+}
+
+/// What the key window's page offers the main menu (its selection, its sheets). The main
+/// window's page and the panel's view each publish theirs with `.focusedSceneValue`.
+struct PageCommandsKey: FocusedValueKey { typealias Value = CommandSet }
+/// What the main window offers wherever its page is: going to a page, the command palette.
+struct WindowCommandsKey: FocusedValueKey { typealias Value = CommandSet }
+/// The request selected in the panel, for the 请求 menu.
+struct RequestCommandsKey: FocusedValueKey { typealias Value = RequestMenuContext }
+/// The inspector's cURL and replay for the selected request.
+struct ExchangeCommandsKey: FocusedValueKey { typealias Value = CommandSet }
+
+extension FocusedValues {
+    var pageCommands: CommandSet? {
+        get { self[PageCommandsKey.self] }
+        set { self[PageCommandsKey.self] = newValue }
+    }
+    var windowCommands: CommandSet? {
+        get { self[WindowCommandsKey.self] }
+        set { self[WindowCommandsKey.self] = newValue }
+    }
+    var exchangeCommands: CommandSet? {
+        get { self[ExchangeCommandsKey.self] }
+        set { self[ExchangeCommandsKey.self] = newValue }
+    }
+    var requestCommands: RequestMenuContext? {
+        get { self[RequestCommandsKey.self] }
+        set { self[RequestCommandsKey.self] = newValue }
+    }
+}
+
+/// The selected request and what its menu does, published by the panel's request views.
+struct RequestMenuContext {
+    var entries: [RequestMenuEntry]
+    var perform: (RequestIntent) -> Void
+    /// The view's own commands: pause, clear, cURL, replay, reveal.
+    var commands: CommandSet
+}
+
+// MARK: - Rendering
+
+/// A command in the main menu: its shortcut, disabled (not hidden) when it cannot run (HIG).
+struct MenuCommandButton: View {
+    let command: AppCommand
+    let action: CommandAction?
+    /// Offered by a window's page (its selection, its sheets): it waits while a sheet is open on
+    /// that window, as the page behind a sheet takes no commands (HIG, Sheets).
+    var pageScoped = false
+
+    init(_ command: AppCommand, _ action: CommandAction?, pageScoped: Bool = false) {
+        self.command = command; self.action = action; self.pageScoped = pageScoped
+    }
+
+    var body: some View {
+        let title = L(action?.title ?? command.title)
+        Group {
+            if let checked = action?.checked {
+                Toggle(title, isOn: Binding(get: { checked }, set: { _ in run() }))
+            } else {
+                Button(title, role: action?.destructive == true ? .destructive : nil) { run() }
+            }
+        }
+        .keyboardShortcut(command.shortcut)
+        .disabled(!(action?.enabled ?? false))
+    }
+
+    private func run() {
+        // Typing in a field: the key keeps its text meaning there (⌘⌫, ↩).
+        if let selector = command.textAction, NSApp.currentEvent?.type == .keyDown,
+           let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.isEditable {
+            text.doCommand(by: selector)
+            return
+        }
+        if pageScoped, NSApp.keyWindow?.sheetParent != nil || NSApp.keyWindow?.attachedSheet != nil {
+            NSSound.beep()
+            return
+        }
+        action?.perform()
+    }
+}
+
+/// A context menu's commands: those that cannot run now are left out, no shortcuts, and no
+/// separator at either end or twice in a row (HIG, Context menus).
+struct ContextCommands: View {
+    let entries: [CommandEntry]
+    let actions: CommandSet
+
+    init(_ entries: [CommandEntry], _ actions: CommandSet) { self.entries = entries; self.actions = actions }
+
+    var body: some View {
+        ForEach(Array(Self.shown(entries, actions).enumerated()), id: \.offset) { _, entry in
+            switch entry {
+            case .separator: Divider()
+            case .command(let command):
+                if let action = actions[command] {
+                    Button(L(action.title ?? command.title), role: action.destructive ? .destructive : nil, action: action.perform)
+                }
+            }
+        }
+    }
+
+    /// The entries a context menu shows: runnable commands, separators only between groups.
+    static func shown(_ entries: [CommandEntry], _ actions: CommandSet) -> [CommandEntry] {
+        var out: [CommandEntry] = []
+        for entry in entries {
+            switch entry {
+            case .command(let command):
+                if actions[command]?.enabled == true { out.append(entry) }
+            case .separator:
+                if let last = out.last, case .command = last { out.append(.separator) }
+            }
+        }
+        if let last = out.last, case .separator = last { out.removeLast() }
+        return out
+    }
+}
+
+/// A pull-down menu's commands (a toolbar item's menu, a “…” button): disabled, not hidden,
+/// when they cannot run, as in the main menu but without shortcuts.
+struct PullDownCommands: View {
+    let entries: [CommandEntry]
+    let actions: CommandSet
+    /// Symbols beside the names, as a toolbar's 添加 menu shows them.
+    var icons = false
+
+    init(_ entries: [CommandEntry], _ actions: CommandSet, icons: Bool = false) { self.entries = entries; self.actions = actions; self.icons = icons }
+
+    var body: some View {
+        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+            switch entry {
+            case .separator: Divider()
+            case .command(let command):
+                if let action = actions[command] {
+                    Button(role: action.destructive ? .destructive : nil, action: action.perform) {
+                        if icons { Label(LocalizedStringKey(action.title ?? command.title), systemImage: command.icon) }
+                        else { Text(LocalizedStringKey(action.title ?? command.title)) }
+                    }
+                    .disabled(!action.enabled)
+                }
+            }
+        }
+    }
+}
+
+/// A command as a toolbar item's or a button's label: its short title and symbol.
+struct CommandLabel: View {
+    let command: AppCommand
+    /// In a pull-down menu the title keeps its “…”, as in the main menu.
+    var inMenu = false
+    init(_ command: AppCommand, inMenu: Bool = false) { self.command = command; self.inMenu = inMenu }
+    var body: some View { Label(LocalizedStringKey(inMenu ? command.title : command.shortTitle), systemImage: command.icon) }
+}
+
+extension RowContextMenu.Menu {
+    /// The AppKit row menu's commands, by the same rules as `ContextCommands`.
+    func addCommands(_ entries: [CommandEntry], _ actions: CommandSet) {
+        for entry in ContextCommands.shown(entries, actions) {
+            switch entry {
+            case .separator: addItem(.separator())
+            case .command(let command):
+                if let action = actions[command] { addAction(action.title ?? command.title, perform: action.perform) }
+            }
+        }
+    }
+}
+
+// MARK: - Commands every window offers
+
+/// Asks a page to open one of its sheets, wherever the user is: the main window turns to the
+/// page, which takes the request when it appears (`Core.requestedPageAction`).
+enum PageAction: Equatable {
+    case addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain
+
+    var pane: Pane {
+        switch self {
+        case .addRule, .testRule, .batchEditRules: .rule
+        case .newGroup: .policy
+        case .addSubscription, .addNode, .newChain: .nodes
+        }
+    }
+}
+
+extension Core {
+    /// Turns the main window to the page of `action` and asks it to open the sheet.
+    func requestPageAction(_ action: PageAction) {
+        if action.pane == .rule { UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key) }
+        requestedPageAction = action
+        if let show = AppWindows.showPane { show(action.pane) } else { requestedPane = action.pane }
+    }
+
+    /// The commands that act on the whole app, whatever window is in front.
+    var globalCommands: CommandSet {
+        var set = CommandSet()
+        let busy = reloading || restarting || takeoverBusy || updatingSubscriptions
+        set.set(.systemProxy, enabled: canRequestTakeover, checked: displayedSystemProxyOn) { [self] in setSystemProxy(!displayedSystemProxyOn) }
+        set.set(.enhancedMode, enabled: canRequestTakeover, checked: displayedEnhancedModeOn) { [self] in
+            let target = !displayedEnhancedModeOn
+            Task { if let error = await setEnhancedMode(target) { fail(L("切换增强模式"), message: error) } }
+        }
+        for mode in OutboundMode.allCases {
+            set.set(.mode(mode), enabled: state == .running && canChangeRouting, checked: self.mode == mode.rawValue) { [self] in setMode(mode.rawValue) }
+        }
+        set.set(.testLatency, enabled: canTestNodes && !isMeasuringLatency) { [self] in testAll() }
+        set.set(.updateSubscriptions, enabled: state == .running && !subscriptions.isEmpty && !busy) { [self] in
+            Task { if let error = await updateSubscriptions() { fail(L("更新订阅"), message: error) } }
+        }
+        set.set(.reload, enabled: state == .running && !reloading) { [self] in reload() }
+        set.set(.newProfile, enabled: !busy) { [self] in
+            requestedProfileSheet = .create
+            if let show = AppWindows.showPane { show(nil) }
+        }
+        set.set(.restoreBundle, enabled: canChangeProfile) { [self] in
+            Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L("从配置包恢复"), message: error) } }
+        }
+        set.set(.exportBundle) { [self] in
+            Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L("导出配置包"), message: error) } }
+        }
+        set.set(.exportDiagnostics, enabled: !DiagnosticsExporter.shared.state.isExporting) { [self] in
+            Task {
+                await DiagnosticsExporter.shared.export(api: state == .running ? api : nil, binary: coreBinary, configPath: configPath,
+                                                        report: AppDiagnosticsReport.text(core: self))
+                if case .failed(let message) = DiagnosticsExporter.shared.state { fail(L("导出诊断信息"), message: message) }
+            }
+        }
+        let editable = canChangeProfile
+        for (command, action) in [(AppCommand.addRule, PageAction.addRule), (.batchEditRules, .batchEditRules), (.newGroup, .newGroup),
+                                  (.addSubscription, .addSubscription), (.addNode, .addNode), (.newChain, .newChain)] {
+            set.set(command, enabled: editable) { [self] in requestPageAction(action) }
+        }
+        set.set(.testRule) { [self] in requestPageAction(.testRule) }
+        set.set(.openPanel) { [self] in showPanel() }
+        for view in RequestsViewKind.allCases { set.set(.panelView(view)) { [self] in showPanel(view) } }
+        for pane in Pane.numbered + Pane.advanced {
+            set.set(.page(pane)) { [self] in
+                if let show = AppWindows.showPane { show(pane) } else { requestedPane = pane }
+            }
+        }
+        set.set(.gettingStarted) {
+            UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
+            AppWindows.showGuide?()
+        }
+        set.set(.userGuide) { NSWorkspace.shared.open(URL(string: "https://sluice.top/guide.html")!) }
+        set.set(.reportProblem) { AppWindows.showSettings?(.diagnostics) }
+        set.set(.checkGuard, enabled: state == .running && !guardSettings.entries.isEmpty) { [self] in Task { await checkGuardNow() } }
+        set.set(.events) { [self] in
+            requestedEvents = true
+            if let show = AppWindows.showPane { show(nil) }
+        }
+        set.set(.guardCard, checked: DesktopCards.isEnabled(.guardStatus)) { DesktopCards.setEnabled(.guardStatus, !DesktopCards.isEnabled(.guardStatus)) }
+        if OptionalFeature.accounts.isOn() {
+            set.set(.accountsCard, checked: DesktopCards.isEnabled(.accounts)) { DesktopCards.setEnabled(.accounts, !DesktopCards.isEnabled(.accounts)) }
+        }
+        set.set(.find) {
+            guard let window = NSApp.keyWindow, let field = SearchFieldFinder.first(in: window) else { return }
+            window.makeFirstResponder(field)
+        }
+        return set
+    }
+}
+
+/// The key window's search field: the page's toolbar search, or a field in the page.
+enum SearchFieldFinder {
+    @MainActor static func first(in window: NSWindow) -> NSSearchField? {
+        func search(_ view: NSView) -> NSSearchField? {
+            if let field = view as? NSSearchField, !field.isHiddenOrHasHiddenAncestor, field.isEnabled { return field }
+            for child in view.subviews { if let found = search(child) { return found } }
+            return nil
+        }
+        // The toolbar lives in the window's frame view, above the content view.
+        return (window.contentView?.superview).flatMap(search)
+    }
+}

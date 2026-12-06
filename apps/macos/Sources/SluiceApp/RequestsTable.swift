@@ -138,6 +138,8 @@ struct DashboardRequestsView: View {
             core.observeRecentRates(pageVisible && !active, source: observer)
         }
         .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
+        // The main menu's 请求 acts on the selected request, as its row's menu does.
+        .focusedSceneValue(\.requestCommands, menuContext(rows: rows, source: source))
 
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
@@ -161,10 +163,9 @@ struct DashboardRequestsView: View {
         let listShown = showApplications ?? roomForApplications
         let prefix = "panel.\(kind.rawValue)"
         PageItem("\(prefix).pause") {
-            PageStateButton(title: "暂停更新", symbol: "pause", on: paused,
+            PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
                             help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
-                if !paused { frozen = source }
-                paused.toggle()
+                togglePause(source)
             }
         }
         let panes = Self.panesFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
@@ -199,7 +200,7 @@ struct DashboardRequestsView: View {
             Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
             if !active {
                 Divider()
-                Button("清除请求", systemImage: "trash", role: .destructive) { core.clearConnections(); frozen = []; selection = nil }
+                Button(role: .destructive) { clear() } label: { CommandLabel(.clearRequests) }
                     .disabled(source.isEmpty)
             }
             Divider()
@@ -434,8 +435,7 @@ struct DashboardRequestsView: View {
         .id(visibleColumns)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
-                RequestMenuItems(entries: RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,
-                                                              canEditRules: core.canChangeProfile, canClose: core.state == .running, guards: core.guardMenuTargets)) { intent in
+                RequestMenuItems(entries: entries(for: row), hidesDisabled: true) { intent in
                     core.perform(intent, filter: applyFilter)
                 }
             }
@@ -460,6 +460,27 @@ struct DashboardRequestsView: View {
             EmptyState(icon: "network", title: L("暂无请求"), detail: L("经过 Sluice 的请求会显示在这里，可按应用或主机筛选"))
         }
     }
+    /// The row's menu, the inspector's and the main menu's 请求: one list.
+    private func entries(for row: DashboardRequest) -> [RequestMenuEntry] {
+        RequestMenu.entries(for: RequestFacts(dashboard: row), policies: core.requestRulePolicies,
+                            canEditRules: core.canChangeProfile, canClose: core.state == .running, guards: core.guardMenuTargets)
+    }
+
+    private func menuContext(rows: [DashboardRequest], source: [DashboardRequest]) -> RequestMenuContext {
+        var commands = CommandSet()
+        commands.set(.pauseUpdates, checked: paused) { togglePause(source) }
+        if !active { commands.set(.clearRequests, enabled: !source.isEmpty, destructive: true) { clear() } }
+        let row = selection.flatMap { id in rows.first { $0.id == id } }
+        return RequestMenuContext(entries: row.map(entries(for:)) ?? [], perform: { core.perform($0, filter: applyFilter) }, commands: commands)
+    }
+
+    private func togglePause(_ source: [DashboardRequest]) {
+        if !paused { frozen = source }
+        paused.toggle()
+    }
+
+    private func clear() { core.clearConnections(); frozen = []; selection = nil }
+
     /// Filters asked for from a row's menu or the inspector.
     private func applyFilter(_ intent: RequestIntent) {
         filters.apply(intent)

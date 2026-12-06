@@ -331,7 +331,7 @@ private struct SubscriptionCard: View {
                         if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }
                     }
                     Spacer()
-                    Button("复制详情") { copyText(raw) }.inlineLink()
+                    Button("拷贝详情") { copyText(raw) }.inlineLink()
                 }
                 .padding(12)
                 .background(DS.fail.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -342,21 +342,23 @@ private struct SubscriptionCard: View {
         .glass(highlighted: hovering)
         .animation(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
-        .contextMenu {
-            Button("修改名称…", action: rename)
-            Button("编辑…", action: edit)
-            Button("复制订阅地址") { copyText(source.url) }
-            Button("删除订阅", role: .destructive, action: delete)
-        }
+        .contextMenu { ContextCommands(Self.menuEntries, commands) }
+    }
+
+    static let menuEntries: [CommandEntry] = [.command(.rename), .command(.edit), .command(.copyAddress), .separator, .command(.delete)]
+
+    /// The card's right-click menu and its “…” menu: one list.
+    private var commands: CommandSet {
+        var set = CommandSet()
+        set.set(.rename, enabled: core.canChangeProfile, rename)
+        set.set(.edit, edit)
+        set.set(.copyAddress) { copyText(source.url) }
+        set.set(.delete, title: L("删除订阅"), destructive: true, delete)
+        return set
     }
 
     private var menu: some View {
-        Menu {
-            Button("修改名称…", action: rename).disabled(!core.canChangeProfile)
-            Button("复制订阅地址") { copyText(source.url) }
-            Divider()
-            Button("删除订阅", role: .destructive, action: delete)
-        } label: { Image(systemName: "ellipsis") }
+        Menu { PullDownCommands([.command(.rename), .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
             .roundMenu()
             .actionHelp("更多操作", detail: "修改订阅名称、复制地址或删除订阅")
     }
@@ -651,7 +653,7 @@ private struct SkippedNodesRow: View {
                 }
                 Spacer()
                 Button(expanded ? "收起" : "查看节点") { withAnimation(DS.spring) { expanded.toggle() } }.inlineLink()
-                Button("复制详情") { copyText(skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }.inlineLink()
+                Button("拷贝详情") { copyText(skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }.inlineLink()
             }
             if expanded {
                 VStack(alignment: .leading, spacing: 4) {

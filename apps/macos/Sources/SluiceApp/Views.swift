@@ -385,7 +385,7 @@ enum Appearance: String, CaseIterable {
 }
 
 /// A sheet another pane asks the nodes pane to open.
-enum NodesIntent: Equatable { case node, subscription }
+enum NodesIntent: Equatable { case node, subscription, chain }
 
 struct MainView: View {
     @Environment(Core.self) var core
@@ -463,21 +463,19 @@ struct MainView: View {
                 }
     }
 
+    private var windowCommands: CommandSet {
+        var set = CommandSet()
+        for target in Pane.numbered + Pane.advanced {
+            set.set(.page(target)) { withAnimation(DS.spring) { pane = target } }
+        }
+        set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
+        return set
+    }
+
     var body: some View {
         NavigationSplitView {
             Sidebar(pane: $pane, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
-                .background {
-                    // ⌘1…⌘5 jump to the pages above 高级, in sidebar order (design-system.md 3.1).
-                    ForEach(Array(Pane.numbered.enumerated()), id: \.element) { i, p in
-                        Button("") { withAnimation(DS.spring) { pane = p } }
-                            .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
-                            .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                    }
-                    Button("") { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
-                        .keyboardShortcut("k", modifiers: .command)
-                        .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                }
         } detail: {
             VStack(spacing: 0) {
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
@@ -548,6 +546,9 @@ struct MainView: View {
             .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
         }
         .overlay { UndoToast() }
+        // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
+        .focusedSceneValue(\.windowCommands, windowCommands)
+        .modifier(UndoMenuBridge())
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
@@ -580,9 +581,16 @@ struct MainView: View {
                 Task { await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }
             } else { core.requestAutoStart() }
         }
-        .onChange(of: core.requestedNodesIntent) { _, intent in
+        // The nodes page's sheets asked from the main menu or ⌘K (rules and groups take theirs themselves).
+        .onChange(of: core.requestedPageAction, initial: true) { _, action in
+            let intent: NodesIntent? = switch action {
+            case .addNode: .node
+            case .addSubscription: .subscription
+            case .newChain: .chain
+            default: nil
+            }
             guard let intent else { return }
-            core.requestedNodesIntent = nil
+            core.requestedPageAction = nil
             nodesIntent = intent
             pane = NodesPage.open(.nodes)
         }

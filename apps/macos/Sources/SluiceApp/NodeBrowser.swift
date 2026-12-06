@@ -162,12 +162,7 @@ struct NodesView: View {
             Button("好") { regionResult = nil }
         }
         .fixedSize()
-        Menu {
-            Button("添加订阅…", systemImage: "link.badge.plus") { showAddSub = true }
-            Button("添加节点…", systemImage: "plus.circle") { showAddNode = true }
-            Button("新建链路…", systemImage: "point.3.connected.trianglepath.dotted") { chainEdit = .library(core: core) }
-                .disabled(!core.canChangeProfile || core.updatingProxyChain)
-        } label: { Label("添加", systemImage: "plus") }
+        Menu { PullDownCommands(Self.addMenu, addCommands, icons: true) } label: { Label("添加", systemImage: "plus") }
             .glassMenu(prominent: true).fixedSize()
             .appHelp("添加订阅、粘贴节点或新建链路")
             .guideAnchor(.addNodes)
@@ -231,18 +226,13 @@ struct NodesView: View {
         }
         PageItem("nodes.test") {
             Button { core.testNodes(all.map(\.reference)) } label: {
-                Label("测试延迟", systemImage: core.testingNodes.isEmpty ? "speedometer" : "hourglass")
+                Label(LocalizedStringKey(AppCommand.testLatency.title), systemImage: core.testingNodes.isEmpty ? AppCommand.testLatency.icon : "hourglass")
             }
             .disabled(!core.canTestNodes || all.isEmpty || !core.testingNodes.isEmpty || !core.testingGroups.isEmpty)
-            .actionHelp(core.testingNodes.isEmpty ? "测试延迟" : "正在测试…", detail: "测试全部节点的延迟，无需启动代理")
+            .actionHelp(core.testingNodes.isEmpty ? AppCommand.testLatency.title : "正在测试…", detail: "测试全部节点的延迟，无需启动代理")
         }
         PageItem("nodes.add") {
-            Menu {
-                Button("添加订阅…", systemImage: "link.badge.plus") { showAddSub = true }
-                Button("添加节点…", systemImage: "plus.circle") { showAddNode = true }
-                Button("新建链路…", systemImage: "point.3.connected.trianglepath.dotted") { chainEdit = .library(core: core) }
-                    .disabled(!core.canChangeProfile || core.updatingProxyChain)
-            } label: { Label("添加", systemImage: "plus") }
+            Menu { PullDownCommands(Self.addMenu, addCommands, icons: true) } label: { Label("添加", systemImage: "plus") }
             .toolbarMenu(indicator: false)
             .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
             .guideAnchor(.addNodes)
@@ -399,6 +389,8 @@ struct NodesView: View {
             }
         }
 
+        // 文件 → 新建 adds a node here; the main menu's add commands open this page's sheets.
+        .focusedSceneValue(\.pageCommands, addCommands)
         .sheet(isPresented: $showAddNode, onDismiss: refresh) { AddNodeSheet() }
         .sheet(isPresented: $showAddSub, onDismiss: refresh) { AddSubscriptionSheet() }
         .sheet(item: $chainEdit, onDismiss: refresh) { request in
@@ -418,6 +410,7 @@ struct NodesView: View {
             switch intent {
             case .node: showAddNode = true
             case .subscription: showAddSub = true
+            case .chain: chainEdit = .library(core: core)
             case nil: break
             }
             intent = nil
@@ -426,6 +419,7 @@ struct NodesView: View {
             switch wanted {
             case .node: showAddNode = true
             case .subscription: showAddSub = true
+            case .chain: chainEdit = .library(core: core)
             case nil: return
             }
             intent = nil
@@ -435,6 +429,18 @@ struct NodesView: View {
         .onChange(of: core.summary.subscriptionCount) { refresh() }
         .onChange(of: core.updatingProxyChain) { _, busy in if !busy { refresh() } }
         .onChange(of: core.reloading) { _, busy in if !busy { refresh() } }
+    }
+
+    static let addMenu: [CommandEntry] = [.command(.addSubscription), .command(.addNode), .command(.newChain)]
+
+    /// The toolbar's 添加 menu and the main menu's: subscriptions, nodes and chains.
+    private var addCommands: CommandSet {
+        var set = CommandSet()
+        set.set(.addSubscription) { showAddSub = true }
+        set.set(.addNode) { showAddNode = true }
+        set.set(.newChain, enabled: core.canChangeProfile && !core.updatingProxyChain) { chainEdit = .library(core: core) }
+        set.set(.newItem, title: L("添加节点…")) { showAddNode = true }
+        return set
     }
 
     private struct NodeSection { let title: String; let local: Bool; var icon = "link"; let nodes: [NodeRecord] }
@@ -464,18 +470,16 @@ struct NodesView: View {
         .buttonStyle(.plain)
         .overlay {
             RowContextMenu { [node, core, selected = $selected] in
-                let menu = RowContextMenu.Menu()
-                menu.addAction(node.isChain ? "编辑链路" : "查看详情") {
-                    if node.isChain { open(node) } else { selected.wrappedValue = node }
-                }
-                let testing = core.isTesting(node: node.reference)
-                menu.addAction(testing ? "正在测试…" : "测试节点", isEnabled: !node.isSubscription && core.canTestNodes && !testing) {
+                // Made when the menu opens, so it reads the node's state then.
+                var set = CommandSet()
+                if node.isChain { set.set(.edit) { open(node) } } else { set.set(.showDetails) { selected.wrappedValue = node } }
+                set.set(.testLatency, enabled: !node.isSubscription && core.canTestNodes && !core.isTesting(node: node.reference)) {
                     core.test(node: node.reference)
                 }
-                menu.addAction("复制名称") { copyText(node.name) }
-                if let endpoint = node.copyableEndpoint {
-                    menu.addAction("复制服务器") { copyText(endpoint) }
-                }
+                set.set(.copyName) { copyText(node.name) }
+                if let endpoint = node.copyableEndpoint { set.set(.copyServer) { copyText(endpoint) } }
+                let menu = RowContextMenu.Menu()
+                menu.addCommands([.command(.edit), .command(.showDetails), .command(.testLatency), .separator, .command(.copyName), .command(.copyServer)], set)
                 return menu
             }
         }
@@ -916,9 +920,9 @@ struct NodeDetailSheet: View {
                         .appHelp("重新下载订阅并重载配置")
                 } else {
                     if let endpoint = node.copyableEndpoint {
-                        Button("复制服务器") { copyText(endpoint) }.glassButton()
+                        Button("拷贝服务器") { copyText(endpoint) }.glassButton()
                     }
-                    Button(core.isTesting(node: node.reference) ? "正在测试…" : "测试节点") { core.test(node: node.reference) }
+                    Button(L(core.isTesting(node: node.reference) ? "正在测试…" : AppCommand.testLatency.title)) { core.test(node: node.reference) }
                         .glassButton().disabled(!core.canTestNodes || core.isTesting(node: node.reference))
                 }
                 Spacer()
