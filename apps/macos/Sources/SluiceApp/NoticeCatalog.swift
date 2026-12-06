@@ -13,7 +13,8 @@ enum NoticeCode: String, CaseIterable {
     case groupEmpty = "group.empty", scopeMissing = "scope.missing", moduleFailed = "module.failed"
     case configLine = "config.line", configMissing = "config.missing", configListenMissing = "config.listen_missing"
     case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", dnsServerRefused = "dns.server_refused"
-    case networkNotReady = "network.not_ready", tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
+    case networkNotReady = "network.not_ready", tunNoDefaultRoute = "tun.no_default_route"
+    case tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
     case vpnPresent = "vpn.present", fakeIpMemoryOnly = "fakeip.memory_only", gatewayNeedsHelper = "gateway.needs_helper"
     case networkProtectionFailed = "network.protection_failed"
     case networkRestoreFailed = "network.restore_failed", failed = "failed"
@@ -132,7 +133,7 @@ enum NoticeCatalog {
             // A download the network kept from running (`netstate`): it is retried once the
             // network works; only an update the user asked for, or one with nothing cached, says so.
             notice.set(.warning, L("\(thing)待联网后更新"), L("\(kept)，当前网络未就绪"), nil)
-        case .networkNotReady:
+        case .networkNotReady, .tunNoDefaultRoute:
             notice.set(.error, L("网络未就绪，增强模式未启动"), L("系统没有默认路由"), nil)
         case .tunConflict:
             notice.set(.error, L("增强模式与其他虚拟网卡冲突"), L("\(problem.other ?? L("另一网卡"))占用了相同地址"), .useSystemProxy)

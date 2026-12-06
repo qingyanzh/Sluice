@@ -120,6 +120,62 @@ impl Window {
     }
 }
 
+/// Consecutive node failures, newest first, that make the exit layer fail (`netstate`): one
+/// failed connection can be the node's hiccup, two in a row with no success between are not.
+pub(crate) const EXIT_FAILURES: usize = 2;
+
+/// What the newest samples say about one outbound forwarding at all (the exit layer of
+/// `netstate`'s path). Target failures say nothing about the node (K4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitOutcome {
+    /// No sample, or a single failure with nothing before it.
+    Unknown,
+    Forwarding,
+    /// `EXIT_FAILURES` node failures in a row, with the newest one's code.
+    Failing(crate::connection_failure::Code),
+}
+
+/// The exit layer's evidence for the fallback route: the node it resolves to now and what was
+/// seen of it, passively (`quality`) or by an on-demand check (`exit_check`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExitReading {
+    pub node: Option<String>,
+    /// A digest of the node's whole definition (`Router::node_fingerprint`): a reload that
+    /// keeps the name but changes the server or its settings is another node to the evidence.
+    pub fingerprint: Option<String>,
+    pub outcome: ExitOutcome,
+    pub checked: bool,
+}
+
+impl ExitReading {
+    pub fn unknown() -> Self { ExitReading { node: None, fingerprint: None, outcome: ExitOutcome::Unknown, checked: false } }
+}
+
+impl Window {
+    /// The newest samples' verdict on forwarding: the newest success wins, `EXIT_FAILURES` node
+    /// failures in a row fail. Samples from before `since` (another network) do not count. A
+    /// connection counts as forwarding only once data came back: many protocols report "open"
+    /// as soon as the request header is written, before the node has forwarded anything.
+    pub fn exit_outcome(&mut self, now: Instant, since: Instant) -> ExitOutcome {
+        self.expire(now);
+        let mut failures = 0;
+        let mut newest = None;
+        for sample in self.samples.iter().rev().take_while(|s| s.at >= since) {
+            match *sample.traffic.failure.lock() {
+                Some(f) if f.stage == crate::connection_failure::Stage::Node => {
+                    newest.get_or_insert(f.code);
+                    failures += 1;
+                    if failures >= EXIT_FAILURES { return ExitOutcome::Failing(newest.unwrap()); }
+                }
+                Some(_) => return ExitOutcome::Forwarding,
+                None if sample.traffic.down.load(std::sync::atomic::Ordering::Relaxed) > 0 => return ExitOutcome::Forwarding,
+                None => {}
+            }
+        }
+        ExitOutcome::Unknown
+    }
+}
+
 #[cfg(test)]
 #[path = "quality_tests.rs"]
 mod tests;

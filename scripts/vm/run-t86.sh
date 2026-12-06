@@ -11,6 +11,7 @@
 #   scripts/vm/run-t86.sh --test fdstress look for a stray close of the core's netops channels under load
 #   scripts/vm/run-t86.sh --test captive  reproduce a captive portal; SLUICE_VM_EXTRA_CORES="name=path …"
 #                                         adds earlier cores to compare (e.g. sluice-2.1.8=/path/to/sluice)
+#   scripts/vm/run-t86.sh --test netpath the core's network path without internet: idle, a dead node, a fake portal
 #   scripts/vm/run-t86.sh --test ipv6 run T-87 (scripts/vm/ipv6.sh, IPv6 following the network) instead
 #
 # Exit status: the number of failed checks.
@@ -24,11 +25,11 @@ while [ $# -gt 0 ]; do
     --fresh) fresh=1 ;;
     --no-build) build=0 ;;
     --test) test=${2:-}; shift ;;
-    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive|fdstress]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive|fdstress|netpath]" >&2; exit 2 ;;
   esac
   shift
 done
-case $test in t86|ipv6|privacy|network|logvault|captive|fdstress) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
+case $test in t86|ipv6|privacy|network|logvault|captive|fdstress|netpath) ;; *) echo "unknown test $test" >&2; exit 2 ;; esac
 
 command -v tart > /dev/null || { echo "Tart is missing: run scripts/vm/prepare.sh first" >&2; exit 2; }
 vm_exists "$VM" || { echo "no VM $VM: run scripts/vm/prepare.sh first" >&2; exit 2; }
@@ -64,10 +65,11 @@ vm_scp examples/tun-test.conf "$remote/tun-test.conf"
 # tun-check.sh reads the API token through ci/api_auth.sh beside it.
 vm_scp scripts/ci/api_auth.sh "$remote/ci/"
 cores=sluice
-if [[ $test == captive ]]; then
+if [[ $test == captive || $test == netpath ]]; then
   tools=$(mktemp -d)
   for tool in fakeportal scopedprobe; do swiftc -O -o "$tools/$tool" "scripts/vm/captive/$tool.swift"; done
   vm_scp "$tools/fakeportal" "$tools/scopedprobe" "$remote/"
+  vm_scp resources/network-path.txt "$remote/"
   for extra in ${SLUICE_VM_EXTRA_CORES:-}; do
     vm_scp "${extra#*=}" "$remote/${extra%%=*}"; cores="${extra%%=*} $cores"
   done

@@ -271,13 +271,19 @@ fn direct_with_lookup(binding: Option<crate::util::Binding>, proxy_endpoint: boo
                             Err(e) => { debug!("UDP direct {addr}: socket: {e}"); continue }
                         };
                         let (sock2, back) = (sock.clone(), back_tx.clone());
+                        let binding = crate::util::binding();
                         tokio::spawn(async move {
                             let mut buf = vec![0u8; MAX_PACKET];
+                            let mut replied = false;
                             loop {
                                 tokio::select! {
                                     _ = back.closed() => break,
                                     r = sock2.recv_from(&mut buf) => match r {
                                         Ok((n, from)) => {
+                                            if !replied {
+                                                replied = true;
+                                                crate::util::in_binding(binding.clone(), || crate::util::note_udp_reply(&from));
+                                            }
                                             if back.send(Packet { addr: from.into(), data: buf[..n].to_vec() }).await.is_err() { break }
                                         }
                                         Err(e) => { debug!("UDP direct: recv: {e}"); break }
