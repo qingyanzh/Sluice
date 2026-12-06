@@ -69,27 +69,41 @@ struct ProfileStatus: Equatable {
     let textTone: Color
     /// Where a network conclusion comes from, when it is not the core's own (help, VoiceOver).
     let note: String?
+    /// Whether the profile's kind may follow the state. Not when Sluice is stopped and the
+    /// network is down: "已停止 · 等待联网" must fit, and the kind is the part to give up.
+    let showsKind: Bool
 
-    init(text: String, tone: Color, textTone: Color = DS.ink3, note: String? = nil) {
-        self.text = text; self.tone = tone; self.textTone = textTone; self.note = note
+    init(text: String, tone: Color, textTone: Color = DS.ink3, note: String? = nil, showsKind: Bool = true) {
+        self.text = text; self.tone = tone; self.textTone = textTone; self.note = note; self.showsKind = showsKind
     }
 
     init(verdict: NetworkVerdictPresentation, coreState: Core.State) {
         if verdict.networkDown, let waiting = verdict.waitingTitle {
-            text = waiting
             tone = Verdict.attention.color
             textTone = DS.ink3
-            note = verdict.origin == .core ? nil : verdict.originText
+            if verdict.origin == .core {
+                text = waiting
+                note = nil
+                showsKind = true
+            } else {
+                // The system's report while Sluice is not running: that Sluice is stopped is
+                // the first fact (user 2026-12-06), so it leads and the profile's kind drops.
+                text = L(coreState.label) + " · " + waiting
+                note = verdict.originText
+                showsKind = false
+            }
         } else if verdict.severity == .exitProblem {
             text = verdict.title
             tone = Verdict.problem.color
             textTone = Verdict.problem.color
             note = verdict.exitDetail
+            showsKind = true
         } else {
             text = L(coreState.label)
             tone = coreState.tone
             textTone = DS.ink3
             note = nil
+            showsKind = true
         }
     }
 }
@@ -105,8 +119,10 @@ struct ProfileStatusLine: View {
             // sidebar (the badge already shows the kind), never a cut word.
             // Only the state takes a verdict colour; the profile's kind stays quiet.
             ViewThatFits(in: .horizontal) {
-                (Text(status.text).foregroundColor(status.textTone) + Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))
-                    .lineLimit(1).fixedSize()
+                if status.showsKind {
+                    (Text(status.text).foregroundColor(status.textTone) + Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))
+                        .lineLimit(1).fixedSize()
+                }
                 Text(status.text).foregroundColor(status.textTone).lineLimit(1)
             }
             .font(DS.footnote)

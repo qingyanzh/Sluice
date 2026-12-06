@@ -4,7 +4,7 @@
 
 ## 2026-12-06：侧栏配置块改读网络裁决（网络裁决 2b 的第一页，界面 L1）
 
-- **改动**：配置块状态行改由 `ProfileStatus` 从 `NetworkVerdictPresentation` 生成：第 1–3 层失败写 `waitingTitle`（提醒色圆点），出口失败写红色“出口异常”（只有这几个字红），其余写内核状态；来源不是内核时（停机的系统报告）在提示与读屏注明“系统报告，Sluice 未运行”，出口失败时提示与读屏带节点与原因。颜色取 `Verdict`，判定色登记表删去 `ProfileSwitcher.swift` 一行。
+- **改动**：配置块状态行改由 `ProfileStatus` 从 `NetworkVerdictPresentation` 生成：第 1–3 层失败写 `waitingTitle`（提醒色圆点），出口失败写红色“出口异常”（只有这几个字红），其余写内核状态；来源不是内核时（停机的系统报告）写“已停止 · 等待联网”并去掉配置类型（用户 12-06 看对比后定），提示与读屏注明“系统报告，Sluice 未运行”，出口失败时提示与读屏带节点与原因。颜色取 `Verdict`，判定色登记表删去 `ProfileSwitcher.swift` 一行。
 - **验证到**：`ProfileStatusTests` 3 项（各层、正常与确认中、停机）、`NetworkVerdictOwnerTests`、`NetworkPathTests`、`DesignTokenLintTests` 通过；六种状态前后对比为离屏渲染真实 `ProfileStatusLine`（`compare/migrate-profile-status.png`）。
 - **没验证**：真实窗口里的这几种网络状态（虚拟机附着模式造不出断网、认证与出口失败）；之前一列按旧代码的文字与颜色重建，不是旧版本截图。
 
