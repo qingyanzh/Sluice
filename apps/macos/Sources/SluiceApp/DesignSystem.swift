@@ -151,9 +151,9 @@ enum DS {
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
     static let quotaTrack = Color.primary.opacity(0.08)
 
-    /// The quota scale as drawn today, by what is left: the accent blue from 40%, red below,
-    /// darkening slightly as the quota runs out. docs/design-system.md 6.4 replaces it with a
-    /// neutral fill, attention from 10% left and a problem when used up (on the backlog). Subscription traffic uses the same line (red once less than 40% of
+    /// The quota scale, by what is left: the accent blue from 40%, red below, darkening slightly
+    /// as the quota runs out. Kept as it is by the user's choice on 2026-12-05 (docs/design-system.md
+    /// 6.4): the one place a quota threshold is set. Subscription traffic uses the same line (red once less than 40% of
     /// the plan is left, i.e. more than 60% used).
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
