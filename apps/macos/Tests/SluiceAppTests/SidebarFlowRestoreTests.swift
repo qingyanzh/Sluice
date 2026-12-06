@@ -61,13 +61,14 @@ final class PolicyFlowLayoutTests: XCTestCase {
 }
 
 final class SidebarOrderTests: XCTestCase {
-    /// docs/design-system.md 3.1: three groups, 高级 last; ⌘1–⌘7 for the first seven pages.
-    func testTheSidebarHoldsThreeGroupsWithAdvancedLast() {
-        XCTAssertEqual(Pane.sections.map(\.1), [[.activity, .requests, .logs], [.policy, .nodes, .rule, .egressGuard],
+    /// docs/design-system.md 3.1: activity alone and untitled, then 代理 and 高级 (last); ⌘1–⌘5 for
+    /// the pages above 高级. Requests and the log are the panel window's, not pages here.
+    func testTheSidebarHoldsActivityThenTwoGroupsWithAdvancedLast() {
+        XCTAssertEqual(Pane.sections.map(\.1), [[.activity], [.policy, .nodes, .rule, .egressGuard],
                                                 [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]])
-        XCTAssertEqual(Pane.sections.map(\.0), ["概览", "代理", "高级"], "each block is named")
+        XCTAssertEqual(Pane.sections.map(\.0), ["", "代理", "高级"], "activity has no group title")
         XCTAssertEqual(Pane.sections.last?.1, Pane.advanced)
-        XCTAssertEqual(Pane.numbered, [.activity, .requests, .logs, .policy, .nodes, .rule, .egressGuard])
+        XCTAssertEqual(Pane.numbered, [.activity, .policy, .nodes, .rule, .egressGuard])
         let listed = Pane.sections.flatMap(\.1)
         XCTAssertFalse(listed.contains(.profile), "the profile switcher is the profile page's entry")
         XCTAssertFalse(listed.contains(.overview), "settings are a window")

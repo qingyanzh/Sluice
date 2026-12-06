@@ -5,10 +5,16 @@ final class URLCommandTests: XCTestCase {
     private func parse(_ text: String) -> URLCommand? { URLCommand.parse(URL(string: text)!) }
 
     func testLinksMapToCommands() {
-        XCTAssertEqual(parse("sluice://open/requests"), .open(.requests))
+        // The panel on one of its six views; without one it keeps the view it shows.
+        XCTAssertEqual(parse("sluice://open/requests"), .panel(nil))
+        for view in RequestsViewKind.allCases {
+            XCTAssertEqual(parse("sluice://open/requests?view=\(view.rawValue)"), .panel(view))
+        }
+        XCTAssertEqual(parse("sluice://open/requests?view=DNS"), .panel(.dns))
+        XCTAssertEqual(parse("sluice://open/logs"), .panel(.logs), "the log was a main-window page")
         XCTAssertEqual(parse("SLUICE://open/EgressGuard"), .open(.egressGuard))
         XCTAssertEqual(parse("sluice://open"), .open(nil))
-        XCTAssertEqual(parse("sluice://open/dashboard"), .dashboard)
+        XCTAssertEqual(parse("sluice://open/dashboard"), .panel(.recent))
         // Old links keep working (docs/design-system.md 2): the advanced pages are main-window
         // pages now, and the accounts moved to 设置 → 扩展.
         for page: Pane in [.ruleSets, .modules, .scripts, .rewrite, .dns, .service] {
@@ -31,7 +37,8 @@ final class URLCommandTests: XCTestCase {
 
     func testUnknownOrIncompleteLinksAreRefused() {
         for link in ["sluice://open/nowhere", "sluice://system-proxy/maybe", "sluice://mode/fast", "sluice://profile",
-                     "sluice://profile?name=", "sluice://select?group=Proxy", "sluice://format-disk", "https://open/requests"] {
+                     "sluice://profile?name=", "sluice://select?group=Proxy", "sluice://format-disk", "https://open/requests",
+                     "sluice://open/requests?view=nowhere"] {
             XCTAssertNil(parse(link), link)
         }
     }
@@ -51,7 +58,7 @@ final class URLCommandTests: XCTestCase {
 
     func testOnlyShowingAPageRunsWithoutAsking() {
         XCTAssertFalse(URLCommand.open(.policy).changesSomething)
-        XCTAssertFalse(URLCommand.dashboard.changesSomething)
+        XCTAssertFalse(URLCommand.panel(.dns).changesSomething)
         XCTAssertFalse(URLCommand.settings(.features).changesSomething)
         for command: URLCommand in [.systemProxy(false), .enhancedMode(nil), .mode(.direct), .profile("x"), .select(group: "g", option: "o"), .reload, .testAll, .updateSubscriptions] {
             XCTAssertTrue(command.changesSomething, "\(command)")

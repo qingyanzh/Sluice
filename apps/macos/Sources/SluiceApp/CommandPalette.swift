@@ -18,6 +18,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case newProfile
         case addNodes(NodesIntent)
         case gettingStarted
+        case panel(RequestsViewKind?)
     }
     enum Section: Int { case action, page, mode, profile, node }
 
@@ -103,6 +104,14 @@ enum CommandPaletteModel {
         }
         out.append(PaletteCommand(id: "getting-started", section: .action, title: "显示新手引导", subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
                                   icon: "list.bullet.clipboard", keywords: "getting started onboarding guide 新手 引导 开始使用", action: .gettingStarted))
+        // The panel's views are destinations too: requests and the log live only there.
+        out.append(PaletteCommand(id: "panel", section: .page, title: "面板", subtitle: "请求、DNS、客户端、流量与日志，单独的窗口",
+                                  icon: "rectangle.split.3x1", keywords: "panel dashboard window requests 面板 窗口 请求", action: .panel(nil)))
+        for view in RequestsViewKind.allCases {
+            out.append(PaletteCommand(id: "panel." + view.rawValue, section: .page, title: view.destinationTitle, subtitle: "在面板中打开",
+                                      icon: "rectangle.split.3x1", keywords: "panel " + view.rawValue + (view == .logs ? " logs" : " requests"),
+                                      action: .panel(view)))
+        }
         out.append(PaletteCommand(id: "events", section: .action, title: "查看事件", subtitle: "状态、警告与错误",
                                   icon: "bell", keywords: "events notifications 事件 通知", action: .events))
         if !s.busy {
@@ -331,6 +340,7 @@ struct CommandPalette: View {
         case .reload: core.reload()
         case .runScript(let name): Task { if let error = await core.runScript(name) { core.fail(L("运行脚本"), message: error) } }
         case .events: core.requestedEvents = true
+        case .panel(let view): core.showPanel(view)
         case .checkGuard: Task { await core.checkGuardNow() }
         case .desktopCard(let kind, let on): DesktopCards.setEnabled(kind, on)
         case .testAll: core.testAll()

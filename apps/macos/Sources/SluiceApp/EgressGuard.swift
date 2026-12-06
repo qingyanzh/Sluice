@@ -1455,11 +1455,14 @@ enum OtherProxyApps {
 }
 
 
-/// Which request the dashboard should select: its recent-request id, and the host to search
+/// Which request the panel should select: its recent-request id, and the host to search
 /// for if that record has already rolled out of the list.
-struct DashboardFocus: Equatable {
+struct RequestFocus: Equatable {
     let requestID: Int?
+    /// Searched for when the record is not in the list (a host, or a rule's match key).
     let host: String
+    /// Only refused or failed requests (the activity page's failing targets).
+    var failedOnly = false
     var rowID: String? { requestID.map { "recent:\($0)" } }
 }
 

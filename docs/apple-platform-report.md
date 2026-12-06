@@ -317,7 +317,7 @@ apps/macos/Sources/SluiceApp
 |---|---|
 | `Views.swift` | `MainView` |
 | 原高级配置窗口（2026-12-06 删除，各页并入主窗口） | — |
-| `DashboardView.swift` | `DashboardView` |
+| `PanelView.swift` | `PanelWindow`（面板：请求与日志，2026-12-06） |
 | `PolicyFlow.swift` | `PolicyFlowWindow` |
 | `AppPicker.swift` | `AppPicker` |
 | `NodePicker.swift` | `ExitFinder`、`RouteNodePicker` |
@@ -338,10 +338,10 @@ apps/macos/Sources/SluiceApp
 | [RuleView.swift](../apps/macos/Sources/SluiceApp/RuleView.swift) · `rulesHeader`、行渲染及选择处理 | `ScrollView + LazyVStack` 模拟多列表格；自绘表头、列宽、斑马纹、选中形状和白色文字 | 评估 `Table`；若拖动排序或批量编辑确有差距，使用自己拥有的 `NSTableView`，避免继续扩展模拟表格 | **高**；现有多选、键盘、拖动和定位都需保留 |
 | [ResizableColumns.swift](../apps/macos/Sources/SluiceApp/ResizableColumns.swift) · `ColumnResizeHandle`、`ColumnSizing` | 自绘列分隔、光标、拖动与双击恢复 | 原生 `TableColumn`／`NSTableColumn` 负责用户调整；业务默认列宽可保留 | **中高**；与规则页迁移联动 |
 | [RuleSetsView.swift](../apps/macos/Sources/SluiceApp/RuleSetsView.swift) · `RuleSetTable`、`RuleSetRow`、`SourceTable` | 名为 Table，实际是固定宽度 HStack 与 ForEach，未获得原生多列表格语义 | 多列比较部分改 `Table`；无需表格交互的说明内容不必强塞表格 | **中** |
-| [DashboardView.swift](../apps/macos/Sources/SluiceApp/DashboardView.swift) · `DashboardRequestsView` | 请求表格已用系统 `Table`，但应用栏与检查器由 `ResizablePane` 手工拼接 | 保留现状作为基准，先复现代码注释所述“系统 inspector 压住表头”；解决容器问题后再试 `.inspector` | **高**；有明确避错理由，不应直接机械替换 |
+| [RequestsTable.swift](../apps/macos/Sources/SluiceApp/RequestsTable.swift) · `DashboardRequestsView` | 请求表格已用系统 `Table`，但应用栏与检查器由 `ResizablePane` 手工拼接 | 保留现状作为基准，先复现代码注释所述“系统 inspector 压住表头”；解决容器问题后再试 `.inspector` | **高**；有明确避错理由，不应直接机械替换 |
 | [Components.swift](../apps/macos/Sources/SluiceApp/Components.swift) · `ResizablePane` | 自绘分隔拖柄、光标、双击恢复和持久化宽度 | 检查器优先 `.inspector`；普通分栏优先系统 split view。业务宽度偏好可保留 | **中高** |
 | [TableColumnFit.swift](../apps/macos/Sources/SluiceApp/TableColumnFit.swift) · `TableColumnFitter.Probe` | 搜索 SwiftUI 内部的 NSTableView，监听列宽，并反复关闭自动列宽、写回宽度 | 首选公开 `TableColumn.width`、列定制；不足时拥有一张 AppKit 表格，而不是修改 SwiftUI 管理的内部表格 | **高**；不能宣称简单删掉就能解决现有窄窗口问题 |
-| [SemanticColors.swift](../apps/macos/Sources/SluiceApp/SemanticColors.swift) · `OnSelection`、`CellForeground`；[RequestsView.swift](../apps/macos/Sources/SluiceApp/RequestsView.swift) · `OutboundTag`；[DashboardRequests.swift](../apps/macos/Sources/SluiceApp/DashboardRequests.swift) · `ProtocolBadge`、`RequestStatusDot` | 用 `backgroundProminence == .increased` 统一切纯白；没有在这些实现中区分非活跃窗口 | 保留类别色定义；把“系统选择时的前景表现”交系统，必要的富文本补丁按活动／非活动分别验证 | **中高**；这是选择表现问题，不是要求修改类别配色 |
+| [SemanticColors.swift](../apps/macos/Sources/SluiceApp/SemanticColors.swift) · `OnSelection`、`CellForeground`；[PanelView.swift](../apps/macos/Sources/SluiceApp/PanelView.swift) · `OutboundTag`；[DashboardRequests.swift](../apps/macos/Sources/SluiceApp/DashboardRequests.swift) · `ProtocolBadge`、`RequestStatusDot` | 用 `backgroundProminence == .increased` 统一切纯白；没有在这些实现中区分非活跃窗口 | 保留类别色定义；把“系统选择时的前景表现”交系统，必要的富文本补丁按活动／非活动分别验证 | **中高**；这是选择表现问题，不是要求修改类别配色 |
 
 这一组建议依据：表中 SDK 的 `Table`、AppKit 表格头文件、[HIG：Lists and tables](https://developer.apple.com/design/human-interface-guidelines/lists-and-tables)、[inspector 文档](https://developer.apple.com/documentation/swiftui/view/inspector(ispresented:content:))。
 
@@ -374,7 +374,7 @@ apps/macos/Sources/SluiceApp
 | 同文件 · `SystemGlassMenu` | borderless Menu 加自定 padding、胶囊 `glassEffect`、tint 和禁用透明度；仍是自行组合的控件外壳 | 工具栏保留系统 Menu；表单单选用 Picker；其他菜单先验证标准呈现能否满足 | **中高** |
 | 同文件 · `toolbarGlass`；[Components.swift](../apps/macos/Sources/SluiceApp/Components.swift) · `WindowTitle` | 自定义玻璃通知表面；标题项隐藏共享背景 | 不一概删除。非按钮信息使用玻璃要有层级理由；标题隐藏共享背景可能是有意分组，单独验证 | **中** |
 | [DesignSystem.swift](../apps/macos/Sources/SluiceApp/DesignSystem.swift) · `CardSurface`；[Components.swift](../apps/macos/Sources/SluiceApp/Components.swift) · `glass`、`groupedCard`、`glassPanel` | `.glass()` 名称容易误导：当前 `CardSurface` 实际是实色、渐变、边框、阴影，**不是系统 Liquid Glass**；`glassPanel` 还隐藏滚动背景 | 主工作页按已定规则平铺；需要表单分组用 Form。不要因为名称叫 glass 就认为已接入系统材质 | **高**；共享面广 |
-| [DesktopCards.swift](../apps/macos/Sources/SluiceApp/DesktopCards.swift) · `DesktopCardSurface`；[DashboardView.swift](../apps/macos/Sources/SluiceApp/DashboardView.swift) · `DashboardView` | 桌面卡片最终调用上述实色 `.glass()`；面板窗口仍使用自有 Backdrop | 按用户第 7 节已定方向，桌面浮层试用系统 `glassEffect` 或 `NSGlassEffectView`；块少而大，实窗核对可读性 | **高**；不要把整页内容也改成玻璃 |
+| [DesktopCards.swift](../apps/macos/Sources/SluiceApp/DesktopCards.swift) · `DesktopCardSurface` | 桌面卡片最终调用上述实色 `.glass()`（原面板窗口已删除） | 按用户第 7 节已定方向，桌面浮层试用系统 `glassEffect` 或 `NSGlassEffectView`；块少而大，实窗核对可读性 | **高**；不要把整页内容也改成玻璃 |
 | [Components.swift](../apps/macos/Sources/SluiceApp/Components.swift) · `GlassSurfaceModifier` | 深色 matte 模式主动关闭 raw glass | 本次相关调用主要落在 legacy 实现，不能算成 26/27 全面关闭玻璃；未来避免用深色模式直接代替“减少透明度”设置 | **低，主要是旧路径审查** |
 | 同文件 · `GlassLens`、`StateOrb`、`StatusOrb` | 渐变、径向光、边缘与扫光模拟玻璃；注释明确为保留非活动窗口状态色而不用系统玻璃 | 状态图形不是按钮，不必强塞 `.glass`。保留状态色和符号，可简化仿玻璃光学；若试系统材质，先核对失焦状态 | **中**；不改类别图标与状态含义 |
 | [DesignSystem.swift](../apps/macos/Sources/SluiceApp/DesignSystem.swift) · `EmptyState` | 自排标题、说明、动作，使用 `GlassLens` 空状态圆片 | 使用 `ContentUnavailableView`，保留现有中文说明和次要按钮原则 | **低中** |
@@ -395,7 +395,7 @@ apps/macos/Sources/SluiceApp
 |---|---|---|
 | 直接 `.scrollIndicators(.never)` | `NodeBrowser.swift` · `NodeRegionFilter`、`NodeSourceList`；`SettingsViews.swift` · `SettingsWindow`；`EgressGuardView.swift` · `BlockFeed` | 优先恢复 automatic，解决行尾空间；**中风险** |
 | 通过 `.nestedScroll()` 隐藏 | `AppEvents.swift` · `AppEventsView`；`CommandPalette.swift` · `CommandPalette`；`DesktopCards.swift` · `AccountList`；`EgressGuardView.swift` · `AddGuardList`、`BlockFeed`、`EgressGuardEditor`；`ProfileConfigSection.swift` · `ProfileConfigSection` | 不应把“嵌套列表”自动等同“隐藏滚动条”；逐个检查可发现性；**中风险** |
-| `.scrollContentBackground(.hidden)` | `Views.swift` · `Sidebar`；`DNSView.swift` · `DNSCacheView`；`DashboardView.swift` · `DashboardRequestsView`、`DashboardClientsView`；`LogsView.swift` · `glassPanelIf`；`PolicyGroupEditor.swift` · `GroupConfigSheet`；`Reports.swift` · `SendDiagnosticsSheet`；`TrafficStatsView.swift` · `TrafficStatsView`；`Components.swift` · `glassPanel` | 是明确的默认背景覆盖，但不全是问题。侧栏保留用户样式；编辑器透明可能合理；表格应核对实际底层表面；**中高风险** |
+| `.scrollContentBackground(.hidden)` | `Views.swift` · `Sidebar`；`DNSView.swift` · `DNSCacheView`；`RequestsTable.swift` · `DashboardRequestsView`；`PanelView.swift` · `RequestsClientsView`；`LogsView.swift` · `LogsView`；`PolicyGroupEditor.swift` · `GroupConfigSheet`；`Reports.swift` · `SendDiagnosticsSheet`；`TrafficStatsView.swift` · `TrafficStatsView`；`Components.swift` · `glassPanel` | 是明确的默认背景覆盖，但不全是问题。侧栏保留用户样式；编辑器透明可能合理；表格应核对实际底层表面；**中高风险** |
 
 来源：上述源码；系统依据为 **A/NSScrollView.h**、`S` 的 `scrollIndicators` 与 `scrollContentBackground`、[HIG：Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)。
 
@@ -412,7 +412,7 @@ apps/macos/Sources/SluiceApp
 | `ConfigView.swift` · `ConfigView`、`ProfilePartsList`；`ProfileConfigSection.swift` · `ProfileConfigSection` | 配置列表、编辑区使用自有表面 | 列表系统化；文本编辑器保留 AppKit；**高** |
 | `NodeBrowser.swift` · `NodeSectionSurface`、`NodeDetailSheet`、`NodeSourceList` | 版本分支下的卡片及自绘来源行 | 26/27 已平铺的路径保留；详细信息用 Form/List；**中高** |
 | `ModuleList.swift` · `ModuleSurface`；`ScriptsView.swift` · `ScriptsSurface`；`RuleView.swift` · `RulesSurface`；`RuleSetsView.swift` · `RuleSetSurface` | 部分条件分支仍包卡片 | 分清主页与面板／兼容路径，不批量展开全部分支；**中** |
-| `ActivityView.swift` · `DashboardSurface`；`DashboardView.swift` · `RequestsSurface`、`DashboardClientsView`；`DNSView.swift` · `DNSCacheSurface` | 同一数据界面按场景切表面 | 主页面与浮动面板分别验收；**高** |
+| `ActivityView.swift` · `DashboardSurface`；`RequestsTable.swift` · `RequestsSurface`；`DNSView.swift` · `DNSCacheSurface` | 同一数据界面按场景切表面（面板窗口删除后只剩 macOS 26.1 以前的卡片分支） | 低 |
 | `PolicyGroupSection.swift` · `PolicyGroupCard`、`GroupCardSurface`；`PolicyBrowserView.swift` · `ExecutionSurface` | 策略摘要、成员和选项用自有组 | 成员选项优先 List/Picker；策略链没有一对一系统组件可保留；**高** |
 | `AccountManagementComponents.swift` · `AccountManagementCard`、`WalletCard`；`ClaudeAccountsView.swift` · `ClaudeAccountsView`；`TokenUsageView.swift` · `TokenUsageSection` | 账号及用量内容使用 card/hero | 遵守现有待确认方案，不借本次审计重新设计；**高** |
 | `ProfileOverview.swift` · `ProfileOverviewCard`；`Subscriptions.swift` · `SubscriptionCard` | 业务摘要卡片 | 不因自绘就判错；列表数据与摘要层次分别处理；**中** |

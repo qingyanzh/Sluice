@@ -282,9 +282,9 @@ struct ActivityTrafficSection: View {
                         }
                     }
                 }
-                Button { pane = .requests } label: {
+                Button { core.showPanel(.active) } label: {
                     HStack {
-                        Text(String(format: L("在请求页查看全部 %lld 个连接"), max(traffic?.active ?? 0, connections.count))).font(DS.body)
+                        Text(String(format: L("在面板中查看全部 %lld 个连接"), max(traffic?.active ?? 0, connections.count))).font(DS.body)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
                     }

@@ -56,7 +56,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         observeNetworkChanges()
         if E2ELaunch.current == nil { NetworkGate.shared.core = core }
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
-        AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
+        AppWindows.showPanel = {
+            // The hover help of the control that asked is a child of its window and brought that
+            // window back above the panel (test VM, 2026-12-06): close it, then raise the panel.
+            ActionHelpPresenter.shared.hide()
+            openWindow(id: PanelWindow.id); NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.async {
+                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(PanelWindow.id) == true }?.makeKeyAndOrderFront(nil)
+            }
+        }
         AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showSettings = { section in
             section.select()
@@ -76,9 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         if E2ELaunch.current == nil { GuardPresetFeed.shared.start(core: core); GuardAppScan.shared.start(core: core); GuardFlowFeed.shared.start(core: core) }
         guard menuBar == nil else { return }
-        menuBar = MenuBarStatusItem(core: core, showDashboard: {
-            openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
-        }) { pane in
+        menuBar = MenuBarStatusItem(core: core, showPanel: { view in core.showPanel(view) }) { pane in
             if let pane { core.requestedPane = pane }
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
@@ -316,7 +322,7 @@ struct SluiceApp: App {
         .commands {
             CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
             CommandGroup(replacing: .appSettings) { SettingsWindowButton() }
-            CommandGroup(after: .windowArrangement) { DashboardWindowButton() }
+            CommandGroup(after: .windowArrangement) { PanelWindowButton() }
             CommandMenu("代理") { ProxyCommands(core: core) }
             if E2ELaunch.current != nil {
                 CommandMenu("界面检查") {
@@ -346,10 +352,11 @@ struct SluiceApp: App {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 720)
-        Window("Sluice 面板", id: "dashboard") {
-            DashboardView().environment(core).defaultAppStorage(core.preferences)
+        // Requests, DNS, clients, traffic and the log: their one home, one window (design-system.md 3.3).
+        Window("面板", id: PanelWindow.id) {
+            PanelWindow().foregroundStyle(DS.ink).environment(core).defaultAppStorage(core.preferences)
         }
-        .defaultSize(width: 1320, height: 820)
+        .defaultSize(width: 1120, height: 760)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified)
     }
@@ -389,12 +396,14 @@ struct SettingsWindowButton: View {
     }
 }
 
-struct DashboardWindowButton: View {
+/// “打开面板” (⌥⌘R) in the Window menu: the one panel window, opened or brought to the front
+/// (design-system.md 3.3).
+struct PanelWindowButton: View {
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("打开面板", systemImage: "rectangle.split.3x1") {
-            openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
-        }.keyboardShortcut("d", modifiers: .command)
+        Button("打开面板") {
+            openWindow(id: PanelWindow.id); NSApp.activate(ignoringOtherApps: true)
+        }.keyboardShortcut("r", modifiers: [.command, .option])
     }
 }
 

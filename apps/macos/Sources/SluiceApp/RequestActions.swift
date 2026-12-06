@@ -3,7 +3,7 @@ import Network
 import SwiftUI
 
 /// What every request list knows about one request, recent or still open. The lists
-/// (main window, active connections, dashboard) show and act on it the same way.
+/// (the requests page in the main window and in the request window) show and act on it the same way.
 struct RequestFacts: Equatable {
     var target: String
     var network: String
@@ -323,7 +323,8 @@ extension Core {
         case .showRule(let rule):
             UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key)
             focusedRule = rule
-            requestedPane = .rule
+            // From the request window too: the rule opens in the main window.
+            if let show = AppWindows.showPane { show(.rule) } else { requestedPane = .rule }
         case .decrypt(let host):
             Task {
                 if let error = await updateMitm({ $0.include(host); $0.enabled = true }) { fail(L("加入解密列表"), message: error) }

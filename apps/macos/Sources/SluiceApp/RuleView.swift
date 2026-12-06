@@ -107,6 +107,12 @@ struct RuleView: View {
                                                 perform: { ids, gap in dropRules(ids, at: gap) },
                                                 preview: { ids in ReorderPreview(title: rulePreviewTitle(ids), count: ids.count) })
                                     .contextMenu {
+                                        // The requests this rule decided, in the panel (design-system.md 3.3).
+                                        Button("查看命中的请求") {
+                                            core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey)
+                                            core.showPanel(.recent)
+                                        }
+                                        Divider()
                                         if selection.count > 1, selection.contains(rule.id), !deletableSelection.isEmpty {
                                             Button(String(format: L("删除所选 %lld 条规则"), deletableSelection.count), role: .destructive) { deleteSelection() }
                                             Divider()

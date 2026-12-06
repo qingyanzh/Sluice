@@ -1,20 +1,19 @@
 import SwiftUI
 
 /// The DNS page holds the profile's DNS settings (configuration); the resolver's cache is
-/// something to watch, so it lives in the panel window (`compact`), one job per surface.
+/// something to watch, so it is the panel's DNS view (`DNSCacheView`), one job per surface.
 struct DNSView: View {
-    var compact = false
-    var body: some View {
-        if compact { DNSCacheView(compact: true) }
-        else { DNSSettingsView() }
-    }
+    var body: some View { DNSSettingsView() }
 }
 
-private struct DNSCacheView: View {
+/// The resolver's cache: the panel's DNS view (design-system.md 3.3).
+struct DNSCacheView: View {
     @Environment(Core.self) private var core
+    @Environment(\.pageActive) private var pageActive
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
-    var compact = false
+    /// The panel's view switch, at the left of this view's toolbar.
+    let view: Binding<RequestsViewKind>
     @State private var search = ""
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
@@ -28,14 +27,19 @@ private struct DNSCacheView: View {
     /// Changing the pane's API, running state, or action cancels the previous request loop.
     private struct RefreshContext: Equatable {
         let running: Bool
+        let active: Bool
         let port: Int?
         let requestID: UUID
     }
 
     private var flat: Bool {
-        guard !compact else { return false }
         if #available(macOS 26.1, *) { return true } else { return false }
     }
+
+    /// The search field shortens first, then the five views fold into a menu (measured in the
+    /// running window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 660, withText: 760)
+    static let viewFits = ToolbarFit(iconsOnly: 780, withText: 780)
 
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,11 +47,13 @@ private struct DNSCacheView: View {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
-            if !compact, #available(macOS 26.1, *) {
-                PaneHeader(title: L("DNS 缓存"), inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
+            if #available(macOS 26.1, *) {
+                Color.clear.frame(height: 0)
+                    .modifier(PanelToolbar(owner: .dns, selection: view,
+                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                           items: toolbarItems))
             } else {
-                PaneHeader(title: L("DNS 缓存"), subtitle: L("缓存的域名解析与剩余有效期"), compact: compact) {
+                PaneHeader(title: L("DNS 缓存"), subtitle: L("缓存的域名解析与剩余有效期"), compact: true) {
                     SearchField(prompt: "域名、类型或解析结果", text: $search, width: 220)
                 } trailing: {
                     Button { requestID = UUID() } label: {
@@ -139,19 +145,17 @@ private struct DNSCacheView: View {
             .font(flat ? DS.footnote : DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, flat ? 8 : 12)
         }
-        .task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {
+        // Read only while the view is shown: one cache, polled once a second.
+        .task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {
             await poll()
         }
+
     }
 
     @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
-        PageItem("dnsCache.refresh") {
-            Button { requestID = UUID() } label: { Label("刷新", systemImage: "arrow.clockwise") }
-                .actionHelp("刷新", detail: "刷新 DNS 缓存")
-                .disabled(core.state != .running || working)
-        }
-        PageItem("dnsCache.flush") {
+        // The cache refreshes itself every second, so no refresh item (design-system.md 3.3).
+        PageItem("panel.dns.flush") {
             Button {
                 flushRequested = true
                 requestID = UUID()
@@ -159,13 +163,15 @@ private struct DNSCacheView: View {
                 .actionHelp("清空缓存", detail: "清空内核 DNS 缓存，下次访问时重新解析")
                 .disabled(core.state != .running || working)
         }
-        PageSearch(id: "dnsCache", prompt: "域名、类型或解析结果", text: $search,
-                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+        PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search,
+                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     @MainActor
     private func poll() async {
         working = false
+        // Hidden behind another view: keep what was read, read again when shown.
+        guard pageActive else { return }
         guard core.state == .running, let api = core.api else {
             entries = []
             loaded = false

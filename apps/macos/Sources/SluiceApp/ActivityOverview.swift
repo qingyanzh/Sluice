@@ -375,11 +375,11 @@ struct ActivityConclusion: View {
                     Text(String(format: L("%lld 次失败"), target.count)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
                     Button("查看") {
-                        core.dashboardFocus = DashboardFocus(requestID: nil, host: target.host)
-                        pane = .requests
+                        core.requestFocus = RequestFocus(requestID: nil, host: target.host, failedOnly: true)
+                        core.showPanel(.recent)
                     }
                     .inlineLink()
-                    .actionHelp("查看", detail: L("在请求页列出这个主机的请求"))
+                    .actionHelp("查看", detail: L("在面板里列出这个主机被拒绝或失败的请求"))
                 }
             }
         }

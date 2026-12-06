@@ -123,6 +123,13 @@ final class EventListToggleTests: XCTestCase {
         XCTAssertTrue(events.listShown, "a later click opens it")
         events.toggleList()
         XCTAssertFalse(events.listShown, "and the strip closes it while open")
+        // Two windows, two bells: the list opens in the window whose bell was clicked only.
+        events.toggleList(in: "panel", now: Date().addingTimeInterval(2))
+        XCTAssertTrue(events.listShown(in: "panel"))
+        XCTAssertFalse(events.listShown(in: MainWindowToolbar.id), "the other window's bell stays closed")
+        events.toggleList(in: MainWindowToolbar.id)
+        XCTAssertTrue(events.listShown(in: MainWindowToolbar.id), "clicking the other bell moves the list there")
+        XCTAssertFalse(events.listShown(in: "panel"))
     }
 }
 

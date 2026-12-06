@@ -1733,9 +1733,6 @@
 "代理辅助程序修复失败" = "Couldn't repair the proxy helper";
 "可以在「设置 › 代理辅助程序」中重试，或卸载后重新安装" = "Try again in Settings › Proxy Helper, or uninstall it and install it again.";
 "、" = ", ";
-"在面板中显示" = "Show in Dashboard";
-"在面板的最近请求里搜索这个主机" = "Search the dashboard's recent requests for this host";
-"打开面板，选中最近请求里的这一条" = "Open the dashboard with this request selected";
 "出口守护卡片" = "Egress Guard Card";
 "账号卡片" = "Account Card";
 "小" = "Small";
@@ -2888,7 +2885,6 @@
 "一个链接（可能来自快捷指令、脚本或网页）请求：%@" = "A link (from Shortcuts, a script or a web page) asks to: %@.";
 "始终允许" = "Always Allow";
 "无法识别的链接：" = "Unrecognised link: ";
-"打开面板" = "Open the dashboard";
 "切换到配置「%@」" = "Switch to profile “%@”";
 "策略组「%@」选择「%@」" = "Select “%2$@” in group “%1$@”";
 "测试全部节点延迟" = "Test all node latencies";
@@ -3680,3 +3676,24 @@
 "连接失败" = "Connection failed";
 "连接被拒绝" = "Connection refused";
 "需要网页认证" = "Web login required";
+
+/* The requests page's views and the request window (design-system.md 3.3) */
+"视图" = "View";
+"没有匹配的客户端" = "No Matching Clients";
+"换个地址，或清除筛选查看全部" = "Try another address, or clear the filter to see all";
+"%lld 个来源" = "%lld sources";
+"显示 %lld / %lld 个来源" = "Showing %lld of %lld sources";
+"在面板中显示" = "Show in Dashboard";
+"在面板的最近请求里搜索这个主机" = "Search the dashboard's recent requests for this host";
+"打开面板，选中最近请求里的这一条" = "Open the dashboard with this request selected";
+"打开面板" = "Open Dashboard";
+"在面板中打开" = "Opens in the dashboard";
+"在面板中查看全部 %lld 个连接" = "View all %lld connections in the dashboard";
+"在面板的 DNS 视图里查看和清空内核的 DNS 缓存" = "View and clear the core's DNS cache in the dashboard's DNS view";
+"DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS”视图里查看" = "DNS settings belong to the current profile and are saved and applied once checked. The resolver cache is in the dashboard's DNS view";
+"在面板里列出这个主机被拒绝或失败的请求" = "List this host's refused or failed requests in the dashboard";
+"只看被拒绝或失败的请求" = "Only refused or failed requests";
+"在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R" = "Requests, DNS, clients, traffic and the log in a window of their own  ⌥⌘R";
+"最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按策略的流量或内核日志" = "Recent requests, open connections, the DNS cache, clients by source, traffic by policy, or the core's log";
+"查看命中的请求" = "Show Matching Requests";
+"请求、DNS、客户端、流量与日志，单独的窗口" = "Requests, DNS, clients, traffic and the log, in a window of their own";

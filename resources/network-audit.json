@@ -1123,9 +1123,9 @@
         [
           "async",
           "file",
-          ".task(id: RefreshContext(running: core.state == .running, port: core.summary.apiPort, requestID: requestID)) {",
+          ".task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {",
           1,
-          "dc220138942093e173e393de64960f70f183f3980404bf51f08cc5b2803b6cc3"
+          "bcb961b6da9554d14961a8584ff06d237e87a85b3da99ad892e87e21f66f8589"
         ],
         [
           "system-write",
@@ -1133,19 +1133,6 @@
           "action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/DashboardView.swift": {
-      "owner": "DashboardView",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "callback",
-          "requestsTable",
-          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
-          1,
-          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
@@ -1275,7 +1262,7 @@
           "listenForSnapshots",
           "DistributedNotificationCenter.default().addObserver(forName: Notification.Name(\"dev.sluice.e2e.snapshot\"), object: nil, queue: .main) { note in",
           1,
-          "33abf6aeae567b48811318123b2d7f98d9722e9cf76eb4b3de7d6fc5e763b562"
+          "95bfd385464622c15cb014d6d491f413f86ae369f6f7b23fe50778ba98c702e4"
         ],
         [
           "callback",
@@ -2451,6 +2438,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/PanelView.swift": {
+      "owner": "PanelView",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "showPanel",
+          "DispatchQueue.main.async { AppWindows.showPanel?() }",
+          1,
+          "25d1b01f53187b31420fb2f8ad92c352085f903395b80873354bf1b9d7339fba"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/PolicyBrowserView.swift": {
       "owner": "PolicyBrowserView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2748,6 +2748,19 @@
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
           "659c632cb741a8d860a96a7bf7bdbfe4b41bd3eeb5105682d6d250bf0b7c5a6a"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/RequestsTable.swift": {
+      "owner": "RequestsTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "requestsTable",
+          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
+          1,
+          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
@@ -3137,6 +3150,13 @@
           "DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in",
           1,
           "ee6aa448cb55d6bff06b22d085b966dc218e696d4b4b69a0a21862f8672df84d"
+        ],
+        [
+          "callback",
+          "installMenuBar",
+          "DispatchQueue.main.async {",
+          1,
+          "e053569c22a49c31663d2dd0f809d2c327be19d60b66722f60e358f3f39ea7f1"
         ],
         [
           "callback",

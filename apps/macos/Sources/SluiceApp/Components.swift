@@ -1200,10 +1200,11 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     let items: Items
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var active
+    @Environment(\.windowToolbarID) private var toolbarID
     @ViewBuilder func body(content: Content) -> some View {
         if active {
             content
-                .toolbar(id: MainWindowToolbar.id) {
+                .toolbar(id: toolbarID) {
                     ToolbarSpacer(.flexible)
                     // Each `PageItem` brings the gap after it.
                     items
@@ -1224,7 +1225,10 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
 /// modifier, depend on the page), so switching pages never rebuilds the pages kept alive.
 struct MainWindowToolbar: ViewModifier {
     /// One identifier for the window's toolbar: the system keeps the shown text (icon only, or
-    /// icon and text) under it, the same on every page.
+    /// icon and text) under it, the same on every page. Another window needs an identifier of
+    /// its own (`windowToolbarID`): AppKit keeps toolbars that share one in step, so the main
+    /// window swapping pages rewrote the request window's toolbar mid-layout and crashed the
+    /// app (seen in the test VM, 2026-12-06).
     static let id = "main"
     let pageOwnsToolbar: Bool
     let commandSearch: Bool
@@ -1240,6 +1244,14 @@ struct MainWindowToolbar: ViewModifier {
             content.toolbar(id: Self.id) {
                 if !pageOwnsToolbar {
                     ToolbarSpacer(.flexible)
+                    // The activity page opens the panel, where the traffic is watched (3.3).
+                    if takeover {
+                        ToolbarItem(id: "window.panel", placement: .primaryAction) {
+                            Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
+                                .actionHelp("面板", detail: "在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R")
+                        }
+                        ToolbarSpacer(.fixed, placement: .primaryAction)
+                    }
                     if commandSearch {
                         ToolbarItem(id: "commands", placement: .primaryAction) {
                             Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
@@ -1490,7 +1502,7 @@ struct SidebarTakeover: View {
                 core.requestEnhancedMode($0)
             }
         }
-        // The same insets as the window rows below (面板, 设置), so the icons line up.
+        // The same insets as the settings row below, so the icons line up.
         .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 4)
     }
 
@@ -1737,5 +1749,14 @@ struct LoadingCards: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L(label))
+    }
+}
+
+private struct WindowToolbarIDKey: EnvironmentKey { static let defaultValue = MainWindowToolbar.id }
+extension EnvironmentValues {
+    /// The identifier of this window's toolbar (`MainWindowToolbar.id` in the main window).
+    var windowToolbarID: String {
+        get { self[WindowToolbarIDKey.self] }
+        set { self[WindowToolbarIDKey.self] = newValue }
     }
 }

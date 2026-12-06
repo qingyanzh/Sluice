@@ -892,8 +892,8 @@ struct BlockDetail: View {
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
             HStack {
                 Button("在面板中显示") {
-                    core.dashboardFocus = DashboardFocus(requestID: block.requestID, host: block.host)
-                    openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true)
+                    core.requestFocus = RequestFocus(requestID: block.requestID, host: block.host)
+                    core.showPanel(.recent)
                 }
                 .glassButton()
                 .appHelp(L(block.requestID == nil ? "在面板的最近请求里搜索这个主机" : "打开面板，选中最近请求里的这一条"))

@@ -82,14 +82,19 @@ final class PageSnapshotTests: XCTestCase {
                 .frame(width: 820, alignment: .top))),
             // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
             ("activity-conclusions", AnyView(Self.activityConclusions())),
-            ("requests", AnyView(RequestsView())),
+            // The panel window's six views (design-system.md 3.3).
+            ("requests", AnyView(PanelView(pinned: .recent))),
+            ("requests-active", AnyView(PanelView(pinned: .active))),
+            ("requests-dns", AnyView(PanelView(pinned: .dns))),
+            ("requests-clients", AnyView(PanelView(pinned: .clients))),
+            ("requests-traffic", AnyView(PanelView(pinned: .traffic))),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
             ("rules", AnyView(RuleView())),
             ("rules-selection", AnyView(RuleView(previewSelection: [3, 4, 6]))),
             ("guard", AnyView(EgressGuardPage())),
-            ("logs", AnyView(LogsView())),
+            ("logs", AnyView(PanelView(pinned: .logs))),
             ("dns", AnyView(DNSView())),
             ("rule-sets", AnyView(RuleSetsView())),
             ("modules", AnyView(ModulesView())),
@@ -110,7 +115,6 @@ final class PageSnapshotTests: XCTestCase {
                                         .defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
-            ("dashboard", AnyView(DashboardView())),
             // The 高级 group collapsed (as first opened) and opened by choosing one of its pages.
             ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620)
                                     .defaultAppStorage(Self.sidebarDefaults(expanded: false)))),
