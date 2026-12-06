@@ -276,9 +276,9 @@ private struct RuleSetRow: View {
             }
             .frame(width: RuleSetColumns.uses, alignment: .leading)
             Menu {
-                Button("复制地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(set.source, forType: .string) }
+                Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(set.source, forType: .string) }
             } label: { Image(systemName: "ellipsis") }
-                .roundMenu().actionHelp("更多操作", detail: "复制规则集地址")
+                .roundMenu().actionHelp("更多操作", detail: "拷贝规则集地址")
                 .frame(width: RuleSetColumns.menu)
                 .opacity(hovering ? 1 : 0.5)
         }

@@ -349,11 +349,21 @@ struct DesktopCardRoot: View {
             }
             Toggle("固定在窗口上方", isOn: $floating)
             Divider()
-            Button(kind == .guardStatus ? "打开出口守护" : "打开账号管理") { kind == .guardStatus ? AppWindows.showPane?(.egressGuard) : AppWindows.showSettings?(.features) }
-            Button("隐藏此卡片") { DesktopCards.setEnabled(kind, false) }
+            ContextCommands([.command(.openGuardPage), .command(.openAccounts), .command(.hideCard)], cardCommands)
         }
         .themeRoot()
         .tint(DS.accent)
+    }
+}
+
+extension DesktopCardRoot {
+    /// The card's right-click commands; its size and floating are its own view options.
+    var cardCommands: CommandSet {
+        var set = CommandSet()
+        if kind == .guardStatus { set.set(.openGuardPage) { AppWindows.showPane?(.egressGuard) } }
+        else { set.set(.openAccounts) { AppWindows.showSettings?(.features) } }
+        set.set(.hideCard) { DesktopCards.setEnabled(kind, false) }
+        return set
     }
 }
 

@@ -268,12 +268,19 @@ struct PolicyView: View {
                 Button { openWindow(id: "policy-flow") } label: { Label("引用关系", systemImage: "point.3.connected.trianglepath.dotted") }
                     .glassButton().adaptiveAction("引用关系", help: "规则、策略组和节点之间的引用关系")
                 TestAllLatencyButton(help: "测试当前配置的所有策略组")
-                Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
-                    .glassButton(prominent: true).adaptiveAction("新建策略组", help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
+                Button { edit(nil) } label: { CommandLabel(.newGroup) }
+                    .glassButton(prominent: true).adaptiveAction(AppCommand.newGroup.shortTitle, help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
             }
             }
         }
         .onPageVisibility { if $0 { refreshText() } }
+        // 文件 → 新建 and 规则与策略 → 新建策略组 (design-system.md 3.4).
+        .focusedSceneValue(\.pageCommands, pageCommands)
+        .onChange(of: core.requestedPageAction, initial: true) { _, action in
+            guard action == .newGroup else { return }
+            core.requestedPageAction = nil
+            edit(nil)
+        }
         .onChange(of: core.requestedGroupEdit, initial: true) { _, name in
             guard let name else { return }
             core.requestedGroupEdit = nil
@@ -352,13 +359,13 @@ struct PolicyView: View {
         // into 更多, so the toolbar holds three actions at most (docs/design-system.md 9.1).
         PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }
         PageItem("policy.new") {
-            Button { edit(nil) } label: { Label("新建策略组", systemImage: "plus") }
+            Button { edit(nil) } label: { CommandLabel(.newGroup) }
                 .disabled(!core.canChangeProfile)
-                .actionHelp("新建策略组", detail: "创建策略组并选择节点与出站方式")
+                .actionHelp(AppCommand.newGroup.shortTitle, detail: "创建策略组并选择节点与出站方式")
         }
         PageItem("policy.more") {
             Menu {
-                Button("引用关系", systemImage: "point.3.connected.trianglepath.dotted") { openWindow(id: "policy-flow") }
+                Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
             } label: { Label("更多", systemImage: "ellipsis") }
             .toolbarMenu(indicator: false)
             .actionHelp("更多", detail: "规则、策略组和节点之间的引用关系")
@@ -477,6 +484,13 @@ struct PolicyView: View {
         guard organization.source(of: name) == nil,
               let original = StructuredConfig(snapshot).groups.first(where: { $0.value.name == name })?.value else { return }
         editing = PolicyEditRequest(path: core.configPath, text: snapshot, group: original, originalName: original.name, knownGroups: core.policyGroups)
+    }
+
+    private var pageCommands: CommandSet {
+        var set = CommandSet()
+        set.set(.newGroup, enabled: core.canChangeProfile) { edit(nil) }
+        set.set(.newItem, enabled: core.canChangeProfile, title: L(AppCommand.newGroup.title)) { edit(nil) }
+        return set
     }
 
     private func edit(_ group: PolicyGroup?) {

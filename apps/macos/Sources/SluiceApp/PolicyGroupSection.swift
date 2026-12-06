@@ -110,12 +110,8 @@ struct GroupSection: View {
                 Spacer(minLength: 8)
                 if onEdit != nil || onCopy != nil || onOverride != nil || onDefault != nil || onRule != nil || onReferences != nil {
                     Menu {
-                        if let onEdit { Button("编辑策略组", action: onEdit) }
-                        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
-                        if let onOverride { Button("在本机修改此组…", action: onOverride) }
-                        if let onDefault { Button("设为默认出口", action: onDefault) }
-                        if let onRule { Button("关联专用规则…", action: onRule) }
-                        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+                        PolicyGroupMenuItems(onEdit: onEdit, onCopy: onCopy, onOverride: onOverride, onDefault: onDefault,
+                                             onRule: onRule, onReferences: onReferences)
                     } label: { Image(systemName: "ellipsis") }
                     .roundMenu()
                     .actionHelp("策略组操作", detail: "编辑、复制策略组，或查看引用与执行链")
@@ -184,10 +180,7 @@ struct OptionChip: View {
     @State private var hovering = false
 
     var body: some View {
-        optionContent.contextMenu {
-            Button(core.testingNodes.contains(option.name) ? "正在测试…" : "测试节点") { core.test(node: option.name) }
-                .disabled(!interactive || !core.canTestNodes || core.testingNodes.contains(option.name))
-        }
+        optionContent.contextMenu { ContextCommands([.command(.testLatency)], core.nodeCommands(option.name, enabled: interactive)) }
         .appHelp(help)
     }
 
@@ -396,8 +389,13 @@ struct PolicyGroupCard: View {
         .onHover { hovering = $0 }
         .onTapGesture { showingMembers = true }
         .appHelp(L("点击查看全部节点"))
-        .accessibilityAction(named: L("查看节点")) { showingMembers = true }
+        .accessibilityAction(named: L(AppCommand.groupMembers.shortTitle)) { showingMembers = true }
         // Every member in a sheet of its own: a list, not tiles floating over the next cards.
+        .contextMenu {
+            PolicyGroupContextMenu(group: group, items: PolicyGroupMenuItems(members: { showingMembers = true }, onEdit: onEdit, onCopy: onCopy,
+                                   onOverride: onOverride, onDefault: onDefault, onRule: onRule, onReferences: onReferences,
+                                   onDelete: onDelete, deleteBlocked: deleteBlocked, context: true))
+        }
         .sheet(isPresented: $showingMembers) {
             GroupMembersSheet(group: group, usage: usage).environment(core)
         }
@@ -470,7 +468,7 @@ struct PolicyGroupCard: View {
 
 /// A group's actions, the same in its card and its list row.
 struct PolicyGroupMenuItems: View {
-    let members: () -> Void
+    var members: (() -> Void)?
     var onEdit: (() -> Void)?
     var onCopy: (() -> Void)?
     var onOverride: (() -> Void)?
@@ -479,19 +477,56 @@ struct PolicyGroupMenuItems: View {
     var onReferences: (() -> Void)?
     var onDelete: (() -> Void)?
     var deleteBlocked = false
-    var body: some View {
-        Button("查看节点", action: members)
-        Divider()
-        if let onEdit { Button("编辑策略组", action: onEdit) }
-        if let onCopy { Button("复制为本地策略组…", action: onCopy) }
-        if let onOverride { Button("在本机修改此组…", action: onOverride) }
-        if let onDefault { Button("设为默认出口", action: onDefault) }
-        if let onRule { Button("关联专用规则…", action: onRule) }
-        if let onReferences { Divider(); Button("查看引用与执行链", action: onReferences) }
+    /// The card's right-click menu: what cannot run is left out (HIG); the “…” menu disables it.
+    var context = false
+
+    static let entries: [CommandEntry] = [
+        .command(.groupMembers), .separator,
+        .command(.edit), .command(.duplicateGroup), .command(.overrideGroup), .command(.setDefaultExit), .command(.relatedRule), .separator,
+        .command(.groupReferences), .separator,
+        .command(.delete),
+    ]
+
+    var commands: CommandSet {
+        var set = CommandSet()
+        if let members { set.set(.groupMembers, members) }
+        if let onEdit { set.set(.edit, onEdit) }
+        if let onCopy { set.set(.duplicateGroup, onCopy) }
+        if let onOverride { set.set(.overrideGroup, onOverride) }
+        if let onDefault { set.set(.setDefaultExit, onDefault) }
+        if let onRule { set.set(.relatedRule, onRule) }
+        if let onReferences { set.set(.groupReferences, onReferences) }
         if let onDelete {
-            Divider()
-            Button(deleteBlocked ? "删除策略组（仍被使用）" : "删除策略组", role: .destructive, action: onDelete).disabled(deleteBlocked)
+            set.set(.delete, enabled: !deleteBlocked, title: L(deleteBlocked ? "删除策略组（仍被使用）" : "删除策略组"), destructive: true, onDelete)
         }
+        return set
+    }
+
+    var body: some View {
+        if context { ContextCommands(Self.entries, commands) } else { PullDownCommands(Self.entries, commands) }
+    }
+}
+
+/// A group's right-click menu: choose its node (a manual group of a running core), test it,
+/// then the same actions as its “…” menu (design-system.md 3.4).
+struct PolicyGroupContextMenu: View {
+    @Environment(Core.self) private var core
+    let group: PolicyGroup
+    let items: PolicyGroupMenuItems
+
+    var body: some View {
+        if group.isSelectable, core.state == .running, !group.options.isEmpty, !core.reloading, !core.restarting {
+            Menu(L(AppCommand.selectNode.title)) { // submenu
+                ForEach(group.options, id: \.name) { option in
+                    Toggle(subscriptionNodeLabel(option.name), isOn: Binding(get: { group.selected == option.name }, set: { on in
+                        if on, group.selected != option.name { core.select(group: group.group, option: option.name) }
+                    }))
+                }
+            }
+        }
+        ContextCommands([.command(.testLatency)], core.groupCommands(group.group))
+        Divider()
+        items
     }
 }
 
@@ -534,6 +569,14 @@ struct PolicyGroupRow: View {
     }
 
     private var header: some View {
+        headerContent.contextMenu {
+            PolicyGroupContextMenu(group: group, items: PolicyGroupMenuItems(members: { showingMembers = true }, onEdit: onEdit, onCopy: onCopy,
+                                   onOverride: onOverride, onDefault: onDefault, onRule: onRule, onReferences: onReferences,
+                                   onDelete: onDelete, deleteBlocked: deleteBlocked, context: true))
+        }
+    }
+
+    private var headerContent: some View {
         let current = group.options.first { $0.name == group.selected }
         return HStack(spacing: 12) {
             Button { withAnimation(DS.spring) { expanded.toggle() } } label: {
@@ -753,10 +796,7 @@ private struct GroupMemberRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .appHelp(subscriptionNodeLabel(option.name))
-        .contextMenu {
-            Button(core.testingNodes.contains(option.name) ? "正在测试…" : "测试节点") { core.test(node: option.name) }
-                .disabled(!core.canTestNodes || core.testingNodes.contains(option.name))
-        }
+        .contextMenu { ContextCommands([.command(.testLatency)], core.nodeCommands(option.name)) }
         if canSwitch {
             Button { if !chosen { core.select(group: group.group, option: option.name) } } label: { content }
                 .buttonStyle(PressableStyle()).disabled(core.reloading || core.restarting)
@@ -815,5 +855,23 @@ struct EqualRowGrid: Layout {
             }
             y += height + spacing
         }
+    }
+}
+
+extension Core {
+    /// What a node's right-click menu in a group can do: test it.
+    func nodeCommands(_ node: String, enabled: Bool = true) -> CommandSet {
+        var set = CommandSet()
+        set.set(.testLatency, enabled: enabled && canTestNodes && !testingNodes.contains(node)) { [self] in test(node: node) }
+        return set
+    }
+}
+
+extension Core {
+    /// Testing a group, from its right-click menu.
+    func groupCommands(_ group: String) -> CommandSet {
+        var set = CommandSet()
+        set.set(.testLatency, enabled: canTestNodes && testingNodes.isEmpty && !testingGroups.contains(group)) { [self] in test(group: group) }
+        return set
     }
 }

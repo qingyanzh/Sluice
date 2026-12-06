@@ -45,17 +45,17 @@ struct ConfigView: View {
             }
         }
         PageItem("profile.new") {
-            Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
+            Button { creatingProfile = true } label: { CommandLabel(.newProfile) }
                 .disabled(draft.busy)
-                .actionHelp("新建配置", detail: "新建智能配置或自定义配置")
+                .actionHelp(AppCommand.newProfile.shortTitle, detail: "新建智能配置或自定义配置")
         }
         PageItem("profile.more") {
             Menu {
                 Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                 Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 Divider()
-                Button("导出配置包…", systemImage: "square.and.arrow.up") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
-                Button("从配置包恢复…", systemImage: "square.and.arrow.down") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
+                Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }
+                Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }
                 Divider()
                 Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
             } label: { Label("更多", systemImage: "ellipsis") }
@@ -109,7 +109,7 @@ struct ConfigView: View {
                 }
                 if draft.changedOnDisk {
                     Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
-                        Button("复制草稿") { copyText(draft.text) }.glassButton()
+                        Button("拷贝草稿") { copyText(draft.text) }.glassButton()
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 }

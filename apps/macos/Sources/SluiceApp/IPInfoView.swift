@@ -435,7 +435,7 @@ struct ExitRouteCard: View {
                 if let info {
                     Text(info.ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled).opacity(checking ? 0.5 : 1)
                     Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                        .buttonStyle(InlineIconStyle()).actionHelp("复制", detail: info.ip)
+                        .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: info.ip)
                 } else {
                     Text(checking ? L("检测中") : "—")
                         .font(DS.body).foregroundStyle(DS.ink2)

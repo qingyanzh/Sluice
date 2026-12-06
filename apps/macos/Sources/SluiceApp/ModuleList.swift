@@ -373,7 +373,7 @@ private struct ModuleCard: View {
                     Button("参数和更新间隔…", action: edit)
                     Button("上移", action: { move(-1) }).disabled(first)
                     Button("下移", action: { move(1) }).disabled(last)
-                    Button("复制地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
+                    Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
                     Divider()
                     Button("移除模块", role: .destructive) { confirmingRemoval = true }
                 } label: { Image(systemName: "ellipsis") }

@@ -97,6 +97,13 @@ private struct EntryRow: View {
     let enabled: Bool
     let edit: () -> Void
     let delete: () -> Void
+
+    private var commands: CommandSet {
+        var set = CommandSet()
+        set.set(.edit, enabled: enabled, edit)
+        set.set(.delete, enabled: enabled, destructive: true, delete)
+        return set
+    }
     @State private var hovering = false
     var body: some View {
         Button(action: edit) {
@@ -116,11 +123,7 @@ private struct EntryRow: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .onHover { hovering = $0 }
-        .contextMenu {
-            Button(L("编辑…"), action: edit)
-            Divider()
-            Button(L("删除"), role: .destructive, action: delete)
-        }
+        .contextMenu { ContextCommands([.command(.edit), .separator, .command(.delete)], commands) }
         .onDeleteCommand(perform: enabled ? delete : nil)
         .accessibilityElement(children: .combine)
         .accessibilityHint(L("打开编辑"))

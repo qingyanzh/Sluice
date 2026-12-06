@@ -28,7 +28,9 @@ extension Core {
     }
 
     func undo(_ offer: UndoOffer) async {
-        undoOffer = nil
+        guard undoneOffer != offer.id else { return }
+        undoneOffer = offer.id
+        if undoOffer?.id == offer.id { undoOffer = nil }
         if let error = await offer.restore() {
             fail(L("撤销"), message: error)
         } else {
@@ -49,9 +51,9 @@ struct UndoToast: View {
                 HStack(spacing: 12) {
                     Image(systemName: "trash").font(DS.body).foregroundStyle(DS.ink2)
                     Text(offer.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                    // ⌘Z is 编辑 → 撤销 (`UndoMenuBridge`), which also works after the toast leaves.
                     Button("撤销") { Task { await core.undo(offer) } }
                         .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent)
-                        .keyboardShortcut("z", modifiers: .command)
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
                         .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }
@@ -69,5 +71,32 @@ struct UndoToast: View {
         }
         .animation(DS.spring, value: core.undoOffer?.id)
         .allowsHitTesting(core.undoOffer != nil)
+    }
+}
+
+/// Hands each undoable deletion to the window's `UndoManager`, so 编辑 → 撤销 (⌘Z) names and
+/// takes it back like any Mac app's undo (design-system.md 3.4). The offer stays the one record
+/// of what can be undone: its `restore` still refuses when the profile changed since. Only the
+/// existing deletions are offered; nothing new becomes undoable, and there is no redo (taking
+/// back an undo would be a new deletion, not a restore).
+struct UndoMenuBridge: ViewModifier {
+    @Environment(Core.self) private var core
+    @Environment(\.undoManager) private var undoManager
+
+    func body(content: Content) -> some View {
+        content.onChange(of: core.undoOffer?.id) { previous, _ in
+            guard let undoManager else { return }
+            guard let offer = core.undoOffer else {
+                // Taken back from the toast: nothing left for the menu to undo.
+                if let previous, core.undoneOffer == previous { undoManager.removeAllActions(withTarget: core) }
+                return
+            }
+            // One deletion at a time, as the toast: the newest replaces the one before.
+            undoManager.removeAllActions(withTarget: core)
+            undoManager.registerUndo(withTarget: core) { core in
+                Task { @MainActor in await core.undo(offer) }
+            }
+            undoManager.setActionName(offer.title)
+        }
     }
 }

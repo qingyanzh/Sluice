@@ -32,7 +32,7 @@ final class RequestActionsTests: XCTestCase {
     func testMenuOffersCopyFiltersRulesAndCloseOnlyForOpenConnections() throws {
         let facts = try recent("api.example.com:443")
         let entries = RequestMenu.entries(for: facts, policies: ["Proxy"], canEditRules: true, canClose: true)
-        guard case .submenu("复制", let copies) = entries[0] else { return XCTFail("copy submenu first") }
+        guard case .submenu("拷贝", let copies) = entries[0] else { return XCTFail("copy submenu first") }
         XCTAssertTrue(copies.contains(.action("主机名", enabled: true, .copy("api.example.com"))))
         XCTAssertTrue(copies.contains(.action("进程路径", enabled: true, .copy("/Applications/Safari.app/Contents/MacOS/Safari"))))
         XCTAssertTrue(entries.contains(.action("只看此主机的请求", enabled: true, .filterHost("api.example.com"))))

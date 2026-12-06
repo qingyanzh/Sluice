@@ -198,7 +198,7 @@ struct RouteChain: View {
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     if let copy = step.copy {
                         Button { copyText(copy) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                            .buttonStyle(InlineIconStyle()).actionHelp("复制", detail: copy)
+                            .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: copy)
                     }
                 }
                 if let detail = step.detail {

@@ -152,6 +152,8 @@ enum RequestIntent: Equatable {
     case showRule(String)
     /// Shows everything that decides this request (`GET /v1/trace`).
     case trace(RouteTraceQuery)
+    /// Shows the request's app in Finder.
+    case reveal(String)
 }
 
 /// An egress guard a request can be handed to.
@@ -172,35 +174,39 @@ enum RequestMenu {
     /// `policies` are the policy groups a new rule can point at; DIRECT and REJECT are always offered.
     static func entries(for facts: RequestFacts, policies: [String], canEditRules: Bool, canClose: Bool,
                         filters: Bool = true, guards: [RequestGuardTarget] = []) -> [RequestMenuEntry] {
-        var out: [RequestMenuEntry] = [.submenu("复制", copyEntries(for: facts))]
+        var out: [RequestMenuEntry] = [.submenu(AppCommand.copyRequest.title, copyEntries(for: facts))]
         if filters {
             out.append(.separator)
-            out.append(.action("只看此主机的请求", enabled: true, .filterHost(facts.host)))
-            out.append(.action("只看此应用的请求", enabled: true, .filterApplication(facts.application)))
+            out.append(.action(AppCommand.filterHost.title, enabled: true, .filterHost(facts.host)))
+            out.append(.action(AppCommand.filterApplication.title, enabled: true, .filterApplication(facts.application)))
         }
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
         if !facts.rule.isEmpty {
             out.append(.separator)
-            out.append(.action("在规则页查看", enabled: true, .showRule(facts.rule)))
+            out.append(.action(AppCommand.showRule.title, enabled: true, .showRule(facts.rule)))
         }
-        out.append(.action("路由追踪…", enabled: canEditRules, .trace(RouteTraceQuery(facts))))
+        out.append(.action(AppCommand.trace.title, enabled: canEditRules, .trace(RouteTraceQuery(facts))))
         if !rules.isEmpty {
             out.append(.separator)
-            out.append(.submenu("新建规则", rules))
+            out.append(.submenu(AppCommand.newRuleFromRequest.title, rules))
         }
         // Offered for HTTPS to a named host that is not decrypted yet.
         if facts.network.uppercased() == "HTTPS" || facts.port == "443", !facts.isIPAddress, facts.httpID == nil {
             out.append(.separator)
-            out.append(.action("解密此主机的 HTTPS（MITM）", enabled: canEditRules, .decrypt(facts.host)))
+            out.append(.action(AppCommand.decrypt.title, enabled: canEditRules, .decrypt(facts.host)))
         }
         let guarding = guardEntries(for: facts, guards: guards, enabled: canEditRules)
         if !guarding.isEmpty {
             out.append(.separator)
-            out.append(.submenu("加入出口守护", guarding))
+            out.append(.submenu(AppCommand.addToGuard.title, guarding))
+        }
+        if let path = facts.processPath, path.contains(".app/") {
+            out.append(.separator)
+            out.append(.action(AppCommand.revealApp.title, enabled: true, .reveal(path)))
         }
         if let id = facts.activeID {
             out.append(.separator)
-            out.append(.action("断开连接", enabled: canClose, .close(id)))
+            out.append(.action(AppCommand.disconnect.title, enabled: canClose, .close(id)))
         }
         return out
     }
@@ -280,6 +286,33 @@ enum RequestMenu {
         return target + (target.isEmpty || app.isEmpty ? [] : [.separator]) + app
     }
 
+    /// The top-level action titled as `command`, for the main menu's 请求 items.
+    static func action(_ command: AppCommand, in entries: [RequestMenuEntry]) -> (enabled: Bool, intent: RequestIntent)? {
+        for entry in entries { if case .action(let title, let enabled, let intent) = entry, title == command.title { return (enabled, intent) } }
+        return nil
+    }
+
+    /// The top-level submenu titled as `command`.
+    static func submenu(_ command: AppCommand, in entries: [RequestMenuEntry]) -> [RequestMenuEntry]? {
+        for entry in entries { if case .submenu(let title, let children) = entry, title == command.title { return children } }
+        return nil
+    }
+
+    /// Without the disabled actions (and submenus left empty), separators only between groups.
+    static func shown(_ entries: [RequestMenuEntry], hidesDisabled: Bool) -> [RequestMenuEntry] {
+        guard hidesDisabled else { return entries }
+        var out: [RequestMenuEntry] = []
+        for entry in entries {
+            switch entry {
+            case .action(_, let enabled, _): if enabled { out.append(entry) }
+            case .submenu(_, let children): if !shown(children, hidesDisabled: true).isEmpty { out.append(entry) }
+            case .separator: if let last = out.last, last != .separator { out.append(entry) }
+            }
+        }
+        if out.last == .separator { out.removeLast() }
+        return out
+    }
+
     /// The /24 network an IPv4 address is in (`206.187.208.0/24`).
     static func network24(_ address: String) -> String? {
         let parts = address.split(separator: ".")
@@ -293,14 +326,16 @@ enum RequestMenu {
 /// The same entries as SwiftUI menu content (context menus on tables, the inspector's menus).
 struct RequestMenuItems: View {
     let entries: [RequestMenuEntry]
+    /// A context menu leaves out what cannot run now (HIG); the main menu and the inspector disable it.
+    var hidesDisabled = false
     let perform: (RequestIntent) -> Void
     var body: some View {
-        ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+        ForEach(Array(RequestMenu.shown(entries, hidesDisabled: hidesDisabled).enumerated()), id: \.offset) { _, entry in
             switch entry {
             case .action(let title, let enabled, let intent):
                 Button(L(title)) { perform(intent) }.disabled(!enabled)
             case .submenu(let title, let children):
-                Menu(L(title)) { RequestMenuItems(entries: children, perform: perform) } // submenu
+                Menu(L(title)) { RequestMenuItems(entries: children, hidesDisabled: hidesDisabled, perform: perform) } // submenu
             case .separator:
                 Divider()
             }
@@ -335,6 +370,7 @@ extension Core {
                 if let error = await addRequestRule(type: type, value: value, policy: policy) { fail(L("新建规则"), message: error) }
             }
         case .trace(let query): RouteTraceWindow.show(query, core: self)
+        case .reveal(let path): NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
     }
 }

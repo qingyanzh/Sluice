@@ -1,0 +1,119 @@
+import SwiftUI
+import XCTest
+@testable import SluiceApp
+
+/// The main menu is the one complete list of commands, and every other place takes its commands
+/// from the same definitions (`AppCommand`, design-system.md 3.4). These checks read the sources:
+/// a context menu, a toolbar or the command palette that names a command itself fails here.
+final class CommandSourceLintTests: XCTestCase {
+    private func sources() throws -> [(name: String, text: String)] {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp")
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }.sorted().map {
+            ($0, try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8))
+        }
+    }
+
+    /// The text between the brace that opens after `start` and the brace that closes it.
+    private func blocks(in text: String, after marker: String) -> [String] {
+        var out: [String] = []
+        var search = text.startIndex
+        while let found = text.range(of: marker, range: search..<text.endIndex) {
+            search = found.upperBound
+            guard let open = text[found.upperBound...].firstIndex(of: "{") else { break }
+            var depth = 0
+            var index = open
+            while index < text.endIndex {
+                if text[index] == "{" { depth += 1 }
+                if text[index] == "}" { depth -= 1; if depth == 0 { break } }
+                index = text.index(after: index)
+            }
+            out.append(String(text[open..<min(index, text.endIndex)]))
+        }
+        return out
+    }
+
+    /// String literals in `text`.
+    private func literals(_ text: String) -> [String] {
+        let regex = try! NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+    }
+
+    private var commandNames: Set<String> {
+        Set(AppCommand.catalog.flatMap { [$0.title, $0.shortTitle] }).subtracting(Pane.allCases.map(\.title))
+    }
+
+    /// Right-click menus draw the commands through `ContextCommands` (or the request and
+    /// policy-group menus built on the same definitions), never a button of their own.
+    func testContextMenusTakeTheirCommandsFromTheDefinitions() throws {
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for marker in [".contextMenu", "RowContextMenu {"] {
+                for block in blocks(in: text, after: marker) {
+                    for own in ["Button(", "addAction(", "Menu(\""] where block.contains(own) {
+                        found.append("\(name): \(own) in a context menu")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "context menus show `ContextCommands` (Commands.swift)")
+    }
+
+    /// Toolbar items label their commands with `CommandLabel` or the command's title.
+    func testToolbarsNameNoCommandThemselves() throws {
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for block in blocks(in: text, after: "var toolbarItems") + blocks(in: text, after: "func toolbarItems(") {
+                for literal in literals(block) where commandNames.contains(literal) {
+                    found.append("\(name): \"\(literal)\"")
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "toolbar items take the command's name from `AppCommand`")
+    }
+
+    /// The palette's actions are main-menu commands: no title of its own.
+    func testPaletteNamesItsActionsFromTheDefinitions() throws {
+        let file = try XCTUnwrap(sources().first { $0.name == "CommandPalette.swift" }?.text)
+        let text = try XCTUnwrap(blocks(in: file, after: "static func commands(").first)
+        let own = literals(text).filter { commandNames.contains($0) }
+        XCTAssertEqual(own, [], "⌘K titles come from `AppCommand`")
+        XCTAssertNil(text.range(of: #"\btitle: ""#, options: .regularExpression), "a palette entry with a title of its own")
+    }
+
+    /// One id and one shortcut per command, and none of the shortcuts macOS or the HIG keeps for
+    /// standard commands (HIG, Keyboards: Standard keyboard shortcuts; SwiftUI's own menu items).
+    func testShortcutsAreUniqueAndLeaveTheStandardOnesAlone() {
+        let catalog = AppCommand.catalog
+        XCTAssertEqual(Set(catalog.map(\.id)).count, catalog.count, "two commands share an id")
+        func key(_ s: KeyboardShortcut) -> String { "\(s.modifiers.rawValue)-\(s.key.character)" }
+        let keyed = catalog.compactMap { command in command.shortcut.map { (key($0), command.id) } }
+        let duplicates = Dictionary(grouping: keyed, by: \.0).filter { $0.value.count > 1 }.map { $0.value.map(\.1) }
+        XCTAssertEqual(duplicates, [], "two commands share a shortcut")
+        let reserved: [KeyboardShortcut] = [
+            "z", "x", "c", "v", "a", "w", "q", "h", "m", ",", "s", "o", "p", "t", "e", "g", "d", "b", "i", "u", "j", "l",
+        ].map { KeyboardShortcut(KeyEquivalent($0)) } + [
+            KeyboardShortcut("z", modifiers: [.command, .shift]), KeyboardShortcut("g", modifiers: [.command, .shift]),
+            KeyboardShortcut("s", modifiers: [.command, .shift]), KeyboardShortcut("t", modifiers: [.command, .option]),
+            KeyboardShortcut("i", modifiers: [.command, .option]), KeyboardShortcut("f", modifiers: [.command, .option]),
+            KeyboardShortcut("s", modifiers: [.command, .control]), KeyboardShortcut("f", modifiers: [.command, .control]),
+            KeyboardShortcut("i", modifiers: [.command, .control]), KeyboardShortcut("q", modifiers: [.command, .control]),
+            KeyboardShortcut("h", modifiers: [.command, .option]), KeyboardShortcut("m", modifiers: [.command, .option]),
+            KeyboardShortcut("w", modifiers: [.command, .option]), KeyboardShortcut("/", modifiers: [.command, .shift]),
+        ]
+        let taken = Set(reserved.map(key))
+        // ⌘F is the standard Find, which the app provides as 编辑 → 查找.
+        let clashes = catalog.filter { $0.id != AppCommand.find.id }.compactMap { c in c.shortcut.flatMap { taken.contains(key($0)) ? c.id : nil } }
+        XCTAssertEqual(clashes, [], "a command takes a standard shortcut")
+    }
+
+    /// A context menu leaves out what cannot run and keeps separators only between groups.
+    func testContextMenusHideWhatCannotRun() {
+        var set = CommandSet()
+        set.set(.edit) {}
+        set.set(.moveUp, enabled: false) {}
+        set.set(.delete) {}
+        let shown = ContextCommands.shown([.separator, .command(.edit), .separator, .command(.moveUp), .separator, .command(.delete), .separator], set)
+        XCTAssertEqual(shown.map { if case .command(let c) = $0 { c.id } else { "|" } }, ["object.edit", "|", "object.delete"])
+    }
+}

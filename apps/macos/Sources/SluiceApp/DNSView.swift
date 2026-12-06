@@ -79,7 +79,7 @@ struct DNSCacheView: View {
             Table(rows) {
                 TableColumn("域名") { entry in
                     Text(entry.name).font(DS.body).textSelection(.enabled).appHelp(entry.name)
-                        .contextMenu { Button("复制域名") { copyText(entry.name) } }
+                        .contextMenu { ContextCommands([.command(.copyDomain)], CommandSet.one(.copyDomain) { copyText(entry.name) }) }
                 }
                 .width(min: 160, ideal: 240)
                 TableColumn("类型") { entry in
@@ -89,7 +89,7 @@ struct DNSCacheView: View {
                 TableColumn("解析结果") { entry in
                     let answers = entry.answers.joined(separator: ", ")
                     Text(answers).font(DS.body).textSelection(.enabled).appHelp(answers)
-                        .contextMenu { Button("复制解析结果") { copyText(answers) } }
+                        .contextMenu { ContextCommands([.command(.copyAnswers)], CommandSet.one(.copyAnswers) { copyText(answers) }) }
                 }
                 .width(min: 160, ideal: 300)
                 TableColumn("剩余 TTL") { entry in

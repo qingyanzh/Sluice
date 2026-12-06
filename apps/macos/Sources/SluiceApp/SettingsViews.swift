@@ -393,10 +393,8 @@ struct SettingsWindow: View {
                             try? await Task.sleep(for: .milliseconds(80))
                             if query.isEmpty { searching = false; NSApp.keyWindow?.makeFirstResponder(nil) }
                         }
-                        .background {
-                            Button("") { searching = true }.keyboardShortcut("f", modifiers: .command)
-                                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
-                        }
+                        // 编辑 → 查找 (⌘F) in this window searches the settings.
+                        .focusedSceneValue(\.pageCommands, CommandSet.one(.find) { searching = true })
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
                             .buttonStyle(.plain).accessibilityLabel(L("清除搜索"))

@@ -40,8 +40,8 @@ struct DNSSettingsView: View {
     @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("dns.cache") {
-            Button { showCache() } label: { Label("DNS 缓存", systemImage: "list.bullet.rectangle") }
-                .actionHelp("DNS 缓存", detail: "在面板的 DNS 视图里查看和清空内核的 DNS 缓存")
+            Button { showCache() } label: { Label(LocalizedStringKey(AppCommand.panelView(.dns).title), systemImage: "list.bullet.rectangle") }
+                .actionHelp(AppCommand.panelView(.dns).title, detail: "在面板的 DNS 视图里查看和清空内核的 DNS 缓存")
         }
     }
 

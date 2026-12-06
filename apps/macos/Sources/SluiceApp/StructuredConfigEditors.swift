@@ -189,7 +189,7 @@ struct StructuredConfigEditors: View {
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) { selection = [row.id]; anchor = row.id; edit(row.id) }
                             .onTapGesture { selectRow(row.id) }
-                            .contextMenu { Button("编辑") { edit(row.id) } }
+                            .contextMenu { ContextCommands([.command(.edit)], CommandSet.one(.edit) { edit(row.id) }) }
                             .accessibilityAddTraits(selection.contains(row.id) ? [.isSelected] : [])
                             // Drag a row (or the selection it belongs to) above or below another.
                             .reorderRow(list: "batch-" + section, id: row.id, index: index, count: rows.count, state: $reorder,

@@ -152,7 +152,7 @@ struct LANDevicesSection: View {
                                 Button(L("拒绝")) { route(device.address, to: "REJECT") }
                             }
                             Divider()
-                            Button(L("复制地址")) { copy(device.address) }
+                            Button(L("拷贝地址")) { copy(device.address) }
                         } label: { Image(systemName: "arrow.triangle.branch") }
                             .glassMenu().disabled(busy || !core.canChangeProfile)
                             .actionHelp("设备分流", detail: "为这台设备单独分流：在规则开头添加一条 SRC-IP 规则")

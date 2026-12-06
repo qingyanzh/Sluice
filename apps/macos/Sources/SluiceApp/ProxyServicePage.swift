@@ -55,7 +55,7 @@ struct ProxyServicePage: View {
                                         ForEach(ports, id: \.0) { scheme, port in
                                             Button { copyText("\(address):\(port)") } label: {
                                                 Label("\(scheme) \(address):\(port)", systemImage: "doc.on.doc").monospacedDigit()
-                                            }.glassButton().appHelp("复制地址")
+                                            }.glassButton().appHelp("拷贝地址")
                                         }
                                     }
                                 }
@@ -164,7 +164,7 @@ struct ProxyServicePage: View {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
                         Image(systemName: "doc.on.doc")
-                    }.glassButton().actionHelp("复制代理地址", detail: "")
+                    }.glassButton().actionHelp("拷贝代理地址", detail: "")
                     Text(host).font(DS.codeStrong).foregroundStyle(DS.ink3)
                     TextField(L("端口"), text: port).textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                         .onSubmit { if dirty { save() } }
