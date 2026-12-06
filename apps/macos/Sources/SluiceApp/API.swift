@@ -375,8 +375,10 @@ struct CoreStatus: Decodable {
     var capabilities: [String: CoreCapability]? = nil
     /// The core's account of the network (`netstate`); older cores have none.
     var connectivity: CoreConnectivity? = nil
+    /// The network path and its one verdict (`netstate`); cores before stage 1 have none.
+    var path: CoreNetworkPath? = nil
     var primaryService: Bool? = nil
-    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity; case enhancedMode = "enhanced_mode", primaryService = "primary_service" }
+    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity, path; case enhancedMode = "enhanced_mode", primaryService = "primary_service" }
 }
 
 /// Whether the network works, as the core judges it for its own background work (`netstate`):
@@ -387,7 +389,85 @@ struct CoreConnectivity: Decodable, Equatable {
     let generation: UInt64
     let settled: Bool
     var darkWake: Bool? = nil
-    enum CodingKeys: String, CodingKey { case state, generation, settled; case darkWake = "dark_wake" }
+    /// The background gate (`netstate::ready`): also closed by a login page or an outage.
+    /// Cores before the network path have none; `settled` stands in then.
+    var ready: Bool? = nil
+    enum CodingKeys: String, CodingKey { case state, generation, settled, ready; case darkWake = "dark_wake" }
+}
+
+/// The `connectivity` event: sent when the generation, the verdict or any layer changes.
+struct CoreConnectivityEvent: Decodable, Equatable {
+    let state: String
+    let generation: UInt64
+    var path: CoreNetworkPath? = nil
+}
+
+/// The network path as the core judges it (`/v1/status` `path`, the `connectivity` event,
+/// `POST /v1/network/check`): link, captive, internet and exit layers and one verdict, the
+/// lowest failed layer. The app shows it and never recomputes it (docs/design-notes.md,
+/// “网络结论的归属”). The names are `resources/network-path.txt`; `NetworkPathContractTests`
+/// keeps these tables equal to it. A name a newer core adds decodes as unknown, never as a
+/// failure, and never makes the whole status unreadable.
+struct CoreNetworkPath: Decodable, Equatable {
+    enum Layer: String, CaseIterable { case link, captive, internet, exit }
+    enum State: String, CaseIterable { case ok, failed, unknown }
+    enum Source: String, CaseIterable {
+        case dynamicStore = "dynamic_store", directHTTP = "direct_http", ownConnection = "own_connection"
+        case directProbe = "direct_probe", quality, exitCheck = "exit_check"
+    }
+    enum Code: String, CaseIterable {
+        case noRouter = "network.no_router", captiveRedirect = "network.captive_redirect"
+        case captiveRewrite = "network.captive_rewrite", internetSilent = "network.internet_silent"
+        case failed = "connection.failed", connect = "connection.connect", handshake = "connection.handshake"
+        case authentication = "connection.authentication", denied = "connection.denied", refused = "connection.refused"
+        case unreachable = "connection.unreachable", timeout = "connection.timeout", dns = "connection.dns", tls = "connection.tls"
+    }
+    struct Verdict: Equatable {
+        /// nil when everything is fine (or a newer core named a layer this app does not know).
+        var layer: Layer?
+        var state: State
+    }
+    struct Report: Equatable {
+        var layer: Layer
+        var state: State
+        var source: Source?
+        var code: Code?
+        /// The exit layer's node.
+        var node: String?
+        var sinceMs: UInt64?
+    }
+
+    var generation: UInt64
+    var verdict: Verdict
+    var layers: [Report]
+
+    func report(_ layer: Layer) -> Report? { layers.first { $0.layer == layer } }
+
+    init(generation: UInt64, verdict: Verdict, layers: [Report]) {
+        self.generation = generation; self.verdict = verdict; self.layers = layers
+    }
+
+    private struct RawVerdict: Decodable { let layer: String?; let state: String }
+    private struct RawReport: Decodable {
+        let layer: String; let state: String; let source: String?; let code: String?; let node: String?; let sinceMs: UInt64?
+        enum CodingKeys: String, CodingKey { case layer, state, source, code, node; case sinceMs = "since_ms" }
+    }
+    private enum CodingKeys: String, CodingKey { case generation, verdict, layers }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        generation = try c.decode(UInt64.self, forKey: .generation)
+        let raw = try c.decode(RawVerdict.self, forKey: .verdict)
+        let state = State(rawValue: raw.state) ?? .unknown
+        let layer = raw.layer.flatMap(Layer.init(rawValue:))
+        // A verdict about a layer this app cannot name is “still being confirmed”, not fine.
+        verdict = raw.layer != nil && layer == nil ? Verdict(layer: nil, state: .unknown) : Verdict(layer: layer, state: state)
+        layers = try c.decode([RawReport].self, forKey: .layers).compactMap { r in
+            guard let layer = Layer(rawValue: r.layer) else { return nil }
+            return Report(layer: layer, state: State(rawValue: r.state) ?? .unknown, source: r.source.flatMap(Source.init(rawValue:)),
+                          code: r.code.flatMap(Code.init(rawValue:)), node: r.node, sinceMs: r.sinceMs)
+        }
+    }
 }
 
 struct CoreCapability: Decodable, Equatable {
@@ -553,6 +633,12 @@ struct APIClient {
     }
 
     func shutdown() async throws { _ = try await request("POST", "/v1/shutdown", timeout: 10) }
+
+    /// Asks the core to check the network path again (`POST /v1/network/check`). The answer is
+    /// the path as it stands; the new results follow as `connectivity` events.
+    func checkNetwork() async throws -> CoreNetworkPath {
+        try JSONDecoder().decode(CoreNetworkPath.self, from: await request("POST", "/v1/network/check", timeout: 5))
+    }
 
     func policies() async throws -> [PolicyGroup] {
         try JSONDecoder().decode([PolicyGroup].self, from: await request("GET", "/v1/policies"))

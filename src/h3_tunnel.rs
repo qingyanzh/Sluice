@@ -179,6 +179,7 @@ pub async fn open(
         let connection = endpoint
             .connect_with(client, peer, sni.unwrap_or(server))?
             .await?;
+        crate::util::note_udp_reply(&connection.remote_address());
         let mut builder = h3::client::builder();
         builder
             .enable_datagram(datagrams)

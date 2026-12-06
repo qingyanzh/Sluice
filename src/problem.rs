@@ -61,6 +61,9 @@ codes! {
     RuleNoDatabase = "rule.no_database",
     DnsServerRefused = "dns.server_refused",
     NetworkNotReady = "network.not_ready",
+    // Enhanced mode could not start: the system has no default route (`sysnet`). Not
+    // `NetworkNotReady`, which is only netstate's readiness.
+    TunNoDefaultRoute = "tun.no_default_route",
     TunConflict = "tun.conflict",
     TunInterfaceGone = "tun.interface_gone",
     VpnPresent = "vpn.present",

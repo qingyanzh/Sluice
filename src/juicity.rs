@@ -163,6 +163,7 @@ impl Juicity {
         transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
         client.transport_config(Arc::new(transport));
         let connection = tokio::time::timeout(TIMEOUT, endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?).await??;
+        crate::util::note_udp_reply(&connection.remote_address());
         let mut token = [0u8; 32];
         connection.export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
             .map_err(|_| anyhow!("juicity TLS exporter failed"))?;

@@ -305,17 +305,18 @@ pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
     use crate::connection_failure::{Code, Failure, Stage, tag};
     let addrs = resolve(host, port).await.with_context(|| format!("resolve {host}"))?;
     if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Target).error(format!("{host}: no addresses"))); }
-    connect_tcp_addresses(host, port, addrs).await.map_err(|e| tag(e, Stage::Target, Code::Connect))
+    connect_tcp_addresses(host, port, addrs, false).await.map_err(|e| tag(e, Stage::Target, Code::Connect))
 }
 
 pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream> {
     let addrs = resolve_proxy(host, port).await.with_context(|| format!("resolve proxy endpoint {host}"))?;
     use crate::connection_failure::{Code, Failure, Stage, tag};
     if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Node).error(format!("{host}: no addresses"))); }
-    connect_tcp_addresses(host, port, addrs).await.map_err(|e| tag(e, Stage::Node, Code::Connect))
+    connect_tcp_addresses(host, port, addrs, true).await.map_err(|e| tag(e, Stage::Node, Code::Connect))
 }
 
-async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>) -> Result<TcpStream> {
+/// `node`: the destination is a node server (a first hop every proxied connection shares).
+async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>, node: bool) -> Result<TcpStream> {
     // Unreachable IPv6 would only fail; with IPv4 there too, start IPv4 without the stagger.
     if addrs.iter().any(|a| a.is_ipv4() || !ipv6_unroutable(a)) { addrs.retain(|a| !ipv6_unroutable(a)); }
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
@@ -332,12 +333,13 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
         let mut last_error = None;
         while let Some(result) = attempts.join_next().await {
             if let Ok(Ok(socket)) = result {
-                if let Ok(peer) = socket.peer_addr() { crate::netstate::note_success(&peer); }
+                if let Ok(peer) = socket.peer_addr() { note_first_hop_reached(&peer); }
                 socket.set_nodelay(true)?;
                 return Ok(socket);
             }
             if let Ok(Err(error)) = result { last_error = Some(error); }
         }
+        if let (Some(error), Some(addr)) = (&last_error, addrs.first()) { note_first_hop(host, addr, error, node); }
         return Err(last_error.map(anyhow::Error::new).unwrap_or_else(|| anyhow!("no reachable IPv4/IPv6 address"))
             .context(format!("connect to {host}:{port}")));
     }
@@ -347,15 +349,44 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
         bind_egress(SockRef::from(&sock), &addr)?;
         match tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)).await {
             Ok(Ok(s)) => {
-                crate::netstate::note_success(&addr);
+                note_first_hop_reached(&addr);
                 s.set_nodelay(true)?;
                 return Ok(s);
             }
-            Ok(Err(e)) => last = e.into(),
-            Err(elapsed) => last = elapsed.into(),
+            Ok(Err(e)) => { note_first_hop(host, &addr, &e, node); last = e.into() }
+            Err(elapsed) => {
+                note_first_hop(host, &addr, &std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"), node);
+                last = elapsed.into()
+            }
         }
     }
     Err(last.context(format!("connect to {host}:{port}")))
+}
+
+/// A first hop over the physical interface failed: `netstate` decides what it says about the
+/// internet (rule 3 of its path). A DIRECT policy pinned to another interface is not the
+/// physical network.
+fn note_first_hop(host: &str, addr: &SocketAddr, error: &std::io::Error, node: bool) {
+    if binding().is_none() { crate::netstate::note_first_hop_failure(host, addr, error, node); }
+}
+
+/// A first hop connected; like a failure, only over the physical interface.
+fn note_first_hop_reached(addr: &SocketAddr) {
+    if binding().is_none() { crate::netstate::note_success(addr); }
+}
+
+/// A UDP first hop got its first reply from `addr` (a QUIC handshake that completed, or a
+/// datagram back from a direct target or node server): the same evidence as a TCP connection
+/// (`netstate` rule 3). No reply is no evidence: UDP cannot tell loss from blocking.
+pub(crate) fn note_udp_reply(addr: &SocketAddr) { note_first_hop_reached(addr); }
+
+/// One TCP connection over the physical interface to `addr`, for `netstate`'s own probes
+/// only: no DNS, no rules, and nothing registered, since the probe reports its own result.
+pub(crate) async fn connect_physical(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    let socket = egress_tcp(&addr)?;
+    bind_egress(SockRef::from(&socket), &addr)?;
+    tokio::time::timeout(timeout, socket.connect(addr)).await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
 }
 
 /// A new socket for one of Sluice's own connections to `dest`: from netops when the core
@@ -498,7 +529,7 @@ mod tests {
         assert!(!crate::ipv6net::interface_has_address(index));
         let binding = Some(Binding { if_index: index, dns: None });
         let started = std::time::Instant::now();
-        let err = with_binding(binding.clone(), connect_tcp_addresses("wechat", 443, vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()]))
+        let err = with_binding(binding.clone(), connect_tcp_addresses("wechat", 443, vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()], false))
             .await.unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
         let io = err.chain().find_map(|e| e.downcast_ref::<std::io::Error>()).unwrap();
@@ -509,7 +540,7 @@ mod tests {
         let v4 = listener.local_addr().unwrap();
         tokio::spawn(async move { let _ = listener.accept().await; });
         let started = std::time::Instant::now();
-        with_binding(binding, connect_tcp_addresses("dual", v4.port(), vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap(), v4]))
+        with_binding(binding, connect_tcp_addresses("dual", v4.port(), vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap(), v4], false))
             .await.unwrap();
         assert!(started.elapsed() < Duration::from_millis(150), "IPv4 starts without waiting behind IPv6: {:?}", started.elapsed());
     }

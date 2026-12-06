@@ -196,7 +196,7 @@ async fn k3_offline_skips_without_reserving_or_opening_a_connection() {
     let checker = Checker::default();
     let router = router("[Rule]\nFINAL,REJECT\n");
     let result =
-        crate::netstate::with_network_down(checker.check(&router, input("127.0.0.1"))).await;
+        crate::netstate::with_network_down(checker.check(&router, input("127.0.0.1"), None)).await;
     assert_eq!(result.skipped, Some("network_not_ready"));
     assert!(result.checked_at.is_none());
     assert!(checker.entries.lock().is_empty());
@@ -487,7 +487,7 @@ async fn k3_cached_results_survive_context_changes_and_concurrent_waiters() {
     // An in-flight duplicate waits; it never creates another reservation or needs
     // permission to probe. Network readiness comes only from the existing owner.
     let wait = crate::netstate::with_network_down(
-        checker.check(&router, input("https://example.com/new")),
+        checker.check(&router, input("https://example.com/new"), None),
     );
     tokio::pin!(wait);
     assert!(tokio::time::timeout(Duration::from_millis(10), &mut wait)
@@ -583,4 +583,34 @@ async fn k3_loopback_https_uses_previewed_nested_node_and_bounds_body() {
     assert_eq!(route.rule, expected.rule);
     assert_eq!(route.path, ["Outer", "Inner", "A"]);
     assert_eq!(r.connection_quality_json()["A"]["total"], 0);
+}
+
+/// The exit layer's on-demand check goes through the fallback node itself, never the rules,
+/// and only an answer or a node failure is evidence (`netstate`).
+#[tokio::test]
+async fn exit_check_goes_through_the_node_and_reads_only_node_failures() {
+    use crate::stats::quality::ExitOutcome;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    // The rules would send the check's host DIRECT; the check must use node A anyway.
+    let router = router(&format!("[Proxy]\nA=socks5,127.0.0.1,{port}\n[Rule]\nDOMAIN,www.gstatic.com,DIRECT\nFINAL,A\n"));
+    let checker = Checker::default();
+    let reading = checker.exit(&router, "A").await;
+    assert_eq!(reading.node.as_deref(), Some("A"));
+    assert!(reading.checked);
+    assert!(matches!(reading.outcome, ExitOutcome::Failing(_)), "{reading:?}");
+    let again = checker.exit(&router, "A").await;
+    assert_eq!(again.outcome, reading.outcome, "limited like any target: the cached answer");
+
+    let mut result = CheckResult::empty(&input("example.com"));
+    assert_eq!(exit_outcome(&result), ExitOutcome::Unknown, "skipped or not run: nothing");
+    result.evidence.http_status = Some(204);
+    assert_eq!(exit_outcome(&result), ExitOutcome::Forwarding);
+    let mut past = CheckResult::empty(&input("example.com"));
+    past.fail(&Failure::new(Code::Tls, Stage::Target).error("handshake"), Stage::Target, Code::Failed);
+    assert_eq!(exit_outcome(&past), ExitOutcome::Unknown, "a failure past the node says nothing about it");
+    let mut node = CheckResult::empty(&input("example.com"));
+    node.fail(&Failure::new(Code::Timeout, Stage::Node).error("silent"), Stage::Node, Code::Failed);
+    assert_eq!(exit_outcome(&node), ExitOutcome::Failing(Code::Timeout));
 }

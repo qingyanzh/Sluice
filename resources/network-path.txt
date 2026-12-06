@@ -1,0 +1,33 @@
+# The network path's names (src/netstate/path.rs): `/v1/status` `path` and the `connectivity` event.
+# The core's test checks this file against its tables; the app's decoder reads it too (stage 2).
+[layer]
+link
+captive
+internet
+exit
+[state]
+ok
+failed
+unknown
+[source]
+dynamic_store
+direct_http
+own_connection
+direct_probe
+quality
+exit_check
+[code]
+network.no_router
+network.captive_redirect
+network.captive_rewrite
+network.internet_silent
+connection.failed
+connection.connect
+connection.handshake
+connection.authentication
+connection.denied
+connection.refused
+connection.unreachable
+connection.timeout
+connection.dns
+connection.tls
