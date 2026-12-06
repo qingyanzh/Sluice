@@ -24,6 +24,7 @@ listen.in_use
 rule.no_database
 dns.server_refused
 network.not_ready
+tun.no_default_route
 tun.conflict
 tun.interface_gone
 vpn.present

@@ -293,6 +293,7 @@ impl HysteriaServer {
             .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
             .context("QUIC handshake")?;
         let handshake = async {
+        crate::util::note_udp_reply(&conn.remote_address());
             let (mut send, mut recv) = conn.open_bi().await?;
             send.write_all(&client_hello(self.up_bps, self.down_bps, &self.auth)).await?;
             let (ok, server_recv, message) = read_server_hello(&mut recv).await?;

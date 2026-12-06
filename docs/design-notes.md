@@ -173,6 +173,16 @@
 - 只能真机：真实 Wi-Fi 认证网络（虚拟机是有线，macOS 只在 Wi-Fi 上自动检测认证）、真实休眠唤醒与暗唤醒、系统扩展在真实设备上的直连探测；由发起会话写入 `development.md`“需要真机确认”。
 - 做不到的：认证层只能发现“会跳转或改写明文 HTTP”的门户，只拦 HTTPS 或按 MAC 地址放行的网络看起来是外网不通；外网层在挡探测地址的网络里，若多个节点同时故障，只会显示出口异常。
 
+**阶段 1 实现记录（2026-12-05）**：内核 `path` 已实现（`src/netstate.rs`、`src/netstate/path.rs`，出口证据 `Router::exit_reading`、`services::Checker::exit`），应用未改。实现时的取舍与偏离：
+
+- `connectivity` 的 `state`、`settled` 保持原义（外网中断、认证门户时仍是 online / 已就绪），另加 `ready` 作规则 7 的闸门。原因：旧应用只在 `settled` 时运行自己的探测，若改义，阶段 2 落地前内核判出中断反而让应用不再提示。阶段 2 的 `NetworkGate` 改读 `connectivity.ready`（旧内核没有时回退 `settled`）。
+- 应用重测入口：`POST /v1/network/check`（鉴权），触发认证复测、未证实时的直连探测，并在两分钟内允许出口按需检测；“活动页打开 / 守护需要”由阶段 2 的应用调用它表达，内核不另猜。
+- 名称表导出为 `resources/network-path.txt`（层、状态、来源、原因代码四段），Rust 契约测试核对；阶段 2 的 Swift 解码读同一文件。
+- 认证探测：`captive.apple.com/hotspot-detect.html`，用物理服务自己的 DNS 解析（门户常劫持解析，私网地址照用，Sluice 的 fake IP 不用），经物理网卡发明文 HTTP；跳转为 `network.captive_redirect`，非 Apple 正文或非 200 为 `network.captive_rewrite`；没有回应不算证据：外网未证实时退避重试，外网已证实则认证层视为正常（没看到门户）。门户之后有第一跳连通、外网疑似中断或请求重测时再测，间隔至少 10 秒。
+- 第一跳：TCP 在 `util::connect_tcp_addresses` 登记成功与失败（按主机名计目的地，限定到别的网卡的 DIRECT 不算；节点服务器连续两次网络层失败也算疑似，单节点配置只有这一个第一跳）；拒绝与复位算连通；疑似中断（30 秒内两个目的地）后的确认探测至少间隔 15 秒，直连站点大量被挡的网络不会变成连续探测。UDP 经同一入口 `util::note_udp_reply` 登记首个回包：quinn 自己收包、套接字层没有统一钩子，所以 QUIC 节点（Hysteria、Hysteria2、TUIC、juicity、MASQUE/H3）与 DoQ、DoH3 在握手完成处登记（握手完成即对端已回包），直连 UDP 转发、Snell 的 QUIC 转发与 DNS 明文查询在首次收到对端数据处登记；UDP 没有回包不算失败。源码检查要求每个打开 UDP 第一跳的文件都登记。
+- 出口层：兜底节点最近连续两次节点阶段失败为失败，最新一次成功即正常，只有一次失败且之前无样本为未知；早于本代次的样本不算；DIRECT 作正常（外网层已覆盖），REJECT 与负载均衡为未知。按需检测经 `Checker` 的同一限频（每目标一分钟），结果五分钟内、同一节点且节点定义指纹相同（整行定义的哈希，`Router::node_fingerprint`；重载换了同名节点的服务器或参数即作废，`Checker` 的缓存键也带指纹）时代替空闲的被动证据，不写入 K1。
+- 链路、外网失败时出口层显示未知（不判）；认证失败时外网层显示未知（门户放行握手，证明不了外网）。
+
 ### 认证网络与系统 DNS（2026-12-05，L3）
 
 - **起因与证据**：用户反映需要网页认证的网络（N***T）频繁要求认证、认证窗口弹不出来。本机系统日志：自 12-04 14:00 起 macOS 在该网络上检测约 80 次，几乎都是 `probe result 'NetworkError', assuming online`，只有 4 次弹出认证窗口；当时 `scutil --dns` 中 en0 的限定解析器是 `198.18.0.2`。

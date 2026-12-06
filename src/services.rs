@@ -367,7 +367,7 @@ impl Checker {
             probes
                 .into_iter()
                 .enumerate()
-                .map(|(i, probe)| async move { (i, self.check(router, probe).await) }),
+                .map(|(i, probe)| async move { (i, self.check(router, probe, None).await) }),
         )
         .buffer_unordered(4)
         .collect::<Vec<_>>()
@@ -375,7 +375,20 @@ impl Checker {
         results.sort_by_key(|(i, _)| *i);
         results.into_iter().map(|(_, result)| result).collect()
     }
-    async fn check(&self, router: &Router, probe: Probe) -> CheckResult {
+    /// The exit layer's on-demand check (`netstate` asks only while the fallback node has no
+    /// recent real connections): one HTTPS request through `node` itself, never the rules,
+    /// limited like any other target to one a minute.
+    pub(crate) async fn exit(&self, router: &Router, node: &str) -> crate::stats::quality::ExitReading {
+        // Keyed by the node's definition too: a reload that changes the node under the same
+        // name must not get the old node's cached answer.
+        let fingerprint = router.node_fingerprint(node);
+        let probe = Probe { name: format!("exit:{node}"), url: url::Url::parse(EXIT_URL).expect("exit check URL"),
+                            key: format!("exit|{node}|{}", fingerprint.as_deref().unwrap_or("")) };
+        let result = self.check(router, probe, Some(node)).await;
+        crate::stats::quality::ExitReading { node: Some(node.to_string()), fingerprint, outcome: exit_outcome(&result), checked: true }
+    }
+    /// `via`: open through this outbound instead of the target's rule (the exit check).
+    async fn check(&self, router: &Router, probe: Probe, via: Option<&str>) -> CheckResult {
         // Reuse even stale-context evidence honestly, with its original URL/route/time.
         let entry = self
             .entries
@@ -416,6 +429,7 @@ impl Checker {
                                 &probe,
                                 TIMEOUT.saturating_sub(started.elapsed()),
                                 true,
+                                via,
                             )
                             .await
                         }
@@ -445,7 +459,7 @@ impl Checker {
     }
     #[cfg(test)]
     async fn probe(&self, router: &Router, probe: &Probe) -> CheckResult {
-        self.probe_for(router, probe, self.timeout.unwrap_or(TIMEOUT), false)
+        self.probe_for(router, probe, self.timeout.unwrap_or(TIMEOUT), false, None)
             .await
     }
     async fn probe_for(
@@ -454,6 +468,7 @@ impl Checker {
         probe: &Probe,
         timeout: Duration,
         gated: bool,
+        via: Option<&str>,
     ) -> CheckResult {
         let attempt = crate::netstate::Attempt::begin();
         let mut result = CheckResult::empty(probe);
@@ -463,15 +478,28 @@ impl Checker {
         let mut stage = Stage::Target;
         let work = async {
             let target = probe.target();
-            let decision = crate::router::preview_route(
-                router.decide_with(&target, &crate::rule::ConnInfo::default()),
-            )
-            .await?;
-            result.route = Some(Route {
-                rule: decision.rule.clone(),
-                policy: decision.policy.clone(),
-                outbound: decision.outbound.clone(),
-                path: decision.path().to_vec(),
+            let decision = match via {
+                Some(_) => None,
+                None => Some(
+                    crate::router::preview_route(
+                        router.decide_with(&target, &crate::rule::ConnInfo::default()),
+                    )
+                    .await?,
+                ),
+            };
+            result.route = Some(match (&decision, via) {
+                (Some(decision), _) => Route {
+                    rule: decision.rule.clone(),
+                    policy: decision.policy.clone(),
+                    outbound: decision.outbound.clone(),
+                    path: decision.path().to_vec(),
+                },
+                (None, via) => Route {
+                    rule: "FINAL".into(),
+                    policy: router.fallback_policy(),
+                    outbound: via.unwrap_or_default().to_string(),
+                    path: Vec::new(),
+                },
             });
             if gated && (attempt.disrupted() || !crate::netstate::ready()) {
                 result.checked_at = None;
@@ -479,13 +507,15 @@ impl Checker {
                 return Ok(());
             }
             result.evidence.phase = Some("connect");
-            stage = router.failure_stage(&decision.outbound);
-            let wire = router
-                .open_probe_decided(&decision, &target)
-                .await?
-                .ok_or_else(|| {
-                    Failure::new(Code::Denied, stage).error("route rejected service probe")
-                })?;
+            let outbound = result.route.as_ref().map(|r| r.outbound.clone()).unwrap_or_default();
+            stage = router.failure_stage(&outbound);
+            let opened = match &decision {
+                Some(decision) => router.open_probe_decided(decision, &target).await?,
+                None => router.open_probe_via(&outbound, &target).await?,
+            };
+            let wire = opened.ok_or_else(|| {
+                Failure::new(Code::Denied, stage).error("route rejected service probe")
+            })?;
             stage = Stage::Target;
             result.evidence.phase = Some("tls");
             let host = target.host_str();
@@ -512,6 +542,20 @@ impl Checker {
         result
     }
 }
+/// A 204 from a host reachable through any exit; any HTTP answer proves the node forwards.
+const EXIT_URL: &str = "https://www.gstatic.com/generate_204";
+
+/// An exit check's result as exit evidence: an HTTP answer forwards, a failure at the node
+/// fails, anything else (skipped, a failure past the node) says nothing.
+fn exit_outcome(result: &CheckResult) -> crate::stats::quality::ExitOutcome {
+    use crate::stats::quality::ExitOutcome;
+    match (result.evidence.http_status, result.evidence.failure_stage, result.evidence.failure_code) {
+        (Some(_), _, _) => ExitOutcome::Forwarding,
+        (None, Some(Stage::Node), Some(code)) => ExitOutcome::Failing(code),
+        _ => ExitOutcome::Unknown,
+    }
+}
+
 fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

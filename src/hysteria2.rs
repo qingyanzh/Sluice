@@ -293,6 +293,7 @@ impl Hy2Server {
         .context("QUIC handshake")?;
 
         let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await?;
+        crate::util::note_udp_reply(&conn.remote_address());
         let req = http::Request::builder()
             .method("POST")
             .uri("https://hysteria/auth")

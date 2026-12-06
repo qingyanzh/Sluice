@@ -318,6 +318,7 @@ impl Snell {
                     let back = side.tx.clone();
                     let target = packet.addr.clone();
                     let config = config.clone();
+                    let binding = crate::util::binding();
                     tokio::spawn(async move {
                         let mut first = true;
                         let mut replied = false;
@@ -351,6 +352,7 @@ impl Snell {
                                 },
                                 received = socket.recv(&mut buffer) => {
                                     let Ok(count) = received else { break };
+                                    if !replied { crate::util::in_binding(binding.clone(), || crate::util::note_udp_reply(&server)); }
                                     replied = true;
                                     if back.send(Packet { addr: target.clone(), data: buffer[..count].to_vec() }).await.is_err() { break; }
                                 },
