@@ -41,10 +41,12 @@ final class ProfileStatusTests: XCTestCase {
     func testTheSystemsReportWhileStoppedSaysSo() {
         let offline = NetworkVerdictPresentation.make(running: false, path: nil, connectivity: nil, link: false)
         let status = ProfileStatus(verdict: offline, coreState: .stopped)
-        XCTAssertEqual(status.text, "等待联网")
+        XCTAssertEqual(status.text, L(Core.State.stopped.label) + " · 等待联网", "that Sluice is stopped leads")
         XCTAssertEqual(status.note, "系统报告，Sluice 未运行")
+        XCTAssertFalse(status.showsKind, "the profile's kind gives way so the stopped state fits")
         let online = ProfileStatus(verdict: .make(running: false, path: nil, connectivity: nil, link: true), coreState: .stopped)
         XCTAssertEqual(online.text, L(Core.State.stopped.label))
         XCTAssertNil(online.note)
+        XCTAssertTrue(online.showsKind)
     }
 }
