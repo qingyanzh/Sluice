@@ -14,12 +14,18 @@
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
 //!   POST /v1/services/check               bounded HTTPS checks: {services:[{name?,target?}]} or {target}
 //!   GET  /v1/route?target=<host[:port]>     explain which rule and outbound a target hits
+//!   POST /v1/network/check                  check the network path again (web login, internet if unproven, and
+//!                                           the fallback node for two minutes while it has no connections); returns `path`
+//!                                           as it stands: the new results come with `connectivity` events
 //!   POST /v1/network/refresh                after a network change: `unchanged`, `repaired` (enhanced mode's scoped
 //!                                           route moved to the new gateway in place) or `restart` (another interface)
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
-//!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness and `connectivity` (`netstate`)
+//!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness, `connectivity` and `path`
+//!                                           (`netstate`: link, captive, internet and exit layers and one verdict;
+//!                                           names in `resources/network-path.txt`); `connectivity.ready` is the
+//!                                           background gate (also closed by a login page or an outage)
 //!   GET  /v1/problems                       current problems (`problem::Problem`); `/v1/events` sends `problems` when they change.
 //!                                           Errors from updates, reloads and profile switches carry `problem` beside `error`
 //!   POST /v1/shutdown                       stop and restore system network state
@@ -43,7 +49,8 @@
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
 //!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems,
 //!                                           policies (selections, latencies, mode or global exit changed; read them again)
-//!                                           connectivity ({state: unknown|offline|connected|online, generation}; `netstate`)
+//!                                           connectivity ({state: unknown|offline|connected|online, generation, path}; `netstate`,
+//!                                           sent when the generation, the verdict or any layer changes)
 //!   GET  /v1/profile                        active config file and the other .conf files beside it
 //!   POST /v1/profile?path=<file>            validate and switch to another config file
 //!   GET  /v1/guard                          egress guards and the checked exit of each node
@@ -548,6 +555,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             });
             ("200 OK", "{\"stopping\":true}".into())
         }
+        ("POST", "/v1/network/check") => {
+            crate::netstate::recheck();
+            ("200 OK", crate::netstate::path_json().to_string())
+        }
         ("POST", "/v1/network/refresh") => {
             let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await.ok().flatten();
             router.refresh_network_environment().await;
@@ -569,6 +580,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     "self_checks": crate::capability::checks(),
                     "fake_ip": crate::fakeip::current().map(|pool| pool.status_json()),
                     "connectivity": crate::netstate::status_json(),
+                    "path": crate::netstate::path_json(),
                     "primary_service": crate::policy::primary_service(),
                 })
             } else {

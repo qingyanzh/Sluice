@@ -221,6 +221,7 @@ impl Tuic {
             endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?,
         )
         .await.context("TUIC QUIC handshake timed out")?.context("TUIC QUIC handshake failed")?;
+        crate::util::note_udp_reply(&connection.remote_address());
         let mut token = [0; 32];
         connection
             .export_keying_material(&mut token, &self.uuid, self.password.as_bytes())

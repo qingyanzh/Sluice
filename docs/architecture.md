@@ -46,7 +46,8 @@
 
 | 事实或决定 | 所有者 | 读取方式 | 现状 |
 | --- | --- | --- | --- |
-| 网络是否可用（离线、已连接、已联网、代次、暗唤醒） | 内核 `netstate` | `/v1/status` 的 `connectivity`；应用后台请求经 `NetworkGate` | 后台联网就绪以 netstate 为准，停机时 NetworkGate 看物理连接；应用 HTTP 路径探测的语义缺口见 7.2 |
+| 网络是否可用（离线、已连接、已联网、代次、暗唤醒） | 内核 `netstate` | `/v1/status` 的 `connectivity`；应用后台请求经 `NetworkGate` | 后台联网就绪以 netstate 为准，停机时 NetworkGate 看物理连接；应用 HTTP 路径探测的语义缺口见 7.2。阶段 1 已实现（2026-12-05）：内核给出网络路径（链路、认证、外网、出口四层与一个裁决），经鉴权 `/v1/status` 的 `path` 与 `connectivity` 事件，名称表 `resources/network-path.txt`；`POST /v1/network/check` 请内核重测；应用尚未改读（阶段 2） |
+| 当前出口是否可用（兜底路由解析到的节点） | `stats::quality` / Router（`Router::exit_reading`），按需检测经 `services::Checker::exit` | `path` 的出口层 | 阶段 1 已实现：只看兜底路由当前节点，空闲且有请求时按需检测、限频；其他分组的节点问题不进裁决。停机时没有出口 |
 | 网络是否有可用 IPv6 | 内核 `ipv6net` | 增强模式 `Ipv6Routes`；系统扩展 `sluice_ipv6_reach` | 已统一（2026-11-30），有自动检查 |
 | 主网络服务是否存在 | 内核 `policy::primary_service` | 鉴权 `/v1/status` 的 `primary_service` | API 不可用、旧内核或启动前由 SystemProxy 后备 |
 | 物理网络（网卡、路由器、DNS） | 内核 `policy::physical_network` | 内核内部；系统扩展经 FFI | NE 经 `sluice_physical_dns` 读取 DNS；接口/路由/DNS 恢复决定由 Rust FFI 提供 |
@@ -147,6 +148,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 增强模式的隧道路由都指向自己的隧道 | `reclaim_routes` | T-82 | 已有（每 4 秒，事件 `takeover`） |
 | 增强模式不改任何物理网络服务的 DNS；Sluice 的 DNS 只挂在隧道自己的服务上（configd 临时键 `sysnet::TUNNEL_DNS_KEY`），写入它的进程消失时随之消失 | netops 的 `Op::TunnelDns`、`reconcile_owned_settings` 只核对并补回这个键 | `netops`、`sysconfig` 单元测试，T-86、T-90 | 维护循环补回被删的键 |
 | 后台联网工作（订阅、规则集、测速、守护检测、应用的许可证与清单）先等网络就绪，网络造成的失败不记成资源或出口失败 | 内核 `netstate::wait_ready` 与 `Attempt`；应用 `NetworkGate` | `netstate` 测试 | — |
+| 网络结论只来自 netstate；判断网络的探测（直连、网页认证）只经物理网卡直连，不经规则和节点；节点或单个目标的失败不推出网络不可用 | `netstate`、`path` 裁决；第一跳在 `util` 出站套接字处登记 | `netstate::tests` 的源码唯一来源检查（探测只在 netstate、层状态与裁决只在 netstate 构造、`network.not_ready` 只经 `Attempt`、探测不经 Router）、`the_path_tables_match_the_contract`、状态与切换表行为测试 | 阶段 1 已实现（内核）；应用只显示与实验室用例待阶段 2、3 |
 | 内核运行期间恰好一个网络监视任务，属于当前 runtime：同一 runtime 重复调用不新建，runtime 结束任务随之结束，同进程新 runtime（NE 再次开启）重新建立并从未读取开始；不用进程级“启动过”标志守 Tokio 任务 | `netstate::spawn_monitor`（`ensure_running` 按 `runtime::Id` 与任务存活判断） | `netstate::tests::each_runtime_gets_its_own_monitor`、`no_process_flag_guards_a_runtime_task` | — |
 | 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
 | 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |

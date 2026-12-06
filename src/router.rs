@@ -1230,6 +1230,75 @@ impl Router {
         self.record_connection_quality(outbound, None, traffic);
     }
 
+    /// The policy everything without a more specific rule goes to: the FINAL rule's in rule
+    /// mode, the global outbound in global mode, DIRECT in direct mode.
+    pub(crate) fn fallback_policy(&self) -> String {
+        match self.mode() {
+            Mode::Direct => "DIRECT".into(),
+            Mode::Global => self.global_policy(),
+            Mode::Rule => self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final)).map_or_else(|| "DIRECT".into(), |r| r.policy.clone()),
+        }
+    }
+
+    /// The node the fallback route reaches now, read from the current selections without
+    /// advancing a load balancer; None when it picks per connection.
+    pub(crate) fn fallback_node(&self) -> Option<String> {
+        let mut node = self.fallback_policy();
+        for _ in 0..16 {
+            if self.outbounds.contains_key(&node) { return Some(node); }
+            let g = self.group(&node)?;
+            node = match &g.kind {
+                GroupKind::LoadBalance => return None,
+                GroupKind::Subnet { default, entries } => {
+                    let network = self.network.read();
+                    entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
+                }
+                GroupKind::Smart { priorities } => {
+                    let current = self.selected.read().get(&g.name).cloned()?;
+                    self.quality.lock().candidates(&g.options, &current, None, priorities).first()?.clone()
+                }
+                _ => self.selected.read().get(&g.name)?.clone(),
+            };
+        }
+        None
+    }
+
+    /// The exit layer's passive evidence (`netstate`): the fallback node's newest real
+    /// connections (K1). DIRECT is the physical network, which the internet layer covers.
+    /// Samples from before `since` (the current network generation began) do not count.
+    pub(crate) fn exit_reading(&self, since: Instant) -> crate::stats::quality::ExitReading {
+        use crate::stats::quality::{ExitOutcome, ExitReading};
+        let Some(node) = self.fallback_node() else { return ExitReading::unknown() };
+        let outcome = match self.outbounds.get(&node) {
+            Some(Outbound::Direct | Outbound::BoundDirect(_)) => ExitOutcome::Forwarding,
+            Some(Outbound::Reject) | None => ExitOutcome::Unknown,
+            Some(_) => self.connection_quality.read().get(&node).cloned()
+                .map_or(ExitOutcome::Unknown, |w| w.lock().exit_outcome(crate::stats::quality::now(), since)),
+        };
+        ExitReading { fingerprint: self.node_fingerprint(&node), node: Some(node), outcome, checked: false }
+    }
+
+    /// A digest of a node's whole definition line, so evidence about it is tied to exactly
+    /// this definition and never shows its settings (passwords included).
+    pub(crate) fn node_fingerprint(&self, name: &str) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let (_, def) = self.proxy_defs.iter().find(|(n, _)| n == name)?;
+        let digest = Sha256::digest(def.to_line(name).as_bytes());
+        Some(digest.iter().take(8).map(|b| format!("{b:02x}")).collect())
+    }
+
+    /// Whether an on-demand check through `node` can say anything (a proxy, not DIRECT or REJECT).
+    pub(crate) fn checks_exit(&self, node: &str) -> bool {
+        !matches!(self.outbounds.get(node), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject) | None)
+    }
+
+    /// An exit check opens `target` through `outbound` itself, like a service probe: no
+    /// connection log, no real-traffic quality.
+    pub(crate) async fn open_probe_via(&self, outbound: &str, target: &Target) -> Result<Option<BoxStream>> {
+        self.open_as(outbound, target, crate::guard::ExitFamily::Any).await
+            .map_err(|e| crate::connection_failure::tag(e, self.failure_stage(outbound), crate::connection_failure::Code::Handshake))
+    }
+
     /// Every concrete outbound, plus aliases for each group's currently selected leaf.
     /// Resolving from one group snapshot avoids advancing load-balancers just to read stats.
     pub fn connection_quality_json(&self) -> serde_json::Value {

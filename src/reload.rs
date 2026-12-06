@@ -224,6 +224,30 @@ pub fn sibling_profiles(path: &str) -> Vec<String> {
     out
 }
 
+/// The exit layer of `netstate`'s path, from the router in use: the fallback node's real
+/// connections, and the on-demand check through it (`services::Checker`). Weak, so the
+/// state never keeps a stopped core's router alive.
+struct ExitOf(std::sync::Weak<Reloader>);
+
+impl crate::netstate::ExitSource for ExitOf {
+    fn reading(&self, since: Instant) -> crate::stats::quality::ExitReading {
+        self.0.upgrade().map_or_else(crate::stats::quality::ExitReading::unknown, |r| r.handle.current().exit_reading(since))
+    }
+
+    fn check(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::stats::quality::ExitReading> + Send>> {
+        let reloader = self.0.clone();
+        Box::pin(async move {
+            use crate::stats::quality::{ExitOutcome, ExitReading};
+            let Some(reloader) = reloader.upgrade() else { return ExitReading::unknown() };
+            let router = reloader.handle.current();
+            match router.fallback_node() {
+                Some(node) if router.checks_exit(&node) => reloader.services.exit(&router, &node).await,
+                node => ExitReading { fingerprint: node.as_deref().and_then(|n| router.node_fingerprint(n)), node, outcome: ExitOutcome::Unknown, checked: true },
+            }
+        })
+    }
+}
+
 pub struct Reloader {
     pub(crate) services: crate::services::Checker,
     pub handle: Arc<RouterHandle>,
@@ -287,7 +311,7 @@ impl Reloader {
         let handle = Arc::new(RouterHandle(RwLock::new(router)));
         crate::dns::set_router(handle.clone());
         ruleset::set_download_router(&handle);
-        Arc::new(Reloader {
+        let reloader = Arc::new(Reloader {
             services: crate::services::Checker::default(),
             handle,
             subscriptions: RwLock::new(cfg.subscriptions.clone()),
@@ -299,7 +323,9 @@ impl Reloader {
             builds: tokio::sync::Mutex::new(()),
             last: Mutex::new(Instant::now()),
             subscription_every: Mutex::new(subscription_interval(cfg)),
-        })
+        });
+        crate::netstate::set_exit_source(Arc::new(ExitOf(Arc::downgrade(&reloader))));
+        reloader
     }
 
     /// Serialized with the moment a reload swaps routers in, not with its downloads, so

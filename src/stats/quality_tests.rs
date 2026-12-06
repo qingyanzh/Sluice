@@ -170,3 +170,35 @@ fn k1_window_keeps_more_samples_than_the_connection_log_holds() {
     assert_eq!((summary.total, summary.success), (510, 510));
     assert_eq!(summary.verdict, Some("ok"));
 }
+
+#[test]
+fn exit_outcome_follows_the_newest_samples() {
+    let since = Instant::now();
+    let now = since + Duration::from_secs(1);
+    let mut window = Window::default();
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Unknown, "idle: no evidence");
+    window.record(now, None, traffic(Some(Stage::Node)));
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Unknown, "one failure alone is not a verdict");
+    window.record(now, None, traffic(Some(Stage::Node)));
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Failing(Code::Refused));
+    window.record(now, Some(20), answered());
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Forwarding, "a success after failures recovers at once");
+    window.record(now, None, traffic(Some(Stage::Node)));
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Forwarding, "one failure after a success is a hiccup");
+    window.record(now, None, traffic(Some(Stage::Target)));
+    assert_eq!(window.exit_outcome(now, since), ExitOutcome::Forwarding, "a failed site says nothing about the node");
+    assert_eq!(window.exit_outcome(now + WINDOW, since), ExitOutcome::Unknown, "old samples expire");
+    window.record(now, Some(20), answered());
+    assert_eq!(window.exit_outcome(now, now + Duration::from_secs(1)), ExitOutcome::Unknown, "evidence from before this network does not count");
+    let mut quiet = Window::default();
+    quiet.record(now, None, traffic(Some(Stage::Node)));
+    quiet.record(now, None, traffic(Some(Stage::Node)));
+    quiet.record(now, Some(20), traffic(None));
+    assert_eq!(quiet.exit_outcome(now, since), ExitOutcome::Failing(Code::Refused), "opened but nothing back yet is not forwarding");
+}
+
+fn answered() -> Arc<crate::conns::Traffic> {
+    let traffic = traffic(None);
+    traffic.down.store(1, std::sync::atomic::Ordering::Relaxed);
+    traffic
+}

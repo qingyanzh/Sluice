@@ -1,6 +1,6 @@
-//! Whether this Mac can reach the internet right now: the one answer that every background
-//! job (subscription, rule-set and database downloads, group health checks, egress guard exit
-//! checks) and the app go by.
+//! Whether this Mac can reach the internet right now, and if not, where along the way it
+//! stops: the one answer that every background job (subscription, rule-set and database
+//! downloads, group health checks, egress guard exit checks) and the app go by.
 //!
 //! Without it each job decided for itself, on its own clock, and counted a failure caused by
 //! a missing network as a failure of what it fetched. On waking from sleep they all came due
@@ -11,19 +11,43 @@
 //! wake from sleep, which starts a new `generation`):
 //! - `Offline`: no physical interface with a router.
 //! - `Connected`: an interface and a router, but nothing has proved the internet works yet.
-//! - `Online`: a connection to a public address succeeded since the change. Sluice's own
-//!   connections count (`note_success`, from `util`); with none, the monitor opens a TCP
-//!   connection to a few public resolvers on port 443 itself.
+//! - `Online`: a first hop to a public address was reached since the change. Sluice's own
+//!   connections count (`note_success`, `note_first_hop_failure`, from `util`); with none,
+//!   the monitor opens a TCP connection to a few public resolvers on port 443 itself.
 //! - `Unknown`: the monitor is not running (tests, the CLI) or the store cannot be read.
 //!
-//! Background work runs only when the network is `settled` (`ready`): online, or connected
-//! for longer than `SETTLE` without proof (a network that blocks the probe addresses must not
-//! stop every update for good), and never during a dark wake. A failure is the network's, not
-//! the resource's (`Attempt::disrupted`), when the network was not settled when it started,
-//! changed while it ran, or the error itself says this Mac has no usable route.
+//! The path (`path`, `docs/design-notes.md` "网络结论的归属"): the same evidence, split into
+//! layers each with one owner, and one verdict, the lowest failed layer.
+//! - link: the reading above (`Offline` fails it).
+//! - captive: once a generation, a plain-HTTP request over the physical interface; a redirect
+//!   or another page means a web login is in the way.
+//! - internet: proven as above; it falls back to failed when first hops to two destinations
+//!   fail at the network layer (timeout, unreachable) with no first hop reached between, and
+//!   a probe confirms (rule 4). Any reached first hop recovers it. A refusal reaches.
+//! - exit: the fallback route's node (`ExitSource`, from the router in use): its real
+//!   connections (K1), or when it has none and someone asked (`recheck`), a check through it.
+//!
+//! Every probe here leaves by the physical interface (`util::connect_physical`), never by the
+//! rules or a node, so the answer does not depend on the configuration. Probes are budgeted:
+//! the direct probe while the generation is unproven or the internet is suspected, the web-login
+//! check once a generation (again when the internet is suspected, or after a login page while
+//! first hops succeed), the exit check only when asked and idle; none in a dark wake.
+//!
+//! Background work runs only when the network is `settled` (`ready`): online and no lower
+//! layer failed, or connected for longer than `SETTLE` without proof (a network that blocks
+//! the probe addresses must not stop every update for good), and never during a dark wake. A
+//! failure is the network's, not the resource's (`Attempt::disrupted`), when the network was
+//! not settled when it started, changed while it ran, or the error itself says this Mac has no
+//! usable route.
 use parking_lot::Mutex;
 use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod path;
+pub use path::{Layer, LayerState, Reason, Source};
+use path::{CaptiveAnswer, LayerReport};
+use crate::stats::quality::{ExitOutcome, ExitReading};
 
 /// A sleep at least this long counts as a wake: connections are renewed, the network is
 /// proven again before background work resumes.
@@ -34,6 +58,22 @@ pub const SETTLE: Duration = Duration::from_secs(60);
 /// network: one reachable from mainland China, two from elsewhere. Only the TCP handshake.
 const PROBES: [&str; 3] = ["223.5.5.5", "1.1.1.1", "8.8.8.8"];
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// First hops to two destinations must fail within this long for the internet to be suspected.
+const SUSPECT_WINDOW: Duration = Duration::from_secs(30);
+/// Least time between two probes that confirm a suspicion: where many direct sites are blocked,
+/// their timeouts must not turn into a stream of probes.
+const CONFIRM_SPACING: Duration = Duration::from_secs(15);
+const CAPTIVE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Least time between two web-login checks once one was answered.
+const CAPTIVE_RETEST: Duration = Duration::from_secs(10);
+/// How long one request (`recheck`) keeps the exit check wanted.
+const EXIT_DEMAND: Duration = Duration::from_secs(120);
+/// Least time between two exit checks (`services::Checker` limits each target to one a minute too).
+const EXIT_SPACING: Duration = Duration::from_secs(60);
+/// How long an exit check's answer stands in while the node has no real connections.
+const EXIT_CHECK_FRESH: Duration = Duration::from_secs(5 * 60);
+/// Least time between two requests that re-run the probes.
+const RECHECK_SPACING: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State { Unknown, Offline, Connected, Online }
@@ -44,7 +84,20 @@ impl State {
     }
 }
 
-/// The state machine, apart from the clocks and the store so tests can drive it.
+/// First hops to these destinations failed at the network layer since `since`; `node_failures`
+/// of them were to node servers.
+#[derive(Debug)]
+struct Suspect { since: Instant, destinations: Vec<String>, node_failures: u32 }
+
+/// What a first hop that did not connect says about the internet (rule 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hop { Reached, Lost }
+
+/// The probes the monitor starts now, each with the generation it belongs to.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Due { internet: Option<u64>, captive: Option<u64>, exit: Option<u64> }
+
+/// The state machine, apart from the clocks, the store and the probes so tests can drive it.
 #[derive(Debug)]
 struct Machine {
     /// The monitor was started: until its first reading the network is not yet known to work.
@@ -62,12 +115,37 @@ struct Machine {
     probes_failed: u32,
     next_probe: Instant,
     probing: bool,
+    /// When the last internet probe started.
+    probed_at: Option<Instant>,
+    /// What proved the internet in this generation.
+    proof: Source,
+    suspect: Option<Suspect>,
+    /// The internet failed (rule 4) at this time.
+    outage: Option<Instant>,
+    /// The web-login check's answer in this generation; `None` until it has one.
+    captive: Option<CaptiveAnswer>,
+    captive_flight: Option<u64>,
+    captive_next: Instant,
+    captive_silent: u32,
+    captive_retest: bool,
+    /// The fallback node's real connections, as last read.
+    exit: ExitReading,
+    exit_checked: Option<(ExitReading, Instant)>,
+    exit_flight: Option<u64>,
+    exit_next: Instant,
+    /// Real connections before this (on the `stats::quality` clock) belong to another network.
+    exit_since: Instant,
+    demand_until: Option<Instant>,
+    last_recheck: Option<Instant>,
 }
 
 impl Machine {
     fn new(now: Instant, asleep: Duration) -> Self {
         Machine { expected: false, watched: false, state: State::Unknown, generation: 0, signature: None, since: now, asleep, woke: false,
-                  last_success: None, probes_failed: 0, next_probe: now, probing: false }
+                  last_success: None, probes_failed: 0, next_probe: now, probing: false, probed_at: None, proof: Source::DirectProbe, suspect: None,
+                  outage: None, captive: None, captive_flight: None, captive_next: now, captive_silent: 0, captive_retest: false,
+                  exit: ExitReading::unknown(), exit_checked: None, exit_flight: None, exit_next: now, exit_since: crate::stats::quality::now(),
+                  demand_until: None, last_recheck: None }
     }
 
     /// A monitor starts: until its first reading the network is not known. After an earlier
@@ -78,6 +156,9 @@ impl Machine {
         self.watched = false;
         self.signature = None;
         self.probing = false;
+        self.captive_flight = None;
+        self.exit_flight = None;
+        self.fresh_evidence(now);
         self.enter(State::Unknown, now);
     }
 
@@ -88,6 +169,21 @@ impl Machine {
         self.next_probe = now;
     }
 
+    /// A new generation: what was learned about the last network says nothing about this one.
+    fn fresh_evidence(&mut self, now: Instant) {
+        self.proof = Source::DirectProbe;
+        self.suspect = None;
+        self.outage = None;
+        self.captive = None;
+        self.captive_next = now;
+        self.captive_silent = 0;
+        self.captive_retest = false;
+        self.exit = ExitReading::unknown();
+        self.exit_checked = None;
+        self.exit_next = now;
+        self.exit_since = crate::stats::quality::now();
+    }
+
     /// A sleep long enough since the last reading: a new generation that has to prove the
     /// network again. True when it woke.
     fn observe_clock(&mut self, asleep: Duration, now: Instant) -> bool {
@@ -96,6 +192,7 @@ impl Machine {
         if slept < WAKE_RENEWAL { return false; }
         self.generation += 1;
         self.woke = true;
+        self.fresh_evidence(now);
         // Read the store again: the interface may come back with another router or none.
         self.signature = None;
         if self.watched { self.enter(State::Connected, now); }
@@ -113,7 +210,10 @@ impl Machine {
         if previous.as_ref() == Some(&signature) { return false; }
         // The first reading after a wake, which already started a generation.
         let after_wake = previous.is_none() && !first;
-        if !after_wake { self.generation += 1; }
+        if !after_wake {
+            self.generation += 1;
+            self.fresh_evidence(now);
+        }
         match signature {
             None => self.enter(State::Offline, now),
             Some(_) if after_wake && self.state == State::Connected => {}
@@ -122,22 +222,241 @@ impl Machine {
         true
     }
 
-    /// A connection to a public address succeeded. True when that proved the network.
-    fn observe_success(&mut self, now: Instant) -> bool {
+    /// A first hop to a public address was reached. True when that proved the network or
+    /// ended an outage.
+    fn observe_success(&mut self, now: Instant, source: Source) -> bool {
         self.last_success = Some(now);
-        if self.state != State::Connected { return false; }
-        self.enter(State::Online, now);
-        true
+        self.suspect = None;
+        // After a login page, a first hop that gets through may mean the login is done.
+        if matches!(self.captive, Some(CaptiveAnswer::Portal(_))) { self.captive_retest = true; }
+        match self.state {
+            State::Connected => {
+                self.enter(State::Online, now);
+                self.proof = source;
+                true
+            }
+            State::Online if self.outage.take().is_some() => {
+                self.proof = source;
+                self.probes_failed = 0;
+                true
+            }
+            _ => false,
+        }
     }
 
-    /// Whether the monitor should probe now.
-    fn wants_probe(&self, now: Instant) -> bool { self.state == State::Connected && !self.probing && now >= self.next_probe }
+    /// A first hop to `destination` failed at the network layer. Only a proven network can
+    /// fall back; two destinations within `SUSPECT_WINDOW`, with no first hop reached between,
+    /// make it suspected, and the probe that follows decides. A node server failing twice
+    /// counts the same: with everything behind one node it is the only first hop there is.
+    fn observe_lost(&mut self, destination: &str, node: bool, now: Instant) {
+        if self.state != State::Online || self.outage.is_some() { return; }
+        let suspect = match self.suspect.take() {
+            Some(s) if now.saturating_duration_since(s.since) <= SUSPECT_WINDOW => s,
+            _ => Suspect { since: now, destinations: Vec::new(), node_failures: 0 },
+        };
+        let mut suspect = suspect;
+        if !suspect.destinations.iter().any(|d| d == destination) { suspect.destinations.push(destination.to_string()); }
+        if node { suspect.node_failures += 1; }
+        if suspect.destinations.len() >= 2 || suspect.node_failures >= 2 {
+            // Confirm now (spaced), and look for a login page that may have appeared meanwhile.
+            let spaced = self.probed_at.map_or(now, |at| at + CONFIRM_SPACING);
+            self.next_probe = self.next_probe.min(now).max(spaced);
+            self.captive_retest = true;
+            self.captive_next = self.captive_next.min(now);
+        }
+        self.suspect = Some(suspect);
+    }
 
-    fn probe_failed(&mut self, now: Instant) {
+    fn suspected(&self, now: Instant) -> bool {
+        self.suspect.as_ref().is_some_and(|s| (s.destinations.len() >= 2 || s.node_failures >= 2) && now.saturating_duration_since(s.since) <= SUSPECT_WINDOW)
+    }
+
+    fn proven(&self) -> bool { self.state == State::Online && self.outage.is_none() }
+
+    fn portal(&self) -> bool { matches!(self.captive, Some(CaptiveAnswer::Portal(_))) }
+
+    /// Whether the monitor should probe the internet now: while this generation is unproven,
+    /// while it is suspected, and during an outage to see it end.
+    fn wants_probe(&self, now: Instant) -> bool {
+        if self.probing || now < self.next_probe { return false; }
+        match self.state {
+            State::Connected => true,
+            State::Online => self.outage.is_some() || self.suspected(now),
+            _ => false,
+        }
+    }
+
+    /// A probe found nothing. True when that confirmed a suspected outage.
+    fn probe_failed(&mut self, now: Instant) -> bool {
         self.probing = false;
         self.probes_failed = self.probes_failed.saturating_add(1);
         let wait = 2u64.saturating_pow(self.probes_failed.min(4)).min(15);
         self.next_probe = now + Duration::from_secs(wait);
+        if self.state == State::Online && self.outage.is_none() && self.suspected(now) {
+            self.suspect = None;
+            self.outage = Some(now);
+            return true;
+        }
+        false
+    }
+
+    /// The internet probe of `generation` ended. True when a layer changed.
+    fn probed(&mut self, generation: u64, reached: bool, now: Instant) -> bool {
+        self.probing = false;
+        if generation != self.generation { return false; }
+        if reached { self.observe_success(now, Source::DirectProbe) } else { self.probe_failed(now) }
+    }
+
+    /// Whether the web-login check should run now: once a generation, again while it got no
+    /// answer and the internet is unproven (backing off), and when asked to (`captive_retest`).
+    fn wants_captive(&self, now: Instant) -> bool {
+        if !matches!(self.state, State::Connected | State::Online) || self.captive_flight == Some(self.generation) || now < self.captive_next { return false; }
+        match self.captive {
+            None => true,
+            Some(CaptiveAnswer::Silent) => !self.proven() || self.captive_retest,
+            Some(_) => self.captive_retest,
+        }
+    }
+
+    /// The web-login check of `generation` answered. True when a layer changed.
+    fn captive_answered(&mut self, generation: u64, answer: CaptiveAnswer, now: Instant) -> bool {
+        if self.captive_flight == Some(generation) { self.captive_flight = None; }
+        if generation != self.generation { return false; }
+        let before = self.captive;
+        match answer {
+            // No answer leaves an answer from earlier in this generation standing.
+            CaptiveAnswer::Silent => {
+                if self.captive.is_none() { self.captive = Some(CaptiveAnswer::Silent); }
+                self.captive_silent = self.captive_silent.saturating_add(1);
+                self.captive_next = now + Duration::from_secs(2u64.saturating_pow(self.captive_silent.min(4)).min(15));
+            }
+            answer => {
+                // A login page that stays is asked again less and less often.
+                let again = if matches!(answer, CaptiveAnswer::Portal(_)) && self.portal() { self.captive_silent.saturating_add(1) } else { 0 };
+                self.captive = Some(answer);
+                self.captive_silent = again;
+                self.captive_next = now + CAPTIVE_RETEST * 2u32.saturating_pow(again.min(4)).min(12);
+            }
+        }
+        before != self.captive
+    }
+
+    /// The fallback node's real connections as just read, for the generation that began at
+    /// `since`; a reading made for an earlier generation is dropped.
+    fn observe_exit(&mut self, reading: ExitReading, since: Instant) {
+        if since == self.exit_since { self.exit = reading; }
+    }
+
+    /// The exit check's answer, standing in only for the node it checked and while fresh.
+    fn exit_check_for(&self, now: Instant) -> Option<&ExitReading> {
+        self.exit_checked.as_ref()
+            .filter(|(r, at)| r.node == self.exit.node && r.fingerprint == self.exit.fingerprint
+                && r.outcome != ExitOutcome::Unknown && now.saturating_duration_since(*at) < EXIT_CHECK_FRESH)
+            .map(|(r, _)| r)
+    }
+
+    /// The exit check runs only when it can say something nobody else does: the layers below
+    /// are fine, the node has no real connections and no fresh check, and someone asked.
+    fn wants_exit_check(&self, now: Instant) -> bool {
+        self.proven() && !self.portal() && self.exit.outcome == ExitOutcome::Unknown && self.exit_check_for(now).is_none()
+            && self.demand_until.is_some_and(|until| now < until) && self.exit_flight != Some(self.generation) && now >= self.exit_next
+    }
+
+    /// The exit check of `generation` answered. True when a layer changed.
+    fn exit_checked(&mut self, generation: u64, reading: ExitReading, now: Instant) -> bool {
+        if self.exit_flight == Some(generation) { self.exit_flight = None; }
+        if generation != self.generation { return false; }
+        let before = self.exit_check_for(now).cloned();
+        self.exit_checked = Some((reading, now));
+        before.as_ref() != self.exit_check_for(now)
+    }
+
+    /// Someone asked for the path to be checked again (the app's "check again", the activity
+    /// page): the web-login check, the internet probe if unproven, and the exit check if idle.
+    fn recheck(&mut self, now: Instant) {
+        self.demand_until = Some(now + EXIT_DEMAND);
+        if self.last_recheck.is_some_and(|at| now.saturating_duration_since(at) < RECHECK_SPACING) { return; }
+        self.last_recheck = Some(now);
+        self.captive_retest = true;
+        self.captive_next = self.captive_next.min(now);
+        if !self.proven() { self.next_probe = self.next_probe.min(now); }
+        self.exit_next = self.exit_next.min(now);
+    }
+
+    /// The probes to start now, marked as running. None in a dark wake: nobody is waiting.
+    fn due(&mut self, now: Instant, dark: bool) -> Due {
+        let mut due = Due::default();
+        if dark { return due; }
+        if self.wants_probe(now) {
+            self.probing = true;
+            self.probed_at = Some(now);
+            due.internet = Some(self.generation);
+        }
+        if self.wants_captive(now) {
+            self.captive_flight = Some(self.generation);
+            self.captive_retest = false;
+            due.captive = Some(self.generation);
+        }
+        if self.wants_exit_check(now) {
+            self.exit_flight = Some(self.generation);
+            self.exit_next = now + EXIT_SPACING;
+            due.exit = Some(self.generation);
+        }
+        due
+    }
+
+    /// Each layer's state, bottom first. The only place layer states are made.
+    fn reports(&self, now: Instant) -> [LayerReport; 4] {
+        use LayerState::{Failed, Ok, Unknown};
+        let linked = matches!(self.state, State::Connected | State::Online);
+        let link = match self.state {
+            State::Unknown => LayerReport::new(Layer::Link, Unknown, Source::DynamicStore),
+            State::Offline => LayerReport::new(Layer::Link, Failed, Source::DynamicStore).because(path::Code::Network(Reason::NoRouter)),
+            _ => LayerReport::new(Layer::Link, Ok, Source::DynamicStore),
+        };
+        let captive = match self.captive.filter(|_| linked) {
+            Some(CaptiveAnswer::Clear) => LayerReport::new(Layer::Captive, Ok, Source::DirectHttp),
+            Some(CaptiveAnswer::Portal(reason)) => LayerReport::new(Layer::Captive, Failed, Source::DirectHttp).because(path::Code::Network(reason)),
+            // No answer and the internet works: nothing in the way of plain HTTP was seen.
+            Some(CaptiveAnswer::Silent) if self.proven() => LayerReport::new(Layer::Captive, Ok, Source::DirectHttp),
+            _ => LayerReport::new(Layer::Captive, Unknown, Source::DirectHttp),
+        };
+        // Behind a login page first hops often connect anyway: they prove nothing then.
+        let internet = if !linked || self.portal() {
+            LayerReport::new(Layer::Internet, Unknown, Source::DirectProbe)
+        } else if self.outage.is_some() {
+            LayerReport::new(Layer::Internet, Failed, Source::DirectProbe).because(path::Code::Network(Reason::InternetSilent))
+        } else if self.state == State::Online {
+            LayerReport::new(Layer::Internet, Ok, self.proof)
+        } else {
+            LayerReport::new(Layer::Internet, Unknown, Source::DirectProbe)
+        };
+        // Below a failed link or internet the exit is not judged (its failures follow from them).
+        let judged = linked && self.outage.is_none();
+        let (reading, source) = match self.exit_check_for(now) {
+            Some(checked) if self.exit.outcome == ExitOutcome::Unknown => (checked, Source::ExitCheck),
+            _ => (&self.exit, Source::Quality),
+        };
+        let mut exit = match reading.outcome {
+            _ if !judged => LayerReport::new(Layer::Exit, Unknown, Source::Quality),
+            ExitOutcome::Unknown => LayerReport::new(Layer::Exit, Unknown, source),
+            ExitOutcome::Forwarding => LayerReport::new(Layer::Exit, Ok, source),
+            ExitOutcome::Failing(code) => LayerReport::new(Layer::Exit, Failed, source).because(path::Code::Connection(code)),
+        };
+        if judged { exit.node = reading.node.clone(); }
+        [link, captive, internet, exit]
+    }
+
+    /// `connectivity.settled` as apps before the path read it: proven once, or unproven past
+    /// `SETTLE`. Such an app runs its own reachability check only while this holds, so an
+    /// outage or a login page must not turn it off before the app reads `path` instead.
+    fn settled_before_path(&self, now: Instant) -> bool {
+        match self.state {
+            State::Unknown => !self.expected || now.duration_since(self.since) >= SETTLE,
+            State::Online => true,
+            State::Connected => now.duration_since(self.since) >= SETTLE,
+            State::Offline => false,
+        }
     }
 
     fn settled(&self, now: Instant) -> bool {
@@ -145,29 +464,40 @@ impl Machine {
             // Before the monitor's first reading; without a monitor nothing waits, and a
             // store that never reads must not stop updates for good.
             State::Unknown => !self.expected || now.duration_since(self.since) >= SETTLE,
-            State::Online => true,
-            State::Connected => now.duration_since(self.since) >= SETTLE,
+            // Rule 7: any of the link, captive and internet layers failed holds work back, and
+            // until the web-login check has answered (bounded by SETTLE) so has a proof that a
+            // login page faking handshakes could give.
+            State::Online => !self.portal() && self.outage.is_none() && (self.captive.is_some() || now.duration_since(self.since) >= SETTLE),
+            State::Connected => !self.portal() && now.duration_since(self.since) >= SETTLE,
             State::Offline => false,
         }
     }
 }
 
-struct Shared { machine: Machine, dark: Option<(Instant, bool)> }
+/// What was last published, and since when each layer has been in its state.
+struct Published { generation: u64, state: State, reports: [LayerReport; 4] }
+
+struct Shared { machine: Machine, dark: Option<(Instant, bool)>, published: Option<Published>, since: [Instant; 4], dns: Vec<IpAddr> }
 
 fn shared() -> &'static Mutex<Shared> {
     static SHARED: std::sync::OnceLock<Mutex<Shared>> = std::sync::OnceLock::new();
-    SHARED.get_or_init(|| Mutex::new(Shared { machine: Machine::new(Instant::now(), asleep_so_far()), dark: None }))
+    SHARED.get_or_init(|| {
+        let now = Instant::now();
+        Mutex::new(Shared { machine: Machine::new(now, asleep_so_far()), dark: None, published: None, since: [now; 4], dns: Vec::new() })
+    })
 }
 
 /// Reads the sleep clock first, so a job asking right after a wake never sees the state from
 /// before it, even when the monitor has not ticked yet.
-fn with_machine<T>(f: impl FnOnce(&mut Machine, Instant) -> T) -> T {
+fn with_shared<T>(f: impl FnOnce(&mut Shared, Instant) -> T) -> T {
     let now = Instant::now();
     let asleep = asleep_so_far();
     let mut shared = shared().lock();
-    if shared.machine.observe_clock(asleep, now) { publish(&shared.machine); }
-    f(&mut shared.machine, now)
+    if shared.machine.observe_clock(asleep, now) { publish_changes(&mut shared, now); }
+    f(&mut shared, now)
 }
+
+fn with_machine<T>(f: impl FnOnce(&mut Machine, Instant) -> T) -> T { with_shared(|s, now| f(&mut s.machine, now)) }
 
 pub fn state() -> State { with_machine(|m, _| m.state) }
 
@@ -192,26 +522,98 @@ pub fn stagger() -> Duration {
     Duration::from_millis(rand::random::<u64>() % 5000)
 }
 
-/// The JSON the API and the `connectivity` event carry.
+/// The JSON the API's `connectivity` carries. `state` and `settled` keep the meaning they had
+/// before `path` (apps that do not read `path` decide by them); `ready` is `ready()`, the gate
+/// background work goes by, which also waits while a login page or an outage stands (rule 7).
 pub fn status_json() -> serde_json::Value {
     let dark = dark();
     with_machine(|m, now| serde_json::json!({
-        "state": m.state.name(), "generation": m.generation, "settled": m.settled(now), "dark_wake": dark,
+        "state": m.state.name(), "generation": m.generation, "settled": m.settled_before_path(now), "dark_wake": dark,
+        "ready": background_ready(m.settled(now), || dark),
         "seconds": now.duration_since(m.since).as_secs(), "woke": m.woke,
     }))
 }
 
-fn publish(m: &Machine) {
-    crate::live::publish("connectivity", &format!("{{\"state\":\"{}\",\"generation\":{}}}", m.state.name(), m.generation));
+/// `/v1/status`'s `path`: each layer with its evidence, and the verdict.
+pub fn path_json() -> serde_json::Value {
+    read_exit();
+    with_shared(|shared, now| {
+        publish_changes(shared, now);
+        shared_path_json(shared, now)
+    })
+}
+
+/// Asks for the path to be checked again (`Machine::recheck`); the monitor runs the probes.
+pub fn recheck() {
+    with_shared(|shared, now| shared.machine.recheck(now));
+}
+
+fn shared_path_json(shared: &Shared, now: Instant) -> serde_json::Value {
+    let reports = shared.machine.reports(now);
+    let wall = SystemTime::now();
+    let layers: Vec<(LayerReport, u64)> = reports.into_iter().zip(shared.since).map(|(report, since)| {
+        let at = wall.checked_sub(now.saturating_duration_since(since)).unwrap_or(wall);
+        (report, at.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64)
+    }).collect();
+    path::json(shared.machine.generation, &layers)
+}
+
+/// Publishes `connectivity` when the generation, the state, the verdict or any layer changed.
+fn publish_changes(shared: &mut Shared, now: Instant) {
+    let machine = &shared.machine;
+    let reports = machine.reports(now);
+    let (generation, state) = (machine.generation, machine.state);
+    let previous = shared.published.as_ref();
+    for (i, report) in reports.iter().enumerate() {
+        if previous.is_none_or(|p| p.reports[i].state != report.state || p.reports[i].code != report.code) { shared.since[i] = now; }
+    }
+    if previous.is_some_and(|p| p.generation == generation && p.state == state && p.reports == reports) { return; }
+    let verdict = path::verdict(&reports);
+    if previous.is_none_or(|p| path::verdict(&p.reports) != verdict) {
+        let layer = verdict.layer.map_or("", Layer::name);
+        log::info!("network path {} {layer} (generation {generation})", verdict.state.name());
+    }
+    shared.published = Some(Published { generation, state, reports });
+    let event = serde_json::json!({ "state": state.name(), "generation": generation, "path": shared_path_json(shared, now) });
+    crate::live::publish("connectivity", &event.to_string());
 }
 
 /// One of Sluice's own connections reached `addr`. A public address proves the network.
 pub fn note_success(addr: &SocketAddr) {
     if !is_public(addr.ip()) { return; }
+    note_hop("", Hop::Reached, false);
+}
+
+/// One of Sluice's own first hops over the physical interface (to a direct target or a node
+/// server) did not connect. `host` names the destination, so its several addresses count once.
+/// `node`: a node server's address (every proxied connection's first hop).
+pub fn note_first_hop_failure(host: &str, addr: &SocketAddr, error: &std::io::Error, node: bool) {
+    if !is_public(addr.ip()) { return; }
+    if let Some(hop) = first_hop(error) { note_hop(host, hop, node); }
+}
+
+fn note_hop(host: &str, hop: Hop, node: bool) {
+    let now = Instant::now();
     let mut shared = shared().lock();
-    if shared.machine.observe_success(Instant::now()) {
-        log::info!("network online (generation {})", shared.machine.generation);
-        publish(&shared.machine);
+    match hop {
+        Hop::Reached => {
+            if shared.machine.observe_success(now, Source::OwnConnection) {
+                log::info!("network online (generation {})", shared.machine.generation);
+            }
+        }
+        Hop::Lost => shared.machine.observe_lost(host, node, now),
+    }
+    publish_changes(&mut shared, now);
+}
+
+/// Rule 3: a refusal or reset comes from the far end, so the network carried the packet; a
+/// timeout or a missing route is the network's. Anything else says nothing.
+fn first_hop(error: &std::io::Error) -> Option<Hop> {
+    use std::io::ErrorKind::*;
+    match error.kind() {
+        ConnectionRefused | ConnectionReset => Some(Hop::Reached),
+        TimedOut | NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable => Some(Hop::Lost),
+        _ => None,
     }
 }
 
@@ -268,6 +670,32 @@ pub fn is_network(error: &anyhow::Error) -> bool {
     crate::problem::classify(error).0 == crate::problem::Code::NetworkNotReady
 }
 
+/// The exit layer's evidence: the router in use reads its fallback node's real connections
+/// and checks through it on demand. The router owns that judgment; netstate only asks.
+pub trait ExitSource: Send + Sync {
+    /// Real connections since `since` (the `stats::quality` clock).
+    fn reading(&self, since: Instant) -> ExitReading;
+    fn check(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ExitReading> + Send>>;
+}
+
+fn exit_slot() -> &'static Mutex<Option<Arc<dyn ExitSource>>> {
+    static SLOT: Mutex<Option<Arc<dyn ExitSource>>> = Mutex::new(None);
+    &SLOT
+}
+
+/// The core that just started supplies the exit layer (`reload::Reloader::start`).
+pub fn set_exit_source(source: Arc<dyn ExitSource>) { *exit_slot().lock() = Some(source); }
+
+fn exit_source() -> Option<Arc<dyn ExitSource>> { exit_slot().lock().clone() }
+
+/// Reads the exit layer outside the state's lock (the router takes its own locks).
+fn read_exit() {
+    let Some(source) = exit_source() else { return };
+    let since = shared().lock().machine.exit_since;
+    let reading = source.reading(since);
+    shared().lock().machine.observe_exit(reading, since);
+}
+
 /// The monitor task and the runtime it runs on.
 struct Monitor { runtime: tokio::runtime::Id, task: tokio::task::JoinHandle<()> }
 
@@ -298,11 +726,14 @@ pub fn spawn_monitor() {
     });
 }
 
-/// The monitor loop: a reading every second, a probe when the network is not yet proven.
+/// The monitor loop: a reading every second, and the probes that are due.
 async fn watch() {
     loop {
-        let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();
-        let probe = {
+        let network = tokio::task::spawn_blocking(crate::policy::read_physical_network).await.ok().flatten();
+        let reading = network.as_ref().map(signature);
+        read_exit();
+        let dark = dark();
+        let (due, dns) = {
             let now = Instant::now();
             let asleep = asleep_so_far();
             let mut shared = shared().lock();
@@ -311,22 +742,46 @@ async fn watch() {
             if woke || changed {
                 let m = &shared.machine;
                 log::info!("network {} (generation {}{})", m.state.name(), m.generation, if woke { ", after sleep" } else { "" });
-                publish(m);
             }
-            let wants = shared.machine.wants_probe(now);
-            if wants { shared.machine.probing = true; }
-            wants.then_some(shared.machine.generation)
+            if let Some(network) = network { shared.dns = network.dns; }
+            let due = shared.machine.due(now, dark);
+            publish_changes(&mut shared, now);
+            (due, shared.dns.clone())
         };
-        if let Some(generation) = probe {
-            tokio::spawn(async move {
-                let reached = probe_once().await;
-                let mut shared = shared().lock();
-                if shared.machine.generation != generation { shared.machine.probing = false; return; }
-                if reached { shared.machine.probing = false; } else { shared.machine.probe_failed(Instant::now()); }
-            });
-        }
+        start_probes(due, dns);
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// Runs the due probes; each reports back under the generation it began in.
+fn start_probes(due: Due, dns: Vec<IpAddr>) {
+    if let Some(generation) = due.internet {
+        tokio::spawn(async move {
+            let reached = probe_once().await;
+            finish(|m, now| m.probed(generation, reached, now));
+        });
+    }
+    if let Some(generation) = due.captive {
+        tokio::spawn(async move {
+            let answer = tokio::time::timeout(CAPTIVE_TIMEOUT * 4, captive_probe(dns)).await.unwrap_or(CaptiveAnswer::Silent);
+            finish(|m, now| m.captive_answered(generation, answer, now));
+        });
+    }
+    if let (Some(generation), Some(source)) = (due.exit, exit_source()) {
+        tokio::spawn(async move {
+            let reading = source.check().await;
+            finish(|m, now| m.exit_checked(generation, reading, now));
+        });
+    } else if let Some(generation) = due.exit {
+        finish(|m, now| m.exit_checked(generation, ExitReading::unknown(), now));
+    }
+}
+
+fn finish(f: impl FnOnce(&mut Machine, Instant) -> bool) {
+    let now = Instant::now();
+    let mut shared = shared().lock();
+    f(&mut shared.machine, now);
+    publish_changes(&mut shared, now);
 }
 
 /// Interface and routers of the primary physical service; `None` without an IPv4 router or
@@ -338,16 +793,60 @@ fn signature(network: &crate::policy::PhysicalNetwork) -> Option<String> {
     Some(format!("{}|{:?}|{:?}|{:?}", network.interface, network.router, network.router6, dns))
 }
 
-/// A TCP handshake with any of `PROBES` (success reaches `note_success` through `util`).
+/// A TCP handshake with any of `PROBES` over the physical interface. A refusal reaches too.
 async fn probe_once() -> bool {
     let mut attempts = tokio::task::JoinSet::new();
     for host in PROBES {
-        attempts.spawn(async move { tokio::time::timeout(PROBE_TIMEOUT, crate::util::connect_tcp(host, 443)).await.is_ok_and(|r| r.is_ok()) });
+        let addr = SocketAddr::new(host.parse().expect("probe address"), 443);
+        attempts.spawn(async move {
+            match crate::util::connect_physical(addr, PROBE_TIMEOUT).await {
+                Ok(_) => true,
+                Err(error) => first_hop(&error) == Some(Hop::Reached),
+            }
+        });
     }
     while let Some(result) = attempts.join_next().await {
         if result.unwrap_or(false) { return true; }
     }
     false
+}
+
+/// The web-login check: `path::CAPTIVE_HOST` resolved by the physical network's own DNS
+/// (a login page often answers for every name) and asked over the physical interface. Without
+/// the network's own DNS servers there is nothing to ask that is not Sluice's: no answer.
+async fn captive_probe(dns: Vec<IpAddr>) -> CaptiveAnswer {
+    let servers: Vec<SocketAddr> = dns.into_iter().map(|ip| SocketAddr::new(ip, 53)).collect();
+    if servers.is_empty() { return CaptiveAnswer::Silent; }
+    let addresses = crate::dns::lookup_physical(path::CAPTIVE_HOST, &servers).await.unwrap_or_default();
+    // Sluice's own fake addresses lead back into Sluice; a private one may be the login page.
+    let fake = |ip: &IpAddr| crate::fakeip::is_ours(ip) || matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18);
+    for ip in addresses.into_iter().filter(|ip| !fake(ip) && !ip.is_loopback() && !ip.is_unspecified()).take(2) {
+        let Ok(stream) = crate::util::connect_physical(SocketAddr::new(ip, 80), CAPTIVE_TIMEOUT).await else { continue };
+        let answer = captive_exchange(stream).await;
+        if answer != CaptiveAnswer::Silent { return answer; }
+    }
+    CaptiveAnswer::Silent
+}
+
+/// One plain-HTTP request for the web-login page, and what came back within the time limit.
+async fn captive_exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S) -> CaptiveAnswer {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // No User-Agent: on the plain-HTTP wire the request must not say which software sent it.
+    let request = format!("GET {} HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+                          path::CAPTIVE_PATH, path::CAPTIVE_HOST);
+    let deadline = tokio::time::Instant::now() + CAPTIVE_TIMEOUT;
+    if tokio::time::timeout_at(deadline, stream.write_all(request.as_bytes())).await.map_or(true, |r| r.is_err()) {
+        return CaptiveAnswer::Silent;
+    }
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 4096];
+    while response.len() < 16 * 1024 {
+        match tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
+            Ok(Ok(n)) => response.extend_from_slice(&buffer[..n]),
+        }
+    }
+    path::classify_captive(&response)
 }
 
 /// Time this machine has spent asleep since boot. `Instant` (and every timeout built on it)
@@ -452,237 +951,4 @@ mod power {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn isolated_background_work_does_not_wait_for_the_hosts_display() {
-        assert!(!dark(), "unit tests must not read the host's Power Nap state");
-        tokio::time::timeout(Duration::from_millis(50), wait_ready()).await.expect("isolated background work was suspended");
-        assert!(background_ready(true, || false));
-        assert!(!background_ready(true, || true), "real dark wake still suspends background work");
-        assert!(!background_ready(false, || false));
-        assert!(!background_ready(false, || true));
-        assert!(!background_ready(false, || panic!("unsettled work must not query host power")));
-    }
-
-    /// Stands in for the monitor loop: never reads this Mac's network or probes.
-    async fn idle() { std::future::pending::<()>().await }
-
-    /// Like the system extension's: a multi-thread runtime of its own, in this process.
-    fn runtime() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
-    }
-
-    #[test]
-    fn each_runtime_gets_its_own_monitor() {
-        let slot = Mutex::new(None);
-        let first = runtime();
-        first.block_on(async {
-            assert!(ensure_running(&slot, idle));
-            assert!(!ensure_running(&slot, idle), "a second call on the same runtime starts nothing");
-        });
-        assert_eq!(first.metrics().num_alive_tasks(), 1);
-        first.shutdown_timeout(Duration::from_secs(2));
-        assert!(slot.lock().as_ref().is_some_and(|m: &Monitor| m.task.is_finished()), "the task ends with its runtime");
-        // The system extension builds a new runtime in the same process for each start.
-        let second = runtime();
-        second.block_on(async {
-            assert!(ensure_running(&slot, idle), "the next runtime starts its own monitor");
-            assert!(!ensure_running(&slot, idle));
-        });
-        assert_eq!(second.metrics().num_alive_tasks(), 1);
-    }
-
-    #[test]
-    fn a_new_runtime_takes_over_from_one_still_running() {
-        let slot = Mutex::new(None);
-        let (old, new) = (runtime(), runtime());
-        old.block_on(async { assert!(ensure_running(&slot, idle)); });
-        new.block_on(async { assert!(ensure_running(&slot, idle)); });
-        assert_eq!(new.metrics().num_alive_tasks(), 1);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while old.metrics().num_alive_tasks() > 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
-        assert_eq!(old.metrics().num_alive_tasks(), 0, "never two monitors feeding the one state");
-    }
-
-    #[test]
-    fn a_new_monitor_proves_the_network_again() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::ZERO);
-        m.start_watching(t);
-        m.observe_network(net("en0|a"), t);
-        m.observe_success(t);
-        m.probing = true; // the old runtime ended mid-probe
-        let generation = m.generation;
-        m.start_watching(at(t, 300));
-        assert!(!m.settled(at(t, 300)), "nothing watched the network while no monitor ran");
-        assert!(m.observe_network(net("en0|a"), at(t, 301)), "the same network is read afresh");
-        assert_eq!(m.state, State::Connected);
-        assert!(m.generation > generation, "work begun before the gap counts as disrupted");
-        assert!(m.wants_probe(at(t, 301)), "a probe lost with the old runtime does not block new ones");
-    }
-
-    /// A process-wide "started" flag outlives the runtime its task ran on (the system
-    /// extension builds a new one in the same process for each start).
-    #[test]
-    fn no_process_flag_guards_a_runtime_task() {
-        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() { files(&path, out); } else if path.extension().is_some_and(|e| e == "rs") { out.push(path); }
-            }
-        }
-        let mut all = Vec::new();
-        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
-        let flag = regex::Regex::new(r"^\s*static \w+: .*\b(Once|AtomicBool)\b").unwrap();
-        let mut found = Vec::new();
-        for path in all {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let lines: Vec<&str> = text.lines().collect();
-            for (i, line) in lines.iter().enumerate() {
-                if !flag.is_match(line) { continue; }
-                let window = lines[i..lines.len().min(i + 12)].join("\n");
-                // A flag reset when its task is dropped (`live::policies_changed`) follows the runtime.
-                if (window.contains("tokio::spawn(") || window.contains(".spawn(async")) && !window.contains("impl Drop") {
-                    found.push(format!("{}:{}", path.display(), i + 1));
-                }
-            }
-        }
-        assert!(found.is_empty(), "keep the task's own handle (netstate::ensure_running): {found:?}");
-    }
-
-    fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
-    const NET: Option<Option<String>> = None;
-    fn net(sig: &str) -> Option<Option<String>> { Some(Some(sig.to_string())) }
-
-    #[test]
-    fn physical_dns_changes_advance_the_same_network_identity() {
-        let mut network = crate::policy::PhysicalNetwork { interface: "en0".into(), router: Some("192.0.2.1".parse().unwrap()),
-            dns: vec!["192.0.2.2".parse().unwrap(), "192.0.2.3".parse().unwrap()], ..Default::default() };
-        let before = signature(&network);
-        network.dns.reverse();
-        assert_eq!(signature(&network),before,"resolver enumeration order is not a network change");
-        network.dns = vec!["192.0.2.4".parse().unwrap()];
-        assert_ne!(signature(&network),before);
-    }
-
-    #[test]
-    fn work_waits_for_the_monitors_first_reading() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::ZERO);
-        m.expected = true;
-        assert!(!m.settled(t), "health checks must not run before the network is read");
-        assert!(m.settled(at(t, SETTLE.as_secs())), "an unreadable store must not stop updates for good");
-        m.observe_network(net("en0|a"), t);
-        assert!(!m.settled(t));
-        m.observe_success(t);
-        assert!(m.settled(t));
-    }
-
-    #[test]
-    fn a_network_is_proven_before_it_counts_and_settles_without_proof_after_a_minute() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::ZERO);
-        assert_eq!(m.state, State::Unknown);
-        assert!(m.settled(t), "without the monitor nothing waits");
-        assert!(m.observe_network(net("en0|a"), t));
-        assert_eq!(m.state, State::Connected);
-        assert!(!m.settled(at(t, 5)));
-        assert!(m.wants_probe(t));
-        assert!(m.observe_success(at(t, 1)));
-        assert_eq!(m.state, State::Online);
-        assert!(m.settled(at(t, 1)));
-        let g = m.generation;
-        assert!(!m.observe_network(net("en0|a"), at(t, 2)), "the same reading changes nothing");
-        assert_eq!(m.generation, g);
-        // Another router: a new network that has to prove itself again.
-        assert!(m.observe_network(net("en0|b"), at(t, 3)));
-        assert_eq!((m.state, m.generation), (State::Connected, g + 1));
-        assert!(!m.settled(at(t, 30)));
-        assert!(m.settled(at(t, 3 + SETTLE.as_secs())), "a network that blocks the probes must not stop updates for good");
-    }
-
-    #[test]
-    fn no_router_is_offline_and_an_unreadable_store_changes_nothing() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::ZERO);
-        m.observe_network(net("en0|a"), t);
-        m.observe_success(t);
-        assert!(!m.observe_network(NET, at(t, 1)), "unknown is not gone");
-        assert_eq!(m.state, State::Online);
-        assert!(m.observe_network(Some(None), at(t, 2)));
-        assert_eq!(m.state, State::Offline);
-        assert!(!m.settled(at(t, 600)), "offline never settles");
-        assert!(!m.observe_success(at(t, 3)), "a success without a network proves nothing new");
-        assert!(m.observe_network(net("en0|a"), at(t, 4)));
-        assert_eq!(m.state, State::Connected);
-    }
-
-    #[test]
-    fn a_wake_starts_a_generation_that_must_be_proven_and_the_same_network_does_not_start_another() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::from_secs(100));
-        m.observe_network(net("en0|a"), t);
-        m.observe_success(t);
-        let g = m.generation;
-        assert!(!m.observe_clock(Duration::from_secs(105), at(t, 1)), "a few seconds is not a sleep");
-        assert!(m.observe_clock(Duration::from_secs(3700), at(t, 2)));
-        assert_eq!((m.state, m.generation), (State::Connected, g + 1));
-        assert!(!m.settled(at(t, 3)));
-        // The store reports the same network after the wake: still this generation.
-        m.observe_network(net("en0|a"), at(t, 3));
-        assert_eq!((m.state, m.generation), (State::Connected, g + 1));
-        assert!(m.observe_success(at(t, 4)));
-        assert_eq!(m.state, State::Online);
-        // Without the monitor (the CLI, tests) a wake changes nothing.
-        let mut idle = Machine::new(t, Duration::ZERO);
-        idle.observe_clock(Duration::from_secs(3600), t);
-        assert_eq!(idle.state, State::Unknown);
-    }
-
-    #[test]
-    fn probes_back_off_and_only_one_runs_at_a_time() {
-        let t = Instant::now();
-        let mut m = Machine::new(t, Duration::ZERO);
-        m.observe_network(net("en0|a"), t);
-        assert!(m.wants_probe(t));
-        m.probing = true;
-        assert!(!m.wants_probe(t));
-        m.probe_failed(t);
-        assert!(!m.wants_probe(at(t, 1)));
-        assert!(m.wants_probe(at(t, 2)));
-        for _ in 0..10 { m.probe_failed(t); }
-        assert!(!m.wants_probe(at(t, 14)));
-        assert!(m.wants_probe(at(t, 15)), "the wait stops growing at 15 s");
-    }
-
-    #[test]
-    fn only_public_addresses_prove_the_network() {
-        for private in ["127.0.0.1", "192.168.1.1", "10.0.0.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "198.18.0.1", "::1", "fe80::1", "fd00::1"] {
-            assert!(!is_public(private.parse().unwrap()), "{private}");
-        }
-        for public in ["1.1.1.1", "223.5.5.5", "2606:4700::1111"] { assert!(is_public(public.parse().unwrap()), "{public}"); }
-    }
-
-    #[test]
-    fn errors_that_name_this_macs_own_network_are_the_networks() {
-        let local = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable)).context("connect to x:443");
-        assert!(local_network_error(&local));
-        let refused = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
-        assert!(!local_network_error(&refused), "a server that refuses is the server's problem");
-        let tagged = Attempt { generation: 0, settled: false }.tag(anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::FetchTimeout, "timed out")));
-        assert!(is_network(&tagged), "the network's mark wins over the code closer to the failure");
-        assert_eq!(crate::problem::Failure::of(&tagged).code, crate::problem::Code::NetworkNotReady);
-    }
-
-    #[test]
-    fn time_asleep_never_goes_back() {
-        let a = asleep_so_far();
-        assert!(asleep_so_far() + Duration::from_millis(1) >= a);
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(100)), None);
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(105)), None);
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(3700)), Some(Duration::from_secs(3600)));
-        assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(50)), None);
-    }
-}
+mod tests;
