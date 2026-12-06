@@ -113,16 +113,22 @@ final class Core {
         }
     }
 
-    private(set) var state: State = .stopped
+    private(set) var state: State = .stopped {
+        didSet { if oldValue == .running, state != .running { coreLeftRunning() } }
+    }
     var groups: [PolicyGroup] = []
     var networkHealth = NetworkHealth()
     var networkHealthChecking = false
-    var networkHealthTask: Task<Void, Never>?
-    var networkHealthRevision = UUID()
     var networkHealthSleeping = false
     /// The core's account of the network at the last reading (`netstate`), while it runs.
     var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?
+    /// The core's network path and verdict at the last reading; nil without one.
+    var corePath: CoreNetworkPath?
+    /// What a network reading led to. Tests record it here instead of running takeover
+    /// recovery or the guard's recheck.
+    enum NetworkReaction: Equatable { case newGeneration, recovered }
+    var networkReactionOverride: ((NetworkReaction) -> Void)?
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?
     /// The notice that the network is unavailable is out (after its grace period).
@@ -130,8 +136,6 @@ final class Core {
     var networkNoticeTask: Task<Void, Never>?
     /// Tests set the grace period (`NetworkNoticeGrace`) instead of waiting for it.
     var networkNoticeGraceOverride: Double?
-    var networkHealthEligible: Bool { attachment == nil }
-    var networkHealthProxy: String? { state == .running ? (runningSummary ?? summary).httpListen : nil }
     /// Logs, connections and traffic samples. Kept apart from `Core`'s own
     /// publisher so pages that do not show them are not redrawn on every sample.
     let live = LiveFeed()
@@ -1188,7 +1192,6 @@ final class Core {
 
     /// Synchronous stop used when the app quits, so the child never outlives it.
     func stopForQuit() {
-        stopNetworkHealthMonitoring()
         if let attachment {
             defaults.removePersistentDomain(forName: attachment.preferenceDomain)
             pollTask?.cancel()
@@ -1514,6 +1517,7 @@ final class Core {
         let decoder = JSONDecoder()
         switch frame.event {
         case "connectivity":
+            if let event = try? decoder.decode(CoreConnectivityEvent.self, from: data) { receiveCoreNetworkEvent(event) }
             await refreshCoreNetwork(api)
         case "notification":
             if let note = try ScriptNotification.decode(frame) { receiveScriptNotification(note) }

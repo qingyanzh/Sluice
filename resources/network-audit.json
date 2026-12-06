@@ -2261,25 +2261,11 @@
           "9fd8127e3fbc0f7c93ca1e64253f3e9e82e1ff26cf800f2658837e1273f5b878"
         ],
         [
-          "async",
-          "startNetworkHealthMonitoring",
-          "networkHealthTask = Task { [weak self] in",
-          1,
-          "5f0235f3a1e472252b98248826b45e6872087c96d1bd5acc57e3b4b3b5535b88"
-        ],
-        [
           "network-read",
           "hasPrimaryNetworkService",
           "return await SystemProxy.hasPrimaryService()",
           1,
           "537bc3bd3700e0c48df8f878fa7c1cdf541ba6eb7f447212bee65881242a09fb"
-        ],
-        [
-          "network-request",
-          "check",
-          "let (bytes, response) = try await session.bytes(for: request)",
-          1,
-          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
         ]
       ]
     },
@@ -3164,7 +3150,7 @@
           "observeNetworkChanges",
           "DispatchQueue.main.async { [weak self] in",
           1,
-          "a3a1be34e482373d93db037dce3259ee41eb071c16446753b6fb6634c32769e9"
+          "cdedd76a8e6cbfeb8ab6a78c129bc21f6b7f1d8163ac81c36484835d5930e8dd"
         ],
         [
           "callback",
@@ -3192,7 +3178,7 @@
           "observeNetworkChanges",
           "monitor.pathUpdateHandler = { [weak self] path in",
           1,
-          "70133c1c1295648c67614a61b254a0d243dc5854694b8f769c23ae3d0f9a8aeb"
+          "7cda60c8e49046dc4efb7e29495941ece78001dd65d6dfd698321ab777d0338f"
         ],
         [
           "callback",
@@ -4547,30 +4533,37 @@
         [
           "async",
           "probe_once",
-          "attempts.spawn(async move { tokio::time::timeout(PROBE_TIMEOUT, crate::util::connect_tcp(host, 443)).await.is_ok_and(|r| r.is_ok()) });",
+          "attempts.spawn(async move {",
           1,
-          "8517a1da7cf383beed05e8653f305dbfacb62f77a372154be391006241bf4b63"
+          "4ae5038e004751e072df1a3b054f6b62b0cf66c8ada1151a178f6a72b7b82675"
         ],
         [
           "async",
-          "watch",
-          "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
-          1,
-          "211c69e926a4db02b3f753bd1155aae06aeb0e9f7c364623760eab4cf8c53391"
-        ],
-        [
-          "async",
-          "watch",
+          "start_probes",
           "tokio::spawn(async move {",
           1,
-          "299098555967a118be2a23acde0035d8989cabb83b6b1160736489c4de66b2b4"
+          "b098b02bce102b7e838b26045a035b53176662a2102603e6609f9ddf5508017a"
         ],
         [
-          "network-read",
-          "watch",
-          "let reading = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().map(|n| signature(&n))).await.ok().flatten();",
+          "async",
+          "start_probes",
+          "tokio::spawn(async move {",
           1,
-          "d871314a7acd3e590541f287bbc11d5d7d07c953c2d391a2ee9eff1380445639"
+          "db36ed221d6eb1bfc8f6dc503f66da34c2d4bc200e58f875bbb268ba29895e6d"
+        ],
+        [
+          "async",
+          "start_probes",
+          "tokio::spawn(async move {",
+          1,
+          "e826f4d87993d0f9d7694dc7711113d57f25c528341855b838bb2ca555b1dea3"
+        ],
+        [
+          "async",
+          "watch",
+          "let network = tokio::task::spawn_blocking(crate::policy::read_physical_network).await.ok().flatten();",
+          1,
+          "736a80994e4f48658674779150a4c6f2f10ecfda64be26ce603d30a6cc33c9e0"
         ]
       ]
     },
@@ -5152,7 +5145,7 @@
           "open_udp_v5",
           "tokio::spawn(async move {",
           1,
-          "95736436e9bd44b78b0333e36fe174d33b8ea1f9f818ce57869dbfcba1dd646d"
+          "a055598b7db572349fdf53fa6caccc7c89c245c9906fda4a02cbc13f9102a541"
         ],
         [
           "async",
@@ -5166,7 +5159,7 @@
           "open_udp_v5",
           "tokio::spawn(crate::util::with_binding(crate::util::binding(), async move {",
           1,
-          "57d2cf9dbc55bbb0e5b1caaf46176bec95bcfdee315bc5d5932bcdfcda319626"
+          "4ae151bf37c1c951c859b9014dcee1ead25c6fa5ca9485d11e648136caa000ff"
         ]
       ]
     },
@@ -5679,14 +5672,14 @@
           "direct_with_lookup",
           "tokio::spawn(async move {",
           1,
-          "ff82bb52c4a29b751bbf413ac359c32f45b0a0919a57c91a8a7388f510642335"
+          "ba42f414e4155f4130adaf54750b87d065463ff93f27ad3b40effaf295f10013"
         ],
         [
           "async",
           "direct_with_lookup",
           "tokio::spawn(crate::dns::privacy::inherit(crate::util::with_binding(binding, async move {",
           1,
-          "b0460e84c7be0efeb0fa56a43b3a88a0dfb1f296cbc15a0fbe0184d5487bb386"
+          "a5b21c40261e5ef663895219850f384d0b13a3bf19ea8c6de58230a3881a7379"
         ],
         [
           "async",

@@ -224,7 +224,7 @@ pub fn default_interface() -> Result<String> {
     let out = sh("route", &["-n", "get", "default"])?;
     out.lines()
         .find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
-        .ok_or_else(|| anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::NetworkNotReady, "no default route; are you online?")))
+        .ok_or_else(|| anyhow::Error::new(crate::problem::Cause::new(crate::problem::Code::TunNoDefaultRoute, "no default route; are you online?")))
 }
 
 pub fn if_index(name: &str) -> Option<NonZeroU32> {

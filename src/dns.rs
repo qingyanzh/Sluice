@@ -503,11 +503,20 @@ fn bootstrapping() -> bool {
 
 /// A and AAAA records for `name` from `servers` only (a DIRECT policy's own interface DNS).
 pub async fn lookup_via(name: &str, servers: &[SocketAddr]) -> Result<Vec<IpAddr>> {
+    lookup_for(name, servers, privacy::Cause::new("config", "dns-follow-interface")).await
+}
+
+/// `netstate`'s web-login check: the physical network's own DNS servers, never Sluice's.
+pub(crate) async fn lookup_physical(name: &str, servers: &[SocketAddr]) -> Result<Vec<IpAddr>> {
+    lookup_for(name, servers, privacy::Cause::new("purpose", "network_check")).await
+}
+
+async fn lookup_for(name: &str, servers: &[SocketAddr], cause: privacy::Cause) -> Result<Vec<IpAddr>> {
     let mut ips = Vec::new();
     let types: &[u16] = if resolver().ipv6_enabled() { &[TYPE_A, TYPE_AAAA] } else { &[TYPE_A] };
     for &qtype in types {
         let (id, query) = build_query(name, qtype)?;
-        if let Ok(reply) = privacy::because(privacy::Cause::new("config", "dns-follow-interface"), exchange(&query, servers)).await {
+        if let Ok(reply) = privacy::because(cause.clone(), exchange(&query, servers)).await {
             if be16(&reply, 0) == Some(id) { ips.extend(answer_ips(&reply)); }
         }
     }
@@ -539,6 +548,7 @@ async fn udp_exchange(query: &[u8], server: &SocketAddr) -> std::io::Result<Vec<
         let (n, from) = sock.recv_from(&mut buf).await?;
         // Shorter than a DNS header is noise (and would compare stale buffer bytes as the ID).
         if n >= 12 && from == *server && buf[..2] == id && same_question(&wire, &buf[..n]) {
+            crate::util::note_udp_reply(server);
             buf.truncate(n);
             buf[..2].copy_from_slice(&query[..2]);
             return Ok(buf);
@@ -781,6 +791,7 @@ async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
     let endpoint =
         quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?;
     let conn = endpoint.connect_with(config, addr, host)?.await.context("QUIC handshake")?;
+    crate::util::note_udp_reply(&conn.remote_address());
     let (mut tx, mut rx) = conn.open_bi().await?;
     let mut framed = (msg.len() as u16).to_be_bytes().to_vec();
     framed.extend_from_slice(msg);
@@ -821,6 +832,7 @@ async fn doh3_exchange(host: &str, port: u16, path: &str, msg: &[u8]) -> Result<
     let endpoint =
         quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?;
     let conn = endpoint.connect_with(config, addr, host)?.await.context("QUIC handshake")?;
+    crate::util::note_udp_reply(&conn.remote_address());
     let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await?;
     let driver = tokio::spawn(async move { let _ = driver.wait_idle().await; });
     let result = async {

@@ -260,3 +260,35 @@ async fn k1_real_socket_successes_are_counted_and_timed() {
     assert_eq!(q["verdict"], "ok");
     assert!(q["connect_ms"].as_f64().unwrap() < 300.0);
 }
+
+/// The exit layer reads only the fallback route's node: another group's broken node is that
+/// group's evidence, never the path's (`netstate`, "非兜底分组的节点坏").
+#[tokio::test]
+async fn exit_layer_reads_only_the_fallback_node() {
+    use crate::stats::quality::ExitOutcome;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let core = core(&format!("[Proxy]\nA=socks5,127.0.0.1,{port}\nB=socks5,127.0.0.1,{port}\nC=direct\n[Proxy Group]\nMain=select,A,C\nOther=select,B\n[Rule]\nIP-CIDR,127.0.0.2/32,Other,no-resolve\nFINAL,Main\n"));
+    let router = core.handle.current();
+    let since = crate::stats::quality::now();
+    for _ in 0..3 {
+        assert!(router.dispatch_with(&Target::new("127.0.0.2", 443), &ConnInfo::default()).await.is_err());
+    }
+    let reading = router.exit_reading(since);
+    assert_eq!((reading.node.as_deref(), reading.outcome), (Some("A"), ExitOutcome::Unknown), "B's failures are Other's, not the path's");
+    for _ in 0..2 {
+        assert!(router.dispatch_with(&Target::new("127.0.0.1", 443), &ConnInfo::default()).await.is_err());
+    }
+    let reading = router.exit_reading(since);
+    assert_eq!(reading.node.as_deref(), Some("A"));
+    assert!(matches!(reading.outcome, ExitOutcome::Failing(_)), "{reading:?}");
+    assert_eq!(router.exit_reading(crate::stats::quality::now()).outcome, ExitOutcome::Unknown, "a new network voids the old evidence");
+    // Switching the node: the new node's own evidence, none yet; DIRECT is the internet layer's.
+    router.select("Main", "C").unwrap();
+    assert_eq!(router.exit_reading(since).outcome, ExitOutcome::Forwarding);
+    assert!(!router.checks_exit("C"));
+    router.select("Main", "A").unwrap();
+    router.set_mode(crate::router::Mode::Direct);
+    assert_eq!(router.exit_reading(since).node.as_deref(), Some("DIRECT"));
+}
