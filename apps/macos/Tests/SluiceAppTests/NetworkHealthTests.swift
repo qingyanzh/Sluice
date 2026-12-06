@@ -12,21 +12,22 @@ final class NetworkHealthTests: XCTestCase {
         health.receive(success: false)
         XCTAssertEqual(health.phase, .unavailable)
         XCTAssertTrue(health.needsAttention)
-        XCTAssertTrue(health.receive(success: true))
+        health.receive(success: true)
         XCTAssertEqual(health.phase, .available)
         XCTAssertEqual(health.failures, 0)
-        XCTAssertFalse(health.receive(success: true), "only the transition is a recovery")
     }
 
     func testLinkRestorationWaitsForAnActualProbe() {
         var health = NetworkHealth()
         health.physicalPath(false)
         XCTAssertEqual(health.phase, .disconnected)
-        XCTAssertFalse(health.receive(success: true), "an old probe cannot override a disconnected path")
+        health.receive(success: true)
+        XCTAssertEqual(health.phase, .disconnected, "an old probe cannot override a disconnected path")
         health.physicalPath(true)
         XCTAssertEqual(health.phase, .recovering)
         XCTAssertTrue(health.needsAttention)
-        XCTAssertTrue(health.receive(success: true))
+        health.receive(success: true)
+        XCTAssertEqual(health.phase, .available)
     }
 
     func testUnusedInterfaceCannotDeclareWorkingNetworkDisconnected() {

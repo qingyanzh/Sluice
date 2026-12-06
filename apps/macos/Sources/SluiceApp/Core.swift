@@ -123,6 +123,12 @@ final class Core {
     /// The core's account of the network at the last reading (`netstate`), while it runs.
     var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?
+    /// The core's network path and verdict at the last reading; nil without one.
+    var corePath: CoreNetworkPath?
+    /// What a network reading led to. Tests record it here instead of running takeover
+    /// recovery or the guard's recheck.
+    enum NetworkReaction: Equatable { case newGeneration, recovered }
+    var networkReactionOverride: ((NetworkReaction) -> Void)?
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?
     /// The notice that the network is unavailable is out (after its grace period).
@@ -1514,6 +1520,7 @@ final class Core {
         let decoder = JSONDecoder()
         switch frame.event {
         case "connectivity":
+            if let event = try? decoder.decode(CoreConnectivityEvent.self, from: data) { receiveCoreNetworkEvent(event) }
             await refreshCoreNetwork(api)
         case "notification":
             if let note = try ScriptNotification.decode(frame) { receiveScriptNotification(note) }

@@ -2,6 +2,15 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-05：网络路径阶段 2a：应用读内核裁决（应用 L2，不改页面）
+
+- **做了什么**：按 `design-notes.md`“网络结论的归属”实现阶段 2 不碰页面的一半。Swift 解码 `path`（`/v1/status`、`connectivity` 事件、`POST /v1/network/check`）与 `connectivity.ready`；新建唯一呈现模型 `NetworkVerdictPresentation`（`Core.networkVerdict`），由裁决生成结论、证据、来源与严重度，停机与旧内核只给链路并标来源；
+  `NetworkHealth.phase` 在内核运行时只由裁决决定，出口失败不再算网络问题、不发网络通知；任何检测结果都不再触发接管恢复，只有内核代次变化触发；“重新检测”在内核运行时请内核重测；后台闸门读 `ready`。文案未变（`NetworkHealth.title` 原样），新模型的文字已加英文。取舍、偏离与 2b 的逐页交接清单写在设计节“阶段 2a 实现记录”。
+- **验证到**：`NetworkPathTests` 13 项
+  （契约、解码与新名称容错、裁决到结论、未证实时节点失败、停机与旧内核只给链路、节点失败不发网络通知、外网中断只通知一次且恢复不触发接管、只有新代次触发接管、任何检测结果不触发接管、停机交回链路、旧内核的阶段、源码检查）；
+  契约测试对删一行名称表报错，行为测试与源码检查对临时放回的“检测成功即调用 `networkEnvironmentChanged`”都报错。`scripts/ui/review.py` 渲染全部快照，没有图像变化。`swift build`、日常选定 `swift test`（971 项，构建本工作目录的内核后全部通过；构建前 `SubscriptionRenameTests` 因缺内核失败）、`checks.sh fast` 通过；网络清单里周期任务的改动已核对后用 `--record-reviewed` 记录。
+- **未验证**：没有连真实内核跑（不碰本机网络）；事件流里的 `path` 只经解码测试，没有在运行中的应用里看过；认证网络、外网中断的通知只在注入读数下测过。
+
 ## 2026-12-05：网络路径阶段 1：内核 `path`（内核 L3）
 
 - **做了什么**：按 `design-notes.md`“网络结论的归属”实现阶段 1。netstate 增加认证层（每代次一次、经物理网卡的明文 HTTP，识别跳转与改写）、外网层回退（`util` 第一跳失败与成功同处登记，两个目的地网络层失败加探测确认，任一第一跳恢复）、出口层（`Router::exit_reading` 只读兜底节点的 K1，空闲且被请求时经 `Checker::exit` 检测）与裁决；`/v1/status` 加 `path`，`connectivity` 事件在裁决或任一层变化时发，加 `ready`；`POST /v1/network/check`；名称表 `resources/network-path.txt`；
