@@ -327,7 +327,7 @@ struct SettingsSectionContent: View {
                         ApplicationVisibilitySettingsCard()
                     }
         case .features:
-            OptionalFeatureSettings()
+            ExtensionsSettings()
         case .desktop:
             SettingsGroup(title: "桌面卡片") {
                         DesktopCardsSettingsCard()
@@ -371,35 +371,7 @@ struct SettingsWindow: View {
 
     private var pane: SettingsWindowPane { SettingsWindowPane(rawValue: stored) ?? .general }
 
-    @State private var hovered: SettingsWindowPane?
     @FocusState private var searching: Bool
-    @Namespace private var selection
-
-    /// The main window's sidebar row: a bare symbol, the name, the shared selection.
-    private func row(_ item: SettingsWindowPane) -> some View {
-        let on = item == pane
-        return Button { withAnimation(DS.spring) { stored = item.rawValue } } label: {
-            HStack(spacing: 8) {
-                Image(systemName: item.icon)
-                    .font(DS.body)
-                    .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
-                    .frame(width: 20, height: 20)
-                Text(L(item.title)).font(on ? DS.navigationSelected : DS.navigation).foregroundStyle(DS.ink).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
-            .background {
-                if on { SidebarSelection().matchedGeometryEffect(id: "settings-selection", in: selection) }
-                else if hovered == item {
-                    Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? item : (hovered == item ? nil : hovered) } }
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
 
     private var listed: [SettingsWindowPane] {
         let words = query.trimmingCharacters(in: .whitespaces)
@@ -433,16 +405,23 @@ struct SettingsWindow: View {
                 .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 .padding(.horizontal, 12).padding(.bottom, 12)
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(listed, id: \.self) { row($0) }
-                        if listed.isEmpty {
-                            Text("没有匹配的设置").font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
-                        }
+                // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
+                // any Mac sidebar, Sluice's own rows and selection (docs/design-system.md 3.1).
+                SidebarList(selection: Binding(get: { pane }, set: { if let new = $0 { stored = new.rawValue } })) {
+                    ForEach(listed, id: \.self) { item in
+                        SidebarRow(icon: item.icon, title: item.title, on: item == pane)
+                            // The rows as wide as the search field above, as before the list
+                            // (the system list insets its rows more than the plain column did).
+                            .sidebarListRow(item, insets: EdgeInsets(top: 2, leading: -3, bottom: 2, trailing: -4))
                     }
-                    .padding(.horizontal, 12).padding(.bottom, 12)
+                    if listed.isEmpty {
+                        Text("没有匹配的设置").font(DS.body).foregroundStyle(DS.ink3)
+                            .padding(.leading, 12).selectionDisabled()
+                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    }
                 }
-                .scrollIndicators(.never)
+                // Rows start right under the search field, as they did.
+                .contentMargins(.top, 0, for: .scrollContent)
             }
             .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -493,7 +472,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
-        case .features: "账号切换、Token 用量等可选功能，需要时开启"
+        case .features: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }

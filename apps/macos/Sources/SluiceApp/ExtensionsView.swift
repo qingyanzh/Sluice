@@ -38,7 +38,7 @@ enum AccountTool: Hashable {
     }
 }
 
-/// The Extensions page's sections: the two account tools.
+/// 设置 → 扩展: the two account tools.
 enum ExtensionPage: Hashable { case chatGPT, claude }
 
 struct ExtensionsView: View {
@@ -59,32 +59,17 @@ struct ExtensionsView: View {
         _tokens = ObservedObject(wrappedValue: tokens ?? .shared)
     }
 
-    @available(macOS 26.1, *)
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
-        PageChoice(id: "accounts.tool", title: "账号工具", options: [(ExtensionPage.chatGPT, "ChatGPT"), (.claude, "Claude")],
-                   selection: $page, expanded: true, help: "ChatGPT 或 Claude 的账号与用量", symbol: "person.2")
-        if accountsFeature {
-            PageItem("accounts.card") { DesktopCardToolbarToggle(kind: .accounts) }
-        }
-    }
-
     var body: some View {
-        ScrollView { content }
-        .paneHeader {
-            if #available(macOS 26.1, *) {
-                // The title alone; which tool and the desktop card are toolbar items, as
-                // Finder's (docs/design-system.md 9.3).
-                PaneHeader(title: OptionalFeature.pageTitle(accounts: accountsFeature), inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-            // One row: which tool on the left, the desktop card on the right.
-            PaneHeader(title: OptionalFeature.pageTitle(accounts: accountsFeature),
-                       subtitle: OptionalFeature.pageSubtitle(accounts: accountsFeature, tokens: tokenFeature)) {
-                GlassSegmented(options: [(ExtensionPage.chatGPT, "ChatGPT", nil), (.claude, "Claude", nil)],
-                               selection: $page)
-                    .frame(width: 220).accessibilityLabel("账号工具")
-            } trailing: { if accountsFeature { DesktopCardToggle(kind: .accounts) } }
+        // 设置 → 扩展, under the feature switches: which tool, then its accounts and usage. The
+        // accounts desktop card is switched in 设置 → 菜单栏与桌面 with the other card.
+        VStack(alignment: .leading, spacing: DS.sectionGap) {
+            Picker("账号工具", selection: $page) {
+                Text("ChatGPT").tag(ExtensionPage.chatGPT)
+                Text("Claude").tag(ExtensionPage.claude)
             }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            .appHelp("ChatGPT 或 Claude 的账号与用量")
+            pages
         }
         .task {
             if accountsFeature && page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
@@ -110,8 +95,12 @@ struct ExtensionsView: View {
         .sheet(item: $renaming) { account in renameSheet(account) }
     }
 
-    /// Kept separate from the native scroll container for deterministic visual previews.
+    /// The tool's accounts and usage alone, with page margins (layout tests and previews).
     var content: some View {
+        pages.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
+    }
+
+    private var pages: some View {
         // The pages sit side by side as the switch reads, ChatGPT left of Claude, and slide
         // with its thumb (`DS.slide`), the same way in both directions.
         ZStack(alignment: .topLeading) {
@@ -123,8 +112,6 @@ struct ExtensionsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()
-        .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-        .pageScrollContent()
     }
 
     private var codexContent: some View {
@@ -252,5 +239,16 @@ struct ExtensionsView: View {
                 Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
             }
         }.fittedSheet(width: 440)
+    }
+}
+
+/// 设置 → 扩展: a switch for each optional feature, then the accounts and token usage of the
+/// features turned on (they had a main-window page until 2026-12-05, design-system.md 2).
+struct ExtensionsSettings: View {
+    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
+    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
+    var body: some View {
+        OptionalFeatureSettings()
+        if accountsFeature || tokenFeature { ExtensionsView() }
     }
 }

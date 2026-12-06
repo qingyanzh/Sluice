@@ -2,6 +2,21 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-06：侧栏配置块改读网络裁决（网络裁决 2b 的第一页，界面 L1）
+
+- **改动**：配置块状态行改由 `ProfileStatus` 从 `NetworkVerdictPresentation` 生成：第 1–3 层失败写 `waitingTitle`（提醒色圆点），出口失败写红色“出口异常”（只有这几个字红），其余写内核状态；来源不是内核时（停机的系统报告）写“已停止 · 等待联网”并去掉配置类型（用户 12-06 看对比后定），提示与读屏注明“系统报告，Sluice 未运行”，出口失败时提示与读屏带节点与原因。颜色取 `Verdict`，判定色登记表删去 `ProfileSwitcher.swift` 一行。
+- **验证到**：`ProfileStatusTests` 3 项（各层、正常与确认中、停机）、`NetworkVerdictOwnerTests`、`NetworkPathTests`、`DesignTokenLintTests` 通过；六种状态前后对比为离屏渲染真实 `ProfileStatusLine`（`compare/migrate-profile-status.png`）。
+- **没验证**：真实窗口里的这几种网络状态（虚拟机附着模式造不出断网、认证与出口失败）；之前一列按旧代码的文字与颜色重建，不是旧版本截图。
+
+## 2026-12-06：主窗口结构迁移第一阶段：侧栏与窗口（界面 L2）
+
+- **改动**：侧栏改系统 `List(.sidebar)` 三组（`SidebarList`、`SidebarRow`，设置窗口共用）；“高级”组首次折叠、记住、跳入自动展开；`SidebarTableHighlight` 关掉表格选中底（6.3 登记，`SidebarTableTests` 守住），选中时 `scrollTo`，图标 `accessibilityHidden`，失焦竖条变灰；⌘1–⌘7。
+- **改动（窗口）**：删 `AdvancedConfigWindow.swift`，六页在主窗口；`.extensions` 页删除，账号与 Token 用量进设置 → 扩展，`sluice://open/extensions`、桌面卡片“管理账号…”、提示的账号动作都开设置 → 扩展。
+- **外观校正**：系统组标题比行左 18 pt，补 16 pt（差 2 pt，间距格只许 4 的倍数）；设置侧栏行宽与起点按原样。第一组比原来高 6–9 pt，第三组持平（系统组标题边距，实验已记）。
+- **验证到**：`swift build`；日常选定测试仅快照（预期）与 `SubscriptionRenameTests` 一项失败，后者在 `6c12b0e` 同样失败（待办 20）；`SidebarTableTests` 3 项等通过；`review.py` 只侧栏、设置、扩展、配置页“高级”字样有变化，已核对接受。
+- **虚拟机实窗**（sluice-test 附着模式，CGEvent 键鼠）：点击、↓ 停在组末、⌘3、⌘K 点“脚本”跳进折叠组（展开、选中、主窗口带本页工具栏）、点组标题折叠展开、Tab、失焦、设置窗口点击后 ↓↓（改动前无键盘导航）、浅深色、900 与 1280 宽。图在 `experiments/sidebar-list/compare/migrate-*.png`。
+- **没验证**：⌘K 打字（合成按键进不了面板输入框，改动前同样）；跳入后方向键接着走（焦点不在列表，只由单元测试查选中行）；VoiceOver、减少透明度与增强对比度；`sluice://` 实际打开；窗口在静止指针下移动后行的悬停底残留到下次移动指针（见过两次，未查）。
+
 ## 2026-12-05：网络路径阶段 3：删除应用旧探测（应用 L2，不改页面）
 
 - **做了什么**：按 `design-notes.md`“网络结论的归属”实现阶段 3。删除 `NetworkHealthProbe` 与周期任务（`startNetworkHealthMonitoring` 等）以及相关状态，应用不再发任何网络健康类请求；没有内核时只显示 NWPath 链路并标“系统报告，Sluice 未运行”，后台闸门停机时维持 NWPath 加唤醒延迟；内核离开运行状态时由 `Core.coreLeftRunning` 一处清掉内核读数（原先藏在探测循环里）。

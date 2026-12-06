@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, logs, dns, profile, extensions
+    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, logs, dns, profile
     var id: String { rawValue }
 
     var title: String {
@@ -23,7 +23,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "日志"
         case .dns: "DNS"
         case .profile: "配置"
-        case .extensions: OptionalFeature.pageTitle(accounts: OptionalFeature.accounts.isOn())
         case .egressGuard: "出口守护"
         case .service: "代理服务"
         }
@@ -45,7 +44,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "doc.text"
         case .dns: "network"
         case .profile: "curlybraces.square"
-        case .extensions: "person.2.circle"
         case .egressGuard: "lock.shield"
         case .service: "point.3.filled.connected.trianglepath.dotted"
         }
@@ -68,32 +66,29 @@ enum Pane: String, CaseIterable, Identifiable {
         case .logs: "内核输出"
         case .dns: "DNS 服务器、静态域名与 DNS 规则"
         case .profile: ""
-        case .extensions: OptionalFeature.pageSubtitle(accounts: OptionalFeature.accounts.isOn(), tokens: OptionalFeature.tokenUsage.isOn())
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
         case .service: "本机与局域网设备怎样连到 Sluice"
         }
     }
 
-    /// The main window's sidebar holds the places people go every day, in three named blocks:
-    /// watch what happens (概览); route it (代理); tools beside the proxy (扩展). The
-    /// profile page is entered from the profile switcher. What is set up once per profile and then
-    /// rarely touched (`advanced`) lives in its own 高级配置 window, opened from the bottom rows.
-    static let sections: [(String?, [Pane])] = [
+    /// The main window's sidebar, in three named groups by how often people go there
+    /// (docs/design-system.md 3.1): watch what happens (概览), route it (代理), and what a profile
+    /// sets up once and rarely touches (高级, collapsible). The profile page is entered from the
+    /// profile switcher above the list, 设置 from the row below it.
+    static let sections: [(String, [Pane])] = [
         ("概览", [.activity, .requests, .logs]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
         ("代理", [.policy, .nodes, .rule, .egressGuard]),
-        ("扩展", [.extensions]),
+        ("高级", advanced),
     ]
-    /// Whether the page exists now: the 扩展 page only while an optional feature is on.
-    var isAvailable: Bool { self != .extensions || OptionalFeature.anyOn() }
-    /// The sidebar order of the pages that exist now (⌘1…⌘9, the command palette).
-    static var available: [Pane] { ordered.filter(\.isAvailable) }
-    /// Pages of the 高级配置 window, in its sidebar order.
+    /// The collapsible group, in the order of the former 高级配置 window.
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
+    /// The pages with ⌘1…⌘7: the two groups above 高级, in sidebar order.
+    static let numbered: [Pane] = sections.filter { $0.0 != "高级" }.flatMap(\.1)
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
-    /// Sidebar order, which is also the ⌘1…⌘9 order; then the profile page (from the switcher).
-    static let ordered: [Pane] = sections.flatMap(\.1) + advanced + [.profile, pinned]
+    /// Sidebar order; then the profile page (from the switcher) and settings.
+    static let ordered: [Pane] = sections.flatMap(\.1) + [.profile, pinned]
 }
 
 /// Outbound modes, in display order.
@@ -123,18 +118,20 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The sidebar sits on the page colour with no divider, so it reads as part of the
-/// window rather than a separate panel. Selection is a white pill that slides.
+/// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
+/// 3.1): the system gives keyboard navigation, the collapsible 高级 group and accessibility; the
+/// rows and the selection keep the look the user kept (2f16c95, design-system.md 7). The profile
+/// switcher above and the takeover switches and settings below stay put while the list scrolls.
 struct Sidebar: View {
-    // Read so the list follows 设置 → 扩展.
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.colorScheme) private var colorScheme
     @Binding var pane: Pane?
     /// The profile switcher's guard for unsaved text; nil hides the switcher.
     var draft: ConfigDraft?
-    @Namespace private var ns
+    /// Collapsed until opened once; then as the user left it (design-system.md 3.6).
+    @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = false
+    static let advancedExpandedKey = "sidebar.advancedExpanded"
+    @State private var settingsHovered = false
+    @State private var panelHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -144,35 +141,20 @@ struct Sidebar: View {
                 ProfileSwitcher(draft: draft, pane: $pane)
                     .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
             }
-            // The system sidebar list (native glass sidebar, collapsing, resizing), with Sluice's
-            // own rows: same icons, type, spacing and sliding selection pill as before.
-            List {
-                ForEach(Pane.sections.map { ($0.0, $0.1.filter(\.isAvailable)) }.filter { !$0.1.isEmpty }, id: \.1) { title, panes in
-                    ForEach(panes) { p in
-                        // A group's title sits on top of its first row rather than in a system
-                        // section header: the list keeps a minimum height and a gap for those
-                        // that is larger than the sidebar needs.
-                        VStack(alignment: .leading, spacing: 4) {
-                            if let title, p == panes.first {
-                                Text(L(title)).font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
-                                    .padding(.leading, 12).padding(.top, DS.sidebarGroupGap)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
-                            row(p)
-                        }
-                        .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+            SidebarList(selection: $pane) {
+                ForEach(Pane.sections, id: \.0) { title, panes in
+                    if panes == Pane.advanced {
+                        Section(isExpanded: $advancedExpanded) { rows(panes) } header: { SidebarHeader(title: title) }
+                    } else {
+                        Section { rows(panes) } header: { SidebarHeader(title: title) }
                     }
                 }
             }
-            .listStyle(.sidebar)
-            .environment(\.defaultMinListHeaderHeight, 0)
-            // Title rows are only as tall as their text; navigation rows set their own height.
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
-            // A short window scrolls the list; the indicator shows there is more below.
-            .scrollIndicators(.automatic)
+            // A page in the collapsed group is never hidden: a jump there (⌘K, a link, another
+            // page) opens the group first, so the list can select and show its row.
+            .onChange(of: pane, initial: true) { _, new in
+                if let new, Pane.advanced.contains(new), !advancedExpanded { advancedExpanded = true }
+            }
             // The takeover switches belong to the whole window: at the foot of the sidebar, the
             // same place on every page (docs/design-system.md 3, user decision 2026-12-04).
             if SidebarTakeover.shown {
@@ -181,32 +163,8 @@ struct Sidebar: View {
             }
             // The pages scroll above; the windows below stay put, set off by a hairline.
             Divider().opacity(0.5).padding(.horizontal, 16)
-            // The panel window is a labelled row like the pages above it, then settings; the
-            // same gap between rows as the list.
             VStack(spacing: 2) {
-                Button { openWindow(id: "advanced") } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(DS.body)
-                            .foregroundStyle(DS.ink.opacity(0.78))
-                            .frame(width: 20, height: 20)
-                        Text("高级配置").font(DS.navigation).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.forward.square").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
-                    }
-                    .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
-                    .background {
-                        if advancedHovered {
-                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableStyle())
-                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { advancedHovered = inside } }
-                .actionHelp("高级配置", detail: "规则集、模块、脚本、重写与解密、DNS 和代理服务，在单独的窗口里设置")
-                .accessibilityLabel("打开高级配置")
+                // The panel window goes in the next step of the migration (design-system.md 3.5).
                 Button { openWindow(id: "dashboard") } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "rectangle.split.3x1")
@@ -256,62 +214,173 @@ struct Sidebar: View {
             .padding(.leading, 16).padding(.trailing, 12).padding(.top, 8).padding(.bottom, 12)
         }
         .padding(.top, 4)
-        // The page's warm white washed over the sidebar glass, so the two read as one window.
         // The page tone washed thinly over the system's glass sidebar, so the two read as one window.
         .background(DS.sidebarWash.ignoresSafeArea())
     }
 
-    @State private var hovered: Pane?
-    @State private var panelHovered = false
-    @State private var advancedHovered = false
-    @State private var settingsHovered = false
-
-
-    private var aurora: Bool { (colorScheme == .dark) }
-    @Environment(\.colorScheme) private var scheme
-
-    private func row(_ p: Pane) -> some View {
-        let on = pane == p
-        return Button {
-            withAnimation(DS.spring) { pane = p }
-        } label: {
-            HStack(spacing: 8) {
-                SidebarGlyph(pane: p, on: on)
-                Text(p.title).font((on ? DS.navigationSelected : DS.navigation)).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(DS.ink)
-            .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
-            .background {
-                if on { SidebarSelection().matchedGeometryEffect(id: "selection", in: ns) }
-                else if hovered == p {
-                    Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                }
-            }
-            .contentShape(Rectangle())
+    private func rows(_ panes: [Pane]) -> some View {
+        ForEach(panes, id: \.self) { p in
+            SidebarRow(icon: p.icon, title: p.title, on: pane == p)
+                .appHelp(Pane.numbered.firstIndex(of: p).map { "\(p.title)  ⌘\($0 + 1)" } ?? p.title)
+                .sidebarListRow(p)
         }
-        .buttonStyle(PressableStyle())
-        .appHelp(p == .overview ? "设置  ⌘," : "\(p.title)  ⌘\((Pane.available.firstIndex(of: p) ?? 0) + 1)")
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? p : (hovered == p ? nil : hovered) } }
     }
 }
 
+/// The system sidebar list both windows' sidebars sit on (docs/design-system.md 3.1, "实验结论").
+/// Rows and the selection are Sluice's own (`SidebarRow`); the list behind them is the system's,
+/// so arrows, Tab, collapsing, the window's focus and VoiceOver work as in any Mac sidebar. The
+/// table's own selection highlight is turned off (`SidebarTableHighlight`), or it would draw the
+/// system's grey bar around Sluice's.
+struct SidebarList<Selection: Hashable, Content: View>: View {
+    @Binding var selection: Selection?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            List(selection: $selection) { content }
+                .listStyle(.sidebar)
+                .environment(\.defaultMinListHeaderHeight, 0)
+                // Header rows are only as tall as their text; navigation rows set their own height.
+                .environment(\.defaultMinListRowHeight, 0)
+                .scrollContentBackground(.hidden)
+                // A short window scrolls the list; the indicator shows there is more below.
+                .scrollIndicators(.automatic)
+                .background(SidebarTableHighlight())
+                .animation(DS.spring, value: selection)
+                // A page chosen from a menu, ⌘K or a link may be out of view (or in a group that
+                // only now opens): the table takes the selection only for a row it has made, so
+                // bring the row into view, again once the group has opened.
+                .onChange(of: selection, initial: true) { _, new in
+                    guard let new else { return }
+                    proxy.scrollTo(new)
+                    DispatchQueue.main.async { proxy.scrollTo(new) }
+                }
+        }
+    }
+}
+
+/// A sidebar group's title: the main window's 概览, 代理, 高级.
+struct SidebarHeader: View {
+    let title: String
+    var body: some View {
+        Text(title).font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
+            // Near where 2f16c95 put the titles, over the rows' icons (2 pt left of it, on the
+            // spacing grid): the system's section header starts 18 pt further left than its rows.
+            .padding(.leading, 16)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One sidebar row: a bare symbol, the name and, when selected, the lifted selection.
+struct SidebarRow: View {
+    @Environment(\.colorScheme) private var scheme
+    let icon: String
+    let title: String
+    let on: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Both styles draw bare symbols: the sidebar is for finding a page, and a column of
+            // coloured tiles would compete with the content. The current page takes the accent.
+            Image(systemName: icon)
+                .symbolVariant(on && scheme == .dark ? .fill : .none)
+                .font(DS.body)
+                .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
+                .frame(width: 20, height: 20)
+                // VoiceOver would read the symbol's own name ("Gauge With A Needle") first.
+                .accessibilityHidden(true)
+            Text(title).font(on ? DS.navigationSelected : DS.navigation).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(DS.ink)
+        .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
+        .background {
+            if on { SidebarSelection() }
+            else if hovering {
+                Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
+    }
+}
+
+extension View {
+    /// A row of `SidebarList`: selectable as `value`, with the sidebar's insets.
+    func sidebarListRow<Value: Hashable>(_ value: Value, insets: EdgeInsets = EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)) -> some View {
+        tag(value)
+            .id(value)
+            .listRowInsets(insets)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
+/// Turns off the selection highlight of the table behind a sidebar `List`, so only Sluice's own
+/// selection shows (registered in docs/design-system.md 6.3). AppKit's public
+/// `NSTableView.selectionHighlightStyle`, but which table backs the list is SwiftUI's own
+/// structure (macOS 27.2: `SwiftUIOutlineListView`); `SidebarTableTests` fails when it is gone.
+/// Exit: a public SwiftUI way to not draw a list's selection, or the user accepting the system's.
+struct SidebarTableHighlight: NSViewRepresentable {
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.apply() }
+
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+        override func layout() {
+            super.layout()
+            apply()
+        }
+        func apply() {
+            guard let table = SidebarTableHighlight.table(behind: self), table.selectionHighlightStyle != .none else { return }
+            table.selectionHighlightStyle = .none
+        }
+    }
+
+    /// The table whose scroll view lies under `marker` (the list's background): the window has
+    /// other tables (logs, requests), so the first one found is not enough.
+    static func table(behind marker: NSView) -> NSTableView? {
+        guard let window = marker.window, let root = window.contentView?.superview ?? window.contentView else { return nil }
+        let center = marker.convert(NSPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
+        var found: NSTableView?
+        func walk(_ view: NSView) {
+            guard found == nil else { return }
+            if let table = view as? NSTableView, let scroll = table.enclosingScrollView,
+               scroll.convert(scroll.bounds, to: nil).contains(center) {
+                found = table
+                return
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return found
+    }
+}
 
 /// The selected row of a sidebar, in the main window and the settings window alike: a soft lift
-/// (frosted in dark mode) with a short accent marker on its leading edge.
+/// (frosted in dark mode) with a short accent marker on its leading edge. The marker turns grey
+/// while the window is in the background, as the system's own selection loses its colour; the
+/// lift stays (user decision 2026-12-05, design-system.md 7).
 struct SidebarSelection: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.appearsActive) private var active
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
+        let marker = active ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.secondary)
         if scheme == .dark {
             shape.fill(Color.white.opacity(0.10))
                 .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 4) }
+                .overlay(alignment: .leading) { Capsule().fill(marker).frame(width: 3, height: 16).padding(.leading, 4) }
         } else {
             Color.clear
                 .wellSurface(DS.selectionOnPage, in: shape)
                 .overlay(shape.strokeBorder(DS.rimTop, lineWidth: 0.5))
-                .overlay(alignment: .leading) { Capsule().fill(DS.accentGradient).frame(width: 3, height: 16).padding(.leading, 4) }
+                .overlay(alignment: .leading) { Capsule().fill(marker).frame(width: 3, height: 16).padding(.leading, 4) }
                 .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
         }
     }
@@ -351,9 +420,6 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
-    private var featuresOn: Bool { accountsFeature || tokenFeature }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
     @State private var pageWidth: CGFloat = .infinity
@@ -422,7 +488,6 @@ struct MainView: View {
                 case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
-                case .extensions: if featuresOn { ExtensionsView() } else { ActivityView(pane: $pane, nodesIntent: $nodesIntent) }
                 case .egressGuard: EgressGuardPage()
                 case .service: ProxyServicePage()
                 }
@@ -433,8 +498,8 @@ struct MainView: View {
             Sidebar(pane: $pane, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
-                    // ⌘1…⌘9 jump to panes in sidebar order.
-                    ForEach(Array(Pane.available.prefix(9).enumerated()), id: \.element) { i, p in
+                    // ⌘1…⌘7 jump to the pages above 高级, in sidebar order (design-system.md 3.1).
+                    ForEach(Array(Pane.numbered.enumerated()), id: \.element) { i, p in
                         Button("") { withAnimation(DS.spring) { pane = p } }
                             .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
@@ -527,21 +592,14 @@ struct MainView: View {
             if new == .overview {
                 openWindow(id: "settings")
                 pane = old ?? .activity
-            } else if Pane.advanced.contains(new) {
-                UserDefaults.standard.set(new.rawValue, forKey: AdvancedConfigWindow.paneKey)
-                core.preferences.set(new.rawValue, forKey: AdvancedConfigWindow.paneKey)
-                openWindow(id: "advanced")
-                pane = old.flatMap { Pane.advanced.contains($0) ? nil : $0 } ?? .activity
             }
         }
         .background(WindowGlass(vivid: false))
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openWindow(id: "settings") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
-        .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenAdvanced)) { _ in openWindow(id: "advanced") }
         .onAppear {
             if let requested = core.requestedPane {
-                // A page switched off in 设置 → 扩展 stays closed, even when a notice asks for it.
-                if requested.isAvailable { pane = NodesPage.open(requested) }
+                pane = NodesPage.open(requested)
                 core.requestedPane = nil
             }
             core.refreshSystemProxy()
@@ -560,8 +618,7 @@ struct MainView: View {
         }
         .onChange(of: core.requestedPane) { _, requested in
             if let requested {
-                // A page switched off in 设置 → 扩展 stays closed, even when a notice asks for it.
-                if requested.isAvailable { pane = NodesPage.open(requested) }
+                pane = NodesPage.open(requested)
                 core.requestedPane = nil
             }
         }

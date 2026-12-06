@@ -138,7 +138,7 @@ struct RuleSetsView: View {
         .paneHeader {
             if #available(macOS 26.1, *) {
                 PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems, advanced: true))
+                    .modifier(PageToolbar(items: toolbarItems))
             } else {
                 PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
                     SearchField(prompt: L("搜索规则集"), text: $filter)

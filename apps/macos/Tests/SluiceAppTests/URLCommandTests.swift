@@ -9,6 +9,13 @@ final class URLCommandTests: XCTestCase {
         XCTAssertEqual(parse("SLUICE://open/EgressGuard"), .open(.egressGuard))
         XCTAssertEqual(parse("sluice://open"), .open(nil))
         XCTAssertEqual(parse("sluice://open/dashboard"), .dashboard)
+        // Old links keep working (docs/design-system.md 2): the advanced pages are main-window
+        // pages now, and the accounts moved to 设置 → 扩展.
+        for page: Pane in [.ruleSets, .modules, .scripts, .rewrite, .dns, .service] {
+            XCTAssertEqual(parse("sluice://open/\(page.rawValue)"), .open(page))
+        }
+        XCTAssertEqual(parse("sluice://open/ruleSets"), .open(.ruleSets))
+        XCTAssertEqual(parse("sluice://open/extensions"), .settings(.features))
         XCTAssertEqual(parse("sluice://system-proxy/on"), .systemProxy(true))
         XCTAssertEqual(parse("sluice://system-proxy/off"), .systemProxy(false))
         XCTAssertEqual(parse("sluice://system-proxy/toggle"), .systemProxy(nil))
@@ -45,6 +52,7 @@ final class URLCommandTests: XCTestCase {
     func testOnlyShowingAPageRunsWithoutAsking() {
         XCTAssertFalse(URLCommand.open(.policy).changesSomething)
         XCTAssertFalse(URLCommand.dashboard.changesSomething)
+        XCTAssertFalse(URLCommand.settings(.features).changesSomething)
         for command: URLCommand in [.systemProxy(false), .enhancedMode(nil), .mode(.direct), .profile("x"), .select(group: "g", option: "o"), .reload, .testAll, .updateSubscriptions] {
             XCTAssertTrue(command.changesSomething, "\(command)")
         }

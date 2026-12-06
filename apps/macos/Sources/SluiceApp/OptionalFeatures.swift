@@ -7,7 +7,7 @@ import SwiftUI
 ///   accounts desktop card, quota alerts and keeping Claude on the last chosen account.
 /// - `tokenUsage`: reading Codex and Claude Code logs for token usage.
 ///
-/// The 扩展 sidebar page (`Pane.extensions`) shows whichever is on.
+/// 设置 → 扩展 (`ExtensionsSettings`) shows the accounts and usage of whichever is on.
 enum OptionalFeature: String, CaseIterable, Identifiable {
     case accounts, tokenUsage
 
@@ -36,15 +36,6 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
     static let onByDefault = true
     func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: key) as? Bool ?? Self.onByDefault }
 
-    /// The 扩展 page's title and subtitle for the features on.
-    static func pageTitle(accounts: Bool) -> String { accounts ? "账号切换" : "Token 用量" }
-    static func pageSubtitle(accounts: Bool, tokens: Bool) -> String {
-        switch (accounts, tokens) {
-        case (true, true): "ChatGPT 与 Claude 的账号、额度和 Token 用量"
-        case (true, false): "ChatGPT 与 Claude 的账号与额度"
-        default: "Codex 与 Claude Code 的 Token 用量"
-        }
-    }
     static func anyOn(_ defaults: UserDefaults = .standard) -> Bool { allCases.contains { $0.isOn(defaults) } }
 }
 

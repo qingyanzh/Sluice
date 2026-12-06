@@ -18,7 +18,7 @@ struct E2ELaunch {
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
         "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
         "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
-        "guard": .egressGuard, "extensions": .extensions, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite, "service": .service,
+        "guard": .egressGuard, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite, "service": .service,
     ]
     nonisolated(unsafe) private static var termination: DispatchSourceSignal?
 
@@ -196,8 +196,6 @@ struct E2ELaunch {
                     return
                 }
                 if name == "window-flow" { NotificationCenter.default.post(name: .sluiceOpenFlow, object: nil) }
-                // "window-advanced+advanced.pane=dns" opens 高级配置 on a page.
-                if name == "window-advanced" { NotificationCenter.default.post(name: .sluiceOpenAdvanced, object: nil) }
                 if name == "window-settings" {
                     NSApp.activate(ignoringOtherApps: true)
                     NotificationCenter.default.post(name: .sluiceOpenSettings, object: nil)
@@ -225,6 +223,4 @@ extension Notification.Name {
     static let sluiceOpenSettings = Notification.Name("dev.sluice.openSettings")
     /// Asks the main window to open the reference flow window (E2E snapshots).
     static let sluiceOpenFlow = Notification.Name("dev.sluice.openFlow")
-    /// Asks the main window to open the 高级配置 window (E2E snapshots).
-    static let sluiceOpenAdvanced = Notification.Name("dev.sluice.openAdvanced")
 }

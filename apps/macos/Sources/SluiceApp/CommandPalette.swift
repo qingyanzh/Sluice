@@ -114,7 +114,7 @@ enum CommandPaletteModel {
                                       icon: "server.rack", keywords: "add node share link paste 添加 节点 链接", action: .addNodes(.node)))
         }
         // The subscriptions view lives on the nodes page but is still worth finding by name.
-        for pane in Pane.available + [.subscriptions] {
+        for pane in Pane.ordered + [.subscriptions] {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
                                       icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
         }
