@@ -31,7 +31,9 @@ final class E2ELaunchTests: XCTestCase {
     func testPaneAndEndpointValidation() throws {
         let launch = try XCTUnwrap(E2ELaunch.parse(arguments: arguments(), environment: environment))
         XCTAssertEqual(launch.port, 16270)
-        XCTAssertEqual(launch.pane, .requests)
+        // Requests live in the panel window: the main window shows activity, the panel 活动.
+        XCTAssertEqual(launch.pane, .activity)
+        XCTAssertEqual(E2ELaunch.panelViews[launch.destination], .active)
         XCTAssertEqual(launch.destination, "requests-active")
         for address in ["example.com:16270", "127.0.0.1:0", "127.0.0.1:70000", "127.0.0.1:16270/path", "user@127.0.0.1:16270"] {
             XCTAssertNil(E2ELaunch.parse(arguments: arguments(address: address), environment: environment), address)

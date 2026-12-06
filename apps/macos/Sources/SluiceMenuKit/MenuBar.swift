@@ -187,10 +187,11 @@ public final class MenuBarAction: NSMenuItem {
     /// separate key-equivalent column, so everything on the right lines up.
     public let shortcut: String?
 
-    public init(title: String, key: String, action: @escaping () -> Void) {
+    /// `modifiers` as the menu bar writes them, before the key ("⌘", "⌥⌘").
+    public init(title: String, key: String, modifiers: String = "⌘", action: @escaping () -> Void) {
         handler = action
         menuTitle = title
-        shortcut = key.isEmpty ? nil : "⌘" + key.uppercased()
+        shortcut = key.isEmpty ? nil : modifiers + key.uppercased()
         super.init(title: title, action: #selector(invoke), keyEquivalent: "")
         target = self
     }

@@ -4,14 +4,13 @@ import ServiceManagement
 import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
-    case activity, overview, requests, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, logs, dns, profile
+    case activity, overview, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, dns, profile
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .activity: "活动"
         case .overview: "设置"
-        case .requests: "请求"
         case .policy: "策略"
         case .subscriptions: "订阅"
         case .nodes: "节点"
@@ -20,7 +19,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .modules: "模块"
         case .scripts: "脚本"
         case .rewrite: "重写与解密"
-        case .logs: "日志"
         case .dns: "DNS"
         case .profile: "配置"
         case .egressGuard: "出口守护"
@@ -32,7 +30,6 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .activity: "gauge.with.needle"
         case .overview: "gearshape"
-        case .requests: "arrow.up.arrow.down.circle"
         case .policy: "signpost.right"
         case .subscriptions: "link"
         case .nodes: "globe.asia.australia"
@@ -41,7 +38,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .modules: "puzzlepiece.extension"
         case .scripts: "chevron.left.forwardslash.chevron.right"
         case .rewrite: "arrow.triangle.swap"
-        case .logs: "doc.text"
         case .dns: "network"
         case .profile: "curlybraces.square"
         case .egressGuard: "lock.shield"
@@ -54,7 +50,6 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .activity: "运行状态与实时流量"
         case .overview: "接管方式、启动、外观与入口"
-        case .requests: ""
         case .policy: "出站模式与策略组"
         case .subscriptions: "节点来源、流量与到期（在「节点」页）"
         case .nodes: "全部可用节点与它们的订阅"
@@ -63,7 +58,6 @@ enum Pane: String, CaseIterable, Identifiable {
         case .modules: "按配置启用，叠加在配置自己的规则前面"
         case .scripts: "脚本的来源、触发条件与执行结果"
         case .rewrite: "HTTPS 解密、请求与响应重写、本地响应"
-        case .logs: "内核输出"
         case .dns: "DNS 服务器、静态域名与 DNS 规则"
         case .profile: ""
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
@@ -71,19 +65,20 @@ enum Pane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The main window's sidebar, in three named groups by how often people go there
-    /// (docs/design-system.md 3.1): watch what happens (概览), route it (代理), and what a profile
-    /// sets up once and rarely touches (高级, collapsible). The profile page is entered from the
-    /// profile switcher above the list, 设置 from the row below it.
+    /// The main window's sidebar by how often people go there (docs/design-system.md 3.1): the
+    /// activity page alone at the top, untitled; the routing (代理); and what a profile sets up
+    /// once and rarely touches (高级, collapsible). Requests and the log live in the panel window.
+    /// The profile page is entered from the profile switcher above the list, 设置 from the row
+    /// below it.
     static let sections: [(String, [Pane])] = [
-        ("概览", [.activity, .requests, .logs]),
+        ("", [.activity]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
         ("代理", [.policy, .nodes, .rule, .egressGuard]),
         ("高级", advanced),
     ]
     /// The collapsible group, in the order of the former 高级配置 window.
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
-    /// The pages with ⌘1…⌘7: the two groups above 高级, in sidebar order.
+    /// The pages with ⌘1…⌘5: everything above 高级, in sidebar order.
     static let numbered: [Pane] = sections.filter { $0.0 != "高级" }.flatMap(\.1)
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
@@ -131,7 +126,6 @@ struct Sidebar: View {
     @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = false
     static let advancedExpandedKey = "sidebar.advancedExpanded"
     @State private var settingsHovered = false
-    @State private var panelHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -145,6 +139,8 @@ struct Sidebar: View {
                 ForEach(Pane.sections, id: \.0) { title, panes in
                     if panes == Pane.advanced {
                         Section(isExpanded: $advancedExpanded) { rows(panes) } header: { SidebarHeader(title: title) }
+                    } else if title.isEmpty {
+                        Section { rows(panes) }
                     } else {
                         Section { rows(panes) } header: { SidebarHeader(title: title) }
                     }
@@ -161,33 +157,9 @@ struct Sidebar: View {
                 Divider().opacity(0.5).padding(.horizontal, 16)
                 SidebarTakeover()
             }
-            // The pages scroll above; the windows below stay put, set off by a hairline.
+            // The pages scroll above; settings below stay put, set off by a hairline.
             Divider().opacity(0.5).padding(.horizontal, 16)
             VStack(spacing: 2) {
-                // The panel window goes in the next step of the migration (design-system.md 3.5).
-                Button { openWindow(id: "dashboard") } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "rectangle.split.3x1")
-                            .font(DS.body)
-                            .foregroundStyle(DS.ink.opacity(0.78))
-                            .frame(width: 20, height: 20)
-                        Text("面板").font(DS.navigation).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.forward.square").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
-                    }
-                    .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
-                    .background {
-                        if panelHovered {
-                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableStyle())
-                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { panelHovered = inside } }
-                .actionHelp("打开面板", detail: "在单独的窗口里查看请求、流量和策略，关闭主窗口后仍在")
-                .accessibilityLabel("打开面板")
                 // Settings open in their own window, as in every Mac app (⌘,).
                 Button { openWindow(id: "settings") } label: {
                     HStack(spacing: 8) {
@@ -470,14 +442,13 @@ struct MainView: View {
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
     /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
     /// pages rebuild in 50–110 ms and are not worth the memory.
-    static let keptAlive: Set<Pane> = [.activity, .requests]
+    static let keptAlive: Set<Pane> = [.activity]
 
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {
                 case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
                 // Only E2E screenshots stay on this pane; everyone else gets the settings window.
                 case .overview: SettingsWindow()
-                case .requests: RequestsView()
                 case .policy: PolicyView(draft: configDraft)
                 case .subscriptions, .nodes: NodesPage(intent: $nodesIntent)
                 case .rule: RuleView()
@@ -485,7 +456,6 @@ struct MainView: View {
                 case .modules: ModulesView()
                 case .scripts: ScriptsView()
                 case .rewrite: RewriteView()
-                case .logs: LogsView()
                 case .dns: DNSView()
                 case .profile: ConfigView(draft: configDraft)
                 case .egressGuard: EgressGuardPage()
@@ -498,7 +468,7 @@ struct MainView: View {
             Sidebar(pane: $pane, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
                 .background {
-                    // ⌘1…⌘7 jump to the pages above 高级, in sidebar order (design-system.md 3.1).
+                    // ⌘1…⌘5 jump to the pages above 高级, in sidebar order (design-system.md 3.1).
                     ForEach(Array(Pane.numbered.enumerated()), id: \.element) { i, p in
                         Button("") { withAnimation(DS.spring) { pane = p } }
                             .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
@@ -625,7 +595,7 @@ struct MainView: View {
         .sheet(item: Binding(get: { core.problemNotice }, set: { core.problemNotice = $0 })) { notice in
             ProblemNoticeView(notice: notice, dismiss: { core.problemNotice = nil }, showLogs: {
                 core.problemNotice = nil
-                pane = .logs
+                core.showPanel(.logs)
             })
         }
     }

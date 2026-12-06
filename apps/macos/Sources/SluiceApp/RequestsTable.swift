@@ -1,90 +1,13 @@
 import SwiftUI
 
-/// A separate inspection window shares the core's snapshots and event stream.
-/// Closing it never changes proxy state or the main window's navigation.
-struct DashboardView: View {
-    enum Tab: String, CaseIterable, Identifiable {
-        case recent, active, dns, clients, traffic, logs
-        var id: Self { self }
-        var title: String {
-            switch self {
-            case .recent: "最近请求"
-            case .active: "活动连接"
-            case .dns: "DNS 缓存"
-            case .clients: "客户端"
-            case .traffic: "流量统计"
-            case .logs: "日志"
-            }
-        }
-        var icon: String {
-            switch self {
-            case .recent: "clock"
-            case .active: "arrow.up.arrow.down"
-            case .dns: "globe"
-            case .clients: "desktopcomputer"
-            case .traffic: "tablecells"
-            case .logs: "list.bullet.rectangle"
-            }
-        }
-    }
-    @Environment(Core.self) private var core
-    @AppStorage("appearance") private var appearance = Appearance.system
-    @State private var tab = Tab.recent
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        VStack(spacing: 0) {
-            AdaptiveToolbar(spacing: 12) {
-                GlassSegmented(options: Tab.allCases.map { ($0, $0.title, $0.icon) }, selection: $tab)
-                    .frame(maxWidth: 640)
-                Spacer(minLength: 8)
-                AppEventsButton(events: core.events, showLogs: { tab = .logs })
-                Button("显示主窗口", systemImage: "macwindow") { openWindow(id: "main") }
-                    .adaptiveAction("显示主窗口", help: "打开 Sluice 主窗口，保留当前面板").glassButton()
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            Divider()
-            Group {
-                switch tab {
-                case .recent, .active: DashboardRequestsView(active: tab == .active).id(tab)
-                case .dns: DNSView(compact: true)
-                case .clients: DashboardClientsView()
-                case .traffic: DashboardTrafficView()
-                case .logs: LogsView(compact: true)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onAppear {
-            if core.dashboardFocus != nil { tab = .recent }
-            if let asked = core.dashboardTab.flatMap(Tab.init(rawValue:)) { tab = asked; core.dashboardTab = nil }
-        }
-        .onChange(of: core.dashboardTab) { _, asked in
-            guard let asked = asked.flatMap(Tab.init(rawValue:)) else { return }
-            tab = asked
-            core.dashboardTab = nil
-        }
-        .onChange(of: core.dashboardFocus) { _, focus in if focus != nil { tab = .recent } }
-        .background(Backdrop()).tint(DS.accent)
-        // The title bar draws no band of its own: the page colour runs up behind it, as in the
-        // main window, so the top of the window is one surface.
-        .hidingSystemToolbarTitle()
-        .themeRoot()
-        .frame(minWidth: 960, minHeight: 560)
-        .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "dashboard") })
-        .onDisappear {
-            core.setWindowVisible(false, source: "dashboard")
-            core.observeActiveConnections(false, source: "dashboard")
-            core.observeRecentRates(false, source: "dashboard")
-        }
-    }
-}
-
-struct DashboardRequestFilters {
+struct DashboardRequestFilters: Equatable {
     enum Grouping: String, CaseIterable { case application, host }
-    var kind = RequestsView.OutboundKind.all
+    var kind = PanelView.OutboundKind.all
     var grouping = Grouping.application
     var selectedGroup: String?
     var query = ""
+    /// Only refused or failed requests (the activity page's “正在失败的目标 → 查看”).
+    var failedOnly = false
 
     mutating func apply(_ intent: RequestIntent) {
         switch intent {
@@ -93,7 +16,7 @@ struct DashboardRequestFilters {
         default: break
         }
     }
-    mutating func reveal() { kind = .all; selectedGroup = nil; query = "" }
+    mutating func reveal() { kind = .all; selectedGroup = nil; query = ""; failedOnly = false }
 
     func key(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
 
@@ -102,24 +25,25 @@ struct DashboardRequestFilters {
     func apply(to source: [DashboardRequest], sortedBy sortOrder: [KeyPathComparator<DashboardRequest>])
         -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) }
+        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) && (!failedOnly || DashboardRequestsView.isException($0)) }
         let groups = Dictionary(grouping: matching, by: key)
         let selected = selectedGroup.map { groups[$0] ?? [] } ?? matching
         return (matching, groups, selected.sorted(using: sortOrder))
     }
 }
 
-/// Requests as a table with an app/host sidebar and the inspector on the right: the panel window's
-/// 最近请求 and 活动连接, and the main window's 请求 page (`mode` set: it then switches
-/// between recent and open requests itself, and its header is the page's).
+/// Requests as a table with an app/host sidebar and the inspector on the right: the panel's 最近
+/// and 活动 views.
 struct DashboardRequestsView: View {
     typealias Grouping = DashboardRequestFilters.Grouping
     @Environment(Core.self) private var core
     let active: Bool
-    var mode: Binding<Bool>? = nil
+    /// The panel's view switch, at the left of this view's toolbar.
+    let view: Binding<RequestsViewKind>
     @State private var filters = DashboardRequestFilters()
-    /// Each window watches open connections under its own name, so closing one keeps the other live.
-    private var observer: String { mode == nil ? "dashboard" : "requests" }
+    private var kind: RequestsViewKind { active ? .active : .recent }
+    /// Each view watches the feed under its own name.
+    private var observer: String { kind.observer }
     @State private var selection: DashboardRequest.ID?
     @State private var pageVisible = false
     @State private var scrollTarget: DashboardRequest.ID?
@@ -146,18 +70,15 @@ struct DashboardRequestsView: View {
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
         VStack(spacing: 0) {
             let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
-            if let mode, #available(macOS 26.1, *) {
+            if #available(macOS 26.1, *) {
                 // The title alone; the controls are the window's toolbar items, as Finder's
                 // (docs/design-system.md 9.3). The count is in the status line.
-                PaneHeader(title: "请求", inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems(mode: mode, source: source)))
-            } else if let mode {
-                PaneHeader(title: "请求", subtitle: subtitle) {
-                    GlassSegmented(options: [(false, "最近", nil), (true, "活动", nil)], selection: mode).frame(width: 130)
-                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 156)
-                } trailing: { actions(source: source) }
+                Color.clear.frame(height: 0)
+                    .modifier(PanelToolbar(owner: kind, selection: view,
+                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                           items: toolbarItems(source: source)))
             } else {
-                // The window's own navigation names the list; this row only counts and acts.
+                // Before macOS 26.1 the page's switch is its first row; this row only counts and acts.
                 AdaptiveToolbar(spacing: 8) {
                     Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
                     Spacer(minLength: 12)
@@ -171,7 +92,7 @@ struct DashboardRequestsView: View {
             GeometryReader { geometry in
                 HStack(spacing: flat ? 0 : DS.gap) {
                     // Narrow windows give the table the room; the list comes back with its button.
-                    let listShown = showApplications ?? (mode == nil || roomForApplications)
+                    let listShown = showApplications ?? roomForApplications
                     if listShown {
                         ResizablePane(key: "dashboard.applications", defaultWidth: 212,
                                       range: 160...max(160, min(320, geometry.size.width * 0.28)), edge: .trailing) {
@@ -203,10 +124,10 @@ struct DashboardRequestsView: View {
                 }
                 .onChange(of: geometry.size.width >= (showDetails ? 1240 : 1000), initial: true) { _, wide in roomForApplications = wide }
             }
-            // Edge to edge under Finder's toolbar; a card in the panel window.
+            // Edge to edge under Finder's toolbar; a card before macOS 26.1.
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
-        .onAppear { applyFocus(core.dashboardFocus) }
+        .onAppear { applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
             pageVisible = visible
             core.observeActiveConnections(visible && active, source: observer)
@@ -216,32 +137,30 @@ struct DashboardRequestsView: View {
             core.observeActiveConnections(pageVisible && active, source: observer)
             core.observeRecentRates(pageVisible && !active, source: observer)
         }
-        .onChange(of: core.dashboardFocus) { _, focus in applyFocus(focus) }
+        .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
+
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
         }
     }
-    /// The main window's page under Finder's toolbar: the table runs edge to edge, no card.
+    /// Under Finder's toolbar the table runs edge to edge, no card.
     private var flat: Bool {
-        guard mode != nil else { return false }
         if #available(macOS 26.1, *) { return true } else { return false }
     }
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// As the page narrows the search field shortens first, then the two views fold into a menu
+    /// As the page narrows the search field shortens first, then the five views fold into a menu
     /// (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 560, withText: 700)
-    static let modeFits = ToolbarFit(iconsOnly: 480, withText: 615)
+    static let searchFits = ToolbarFit(iconsOnly: 790, withText: 940)
+    static let viewFits = ToolbarFit(iconsOnly: 900, withText: 1050)
     /// Below this the two pane switches join the “更多” menu (Finder keeps view options there).
     static let panesFit = ToolbarFit(iconsOnly: 450, withText: 570)
 
     @available(macOS 26.1, *)
-    @ToolbarContentBuilder private func toolbarItems(mode: Binding<Bool>, source: [DashboardRequest]) -> some CustomizableToolbarContent {
+    @ToolbarContentBuilder private func toolbarItems(source: [DashboardRequest]) -> some CustomizableToolbarContent {
         let listShown = showApplications ?? roomForApplications
-        PageChoice(id: "requests.mode", title: "显示", options: [(false, "最近"), (true, "活动")], selection: mode,
-                   expanded: Self.modeFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                   help: "最近的请求，或现在仍打开的连接", symbol: "list.bullet")
-        PageItem("requests.pause") {
+        let prefix = "panel.\(kind.rawValue)"
+        PageItem("\(prefix).pause") {
             PageStateButton(title: "暂停更新", symbol: "pause", on: paused,
                             help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
                 if !paused { frozen = source }
@@ -250,21 +169,21 @@ struct DashboardRequestsView: View {
         }
         let panes = Self.panesFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
         if panes {
-            PageItem("requests.applications") {
+            PageItem("\(prefix).applications") {
                 PageStateButton(title: "应用列表", symbol: "sidebar.left", on: listShown, help: "按应用或主机筛选请求的侧栏") {
                     withAnimation(DS.spring) { showApplications = !listShown }
                 }
             }
-            PageItem("requests.details") {
+            PageItem("\(prefix).details") {
                 PageStateButton(title: "检查器", symbol: "sidebar.right", on: showDetails, help: "在右侧显示选中请求的决定链与详情") {
                     withAnimation(DS.spring) { showDetails.toggle() }
                 }
             }
-            PageItem("requests.more") { moreMenu(source: source, panes: false).menuIndicator(.hidden) }
+            PageItem("\(prefix).more") { moreMenu(source: source, panes: false).menuIndicator(.hidden) }
         } else {
-            PageItem("requests.more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
+            PageItem("\(prefix).more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
         }
-        PageSearch(id: "requests", prompt: "应用、目标或策略", text: $filters.query,
+        PageSearch(id: prefix, prompt: "应用、目标或策略", text: $filters.query,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
@@ -304,15 +223,13 @@ struct DashboardRequestsView: View {
                 // and Finder do), their names in the tooltip: the app list on the left, the
                 // details panel at the bottom.
                 let listShown = showApplications ?? roomForApplications
-                if mode != nil {
-                    Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
-                        Image(systemName: "sidebar.left")
-                            .foregroundStyle(listShown ? DS.accent : DS.ink2)
-                    }
-                    .buttonStyle(RoundIconStyle())
-                    .actionHelp(listShown ? "隐藏应用列表" : "显示应用列表", detail: "按应用或主机筛选请求的侧栏")
-                    .accessibilityAddTraits(listShown ? .isSelected : [])
+                Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
+                    Image(systemName: "sidebar.left")
+                        .foregroundStyle(listShown ? DS.accent : DS.ink2)
                 }
+                .buttonStyle(RoundIconStyle())
+                .actionHelp(listShown ? "隐藏应用列表" : "显示应用列表", detail: "按应用或主机筛选请求的侧栏")
+                .accessibilityAddTraits(listShown ? .isSelected : [])
                 Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
                     Image(systemName: "sidebar.right")
                         .foregroundStyle(showDetails ? DS.accent : DS.ink2)
@@ -369,7 +286,7 @@ struct DashboardRequestsView: View {
                 .padding(.horizontal, 8).padding(.vertical, 8)
             }
             .scrollBarRoom()
-            GlassSegmented(options: [(RequestsView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
+            GlassSegmented(options: [(PanelView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
                            selection: $filters.kind)
                 .controlSize(.small).fixedSize()
                 .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
@@ -382,7 +299,7 @@ struct DashboardRequestsView: View {
     static let edgeHeight: CGFloat = 28
 
     /// A refused or failed request marks its app or host (the inspector's own verdict).
-    private static func isException(_ row: DashboardRequest) -> Bool {
+    static func isException(_ row: DashboardRequest) -> Bool {
         switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
         case .refused, .failed: true
         default: false
@@ -433,10 +350,10 @@ struct DashboardRequestsView: View {
 
     /// Selects the request another page asked for (a refused request in the egress guard),
     /// clearing whatever would hide it; a record that rolled out is searched for by host.
-    private func applyFocus(_ focus: DashboardFocus?) {
+    private func applyFocus(_ focus: RequestFocus?) {
         guard !active, let focus else { return }
-        core.dashboardFocus = nil
-        paused = false; filters.reveal()
+        core.requestFocus = nil
+        paused = false; filters.reveal(); filters.failedOnly = focus.failedOnly
         if let id = focus.rowID, core.connections.contains(where: { "recent:\($0.id)" == id }) {
             filters.query = ""; selection = id; showDetails = true
             scrollTarget = id
@@ -559,6 +476,10 @@ struct DashboardRequestsView: View {
             if let exception {
                 Circle().fill(exception.1).frame(width: 6, height: 6)
                 Text(verbatim: exception.0)
+            } else if filters.failedOnly {
+                // A filter with no control of its own: said here, with the way out.
+                Text("只看被拒绝或失败的请求")
+                Button("显示全部") { filters.failedOnly = false }.inlineLink()
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit()
@@ -569,51 +490,10 @@ struct DashboardRequestsView: View {
     }
 }
 
-/// The requests table's surface: a card in the panel window, none under Finder's toolbar.
+/// The requests table's surface: a card before macOS 26.1, none under Finder's toolbar.
 private struct RequestsSurface: ViewModifier {
     let card: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if card { content.glass(radius: DS.smallRadius) } else { content }
-    }
-}
-
-private struct DashboardTrafficView: View {
-    @Environment(Core.self) private var core
-    var body: some View { LiveScope(core.live) { liveBody } }
-    @ViewBuilder private var liveBody: some View {
-        // The per-policy rates and totals moved here from the activity page (design-system.md 9.4):
-        // the panel is where traffic is watched; the activity page answers whether all is well.
-        VStack(spacing: 0) {
-            PaneHeader(title: "流量统计", subtitle: "策略速率与累计流量 · 自内核启动", compact: true)
-            ScrollView { TrafficStatsView().padding(.bottom, 12) }.scrollBarRoom()
-        }
-    }
-}
-
-private struct DashboardClientsView: View {
-    @Environment(Core.self) private var core
-    struct Client: Identifiable {
-        let id: String
-        let count: Int
-        let up: UInt64
-        let down: UInt64
-    }
-    var body: some View { LiveScope(core.live) { liveBody } }
-    @ViewBuilder private var liveBody: some View {
-        let clients = Dictionary(grouping: core.activeConnections, by: { DashboardRequest.clientAddress($0.src) }).map { source, rows in
-            Client(id: source, count: rows.count, up: rows.reduce(0) { $0 + $1.up }, down: rows.reduce(0) { $0 + $1.down })
-        }.sorted { $0.id < $1.id }
-        VStack(spacing: 0) {
-            PaneHeader(title: "客户端", subtitle: "按连接来源查看活动连接", compact: true)
-            Table(clients) {
-                TableColumn("来源", value: \.id)
-                TableColumn("活动连接") { Text("\($0.count)").monospacedDigit() }
-                TableColumn("上传") { Text(formatBytes(Double($0.up))).monospacedDigit() }
-                TableColumn("下载") { Text(formatBytes(Double($0.down))).monospacedDigit() }
-            }.font(DS.body).scrollContentBackground(.hidden).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
-                .overlay { if clients.isEmpty { EmptyState(icon: "desktopcomputer", title: "没有活动客户端", detail: "建立连接后会按来源地址显示在这里") } }.glassPanel()
-        }
-        .onAppear { core.observeActiveConnections(true, source: "dashboard") }
-        .onDisappear { core.observeActiveConnections(false, source: "dashboard") }
     }
 }

@@ -17,7 +17,7 @@ struct DNSSettingsView: View {
                 general
                 ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
                 ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
-                PageFootnote(text: "DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS 缓存”里查看")
+                PageFootnote(text: "DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS”视图里查看")
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
@@ -28,28 +28,24 @@ struct DNSSettingsView: View {
             PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
                 EmptyView()
             } trailing: {
-                Button {
-                    core.dashboardTab = "dns"
-                    AppWindows.showDashboard?()
-                } label: { Label(L("DNS 缓存"), systemImage: "rectangle.split.3x1") }
-                    .glassButton().appHelp(L("在面板中查看和清空内核的 DNS 缓存"))
+                Button { showCache() } label: { Label(L("DNS 缓存"), systemImage: "list.bullet.rectangle") }
+                    .glassButton().appHelp(L("在面板的 DNS 视图里查看和清空内核的 DNS 缓存"))
             }
             }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }
     }
-    /// The cache lives in the panel window; its button is a toolbar item (docs/design-system.md 9.3).
+    /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 9.3).
     @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("dns.cache") {
-            Button {
-                core.dashboardTab = "dns"
-                AppWindows.showDashboard?()
-            } label: { Label("DNS 缓存", systemImage: "rectangle.split.3x1") }
-            .actionHelp("DNS 缓存", detail: "在面板中查看和清空内核的 DNS 缓存")
+            Button { showCache() } label: { Label("DNS 缓存", systemImage: "list.bullet.rectangle") }
+                .actionHelp("DNS 缓存", detail: "在面板的 DNS 视图里查看和清空内核的 DNS 缓存")
         }
     }
+
+    private func showCache() { core.showPanel(.dns) }
 
     private var general: some View {
         let settings = DNSGeneralSettings(text)

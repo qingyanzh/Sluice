@@ -38,7 +38,8 @@ struct DesktopCardToolbarToggle: View {
 
 /// Opens Sluice's windows from places outside its SwiftUI scenes (the desktop cards).
 @MainActor enum AppWindows {
-    static var showDashboard: (() -> Void)?
+    /// The panel window (⌥⌘R), brought to the front if it is open.
+    static var showPanel: (() -> Void)?
     static var showPane: ((Pane?) -> Void)?
     /// The settings window on one subject (设置 → 扩展 manages the accounts).
     static var showSettings: ((SettingsWindowPane) -> Void)?
@@ -412,7 +413,7 @@ private struct OpensRow<Content: View>: View {
 
 /// The guard at a glance. Medium: the state and the block count, each service's state as a
 /// chip, and the newest refusal. Large: the full state line, a row per service and the last
-/// three refusals. Refusals open in the dashboard.
+/// three refusals. Refusals open in the panel.
 struct GuardDesktopCard: View {
     @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
@@ -571,8 +572,8 @@ struct GuardDesktopCard: View {
     }
 
     private func open(_ block: GuardStatus.Block) {
-        core.dashboardFocus = DashboardFocus(requestID: block.requestID, host: block.host)
-        AppWindows.showDashboard?()
+        core.requestFocus = RequestFocus(requestID: block.requestID, host: block.host)
+        core.showPanel(.recent)
     }
 }
 

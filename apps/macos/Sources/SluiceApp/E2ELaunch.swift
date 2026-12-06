@@ -13,12 +13,16 @@ import Foundation
 /// GET snapshots expose health latency but not the detailed test response.
 struct E2ELaunch {
     static let destinations: [String: Pane] = [
-        "activity": .activity, "requests": .requests, "requests-recent": .requests,
-        "requests-active": .requests, "policy": .policy, "policies": .policy,
+        "activity": .activity, "requests": .activity, "requests-recent": .activity,
+        "requests-active": .activity, "policy": .policy, "policies": .policy,
         "nodes": .nodes, "rule": .rule, "rules": .rule, "dns": .dns,
         "stats": .activity, "profile": .profile, "profiles": .profile, "subscriptions": .subscriptions,
-        "settings": .overview, "settings-maintenance": .overview, "logs": .logs,
+        "settings": .overview, "settings-maintenance": .overview, "logs": .activity,
         "guard": .egressGuard, "rulesets": .ruleSets, "modules": .modules, "scripts": .scripts, "rewrite": .rewrite, "service": .service,
+    ]
+    /// Destinations in the panel window: the main window shows activity, the panel this view.
+    static let panelViews: [String: RequestsViewKind] = [
+        "requests": .recent, "requests-recent": .recent, "requests-active": .active, "logs": .logs,
     ]
     nonisolated(unsafe) private static var termination: DispatchSourceSignal?
 
@@ -99,6 +103,10 @@ struct E2ELaunch {
 
     @MainActor
     func prepareWindow(core: Core) async {
+        if let view = Self.panelViews[destination] {
+            try? await Task.sleep(for: .milliseconds(500))
+            core.showPanel(view)
+        }
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline, !Task.isCancelled {
             if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0.level == .normal }) {
@@ -164,7 +172,8 @@ struct E2ELaunch {
                     let size = parts[1].split(separator: "x").compactMap { Double($0) }
                     if size.count == 2 { window.setContentSize(NSSize(width: size[0], height: size[1])) }
                 }
-                if let pane = Self.destinations[name] { core.requestedPane = pane }
+                if let view = Self.panelViews[name] { core.showPanel(view) }
+                else if let pane = Self.destinations[name] { core.requestedPane = pane }
                 // "sheet-<name>" opens a dialog and captures it; "close" ends any open dialog.
                 if name == "close", let sheet = window.attachedSheet { window.endSheet(sheet); return }
                 if name == "sheet-new-profile" { core.requestedProfileSheet = .create }

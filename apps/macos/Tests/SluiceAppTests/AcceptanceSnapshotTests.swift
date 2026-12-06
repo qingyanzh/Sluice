@@ -33,8 +33,8 @@ final class AcceptanceSnapshotTests: XCTestCase {
                 ("policy", AnyView(PolicyView(draft: ConfigDraft()))),
             ]
             if state == "empty" {
-                views += [("requests", AnyView(RequestsView())), ("logs", AnyView(LogsView())),
-                          ("subscriptions", AnyView(SubscriptionsView())), ("dns-cache", AnyView(DNSView(compact: true)))]
+                views += [("requests", AnyView(PanelView(pinned: .recent))), ("logs", AnyView(PanelView(pinned: .logs))),
+                          ("subscriptions", AnyView(SubscriptionsView())), ("dns-cache", AnyView(PanelView(pinned: .dns)))]
             }
             for width in [620.0, 820.0] {
                 for dark in [false, true] {

@@ -66,17 +66,24 @@ struct AppEvent: Identifiable {
     @Published var listShown = false {
         didSet { if oldValue, !listShown { listClosedAt = Date() } }
     }
+    /// The window whose bell shows the list (its toolbar identifier): the main window and the
+    /// panel each have a bell, and one shared flag opened both lists at once, the second
+    /// popover taking the click meant for the first (test VM, 2026-12-06).
+    @Published var listWindow = MainWindowToolbar.id
     /// When the list last closed. A click on the strip outside an open popover first closes it
     /// (the system does that), then reaches the strip: toggling then reopened it at once.
     private var listClosedAt = Date.distantPast
     /// Carries out a notice's standard action (set by `Core`).
     var perform: (@MainActor (NoticeAction) -> Void)?
 
-    /// Opens the list, or closes it; a click that just closed it does not reopen it.
-    func toggleList(now: Date = Date()) {
-        if listShown { listShown = false }
-        else if now.timeIntervalSince(listClosedAt) > 0.3 { listShown = true }
+    /// Opens the list in `window`, or closes it; a click that just closed it does not reopen it.
+    func toggleList(in window: String = MainWindowToolbar.id, now: Date = Date()) {
+        if listShown, listWindow == window { listShown = false }
+        else if listShown { listWindow = window }
+        else if now.timeIntervalSince(listClosedAt) > 0.3 { listWindow = window; listShown = true }
     }
+    /// Whether `window`'s bell shows the list.
+    func listShown(in window: String) -> Bool { listShown && listWindow == window }
     var unreadCount: Int { items.filter(\.unread).count }
 
     /// The button an event shows.
@@ -212,7 +219,7 @@ struct AppEventsButton: View {
         .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
             AppEventsView(events: events) {
                 shown = false
-                if let showLogs { showLogs() } else { core.requestedPane = .logs }
+                if let showLogs { showLogs() } else { core.showPanel(.logs) }
             }
         }
         .onChange(of: core.requestedEvents) { _, requested in
@@ -327,8 +334,11 @@ struct NoticeStrip: View {
     /// when the toolbar shows text; unread shows as the bell's badge, in the colour of the most
     /// serious one (a warning or failure amber or red). The words are in the tooltip and the list.
     var toolbarButton = false
-    private var shown: Bool { events.listShown }
-    private var shownBinding: Binding<Bool> { Binding(get: { events.listShown }, set: { events.listShown = $0 }) }
+    @Environment(\.windowToolbarID) private var window
+    private var shown: Bool { events.listShown(in: window) }
+    private var shownBinding: Binding<Bool> {
+        Binding(get: { events.listShown(in: window) }, set: { if $0 || events.listWindow == window { events.listShown = $0 } })
+    }
 
     struct Item: Identifiable {
         let id: String
@@ -400,8 +410,13 @@ struct NoticeStrip: View {
         let position = items.count > 1 ? "\(((turn % items.count) + items.count) % items.count + 1)/\(items.count)" : nil
         strip(top, position: position)
         .onHover { hovering = $0 }
-        .onChange(of: core.requestedEvents) { _, requested in if requested { core.requestedEvents = false; events.listShown = true } }
-        .onAppear { if core.requestedEvents { core.requestedEvents = false; events.listShown = true } }
+        // Asked from the menu bar or ⌘K: the main window's list.
+        .onChange(of: core.requestedEvents) { _, requested in
+            if requested, window == MainWindowToolbar.id { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
+        }
+        .onAppear {
+            if core.requestedEvents, window == MainWindowToolbar.id { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
+        }
         // A new newest message starts the turn again from it.
         .onChange(of: items.first?.id) { _, _ in turn = 0 }
         .task(id: items.map(\.id)) {
@@ -422,15 +437,15 @@ struct NoticeStrip: View {
         // shows on hover and in the list.
         return Group {
             if toolbarButton {
-                Button { events.toggleList() } label: { toolbarLabel(unread: top.id != "none") }
+                Button { events.toggleList(in: window) } label: { toolbarLabel(unread: top.id != "none") }
             } else {
                 row(top, position: position, tone: tone)
                     .contentShape(Capsule())
-                    .onTapGesture { events.toggleList() }
+                    .onTapGesture { events.toggleList(in: window) }
             }
         }
         .solidPopover(isPresented: shownBinding, arrowEdge: .bottom) {
-            AppEventsView(events: events, standing: items.filter(\.standing)) { events.listShown = false; core.requestedPane = .logs }
+            AppEventsView(events: events, standing: items.filter(\.standing)) { events.listShown = false; core.showPanel(.logs) }
         }
         .transition(.opacity)
         .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))

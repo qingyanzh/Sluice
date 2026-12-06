@@ -1,9 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// The core's log: the panel's 日志 view, with its own filter, follow, more and search as the
+/// view's toolbar items (docs/design-system.md 3.3).
 struct LogsView: View {
     @Environment(Core.self) var core
-    var compact = false
+    /// The panel's view switch, at the left of this view's toolbar.
+    let view: Binding<RequestsViewKind>
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
     @State private var filter = ""
@@ -36,22 +39,13 @@ struct LogsView: View {
                     || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter))
         }
         VStack(spacing: 0) {
-            if compact {
-                PaneHeader(title: "日志", subtitle: problems == 0 ? "内核输出 · 没有警告" : "内核输出 · \(problems) 条警告或错误", compact: true) {
-                    GlassSegmented(options: [(Kind.all, "全部", nil), (.routing, "路由", nil), (.system, "系统", nil),
-                                             (.problems, "问题", nil)], selection: $kind)
-                        .frame(width: 216)
-                    SearchField(prompt: "搜索日志", text: $filter, width: 170)
-                } trailing: {
-                    followButton.labelStyle(.titleAndIcon)
-                    moreMenu(lines, toolbar: false).labelStyle(.iconOnly)
-                }
-            } else if #available(macOS 26.1, *) {
-                // The title stands alone; the controls are the window's toolbar items, as
-                // Finder's (docs/design-system.md 6.1). The count of problems is a state and goes
-                // to the status line.
-                PaneHeader(title: "日志", inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems(lines)))
+            if #available(macOS 26.1, *) {
+                // The controls are the window's toolbar items, as Finder's (docs/design-system.md
+                // 6.1). The count of problems is a state and goes to the status line.
+                Color.clear.frame(height: 0)
+                    .modifier(PanelToolbar(owner: .logs, selection: view,
+                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                           items: toolbarItems(lines)))
             } else {
                 PaneHeader(title: "日志") {
                     kindMenu
@@ -64,7 +58,7 @@ struct LogsView: View {
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 // The system's toolbar search, which folds into a magnifier when the toolbar is
                 // short of room (design-system.md 6.1).
-                .preference(key: PageHasToolbarSearch.self, value: !compact)
+                .preference(key: PageHasToolbarSearch.self, value: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {
@@ -74,7 +68,7 @@ struct LogsView: View {
                     }
                 }
                 // Edge to edge on the page, no card around it (design-system.md 6.3).
-                .glassPanelIf(compact)
+                .scrollContentBackground(.hidden)
             // A status line under the list, as Finder's: it only counts.
             Divider()
             HStack {
@@ -87,8 +81,10 @@ struct LogsView: View {
 
     /// As the page narrows the search field shortens first; only then do the four kinds fold
     /// into one menu (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 600, withText: 650)
-    static let kindsFit = ToolbarFit(iconsOnly: 520, withText: 590)
+    static let searchFits = ToolbarFit(iconsOnly: 1000, withText: 1100)
+    static let kindsFit = ToolbarFit(iconsOnly: 920, withText: 1020)
+    /// The panel's six views fold into a menu last (measured in the running window, macOS 27).
+    static let viewFits = ToolbarFit(iconsOnly: 760, withText: 860)
 
     /// The same choice folded into one menu: the filter symbol, the names inside.
     private var kindMenu: some View {
@@ -121,7 +117,7 @@ struct LogsView: View {
             Button("清除日志", systemImage: "trash", role: .destructive) { core.clearLogs() }
         } label: { Label("更多", systemImage: "ellipsis") }
             .actionHelp("更多", detail: "导出、自动换行与清除日志（不删除磁盘日志文件）")
-        // A toolbar item drawn by the toolbar; the round icon in the compact pane.
+        // A toolbar item drawn by the toolbar; the round icon before macOS 26.1.
         if toolbar { menu.toolbarMenu(indicator: false) } else { menu.roundMenu() }
     }
 
@@ -129,12 +125,12 @@ struct LogsView: View {
     /// its own capsule (a `ToolbarSpacer` between).
     @available(macOS 26.1, *)
     @ToolbarContentBuilder private func toolbarItems(_ lines: [LogLine]) -> some CustomizableToolbarContent {
-        PageChoice(id: "logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
+        PageChoice(id: "panel.logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
                    expanded: Self.kindsFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                    help: "全部、路由、系统或只看警告与错误")
-        PageItem("logs.follow") { followButton }
-        PageItem("logs.more") { moreMenu(lines, toolbar: true) }
-        PageSearch(id: "logs", prompt: "搜索日志", text: $filter,
+        PageItem("panel.logs.follow") { followButton }
+        PageItem("panel.logs.more") { moreMenu(lines, toolbar: true) }
+        PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
@@ -151,14 +147,6 @@ struct LogsView: View {
 
 }
 
-// MARK: profile
-
-private extension View {
-    /// The card only where the log sits among other panels (the compact dashboard pane).
-    @ViewBuilder func glassPanelIf(_ card: Bool) -> some View {
-        if card { glassPanel() } else { scrollContentBackground(.hidden) }
-    }
-}
 
 
 /// The system's search field (`NSSearchField`), drawn by the system wherever it is placed.

@@ -382,7 +382,7 @@ final class Core {
         case .openProfile, .chooseProfile: requestedPane = .profile
         case .showRules: requestedPane = .rule
         case .showProxyService: requestedPane = .service
-        case .showLogs: requestedPane = .logs
+        case .showLogs: showPanel(.logs)
         case .showEgressGuard: requestedPane = .egressGuard
         case .showAccounts: AppWindows.showSettings?(.features)
         case .useSystemProxy: requestOrdinaryProxy()
@@ -493,10 +493,10 @@ final class Core {
     var requestedNodeScope = false
     /// The control the getting-started guide points at (`guideAnchor`), until it is used.
     var guideFocus: GuideAnchor?
-    /// A request to select in the dashboard's recent requests, consumed when the dashboard shows it.
-    var dashboardFocus: DashboardFocus?
-    /// A panel tab another window asks the panel to show (`DashboardView.Tab` raw value).
-    var dashboardTab: String?
+    /// A request to select in the panel's recent requests, consumed when that view shows it.
+    var requestFocus: RequestFocus?
+    /// A view of the panel another part of the app asks for (`showPanel`), consumed when shown.
+    var requestedPanelView: RequestsViewKind?
     var autoStart: Bool {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }

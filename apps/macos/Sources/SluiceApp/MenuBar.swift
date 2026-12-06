@@ -40,7 +40,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     private let core: Core
     private let menuModel: MenuBarModel
     private let showWindow: (Pane?) -> Void
-    private let showDashboard: () -> Void
+    private let showPanel: (RequestsViewKind?) -> Void
     private let menu = NSMenu()
     private let fallback = MenuBarFallback()
     private var layout: MenuBarLayout
@@ -62,11 +62,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// Building the menu ahead of a click: no latency tests start.
     private var prefetching = false
 
-    init(core: Core, showDashboard: @escaping () -> Void = {}, showWindow: @escaping (Pane?) -> Void) {
+    init(core: Core, showPanel: @escaping (RequestsViewKind?) -> Void = { _ in }, showWindow: @escaping (Pane?) -> Void) {
         self.core = core
         menuModel = MenuBarModel(core: core, diagnostics: .shared)
         self.showWindow = showWindow
-        self.showDashboard = showDashboard
+        self.showPanel = showPanel
         let defaults = core.preferences
         let mode = MenuBarDisplayMode(rawValue: defaults.string(forKey: "menuBarDisplayMode") ?? "") ?? .iconAndSpeed
         let font = Self.font(in: defaults)
@@ -273,7 +273,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.minimumWidth = Self.mainMinimumWidth
 
         add(to: menu, "显示主窗口", key: "m") { [showWindow] in showWindow(nil) }
-        add(to: menu, "打开面板", key: "d") { [showDashboard] in showDashboard() }
+        add(to: menu, "打开面板", key: "r", modifiers: "⌥⌘") { [showPanel] in showPanel(nil) }
         let modeBadge = MenuModeBadge(mode: state.mode.rawValue)
         let processes = busiestProcesses()
         var rows: [RightColumn] = []
@@ -418,7 +418,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         } else {
             for (process, rate) in processes {
                 let title = AppNames.display(process)
-                let item = add(to: menu, title) { [showWindow] in showWindow(.requests) }
+                let item = add(to: menu, title) { [showPanel] in showPanel(.active) }
                 rows.append(RightColumn(item: item, name: title, detail: menuBarSpeed(rate)))
                 item.image = Self.menuIcon(process)
             }
@@ -437,12 +437,12 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let features = submenu(in: menu, title: "功能")
         // The pages people open most, then display and maintenance, divided by separators
         // only: section titles sit indented and break the left edge of the menu.
-        add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showWindow] in showWindow(.requests) }
+        add(to: features, "查看请求", symbol: "arrow.up.arrow.down.circle") { [showPanel] in showPanel(.recent) }
         add(to: features, "出口守护", symbol: "lock.shield") { [showWindow] in showWindow(.egressGuard) }
         add(to: features, "策略", symbol: "signpost.right") { [showWindow] in showWindow(.policy) }
         add(to: features, "节点", symbol: "globe.asia.australia") { [showWindow] in showWindow(.nodes) }
         add(to: features, "规则", symbol: "list.bullet.rectangle") { [showWindow] in showWindow(.rule) }
-        add(to: features, "日志", symbol: "doc.text") { [showWindow] in showWindow(.logs) }
+        add(to: features, "日志", symbol: "doc.text") { [showPanel] in showPanel(.logs) }
         add(to: features, "查看事件", symbol: "bell") { [core, showWindow] in
             core.requestedEvents = true
             showWindow(nil)
@@ -626,9 +626,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     }
 
     @discardableResult
-    private func add(to menu: NSMenu, _ title: String, key: String = "", symbol: String? = nil, enabled: Bool = true,
+    private func add(to menu: NSMenu, _ title: String, key: String = "", modifiers: String = "⌘", symbol: String? = nil, enabled: Bool = true,
                      checked: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
-        let item = MenuBarAction(title: L(title), key: key, action: action)
+        let item = MenuBarAction(title: L(title), key: key, modifiers: modifiers, action: action)
         if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
         item.isEnabled = enabled
         item.state = checked ? .on : .off

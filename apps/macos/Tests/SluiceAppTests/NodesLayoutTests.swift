@@ -58,12 +58,10 @@ final class NodesLayoutTests: XCTestCase {
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
             // Settings are a window of their own (with its own sidebar), not a page here.
-            ("requests", AnyView(RequestsView())),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
             ("rules", AnyView(RuleView())),
-            ("logs", AnyView(LogsView())),
             ("dns", AnyView(DNSView())),
             ("profile", AnyView(ConfigView(draft: draft))),
         ]
