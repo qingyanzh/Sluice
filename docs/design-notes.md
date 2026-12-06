@@ -663,6 +663,53 @@
 
 ## 工程与验证
 
+### 侧栏底层改用系统 List 的实验（2026-12-05，L2 实验，不改正式代码）
+
+回答 `design-system.md` 3.1 的风险：底层改成 `List(selection:)` + `.listStyle(.sidebar)` 后，第 7 节的侧栏样子（`2f16c95`：竖条加浮起底的选中、14 中等、行高 32、组标题、顶部配置块、底部固定的接管组和设置）能不能留住。程序在 `experiments/sidebar-list/`（独立 Swift 包，假页面，不碰网络和内核；用法见目录 README），截图在 `screenshots/`，对比图在 `compare/`。环境：macOS 27.2.1，Xcode 27.2，SDK 27.2。
+
+**试了什么**（每个接口都在本机 SDK 找到声明）
+
+| 做法 | 写法 |
+| --- | --- |
+| 1 纯系统（基准） | `Label` 行，系统选中 |
+| 2a 自绘，不动系统底 | 行内容照现在的 `SidebarRow`，`.background` 画 `SidebarSelection`；`listRowInsets`、`defaultMinListRowHeight = 0`、`scrollContentBackground(.hidden)` |
+| 2b 公开接口压系统底 | 2a 加 `.tint(.clear)`；`listItemTint` 只有 `fixed` / `preferred` / `monochrome` 三种颜色，没有“不画” |
+| 2c 关底层表格高亮 | 2a 加一个 `NSViewRepresentable`，在窗口视图树里找到侧栏背后的表格，设 `selectionHighlightStyle = .none`（AppKit 公开属性，`NSTableView.h`；但“侧栏背后是哪张表”靠 SwiftUI 的内部结构） |
+| 底部固定区 | `safeAreaInset(edge:)`、`safeAreaBar(edge:)`（26 起）、`VStack` 包住列表（现在的写法） |
+
+SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类）实现侧栏列表，`style` 为源列表，`selectionHighlightStyle` 初始是 1（源列表高亮）。SwiftUI 公开接口里没有关掉选中底的写法（`selectionDisabled` 是不让选，不是不画）。
+
+**结果**（“真实窗口”指用真实键盘鼠标在前台窗口里操作；“自测”指程序内合成按键事件经 `NSApp.sendEvent` 分发，并截窗口图）
+
+| 项 | 1 纯系统 | 2a / 2b | 2c |
+| --- | --- | --- | --- |
+| 选中样子与 `2f16c95` 一致 | 否（系统灰底、蓝色图标） | 否：系统灰底叠在自绘底外面，`.tint(.clear)` 不起作用 | 是，浅深色都与快照一致（`compare/variants-*.png`）；剩组间距多约 5 pt（系统组标题自带的上边距） |
+| 上下方向键 | 真实窗口通过，跳过组标题 | 自测通过 | 真实窗口通过 |
+| Tab / Shift-Tab | 自测：`nextValidKeyView` 是详情区文本框 | 同左 | 真实窗口通过：Tab 进文本框，Shift-Tab 回列表，方向键继续可用 |
+| ⌘ 数字 | 自测通过 | 自测通过 | 真实窗口 ⌘5 通过 |
+| 折叠与展开 | 悬停出现箭头，点击有系统动画 | 同 | 真实窗口通过 |
+| 从菜单跳进折叠组 | 见下“跳转的坑” | 同 | 修后真实窗口通过：展开、滚到、选中，之后方向键从这一行继续 |
+| 窗口失焦 | 系统把选中底变灰、文字和图标变淡 | — | 自绘选中不变（`compare/inactive.png`）；读 `appearsActive` 让竖条变灰，用户 12-05 选定变灰 |
+| VoiceOver 行名与选中 | Accessibility Inspector：单元格 `Selected = true` | 同 | 同；行内图标会被读成符号名（“Three Filled Connected Points…”），给图标加 `accessibilityHidden` 后读作“活动” |
+| 最窄 176 / 最宽 252 | 列表正常；底部开关的名字截成“系…” | 同 | 同（`compare/width.png`）；截断与列表无关，是现在 176 的最小宽度放不下“名字 + 迷你开关” |
+| 浅色 / 深色 | 通过 | 通过 | 通过 |
+| 减少透明度、增强对比度 | 未验证（要改本机系统设置） | 未验证 | 未验证 |
+
+**跳转的坑**：用代码选中一个不在当前滚动范围里的行（例如从菜单或 ⌘K 跳进刚展开的“高级”组，或窗口矮时选最后几页），绑定值变了，底层表格却没有选中行（`selectedRow = -1`），之后按方向键从第一行开始。四种做法都一样，和“先展开再选”的时机无关（同步、下一轮、等 0.35 秒、关动画都试过）；只取决于那一行有没有出现在可见范围内。在 `ScrollViewReader` 里随选中 `scrollTo` 这一行后，所有组合都正确（`selectedRow = 14`）。
+
+**底部固定区**（`compare/fixed-bottom.png`）：`safeAreaInset` 的固定区没有背景，列表内容从配置块和接管组底下透出来，文字叠在一起；`safeAreaBar` 有系统滚动边缘，但会在配置块下加一条分隔线、内容滚过时模糊，样子变了；`VStack`（现在的写法）样子不变，列表在固定区上沿直接截断，和现在一样。
+
+**推荐**：2c + `VStack` 固定区 + 选中时 `scrollTo` + 行内图标 `accessibilityHidden`。理由：它是唯一能原样保留第 7 节样子的做法，同时拿到系统的方向键导航、Tab 焦点顺序、折叠动画和辅助功能里的行与选中状态；改动只是一个属性，找不到表格时自动退回 2a，不会崩。不推荐 3.1 原来的后备方案（自己用 `NSOutlineView` 加 `NSTableRowView.drawSelection`）：要重写分组、折叠、拖宽和辅助功能，而这些 2c 已经从系统拿到。
+
+**风险与退出条件**
+
+- 2c 依赖“侧栏 `List` 背后是一张 `NSTableView`”。SwiftUI 换实现时会找不到表，样子退回 2a（系统底叠在自绘底外）。实现时加一项测试：主窗口侧栏能找到这张表且高亮为 `.none`，找不到即失败；每次升级 Xcode 或系统大版本跑一次。退出条件：SwiftUI 提供不画列表选中底的公开接口（例如列表选中样式），或用户改为接受系统选中底。
+- 自绘选中不跟随失焦，而系统侧栏失焦时会变灰；用户 12-05 定为竖条变灰、浮起底不变（上表“窗口失焦”）。
+- 行高写死 32、字号写死 14（第 7 节用户保留），所以“系统设置 → 外观 → 侧栏图标大小”不会改变这几行；3.1 原文把它列为系统负责的一项，实验后不成立（由代码推断，未在系统设置里切换验证）。
+- 第 6.3 节登记表要在实现时加一行：`selectionHighlightStyle = .none`，主窗口与设置窗口侧栏，理由与退出条件同上。
+
+**没验证**：减少透明度与增强对比度（要改本机系统设置）；VoiceOver 实际朗读（只用 Accessibility Inspector 看了属性）；“侧栏图标大小”三档；设置窗口侧栏；在 Sluice 主窗口里的真实效果（实验是独立程序，颜色和配置块照抄）。
+
 ### 工程任务入口与篇幅检查（2026-12-05，L2）
 
 - **问题与证据**：进度文档 109 行却有 25,239 字节，旧检查只数行，未拦住一行 1,620 字符的交接及并存的过期状态。
