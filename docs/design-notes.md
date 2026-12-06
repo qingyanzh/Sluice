@@ -26,7 +26,7 @@
 
 - 现在有两个判断者：
   - 内核 `src/netstate.rs`：离线 / 已连接（未证实）/ 已联网 / 未知，证据是本代次内任一到公网地址的 TCP 成功（Sluice 自己的连接 `netstate::note_success`，或直连 223.5.5.5、1.1.1.1、8.8.8.8 的 443 握手）。已联网在本代次内不回退：路由器还在、上游断了，内核察觉不到。经 `/v1/status` 的 `connectivity`（`src/api.rs:571`）给应用。
-  - 应用 `apps/macos/Sources/SluiceApp/NetworkHealth.swift`：`NetworkHealthProbe.check` 每 15 秒（失败后 5 秒）向三个网址发 HTTP 请求，两轮全失败为“已连接网络，但暂时无法联网”。内核运行时请求经 Sluice 的 HTTP 监听（`Core.networkHealthProxy`，`Core.swift:134`），即经规则和节点；失败一律记为 `false`，没有原因（`NetworkHealth.swift:120`）。
+  - 应用 `apps/macos/Sources/SluiceApp/NetworkHealth.swift`：`NetworkHealthProbe.check` 每 15 秒（失败后 5 秒）向三个网址发 HTTP 请求，两轮全失败为“已连接网络，但暂时无法联网”。内核运行时请求经 Sluice 的 HTTP 监听（`networkHealthProxy`（阶段 3 已删），`Core.swift:134`），即经规则和节点；失败一律记为 `false`，没有原因（`NetworkHealth.swift:120`）。
 - 界面结论都读 `NetworkHealth.phase`：活动页结论与信号块（`ActivityOverview.swift:84-89、111、121-129、310-318`）、通知列表“当前”项 `NoticeStrip.standingItems`（`AppEvents.swift:369-374`）与 `NoticeCatalog.networkOffline`、`NoticeCatalog.networkRestored`、侧栏（`ProfileSwitcher.swift:75-87`）、守护页 `EgressGuardPresentation.overall`、`EgressGuardPresentation.badge`（`EgressGuard.swift:1481-1518`）与拦截记录（`EgressGuardView.swift:587、782`）、桌面卡片（`DesktopCards.swift:480-554`）、换网后守护复检的前提（`EgressGuard.swift:1201`）。菜单栏程序与系统扩展里没有网络结论。
 - 内核不运行或旧内核时，物理连接来自 NWPath（只看 Wi-Fi 与有线，`SluiceApp.swift:121-139`，`PhysicalNetworkAvailability`）；内核运行且有 `connectivity` 时 NWPath 已被忽略。停机时后台闸门 `Core.networkReadyForBackground` 看 NWPath 与唤醒后 10 秒。
 - 由此产生的问题：
@@ -143,7 +143,7 @@
 
 1. 内核 `path`：在 netstate 加认证层（直连明文 HTTP 探测，每代次一次）、外网层回退（规则 4）、各层证据与裁决；出口层读 `stats::quality`，空闲且需要时经 `services::Checker` 按需检测；`netstate::ready` 按规则 7；`/v1/status` 加 `path`；`sysnet.rs` 换独立问题代码。
 2. 应用改为只显示：解码 `path`，`NetworkHealth.phase` 改为显示内核裁决；各页改读呈现模型（按 `engineering.md` 第 6 节一次一页，用户看前后对比）；守护“等待联网”只在第 1–3 层失败时出现，节点失败显示“出口异常”；`checkNetworkHealth` 不再调用 `Core.networkEnvironmentChanged`。
-3. 删除旧探测：删 `NetworkHealthProbe` 与周期任务（`Core.startNetworkHealthMonitoring`）、“重新检测”按钮改为请内核重测；内核不运行时只显示 NWPath 链路层；补自动检查；按上面的拟改文字改 `architecture.md` 与 `design-system.md`。
+3. 删除旧探测：删 `NetworkHealthProbe` 与周期任务（`startNetworkHealthMonitoring`）、“重新检测”按钮改为请内核重测；内核不运行时只显示 NWPath 链路层；补自动检查；按上面的拟改文字改 `architecture.md` 与 `design-system.md`。
 
 **自动检查**（每条都临时放回旧写法，确认能报出）
 
@@ -207,6 +207,14 @@
 | 守护拦截记录 `EgressGuardView.swift:587、653、784` | `needsAttention`，“等待联网，未验证的连接继续暂停” | `networkDown`；文字用 `waitingTitle` |
 | 桌面卡片 `DesktopCards.swift:480、509-510、523、554` | 同上 | 同上 |
 | `NetworkHealth.title` 与 `Phase` | 各页的旧来源 | 各页改完后删除 `title`，`Phase` 只留通知判定所需或并入模型（阶段 3 连同探测一起删） |
+
+**阶段 3 实现记录（2026-12-05，删除应用旧探测）**：
+
+- 删除：`NetworkHealthProbe`（三个检测网址、经 Sluice 监听的 `URLSession`）、周期任务 `startNetworkHealthMonitoring` / `pollNetworkHealth` / `stopNetworkHealthMonitoring` 与 `networkHealthTask`、`networkHealthProxy`、`networkHealthEligible`、`ConnectivityContext`、`networkHealthRevision`、`invalidateNetworkHealth` 及其三处调用、`NetworkHealth` 的 `failures`、`receive(success:)`、`beginCheck`、`invalidateEvidence`。周期任务在内核运行时只做的“重读 `/v1/status`”由已有的 `Core.poll`（每两拍 `refreshCoreNetwork`）承担，不另留。应用里不再有网络健康类 HTTP 请求。
+- 停机：没有内核时 `phase` 只是 NWPath 链路（连上即“网络可用”，断开即“网络已断开”，不再有等探测的“恢复中”），呈现模型标“系统报告，Sluice 未运行”。原先停机复位藏在探测循环里（`checkNetworkHealth` 发现内核不在才清读数），现在由 `Core.state` 离开 `.running` 时的唯一入口 `Core.coreLeftRunning` 清掉内核读数；因内核读数发出的网络通知在停机后撤下，不补“网络已恢复”（什么也没恢复，只是不再由 Sluice 判断）。“重新检测”没有内核时什么也不做（按钮本来只在链路正常而需要关注时出现，停机后不会出现）。后台闸门停机时不变：NWPath 加唤醒后 10 秒。
+- NWPath 后备的判断“内核在报告网络”收成 `Core.coreOwnsTheNetwork`，`SluiceApp.swift` 只读它。
+- 自动检查 `NetworkVerdictOwnerTests`（扫描 `apps/macos/Sources` 全部目标）：不出现网络健康类地址（generate_204、hotspot-detect、success.html、cp.cloudflare.com、www.gstatic.com、connectivitycheck 等）或名为网络探测、Reachability 的代码，只放过三处策略组测速地址（DIRECT 的 `directProbeURL`、新建分组默认值、编辑器占位，都是内核经节点测节点用的配置值）；`NWPathMonitor(` 全仓只在 `SluiceApp.swift` 一处；`corePath`、`coreConnectivity`、`CoreNetworkPath`、层报告与裁决字段只在 `API.swift`、`NetworkVerdictPresentation.swift`、`NetworkHealth.swift` 出现（`Core.swift` 只许两行声明）。三条各临时放回旧写法（探测类型与地址、第二个 `NWPathMonitor`、`SluiceApp.swift` 原来的 `coreConnectivity != nil`）均报错。
+- 偏离：设计写阶段 3 删 `NetworkHealth.title` 与 `Phase`，但页面仍读它们（2b 随界面迁移逐页改），本阶段不改页面文件，所以保留；2b 最后一页改完时删。`design-system.md` 9.4 状态表同样随 2b 改。
 
 ### 认证网络与系统 DNS（2026-12-05，L3）
 

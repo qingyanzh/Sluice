@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         }
         applyVisibility(preferences: core.preferences)
         observeNetworkChanges()
-        if E2ELaunch.current == nil { NetworkGate.shared.core = core; core.startNetworkHealthMonitoring() }
+        if E2ELaunch.current == nil { NetworkGate.shared.core = core }
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showDashboard = { openWindow(id: "dashboard"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                     guard let self else { return }
                     // NWPath is only the startup/old-core fallback. The running core
                     // owns network changes, including DNS and physical-interface state.
-                    if let core = self.core, core.state == .running, core.coreConnectivity != nil { return }
+                    if self.core?.coreOwnsTheNetwork == true { return }
                     let previous = self.physicalPaths[name]
                     self.physicalPaths[name] = signature
                     if let connected = self.physicalAvailability.update(name, connected: satisfied) {

@@ -56,7 +56,6 @@ extension Core {
     /// flapping path neither restarts the core nor reopens the error popup in a loop.
     /// A network loss caused by system sleep is not an error: wake resumes silently.
     func networkEnvironmentChanged() {
-        invalidateNetworkHealth()
         guard attachment == nil, !networkExtensionActive else { return }
         guard !systemSleeping else { return }   // wake drives the resume instead
         lastNetworkChangeAt = Date()
@@ -147,7 +146,6 @@ extension Core {
     func systemWillSleep() {
         guard !systemSleeping else { return }
         networkHealthSleeping = true
-        invalidateNetworkHealth()
         networkNoticeTask?.cancel(); networkNoticeTask = nil
         systemSleeping = true
         proxyBeforeSleep = systemProxyOn
@@ -171,7 +169,6 @@ extension Core {
     /// network restarts enhanced mode through the path monitors, as at any other time.
     func systemDidWake() {
         networkHealthSleeping = false
-        invalidateNetworkHealth()
         lastWakeAt = Date()
         systemSleeping = false
         wakeRecoveryPending = true

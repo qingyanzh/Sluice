@@ -232,18 +232,12 @@ final class NetworkPathTests: XCTestCase {
         }
     }
 
-    /// Design problem 4: no check result, the app's or the core's, starts takeover recovery.
+    /// Design problem 4: no check result starts takeover recovery. “重新检测” asks the core;
+    /// its answer is applied, never as a new network.
     @MainActor func testNoCheckResultStartsTakeoverRecovery() async throws {
         try await withCore { core, reactions in
-            core.physicalNetworkAvailabilityChanged(true)
-            await core.checkNetworkHealth { _ in false }
-            await core.checkNetworkHealth { _ in false }
-            XCTAssertEqual(core.networkHealth.phase, .unavailable)
-            await core.checkNetworkHealth { _ in true }
-            XCTAssertEqual(core.networkHealth.phase, .available)
-            XCTAssertEqual(core.lastNetworkChangeAt, .distantPast, "the app's own check never reaches takeover recovery")
-            // “重新检测” with the core: the answer is applied, never as a new network.
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(3, verdict: .init(layer: .internet, state: .failed)))
+            XCTAssertEqual(core.networkHealth.phase, .unavailable)
             await core.requestNetworkCheck { Self.path(3, verdict: .init(layer: nil, state: .ok)) }
             XCTAssertEqual(core.networkHealth.phase, .available)
             XCTAssertFalse(reactions().contains(.newGeneration))
@@ -251,17 +245,31 @@ final class NetworkPathTests: XCTestCase {
         }
     }
 
-    /// A core that stopped leaves no verdict behind: the app's check (until stage 3) decides again.
-    @MainActor func testAStoppedCoreHandsTheLinkBackWithoutItsVerdict() async throws {
-        try await withCore { core, _ in
+    /// Row “内核停止（用户操作）” and decision 3: a core that leaves `.running` takes its verdict
+    /// with it; only the system's link is left, marked as the system's report. A notice about
+    /// the core's verdict is withdrawn, not answered with “网络已恢复”. Without a core
+    /// “重新检测” has nothing to ask and checks nothing itself.
+    @MainActor func testAStoppedCoreLeavesOnlyTheSystemsLink() async throws {
+        try await withCore { core, reactions in
             core.physicalNetworkAvailabilityChanged(true)
-            core.receiveCoreNetwork(connectivity: nil, path: Self.path(2, verdict: .init(layer: .exit, state: .failed)))
-            XCTAssertNotNil(core.networkHealth.core)
-            await core.checkNetworkHealth { _ in true }
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(2, verdict: .init(layer: .internet, state: .failed), code: .internetSilent))
+            let lost = await notices(core)
+            XCTAssertEqual(lost, [L("已连接网络，但暂时无法联网")])
+            core.coreLeftRunning()
             XCTAssertNil(core.networkHealth.core)
             XCTAssertNil(core.corePath)
-            XCTAssertEqual(core.networkHealth.phase, .available)
+            XCTAssertNil(core.coreConnectivity)
+            XCTAssertFalse(core.coreOwnsTheNetwork)
+            XCTAssertEqual(core.networkHealth.phase, .available, "the link is up; Sluice no longer judges beyond it")
             XCTAssertEqual(core.networkVerdict.originText, "系统报告，Sluice 未运行")
+            let after = await notices(core)
+            XCTAssertEqual(after, [], "withdrawn, not “网络已恢复”")
+            await core.checkNetworkHealth()
+            XCTAssertFalse(core.networkHealthChecking)
+            XCTAssertEqual(core.networkHealth.phase, .available)
+            core.physicalNetworkAvailabilityChanged(false)
+            XCTAssertEqual(core.networkHealth.phase, .disconnected)
+            XCTAssertEqual(reactions(), [])
         }
     }
 
@@ -282,8 +290,6 @@ final class NetworkPathTests: XCTestCase {
         XCTAssertEqual(health.phase, .recovering)
         health.receive(core: .legacy(.init(state: "online", generation: 2, settled: true)))
         XCTAssertEqual(health.phase, .available)
-        health.receive(success: false); health.receive(success: false)
-        XCTAssertEqual(health.phase, .available, "the app's check is ignored while the core decides")
     }
 
     /// The app's code reaches takeover recovery from the network monitor in one place only.

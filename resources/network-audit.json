@@ -2261,25 +2261,11 @@
           "9fd8127e3fbc0f7c93ca1e64253f3e9e82e1ff26cf800f2658837e1273f5b878"
         ],
         [
-          "async",
-          "startNetworkHealthMonitoring",
-          "networkHealthTask = Task { [weak self] in",
-          1,
-          "90126b17195cc0370c11f5e764d4b8cf1caf569fb22960de2857eda02f24c107"
-        ],
-        [
           "network-read",
           "hasPrimaryNetworkService",
           "return await SystemProxy.hasPrimaryService()",
           1,
           "537bc3bd3700e0c48df8f878fa7c1cdf541ba6eb7f447212bee65881242a09fb"
-        ],
-        [
-          "network-request",
-          "check",
-          "let (bytes, response) = try await session.bytes(for: request)",
-          1,
-          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
         ]
       ]
     },
@@ -3164,7 +3150,7 @@
           "observeNetworkChanges",
           "DispatchQueue.main.async { [weak self] in",
           1,
-          "a3a1be34e482373d93db037dce3259ee41eb071c16446753b6fb6634c32769e9"
+          "cdedd76a8e6cbfeb8ab6a78c129bc21f6b7f1d8163ac81c36484835d5930e8dd"
         ],
         [
           "callback",
@@ -3192,7 +3178,7 @@
           "observeNetworkChanges",
           "monitor.pathUpdateHandler = { [weak self] path in",
           1,
-          "70133c1c1295648c67614a61b254a0d243dc5854694b8f769c23ae3d0f9a8aeb"
+          "7cda60c8e49046dc4efb7e29495941ece78001dd65d6dfd698321ab777d0338f"
         ],
         [
           "callback",
