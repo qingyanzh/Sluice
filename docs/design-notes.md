@@ -675,7 +675,7 @@
 ### 颜色含义与数字、时间格式的盘点（2026-12-05，L1 界面规范）
 
 - **问题与证据**：界面评审发现颜色有四套含义在打架（判定、策略动作、额度进度、强调色），数字和时间各页各写各的。下面是 12-05 主线代码的盘点（只读源码和本机快照基线，没有启动应用）。规则定在 `design-system.md` 6.4（颜色映射表）与 6.7（数字与时间的写法），自动检查是 `DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testNumbersAndDatesAreFormattedInOnePlace`；现有违反项登记在本节末的名单里，检查只拦新增。
-- **改法与顺序**：改动会改变显示，按 `engineering.md` 第 6 节先出前后对比、用户定了再逐页改；改到哪一页，就把那一页的行从名单里删掉或改小。共享部件先做：`Verdict` 的阈值函数（用量、到期、可用率）、策略动作的符号（`PolicyAction`，新建）、选中标记、格式化模块 `DisplayFormat`（新建在 `SluiceMenuKit`，应用和菜单栏共用）。
+- **改法与顺序**：改动会改变显示，按 `engineering.md` 第 6 节先出前后对比、用户定了再逐页改；改到哪一页，就把那一页的行从名单里删掉或改小。共享部件先做：`Verdict` 的阈值函数（用量、到期、可用率）、策略动作改为正文色、不加符号（用户 12-05 否决了符号方案）、选中标记、格式化模块 `DisplayFormat`（新建在 `SluiceMenuKit`，应用和菜单栏共用）。
 
 #### 颜色：现状
 
@@ -684,9 +684,9 @@
 | 判定 | `ActivityOverview.swift` · `Verdict` 是唯一词表，但只有活动页和 `IPInfoView.swift` 用它；其余 50 多个文件直接写 `DS.ok`、`DS.warn`、`DS.fail`，并在视图里自己定阈值：`Subscriptions.swift` · `health`（已用超过 90% 注意、7 天内到期注意）；`NodeBrowser.swift` · `quota`（已用 90%）；`NodeQuality.swift` · `NodeQualityBadge`（可用率 95%、80%） | 不符合：判定在所有者，颜色经 `Verdict` |
 | 另立的状态色表 | `Components.swift` · `tone`（内核状态）；`SemanticColors.swift` · `LogLevel`；`AppEvents.swift` · `AppEventLevel`（信息级用强调色）；`MaintenanceSettingsView.swift` · `HelperSettingsCard`；`UpdateWindow.swift` · `UpdateView`；`GuardPrivacy.swift` · `udpTone` | 不符合：各自映射到 `Verdict` |
 | 把颜色当状态 | `EgressGuard.swift` · `protecting`（`tone == DS.ok`）；`DesktopCards.swift` · `AccountsDesktopCard`（`status.tone == DS.fail` 决定排版）；`ModuleList.swift` · `ModuleCard`；`Subscriptions.swift` · `SubscriptionCard`（`health.1 == DS.ok` 换成强调色图块） | 不符合：颜色是判定的结果，不反过来当判定 |
-| 策略动作 | 直连有三种颜色：`SemanticColors.swift` · `outbound` 青（请求表 `OutboundTag`、日志 `RoutingLog`、活动页），`ActivityView.swift` · `routeShares` 绿，`PolicyFlow.swift` · `PolicyFlowCanvas` 与图例绿；拒绝一律红，代理一律强调色蓝；`RuleSetsView.swift` · `RuleSetRow` 把策略名按动作上色 | 不符合：动作不着色，用符号区分 |
+| 策略动作 | 直连有三种颜色：`SemanticColors.swift` · `outbound` 青（请求表 `OutboundTag`、日志 `RoutingLog`、活动页），`ActivityView.swift` · `routeShares` 绿，`PolicyFlow.swift` · `PolicyFlowCanvas` 与图例绿；拒绝一律红，代理一律强调色蓝；`RuleSetsView.swift` · `RuleSetRow` 把策略名按动作上色 | 不符合：动作不着色、不加符号 |
 | 请求结果 | `DashboardRequests.swift` · `RequestStatusDot`；`DashboardView.swift` · `sourceRow` 一个红点同时表示“被拒绝”和“失败”；`RequestInspector.swift` · `verdictLine` 把 `refused` 写成红色“已拒绝” | 不符合：拒绝是动作，失败才是异常 |
-| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值，正常段不用强调色 |
+| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值（用户 12-05 定颜色维持 `quotaTint`，其余两套收到它） |
 | 强调色，合规 | 系统控件的 `.tint(DS.accent)`；`SystemGlass.swift`；`DesignSystem.swift` · `InlineLinkStyle`、侧栏 `Views.swift` · `SidebarSelection`、各处选中勾号与单选、工具栏状态按钮 `Components.swift` · `PageStateButton` | 符合；散写的选中标记以后收进一个共享部件（6.7 第 8 条） |
 | 强调色当标签 | `PolicyGroupSection.swift` · `GroupSection`、`PolicyGroupCard`、`PolicyGroupRow` 的“默认出口”；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
 | 强调色当普通图标 | `NodeBrowser.swift` · `identity`（节点分组标题的文档图标）；`PolicyBrowserView.swift` · `GlobalOutboundPicker`；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |

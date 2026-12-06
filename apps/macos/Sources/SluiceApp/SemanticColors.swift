@@ -8,7 +8,7 @@ import SwiftUI
 ///   teal, app and user-agent conditions violet, rule sets and GEOSITE magenta; logical and
 ///   catch-all rules (AND/OR/NOT, FINAL, the mode rules) stay neutral.
 /// - Outbounds (`outbound`) still colour a policy action here (DIRECT teal, REJECT red, proxies
-///   sapphire). 6.4 gives a policy action no colour, only its symbol: this is on the backlog in
+///   sapphire). 6.4 gives a policy action no colour and no symbol, only its name in ink: this is on the backlog in
 ///   docs/design-notes.md ("颜色与格式的待整改名单") and changes with the pages that use it.
 /// - Log levels: errors and warnings are verdicts (red, amber); Sluice's own messages are
 ///   still sapphire, which 6.4 makes neutral (same backlog).
