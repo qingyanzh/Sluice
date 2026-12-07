@@ -1,4 +1,5 @@
 import AppKit
+import SluiceMenuKit
 import SwiftUI
 
 /// One row of the dashboard's request tables, recent or open.
@@ -52,13 +53,17 @@ final class DashboardRequest: Identifiable, Equatable {
     private var searchText = ""
     var processPath: String?
     var clientIdentity: String? { AppNames.identity(process, path: processPath) }
+    /// The time column: 24-hour, two digits (`DisplayFormat`, design-system.md 6.7).
+    static func timestamp(_ ms: Int64) -> String {
+        ms > 0 ? DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(ms) / 1000)) : DisplayFormat.none
+    }
     static func clientAddress(_ source: String?) -> String {
         guard let source, !source.isEmpty else { return "—" }
         return URLComponents(string: "tcp://" + source)?.host ?? source
     }
 
     init(_ request: Connection) {
-        id = "recent:\(request.id)"; number = UInt64(max(0, request.id)); time = request.time
+        id = "recent:\(request.id)"; number = UInt64(max(0, request.id)); time = Self.timestamp(request.startMs)
         process = request.process; processPath = request.processPath; target = request.target; source = request.src ?? "—"
         network = request.proto; rule = request.rule; policy = request.policyChain; outbound = request.outbound
         hops = Self.hops([request.policy, request.outbound])
@@ -72,7 +77,7 @@ final class DashboardRequest: Identifiable, Equatable {
     }
     init(_ request: ActiveConnection) {
         id = "active:\(request.id)"; number = request.id
-        time = Date(timeIntervalSince1970: Double(request.startMs) / 1000).formatted(date: .omitted, time: .standard)
+        time = Self.timestamp(Int64(request.startMs))
         process = request.process; processPath = request.processPath; target = request.target; source = request.src ?? "—"
         network = request.network; rule = request.rule; policy = request.policyChain; outbound = request.outbound
         hops = Self.hops([request.policy] + request.chain + [request.outbound])
@@ -114,9 +119,10 @@ final class DashboardRequest: Identifiable, Equatable {
     var rateUpSort: Int64 { open ? Int64(rateUp) : -1 }
     var rateDownSort: Int64 { open ? Int64(rateDown) : -1 }
 
-    /// "2.1 MB/s" while open, "—" once it ended.
+    /// "2.1 MB/s" while open, "—" once it ended; an idle open connection reads "0".
     static func rateText(_ bytesPerSecond: UInt64, open: Bool) -> String {
-        open ? "\(formatBytes(Double(bytesPerSecond)))/s" : "—"
+        guard open else { return DisplayFormat.none }
+        return bytesPerSecond == 0 ? "0" : DisplayFormat.bytes(Int64(clamping: bytesPerSecond)) + "/s"
     }
 
     /// Bytes as a reading: "—" when the request never carried any (refused, or failed before
@@ -124,21 +130,15 @@ final class DashboardRequest: Identifiable, Equatable {
     static func bytesText(_ bytes: UInt64, of row: DashboardRequest) -> String {
         if bytes == 0, row.up == 0, row.down == 0 {
             switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
-            case .refused, .failed: return "—"
+            case .refused, .failed: return DisplayFormat.none
             default: break
             }
         }
-        return formatBytes(Double(bytes))
+        return DisplayFormat.bytes(Int64(clamping: bytes))
     }
 
-    static func durationText(_ ms: Int64?) -> String {
-        guard let ms else { return "—" }
-        if ms < 1000 { return "\(ms) ms" }
-        let s = ms / 1000
-        if s < 60 { return "\(s) s" }
-        if s < 3600 { return "\(s / 60) min \(s % 60) s" }
-        return "\(s / 3600) h \((s % 3600) / 60) min"
-    }
+    /// How long it took (`DisplayFormat.elapsed`); "—" while it has no start.
+    static func durationText(_ ms: Int64?) -> String { DisplayFormat.elapsed(milliseconds: ms) }
 
     /// The protocol as a request list shows it: HTTPS for CONNECT tunnels, HTTP for plain requests.
     var protocolTag: String { network.uppercased() }
@@ -185,32 +185,16 @@ extension RequestFacts {
     }
 }
 
-/// The protocol badge: neutral; the word itself tells TCP, UDP, HTTP and HTTPS apart.
-struct ProtocolBadge: View {
-    let text: String
-    @Environment(\.backgroundProminence) private var prominence
-    var body: some View {
-        let selected = prominence == .increased
-        Text(text.uppercased()).font(DS.codeSmall)
-            .foregroundStyle(selected ? .white : DS.ink2).padding(.horizontal, 8).frame(height: 18)
-            .background(selected ? Color.white.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
-            .overlay { if !selected { RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75) } }
-            .fixedSize()
-    }
-}
-
-/// A request's state as a dot: green while open, red when rejected, grey once finished.
-/// Finished is the common case, so it stays quiet and the exceptions stand out.
-/// Marks a refused or failed request (design-system.md 6.7: only exceptions are marked); a normal
-/// row keeps the space empty so the times stay aligned.
+/// Marks a request whose connection failed (a verdict, `Verdict.problem`). A refused request is a
+/// policy action, not a failure, and is not marked (design-system.md 6.4); a normal row keeps the
+/// space empty so the times stay aligned. A selected row keeps the dot as it is: the system draws
+/// the selection around it.
 struct RequestStatusDot: View {
     let row: DashboardRequest
-    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        let verdict = RequestDecision.verdict(row, httpStatus: nil, httpFailed: false)
-        let text: String? = verdict == .refused ? "已拒绝" : verdict == .failed ? "失败" : nil
-        Circle().fill(text == nil ? Color.clear : prominence == .increased ? Color.white : DS.fail).frame(width: 6, height: 6)
-            .appHelp(text.map(L) ?? "").accessibilityHidden(text == nil).accessibilityLabel(text.map(L) ?? "")
+        let failed = RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
+        Circle().fill(failed ? Verdict.problem.color : Color.clear).frame(width: 6, height: 6)
+            .appHelp(failed ? L("连接失败") : "").accessibilityHidden(!failed).accessibilityLabel(failed ? L("连接失败") : "")
     }
 }
 

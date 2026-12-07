@@ -106,7 +106,7 @@ struct DNSCacheView: View {
             .overlay {
                 if core.state != .running {
                     if core.state == .starting {
-                        EmptyState(icon: "network", title: "Sluice 启动中", detail: "内核运行后会自动加载 DNS 缓存")
+                        EmptyState(icon: "network", title: "Sluice 正在启动", detail: "内核运行后会自动加载 DNS 缓存")
                     } else {
                         EmptyState(icon: "network", title: "Sluice 未运行",
                                    detail: "启动后可查看和清空 DNS 缓存",
