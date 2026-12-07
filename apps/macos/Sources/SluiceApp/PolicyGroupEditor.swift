@@ -378,7 +378,7 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("成员").font(DS.heading)
-                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(GroupSection.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
+                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(PolicyGroupKind.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
                     .inlineLink().disabled(group.members.isEmpty)
