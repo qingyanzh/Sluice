@@ -433,21 +433,27 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use pressFeedback for presses and DS.highlight for hover and selection")
     }
 
-    /// Reorderable lists all drag the same way (`reorderRow`: above or below the row, a parting
-    /// slot with an insertion line, the selection along), and live figures all move the same way
-    /// (`liveFigure`). The system `onMove`, a drop "onto" a row and a figure animated on its own
-    /// each gave one list or number a behaviour the others did not have.
+    /// Reorderable lists all drag the same way, and live figures all move the same way
+    /// (`liveFigure`). A system `Table` reorders with the system's row drag (design-system.md
+    /// 12.1: `TableRow(…).draggable` and the rows' insertion drop, `{ index, … in`), so its
+    /// selection, insertion line and drag image are the table's; every other list uses
+    /// `reorderRow` (above or below the row, a parting slot with an insertion line, the selection
+    /// along). The system `onMove`, a drop "onto" a row and a figure animated on its own each
+    /// gave one list or number a behaviour the others did not have.
     func testListsAndFiguresMoveTheSharedWay() throws {
         let forbidden = [".onMove {", ".onMove(perform", ".dropDestination(", ".draggable(", "contentTransition(.numericText", "AnimatedMetricNumber"]
         let allowed: Set<String> = ["ListReorder.swift"]
         var found: [String] = []
         for (name, text) in try sources() where !allowed.contains(name) {
+            let table = text.contains("Table(of:")
             for (number, line) in text.components(separatedBy: "\n").enumerated() where forbidden.contains(where: line.contains) {
                 if name == "Components.swift", line.contains(".numericText(value: value)") { continue }
+                if table, line.contains("TableRow("), line.contains(".draggable(") { continue }
+                if table, line.contains(".dropDestination(for:"), line.contains("{ index,") { continue }
                 found.append("\(name):\(number + 1)")
             }
         }
-        XCTAssertEqual(found, [], "use reorderRow for reordering and liveFigure for changing figures")
+        XCTAssertEqual(found, [], "a Table reorders with TableRow.draggable and an insertion drop; other lists use reorderRow; figures use liveFigure")
     }
 
     /// Things appear one of three ways (docs/design-system.md 12.2): in-flow content with

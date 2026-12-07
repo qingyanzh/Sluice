@@ -2998,7 +2998,7 @@
           "check",
           "Task {",
           1,
-          "1ba81ca51d8d4b151f3b635cf605fd45757839c5704c537e0379295a6d9cd5ee"
+          "1698aec39218686917c77e75dd40280513fda1871dc7c12fc06f2a3dc3f98852"
         ],
         [
           "async",
@@ -3016,7 +3016,7 @@
         ],
         [
           "async",
-          "deleteSelection",
+          "deleteRules",
           "Task {",
           1,
           "eb838c2b0b1fb303d95038c2c2d6776edee5fb6a92ea7f155b7ba6585b2d5cbc"
@@ -3026,7 +3026,7 @@
           "dropRules",
           "Task {",
           1,
-          "48684304603d64c37f5382735074b129ad30c9260712ab4616f7fb432724e43d"
+          "154f6b091b5e9e24c2544abf8a9725e3acf678e3765ad5ce4c272e76a7a00ba8"
         ],
         [
           "async",
@@ -3061,7 +3061,7 @@
           "saveRules",
           "Task {",
           1,
-          "8f325d62b3aafbb10ae6e519a357fa367727060f55639ff57875839294f609db"
+          "ee086e47f3df4b091ca6391ce2e327047bea29264dcca103c194b7c08164681d"
         ],
         [
           "async",
@@ -3069,6 +3069,20 @@
           "Task {",
           1,
           "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+        ],
+        [
+          "callback",
+          "refit",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
+          "callback",
+          "rulesTable",
+          "DispatchQueue.main.async {",
+          1,
+          "a356f5ed14d6eaade81ba1c6573d514fc0442064d6ac4a0caa897bfceff7a6a2"
         ]
       ]
     },
