@@ -138,7 +138,7 @@ struct DashboardRequestsView: View {
             // pane was used while the system one pushed the table header under the toolbar; a
             // minimal reproduction on macOS 27.2 no longer does (6.3).
             .inspector(isPresented: $showDetails) {
-                inspector(source: source).inspectorColumnWidth(min: 260, ideal: 300, max: 520)
+                inspector(source: source).inspectorColumnWidth(min: 260, ideal: 280, max: 520)
             }
         }
         .onAppear { applyFocus(core.requestFocus) }
@@ -398,21 +398,24 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// The table's columns, most important first to hide last (`docs/user-guide.md` 面板窗口):
-    /// the rates go first, then the duration, the protocol, the upload total and the rule; the
-    /// download total and the policy last. Time, client and URL never hide.
+    /// The table's columns and the order they give way (`docs/user-guide.md` 面板窗口, design-system.md
+    /// 9.2): the rates first, then the duration, the protocol, the upload and download totals; the
+    /// rule second to last and the policy last, since troubleshooting reads request → rule → group →
+    /// node. Time, client and URL never hide; the client's name is cut (`.tail`), never widening
+    /// its column. The ideal widths let the panel at 1100 pt with the inspector show the rule and
+    /// both totals (seven columns in about 820 pt).
     static let columns = TableColumnFit(columns: [
-        .init(id: "time", ideal: 82),
+        .init(id: "time", ideal: 76),
         // The three that never hide fit the narrowest table (the panel at 680 pt with the
         // inspector open leaves it about 380 pt): a table first laid out wider keeps scrolling.
-        .init(id: "client", ideal: 100),
-        .init(id: "url", ideal: 160),
-        .init(id: "rule", ideal: 170, hide: 6),
-        .init(id: "policy", ideal: 110, hide: 8),
+        .init(id: "client", ideal: 90),
+        .init(id: "url", ideal: 148),
+        .init(id: "rule", ideal: 136, hide: 7),
+        .init(id: "policy", ideal: 90, hide: 8),
         .init(id: "protocol", ideal: 56, hide: 4),
-        .init(id: "up", ideal: 64, hide: 5),
+        .init(id: "up", ideal: 60, hide: 5),
         .init(id: "upRate", ideal: 72, hide: 2),
-        .init(id: "down", ideal: 64, hide: 7),
+        .init(id: "down", ideal: 60, hide: 6),
         .init(id: "downRate", ideal: 72, hide: 1),
         .init(id: "duration", ideal: 64, hide: 3),
     ])
@@ -455,19 +458,19 @@ struct DashboardRequestsView: View {
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
                 .width(min: 120, ideal: Self.ideal("url")).customizationID("url").disabledCustomizationBehavior(.visibility)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }
-                .width(min: 100, ideal: Self.ideal("rule")).customizationID("rule")
+                .width(min: 96, ideal: Self.ideal("rule")).customizationID("rule")
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }
-                .width(min: 80, ideal: Self.ideal("policy")).customizationID("policy")
+                .width(min: 72, ideal: Self.ideal("policy")).customizationID("policy")
             TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).cellForeground(DS.ink2, soft: true) }
                 .width(min: 48, ideal: Self.ideal("protocol")).customizationID("protocol")
             // Figures: right-aligned, monospaced digits (design-system.md 6.7).
             Group {
                 TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }
-                    .width(min: 52, ideal: Self.ideal("up")).alignment(.trailing).customizationID("up")
+                    .width(min: 48, ideal: Self.ideal("up")).alignment(.trailing).customizationID("up")
                 TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }
                     .width(min: 60, ideal: Self.ideal("upRate")).alignment(.trailing).customizationID("upRate")
                 TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.down, of: row)) }
-                    .width(min: 52, ideal: Self.ideal("down")).alignment(.trailing).customizationID("down")
+                    .width(min: 48, ideal: Self.ideal("down")).alignment(.trailing).customizationID("down")
                 TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }
                     .width(min: 60, ideal: Self.ideal("downRate")).alignment(.trailing).customizationID("downRate")
                 TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }

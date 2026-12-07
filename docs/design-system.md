@@ -464,7 +464,7 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | 还要多久（重置、到期倒计时） | 1小时30分钟后重置；3天12小时后到期 | Resets in 1 hr, 30 min | `Duration.UnitsFormatStyle(allowedUnits: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)` | 不足 1 分钟写“不到 1 分钟”；超过 7 天改写到期日期 |
 | 耗时（请求时长、脚本运行、接管切换） | 850 ms；12.4秒；3分钟20秒 | 850 ms; 12.4 sec; 3 min, 20 sec | 不足 1 秒写整数毫秒；之后 `Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)`，不足 1 分钟时秒留一位小数 | 进行中的连接写“—” |
 | 延迟 | 120 ms · 正常；超时；— | 120 ms · Normal; Timeout; — | `IntegerFormatStyle` 加“ ms” | 带判定词（第 4 节第 2 条）；没测写“—”，不写“未测试”或“0 ms” |
-| 字节 | 1.5 MB；300字节 | 1.5 MB; 300 bytes | `ByteCountFormatStyle(style: .memory)`（1024 进位，位数与单位写法用系统的） | 订阅套餐按 1024 进位，100 GB 的套餐写 100 GB |
+| 字节 | 列表 117 KB、2 MB；详情 2.3 KB、1.5 MB；300字节 | 117 KB; 2.3 KB; 300 bytes | `DisplayFormat.bytes(_:precision:)`：1024 进位，单位写 KB、MB、GB、TB（与速率 `RateUnitFormatter`、菜单栏同一写法）；`.list` 整数（表格、菜单、列表），`.detail` 一位小数（检查器等看单条细节的地方） | 订阅套餐按 1024 进位，100 GB 的套餐写 100 GB。不用系统 `ByteCountFormatStyle`：macOS 27 上它中英文都写小写“kB”，且不能指定小数位（2.1 MB 写成“2 MB”，2026-12-07 实测）；`DisplayFormatTests` 守住两种精度与大写单位 |
 | 速率 | 1.5 MB/s | 1.5 MB/s | 字节的单位写法加“/s”，`RateUnitFormatter` 选单位（系统没有速率格式；带回滞，单位不来回跳） | 菜单栏取整数并固定宽度；进位与字节相同（1024） |
 | 百分比 | 7% | 7% | `FloatingPointFormatStyle.Percent`，整数 | 剩余向下取整、已用向上取整，用完前不显示 0% 或 100%；大于 0 但不足 1% 写“<1%” |
 | 计数 | 12,345 个节点 | 12,345 nodes | `IntegerFormatStyle`（分千位） | 量词写在本地化模板里 |
@@ -579,9 +579,9 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 **表格页**（面板请求视图样板定下，2026-12-06；规则、节点、规则集、模块、脚本、重写、DNS、客户端等表格迁移时照做）：
 1. 系统 `Table`：系统行高、交替行、选中、表头与表底，不写 `scrollContentBackground(.hidden)`；检查器是系统 `.inspector`（`inspectorColumnWidth`）。
 2. 每列一个 `customizationID`，表头右键由系统给出选列菜单；回答“是谁、去哪”的列（如时间、客户端、URL）`disabledCustomizationBehavior(.visibility)`，不能关。列的显隐、顺序、宽度存进 `@AppStorage`（`TableColumnCustomization` 的编码，每个视图一份键）。
-3. 窄窗口按优先级收列（`TableColumnFit`，只用公开接口）：表格宽度由 `onGeometryChange` 读，放不下的列经同一份 `TableColumnCustomization` 隐藏；人在表头菜单里关的列不回来，人点开的列（记为 `.visible`）任何宽度都显示，只有 `.automatic` 的列会让位。表格知道宽度后才建（一开始就按放得下的列排），收放的列集合变了就重建（`.id`）。不隐藏的列的理想宽度之和要放得进最窄窗口（面板 680 pt、检查器打开时约 380 pt）。
+3. 窄窗口按优先级收列（`TableColumnFit`，只用公开接口）。请求表的顺序：下载速率、上传速率、时长、协议、上传、下载先让位，规则倒数第二、策略最后（排查读的是请求 → 规则 → 策略组 → 节点，规则比客户端全名重要）；名称类列（客户端）太长时截断，不按全名撑宽，理想宽度按“常用窗口要放得下规则列”定（面板 1100 pt 开检查器时 7 列）。表格宽度由 `onGeometryChange` 读，放不下的列经同一份 `TableColumnCustomization` 隐藏；人在表头菜单里关的列不回来，人点开的列（记为 `.visible`）任何宽度都显示，只有 `.automatic` 的列会让位。表格知道宽度后才建（一开始就按放得下的列排），收放的列集合变了就重建（`.id`）。不隐藏的列的理想宽度之和要放得进最窄窗口（面板 680 pt、检查器打开时约 380 pt）。
    做不到的（登记）：公开接口不能改单列宽度，表格把列撑满后会记下宽度，窗口跨过收列切换点时若保留这些宽度，新显示的列会把表格撑出可见区（离屏实测横向滚动 80 pt）。所以跨过切换点时只保留各列显隐，宽度和顺序回到默认。原先改写 SwiftUI 内部 `NSTableView` 列宽的 `TableColumnFitter.Probe` 已删。
-4. 数字列（字节、速率、时长、计数）`.alignment(.trailing)`、等宽数字，全经 `DisplayFormat`；没有读数写“—”，进行中但为零写“0”。
+4. 数字列（字节、速率、时长、计数）`.alignment(.trailing)`、等宽数字，全经 `DisplayFormat`；表格里字节和速率用整数（`.list`），检查器用一位小数（`.detail`）；没有读数写“—”，进行中但为零写“0”。
 5. 状态栏：右侧“120 个请求 · 3 个失败”（计数经 `DisplayFormat.count`，例外只计判定，6.4），左侧只放异常（实时更新中断、暂停、没有控件的筛选和它的“显示全部”按钮）。
 6. 颜色：策略动作（DIRECT、REJECT、代理）是正文色，不加点（`OutboundTag`）；只有连接失败有判定点（`Verdict.problem`）。单元格文字经 `cellForeground`：前台的选中行用系统的选中文字色（`alternateSelectedControlTextColor`），窗口失焦时系统把行降为普通背景、文字回到原色（虚拟机实测）；不写纯白。系统层级样式 `.primary` 在 SwiftUI `Table` 单元格里不会随选中变色（深字压蓝底，12-06 虚拟机看到），不用。
 7. 空、加载、未运行、筛选为空都用系统 `ContentUnavailableView`，文案按第 11 节：“暂无请求”“暂无匹配的请求”加“尝试其他关键词，或清除筛选”和“清除筛选”按钮，“正在载入请求”，“Sluice 正在启动”。

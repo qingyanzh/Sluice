@@ -3798,3 +3798,4 @@
 "经过 Sluice 的连接会显示在这里" = "Connections through Sluice appear here";
 "%@ 个失败" = "%@ failed";
 "%@ 个连接" = "%@ connections";
+"字节" = " bytes";
