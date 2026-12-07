@@ -313,7 +313,7 @@ struct ExitRouteCard: View {
         let policy = core.currentPolicyReference
         let node = core.currentOutboundReference
         if policy != node {
-            let kind = core.policyGroups.first { $0.group == policy }.map { L(GroupSection.kindLabel($0.type)) }
+            let kind = core.policyGroups.first { $0.group == policy }.map { L(PolicyGroupKind.label($0.type)) }
             steps.append(RouteStep(label: L("策略组"), value: subscriptionNodeLabel(policy), detail: kind,
                                    icon: "square.stack") { pane = .policy })
         }

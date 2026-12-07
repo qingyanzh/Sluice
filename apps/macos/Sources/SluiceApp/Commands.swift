@@ -91,7 +91,6 @@ extension AppCommand {
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
-    static let groupMembers = AppCommand(id: "groups.members", title: "查看全部节点…", icon: "list.bullet")
     static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
     static let overrideGroup = AppCommand(id: "groups.override", title: "在本机修改此组…", icon: "pencil")
     static let setDefaultExit = AppCommand(id: "groups.defaultExit", title: "设为默认出口", icon: "flag")
@@ -148,7 +147,7 @@ extension AppCommand {
         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
         addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
-        delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, groupMembers, duplicateGroup, overrideGroup,
+        delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
