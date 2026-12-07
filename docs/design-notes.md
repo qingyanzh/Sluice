@@ -137,7 +137,7 @@
 
 - 网络结论文字散在 `NetworkHealth.title`、`ActivityOverview.swift`、`ProfileSwitcher.swift`、`EgressGuard.swift`、`EgressGuardView.swift`、`DesktopCards.swift`、`AppEvents.swift`、`NoticeCatalog.swift`：收成一个由裁决生成的呈现模型，各页只读它。
 - “需要关注”的判断有 `NetworkHealth.needsAttention` 与 `ActivitySummary.make` 里两套写法，合并成读裁决。
-- 不改的同字面：`License.swift` 的“离线可用 7 天”、`RuleView.swift` 的“离线匹配 / 离线预览”是另外的意思，自动检查放过它们。
+- 不改的同字面：`License.swift` 的“离线可用 7 天”、`RuleView.swift` 的“离线匹配”是另外的意思，自动检查放过它们。
 
 **实现阶段**（每阶段单独验证、单独提交）
 
@@ -825,7 +825,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；`PolicyGroupSection.swift` · `kindTint`（手动选择类同样写 `DS.accent`） | 用法符合；取值改经 `DS.Hue.sapphire` |
 | 识别 | `Theme.swift` · `HeroTone`（账号卡片的服务品牌色） | 符合；`EgressGuardView.swift` · `hero` 按判定铺绿、红、橙整块底（`GuardHeroSurface`），不符合 |
 | 增删 | `ProfileHistory.swift` · `ChangeCount`、`DiffLine` 绿增红删，带 +/− | 6.4 的例外，保留 |
-| 设置值与计数借用判定色 | `QuotaAlert.swift` · `QuotaAlertEditor`（提醒线开启时橙字）；`RewriteView.swift` · `fact`（“开启”绿徽标）；`RuleView.swift` · `routeTestBody`（“内核判定”绿徽标）；`ProxyServicePage.swift` · `hero`（“需要认证”绿徽标）；`LANDevices.swift` · `LANDevicesSection`（连接数绿徽标） | 不符合 |
+| 设置值与计数借用判定色 | `QuotaAlert.swift` · `QuotaAlertEditor`（提醒线开启时橙字）；`RewriteView.swift` · `fact`（“开启”绿徽标）；`ProxyServicePage.swift` · `hero`（“需要认证”绿徽标）；`LANDevices.swift` · `LANDevicesSection`（连接数绿徽标） | 不符合 |
 
 #### 数字与时间：现状
 
@@ -888,7 +888,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |
 | 判定色 | `RewriteView.swift` | 3 | 视图里判定 2、徽标 1：`RewriteMitmSection.body`、`RewriteMitmSection.fact` |
 | 判定色 | `RuleSetsView.swift` | 1 | 视图里判定 1：`RuleSetRow.body` |
-| 判定色 | `RuleView.swift` | 2 | 徽标 1、提示与错误文字 1：`RuleView.routeTestBody` |
 | 判定色 | `ScriptsView.swift` | 1 | 提示与错误文字 1：`ScriptsView.body` |
 | 判定色 | `SemanticColors.swift` | 3 | 状态映射 2、策略动作 1：`Semantic.outbound`、`LogLevel.color` |
 | 判定色 | `SettingsViews.swift` | 2 | 视图里判定 2：`LoginItemCard.body`、`SettingsSectionContent.takeoverStatus` |
