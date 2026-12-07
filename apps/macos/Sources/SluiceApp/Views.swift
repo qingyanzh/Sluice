@@ -315,22 +315,25 @@ struct SidebarTableHighlight: NSViewRepresentable {
     }
 
     /// The table whose scroll view lies under `marker` (the list's background): the window has
-    /// other tables (logs, requests), so the first one found is not enough.
+    /// other tables (rules, logs, requests), so the first one found is not enough. Since macOS 26
+    /// the detail column runs on under the floating sidebar, so a page's table also covers the
+    /// sidebar's centre; of the tables there the sidebar's own is the smallest. Taking the first
+    /// one found switched off the rules table's selection (seen in the test VM, 2026-12-07).
     static func table(behind marker: NSView) -> NSTableView? {
         guard let window = marker.window, let root = window.contentView?.superview ?? window.contentView else { return nil }
         let center = marker.convert(NSPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
-        var found: NSTableView?
+        var found: (table: NSTableView, area: CGFloat)?
         func walk(_ view: NSView) {
-            guard found == nil else { return }
-            if let table = view as? NSTableView, let scroll = table.enclosingScrollView,
-               scroll.convert(scroll.bounds, to: nil).contains(center) {
-                found = table
-                return
+            if let table = view as? NSTableView, let scroll = table.enclosingScrollView {
+                let frame = scroll.convert(scroll.bounds, to: nil)
+                if frame.contains(center), found.map({ frame.width * frame.height < $0.area }) ?? true {
+                    found = (table, frame.width * frame.height)
+                }
             }
             view.subviews.forEach(walk)
         }
         walk(root)
-        return found
+        return found?.table
     }
 }
 

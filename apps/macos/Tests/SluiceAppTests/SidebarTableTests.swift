@@ -46,6 +46,26 @@ final class SidebarTableTests: XCTestCase {
         (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables(in:))
     }
 
+    /// A page's table runs on under the floating sidebar (macOS 26 and later): only the sidebar's
+    /// own table loses the highlight, never the page's (the rules table's selection was invisible).
+    func testAPageTableUnderTheSidebarKeepsTheSystemHighlight() async throws {
+        let rows = (1...30).map { RuleRow(id: $0, type: "DOMAIN", value: "d\($0).test", policy: "DIRECT", options: "") }
+        let page = ZStack(alignment: .topLeading) {
+            Table(rows) { TableColumn("目标", value: \.value) }
+            List(selection: .constant(1 as Int?)) {
+                ForEach(1...5, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .listStyle(.sidebar).background(SidebarTableHighlight()).frame(width: 220)
+        }
+        let window = await host(page, width: 900)
+        defer { window.close() }
+        let found = tables(in: try XCTUnwrap(window.contentView))
+        XCTAssertEqual(found.count, 2)
+        let sorted = found.sorted { $0.enclosingScrollView!.frame.width < $1.enclosingScrollView!.frame.width }
+        XCTAssertEqual(sorted[0].selectionHighlightStyle, .none, "the sidebar's own table")
+        XCTAssertNotEqual(sorted[1].selectionHighlightStyle, .none, "the page's table keeps the system selection")
+    }
+
     func testTheMainSidebarListIsATableWithoutTheSystemHighlight() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite + ".sidebar"))
         defer { defaults.removePersistentDomain(forName: suite + ".sidebar") }

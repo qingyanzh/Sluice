@@ -339,7 +339,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | `scrollContentBackground(.hidden)` | `Reports.swift` | `TextEditor` 去底放进自绘输入框 `sheetWell`。待整改（第 5 类） |
 | `scrollContentBackground(.hidden)` | `TrafficStatsView.swift` | 策略流量表。待整改 |
 | `scrollContentBackground(.hidden)` | `Views.swift` | 侧栏列表（`SidebarList`，主窗口与设置窗口共用），侧栏样子按第 7 节保留 |
-| `selectionHighlightStyle = .none` | `Views.swift` | `SidebarTableHighlight`：关掉侧栏 `List` 背后系统表格的选中底，只留第 7 节的自绘选中（3.1 实验结论）。依赖 SwiftUI 用 `NSTableView` 画侧栏列表，`SidebarTableTests` 找不到表即失败，升级 Xcode 或系统大版本后跑一次。退出条件：SwiftUI 提供不画列表选中底的公开接口，或用户改为接受系统选中底 |
+| `selectionHighlightStyle = .none` | `Views.swift` | `SidebarTableHighlight`：关掉侧栏 `List` 背后系统表格的选中底，只留第 7 节的自绘选中（3.1 实验结论）。依赖 SwiftUI 用 `NSTableView` 画侧栏列表，`SidebarTableTests` 找不到表即失败，升级 Xcode 或系统大版本后跑一次。只关侧栏自己的表：macOS 26 起内容区延伸到浮动侧栏下面，页面里的系统 `Table` 也盖住侧栏中心，取包含该点的最小那张（2026-12-07 规则页的选中高亮曾被误关，`testAPageTableUnderTheSidebarKeepsTheSystemHighlight` 守住）。退出条件：SwiftUI 提供不画列表选中底的公开接口，或用户改为接受系统选中底 |
 | `isEmphasized: Bool { get { true }` | `NativeLogTable.swift` | `LogRowView` 恒为强调，窗口失焦时选中行仍是蓝底白字。待整改（第 3 类） |
 
 ### 6.4 颜色的含义（全应用只有这一套）
@@ -587,7 +587,8 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 5. 状态栏：右侧“120 个请求 · 3 个失败”（计数经 `DisplayFormat.count`，例外只计判定，6.4），左侧只放异常（实时更新中断、暂停、没有控件的筛选和它的“显示全部”按钮）。
 6. 颜色：策略动作（DIRECT、REJECT、代理）是正文色，不加点（`OutboundTag`）；只有连接失败有判定点（`Verdict.problem`）。单元格文字经 `cellForeground`：前台的选中行用系统的选中文字色（`alternateSelectedControlTextColor`），窗口失焦时系统把行降为普通背景、文字回到原色（虚拟机实测）；不写纯白。系统层级样式 `.primary` 在 SwiftUI `Table` 单元格里不会随选中变色（深字压蓝底，12-06 虚拟机看到），不用。
 7. 空、加载、未运行、筛选为空都用系统 `ContentUnavailableView`，文案按第 11 节：“暂无请求”“暂无匹配的请求”加“尝试其他关键词，或清除筛选”和“清除筛选”按钮，“正在载入请求”，“Sluice 正在启动”。
-8. 检查器的字段用 `Grid`（名称右对齐、值左对齐，不写宽度）；对象先写语义、再写原始值：规则一环写“GEOIP CN”，下面“规则集 geoip.dat · 第 1 条”，原始规则文本在悬停说明（`RuleReading`，位置取规则页同一份列表）；“已不在当前配置中”是注意级（`Verdict.attention`，点加文字色），不用灰色小字。
+8. 顺序有含义的表（规则：自上而下匹配）表头不排序，不给 `sortOrder`；重排见 12.1。右键菜单作用于系统给的对象：右键点在选中的行上作用于全部所选，点在别的行上只作用于那一行（选择不变）；空白处只有“添加”。双击与回车经 `contextMenu(forSelectionType:menu:primaryAction:)` 的 `primaryAction`。只有部分配置才有的列（规则的“来源”）一直在列定义里，不适用时经同一份定制隐藏并 `disabledCustomizationBehavior(.visibility)`：按条件增减列的 `TableColumnBuilder` 要 macOS 14.4，部署目标是 14。
+9. 检查器的字段用 `Grid`（名称右对齐、值左对齐，不写宽度）；对象先写语义、再写原始值：规则一环写“GEOIP CN”，下面“规则集 geoip.dat · 第 1 条”，原始规则文本在悬停说明（`RuleReading`，位置取规则页同一份列表）；“已不在当前配置中”是注意级（`Verdict.attention`，点加文字色），不用灰色小字。
 
 ### 9.3 各页
 
@@ -598,7 +599,7 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | 面板：日志 | 视图切换（最左） · 全部/路由/系统/问题 · 跟随最新 · 更多 · 搜索 | 已完成（原日志页，2026-12-06 并入面板） |
 | 策略 | 测试延迟 · 新建策略组 · 更多（引用关系） · 搜索 | 出口链（结论区，不包卡片），第一环是出站模式下拉（内核未运行时禁用）；每组一行（模板 C）：名称与选择方式、当前选中及延迟（手动组就地切换）、可用/失败计数、测试、操作；展开列出全部成员行，点按切换；不放常驻说明 |
 | 节点 | 来源（菜单，显示当前来源名） · 筛选（地区与排序合在一个菜单，生效时符号用强调色） · 测试延迟 · 添加（订阅、节点、链路） · 更多（刷新列表；智能配置的出口地区） · 搜索 | 计数行“N 个节点 · 正常 · 偏慢 · 超时 · 未测试”（`NodeVerdicts` 纯函数）；各来源分节平铺；去掉页内来源侧栏和地区胶囊 |
-| 规则 | 测试规则（点开系统弹出框：输入主机、测试、看结果，不在工具栏放第二个输入框） · 批量编辑 · 添加规则 · 更多（恢复已停用规则，仅有时出现） · 搜索 | 表格平铺；条数在底部状态栏；快捷键说明在表格的 `.help` |
+| 规则 | 测试规则（点开系统弹出框：输入主机、测试、看结果，不在工具栏放第二个输入框；“内核判定 / 离线匹配”是中性文字，离线跳过哪些规则写在它的悬停说明） · 批量编辑 · 添加规则 · 更多（恢复已停用规则，仅有时出现） · 搜索 | 系统 `Table` 平铺（9.2 表格页，2026-12-07）：序号（等宽、右对齐）· 类型 · 匹配目标（保留开头 `.tail`，选项跟在值后、先省略；整个应用写图标加名称；FINAL 写“最终规则”）· 出站策略 · 来源（“本机”或模板、来源名；只在配置跟随模板或来源时提供）；序号、匹配目标、出站策略不能关，窄时先收来源、再收类型（最窄内容区约 680 pt 时 4 列）；表头不排序（自上而下匹配，顺序就是含义）；本机非 FINAL 规则用系统行拖动排序（12.1），搜索时不能拖；测试命中只选中并滚到那一行，不另加“命中”字样；状态栏右侧“N 条规则”，搜索时“显示 n / N 条规则”；空、载入、搜索无结果用 `ContentUnavailableView`；操作说明在表格的 `.help` |
 | 出口守护 | 立即检测 · 添加守护（弹出完整服务清单） · 桌面卡片 | 结论区（不包卡片）；没有守护时是空状态（按钮打开同一份清单），不在页面里重复服务网格；已守护服务与保护选项（第二阶段改为列表与系统表单） |
 | 规则集、模块、脚本、重写（“高级”组） | 各页的添加、刷新 · 搜索 | 表格平铺 |
 | DNS、代理服务（“高级”组） | DNS：DNS 缓存（打开面板的 DNS 视图）；代理服务：显示配置文件；还原与保存在表单底部，只在有修改时出现 | 系统分组表单 |
@@ -908,7 +909,7 @@ lines or error wording.
 ### 12.1 浏览与编辑
 
 - 列表选择、上下键、⌘/⇧多选、⌘A、Esc、Return、删除按系统习惯；右键与主操作入口一致。
-- 自定义重排用 `reorderRow`、`ReorderSlot`、`InsertionMarker`、`ReorderPreview`，把插入位置与当前选择整体表达清楚。
+- 系统 `Table` 的重排用系统的行拖动：`TableRow(…).draggable(…)` 加行集合的插入式 `dropDestination(for:action: { index, items in … })`，插入线、拖动图像和多选一起拖都由系统给（规则页，2026-12-07）；系统不能在放下前拒绝某个位置，落点不合法时放下后不生效、列表不变。其他自定义列表的重排用 `reorderRow`、`ReorderSlot`、`InsertionMarker`、`ReorderPreview`，把插入位置与当前选择整体表达清楚。`DesignTokenLintTests.testListsAndFiguresMoveTheSharedWay` 只放过这两种写法。
 - 可撤销删除使用 `UndoToast`/`UndoOffer`，同时登记进窗口的 `UndoManager`（编辑 → 撤销，⌘Z，3.4）；恢复前核对对象与配置没有改变。影响其他配置的节点库删除先说明影响，不能用撤销掩盖依赖关系。
 - `ConfigDraft` 保留未保存文本；写入前检测外部变化。保存成功与应用成功分开显示，过期异步回复不能覆盖当前配置。
 - 搜索提供焦点和清除动作；暂无内容与筛选无结果分别表达。面板的暂停更新只暂停显示，不暂停流量。

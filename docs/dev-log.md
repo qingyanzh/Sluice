@@ -2,6 +2,17 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-07：逐页整改第一页：规则页改系统 Table（界面 L2，用户 12-07 确认，已合入）
+
+- **改动**：系统 `Table`：序号、类型、匹配目标（`.tail`）、出站策略、来源（只在跟随模板或来源时提供）；不排序；先收来源、再收类型；定制存 `rules.columns`。选中、键盘、双击回车、右键对象交给系统；拖动改 `TableRow.draggable` 加插入式 drop，落点仍由 `reordered` 判断（新增 `dragged` 把文本映射回行）。测试命中只选中；状态栏计数；空状态用 `ContentUnavailableView`；测试弹框徽标改中性文字。
+- **规则与检查**：`design-system.md` 9.2 第 8 条、9.3 规则行、12.1、6.3 登记；`testListsAndFiguresMoveTheSharedWay` 只放过表格行拖动（临时塞非表格 `.draggable` 确认报出）；`design-notes.md` 名单删 `RuleView.swift`；`user-guide.md` 规则页重写；`network-audit.json` 登记两个界面回调。
+- **发现并修**：类型列被压窄、字压到匹配目标上（最小宽度放得下 PROCESS-BUNDLE）。主窗口里选中不画高亮：共用 `SidebarTableHighlight` 取“盖住侧栏中心的第一张表”，macOS 26 起内容区在浮动侧栏下面，规则表被关掉了高亮；改取最小那张，加 `testAPageTableUnderTheSidebarKeepsTheSystemHighlight`（还原旧写法确认报出）。
+- **独立审查**报 6 条改 5 条：其他列加宽度上限让匹配目标拿余宽、空状态禁用按钮补原因、关测试弹框后焦点回表格、删类型列重复悬停、缩短表格说明。未改：多选右键“上移/下移”只移一条，不写条数；“Proxy · Proxy”（离线结果行策略与出站同名）改前就有。
+- **虚拟机**：先占 sluice-test-2，直接经 ssh 调 `screencapture`（未经 `launchctl asuser`）时屏幕弹出“com.apple.sshd-session is requesting to bypass the system private window picker…”，误判为没有授权、改用 sluice-test；协调会话核对两台授权相同。以后经 `~/ui-review/cmd/lib.sh` 的 `A` 运行再下结论。E2E 就绪前每 250 ms 把窗口重设为 1120×860，脚本先发请求、等就绪文件。
+- **验证到**：`swift build`；日常选定测试 1000 项，2 项失败与本次无关（待办 20；`PageSnapshotTests` 差在活动、策略、节点页与代理链弹框，工作树没有内核）；改后相关 56 项全过；两个 lint 过；`review.py` 逐张看后 accept。真实窗口：本机 24 条与模板 58 条，前台与失焦选中、⇧ 连选、⌘A、表头右键、右键菜单、三条一起拖与放下、900/1100/1300 来回改尺寸、测试规则（内核与离线）、空配置、搜索无结果。
+- **对比图**：`experiments/rules-table/compare/`，vm-1、11、12、13、15 是审查修正后的版本，其余 vm 图拍在列宽上限之前（只差列宽分配）。
+- **没验证**：深色只有离屏图；英文、VoiceOver、增强对比度；macOS 26.1 以前的卡片路径只编译过；重启后记住列；真实拖窗口边；不合法落点放下后不变只有单元测试；拖出到其他应用。
+
 ## 2026-12-06：逐页整改样板页：面板请求视图（最近、活动）与检查器（界面 L2，用户 12-07 确认，已合入）
 
 - **改动**：系统 `Table` 用系统底（删 `scrollContentBackground(.hidden)`）；表头右键选列（时间、客户端、URL 不可关），列的显隐、顺序、宽度经 `TableColumnCustomization` 存 `@AppStorage`；窄窗口按用户指南的顺序收列改用公开接口（`TableColumnFit` + `onGeometryChange`，删改写内部 `NSTableView` 的 `TableColumnFitter.Probe`）；数字列右对齐、全经 `DisplayFormat`；状态栏“N 个请求 · K 个失败”；系统 `.inspector`（最小复现 macOS 27.2.1 不再压表头）；`ContentUnavailableView`。

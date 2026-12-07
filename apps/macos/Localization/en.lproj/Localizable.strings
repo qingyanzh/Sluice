@@ -159,7 +159,6 @@
 "内核未启动，可先编辑策略组和测速" = "Core not started; you can still edit groups and test latency";
 "内核未能启动：%@" = "The core failed to start: %@";
 "内核未运行，无法重载" = "Core not running; cannot reload";
-"内核未运行：按配置自上而下离线匹配，策略组的实际选择以运行时为准" = "Core not running: matched top to bottom offline; group selections apply at runtime";
 "内核正在启动或应用配置，请稍后再试" = "The core is starting or applying a config; try again shortly";
 "内核正在应用配置，请稍后再试" = "The core is applying a config; try again shortly";
 "内核输出" = "Core output";
@@ -216,7 +215,6 @@
 "功能" = "Features";
 "动态包含整个订阅" = "Include the Whole Subscription";
 "匹配值" = "Match Value";
-"匹配目标 / 选项" = "Target / Options";
 "协议" = "Protocol";
 "即将到期" = "Expiring soon";
 "原策略组已被删除，请刷新后重试" = "The original group was deleted; refresh and try again";
@@ -470,7 +468,6 @@
 "正在切换到「%@」…" = "Switching to \"%@\"…";
 "正在加载 DNS 缓存…" = "Loading DNS cache…";
 "正在加载节点…" = "Loading nodes…";
-"正在加载规则…" = "Loading rules…";
 "正在处理…" = "Working…";
 "正在导出…" = "Exporting…";
 "正在应用系统代理…" = "Applying system proxy…";
@@ -565,7 +562,6 @@
 "直连" = "Direct";
 "磁盘上的配置已更新" = "Config updated on disk";
 "离线匹配" = "Offline Match";
-"离线预览会跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，实际路由以启动后的内核结果为准" = "Offline preview skips GEOSITE, GEOIP, rule sets and rules that need DNS; actual routing follows the running core";
 "移除" = "Remove";
 "移除 %@ 个节点" = "%@ nodes removed";
 "稳定版" = "Stable";
@@ -2740,14 +2736,12 @@
 "至少添加一个条件" = "Add at least one condition";
 "节点来源、流量与到期（在「节点」页）" = "Node sources, traffic and expiry (on the Nodes page)";
 "表达式匹配域名，可用 ^ 和 $ 限制开头和结尾" = "The expression matches domains; ^ and $ anchor the start and end.";
-"规则决定流量交给哪个策略组，在配置中添加第一条规则" = "Rules choose the group for traffic. Add the first rule to the profile";
 "规则引用的规则集：条目、命中与更新" = "Rule sets your rules use: entries, hits and updates";
 "规则自上而下匹配，命中即停止" = "Rules match top to bottom and stop at the first hit";
 "解密的主机" = "Decrypted Hosts";
 "记录所有明文 HTTP 请求的头和正文，不需要证书" = "Records the headers and bodies of plain HTTP requests; no certificate needed";
 "证书尚未受信任，HTTPS 应用会报证书错误" = "The certificate isn't trusted yet; HTTPS apps will report certificate errors";
 "证书已生成并受信任" = "The certificate is generated and trusted";
-"尝试其他关键词，或清除搜索查看全部规则" = "Try other keywords, or clear the search to see all rules";
 "请填写匹配内容" = "Enter what to match";
 "请求进入 Sluice 时使用的本机端口" = "The local port a request enters Sluice on";
 "请选择应用" = "Choose an app";
@@ -3071,7 +3065,6 @@
 "已删除 %@" = "Deleted %@";
 "已删除「%@」" = "Deleted “%@”";
 "设备分流" = "Route This Device";
-"双击或按 Return 编辑本地规则，来源规则可在右键菜单中停用" = "Double-click or press Return to edit a local rule; turn off source rules from the context menu";
 "已切换到其他配置，无法撤销" = "Switched to another profile; cannot undo";
 "配置在删除后又被修改，无法撤销" = "The profile changed after the deletion; cannot undo";
 "有未读" = "Unread";
@@ -3400,7 +3393,6 @@
 "设置当前账号用到多少额度时提醒" = "Set how much of a quota the account in use may use before an alert";
 "当前账号的任一额度用到这条线时提醒，并推荐额度最多的账号" = "Alert when any quota of the account in use reaches this line, and suggest the account with the most left";
 "%lld%%" = "%lld%%";
-"双击或按 Return 编辑本地规则，⌘ 或 ⇧ 点按多选，拖动排序，⌫ 删除" = "Double-click or press Return to edit a local rule; ⌘- or ⇧-click to select several, drag to reorder, ⌫ to delete";
 "删除所选 %lld 条规则" = "Delete %lld Selected Rules";
 "已删除 %lld 条规则" = "Deleted %lld rules";
 "条件 %lld" = "Condition %lld";
@@ -3799,3 +3791,16 @@
 "%@ 个失败" = "%@ failed";
 "%@ 个连接" = "%@ connections";
 "字节" = " bytes";
+"%@ 条规则" = "%@ rules";
+"显示 %@ / %@ 条规则" = "Showing %@ of %@ rules";
+"暂无匹配的规则" = "No Matching Rules";
+"尝试其他关键词，或清除搜索" = "Try other keywords, or clear the search";
+"正在载入规则" = "Loading Rules";
+"匹配目标" = "Target";
+"来自「%@」" = "From “%@”";
+"写在这份配置里的规则" = "A rule written in this profile";
+"双击或按 Return 编辑本地规则，拖动本地规则排序，⌫ 删除" = "Double-click or press Return to edit a local rule; drag local rules to reorder; ⌫ deletes";
+"内核未运行：按配置自上而下离线匹配，跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，策略组的实际选择以运行时为准" = "Core not running: matched top to bottom offline, skipping GEOSITE, GEOIP, rule sets and rules that need DNS; group selections apply at runtime";
+"规则决定流量交给哪个策略组" = "Rules choose the group for traffic";
+"双击或按 Return 编辑本地规则，右键可停用来源规则" = "Double-click or press Return to edit a local rule; Control-click to turn off a source rule";
+"Sluice 正在启动或应用配置，完成后可添加规则" = "Sluice is starting or applying the profile; rules can be added once it is done";

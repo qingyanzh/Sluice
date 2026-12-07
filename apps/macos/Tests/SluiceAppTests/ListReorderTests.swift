@@ -101,6 +101,24 @@ final class ListReorderTests: XCTestCase {
         XCTAssertNil(RuleView.movedToEdge(rows: rows, local: local, moving: [3], top: true))
     }
 
+    /// The system table hands a drop the dragged rows' profile lines; they map back to the rows,
+    /// the selected ones first, and text that is not a movable local rule moves nothing.
+    func testDroppedLinesMapBackToTheDraggedRows() {
+        let local = RuleView.localLines(rows: rows, text: profile)
+        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,c.com,DIRECT"], rows: rows, local: local, selection: []), [5])
+        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,a.com,Proxy", "DOMAIN-SUFFIX,d.com,DIRECT"], rows: rows, local: local, selection: [1, 6]), [1, 6])
+        // A source rule, FINAL, or text from elsewhere.
+        XCTAssertNil(RuleView.dragged(["DOMAIN,s1.com,Proxy"], rows: rows, local: local, selection: []))
+        XCTAssertNil(RuleView.dragged(["FINAL,Proxy"], rows: rows, local: local, selection: []))
+        XCTAssertNil(RuleView.dragged(["DOMAIN,a.com,Proxy", "hello"], rows: rows, local: local, selection: []))
+        XCTAssertNil(RuleView.dragged([], rows: rows, local: local, selection: []))
+        // Two drops of the same line are two rows, never one twice.
+        let twice = rows + [RuleRow(id: 8, type: "DOMAIN-SUFFIX", value: "a.com", policy: "Proxy", options: "")]
+        let text = profile.replacingOccurrences(of: "FINAL,Proxy", with: "DOMAIN-SUFFIX,a.com,Proxy\nFINAL,Proxy")
+        let both = RuleView.localLines(rows: twice, text: text)
+        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,a.com,Proxy", "DOMAIN-SUFFIX,a.com,Proxy"], rows: twice, local: both, selection: [8]), [1, 8])
+    }
+
     func testARuleKeyIgnoresSpacesAndCase() {
         XCTAssertEqual(RuleView.key(type: "domain-suffix", value: "a .com", policy: "Proxy"), RuleView.key(type: "DOMAIN-SUFFIX", value: "a.com", policy: "Proxy"))
         XCTAssertNotEqual(RuleView.key(type: "DOMAIN", value: "a.com", policy: "Proxy"), RuleView.key(type: "DOMAIN", value: "a.com", policy: "DIRECT"))
