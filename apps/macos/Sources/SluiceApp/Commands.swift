@@ -84,6 +84,10 @@ extension AppCommand {
     static let delete = AppCommand(id: "object.delete", title: "删除", icon: "trash")
     static let copyName = AppCommand(id: "object.copyName", title: "拷贝名称", icon: "doc.on.doc")
     static let copyServer = AppCommand(id: "nodes.copyServer", title: "拷贝服务器", icon: "doc.on.doc")
+    /// A submenu of the manual groups that list the node: choosing one selects the node there.
+    static let useInGroup = AppCommand(id: "nodes.useInGroup", title: "用于策略组", icon: "checkmark.circle")
+    static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
+    static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "只看此订阅的节点", icon: "line.3.horizontal.decrease")
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
@@ -144,7 +148,7 @@ extension AppCommand {
         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
         addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
-        delete, copyName, copyServer, copyAddress, updateSubscription, groupMembers, duplicateGroup, overrideGroup,
+        delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, groupMembers, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
@@ -164,6 +168,15 @@ struct CommandAction {
     /// Checked in the main menu (a mode in use, a switch that is on).
     var checked: Bool?
     var destructive = false
+    /// A submenu's choices (用于策略组 ▸); nil for a plain command. One level only (HIG).
+    var choices: [CommandChoice]? = nil
+    let perform: () -> Void
+}
+
+/// One item of a command's submenu: a title, whether it is the current one, what it does.
+struct CommandChoice {
+    let title: String
+    var checked = false
     let perform: () -> Void
 }
 
@@ -177,6 +190,10 @@ struct CommandSet {
     mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, checked: Bool? = nil, destructive: Bool = false,
                       _ perform: @escaping () -> Void) {
         actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, destructive: destructive, perform: perform)
+    }
+    /// A command that opens a submenu of `choices`; it cannot run when there are none.
+    mutating func set(_ command: AppCommand, enabled: Bool = true, choices: [CommandChoice]) {
+        actions[command.id] = CommandAction(enabled: enabled && !choices.isEmpty, choices: choices, perform: {})
     }
     /// A set of one command, for a menu with a single item.
     static func one(_ command: AppCommand, _ perform: @escaping () -> Void) -> CommandSet {
@@ -249,7 +266,9 @@ struct MenuCommandButton: View {
     var body: some View {
         let title = L(action?.title ?? command.title)
         Group {
-            if let checked = action?.checked {
+            if let choices = action?.choices {
+                Menu(title) { CommandChoices(choices: choices) } // submenu
+            } else if let checked = action?.checked {
                 Toggle(title, isOn: Binding(get: { checked }, set: { _ in run() }))
             } else {
                 Button(title, role: action?.destructive == true ? .destructive : nil) { run() }
@@ -288,7 +307,11 @@ struct ContextCommands: View {
             case .separator: Divider()
             case .command(let command):
                 if let action = actions[command] {
-                    Button(L(action.title ?? command.title), role: action.destructive ? .destructive : nil, action: action.perform)
+                    if let choices = action.choices {
+                        Menu(L(action.title ?? command.title)) { CommandChoices(choices: choices) } // submenu
+                    } else {
+                        Button(L(action.title ?? command.title), role: action.destructive ? .destructive : nil, action: action.perform)
+                    }
                 }
             }
         }
@@ -307,6 +330,16 @@ struct ContextCommands: View {
         }
         if let last = out.last, case .separator = last { out.removeLast() }
         return out
+    }
+}
+
+/// A command's submenu: its choices, the current one checked.
+struct CommandChoices: View {
+    let choices: [CommandChoice]
+    var body: some View {
+        ForEach(Array(choices.enumerated()), id: \.offset) { _, choice in
+            Toggle(isOn: Binding(get: { choice.checked }, set: { _ in if !choice.checked { choice.perform() } })) { Text(verbatim: choice.title) }
+        }
     }
 }
 
