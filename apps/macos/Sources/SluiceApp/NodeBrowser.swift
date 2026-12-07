@@ -528,20 +528,22 @@ struct NodesView: View {
 
     /// Why the table is empty, in the system's empty view (9.2 table pages, 11).
     @ViewBuilder private func emptyState(total: Int) -> some View {
-        // With no subscription the empty view leads with adding nodes; a failed read still shows
-        // in the status line.
-        let failure = loadError ?? (subscriptionNames.isEmpty ? nil : core.catalogError)
+        // With no subscription (in the node library or in the profile itself) the empty view leads
+        // with adding nodes, since no node can be missing; a failed read still shows in the status line.
+        let subscribed = !subscriptionNames.isEmpty || records.contains(where: \.isSubscription)
+        let failure = loadError ?? (subscribed ? core.catalogError : nil)
         if !loaded && loadError == nil || total == 0 && core.loadingCatalog {
             ContentUnavailableView {
                 Label { Text(L("正在载入节点")) } icon: { ProgressView().controlSize(.large) }
             }
         } else if total == 0, let failure {
+            // As the policy page's: 重试 reads the catalog again, without downloading (that is 刷新列表).
             ContentUnavailableView {
-                Label(L("无法读取节点"), systemImage: "exclamationmark.triangle")
+                Label(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), systemImage: "exclamationmark.triangle")
             } description: {
                 Text(verbatim: NoticeCatalog.explain(failure).title)
             } actions: {
-                Button(L("重试")) { refreshFromSources() }.glassButton()
+                Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }.glassButton()
             }
             .appHelp(failure)
         } else if total == 0 {

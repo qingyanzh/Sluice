@@ -2392,6 +2392,13 @@
         ],
         [
           "async",
+          "emptyState",
+          "Button(L(\"重试\")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }.glassButton()",
+          1,
+          "4052a110198e33a3558eaa713eafe30369b3ff39a544ac916dd9aabc57cda3fb"
+        ],
+        [
+          "async",
           "name",
           "Task { await core.loadNodeCatalog(); changed() }",
           1,
