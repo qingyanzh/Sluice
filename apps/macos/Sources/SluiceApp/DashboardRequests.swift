@@ -120,21 +120,22 @@ final class DashboardRequest: Identifiable, Equatable {
     var rateDownSort: Int64 { open ? Int64(rateDown) : -1 }
 
     /// "2.1 MB/s" while open, "—" once it ended; an idle open connection reads "0".
-    static func rateText(_ bytesPerSecond: UInt64, open: Bool) -> String {
+    static func rateText(_ bytesPerSecond: UInt64, open: Bool, precision: DisplayFormat.BytePrecision = .list) -> String {
         guard open else { return DisplayFormat.none }
-        return bytesPerSecond == 0 ? "0" : DisplayFormat.bytes(Int64(clamping: bytesPerSecond)) + "/s"
+        return bytesPerSecond == 0 ? "0" : DisplayFormat.bytes(Int64(clamping: bytesPerSecond), precision: precision) + "/s"
     }
 
     /// Bytes as a reading: "—" when the request never carried any (refused, or failed before
     /// a connection), so a column of failures does not read as measured zeros (design-system.md 6.7).
-    static func bytesText(_ bytes: UInt64, of row: DashboardRequest) -> String {
+    /// The table writes whole numbers, the inspector one decimal (6.7, `BytePrecision`).
+    static func bytesText(_ bytes: UInt64, of row: DashboardRequest, precision: DisplayFormat.BytePrecision = .list) -> String {
         if bytes == 0, row.up == 0, row.down == 0 {
             switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
             case .refused, .failed: return DisplayFormat.none
             default: break
             }
         }
-        return DisplayFormat.bytes(Int64(clamping: bytes))
+        return DisplayFormat.bytes(Int64(clamping: bytes), precision: precision)
     }
 
     /// How long it took (`DisplayFormat.elapsed`); "—" while it has no start.

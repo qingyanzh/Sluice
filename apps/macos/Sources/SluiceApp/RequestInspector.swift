@@ -392,11 +392,11 @@ struct RequestInspector: View {
             } }
             Divider()
             section("流量") { fields {
-                field("上传") { Text(DashboardRequest.bytesText(row.up, of: row)).monospacedDigit() }
-                field("下载") { Text(DashboardRequest.bytesText(row.down, of: row)).monospacedDigit() }
+                field("上传") { Text(DashboardRequest.bytesText(row.up, of: row, precision: .detail)).monospacedDigit() }
+                field("下载") { Text(DashboardRequest.bytesText(row.down, of: row, precision: .detail)).monospacedDigit() }
                 field("峰值") { Text(peakText).monospacedDigit() }
                 if row.open {
-                    field("当前") { Text("↑ \(DashboardRequest.rateText(row.rateUp, open: true)) · ↓ \(DashboardRequest.rateText(row.rateDown, open: true))").monospacedDigit() }
+                    field("当前") { Text("↑ \(DashboardRequest.rateText(row.rateUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.rateDown, open: true, precision: .detail))").monospacedDigit() }
                 }
                 field("开始") { Text(startText).monospacedDigit() }
                 field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
@@ -406,7 +406,7 @@ struct RequestInspector: View {
 
     private var peakText: String {
         guard row.peakUp > 0 || row.peakDown > 0 else { return DisplayFormat.none }
-        return "↑ \(DashboardRequest.rateText(row.peakUp, open: true)) · ↓ \(DashboardRequest.rateText(row.peakDown, open: true))"
+        return "↑ \(DashboardRequest.rateText(row.peakUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.peakDown, open: true, precision: .detail))"
     }
 
     @ViewBuilder private var httpStatus: some View {
