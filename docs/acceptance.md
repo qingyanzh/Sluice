@@ -25,6 +25,7 @@
 - 虚拟机只有一块 NAT 网卡，流量经过宿主机：宿主机开着代理的增强模式时会接管它（DNS 返回 fake IP，直连公网不通），所以 T-86 以虚拟机 DHCP 的 DNS 作上游、fake IP 段用 `100.100.0.0/16`，需要外网的项在这种情况下记为未验证。
 - 不用 Tart 的桥接网络：桥接到宿主机正在用的网卡时，宿主机会断网。
 - 两台测试机（2026-12-07）：`sluice-test` 与 `sluice-test-2`（由 `sluice-test-clean` 克隆），各 5 核、8 GB，合计约 16 GB（8 GB 与 CI 虚拟机相同，CI 在里面跑完整的 swift test 也够；界面截图和点按用不满），给宿主机日常使用留出余量；两台同时跑时不要再调大。macOS 只允许同时运行两台 macOS 虚拟机，所以两台测试机在跑时 CI 等着（`CI_WAIT_FOR`）。两个会话同时要真实窗口时各占一台：第二台的脚本用 `SLUICE_VM=sluice-test-2 SLUICE_VM_CLEAN=sluice-test-clean`；开工前在会话里写明占用哪台，不用别人占着的那台。
+- 截屏与辅助功能授权（2026-12-07 核对）：`sluice-test-clean` 关了 SIP，系统 TCC 库里已给 `sshd-keygen-wrapper`、`osascript`、`org.python.python`、`tart-guest-agent` 截屏、辅助功能、模拟按键，由它克隆的 `sluice-test` 与 `sluice-test-2` 相同，不需要再改虚拟机安全设置。怀疑没有授权时先核对再下结论：经 ssh 跑 `screencapture -x /tmp/t.png` 能截到桌面，`osascript -e 'tell application "System Events" to UI elements enabled'` 为 `true`；系统 TCC 库用 `sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access"` 看。
 - 从会话工具里用 `nohup` 拉起的虚拟机会随工具进程一起被结束；长时间使用时用 `launchctl submit -l dev.sluice.vm.sluice-test` 托管，停止用 `launchctl remove dev.sluice.vm.sluice-test`。
 
 ### 1.1.1 本机虚拟机 CI
