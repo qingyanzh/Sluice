@@ -549,6 +549,27 @@ final class DesignTokenLintTests: XCTestCase {
             why: "format numbers and dates with DisplayFormat (design-system.md 6.7)")
     }
 
+    /// A control that works is never drawn in hint grey (`ink3`, design-system.md 6.2): a text
+    /// button in `ink3`, a style that rests in `ink3` until hovered, or the faint link once
+    /// drawn in it read as disabled (the panel review, 2026-12-06). Hint grey is for
+    /// placeholders, empty states and a disabled control.
+    func testWorkingControlsAreNotHintGrey() throws {
+        try assertOnlyRegistered(
+            check: "提示灰控件", pattern: #"Button\((L\()?"[^"]*"\)?.*DS\.ink3|hovering[^?]*\? *\(?(hovering \? )?DS\.ink : DS\.ink3"#,
+            owners: [],
+            why: "draw a working control in ink or ink2; ink3 is for hints and disabled controls (design-system.md 6.2)")
+    }
+
+    /// A selected row's colour is the system's (design-system.md 6.8): text in a row that is
+    /// selected takes the hierarchical styles, which follow the window's active and inactive
+    /// selection. Forcing white left white text on the grey selection of an inactive window.
+    func testSelectedRowsKeepTheSystemColour() throws {
+        try assertOnlyRegistered(
+            check: "选中纯白", pattern: #"\.increased \? [^:]*(Color\.white|NSColor\.white|\.white)\b"#,
+            owners: [],
+            why: "in a selected row use .primary / .secondary (cellForeground), not white (design-system.md 6.8)")
+    }
+
     /// Counts each file's matches outside its owners and compares them with the backlog in
     /// `docs/design-notes.md` ("颜色与格式的待整改名单"): a file over its count has a new use and
     /// fails; a file under it has been cleaned up and its row must come down too, so the list

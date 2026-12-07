@@ -155,6 +155,8 @@ struct RouteStep: Identifiable {
     var copy: String? = nil
     /// A second line under the detail (the IPv6 exit under the IPv4 one).
     var extra: String? = nil
+    /// The link's help: the raw value behind a reading (a rule as the core wrote it).
+    var help: String? = nil
 }
 
 /// How traffic leaves, left to right, each link opening where it is set (`design-system.md` 4.4).
@@ -213,6 +215,7 @@ struct RouteChain: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 8)
         .contentShape(Rectangle())
+        .appHelp(step.help ?? "")
         if step.choose != nil, !step.choices.isEmpty {
             RouteChoiceLink(step: step) { content }
         } else if let open = step.open {

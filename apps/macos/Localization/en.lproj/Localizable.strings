@@ -60,7 +60,7 @@
 "HTTP 状态" = "HTTP Status";
 "SOCKS5" = "SOCKS5";
 "Sluice" = "Sluice";
-"Sluice 启动中" = "Sluice Starting";
+"Sluice 正在启动" = "Sluice is starting";
 "Sluice 未运行" = "Sluice Not Running";
 "User-Agent 不能包含换行或双引号" = "User-Agent cannot contain line breaks or double quotes";
 "User-Agent（可选）" = "User-Agent (optional)";
@@ -3786,3 +3786,15 @@
 "出口节点不可用" = "Exit node: unavailable";
 "无法连接节点 %@" = "Cannot connect to node %@";
 "无法连接出口节点" = "Cannot connect to the exit node";
+
+/* Panel requests view (table sample page, 2026-12-06) */
+"暂无匹配的请求" = "No matching requests";
+"暂无匹配的连接" = "No matching connections";
+"尝试其他关键词，或清除筛选" = "Try other keywords, or clear the filter";
+"有连接失败的请求" = "Has failed connections";
+"：有连接失败的请求" = ": has failed connections";
+"正在载入请求" = "Loading requests";
+"第 %@ 条" = "rule %@";
+"经过 Sluice 的连接会显示在这里" = "Connections through Sluice appear here";
+"%@ 个失败" = "%@ failed";
+"%@ 个连接" = "%@ connections";

@@ -20,8 +20,8 @@
 - **范围**：`ActivityOverview.swift`、`IPInfoView.swift`（`ExitRouteCard`）、`NetworkVerdictPresentation.waitingLine`（侧栏共用）、`design-system.md` 9.4；活动页非网络问题（灰色文字按钮、组标题图标、颜色格式）不在内。
 - **交付条件**：用户 12-06 已确认 `experiments/activity-verdict/compare/`（离屏渲染注入裁决，非真实窗口）；断网时线路保留路径。
 - **验证**：见 `dev-log.md` 12-06 活动页两条。
-- **2b 剩余页面**：菜单栏状态菜单、面板请求视图（下一样板页）、通知、守护、桌面卡片；改完一页把文件加进 `testMovedPagesReadOnlyTheVerdict`，最后一页删 `NetworkHealth.title`/`Phase` 与 `architecture.md` 7.2 注明。
-- **下一步**：样板页（菜单栏状态菜单、面板里的请求视图），开始前先问用户。
+- **2b 剩余页面**：菜单栏状态菜单、通知、守护、桌面卡片（面板请求视图无网络状态文字，不改）；改完一页把文件加进 `testMovedPagesReadOnlyTheVerdict`，最后一页删 `NetworkHealth.title`/`Phase` 与 `architecture.md` 7.2 注明。
+- **下一步**：样板页“面板请求视图”待用户看 `experiments/panel-requests/compare/`（分支 claude/panel-requests-sample-51030a；做法见 `design-system.md` 9.2）。
 
 ### 待办表
 
@@ -49,7 +49,7 @@
 | 21 | 面板已开在后面时，第一次 ⌥⌘R 不把它提到最前 | 待查 | 12-06 虚拟机附着模式里改动前后都如此：从规则页开面板后主窗口仍是主窗口，点回主窗口再按一次才到最前；查 `AppWindows.showPanel` 的激活时机 |
 | 19 | `MainFlowTests` 系统代理端口不符 | 待做 | 虚拟机里两次都报 `testProxyOnSubscriptionRulesSwitchAndOff` 端口差 2；这组在日常电脑上排除，只能在虚拟机查 |
 
-滚动边缘根因已找到并修掉（页面容器 `.clipped()`），不再以“根因未定位”开新调查；系统分组底色已与系统设置核对。当前用户决定以 `design-system.md` 第 7 节为准，整改清单以 6.8 为准，不在本页复制。
+滚动边缘根因已修（页面容器 `.clipped()`），不再开新调查；系统分组底色已核对。用户决定见 `design-system.md` 第 7 节，整改清单见 6.8。
 
 ### 需要真机确认
 

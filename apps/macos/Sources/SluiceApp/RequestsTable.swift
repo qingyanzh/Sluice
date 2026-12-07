@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 
 struct DashboardRequestFilters: Equatable {
@@ -25,7 +26,7 @@ struct DashboardRequestFilters: Equatable {
     func apply(to source: [DashboardRequest], sortedBy sortOrder: [KeyPathComparator<DashboardRequest>])
         -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) && (!failedOnly || DashboardRequestsView.isException($0)) }
+        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) && (!failedOnly || DashboardRequestsView.isRefusedOrFailed($0)) }
         let groups = Dictionary(grouping: matching, by: key)
         let selected = selectedGroup.map { groups[$0] ?? [] } ?? matching
         return (matching, groups, selected.sorted(using: sortOrder))
@@ -51,14 +52,25 @@ struct DashboardRequestsView: View {
     @State private var frozen: [DashboardRequest] = []
     @State private var cache = DashboardRows()
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
-    @State private var columnVisibility = TableColumnCustomization<DashboardRequest>()
-    @State private var visibleColumns = ""
+    /// The columns people chose from the header menu, their order and widths; each view keeps its own.
+    @AppStorage private var savedColumns: Data
+    /// The columns the window is too narrow for (`TableColumnFit`).
+    @State private var fitted: Set<String> = []
+    @State private var tableWidth: CGFloat = 0
+    /// While the table is rebuilt for a new set of columns: the outgoing table writes back the
+    /// widths it had stretched to, which must not reach the new one.
+    @State private var settling = false
     @AppStorage("dashboard.showDetails") private var showDetails = true
-    /// The app list beside the table: nil follows the width (shown from 1000 pt).
+    /// The app list beside the table: nil follows the width (shown from 940 pt beside the inspector).
     @State private var showApplications: Bool?
     @State private var roomForApplications = true
     @State private var mitmShown = false
     @State private var hoveredSource: String?
+
+    init(active: Bool, view: Binding<RequestsViewKind>) {
+        self.active = active; self.view = view
+        _savedColumns = AppStorage(wrappedValue: Data(), "panel.\(active ? "active" : "recent").columns")
+    }
 
     private var source: [DashboardRequest] {
         paused ? frozen : active ? cache.active(core.activeConnections) : cache.recent(core.connections)
@@ -102,30 +114,32 @@ struct DashboardRequestsView: View {
                         if flat { Divider() }
                     }
                     VStack(spacing: 0) {
-                        requestsTable(rows)
+                        // The table is built once its width is known, with only the columns that
+                        // fit: a table first laid out wider keeps that width when columns hide.
+                        Group {
+                            if tableWidth > 0 { requestsTable(rows) } else { Color.clear }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onTableWidthChange { width in tableWidth = width; refit() }
+                        .onChange(of: savedColumns) { refit() }
                         Divider()
-                        footer(count: rows.count, of: source.count)
+                        footer(rows: rows, of: source.count)
                     }
                     .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
                     .modifier(RequestsSurface(card: !flat))
-                    // The selected request on the right, as an inspector (`docs/design-system.md` 5,
-                    // template B). A pane of the page rather than the system `.inspector`: in this
-                    // window the system one drops the toolbar's top inset, hiding the table header.
-                    if showDetails {
-                        if flat { Divider() }
-                        // The table keeps room for the columns that never hide (time, client, URL).
-                        ResizablePane(key: "requests.inspector", defaultWidth: 340,
-                                      range: 260...max(260, min(520, geometry.size.width - 440 - (listShown ? DS.sidebarWidth : 0))), edge: .leading) {
-                            inspector(source: source)
-                        }
-                        .modifier(RequestsSurface(card: !flat))
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
                 }
-                .onChange(of: geometry.size.width >= (showDetails ? 1240 : 1000), initial: true) { _, wide in roomForApplications = wide }
+                // The width beside the system inspector: the list shows when the table keeps about 700 pt.
+                .onChange(of: geometry.size.width >= 940, initial: true) { _, wide in roomForApplications = wide }
             }
             // Edge to edge under Finder's toolbar; a card before macOS 26.1.
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
+            // The selected request in the system's inspector (`docs/design-system.md` 5, template
+            // B): it draws the divider, the resizing and the full-height column. The page's own
+            // pane was used while the system one pushed the table header under the toolbar; a
+            // minimal reproduction on macOS 27.2 no longer does (6.3).
+            .inspector(isPresented: $showDetails) {
+                inspector(source: source).inspectorColumnWidth(min: 260, ideal: 300, max: 520)
+            }
         }
         .onAppear { applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
@@ -278,7 +292,7 @@ struct DashboardRequestsView: View {
                     ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
                         let rows = groups[key] ?? []
                         sourceRow(key == "未识别应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
-                                  count: rows.count, exception: rows.contains(where: Self.isException),
+                                  count: rows.count, exception: rows.contains(where: Self.isFailure),
                                   selected: filters.selectedGroup == key, cut: byApp ? .tail : .head) {
                             filters.selectedGroup = key; selection = nil
                         }
@@ -299,8 +313,13 @@ struct DashboardRequestsView: View {
     /// The height of the table's header and of its status line, which the list's two edges match.
     static let edgeHeight: CGFloat = 28
 
-    /// A refused or failed request marks its app or host (the inspector's own verdict).
-    static func isException(_ row: DashboardRequest) -> Bool {
+    /// A failed connection marks its app or host and is counted in the status line (the
+    /// inspector's own verdict). A refused request is a policy action, not an exception (6.4).
+    static func isFailure(_ row: DashboardRequest) -> Bool {
+        RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
+    }
+    /// What the activity page's “正在失败的目标 → 查看” narrows to: the target refused or failing.
+    static func isRefusedOrFailed(_ row: DashboardRequest) -> Bool {
         switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
         case .refused, .failed: true
         default: false
@@ -321,7 +340,7 @@ struct DashboardRequestsView: View {
                     .lineLimit(1).truncationMode(cut)
                 Spacer(minLength: 4)
                 if exception {
-                    Circle().fill(DS.fail).frame(width: 6, height: 6).accessibilityLabel(L("有被拒绝或失败的请求"))
+                    Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
                 }
                 Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
@@ -335,7 +354,7 @@ struct DashboardRequestsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle())
-        .appHelp(exception ? title + L("：有被拒绝或失败的请求") : title)
+        .appHelp(exception ? title + L("：有连接失败的请求") : title)
         .onHover { inside in hoveredSource = inside ? title : (hoveredSource == title ? nil : hoveredSource) }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -344,8 +363,11 @@ struct DashboardRequestsView: View {
         if let row = source.first(where: { $0.id == selection }) {
             RequestInspector(row: row, active: active, filter: applyFilter).id(row.id)
         } else {
-            EmptyState(icon: "sidebar.right", title: active ? L("未选择连接") : L("未选择请求"),
-                       detail: L("选中一行，查看它经过的规则、策略组和节点"))
+            ContentUnavailableView {
+                Label(active ? L("未选择连接") : L("未选择请求"), systemImage: "sidebar.right")
+            } description: {
+                Text(L("选中一行，查看它经过的规则、策略组和节点"))
+            }
         }
     }
 
@@ -376,63 +398,86 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// The table's columns in order, as `fittingColumns` shrinks and hides them: rates go
-    /// first, then the duration, the protocol and the upload total (all in the details panel).
-    /// The columns' `customizationID`s, in `columns` order.
-    static let columnIDs = ["time", "client", "url", "rule", "policy", "protocol", "up", "upRate", "down", "downRate", "duration"]
+    /// The table's columns, most important first to hide last (`docs/user-guide.md` 面板窗口):
+    /// the rates go first, then the duration, the protocol, the upload total and the rule; the
+    /// download total and the policy last. Time, client and URL never hide.
     static let columns = TableColumnFit(columns: [
-        .init(min: 76, ideal: 82),              // 时间
-        .init(min: 92, ideal: 108, grow: 1),    // 客户端
-        .init(min: 140, ideal: 190, grow: 4),   // URL
-        .init(min: 100, ideal: 165, grow: 2, hide: 6), // 规则
-        .init(min: 88, ideal: 110, grow: 1, hide: 8), // 策略: node names stay whole (6.7); hidden last
-        .init(min: 48, ideal: 52, hide: 4),     // 协议
-        .init(min: 50, ideal: 58, hide: 5),     // 上传
-        .init(min: 58, ideal: 68, hide: 2),     // 上传速率
-        .init(min: 50, ideal: 58, hide: 7),     // 下载
-        .init(min: 58, ideal: 68, hide: 1),     // 下载速率
-        .init(min: 46, ideal: 52, hide: 3),     // 时长
+        .init(id: "time", ideal: 82),
+        // The three that never hide fit the narrowest table (the panel at 680 pt with the
+        // inspector open leaves it about 380 pt): a table first laid out wider keeps scrolling.
+        .init(id: "client", ideal: 100),
+        .init(id: "url", ideal: 160),
+        .init(id: "rule", ideal: 170, hide: 6),
+        .init(id: "policy", ideal: 110, hide: 8),
+        .init(id: "protocol", ideal: 56, hide: 4),
+        .init(id: "up", ideal: 64, hide: 5),
+        .init(id: "upRate", ideal: 72, hide: 2),
+        .init(id: "down", ideal: 64, hide: 7),
+        .init(id: "downRate", ideal: 72, hide: 1),
+        .init(id: "duration", ideal: 64, hide: 3),
     ])
+    private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
+
+    private var fittedColumns: FittedColumns<DashboardRequest> {
+        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
+    }
+    /// The table's customization: people's, with what does not fit hidden on top.
+    private var columnCustomization: Binding<TableColumnCustomization<DashboardRequest>> {
+        Binding(get: { fittedColumns.shown },
+                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)) } })
+    }
+    private func refit() {
+        guard tableWidth > 0 else { return }
+        let stored = FittedColumns<DashboardRequest>.decode(savedColumns)
+        let next = Self.columns.hidden(width: tableWidth) { stored[visibility: $0] }
+        guard next != fitted else { return }
+        settling = true
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
+        fitted = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
+    }
 
     private func table(_ rows: [DashboardRequest]) -> some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: $columnVisibility) {
+        Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
             // Who, where, why, how, how much: the destination comes right after the client
             // so it stays in view at the narrowest window; figures sit together at the end.
-            // The state dot leads the time; arrival order (the request number) sorts it, so the
-            // default newest-first order is this column's. The number itself is in the details.
+            // A failed connection's dot leads the time; arrival order (the request number) sorts
+            // it, so the default newest-first order is this column's. The number is in the help.
             TableColumn("时间", value: \.number) { row in
                 HStack(spacing: 8) {
                     RequestStatusDot(row: row)
                     Text(row.time).monospacedDigit().cellForeground(DS.ink2, soft: true)
                 }
                 .appHelp(L("请求 #\(row.number)"))
-            }.width(min: Self.columns.columns[0].min, ideal: Self.columns.columns[0].ideal).customizationID("time")
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }.width(min: Self.columns.columns[1].min, ideal: Self.columns.columns[1].ideal).customizationID("client")
-            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }.width(min: Self.columns.columns[2].min, ideal: Self.columns.columns[2].ideal).customizationID("url")
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }.width(min: Self.columns.columns[3].min, ideal: Self.columns.columns[3].ideal).customizationID("rule")
-            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }.width(min: Self.columns.columns[4].min, ideal: Self.columns.columns[4].ideal).customizationID("policy")
-            TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).font(DS.footnote).cellForeground(DS.ink2, soft: true) }.width(min: Self.columns.columns[5].min, ideal: Self.columns.columns[5].ideal).customizationID("protocol")
-            // Each figure is followed by its current rate (open connections only).
+            }.width(min: 76, ideal: Self.ideal("time")).customizationID("time").disabledCustomizationBehavior(.visibility)
+            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }
+                .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
+            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
+                .width(min: 120, ideal: Self.ideal("url")).customizationID("url").disabledCustomizationBehavior(.visibility)
+            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }
+                .width(min: 100, ideal: Self.ideal("rule")).customizationID("rule")
+            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }
+                .width(min: 80, ideal: Self.ideal("policy")).customizationID("policy")
+            TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).cellForeground(DS.ink2, soft: true) }
+                .width(min: 48, ideal: Self.ideal("protocol")).customizationID("protocol")
+            // Figures: right-aligned, monospaced digits (design-system.md 6.7).
             Group {
-                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }.width(min: 50, ideal: 58).customizationID("up")
-                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }.width(min: 58, ideal: 68).customizationID("upRate")
-                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.down, of: row)) }.width(min: 50, ideal: 58).customizationID("down")
-                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }.width(min: 58, ideal: 68).customizationID("downRate")
-                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }.width(min: 46, ideal: 52).customizationID("duration")
+                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }
+                    .width(min: 52, ideal: Self.ideal("up")).alignment(.trailing).customizationID("up")
+                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }
+                    .width(min: 60, ideal: Self.ideal("upRate")).alignment(.trailing).customizationID("upRate")
+                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.down, of: row)) }
+                    .width(min: 52, ideal: Self.ideal("down")).alignment(.trailing).customizationID("down")
+                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }
+                    .width(min: 60, ideal: Self.ideal("downRate")).alignment(.trailing).customizationID("downRate")
+                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }
+                    .width(min: 52, ideal: Self.ideal("duration")).alignment(.trailing).customizationID("duration")
             }
         }
-        .font(DS.body).scrollContentBackground(.hidden).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
-        .fittingColumns(Self.columns) { hidden in
-            // Visibility is the table's own; the fit says which columns do not fit.
-            for (index, id) in Self.columnIDs.enumerated() {
-                let visibility: Visibility = hidden.contains(index) ? .hidden : .automatic
-                if columnVisibility[visibility: id] != visibility { columnVisibility[visibility: id] = visibility }
-            }
-            visibleColumns = hidden.sorted().map(String.init).joined(separator: ",")
-        }
-        // A new set of visible columns builds a new table: cells made for the old layout were
+        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        // A new set of fitted columns builds a new table: cells made for the old layout were
         // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
-        .id(visibleColumns)
+        .id(fitted)
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: entries(for: row), hidesDisabled: true) { intent in
@@ -445,19 +490,35 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// Why the table is empty: nothing filtered out (the core is stopped, or nothing has passed
-    /// through yet) reads differently from a filter that hides every row, which offers to clear it.
+    /// Why the table is empty, in the system's empty view (`ContentUnavailableView`): nothing
+    /// filtered out (the core is stopped, still loading, or nothing has passed through yet) reads
+    /// differently from a filter that hides every row, which offers to clear it.
     @ViewBuilder private var emptyState: some View {
+        let noun = active ? L("连接") : L("请求")
         if !source.isEmpty {
-            EmptyState(icon: "magnifyingglass", title: L("没有匹配的\(active ? "连接" : "请求")"), detail: L("换个关键词，或清除筛选查看全部"),
-                       action: (L("清除筛选"), { filters.reveal() }))
+            ContentUnavailableView {
+                Label(L("暂无匹配的\(noun)"), systemImage: "magnifyingglass")
+            } description: {
+                Text(L("尝试其他关键词，或清除筛选"))
+            } actions: {
+                Button(L("清除筛选")) { filters.reveal() }.glassButton()
+            }
         } else if core.state != .running && !paused {
-            EmptyState(icon: "power", title: core.state == .starting ? L("Sluice 启动中") : L("Sluice 未运行"),
-                       detail: L("内核运行后，经过 Sluice 的\(active ? "连接" : "请求")会显示在这里"))
+            ContentUnavailableView {
+                Label(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), systemImage: "power")
+            } description: {
+                Text(L("内核运行后，经过 Sluice 的\(noun)会显示在这里"))
+            }
+        } else if !active && !core.connectionsLoaded && !paused {
+            ContentUnavailableView {
+                Label { Text(L("正在载入请求")) } icon: { ProgressView().controlSize(.large) }
+            }
         } else if active {
-            EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("暂无活动连接"), detail: L("当前没有经过 Sluice 的连接"))
+            ContentUnavailableView(L("暂无活动连接"), systemImage: "point.3.connected.trianglepath.dotted",
+                                   description: Text(L("经过 Sluice 的连接会显示在这里")))
         } else {
-            EmptyState(icon: "network", title: L("暂无请求"), detail: L("经过 Sluice 的请求会显示在这里，可按应用或主机筛选"))
+            ContentUnavailableView(L("暂无请求"), systemImage: "network",
+                                   description: Text(L("经过 Sluice 的请求会显示在这里，可按应用或主机筛选")))
         }
     }
     /// The row's menu, the inspector's and the main menu's 请求: one list.
@@ -486,21 +547,26 @@ struct DashboardRequestsView: View {
         filters.apply(intent)
     }
 
-    private func footer(count: Int, of total: Int) -> some View {
-        let shown = count == total ? (active ? L("\(count) 个连接") : L("\(count) 个请求"))
-            : (active ? L("显示 \(count) / \(total) 个连接") : L("显示 \(count) / \(total) 个请求"))
-        // The count, and on the left only what is out of the ordinary: a paused list or a lost
-        // live feed (design-system.md 6.7: no standing notes; how many are kept is in the help).
-        let exception: (String, Color)? = paused ? (L("列表已暂停 · 网络流量继续运行"), DS.warn)
-            : !core.eventsConnected && core.state == .running ? (L("实时更新已中断，正在重连"), DS.warn) : nil
+    /// The status line, as Activity Monitor's: the count, then the exceptions (failed
+    /// connections); on the left only what is out of the ordinary, a lost live feed or a filter
+    /// with no control of its own (design-system.md 4.3, 6.7: no standing notes).
+    private func footer(rows: [DashboardRequest], of total: Int) -> some View {
+        let count = rows.count
+        let noun = active ? L("连接") : L("请求")
+        var shown = count == total ? L("\(DisplayFormat.count(count)) 个\(noun)")
+            : L("显示 \(DisplayFormat.count(count)) / \(DisplayFormat.count(total)) 个\(noun)")
+        let failures = rows.filter(Self.isFailure).count
+        if failures > 0 { shown += " · " + L("\(DisplayFormat.count(failures)) 个失败") }
+        let interrupted = !paused && !core.eventsConnected && core.state == .running
         return HStack(spacing: 8) {
-            if let exception {
-                Circle().fill(exception.1).frame(width: 6, height: 6)
-                Text(verbatim: exception.0)
+            if interrupted {
+                Circle().fill(Verdict.attention.color).frame(width: 6, height: 6)
+                Text(L("实时更新已中断，正在重连"))
+            } else if paused {
+                Text(L("列表已暂停 · 网络流量继续运行"))
             } else if filters.failedOnly {
-                // A filter with no control of its own: said here, with the way out.
-                Text("只看被拒绝或失败的请求")
-                Button("显示全部") { filters.failedOnly = false }.inlineLink()
+                Text(L("只看被拒绝或失败的请求"))
+                Button(L("显示全部")) { filters.failedOnly = false }.glassButton().controlSize(.small)
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit()
