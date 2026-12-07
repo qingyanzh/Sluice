@@ -24,6 +24,7 @@
 - `scripts/vm/run-t86.sh [--fresh] [--no-build] [--test t86|ipv6|privacy|network|logvault|captive]`：在宿主机构建内核和 Helper（不打包），复制进虚拟机后台运行，15 分钟看门狗恢复虚拟机网络，日志取回 `ci-logs/vm-t86/`，退出码是失败项数；`--fresh` 从干净副本开始。
 - 虚拟机只有一块 NAT 网卡，流量经过宿主机：宿主机开着代理的增强模式时会接管它（DNS 返回 fake IP，直连公网不通），所以 T-86 以虚拟机 DHCP 的 DNS 作上游、fake IP 段用 `100.100.0.0/16`，需要外网的项在这种情况下记为未验证。
 - 不用 Tart 的桥接网络：桥接到宿主机正在用的网卡时，宿主机会断网。
+- 两台测试机（2026-12-07）：`sluice-test` 与 `sluice-test-2`（由 `sluice-test-clean` 克隆），各 5 核、8 GB，合计约 16 GB（8 GB 与 CI 虚拟机相同，CI 在里面跑完整的 swift test 也够；界面截图和点按用不满），给宿主机日常使用留出余量；两台同时跑时不要再调大。macOS 只允许同时运行两台 macOS 虚拟机，所以两台测试机在跑时 CI 等着（`CI_WAIT_FOR`）。两个会话同时要真实窗口时各占一台：第二台的脚本用 `SLUICE_VM=sluice-test-2 SLUICE_VM_CLEAN=sluice-test-clean`；开工前在会话里写明占用哪台，不用别人占着的那台。
 - 从会话工具里用 `nohup` 拉起的虚拟机会随工具进程一起被结束；长时间使用时用 `launchctl submit -l dev.sluice.vm.sluice-test` 托管，停止用 `launchctl remove dev.sluice.vm.sluice-test`。
 
 ### 1.1.1 本机虚拟机 CI
@@ -32,7 +33,7 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
 
 - `scripts/vm/ci-prepare.sh [--rebuild]`：由 `sluice-test-clean` 复制出 CI 镜像 `sluice-ci`，装入宿主机的 Xcode 与 Rust 工具链（含 cargo-deny），版本与宿主机一致；宿主机升级 Xcode 或 Rust 后加 `--rebuild`。
 - `scripts/vm/ci-run.sh [<提交>]`：宿主机克隆该提交、拉好 Rust 与 Swift 依赖和安全公告库，复制出一次性的 `sluice-ci-run`；客户机先关掉全部网卡、确认没有默认路由也连不上外网，再离线跑 `checks.sh all`，结果在 `ci-logs/local-ci/<时间>-<提交>/`（`summary.txt`、`checks/results.tsv`、各步日志；`latest` 指向最新一次），并发系统通知。退出码：0 通过，1 检查失败，2 环境错误（宿主机拉依赖、虚拟机、隔离失败，不是对代码的结论），3 超时，4 已有运行。
-- `scripts/vm/ci-install.sh [--uninstall|--status]`：安装当前用户的 launchd 任务 `dev.sluice.ci`，每 5 分钟看一次本地 `main`，有未测的提交就跑；`sluice-test` 在运行时等它停下（两台虚拟机内存不够同时跑）；环境错误同一提交最多重试三次。日志 `~/Library/Caches/dev.sluice.ci/watch.log`，历史 `history.tsv`。
+- `scripts/vm/ci-install.sh [--uninstall|--status]`：安装当前用户的 launchd 任务 `dev.sluice.ci`，每 5 分钟看一次本地 `main`，有未测的提交就跑；`sluice-test` 或 `sluice-test-2` 在运行时等它们停下（macOS 最多同时两台 macOS 虚拟机，内存也不够三台）；环境错误同一提交最多重试三次。日志 `~/Library/Caches/dev.sluice.ci/watch.log`，历史 `history.tsv`。
 - 客户机离线运行，结果不受宿主机代理、增强模式或换网影响；宿主机只在准备阶段联网拉依赖，失败记为环境错误。只开关虚拟机，不改宿主机网络。
 - 比 GitHub 多跑的：日常电脑上排除的六组启动真实内核的 Swift 测试（只用 127.0.0.1）。少跑的：`server` 在 Linux 上的构建与 Linux `/proc` 采样（部署时在服务器上构建）；手动触发的 TUN、Helper、e2e、互通等套件不在这里。
 - 只在开机、不休眠时运行；合盖期间的提交醒来后补跑。
