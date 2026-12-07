@@ -143,12 +143,12 @@ final class AppBatchRegressionTests: XCTestCase {
     func testDifferentMenuDocumentsCannotDispatchTheSameRowID() {
         let menu = NSMenu()
         var firstCalls = 0, secondCalls = 0
-        let first = MenuBarAction(title: "A", key: "") { firstCalls += 1 }
+        let first = MenuBarAction(title: "A") { firstCalls += 1 }
         menu.addItem(first)
         var serializer = MenuSerializer()
         let old = serializer.document(menu)
         menu.removeAllItems()
-        let second = MenuBarAction(title: "B", key: "") { secondCalls += 1 }
+        let second = MenuBarAction(title: "B") { secondCalls += 1 }
         menu.addItem(second)
         let new = serializer.document(menu)
         XCTAssertEqual(old.rows.first?.id, new.rows.first?.id)
@@ -175,8 +175,6 @@ final class AppBatchRegressionTests: XCTestCase {
         XCTAssertEqual(control.button.accessibilityLabel(), "Failed · Retry")
         failed = false; control.refresh()
         XCTAssertEqual(control.button.accessibilityLabel(), "Complete · Retest")
-        XCTAssertNotNil(MenuLatencyBadge("Untested"))
-        XCTAssertNotNil(MenuLatencyBadge("Failed"))
     }
 
     func testCardsAvoidEachOtherInBothEnablingOrders() {

@@ -762,6 +762,46 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 - **整体文档检查补充**：扫描所有维护文档树（跳过构建目录和上游原文），地图覆盖模块与补丁说明；核对真实章节和 Markdown 链接/锚点、唯一标题与闭合代码围栏。代码块中的命令注释不当正文；历史引用不冒充当前状态。
 - **验证**：先补回归再加检查；新检查须实际拒绝旧进度文档，然后整理文档通过。测试与检查均为临时文件/只读扫描，不运行产品或网络测试。
 
+### 菜单栏状态菜单改由系统渲染：逐行盘点（2026-12-06，L1 界面）
+
+用户原话：“菜单栏状态菜单不要大改，主要是改成由系统渲染，其他好的地方设计出来由我排版。”结构、分组、顺序不改。
+
+**本机 SDK 核实（macOS 27.2 SDK，部署目标 14）**：`NSMenuItem` 的 title、image、state、keyEquivalent（含 `keyEquivalentModifierMask`）、submenu、attributedTitle、toolTip、`isAlternate` 都是 AppKit 初始就有；`NSParagraphStyle.tabStops` 10.0 起（实测系统菜单的 attributedTitle 认制表位，右对齐的值能成一列）；`NSMenuItem.sectionHeader(title:)` 14.0；`NSMenuItemBadge`（`updates/newItems/alerts(count:)`、`init(string:)`）14.0；`subtitle` 14.4（头文件注明：14 上与 attributedTitle 同用时不显示，15 起显示）；`NSMenu.presentationStyle`（palette）与 `selectionMode` 14.0；`preferredImageVisibility` 27.0，头文件注明 **27 起系统通常隐藏菜单项图标**，要始终显示须设 `.visible`；`NSStatusItem.expandedInterfaceDelegate` 27.0，只给不用 `NSMenu`、自己弹窗口的状态项，对菜单不适用，也不能据此去掉辅助程序（`apple-platform-report.md` 5.4）。
+
+**改前**：主菜单除分隔线外几乎每行都是自绘的 `MenuColumnView`：`MenuBarStatusItem.alignRightColumn` 把带快捷键的行、带子菜单的行、禁用的提示行都收进自绘行，标题、勾、快捷键（写成右列文字）、箭头、行高、选中底都由应用画；子菜单里的出站模式三项、节点选项也是。订阅、功能、切换配置三个子菜单的内容原本就是系统项。
+
+**逐行结论**（一类：直接换系统项；二类：能换，但丢掉某种表达；三类：系统表达不了，保留自绘）：
+
+| 行 | 内容 | 改前怎么画 | 结论 |
+| --- | --- | --- | --- |
+| 显示主窗口 | 标题，右列“⌘M” | 自绘 | 一类，已换。名称取新增的 `AppCommand.showMainWindow`；不带快捷键：⌘M 是系统“最小化”，且状态菜单的快捷键只在菜单开着时生效 |
+| 打开面板 | ⌥⌘R | 自绘 | 一类，已换，取 `AppCommand.openPanel` |
+| 出站模式 ▸ | 标题，右列蓝色“R”方块 | 自绘（`MenuModeBadge`） | 二类：标题与箭头系统能画，当前模式要用部件 A 表达；方块用强调色当徽标，6.4 不许 |
+| 出站模式子菜单三项 | 图标、名称、勾，右列 D/G/R 方块 | 自绘 | 一类，已换，取 `AppCommand.mode`（⌥⌘1–3）；丢掉 D/G/R 方块（与名称重复） |
+| “策略组”“进程与客户端”标题 | 与行同字号的灰字 | 自绘（原 sectionTitle，本次删除） | 一类，已换 `sectionHeader`：系统样式是小号灰字，不再与行同字号（部件 H） |
+| 每个策略组 ▸ | 组名，右列当前选择，行高 26 | 自绘 | 二类：右列值见部件 B；值的颜色已按 6.4 改为正文色（原来“拒绝”是红色） |
+| 策略组子菜单“测试延迟” | 点了菜单不关，原地显示“正在测试… / 测试完成 · 重新测试” | `MenuLatencyTestView` | 三类：系统菜单项选中即关菜单，没有原地显示进度的接口；换系统项要接受“点了关菜单”（部件 F） |
+| 节点选项（策略组、全局出口子菜单） | 左侧延迟彩点、名称、勾，右列彩色延迟胶囊 | 自绘（`MenuLatencyBadge`） | 二类：名称与勾系统能画，延迟见部件 C；彩点是图片，27 起默认被系统隐藏 |
+| 全局出口 ▸（全局模式） | 同策略组 | 自绘 | 二类，同上 |
+| “配置中没有策略组…” | 灰字提示 | 被收成自绘 | 一类，已换（系统禁用项） |
+| 订阅 ▸（“订阅 · 有更新”） | 标题 | 被收成自绘 | 一类，已换；“有更新”可换系统徽标（部件 G） |
+| 订阅子菜单 | 每个订阅的分组标题、用量一行、出错一行；全部更新；管理订阅… | 已是系统项 | 一类：用量与到期改经 `DisplayFormat`（1024 进位、“11月20日”、计数分千位），出错行颜色改经 `Verdict.problem`；“全部更新”改取 `AppCommand.updateSubscriptions`（“更新全部订阅” ⇧⌘U） |
+| 网络质量 | 名称，右列彩色延迟胶囊，点击测全部 | 自绘 | 二类，部件 D |
+| 进程与客户端（至多 5 行） | 应用图标、名称，右列速率 | 自绘 | 二类，部件 E：系统项能画图标，但 27 起要 `preferredImageVisibility = .visible` 才显示 |
+| “暂无活动连接” | 灰字 | 被收成自绘 | 一类，已换 |
+| 设置为系统代理、增强模式 | 勾，右列“⌘S”“⌘E” | 自绘 | 一类，已换，取 `AppCommand.systemProxy`（“系统代理” ⌥⌘S）、`enhancedMode`（⌥⌘E）：原写的 ⌘S、⌘E 与主菜单不一致 |
+| 拷贝终端代理命令 | 右列“⌘C” | 自绘 | 一类，已换，取新增的 `AppCommand.copyTerminalProxy`，不带快捷键（⌘C 是“拷贝”）；它还不在主菜单里（HIG 要求全部命令在主菜单，另记） |
+| 功能 ▸ | 标题 | 被收成自绘 | 一类，已换；子菜单原是系统项，名称、图标、快捷键改取 `AppCommand`：“查看请求”改称“最近请求”，策略、节点、规则、出口守护带 ⌘2–⌘5 |
+| 切换配置 ▸、重载配置、退出 | 右列“⌘R”“⌘Q” | 自绘 | 一类，已换，取 `AppCommand.switchProfile`、`reload`；退出是系统的 ⌘Q |
+
+**定稿**：2026-12-07 经过三轮：先选制表位右列（拼成完整菜单后值离箭头很远），再试“全部用徽标”和“状态写进标题”（徽标是数量用途；写进标题用户评“没有原来清楚”），最后定为：系统能无损表达的用系统，值在右侧成列的三类行用唯一的共用自绘行部件 `MenuColumnView`，左右缘和行高从系统行读（`MenuSystemRowMetrics`）。规则在 `design-system.md` 12.5，否决的写法在第 7 节，教训在 `postmortems.md`。核对时发现没有子菜单的值行（网络质量）停在箭头前那条线上，比快捷键和速率徽标左缩约 3.5 pt，改为对齐快捷键文字的实际右缘；文字框两侧留白按单元格尺寸减文字宽度算（4 pt，不是先前假设的 2 pt），箭头位置随之修正。虚拟机逐像素：自绘行与系统行标题首字同列（2912 px）；“超时”右端 3536 px，⌘R、⌘Q 3533–3534 px；自绘行与系统箭头左端同列（3520 px）。部件目录 `catalog/` 的程序是按 `22bb21e1` 的菜单库写的，之后的库已删去 `MenuModeBadge`、`MenuLatencyBadge`，不再能编译，图保留作记录。
+
+**混排的代价（改后实窗所见）**：系统行与留下的自绘行（出站模式、策略组、网络质量、进程）左缘差约 8 pt，自绘行自己定了 24 pt 的起点，系统行的起点随菜单里有没有勾、图标而变，所以无法用固定值对齐。这正是改前把整份菜单都收进自绘的原因。用户从部件目录选定二、三类行的写法后再拼；选系统写法的行越多，这个问题越少。
+
+**辅助程序要注意的两点**（实测发现，已修）：符号图标按名字传给辅助程序（`MenuSymbolItem`），传位图时 macOS 27 不隐藏，两边不一致；序列化不读系统项的读屏标签，读它会经 AppKit 旧接口“模拟打开”菜单、跑委托，菜单在辅助程序里被整份重建（`MenuBarBridgeTests.testSerializingDoesNotRunTheMenuDelegate`）。
+
+**部件目录**：`experiments/menubar-system/catalog/`（A–H 各一张，每个候选浅色、深色两张真实菜单截图：测试虚拟机里 `NSMenu.popUp` 弹出、键盘高亮一行后截屏；程序 `experiments/menubar-system/parts/`）。目录里观察到的系统行为：attributedTitle 里自己着色的文字在高亮行上不会被系统反白（判定色压在蓝底上，见 C2、C3）；`NSMenuItemBadge` 的文字不能着色；subtitle 会把行变成两行高。
+
 ### 颜色含义与数字、时间格式的盘点（2026-12-05，L1 界面规范）
 
 - **问题与证据**：界面评审发现颜色有四套含义在打架（判定、策略动作、额度进度、强调色），数字和时间各页各写各的。下面是 12-05 主线代码的盘点（只读源码和本机快照基线，没有启动应用）。规则定在 `design-system.md` 6.4（颜色映射表）与 6.7（数字与时间的写法），自动检查是 `DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testNumbersAndDatesAreFormattedInOnePlace`；现有违反项登记在本节末的名单里，检查只拦新增。
@@ -919,7 +959,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `Latency.swift` | 1 | 延迟或耗时 1：`latencyText` |
 | 格式 | `License.swift` | 2 | 日期时间 2：`AccountSettingsCard.statusLine`、`AccountSettingsCard.deviceLine` |
 | 格式 | `MaintenanceSettingsView.swift` | 1 | 日期时间 1：`UpdateSettingsCard.lastCheck` |
-| 格式 | `MenuBar.swift` | 1 | 日期时间 1：`menuNeedsUpdate` |
 | 格式 | `NodeBrowser.swift` | 5 | 日期时间 3、延迟或耗时 2：`NodeSectionHeader.quota`、`NodeSectionHeader.plan`、`NodeDetailSheet.body`、`NodeSourceList.detail` |
 | 格式 | `NodeQuality.swift` | 2 | 日期时间 1、延迟或耗时 1：`NodeQualityDetail.body` |
 | 格式 | `NoticeCatalog.swift` | 3 | 日期时间 3：`NoticeCatalog.cachePhrase`、`NoticeCatalog.dateText` |

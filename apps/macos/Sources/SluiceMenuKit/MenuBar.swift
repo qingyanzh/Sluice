@@ -177,22 +177,72 @@ public struct MenuBarImageCache {
     }
 }
 
-@MainActor
-public final class MenuBarAction: NSMenuItem {
-    private let handler: () -> Void
-    // attributedTitle also changes NSMenuItem.title. Always rebuild from the
-    // original label, or each live refresh appends another shortcut to it.
-    public let menuTitle: String
-    /// Drawn in the right column with the other details ("⌘M") instead of in AppKit's
-    /// separate key-equivalent column, so everything on the right lines up.
-    public let shortcut: String?
+/// The system badge at a row's right edge, next to its submenu arrow (design-system.md 12.5:
+/// every current value and reading in the status menu): AppKit draws it, uncoloured.
+public enum MenuRowBadge: Codable, Equatable, Sendable {
+    case text(String)
+    case newItems(Int)
 
-    /// `modifiers` as the menu bar writes them, before the key ("⌘", "⌥⌘").
-    public init(title: String, key: String, modifiers: String = "⌘", action: @escaping () -> Void) {
+    @MainActor var badge: NSMenuItemBadge {
+        switch self {
+        case .text(let text): NSMenuItemBadge(string: text)
+        case .newItems(let count): .newItems(count: count)
+        }
+    }
+}
+
+/// A row of the status menu as the system draws it, with the few things the app adds kept as
+/// values (a symbol by name, a badge, whether its image always shows) so the menu bar helper
+/// rebuilds the same row from them and AppKit draws both alike: a symbol travels by name, as
+/// macOS 27 hides symbol images in menus but keeps a bitmap copy.
+@MainActor
+public class MenuRowItem: NSMenuItem {
+    public private(set) var name: String
+
+    public override init(title: String, action: Selector?, keyEquivalent: String) {
+        name = title
+        super.init(title: title, action: action, keyEquivalent: keyEquivalent)
+    }
+    public required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    public func rename(_ name: String) {
+        self.name = name
+        title = name
+    }
+
+    public var symbolName: String? {
+        didSet { image = symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } }
+    }
+
+    public var rowBadge: MenuRowBadge? {
+        didSet {
+            guard rowBadge != oldValue else { return }
+            badge = rowBadge?.badge
+            // An open submenu keeps each badge at the width it opened with and clips a longer one
+            // ("—" to "正在测试…"); neither `itemChanged` nor a title change lays it out again.
+            // Hiding and showing the row does, and keeps its highlight (VM, macOS 27).
+            if menu != nil, !isHidden { isHidden = true; isHidden = false }
+        }
+    }
+
+    /// An image that carries the row's meaning (an app's icon), shown even where macOS 27 hides
+    /// menu images by default.
+    public var showsImageAlways = false {
+        didSet { if #available(macOS 27, *) { preferredImageVisibility = showsImageAlways ? .visible : .automatic } }
+    }
+}
+
+@MainActor
+public final class MenuBarAction: MenuRowItem {
+    private let handler: () -> Void
+    public var menuTitle: String { name }
+
+    /// A system menu item: AppKit draws the title, the check mark and the shortcut in its own
+    /// key-equivalent column (the shortcut comes from the app's one command list).
+    public init(title: String, keyEquivalent: String = "", modifiers: NSEvent.ModifierFlags = [.command], action: @escaping () -> Void) {
         handler = action
-        menuTitle = title
-        shortcut = key.isEmpty ? nil : modifiers + key.uppercased()
-        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        super.init(title: title, action: #selector(invoke), keyEquivalent: keyEquivalent)
+        keyEquivalentModifierMask = keyEquivalent.isEmpty ? [] : modifiers
         target = self
     }
 

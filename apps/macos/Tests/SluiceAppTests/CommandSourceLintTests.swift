@@ -43,6 +43,22 @@ final class CommandSourceLintTests: XCTestCase {
         Set(AppCommand.catalog.flatMap { [$0.title, $0.shortTitle] }).subtracting(Pane.allCases.map(\.title))
     }
 
+    /// The menu bar's status menu takes its commands (switches, modes, panel, reload…) from
+    /// `AppCommand` too: a row that spells a command's name or a shortcut itself fails here, so
+    /// the status menu can never show "⌘S" where the main menu says ⌥⌘S (design-system.md 12.5).
+    func testStatusMenuTakesItsCommandsFromTheDefinitions() throws {
+        let file = try XCTUnwrap(sources().first { $0.name == "MenuBar.swift" }?.text)
+        let text = try XCTUnwrap(blocks(in: file, after: "func menuNeedsUpdate(").first)
+        // Row titles: `add(to: menu, "…")`, `submenu(in: menu, title: "…")`, `NSMenuItem(title: L("…"))`.
+        let titles = try NSRegularExpression(pattern: #"(?:add\(to: \w+, |title: (?:L\()?)"([^"]+)""#)
+        let named = titles.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+        XCTAssertFalse(named.isEmpty, "the title pattern no longer matches the menu code")
+        XCTAssertEqual(named.filter { commandNames.contains($0) }, [], "status menu titles come from `AppCommand`")
+        let keys = try NSRegularExpression(pattern: #"key: "[^"]+""#)
+        let own = keys.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+        XCTAssertEqual(own, [#"key: "q""#], "only the system's Quit has a shortcut outside the command list")
+    }
+
     /// Right-click menus draw the commands through `ContextCommands` (or the request and
     /// policy-group menus built on the same definitions), never a button of their own.
     func testContextMenusTakeTheirCommandsFromTheDefinitions() throws {

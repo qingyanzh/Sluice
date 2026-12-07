@@ -122,6 +122,11 @@ extension AppCommand {
     static let guardCard = AppCommand(id: "window.guardCard", title: "出口守护卡片", icon: "lock.shield")
     static let accountsCard = AppCommand(id: "window.accountsCard", title: "账号卡片", icon: "person.crop.rectangle.stack")
 
+    // 菜单栏状态菜单：只在那里有的两项（主窗口在“窗口”菜单里由系统列出；⌘M 是系统的“最小化”，
+    // ⌘C 是“拷贝”，所以都不带快捷键）
+    static let showMainWindow = AppCommand(id: "window.main", title: "显示主窗口", icon: "macwindow")
+    static let copyTerminalProxy = AppCommand(id: "proxy.copyTerminal", title: "拷贝终端代理命令", icon: "terminal")
+
     // 桌面卡片
     static let openGuardPage = AppCommand(id: "card.guard", title: "打开出口守护", icon: "lock.shield")
     static let openAccounts = AppCommand(id: "card.accounts", title: "打开账号管理", icon: "person.crop.circle")
@@ -144,6 +149,7 @@ extension AppCommand {
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
+        showMainWindow, copyTerminalProxy,
     ] + Pane.numbered.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
 }
 

@@ -18,24 +18,49 @@ public enum MenuColorToken: String, Codable, Sendable {
     case label, secondary, mode, proxy, reject, attention, latencyGood, latencyMedium, latencyPoor
 }
 
-/// One row: a native item, optionally drawn by `MenuColumnView` (two columns) or the latency
-/// test button, with a submenu of rows.
+/// A colour the app resolved in both appearances (a verdict colour, `Verdict.color`), for a
+/// colour the menu kit does not own: the helper rebuilds it as one dynamic colour.
+public struct MenuTint: Codable, Equatable, Sendable {
+    /// sRGB red, green, blue and alpha.
+    public var light: [Double]
+    public var dark: [Double]
+    public init(light: [Double], dark: [Double]) { self.light = light; self.dark = dark }
+
+    public init(_ color: NSColor) {
+        func components(_ name: NSAppearance.Name) -> [Double] {
+            var result: [Double] = [0, 0, 0, 1]
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                if let c = color.usingColorSpace(.sRGB) {
+                    result = [Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent), Double(c.alphaComponent)]
+                }
+            }
+            return result
+        }
+        self.init(light: components(.aqua), dark: components(.darkAqua))
+    }
+
+    public var color: NSColor {
+        NSColor(name: nil) { [light, dark] appearance in
+            let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: c[0], green: c[1], blue: c[2], alpha: c[3])
+        }
+    }
+}
+
+/// One row: a native item, optionally drawn by `MenuColumnView` (a value at the right) or the
+/// latency test button, with a submenu of rows.
 public struct MenuRowData: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case item, separator, sectionHeader, latencyTest }
 
+    /// A row with a value at the right, drawn by `MenuColumnView` (design-system.md 12.5).
     public struct Column: Codable, Equatable, Sendable {
         public var name: String
         public var detail: String?
         public var color: MenuColorToken
-        public var dimmed: Bool
-        public var reservesArrow: Bool
-        public var width: Double
-        public var badge: String?
-        public var rowHeight: Double
-        public init(name: String, detail: String?, color: MenuColorToken, dimmed: Bool, reservesArrow: Bool,
-                    width: Double, badge: String?, rowHeight: Double) {
-            self.name = name; self.detail = detail; self.color = color; self.dimmed = dimmed
-            self.reservesArrow = reservesArrow; self.width = width; self.badge = badge; self.rowHeight = rowHeight
+        /// A value colour the app owns (a verdict), resolved in both appearances.
+        public var tint: MenuTint?
+        public init(name: String, detail: String?, color: MenuColorToken, tint: MenuTint? = nil) {
+            self.name = name; self.detail = detail; self.color = color; self.tint = tint
         }
     }
 
@@ -50,6 +75,18 @@ public struct MenuRowData: Codable, Equatable, Sendable {
     public var title: String
     /// Plain titles in a colour of their own (a failure line).
     public var titleColor: MenuColorToken?
+    /// A title colour the menu kit does not own, resolved by the app (`MenuTint`).
+    public var titleTint: MenuTint?
+    /// The shortcut AppKit draws in its key-equivalent column (from the app's command list).
+    public var keyEquivalent: String = ""
+    /// `NSEvent.ModifierFlags.rawValue` of the shortcut.
+    public var keyModifiers: UInt = 0
+    /// An SF Symbol by name instead of `image` (`MenuRowItem.symbolName`).
+    public var symbol: String?
+    /// The system badge (`MenuRowItem.rowBadge`).
+    public var badge: MenuRowBadge?
+    /// `MenuRowItem.showsImageAlways`.
+    public var showsImageAlways = false
     /// PNG of the item's image at its menu size, 2x (symbols are templates, process icons and dots are not).
     public var image: Data?
     public var imageIsTemplate: Bool
@@ -76,7 +113,7 @@ public struct MenuRowData: Codable, Equatable, Sendable {
     /// Same rows and renderers in the same places: only values differ, so the open menu can be updated in place.
     public func sameShape(as other: MenuRowData) -> Bool {
         id == other.id && kind == other.kind && actionable == other.actionable
-            && (column != nil) == (other.column != nil) && (titleColor != nil) == (other.titleColor != nil)
+            && (column != nil) == (other.column != nil) && (titleColor != nil || titleTint != nil) == (other.titleColor != nil || other.titleTint != nil)
             && (submenu?.count ?? -1) == (other.submenu?.count ?? -1)
             && zip(submenu ?? [], other.submenu ?? []).allSatisfy { $0.sameShape(as: $1) }
     }

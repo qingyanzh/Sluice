@@ -162,7 +162,9 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             items[row.id] = item
             return item
         case .latencyTest, .item:
-            let item = NSMenuItem(title: row.title, action: row.actionable ? #selector(choose(_:)) : nil, keyEquivalent: "")
+            // The same row type as the app's, so AppKit draws both menus alike.
+            let item = MenuRowItem(title: row.title, action: row.actionable ? #selector(choose(_:)) : nil, keyEquivalent: row.keyEquivalent)
+            item.keyEquivalentModifierMask = NSEvent.ModifierFlags(rawValue: row.keyModifiers)
             item.target = self
             item.tag = row.id
             item.representedObject = shown?.generation
@@ -204,25 +206,31 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let submenu = item.submenu { submenu.minimumWidth = row.submenuMinimumWidth ?? 0 }
         item.isEnabled = row.enabled
         item.state = row.checked ? .on : .off
-        if let data = row.image, let image = NSImage(data: data) {
+        let rowItem = item as? MenuRowItem
+        rowItem?.rowBadge = row.badge
+        rowItem?.showsImageAlways = row.showsImageAlways
+        if let symbol = row.symbol {
+            if rowItem?.symbolName != symbol { rowItem?.symbolName = symbol }
+        } else if let data = row.image, let image = NSImage(data: data) {
             image.isTemplate = row.imageIsTemplate
             item.image = image
         } else {
             item.image = nil
         }
         if let column = row.column {
-            let color = Self.color(column.color)
-            let badge = column.badge.flatMap(MenuModeBadge.init(rawValue:))
+            let color = column.tint?.color ?? Self.color(column.color)
             if let view = item.view as? MenuColumnView {
-                view.update(name: column.name, detail: column.detail, color: color, dimmed: column.dimmed,
-                            reservesArrow: column.reservesArrow, width: column.width, badge: badge, rowHeight: column.rowHeight)
+                view.update(name: column.name, detail: column.detail, color: color)
             } else {
-                item.view = MenuColumnView(item: item, name: column.name, detail: column.detail, color: color, dimmed: column.dimmed,
-                                           reservesArrow: column.reservesArrow, width: column.width, badge: badge, rowHeight: column.rowHeight)
+                item.view = MenuColumnView(item: item, name: column.name, detail: column.detail, color: color)
             }
             item.title = column.name
+        } else if let tint = row.titleTint {
+            item.attributedTitle = NSAttributedString(string: row.title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: tint.color])
         } else if let token = row.titleColor {
             item.attributedTitle = NSAttributedString(string: row.title, attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: Self.color(token)])
+        } else if let rowItem {
+            rowItem.rename(row.title)
         } else {
             item.title = row.title
         }
