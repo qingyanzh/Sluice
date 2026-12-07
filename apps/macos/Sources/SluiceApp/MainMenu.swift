@@ -18,7 +18,8 @@ struct MainMenuCommands: Commands {
         CommandMenu("代理") { ProxyMenuItems(core: core) }
         CommandMenu("规则与策略") {
             MenuItems(core: core, commands: [.addRule, .testRule, .batchEditRules, nil, .newGroup, nil, .addSubscription, .addNode, .newChain, nil,
-                                             .edit, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, nil, .showHitRequests])
+                                             .edit, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, nil,
+                                             .selectNode, .duplicateGroup, .overrideGroup, .setDefaultExit, .relatedRule, .groupReferences, nil, .showHitRequests])
         }
         CommandMenu("请求") { RequestMenuBarItems() }
         CommandGroup(after: .windowArrangement) {

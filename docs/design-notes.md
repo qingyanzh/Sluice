@@ -818,11 +818,11 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 请求结果 | `DashboardRequests.swift` · `RequestStatusDot`；`RequestsTable.swift` · `sourceRow` 一个红点同时表示“被拒绝”和“失败”；`RequestInspector.swift` · `verdictLine` 把 `refused` 写成红色“已拒绝” | 不符合：拒绝是动作，失败才是异常 |
 | 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；~~`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）~~（12-07 改用共用 `QuotaBar`）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值（用户 12-05 定颜色维持 `quotaTint`，其余两套收到它） |
 | 强调色，合规 | 系统控件的 `.tint(DS.accent)`；`SystemGlass.swift`；`DesignSystem.swift` · `InlineLinkStyle`、侧栏 `Views.swift` · `SidebarSelection`、各处选中勾号与单选、工具栏状态按钮 `Components.swift` · `PageStateButton` | 符合；散写的选中标记以后收进一个共享部件（6.7 第 8 条） |
-| 强调色当标签 | `PolicyGroupSection.swift` · `GroupSection`、`PolicyGroupCard`、`PolicyGroupRow` 的“默认出口”；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
-| 强调色当普通图标 | ~~节点页分组标题的文档图标~~（12-07 已删）；`PolicyBrowserView.swift` · `GlobalOutboundPicker`；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
-| 强调色当胶囊、徽标、圆点 | `PolicyBrowserView.swift` · `outboundPath`（出口链末端蓝底“HK”）；`ProxyServicePage.swift` · `hero`（“网关模式”）；`EgressGuardView.swift` · `killSwitchBadge`（“已开启”“由系统隧道提供”）；`SettingsViews.swift` · `FeatureCard`；`AccountManagementComponents.swift` · `SavedAccountCard`（套餐“Plus”与当前账号徽标）；`MaintenanceSettingsView.swift` · `UpdateSettingsCard`；`UpdateWindow.swift` · `chip`；`ActivityView.swift` · `routeShares` | 不符合 |
+| 强调色当标签 | ~~策略页的“默认出口”~~（12-07 已删，用途列正文色）；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
+| 强调色当普通图标 | ~~节点页分组标题的文档图标~~（12-07 已删）；~~策略页全局出口选择器~~（12-07 已删，系统菜单）；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
+| 强调色当胶囊、徽标、圆点 | ~~策略页出口链末端蓝底胶囊~~（12-07 已删）；`ProxyServicePage.swift` · `hero`（“网关模式”）；`EgressGuardView.swift` · `killSwitchBadge`（“已开启”“由系统隧道提供”）；`SettingsViews.swift` · `FeatureCard`；`AccountManagementComponents.swift` · `SavedAccountCard`（套餐“Plus”与当前账号徽标）；`MaintenanceSettingsView.swift` · `UpdateSettingsCard`；`UpdateWindow.swift` · `chip`；`ActivityView.swift` · `routeShares` | 不符合 |
 | 强调色当图表、描边、底色 | `TrafficStatsView.swift` · `rateChart`（应取 `DS.series`）；`DesignSystem.swift` · `CardSurface`、`TileButtonStyle`（悬停描边）；`Guide.swift` · `GuideRing`；`ProfileSwitcher.swift` · `ProfileBadge`（渐变底） | 不符合（`GuideRing` 是引导高亮，按焦点处理，可保留） |
-| 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；`PolicyGroupSection.swift` · `kindTint`（手动选择类同样写 `DS.accent`） | 用法符合；取值改经 `DS.Hue.sapphire` |
+| 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；~~策略组类型色~~（12-07 改经 `DS.Hue`，`PolicyGroupKind.tint`） | 用法符合；取值改经 `DS.Hue.sapphire` |
 | 识别 | `Theme.swift` · `HeroTone`（账号卡片的服务品牌色） | 符合；`EgressGuardView.swift` · `hero` 按判定铺绿、红、橙整块底（`GuardHeroSurface`），不符合 |
 | 增删 | `ProfileHistory.swift` · `ChangeCount`、`DiffLine` 绿增红删，带 +/− | 6.4 的例外，保留 |
 | 设置值与计数借用判定色 | `QuotaAlert.swift` · `QuotaAlertEditor`（提醒线开启时橙字）；`RewriteView.swift` · `fact`（“开启”绿徽标）；`ProxyServicePage.swift` · `hero`（“需要认证”绿徽标）；`LANDevices.swift` · `LANDevicesSection`（连接数绿徽标） | 不符合 |
@@ -877,10 +877,8 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `NodeLibraryViews.swift` | 3 | 视图里判定 3：`LibraryRemovalSheet.body` |
 | 判定色 | `NodePicker.swift` | 4 | 视图里判定 3、提示与错误文字 1：`ExitFinder.footer`、`ExitFinderResults.resultRow` |
 | 判定色 | `NodeQuality.swift` | 5 | 用量与阈值 5：`NodeQualityBadge.body`、`NodeQualityDetail.body` |
-| 判定色 | `PolicyBrowserView.swift` | 1 | 提示与错误文字 1：`PolicyView.body` |
 | 判定色 | `PolicyFlow.swift` | 6 | 策略动作 6：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color`、`PolicyFlowCanvas.style` |
 | 判定色 | `PolicyGroupEditor.swift` | 3 | 提示与错误文字 2、徽标 1：`GroupConfigSheet.library`、`GroupConfigSheet.memberRow`、`GroupConfigSheet.footer` |
-| 判定色 | `PolicyGroupSection.swift` | 9 | 视图里判定 9：`GroupSection.body`、`PolicyGroupCard.body`、`PolicyGroupRow.countsTone`、`GroupMemberRow.body` |
 | 判定色 | `ProblemNotice.swift` | 3 | 视图里判定 3：`ProblemNoticeView.header`、`ProblemNoticeView.remedy`、`ProblemNoticeView.details` |
 | 判定色 | `ProfileHistory.swift` | 4 | 视图里判定 4：`ChangeCount.body`、`DiffLine.body` |
 | 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
@@ -921,10 +919,8 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 强调色 | `NewProfileSheet.swift` | 12 | 选中或开关 7、原地文字按钮 1、普通图标 1、标签文字 1、胶囊或徽标 1、描边或光晕 1：`ProfileNodeScopeSection.body`、`RadioRow.body`、`CheckRow.body`、`ProfileKindCard.body`、`KindCardFill.body` |
 | 强调色 | `NodeBrowser.swift` | 1 | 选中或开关 1：`NodesView.filterMenu`（筛选生效时工具栏符号用强调色，9.3 用户已定） |
 | 强调色 | `NodePicker.swift` | 2 | 原地文字按钮 1、选中或开关 1：`NodeChecklist.section`、`ExitFinderResults.familyLine` |
-| 强调色 | `PolicyBrowserView.swift` | 6 | 普通图标 2、胶囊或徽标 2、选中或开关 1、其他 1：`GlobalOutboundPicker.body`、`GlobalOutboundOption.body`、`PolicyView.outboundPath` |
 | 强调色 | `PolicyFlow.swift` | 2 | 其他 2：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color` |
 | 强调色 | `PolicyGroupEditor.swift` | 2 | 选中或开关 1、其他 1：`GroupConfigSheet.library`、`FlowChips.body` |
-| 强调色 | `PolicyGroupSection.swift` | 7 | 标签文字 3、选中或开关 2、状态映射 1、普通图标 1：`GroupSection.kindTint`、`GroupSection.body`、`OptionChip.content`、`PolicyGroupCard.body`、`PolicyGroupRow.header`、`PolicyGroupRow.member`、`GroupMemberRow.body` |
 | 强调色 | `ProblemNotice.swift` | 1 | 原地文字按钮 1：`ProblemNoticeView.details` |
 | 强调色 | `ProfileSwitcher.swift` | 5 | 其他 2、描边或光晕 1、选中或开关 1、普通图标 1：`ProfileBadge.badge`、`ProfileSwitcher.list` |
 | 强调色 | `ProxyChainView.swift` | 1 | 标签文字 1：`ProxyChainEditor.body` |

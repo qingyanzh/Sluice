@@ -1184,13 +1184,13 @@ struct EgressGuardEditor: View {
         return VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 0) {
                 exitOption(selected: currentExit == .custom, icon: "rectangle.stack.badge.plus", title: L("自定义节点组"),
-                           detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(GroupSection.kindLabel(customType))")) {
+                           detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(PolicyGroupKind.label(customType))")) {
                     withAnimation(DS.spring) { exitChoice = .custom }
                 }
                 ForEach(groups) { g in
                     Divider().padding(.leading, 32).opacity(0.6)
                     exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
-                               detail: [L(GroupSection.kindLabel(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }]
+                               detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }]
                                 .compactMap { $0 }.joined(separator: " · "),
                                badge: g.hasDirect ? L("含直连") : nil) {
                         withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }

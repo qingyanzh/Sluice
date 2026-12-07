@@ -294,10 +294,10 @@ struct RequestInspector: View {
         steps.append(rule)
         for group in decision.groups {
             let gone = group.type.isEmpty
-            let kind = gone ? L("已不在当前配置中") : L(GroupSection.kindLabel(group.type))
+            let kind = gone ? L("已不在当前配置中") : L(PolicyGroupKind.label(group.type))
             let detail = group.nowSelected.map { String(format: L("%@ · 现在选 %@"), kind, subscriptionShortLabel($0)) } ?? kind
             var step = RouteStep(label: L("策略组"), value: subscriptionNodeLabel(group.name), detail: detail,
-                                 icon: gone ? "square.stack" : GroupSection.kindIcon(group.type)) { AppWindows.showPane?(.policy) }
+                                 icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention, 6.4).
             if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {

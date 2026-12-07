@@ -154,7 +154,7 @@ struct PolicyFlowLayout {
             guard let group = byName[name] else { continue }
             let leaves = group.members.filter { byName[$0] == nil }
             let nodes = leaves.filter { !["DIRECT"].contains($0.uppercased()) && !$0.uppercased().hasPrefix("REJECT") }
-            var detail = GroupSection.kindLabel(group.type)
+            var detail = PolicyGroupKind.label(group.type)
             if !nodes.isEmpty { detail += " · " + String(format: L("%lld 个节点"), nodes.count) }
             add(Box(id: name, title: subscriptionShortLabel(name), detail: detail, kind: .group(group.type), column: depth[name]!, names: [name]))
             for member in group.members where byName[member] != nil { links.append(Link(from: name, to: member)) }
@@ -318,7 +318,7 @@ struct PolicyFlowCanvas: View {
 
     private func style(_ kind: PolicyFlowLayout.Kind) -> (String, Color) {
         switch kind {
-        case .group(let type): (GroupSection.kindIcon(type), GroupSection.kindTint(type))
+        case .group(let type): (PolicyGroupKind.icon(type), PolicyGroupKind.tint(type))
         case .node: ("globe.asia.australia", DS.teal)
         case .nodes: ("square.stack.3d.up", DS.teal)
         case .direct: ("arrow.left.and.right", DS.ok)
