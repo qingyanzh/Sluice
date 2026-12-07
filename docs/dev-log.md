@@ -2,6 +2,17 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-06：逐页整改样板页：面板请求视图（最近、活动）与检查器（界面 L2，用户 12-07 确认，已合入）
+
+- **改动**：系统 `Table` 用系统底（删 `scrollContentBackground(.hidden)`）；表头右键选列（时间、客户端、URL 不可关），列的显隐、顺序、宽度经 `TableColumnCustomization` 存 `@AppStorage`；窄窗口按用户指南的顺序收列改用公开接口（`TableColumnFit` + `onGeometryChange`，删改写内部 `NSTableView` 的 `TableColumnFitter.Probe`）；数字列右对齐、全经 `DisplayFormat`；状态栏“N 个请求 · K 个失败”；系统 `.inspector`（最小复现 macOS 27.2.1 不再压表头）；`ContentUnavailableView`。
+- **颜色与检查器**：策略动作去点（`OutboundTag`，规则页同步）；只有连接失败有红点、拒绝不标；选中行用 `alternateSelectedControlTextColor`，不写白；规则一环读成“GEOIP CN / 规则集 geoip.dat · 第 1 条”（`RuleReading`，原文在悬停）；已不在配置中的规则与策略组为注意级；原地文字操作改系统按钮；“…”与淡链接静止时不再用 `ink3`。
+- **规则与检查**：`design-system.md` 9.2“表格页”8 条、6.2 第 5 条、6.3 登记、6.4；`testWorkingControlsAreNotHintGrey`、`testSelectedRowsKeepTheSystemColour`，各临时还原旧写法确认能报出；名单删 5 行、登记其他页 2 处提示灰按钮。
+- **发现并修**：表格把列撑满后宽度会被记下，跨收列切换点时新列把表格撑出可见区（离屏 80 pt、`DashboardTests` 1640 宽 400 pt）——知道宽度后才建表、跨点时只留显隐、重排 0.5 s 内不收表格写回的宽度；层级样式 `.primary` 在表格选中行里是深字压蓝底（虚拟机看到），改系统选中文字色。
+- **验证到**：`swift build`；日常选定测试 994 项，2 项失败与本次无关（`SubscriptionRenameTests` 即待办 20；`PageSnapshotTests` 是工作树拷了基线又未设 `SLUICE_CORE`，策略等页“找不到内核”）；`review.py` 22 张变化（请求视图、检查器、规则页策略列）已 `--accept`；`PanelRequestsCompareTests` 离屏 680–1500 与同窗口来回改尺寸断言不横向滚动；虚拟机 sluice-test 附着模式真实窗口：前台与失焦选中、表头右键选列、打开一列后拖窄仍保留、排序、键盘上下、700/900/1100/1500 来回改尺寸。对比图 `experiments/panel-requests/compare/`。
+- **12-07 按起始会话复核修两处**：1100 宽开检查器时规则、上传列被收（客户端按全名撑宽）——收列改为规则倒数第二、策略最后，客户端截断、理想宽度按 1100 放下 7 列定，检查器理想宽度 280；字节改由 `DisplayFormat.bytes(_:precision:)` 写大写 KB，表格整数、检查器一位小数（系统 `ByteCountFormatStyle` 在 macOS 27 写“kB”且不能定小数位），6.7、9.2、`DisplayFormatTests` 同步；离屏与虚拟机 1100 宽重拍，`review.py` 已接受。
+- **12-07 合并**：用户看对比图后确认；合入时只有 `development.md`、`dev-log.md` 冲突。1300 宽应用栏与检查器都开的虚拟机图拍在收列修正之前（缺规则列），合并时用 `PanelRequestsCompareTests` 离屏补核 1300 宽：七列中规则在、上传收起，不横向滚动；虚拟机没有重拍。
+- **没验证**：虚拟机里切深色没生效，深色只有离屏图；重启后记住列（附着模式每次用临时偏好域）；真实拖动窗口边（用辅助功能改尺寸代替）；虚拟机 04:20–04:33 菜单栏会话同时在用，那段截图弃用，对比图取之后重跑的一轮；英文界面；macOS 26.1 以前的旧路径；GEOIP-DAT 与规则集两例只在离屏图（虚拟机配置没有）。
+
 ## 2026-12-07：菜单栏右侧值行改用共用自绘行部件（样板页，界面 L1，待用户看完整菜单）
 
 - **起因**：“全部用徽标”与“状态写进标题”两版作废（徽标是数量用途；写进标题用户评“没有原来清楚”）。定为：系统能无损表达的用系统（命令行、H1、C1、E1、G2）；出站模式、策略组（含全局出口）、网络质量三类“值在右边成列”的行用唯一的共用自绘行 `MenuColumnView`；F2 不变。网络质量不再显示 ⇧⌘T，正常时写读数，否则读数加判定词，颜色经 `Verdict`。

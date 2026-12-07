@@ -618,7 +618,8 @@ struct MoreIconStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.body)
-                .foregroundStyle(hovering && enabled ? DS.ink : DS.ink3)
+                // An available control is never in hint grey (design-system.md 6.2): ink2 at rest.
+                .foregroundStyle(hovering && enabled ? DS.ink : DS.ink2)
                 // The system's regular control size, a circle, as the round glass buttons beside it.
                 .frame(width: DS.controlHeight, height: DS.controlHeight)
                 .background {
@@ -742,7 +743,8 @@ struct InlineLinkStyle: ButtonStyle {
         private var hovering: Bool { (pointer || previewHover) && enabled }
         var body: some View {
             configuration.label
-                .foregroundStyle(faint ? (hovering ? DS.ink : DS.ink3) : DS.accent)
+                // Quiet, not hint grey: a link that works reads as one (design-system.md 6.2).
+                .foregroundStyle(faint ? (hovering ? DS.ink : DS.ink2) : DS.accent)
                 .brightness(!faint && hovering ? -0.12 : 0)
                 .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
                 .contentShape(Rectangle())
