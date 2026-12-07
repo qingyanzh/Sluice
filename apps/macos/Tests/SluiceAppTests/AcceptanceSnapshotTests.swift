@@ -26,6 +26,12 @@ final class AcceptanceSnapshotTests: XCTestCase {
         core.catalogLoadedAt = .distantFuture
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
         for state in ["empty", "loading", "error"] {
+            // The error state has a subscription in the profile itself: with none, a failed catalog
+            // read hides no node and the nodes page still leads with adding nodes (design-system 9.2).
+            if state == "error" {
+                try "[General]\n[Subscription]\n机场 = policy-path=\"https://sub.example/nodes\"\n[Rule]\nFINAL,DIRECT\n"
+                    .write(toFile: core.configPath, atomically: true, encoding: .utf8)
+            }
             core.loadingCatalog = state == "loading"
             core.catalogError = state == "error" ? "订阅节点未能读取，已保留原有配置" : nil
             var views: [(String, AnyView)] = [
