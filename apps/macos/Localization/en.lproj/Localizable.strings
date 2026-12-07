@@ -3804,3 +3804,26 @@
 "规则决定流量交给哪个策略组" = "Rules choose the group for traffic";
 "双击或按 Return 编辑本地规则，右键可停用来源规则" = "Double-click or press Return to edit a local rule; Control-click to turn off a source rule";
 "Sluice 正在启动或应用配置，完成后可添加规则" = "Sluice is starting or applying the profile; rules can be added once it is done";
+
+/* Nodes page as a system table (2026-12-07) */
+"双击或按 Return 查看节点，右键测试延迟、用于策略组或设为全局出口" = "Double-click or press Return to view a node; Control-click to test latency, use it in a group or make it the global exit";
+"只看此订阅的节点" = "Show Only This Subscription's Nodes";
+"在“来源”里选择其他来源，或查看全部节点" = "Choose another source under Source, or show all nodes";
+"延迟" = "Latency";
+"按地区筛选，按默认顺序、延迟或名称排列；点表头也可排序" = "Filter by region and order by default, latency or name; or click a column header to sort";
+"无法读取节点" = "Can't Read Nodes";
+"暂无匹配的节点" = "No Matching Nodes";
+"查看详情…" = "Show Details…";
+"正在测试延迟" = "Testing latency";
+"正在读取订阅节点" = "Reading subscription nodes";
+"正在载入节点" = "Loading Nodes";
+"测试这组节点的延迟" = "Test Latency of These Nodes";
+"用于策略组" = "Use in Group";
+"设为全局出口" = "Set as Global Exit";
+"%@ 个节点" = "%@ nodes";
+"显示 %@ / %@ 个节点" = "Showing %@ / %@ nodes";
+"%@ 个偏慢" = "%@ slow";
+"%@ 个很慢" = "%@ very slow";
+"%@ 个超时" = "%@ timed out";
+"%@ 个未测试" = "%@ not tested";
+"%@ 到期" = "Expires %@";
