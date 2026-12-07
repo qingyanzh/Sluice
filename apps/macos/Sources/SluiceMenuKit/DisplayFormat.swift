@@ -117,6 +117,13 @@ public enum DisplayFormat {
                                                     includesActualByteCount: false, locale: locale))
     }
 
+    /// A rate, 1024 to the unit, KB at least: "3.1 MB/s", "86 KB/s"; zero is "0 KB/s" (a rate
+    /// that is measured and idle). The unit is `RateUnitFormatter`'s, as everywhere in the app.
+    public static func rate(_ bytesPerSecond: Double) -> String {
+        var formatter = RateUnitFormatter()
+        return formatter.format(bytesPerSecond).text
+    }
+
     public enum Rounding: Sendable { case down, up }
 
     /// A share as a whole percentage: what is left rounds down and what is used rounds up, so

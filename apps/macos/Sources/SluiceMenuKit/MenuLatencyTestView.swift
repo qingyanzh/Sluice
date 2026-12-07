@@ -4,6 +4,8 @@ import AppKit
 /// icon/text share the same columns as the node rows, including hover selection.
 @MainActor public final class MenuLatencyTestView: NSView {
     public let button = MenuLatencyButton(title: "测试延迟", target: nil, action: nil)
+    /// The title, in the same kind of label AppKit uses for its menu rows' titles.
+    let titleLabel = MenuRowLabel(labelWithString: "")
     private let isTesting: () -> Bool
     private let failure: () -> Bool
     private let action: () -> Void
@@ -17,11 +19,23 @@ import AppKit
     private var sawTesting = false
     private var resultRefreshed = false
     public private(set) var hovered = false
-    public var titleLeadingInset: CGFloat { MenuColumnView.leadingInset + 18 }
+    /// Where AppKit draws the titles of this menu's system rows, measured from them once the
+    /// menu is on screen (`alignWithSystemRows`): 14 pt without a check-mark column and 28 pt
+    /// with one on macOS 27, so it is read, never assumed.
+    public private(set) var measuredTitleInset: CGFloat?
+    nonisolated(unsafe) private static var reportedUnmeasured = false
+    private var unmeasuredTries = 0
+    public var titleLeadingInset: CGFloat { measuredTitleInset ?? MenuColumnView.leadingInset + 18 }
+    /// The speedometer sits in the gutter before the title, only where the gutter holds it.
+    public var iconRect: NSRect? {
+        let size: CGFloat = 12
+        guard titleLeadingInset >= size + 8 else { return nil }
+        return NSRect(x: floor((titleLeadingInset - size) / 2), y: bounds.midY - size / 2, width: size, height: size)
+    }
 
     public init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool, action: @escaping () -> Void) {
         self.isTesting = isTesting; self.failure = failure; self.action = action
-        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.policyRowHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.rowHeight))
         autoresizingMask = [.width]
         selectionBackground.material = .selection
         selectionBackground.blendingMode = .withinWindow
@@ -39,6 +53,9 @@ import AppKit
         button.autoresizingMask = [.width, .height]
         button.frame = bounds
         addSubview(button)
+        titleLabel.font = .menuFont(ofSize: 0)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(titleLabel)
         refresh()
     }
     public required init?(coder: NSCoder) { nil }
@@ -46,6 +63,9 @@ import AppKit
         super.layout()
         selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
         button.frame = bounds
+        let height = titleLabel.intrinsicContentSize.height
+        titleLabel.frame = NSRect(x: titleLeadingInset, y: floor(bounds.midY - height / 2),
+                                  width: max(0, bounds.width - titleLeadingInset - 12), height: height)
     }
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -53,12 +73,20 @@ import AppKit
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
         tracking = area; addTrackingArea(area)
     }
-    public override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    public override func mouseExited(with event: NSEvent) { setHovered(false) }
+    /// The pointer is over the row; `hovered` also follows the keyboard (the item's highlight).
+    private var pointerInside = false
+    public override func mouseEntered(with event: NSEvent) { pointerInside = true; setHovered(true) }
+    public override func mouseExited(with event: NSEvent) { pointerInside = false; setHovered(enclosingMenuItem?.isHighlighted == true) }
     public func setHovered(_ value: Bool) {
         hovered = value
         selectionBackground.isHidden = !value
         button.needsDisplay = true
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        titleLabel.stringValue = MenuKitText.translate(button.title)
+        titleLabel.textColor = hovered ? .selectedMenuItemTextColor : button.isEnabled ? .labelColor : .secondaryLabelColor
     }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -79,13 +107,40 @@ import AppKit
         refreshResults?()
         refresh()
     }
+    /// Lines the title (and the row's height) up with the menu's system rows: the first title
+    /// AppKit drew in this menu window that is not ours gives both.
+    public func alignWithSystemRows() {
+        guard let window else { return }
+        guard let metrics = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuLatencyTestView || $0 is MenuColumnView }) else {
+            unmeasuredTries += 1
+            // A few refreshes (about a second) in, not the first frame, when rows may not be laid out yet.
+            if !Self.reportedUnmeasured, unmeasuredTries >= 6 {
+                Self.reportedUnmeasured = true
+                NSLog("Sluice: menu row alignment fell back to a fixed inset: no system title found in the menu window")
+            }
+            return
+        }
+        let inset = (metrics.titleX - convert(bounds, to: nil).minX).rounded()
+        if measuredTitleInset != inset {
+            measuredTitleInset = inset
+            needsLayout = true
+            button.needsDisplay = true
+        }
+        if abs(metrics.rowHeight - frame.height) > 0.5 { setFrameSize(NSSize(width: frame.width, height: metrics.rowHeight)) }
+    }
+
     public func refresh() {
+        alignWithSystemRows()
+        // ↑↓ highlight the row as the pointer does.
+        let selected = pointerInside || enclosingMenuItem?.isHighlighted == true
+        if selected != hovered { setHovered(selected) }
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
         button.title = testing ? "正在测试… 请稍候" : failure() ? "测试失败 · 点击重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
         button.setAccessibilityLabel(MenuKitText.translate(button.title))
         button.needsDisplay = true
+        updateTitle()
         if sawTesting && !testing && !resultRefreshed { resultRefreshed = true; refreshResults?() }
     }
 }
@@ -97,8 +152,7 @@ import AppKit
         let ink: NSColor = selected ? .selectedMenuItemTextColor : isEnabled ? .labelColor : .secondaryLabelColor
         let symbol = NSImage(systemSymbolName: "speedometer", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
-        let iconRect = NSRect(x: MenuColumnView.leadingInset, y: bounds.midY - 6, width: 12, height: 12)
-        if let symbol {
+        if let symbol, let iconRect = owner?.iconRect {
             let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
                 symbol.draw(in: rect)
                 ink.setFill(); rect.fill(using: .sourceIn)
@@ -106,9 +160,10 @@ import AppKit
             }
             tinted.draw(in: iconRect)
         }
-        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        let leading = owner?.titleLeadingInset ?? MenuColumnView.leadingInset + 18
-        (MenuKitText.translate(title) as NSString).draw(in: NSRect(x: leading, y: bounds.midY - 8, width: max(0, bounds.width - leading - 12), height: 16),
-                                   withAttributes: [.font: font ?? .menuFont(ofSize: 0), .foregroundColor: ink, .paragraphStyle: paragraph])
     }
+}
+
+/// A label that leaves clicks to the row's button.
+final class MenuRowLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

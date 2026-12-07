@@ -4,16 +4,14 @@ import XCTest
 @testable import SluiceApp
 
 final class MenuLatencyControlTests: XCTestCase {
-    @MainActor func testTestControlMatchesNodeTextColumnAndHasHoverSelection() throws {
-        let menu = NSMenu()
-        let item = NSMenuItem(title: "HK", action: nil, keyEquivalent: "")
-        item.image = NSImage(size: NSSize(width: 12, height: 12))
-        menu.addItem(item)
-        MenuBarStatusItem.alignRightColumn(of: menu, [.init(item: item, name: "HK", detail: "100 ms")])
-        let row = try XCTUnwrap(item.view as? MenuColumnView)
+    /// F2 lines its title up with the system rows by measuring them once the menu is on screen
+    /// (checked in the VM); off screen it keeps its own inset and the system's row height.
+    @MainActor func testTestControlHasTheSystemRowHeightAndHoverSelection() throws {
         let control = MenuLatencyTestView(isTesting: { false }, failure: { false }, action: {})
-        XCTAssertEqual(control.titleLeadingInset, row.nameRect.minX)
-        XCTAssertEqual(control.frame.height, MenuColumnView.policyRowHeight)
+        XCTAssertNil(control.measuredTitleInset)
+        XCTAssertEqual(control.frame.height, MenuColumnView.rowHeight)
+        control.alignWithSystemRows()
+        XCTAssertNil(control.measuredTitleInset, "nothing to measure without a menu window")
         control.setHovered(true)
         XCTAssertTrue(control.hovered)
         XCTAssertFalse(try XCTUnwrap(control.subviews.first as? NSVisualEffectView).isHidden)

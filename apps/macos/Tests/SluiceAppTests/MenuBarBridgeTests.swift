@@ -169,9 +169,8 @@ final class MenuBarBridgeTests: XCTestCase {
             MenuRowData(id: 1, kind: .item, title: "策略", titleColor: .attention,
                         image: Data([0, 1, 127, 255]), imageIsTemplate: true,
                         enabled: false, checked: true, actionable: true,
-                        column: .init(name: "默认策略", detail: "42 ms", color: .latencyGood,
-                                      dimmed: true, reservesArrow: true, width: 320,
-                                      badge: "R", rowHeight: 26),
+                        column: .init(name: "默认策略", detail: "42 ms", color: .secondary,
+                                      tint: MenuTint(light: [0, 0, 0, 1], dark: [1, 1, 1, 1])),
                         accessibilityLabel: "默认策略，42 ms",
                         submenu: [
                             MenuRowData(id: 2, kind: .sectionHeader, title: "节点"),
@@ -273,18 +272,73 @@ final class MenuBarBridgeTests: XCTestCase {
         XCTAssertFalse(original.sameShape(as: changed))
     }
 
+    /// Serializing the menu for the helper must not "open" it: asking a system item for its
+    /// accessibility label goes through AppKit's legacy path, which runs the menu's delegate
+    /// (`menuNeedsUpdate`, `menuDidClose`), rebuilt the rows under the helper's open menu every
+    /// second and broke its keyboard navigation (macOS 27, found in the VM on 2026-12-07).
+    @MainActor func testSerializingDoesNotRunTheMenuDelegate() throws {
+        final class Watcher: NSObject, NSMenuDelegate {
+            var calls = 0
+            func menuNeedsUpdate(_ menu: NSMenu) { calls += 1 }
+            func menuWillOpen(_ menu: NSMenu) { calls += 1 }
+            func menuDidClose(_ menu: NSMenu) { calls += 1 }
+        }
+        let watcher = Watcher()
+        let menu = NSMenu()
+        menu.delegate = watcher
+        menu.addItem(MenuBarAction(title: "打开面板", keyEquivalent: "r", modifiers: [.command, .option]) {})
+        menu.addItem(.sectionHeader(title: "策略组"))
+        let parent = NSMenuItem(title: "功能", action: nil, keyEquivalent: "")
+        parent.submenu = NSMenu(title: "功能")
+        parent.submenu?.addItem(MenuBarAction(title: "日志") {})
+        menu.addItem(parent)
+        var serializer = MenuSerializer()
+        let document = serializer.document(menu)
+        XCTAssertEqual(watcher.calls, 0, "serializing ran the menu's delegate")
+        XCTAssertNil(document.rows[0].accessibilityLabel, "a system item's label is the system's")
+    }
+
+    /// The helper rebuilds the same row type from the same values (12.5: A1, B1, C1, E1, G2).
+    @MainActor func testRowValuesBadgesAndImagesTravelToTheHelper() throws {
+        let menu = NSMenu()
+        let group = MenuRowItem(title: "Proxy", action: nil, keyEquivalent: "")
+        group.rowBadge = .text("自动选择")
+        group.submenu = NSMenu(title: "Proxy")
+        let node = MenuBarAction(title: "香港 01") {}
+        node.rowBadge = .text("120 ms")
+        group.submenu?.addItem(node)
+        let subscriptions = MenuRowItem(title: "订阅", action: nil, keyEquivalent: "")
+        subscriptions.rowBadge = .newItems(2)
+        let process = MenuBarAction(title: "Safari") {}
+        process.image = NSImage(size: NSSize(width: 16, height: 16))
+        process.showsImageAlways = true
+        process.rowBadge = .text("↓ 1.2 MB/s")
+        for item in [group, subscriptions, process] { menu.addItem(item) }
+        var serializer = MenuSerializer()
+        let rows = flatten(serializer.document(menu).rows)
+        XCTAssertEqual(rows.map(\.title), ["Proxy", "香港 01", "订阅", "Safari"], "the name, without the value")
+        XCTAssertEqual(rows[0].badge, .text("自动选择"))
+        XCTAssertEqual(rows[1].badge, .text("120 ms"))
+        XCTAssertEqual(rows[2].badge, .newItems(2))
+        XCTAssertEqual(rows[3].badge, .text("↓ 1.2 MB/s"))
+        XCTAssertTrue(rows[3].showsImageAlways)
+        XCTAssertNotNil(rows[3].image)
+        XCTAssertNil(rows[0].titleColor, "a value's colour is the system's, not a title colour")
+        let decoded = try JSONDecoder().decode(MenuDocument.self, from: JSONEncoder().encode(serializer.document(menu)))
+        XCTAssertEqual(flatten(decoded.rows).map(\.badge), rows.map(\.badge))
+    }
+
     @MainActor func testSerializerPreservesMenuFieldsStableIDsAndActions() throws {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.minimumWidth = 360
         var actionCalls = 0
-        let action = MenuBarAction(title: "显示主窗口", key: "m") { actionCalls += 1 }
-        action.image = try XCTUnwrap(NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil))
-        action.image?.isTemplate = true
+        let action = MenuBarAction(title: "打开面板", keyEquivalent: "r", modifiers: [.command, .option]) { actionCalls += 1 }
+        action.symbolName = "rectangle.split.3x1"
         action.state = .on
         menu.addItem(action)
-        // The app draws shortcuts in the shared trailing column.
-        MenuBarStatusItem.alignRightColumn(of: menu, [])
+        // A command row stays a system item: AppKit draws its shortcut.
+        XCTAssertNil(action.view)
 
         let info = NSMenuItem(title: "暂无活动连接", action: nil, keyEquivalent: "")
         info.isEnabled = false
@@ -293,10 +347,12 @@ final class MenuBarBridgeTests: XCTestCase {
         menu.addItem(.sectionHeader(title: "策略组"))
 
         let columnItem = NSMenuItem(title: "默认策略", action: nil, keyEquivalent: "")
-        let columnView = MenuColumnView(item: columnItem, name: "默认策略", detail: "42 ms",
-                                        color: MenuPalette.latencyGood, dimmed: true,
-                                        reservesArrow: true, width: 360, badge: .rule, rowHeight: 26)
+        // A verdict colour (the network reading) travels resolved in both appearances.
+        let verdict = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black }
+        let columnView = MenuColumnView(item: columnItem, name: "默认策略", detail: "42 ms", color: verdict)
         columnItem.view = columnView
+        // A bitmap (a process's app icon) still travels as PNG.
+        columnItem.image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in NSColor.red.setFill(); rect.fill(); return true }
         columnItem.setAccessibilityLabel("默认策略，42 ms")
         menu.addItem(columnItem)
 
@@ -305,6 +361,10 @@ final class MenuBarBridgeTests: XCTestCase {
             .foregroundColor: MenuPalette.attention,
         ])
         menu.addItem(warning)
+        // A verdict colour is the app's (`Verdict.color`): sent resolved in both appearances.
+        let failure = NSMenuItem(title: "更新失败", action: nil, keyEquivalent: "")
+        failure.attributedTitle = NSAttributedString(string: "更新失败", attributes: [.foregroundColor: verdict])
+        menu.addItem(failure)
 
         let parent = NSMenuItem(title: "节点", action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: "节点")
@@ -333,47 +393,55 @@ final class MenuBarBridgeTests: XCTestCase {
         XCTAssertTrue(first.sameShape(as: second))
         XCTAssertEqual(first.minimumWidth, 360)
         let rows = flatten(first.rows)
-        XCTAssertEqual(rows.map(\.id), Array(1...9))
+        XCTAssertEqual(rows.map(\.id), Array(1...10))
         XCTAssertEqual(rows.map(\.kind), [.item, .item, .separator, .sectionHeader,
-                                          .item, .item, .item, .latencyTest, .item])
-        XCTAssertEqual(rows.map(\.title), ["显示主窗口", "暂无活动连接", "", "策略组",
-                                           "默认策略", "测试失败", "节点", "测试延迟", "菜单结束"])
+                                          .item, .item, .item, .item, .latencyTest, .item])
+        XCTAssertEqual(rows.map(\.title), ["打开面板", "暂无活动连接", "", "策略组",
+                                           "默认策略", "测试失败", "更新失败", "节点", "测试延迟", "菜单结束"])
         XCTAssertTrue(rows[0].enabled)
         XCTAssertTrue(rows[0].checked)
         XCTAssertTrue(rows[0].actionable)
-        XCTAssertEqual(rows[0].column?.detail, "⌘M")
-        XCTAssertEqual(rows[0].column?.color, .secondary)
-        XCTAssertTrue(rows[0].imageIsTemplate)
-        let png = try XCTUnwrap(rows[0].image)
+        XCTAssertNil(rows[0].column)
+        XCTAssertEqual(rows[0].keyEquivalent, "r")
+        XCTAssertEqual(NSEvent.ModifierFlags(rawValue: rows[0].keyModifiers), [.command, .option])
+        XCTAssertEqual(rows[1].keyEquivalent, "")
+        XCTAssertEqual(rows[1].keyModifiers, 0)
+        // A symbol travels by name: AppKit in the helper decides about it as in the app (macOS 27
+        // hides symbol images in menus, not bitmaps).
+        XCTAssertEqual(rows[0].symbol, "rectangle.split.3x1")
+        XCTAssertNil(rows[0].image)
+        XCTAssertNil(rows[4].symbol)
+        let png = try XCTUnwrap(rows[4].image)
         XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
         XCTAssertNotNil(NSImage(data: png))
         XCTAssertFalse(rows[1].enabled)
         XCTAssertFalse(rows[1].actionable)
         XCTAssertNil(rows[1].column)
-        XCTAssertEqual(rows[4].column, .init(name: columnView.name, detail: "42 ms", color: .latencyGood,
-                                             dimmed: true, reservesArrow: true, width: 360,
-                                             badge: "R", rowHeight: 26))
+        XCTAssertEqual(rows[4].column, .init(name: columnView.name, detail: "42 ms", color: .secondary,
+                                             tint: MenuTint(light: [0, 0, 0, 1], dark: [1, 1, 1, 1])))
         XCTAssertEqual(rows[4].accessibilityLabel, "默认策略，42 ms")
         // attention is an alias of reject in MenuPalette; either resolves to the same ink.
         XCTAssertEqual(rows[5].titleColor, .reject)
-        XCTAssertEqual(rows[6].submenuMinimumWidth, 280)
-        XCTAssertEqual(rows[6].submenu?.map(\.id), [8])
-        XCTAssertEqual(rows[7].test, .init(testing: false, failed: true))
-        XCTAssertTrue(rows[7].enabled)
-        XCTAssertTrue(rows[7].actionable)
-        XCTAssertEqual(Set(serializer.actions.keys), Set([1, 8]))
+        XCTAssertNil(rows[6].titleColor)
+        XCTAssertEqual(rows[6].titleTint, MenuTint(light: [0, 0, 0, 1], dark: [1, 1, 1, 1]))
+        XCTAssertEqual(rows[7].submenuMinimumWidth, 280)
+        XCTAssertEqual(rows[7].submenu?.map(\.id), [9])
+        XCTAssertEqual(rows[8].test, .init(testing: false, failed: true))
+        XCTAssertTrue(rows[8].enabled)
+        XCTAssertTrue(rows[8].actionable)
+        XCTAssertEqual(Set(serializer.actions.keys), Set([1, 9]))
         XCTAssertEqual(actionCalls, 0)
         XCTAssertEqual(testCalls, 0)
         try XCTUnwrap(serializer.actions[1])()
-        try XCTUnwrap(serializer.actions[8])()
+        try XCTUnwrap(serializer.actions[9])()
         XCTAssertEqual(actionCalls, 1)
         XCTAssertEqual(testCalls, 1)
 
         let updated = serializer.document(menu)
         XCTAssertTrue(first.sameShape(as: updated))
         XCTAssertEqual(flatten(updated.rows).map(\.id), rows.map(\.id))
-        XCTAssertEqual(flatten(updated.rows)[7].test, .init(testing: true, failed: false))
-        try XCTUnwrap(serializer.actions[8])()
+        XCTAssertEqual(flatten(updated.rows)[8].test, .init(testing: true, failed: false))
+        try XCTUnwrap(serializer.actions[9])()
         XCTAssertEqual(testCalls, 1, "A running latency test must not run twice")
         _ = serializer.document(NSMenu())
         XCTAssertTrue(serializer.actions.isEmpty, "A new document must discard stale callbacks")

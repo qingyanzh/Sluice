@@ -183,23 +183,38 @@ struct MenuSerializer {
         }
         var data = MenuRowData(id: id, kind: .item, title: (item as? MenuBarAction)?.menuTitle ?? item.title,
                                enabled: item.isEnabled, checked: item.state == .on)
+        data.keyEquivalent = item.keyEquivalent
+        data.keyModifiers = item.keyEquivalent.isEmpty ? 0 : item.keyEquivalentModifierMask.rawValue
         if let action = item as? MenuBarAction {
             data.actionable = true
             actions[id] = { [weak action] in action?.run() }
         }
-        if let image = item.image {
+        let row = item as? MenuRowItem
+        if let row {
+            data.title = row.name
+            data.badge = row.rowBadge
+            data.showsImageAlways = row.showsImageAlways
+        }
+        if let symbol = row?.symbolName {
+            data.symbol = symbol
+        } else if let image = item.image {
             data.image = Self.png(image)
             data.imageIsTemplate = image.isTemplate
         }
         if let view = item.view as? MenuColumnView {
-            data.column = .init(name: view.name, detail: view.detail, color: Self.token(view.detailColor), dimmed: view.isDimmed,
-                                reservesArrow: view.reservesArrow, width: view.frame.width, badge: view.badge?.rawValue,
-                                rowHeight: view.frame.height)
+            let known = Self.knownToken(view.detailColor)
+            data.column = .init(name: view.name, detail: view.detail, color: known ?? .secondary,
+                                tint: known == nil ? MenuTint(view.detailColor) : nil)
         } else if let title = item.attributedTitle, title.length > 0,
                   let color = title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor {
-            data.titleColor = Self.token(color)
+            if let token = Self.knownToken(color) { data.titleColor = token } else { data.titleTint = MenuTint(color) }
         }
-        data.accessibilityLabel = item.accessibilityLabel()
+        // Only rows drawn by a view of ours carry a label set by the app (`alignRightColumn`). A
+        // system item's label is the system's, from its title; asking for it goes through
+        // AppKit's legacy accessibility path, which "opens" the whole menu through its delegate
+        // (`menuWillOpen`, `menuNeedsUpdate`, `menuDidClose`) and rebuilt the rows under the
+        // helper's open menu on every update (macOS 27).
+        if item.view != nil { data.accessibilityLabel = item.accessibilityLabel() }
         if let submenu = item.submenu {
             data.submenu = rows(submenu)
             data.submenuMinimumWidth = submenu.minimumWidth
@@ -220,6 +235,15 @@ struct MenuSerializer {
         image.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
+    }
+
+    /// The menu kit's own colours by role; nil for a colour the app owns (a verdict).
+    static func knownToken(_ color: NSColor) -> MenuColorToken? {
+        switch color {
+        case MenuPalette.mode, MenuPalette.reject, MenuPalette.latencyGood, MenuPalette.latencyMedium, MenuPalette.latencyPoor,
+             MenuPalette.proxy, .labelColor, .secondaryLabelColor: token(color)
+        default: nil
+        }
     }
 
     static func token(_ color: NSColor) -> MenuColorToken {

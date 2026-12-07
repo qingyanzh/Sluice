@@ -3,208 +3,148 @@ import AppKit
 import XCTest
 @testable import SluiceApp
 
+/// The status menu's rows (design-system.md 12.5): quantities are system badges (C1, E1, G2);
+/// the outbound mode, a group's choice and the network reading stand at the right in the one
+/// shared value row (`MenuColumnView`), which reads its edges from the system rows.
 final class MenuColumnLayoutTests: XCTestCase {
-    @MainActor func testMenuMinimumsKeepOrdinaryRatesAndLatenciesAtOneWidth() throws {
-        var rootWidths: [CGFloat] = []
-        var policyWidths: [CGFloat] = []
-        for (speed, latency) in [("0 KB/s", "未测试"), ("999 KB/s", "287 ms"), ("1 MB/s", "99999 ms"), ("0 KB/s", "正在测试…")] {
-            let root = NSMenu(); root.autoenablesItems = false
-            root.minimumWidth = MenuBarStatusItem.mainMinimumWidth
-            let process = NSMenuItem(title: "Google Chrome Helper (Aperitif)", action: nil, keyEquivalent: "")
-            process.image = NSImage(size: NSSize(width: 16, height: 16)); root.addItem(process)
-            MenuBarStatusItem.alignRightColumn(of: root, [.init(item: process, name: process.title, detail: speed)])
-            rootWidths.append(root.size.width)
-            let submenu = NSMenu(); submenu.autoenablesItems = false
-            submenu.minimumWidth = MenuBarStatusItem.policyMinimumWidth
-            let node = NSMenuItem(title: "🇭🇰 Hong Kong | 01", action: nil, keyEquivalent: "")
-            node.image = NSImage(size: NSSize(width: 12, height: 12)); submenu.addItem(node)
-            MenuBarStatusItem.alignRightColumn(of: submenu, [.init(item: node, name: node.title, detail: latency)])
-            policyWidths.append(submenu.size.width)
-        }
-        XCTAssertEqual(Set(rootWidths).count, 1, "Opening the menu with a different rate must not change its normal width")
-        XCTAssertEqual(Set(policyWidths).count, 1, "Test start, completion and latency digit changes must not resize the submenu")
-        XCTAssertGreaterThanOrEqual(rootWidths[0], MenuBarStatusItem.mainMinimumWidth)
-        XCTAssertGreaterThanOrEqual(policyWidths[0], MenuBarStatusItem.policyMinimumWidth)
+    /// The value ends where a system badge would: at the arrow's image box, left of it when the
+    /// row has a submenu, at its right edge otherwise; the title starts at the system rows' edge.
+    /// Off screen there is nothing to read, so the fallback geometry is what is checked here;
+    /// the reading itself is checked in the VM (design-notes).
+    @MainActor func testValueRowEndsWhereASystemBadgeWould() throws {
+        let group = MenuRowItem(title: "Proxy", action: nil, keyEquivalent: "")
+        group.submenu = NSMenu(title: "Proxy")
+        let row = MenuColumnView(item: group, name: "Proxy", detail: "🇭🇰 香港 01", color: .secondaryLabelColor)
+        group.view = row
+        row.setFrameSize(NSSize(width: 300, height: 24)); row.layout()
+        XCTAssertNil(row.metrics)
+        XCTAssertEqual(row.titleX, MenuColumnView.leadingInset)
+        XCTAssertLessThan(row.valueMaxX, row.arrowRect.minX, "with a submenu the value ends before the arrow, as a badge's text does")
+        XCTAssertEqual(row.detailRect.maxX, row.valueMaxX, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(row.detailRect.minX - row.nameRect.maxX, MenuColumnView.columnGap - 0.5)
+        XCTAssertEqual(group.accessibilityLabel(), "Proxy，🇭🇰 香港 01")
+
+        let quality = MenuRowItem(title: "网络质量", action: nil, keyEquivalent: "")
+        let reading = MenuColumnView(item: quality, name: "网络质量", detail: "162 ms", color: .secondaryLabelColor)
+        reading.setFrameSize(NSSize(width: 300, height: 24))
+        XCTAssertGreaterThan(reading.valueMaxX, reading.arrowRect.maxX, "without a submenu the value reaches past the arrow's place, as a shortcut does")
+        reading.update(name: "网络质量", detail: "超时", color: .systemRed)
+        XCTAssertEqual(reading.detail, "超时")
+        XCTAssertEqual(reading.frame.size, NSSize(width: 300, height: 24), "an update keeps the row's place and size")
     }
 
-    @MainActor func testValuesUseTheSameTrailingEdgeWithAndWithoutIcons() throws {
-        let menu = NSMenu(); menu.autoenablesItems = false
-        let group = NSMenuItem(title: "SSRDog", action: nil, keyEquivalent: "")
-        group.submenu = NSMenu(title: "SSRDog")
-        let process = MenuBarAction(title: "Google Chrome Helper (Aperitif)", key: "", action: {})
-        process.image = NSImage(size: NSSize(width: 16, height: 16))
-        let proxy = MenuBarAction(title: "设置为系统代理", key: "s", action: {})
-        let quality = NSMenuItem(title: "网络质量", action: nil, keyEquivalent: "")
-        let profiles = NSMenuItem(title: "切换配置", action: nil, keyEquivalent: "")
-        profiles.submenu = NSMenu(title: "切换配置")
-        for item in [group, process, proxy, quality, profiles] { menu.addItem(item) }
-        MenuBarStatusItem.alignRightColumn(of: menu, [
-            .init(item: group, name: "SSRDog", detail: "🇭🇰 Hong Kong | 01"),
-            .init(item: process, name: process.menuTitle, detail: "0 KB/s"),
-            .init(item: quality, name: "网络质量", detail: "274 ms"),
-        ])
-        let views = try [group, process, proxy, quality].map { try XCTUnwrap($0.view as? MenuColumnView) }
-        for view in views {
-            XCTAssertEqual(view.detailRect.maxX, views[0].detailRect.maxX, accuracy: 0.01)
-            XCTAssertEqual(view.arrowRect.minX - view.detailRect.maxX, 9, accuracy: 0.01,
-                           "Measure the value-to-arrow gap, not just alignment within the title")
-            XCTAssertGreaterThanOrEqual(view.detailRect.minX - view.nameRect.maxX, 24)
-            XCTAssertEqual(view.frame.width, menu.size.width, accuracy: 1, "No additional native title/arrow gutter")
-        }
-        XCTAssertEqual(views[1].nameRect.minX - views[0].nameRect.minX, 22)
-        XCTAssertEqual(proxy.title, "设置为系统代理")
-        XCTAssertNil(proxy.attributedTitle)
-        let profileView = try XCTUnwrap(profiles.view as? MenuColumnView)
-        XCTAssertEqual(profileView.arrowRect, views[0].arrowRect, "Unadorned submenu rows must share the same arrow column")
-    }
-
-    @MainActor func testLatencyUpdateRetainsViewsWidthAndCompactTrailingMargin() throws {
-        let menu = NSMenu(); menu.autoenablesItems = false
-        let control = NSMenuItem(title: "测试延迟", action: nil, keyEquivalent: "")
-        control.view = MenuLatencyTestView(isTesting: { false }, failure: { false }, action: {})
-        menu.addItem(control)
-        let names = ["DIRECT", "🇭🇰 Hong Kong", "🇺🇸 United States", "🇬🇧 Great Britain"]
-        let items = names.map { name in
-            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
-            item.image = NSImage(size: NSSize(width: 12, height: 12))
-            menu.addItem(item); return item
-        }
-        var width: CGFloat?
-        var previous: [MenuColumnView] = []
-        for latencies: [Int?] in [[nil, nil, nil, nil], [160, 1462, -1, 245], [0, 8, 99999, -1]] {
-            let rows = zip(items.indices, latencies).map { index, latency in
-                MenuBarStatusItem.RightColumn(item: items[index], name: names[index], detail: latencyText(latency), color: .systemRed,
-                                               rowHeight: MenuColumnView.policyRowHeight)
-            }
-            MenuBarStatusItem.alignRightColumn(of: menu, rows)
-            if let width { XCTAssertEqual(menu.size.width, width, accuracy: 1) }
-            else { width = menu.size.width }
-            let views = try items.map { try XCTUnwrap($0.view as? MenuColumnView) }
-            for (index, view) in views.enumerated() {
-                XCTAssertEqual(view.detail, latencyText(latencies[index]))
-                XCTAssertEqual(view.frame.height, 26, "Latency updates must preserve the taller policy rows")
-                XCTAssertEqual(view.bounds.maxX - view.detailRect.maxX, 12, accuracy: 0.01)
-                XCTAssertLessThanOrEqual(view.nameRect.maxX + 24, view.detailRect.minX)
-                if !previous.isEmpty { XCTAssertTrue(view === previous[index], "Updating results must retain the tracked view") }
-            }
-            previous = views
-        }
-    }
-
-    @MainActor func testRepeatedRefreshNeverAccumulatesShortcutsOrGutters() throws {
-        let menu = NSMenu(); menu.autoenablesItems = false
-        let show = MenuBarAction(title: "显示主窗口", key: "m", action: {})
-        let proxy = MenuBarAction(title: "设置为系统代理", key: "s", action: {})
-        let enhanced = MenuBarAction(title: "增强模式", key: "e", action: {})
-        for item in [show, proxy, enhanced] { menu.addItem(item) }
-        let quality = NSMenuItem(title: "网络质量", action: nil, keyEquivalent: "")
-        menu.addItem(quality)
-        var width: CGFloat?
-        for latency in 160..<180 {
-            MenuBarStatusItem.alignRightColumn(of: menu, [.init(item: quality, name: "网络质量", detail: "\(latency) ms")])
-            if let width { XCTAssertEqual(menu.size.width, width, accuracy: 1) }
-            else { width = menu.size.width }
-            for item in [show, proxy, enhanced] {
-                let view = try XCTUnwrap(item.view as? MenuColumnView)
-                XCTAssertEqual(view.name, item.menuTitle)
-                XCTAssertEqual(view.detail, item.shortcut)
-                XCTAssertEqual(item.title, item.menuTitle)
+    /// A value written into the title at a tab stop is measured from the left: once the longest
+    /// row widens the menu it ends far from the arrow (design-system.md 12.5, postmortems
+    /// 2026-12-07). The status menu's code writes no tab stops.
+    func testStatusMenuWritesNoValueIntoTitles() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        for file in ["SluiceApp/MenuBar.swift", "SluiceApp/MenuBarBridge.swift", "SluiceMenuKit/MenuBar.swift", "SluiceMenuBar/main.swift"] {
+            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            for banned in ["tabStops", "NSTextTab"] {
+                XCTAssertFalse(text.contains(banned), "\(file) writes a value at a tab stop (\(banned)); use a system badge")
             }
         }
     }
 
-    @MainActor func testLeafActionDispatchesOnceAndDisabledOrParentRowsDoNotDispatch() throws {
-        let menu = NSMenu(); menu.autoenablesItems = false
+    /// The shared value row lines up with the system rows within 1 pt: its title with their
+    /// titles, a value on a row with a submenu with a system badge's text (the arrow field's left
+    /// edge), a value on a row without one with a system shortcut's text. The system rows are
+    /// built here as macOS 27 lays them out (VM, a 216 pt menu: title field at 28, arrow field
+    /// 184–201 holding a 9 pt image, shortcut key field 186–203); the real menu is checked in the
+    /// VM (design-notes).
+    @MainActor func testValueRowLinesUpWithTheSystemRowsWithinOnePoint() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 216, height: 120), styleMask: [.borderless], backing: .buffered, defer: true)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 216, height: 120))
+        window.contentView = content
+        func systemRow(y: CGFloat, title: String, right: NSTextField?) {
+            let row = NSView(frame: NSRect(x: 0, y: y, width: 216, height: 24))
+            let label = NSTextField(labelWithString: title); label.frame = NSRect(x: 28, y: 4, width: 94, height: 16)
+            row.addSubview(label)
+            if let right { row.addSubview(right) }
+            content.addSubview(row)
+        }
+        let attachment = NSTextAttachment(); attachment.image = NSImage(size: NSSize(width: 9, height: 12))
+        let arrow = NSTextField(labelWithAttributedString: NSAttributedString(attachment: attachment))
+        arrow.alignment = .right; arrow.frame = NSRect(x: 184, y: 4, width: 17, height: 16)
+        let key = NSTextField(labelWithString: "R"); key.alignment = .right; key.frame = NSRect(x: 186, y: 4, width: 17, height: 16)
+        systemRow(y: 96, title: "订阅", right: arrow)
+        systemRow(y: 72, title: "重载配置", right: key)
+
+        let group = MenuRowItem(title: "Proxy", action: nil, keyEquivalent: ""); group.submenu = NSMenu(title: "Proxy")
+        let quality = MenuRowItem(title: "网络质量", action: nil, keyEquivalent: "")
+        var rows: [MenuColumnView] = []
+        for (item, y) in [(group, CGFloat(48)), (quality, 24)] {
+            let holder = NSView(frame: NSRect(x: 0, y: y, width: 216, height: 24))
+            let row = MenuColumnView(item: item, name: item.title, detail: "超时", color: .secondaryLabelColor)
+            row.frame = holder.bounds
+            holder.addSubview(row); content.addSubview(holder)
+            rows.append(row)
+        }
+        for row in rows { row.viewDidMoveToWindow(); row.layout() }
+        let metrics = try XCTUnwrap(rows[0].metrics, "the system rows were not read")
+        XCTAssertEqual(metrics.titleX, 28, accuracy: 1)
+        for row in rows {
+            XCTAssertEqual(row.titleX, 28, accuracy: 1, "left edge: the system title's")
+            XCTAssertEqual(row.frame.height, 24, accuracy: 1, "row height: the system row's")
+        }
+        XCTAssertEqual(rows[0].valueMaxX, 184, accuracy: 1, "with a submenu: where a system badge's text ends")
+        XCTAssertEqual(rows[0].detailRect.maxX, rows[0].valueMaxX, accuracy: 1)
+        let keyTextEnd = 203 - MenuSystemRowMetrics.trailingPadding(key)
+        XCTAssertEqual(rows[1].valueMaxX, keyTextEnd, accuracy: 1, "without a submenu: where a system shortcut's text ends")
+        XCTAssertEqual(rows[1].detailRect.maxX, keyTextEnd, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(metrics.arrow).maxX, 201 - MenuSystemRowMetrics.trailingPadding(arrow), accuracy: 1, "the arrow in the system's place")
+    }
+
+    @MainActor func testRatesAreWrittenOneWay() {
+        XCTAssertEqual(DisplayFormat.rate(3.1 * 1024 * 1024), "3.1 MB/s")
+        XCTAssertEqual(DisplayFormat.rate(86 * 1024), "86 KB/s")
+        XCTAssertEqual(DisplayFormat.rate(0), "0 KB/s")
+    }
+
+    @MainActor func testLatencyBadgesAndTheNetworkReadingFollowTheShortRules() {
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: false), .text("120 ms"))
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .text("超时"))
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(nil, testing: false), .text("—"), "no reading is a dash, not 未测试 or 0 ms")
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: true), .text("正在测试…"))
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(162).text, "162 ms")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(162).color, .secondaryLabelColor, "a normal reading is not coloured")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(412).text, "412 ms · 偏慢")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(-1).text, "超时")
+        XCTAssertNotEqual(MenuBarStatusItem.qualityValue(-1).color, .secondaryLabelColor, "a failure takes its verdict's colour")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(nil).text, "—")
+    }
+
+    @MainActor func testBadgesAndImageVisibilityAreTheSystems() throws {
+        let node = MenuRowItem(title: "香港 01", action: nil, keyEquivalent: "")
+        node.rowBadge = .text("120 ms")
+        XCTAssertEqual(node.badge?.stringValue, "120 ms")
+        node.rowBadge = .newItems(2)
+        XCTAssertEqual(node.badge?.itemCount, 2)
+        node.rowBadge = nil
+        XCTAssertNil(node.badge)
+        let process = MenuRowItem(title: "Safari", action: nil, keyEquivalent: "")
+        process.showsImageAlways = true
+        if #available(macOS 27, *) { XCTAssertEqual(process.preferredImageVisibility, .visible) }
+        let command = MenuRowItem(title: "打开面板", action: nil, keyEquivalent: "")
+        command.symbolName = "rectangle.split.3x1"
+        XCTAssertNotNil(command.image)
+        if #available(macOS 27, *) { XCTAssertEqual(command.preferredImageVisibility, .automatic, "command symbols follow the system") }
+    }
+
+    @MainActor func testCommandRowsStayWithTheSystem() throws {
+        let show = MenuBarAction(title: "显示主窗口", action: {})
+        let proxy = MenuBarAction(title: "系统代理", keyEquivalent: "s", modifiers: [.command, .option], action: {})
+        XCTAssertNil(show.view)
+        XCTAssertNil(proxy.view)
+        XCTAssertEqual(proxy.title, proxy.menuTitle)
+        XCTAssertEqual([show.keyEquivalent, proxy.keyEquivalent], ["", "s"])
+        XCTAssertEqual(proxy.keyEquivalentModifierMask, [.command, .option])
+    }
+
+    @MainActor func testLeafActionDispatchesOnce() throws {
         var calls = 0
-        let leaf = MenuBarAction(title: "选择节点", key: "", action: { calls += 1 })
-        let parent = MenuBarAction(title: "策略组", key: "", action: { XCTFail("A submenu must retain native tracking") })
-        parent.submenu = NSMenu(title: "策略组")
-        menu.addItem(leaf); menu.addItem(parent)
-        MenuBarStatusItem.alignRightColumn(of: menu, [.init(item: leaf, name: leaf.menuTitle, detail: "123 ms"), .init(item: parent, name: parent.menuTitle, detail: "HK")])
-        let view = try XCTUnwrap(leaf.view as? MenuColumnView)
-        view.activate(); XCTAssertEqual(calls, 1)
-        leaf.isEnabled = false; view.activate(); XCTAssertEqual(calls, 1)
-        (parent.view as? MenuColumnView)?.activate(); XCTAssertEqual(calls, 1)
+        let leaf = MenuBarAction(title: "选择节点", action: { calls += 1 })
+        leaf.run(); XCTAssertEqual(calls, 1)
     }
-
-    @MainActor func testRenderedRowContainsTrailingTextAndArrowAtMeasuredPositions() throws {
-        let menu = NSMenu(); menu.autoenablesItems = false
-        let item = NSMenuItem(title: "默认选择", action: nil, keyEquivalent: "")
-        item.submenu = NSMenu(title: "默认选择"); menu.addItem(item)
-        MenuBarStatusItem.alignRightColumn(of: menu, [.init(item: item, name: "默认选择", detail: "1462 ms", color: .systemRed)])
-        let view = try XCTUnwrap(item.view as? MenuColumnView)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.frame.width), pixelsHigh: 24,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
-        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
-        NSColor.white.setFill(); view.bounds.fill()
-        view.layoutSubtreeIfNeeded()
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        context.flushGraphics(); NSGraphicsContext.restoreGraphicsState()
-        var redPixels = 0
-        for y in 0..<24 {
-            for x in Int(view.detailRect.minX)..<Int(view.detailRect.maxX) {
-                if let color = bitmap.colorAt(x: x, y: y), color.redComponent > color.greenComponent + 0.2 { redPixels += 1 }
-            }
-        }
-        XCTAssertGreaterThan(redPixels, 10)
-        XCTAssertEqual(view.arrowRect.minX - view.detailRect.maxX, 9, accuracy: 0.01)
-        if let path = ProcessInfo.processInfo.environment["SLUICE_MENU_PREVIEW_PATH"] {
-            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-        }
-    }
-    @MainActor func testLatencyBadgeRendersGreenWithWhiteDigits() throws {
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-                for (value, expected) in [("287 ms", (93.0, 214.0, 0.0)), ("303 ms", (255.0, 161.0, 0.0))] {
-                    let color = MenuLatencyBadge(value)!.fill.usingColorSpace(.sRGB)!
-                    XCTAssertEqual(color.redComponent * 255, expected.0, accuracy: 1)
-                    XCTAssertEqual(color.greenComponent * 255, expected.1, accuracy: 1)
-                    XCTAssertEqual(color.blueComponent * 255, expected.2, accuracy: 1)
-                }
-            }
-        }
-        let badge = try XCTUnwrap(MenuLatencyBadge("22 ms"))
-        let size = badge.size
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
-        NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = context
-        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance {
-            badge.draw(in: NSRect(origin: .zero, size: size))
-        }
-        context.flushGraphics(); NSGraphicsContext.restoreGraphicsState()
-        var green = 0, white = 0
-        for y in 0..<Int(size.height) {
-            for x in 0..<Int(size.width) {
-                guard let pixel = bitmap.colorAt(x: x, y: y), pixel.alphaComponent > 0.9 else { continue }
-                if pixel.greenComponent > pixel.redComponent + 0.2 && pixel.greenComponent > pixel.blueComponent + 0.3 { green += 1 }
-                if min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.95 { white += 1 }
-            }
-        }
-        XCTAssertGreaterThan(green, 100)
-        XCTAssertGreaterThan(white, 10)
-        let warm = try XCTUnwrap(MenuLatencyBadge("303 ms"))
-        let warmBitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(warm.size.width), pixelsHigh: Int(warm.size.height),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: warmBitmap))
-        NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { warm.draw(in: NSRect(origin: .zero, size: warm.size)) }
-        NSGraphicsContext.current?.flushGraphics(); NSGraphicsContext.restoreGraphicsState()
-        let whitePixels = (0..<Int(warm.size.height)).reduce(0) { count, y in
-            count + (0..<Int(warm.size.width)).filter { x in
-                guard let pixel = warmBitmap.colorAt(x: x, y: y) else { return false }
-                return pixel.alphaComponent > 0.9 && min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.95
-            }.count
-        }
-        XCTAssertGreaterThan(whitePixels, 10, "The warm latency badge must retain white digits")
-        XCTAssertNil(MenuLatencyBadge("0 KB/s"), "Process traffic must stay plain text")
-        XCTAssertNil(MenuLatencyBadge("DIRECT"), "Route names must stay plain text")
-        XCTAssertNotNil(MenuLatencyBadge(L("超时")))
-        if let directory = ProcessInfo.processInfo.environment["SLUICE_UI_PREVIEW_DIRECTORY"] {
-            try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("latency-badge.png"))
-            try warmBitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("warm-latency-badge.png"))
-        }
-    }
-
 }
