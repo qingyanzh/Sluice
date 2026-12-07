@@ -54,7 +54,7 @@ struct TrafficStatsView: View {
                     }
                 }
                 if core.state != .running {
-                    EmptyState(icon: "chart.xyaxis.line", title: core.state == .starting ? "Sluice 启动中" : "Sluice 未运行",
+                    EmptyState(icon: "chart.xyaxis.line", title: core.state == .starting ? "Sluice 正在启动" : "Sluice 未运行",
                                detail: "内核运行后可查看策略速率和累计流量",
                                action: core.isActive ? nil : ("开启系统代理", { core.setSystemProxy(true) }))
                         .frame(height: 180)

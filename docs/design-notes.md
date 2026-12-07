@@ -857,8 +857,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `Components.swift` | 14 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StatusOrb.color`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
 | 判定色 | `ConfigView.swift` | 5 | 视图里判定 4、提示与错误文字 1：`ConfigView.body`、`DotLabelStyle.drawHashMarksAndLabels`、`ConfigEditor.updateNSView` |
 | 判定色 | `DNSView.swift` | 2 | 视图里判定 2：`DNSCacheView.body` |
-| 判定色 | `DashboardRequests.swift` | 1 | 视图里判定 1：`RequestStatusDot.body` |
-| 判定色 | `RequestsTable.swift` | 3 | 视图里判定 3：`DashboardRequestsView.sourceRow`、`DashboardRequestsView.footer` |
 | 判定色 | `DesignSystem.swift` | 1 | 视图里判定 1：`ErrorText.body` |
 | 判定色 | `DesktopCards.swift` | 7 | 视图里判定 7：`AccountRowButton.body`、`AccountsDesktopCard.singleService`、`AccountsDesktopCard.column`、`AccountsDesktopCard.section`、`AccountsDesktopCard.codexSummary`、`AccountsDesktopCard.claudeSummary` |
 | 判定色 | `EgressGuard.swift` | 12 | 视图里判定 12：`EgressGuardPresentation`、`EgressGuardPresentation.overall`、`EgressGuardPresentation.badge` |
@@ -888,7 +886,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
 | 判定色 | `QuotaAlert.swift` | 3 | 视图里判定 3：`QuotaAlertNotice.body`、`QuotaAlertEditor.body` |
 | 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |
-| 判定色 | `RequestInspector.swift` | 9 | 视图里判定 6、状态映射 3：`RequestInspector.verdictLine`、`RequestInspector.httpStatus`、`RequestInspector.timing` |
 | 判定色 | `RewriteView.swift` | 3 | 视图里判定 2、徽标 1：`RewriteMitmSection.body`、`RewriteMitmSection.fact` |
 | 判定色 | `RuleSetsView.swift` | 1 | 视图里判定 1：`RuleSetRow.body` |
 | 判定色 | `RuleView.swift` | 2 | 徽标 1、提示与错误文字 1：`RuleView.routeTestBody` |
@@ -951,7 +948,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式 2（备份文件名与失败记录的时间戳）：`ClaudeCodeSessions.stamp`、`ClaudeSessionSaveLog.failures` |
 | 格式 | `Core.swift` | 2 | 时间戳 1、字节 1：`shortTime`、`formatBytes` |
 | 格式 | `CoreModels.swift` | 4 | 延迟或耗时 3、日期时间 1：`ConnectionNote.text`、`Connection` |
-| 格式 | `DashboardRequests.swift` | 2 | 日期时间 1、延迟或耗时 1：`clientAddress`、`durationText` |
 | 格式 | `DesktopCards.swift` | 6 | 百分比 3、小数 2、日期时间 1：`QuotaRing.body`、`QuotaLine.body`、`QuotaLine.reset`、`QuotaGauge.body` |
 | 格式 | `EgressGuardView.swift` | 2 | 日期时间 2：`BlockDetail.body`、`BlockDetail.summary` |
 | 格式 | `HTTPExchange.swift` | 1 | 延迟或耗时 1：`Core.replay` |
@@ -965,7 +961,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `ProfileBundle.swift` | 2 | 机器格式 1、日期时间 1：`ProfileBundle.exportInteractively`、`ProfileBundle.restoreInteractively` |
 | 格式 | `ProfileHistory.swift` | 1 | 机器格式 1（历史文件名）：`ProfileHistory.directory` |
 | 格式 | `RequestActions.swift` | 1 | 日期时间 1：`RequestFacts.httpID` |
-| 格式 | `RequestInspector.swift` | 3 | 延迟或耗时 2、日期时间 1：`RequestInspector.general`、`RequestInspector.startText`、`RequestInspector.timing` |
 | 格式 | `RuleSetsView.swift` | 2 | 数字 2：`RuleSetRow.body` |
 | 格式 | `Scripts.swift` | 1 | 延迟或耗时 1：`ScriptRunStatus.detailTitle` |
 | 格式 | `ScriptsView.swift` | 2 | 日期时间 2：`ScriptsView.body` |
@@ -976,6 +971,8 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `TokenUsageView.swift` | 2 | 百分比 2：`TokenUsageSection.summary`、`TokenUsageSection.percent` |
 | 格式 | `TrafficStatsView.swift` | 1 | 百分比 1：`TrafficStatsView.totalsTable` |
 | 格式 | `UpdateWindow.swift` | 1 | 字节 1：`showUpdateFound` |
+| 提示灰控件 | `AppEvents.swift` | 1 | 文字按钮用 ink3 1：`NoticeStrip` 的“查看日志” |
+| 提示灰控件 | `EgressGuardView.swift` | 1 | 文字按钮用 ink3 1：`EgressGuardEditor` 的“全部清除” |
 
 ### 按Apple Liquid Glass规范统一控件（2026-12-03，L1界面，影响全部页面）
 

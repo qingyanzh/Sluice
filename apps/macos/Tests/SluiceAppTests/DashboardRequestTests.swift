@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SluiceMenuKit
 import XCTest
 @testable import SluiceApp
 
@@ -27,7 +28,7 @@ final class DashboardRequestTests: XCTestCase {
     func testRecentRowsShowTheirRateOnlyWhileOpen() throws {
         let open = DashboardRequest(try connection(#","rate_up":12000,"rate_down":2100000"#))
         XCTAssertTrue(open.open)
-        XCTAssertEqual(DashboardRequest.rateText(open.rateDown, open: open.open), "\(formatBytes(2_100_000))/s")
+        XCTAssertEqual(DashboardRequest.rateText(open.rateDown, open: open.open), DisplayFormat.bytes(2_100_000) + "/s")
         XCTAssertEqual(open.rateUpSort, 12_000)
         let ended = DashboardRequest(try connection(#","end_ms":1763000004200,"rate_up":null,"rate_down":null"#))
         XCTAssertFalse(ended.open)
@@ -44,7 +45,7 @@ final class DashboardRequestTests: XCTestCase {
         XCTAssertEqual(row.ruleType, "DOMAIN-SUFFIX")
         XCTAssertEqual(row.ruleValue, "gstatic.com")
         XCTAssertEqual(row.duration(), 4200)
-        XCTAssertEqual(DashboardRequest.durationText(row.duration()), "4 s")
+        XCTAssertEqual(DashboardRequest.durationText(row.duration()), DisplayFormat.elapsed(milliseconds: 4200))
         XCTAssertFalse(row.open, "a closed request is finished")
         XCTAssertEqual(row.pid, 88452)
         XCTAssertEqual(row.remote, "179.255.120.43:443")
@@ -52,7 +53,7 @@ final class DashboardRequestTests: XCTestCase {
         XCTAssertFalse(AppNames.icon(row.process).isTemplate, "the app's own icon, not the placeholder symbol")
         XCTAssertEqual(DashboardRequest.durationText(42), "42 ms")
         XCTAssertEqual(DashboardRequest.durationText(42), "42 ms")
-        XCTAssertEqual(DashboardRequest.durationText(125_000), "2 min 5 s")
+        XCTAssertEqual(DashboardRequest.durationText(125_000), DisplayFormat.elapsed(milliseconds: 125_000), "durations are DisplayFormat's (design-system.md 6.7)")
     }
 
     /// A helper process deep inside an app that is not running is named after, and shows

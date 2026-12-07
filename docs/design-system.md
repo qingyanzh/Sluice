@@ -141,7 +141,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | 只有一个面板（`Window` 场景）：已打开时提到最前；关掉主窗口后继续实时更新 | 活动监视器、控制台也是单窗口 |
 | 面板里的跳转（规则、策略组、节点）打开主窗口对应页，面板自己不变 | 改配置的家在主窗口；排查时两个窗口并排 |
 | 面板的工具栏标识与主窗口不同（6.1 第 4 条） | 同标识的工具栏被 AppKit 同步，切页时崩溃 |
-| 表格按活动监视器做：高密度、可排序、列可选（表头右键选列，`TableColumnCustomization`，macOS 14 起）、底部状态栏汇总（条数和例外） | 用户 2026-12-05 的参照（第 7 节），细节在第 9 节请求表样板时定 |
+| 表格按活动监视器做：高密度、可排序、列可选（表头右键选列，`TableColumnCustomization`，macOS 14 起）、底部状态栏汇总（条数和例外） | 用户 2026-12-05 的参照（第 7 节），做法见 9.2“表格页” |
 
 **入口**（打开面板并定位到具体内容）：⌥⌘R 与“窗口”菜单“打开面板”；菜单栏状态项“打开面板”与“功能”里的“查看请求”“日志”；⌘K（“面板”与六个视图）；活动页工具栏的“面板”图标项。跳转：活动页“正在失败的目标 → 查看”开“最近”并按主机与失败筛选；活动页“在面板中查看全部连接”开“活动”；规则页右键“查看命中的请求”开“最近”并按规则搜索；桌面卡片与守护页“在面板中显示”开“最近”并选中那一条；通知与问题提示的“查看日志”开“日志”；DNS 设置页“DNS 缓存”开“DNS”；链接见第 2 节兼容表。
 
@@ -248,7 +248,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | 模板 | 用途 | 结构 |
 | --- | --- | --- |
 | A 概览 | 回答“现在怎么样” | 系统分组从上到下：状态组（结论、例外逐条成行）→ 各子问题一组（行用 `LabeledContent`，图表用 Swift Charts 系统坐标轴）；宽窗口可分两栏，顺序不变。不设信号带、不自绘卡片（9.4 是样板） |
-| B 表格 | 同类条目的浏览、筛选、编辑 | 筛选、视图切换、搜索和操作都在窗口工具栏；表格铺满内容区，不包卡片，表头用系统表头（6.3 第 4 条）；选中一行，详情在右侧检查器（页面自己的右侧栏 `ResizablePane`，可拖宽，工具栏开关；系统 `.inspector` 在这个窗口里会让内容失去工具栏下方的安全区、表头被压住，2026-12-04 实测，不用）；底部一行灰色状态栏汇总（条数和例外），像活动监视器；列可由用户在表头右键选择 |
+| B 表格 | 同类条目的浏览、筛选、编辑 | 筛选、视图切换、搜索和操作都在窗口工具栏；表格铺满内容区，不包卡片，表头用系统表头（6.3 第 4 条）；选中一行，详情在右侧系统检查器（`.inspector`，可拖宽，工具栏开关；2026-12-04 记录的“表头被压住”在 macOS 27.2.1 的最小复现里已不出现，见 6.3）；底部一行灰色状态栏汇总（条数和例外），像活动监视器；列可由用户在表头右键选择 |
 | C 分组列表 | 按组浏览、每组有少量条目 | 每组一节（节标题加分隔线行），不做浮动卡片；组内条目是行 |
 | D 表单 | 设置和选项 | 系统分组表单（`Form` + `.grouped`）；说明放分组脚注 |
 
@@ -301,6 +301,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 2. **只有三级：** 主文字（名称、正文）、次要（说明、元信息）、提示（占位、空状态）。层次靠字号和字重，不靠颜色。
 3. **等宽字体只给机器值：** IP、端口、域名、路径、规则值；不整行铺满等宽字。
 4. **字号只用 macOS 的系统文字样式**，角色与令牌的唯一表格在 6.6，这里不另列字号。等宽字的字身比比例字体大，12 pt 等宽与 13 pt 正文看起来一样大，所以同一行里等宽用 `.callout`，比正文小 1 pt。
+5. **能用的控件不用提示灰。** 按钮、菜单、链接的文字和符号用 `ink`（6.1 第 2 条）或 `ink2`；`ink3` 只给占位、空状态和禁用的控件，静止时灰、悬停才变深的写法也不许（用户 2026-12-06 评审：可用的文字按钮被画成提示灰，看起来像不能用）。原地执行的文字操作用系统按钮（`glassButton()`，小处 `.controlSize(.small)`），不用强调色链接（第 7 节）。**检查**：`DesignTokenLintTests.testWorkingControlsAreNotHintGrey`，12-06 已有的两处登记在 `design-notes.md` 名单，只拦新增。
 
 ### 6.3 内容与表面
 
@@ -315,6 +316,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 确实要覆盖的，在这张表里一行写一种写法和所在文件，并写明理由；`DesignTokenLintTests.testSystemDefaultOverridesAreRegistered` 查源码，没登记的覆盖和已经不存在的登记都会失败。
 受检查的写法：`scrollEdgeEffectStyle(`、`scrollEdgeEffectHidden(`、`preferredScrollEdgeEffectStyle`、`NSScrollEdgeEffectStyle`、`toolbarBackgroundVisibility(`、`scrollerStyle =`、`selectionHighlightStyle = .none`，以及 6.8 里能从源码搜出的 `ignoresSafeArea(`、`effect.isHidden`（隐藏系统材质）、`scrollContentBackground(.hidden)`、`isEmphasized: Bool { get { true }`。
 另有两条不许登记、一处也不许出现的检查：主窗口页面容器的 `.clipped(`（`testMainWindowPagesAreNotClippedAtTheToolbar`），`NSTableHeaderCell` 子类覆写 `draw(withFrame:)`/`highlight` 或自定表头高度（`testTableHeadersAreDrawnByTheSystem`）。
+检查器用系统 `.inspector`（面板“最近”“活动”，2026-12-06）：此前登记的“系统检查器在这个窗口里把表头压到工具栏下”在 macOS 27.2.1 上做最小复现（窗口工具栏、`Table` 加页脚、`.inspector`，再加面板的 `toolbar(removing: .title)` 与隐藏工具栏背景），在程序里量表头上沿与 `contentLayoutRect` 上沿，四种组合都齐平、没有被压，故改回系统检查器。其他表格页的检查器同样用系统的。
 标“待整改”的行是 12-05 登记时已有的命中，按 6.8 的类别和 `development.md` 的当前页面队列逐页去掉，去掉后删行。
 
 | 写法 | 文件 | 理由 |
@@ -330,7 +332,6 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 | `effect.isHidden` | `Components.swift` | `WindowGlass` 遍历隐藏弹框的系统材质。待整改（第 2 类） |
 | `scrollContentBackground(.hidden)` | `ActivityView.swift` | 活动页宽窗两栏：每栏一张按内容定高的分组表单放进同一个滚动视图，表单自带底会在矮的一栏下留灰块，改由滚动视图铺窗口底色。待复核：系统没有并排分组的容器 |
 | `scrollContentBackground(.hidden)` | `Components.swift` | `glassPanel()` 玻璃容器里的表格与列表。待整改（表格页铺满后不再需要） |
-| `scrollContentBackground(.hidden)` | `RequestsTable.swift` | 面板“最近”“活动”的请求表。待整改（表格铺满内容区，用系统底；请求表样板时做） |
 | `scrollContentBackground(.hidden)` | `PanelView.swift` | 面板“客户端”视图的表。待整改（同上） |
 | `scrollContentBackground(.hidden)` | `DNSView.swift` | DNS 表。待整改（同上） |
 | `scrollContentBackground(.hidden)` | `LogsView.swift` | 日志表不在卡片里时去底。待整改（同上） |
@@ -361,7 +362,8 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 - **判定色只经 `Verdict` 取用。** 所有者给出结论，视图把它映射成 `Verdict`，再取 `.color`；视图里不写 `DS.ok`、`DS.warn`、`DS.fail`，也不拿颜色反过来判断状态（如 `tone == DS.ok`）。内核状态、日志级别、通知级别这类状态表各自映射到 `Verdict`，不另立颜色。
 - **判定用圆点或文字**，不做整行或整块底色、不做装饰；一个元素只用一种颜色手段（6.7 第 7 条）。
-- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`（判定色只在 `Verdict.color`）、`testAccentStaysOnSelectionSwitchesAndLinks`（强调色只在系统控件的 `.tint`、`SystemGlass.swift`、`InlineLinkStyle` 和类别表 `DS.Hue`）。12-05 已有的违反项按文件登记在 `design-notes.md`“颜色与格式的待整改名单”，检查只拦新增；改到哪一页就删掉那一页的行。
+- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`（判定色只在 `Verdict.color`）、`testAccentStaysOnSelectionSwitchesAndLinks`（强调色只在系统控件的 `.tint`、`SystemGlass.swift`、`InlineLinkStyle` 和类别表 `DS.Hue`）。12-05 已有的违反项按文件登记在 `design-notes.md`“颜色与格式的待整改名单”，检查只拦新增；改到哪一页就删掉那一页的行。`testSelectedRowsKeepTheSystemColour`：选中行里不强制纯白（6.8），一处也不许。
+- **例外只计判定。** 列表的红点、状态栏的“N 个失败”只算连接失败；被拒绝是策略动作，不计、不标（面板请求视图，2026-12-06）。
 
 ### 6.5 依据的分工
 
@@ -462,7 +464,7 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | 还要多久（重置、到期倒计时） | 1小时30分钟后重置；3天12小时后到期 | Resets in 1 hr, 30 min | `Duration.UnitsFormatStyle(allowedUnits: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)` | 不足 1 分钟写“不到 1 分钟”；超过 7 天改写到期日期 |
 | 耗时（请求时长、脚本运行、接管切换） | 850 ms；12.4秒；3分钟20秒 | 850 ms; 12.4 sec; 3 min, 20 sec | 不足 1 秒写整数毫秒；之后 `Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)`，不足 1 分钟时秒留一位小数 | 进行中的连接写“—” |
 | 延迟 | 120 ms · 正常；超时；— | 120 ms · Normal; Timeout; — | `IntegerFormatStyle` 加“ ms” | 带判定词（第 4 节第 2 条）；没测写“—”，不写“未测试”或“0 ms” |
-| 字节 | 1.5 MB；300字节 | 1.5 MB; 300 bytes | `ByteCountFormatStyle(style: .memory)`（1024 进位，位数与单位写法用系统的） | 订阅套餐按 1024 进位，100 GB 的套餐写 100 GB |
+| 字节 | 列表 117 KB、2 MB；详情 2.3 KB、1.5 MB；300字节 | 117 KB; 2.3 KB; 300 bytes | `DisplayFormat.bytes(_:precision:)`：1024 进位，单位写 KB、MB、GB、TB（与速率 `RateUnitFormatter`、菜单栏同一写法）；`.list` 整数（表格、菜单、列表），`.detail` 一位小数（检查器等看单条细节的地方） | 订阅套餐按 1024 进位，100 GB 的套餐写 100 GB。不用系统 `ByteCountFormatStyle`：macOS 27 上它中英文都写小写“kB”，且不能指定小数位（2.1 MB 写成“2 MB”，2026-12-07 实测）；`DisplayFormatTests` 守住两种精度与大写单位 |
 | 速率 | 1.5 MB/s | 1.5 MB/s | 字节的单位写法加“/s”，`RateUnitFormatter` 选单位（系统没有速率格式；带回滞，单位不来回跳） | 菜单栏取整数并固定宽度；进位与字节相同（1024） |
 | 百分比 | 7% | 7% | `FloatingPointFormatStyle.Percent`，整数 | 剩余向下取整、已用向上取整，用完前不显示 0% 或 100%；大于 0 但不足 1% 写“<1%” |
 | 计数 | 12,345 个节点 | 12,345 nodes | `IntegerFormatStyle`（分千位） | 量词写在本地化模板里 |
@@ -576,12 +578,23 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 - 页面里不再有操作行（`PageHeaderRow`）、页内搜索框、页内分段和第二层工具栏；提示条只在需要用户动手时出现，带一个处理按钮。
 - 页面上的说明文字（快捷键、用法）移到 `.help` 或空状态里。
 
+**表格页**（面板请求视图样板定下，2026-12-06；规则、节点、规则集、模块、脚本、重写、DNS、客户端等表格迁移时照做）：
+1. 系统 `Table`：系统行高、交替行、选中、表头与表底，不写 `scrollContentBackground(.hidden)`；检查器是系统 `.inspector`（`inspectorColumnWidth`）。
+2. 每列一个 `customizationID`，表头右键由系统给出选列菜单；回答“是谁、去哪”的列（如时间、客户端、URL）`disabledCustomizationBehavior(.visibility)`，不能关。列的显隐、顺序、宽度存进 `@AppStorage`（`TableColumnCustomization` 的编码，每个视图一份键）。
+3. 窄窗口按优先级收列（`TableColumnFit`，只用公开接口）。请求表的顺序：下载速率、上传速率、时长、协议、上传、下载先让位，规则倒数第二、策略最后（排查读的是请求 → 规则 → 策略组 → 节点，规则比客户端全名重要）；名称类列（客户端）太长时截断，不按全名撑宽，理想宽度按“常用窗口要放得下规则列”定（面板 1100 pt 开检查器时 7 列）。表格宽度由 `onGeometryChange` 读，放不下的列经同一份 `TableColumnCustomization` 隐藏；人在表头菜单里关的列不回来，人点开的列（记为 `.visible`）任何宽度都显示，只有 `.automatic` 的列会让位。表格知道宽度后才建（一开始就按放得下的列排），收放的列集合变了就重建（`.id`）。不隐藏的列的理想宽度之和要放得进最窄窗口（面板 680 pt、检查器打开时约 380 pt）。
+   做不到的（登记）：公开接口不能改单列宽度，表格把列撑满后会记下宽度，窗口跨过收列切换点时若保留这些宽度，新显示的列会把表格撑出可见区（离屏实测横向滚动 80 pt）。所以跨过切换点时只保留各列显隐，宽度和顺序回到默认。原先改写 SwiftUI 内部 `NSTableView` 列宽的 `TableColumnFitter.Probe` 已删。
+4. 数字列（字节、速率、时长、计数）`.alignment(.trailing)`、等宽数字，全经 `DisplayFormat`；表格里字节和速率用整数（`.list`），检查器用一位小数（`.detail`）；没有读数写“—”，进行中但为零写“0”。
+5. 状态栏：右侧“120 个请求 · 3 个失败”（计数经 `DisplayFormat.count`，例外只计判定，6.4），左侧只放异常（实时更新中断、暂停、没有控件的筛选和它的“显示全部”按钮）。
+6. 颜色：策略动作（DIRECT、REJECT、代理）是正文色，不加点（`OutboundTag`）；只有连接失败有判定点（`Verdict.problem`）。单元格文字经 `cellForeground`：前台的选中行用系统的选中文字色（`alternateSelectedControlTextColor`），窗口失焦时系统把行降为普通背景、文字回到原色（虚拟机实测）；不写纯白。系统层级样式 `.primary` 在 SwiftUI `Table` 单元格里不会随选中变色（深字压蓝底，12-06 虚拟机看到），不用。
+7. 空、加载、未运行、筛选为空都用系统 `ContentUnavailableView`，文案按第 11 节：“暂无请求”“暂无匹配的请求”加“尝试其他关键词，或清除筛选”和“清除筛选”按钮，“正在载入请求”，“Sluice 正在启动”。
+8. 检查器的字段用 `Grid`（名称右对齐、值左对齐，不写宽度）；对象先写语义、再写原始值：规则一环写“GEOIP CN”，下面“规则集 geoip.dat · 第 1 条”，原始规则文本在悬停说明（`RuleReading`，位置取规则页同一份列表）；“已不在当前配置中”是注意级（`Verdict.attention`，点加文字色），不用灰色小字。
+
 ### 9.3 各页
 
 | 页 | 工具栏（标题之后，从左到右，全部靠右） | 内容区 |
 | --- | --- | --- |
 | 活动 | 面板（打开面板窗口，3.3） · 命令搜索（⌘K） · 通知 · 系统代理 · 增强模式（活动页独有） | 见 9.4 |
-| 面板：最近、活动（3.3） | 视图切换（最左，六个视图） · 暂停更新 · 应用列表 · 检查器 · 更多（HTTPS 解密、清除请求、重载配置） · 搜索“应用、目标或策略”；窄时先缩搜索，再收分段，最后应用列表和检查器并入“更多” | 应用栏（方案 C：顶边是“应用 / 主机”小分段，与表头同高同线；中间是“全部请求”和各应用或主机，每行带条数，只有含被拒绝或失败请求的行在条数前加红点，按名称排序；底边是“全部 / 代理 / 直连 / 拒绝”小分段，与表格状态栏同高同线；选中样式同主侧栏；宽 212 pt）+ 表格平铺，状态栏在底（条数）+ 右侧检查器 `RequestInspector`：请求与结果一行（判定点只在拒绝、失败、HTTP 错误时出现）→ 决定链（`RouteChain`：规则 → 策略组 → 节点 → 节点服务器或目标服务器；规则点开规则页，手动策略组点开停留式列表就地切换；由纯函数 `RequestDecision` 给出）→ “新建规则”与“更多” → 概要 / 处理过程 / HTTP 三段；没选中时是空状态。最近请求的内核记录只有首个策略和出站，中间的嵌套组按各组当前选择补出，走不到记录的节点时照实写“现在选 X”；出口 IP 不按请求记录，链的最后一环是连接到的服务器 |
+| 面板：最近、活动（3.3） | 视图切换（最左，六个视图） · 暂停更新 · 应用列表 · 检查器 · 更多（HTTPS 解密、清除请求、重载配置） · 搜索“应用、目标或策略”；窄时先缩搜索，再收分段，最后应用列表和检查器并入“更多” | 应用栏（方案 C：顶边是“应用 / 主机”小分段，与表头同高同线；中间是“全部请求”和各应用或主机，每行带条数，只有含连接失败请求的行在条数前加红点（被拒绝是动作，不标），按名称排序；底边是“全部 / 代理 / 直连 / 拒绝”小分段，与表格状态栏同高同线；选中样式同主侧栏；宽 212 pt）+ 表格平铺（做法见 9.2“表格页”），状态栏在底（条数 · 失败数）+ 右侧系统检查器 `RequestInspector`：请求与结果一行（判定点只在连接失败、HTTP 错误时出现；已拒绝只写字）→ 决定链（`RouteChain`：规则 → 策略组 → 节点 → 节点服务器或目标服务器；规则点开规则页，手动策略组点开停留式列表就地切换；由纯函数 `RequestDecision` 给出）→ “新建规则”与“更多” → 概要 / 处理过程 / HTTP 三段；没选中时是空状态。最近请求的内核记录只有首个策略和出站，中间的嵌套组按各组当前选择补出，走不到记录的节点时照实写“现在选 X”；出口 IP 不按请求记录，链的最后一环是连接到的服务器 |
 | 面板：日志 | 视图切换（最左） · 全部/路由/系统/问题 · 跟随最新 · 更多 · 搜索 | 已完成（原日志页，2026-12-06 并入面板） |
 | 策略 | 测试延迟 · 新建策略组 · 更多（引用关系） · 搜索 | 出口链（结论区，不包卡片），第一环是出站模式下拉（内核未运行时禁用）；每组一行（模板 C）：名称与选择方式、当前选中及延迟（手动组就地切换）、可用/失败计数、测试、操作；展开列出全部成员行，点按切换；不放常驻说明 |
 | 节点 | 来源（菜单，显示当前来源名） · 筛选（地区与排序合在一个菜单，生效时符号用强调色） · 测试延迟 · 添加（订阅、节点、链路） · 更多（刷新列表；智能配置的出口地区） · 搜索 | 计数行“N 个节点 · 正常 · 偏慢 · 超时 · 未测试”（`NodeVerdicts` 纯函数）；各来源分节平铺；去掉页内来源侧栏和地区胶囊 |

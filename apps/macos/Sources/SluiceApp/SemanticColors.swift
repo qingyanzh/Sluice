@@ -7,9 +7,10 @@ import SwiftUI
 /// - Rule types are categories: domain conditions sapphire, address and port conditions
 ///   teal, app and user-agent conditions violet, rule sets and GEOSITE magenta; logical and
 ///   catch-all rules (AND/OR/NOT, FINAL, the mode rules) stay neutral.
-/// - Outbounds (`outbound`) still colour a policy action here (DIRECT teal, REJECT red, proxies
-///   sapphire). 6.4 gives a policy action no colour and no symbol, only its name in ink: this is on the backlog in
-///   docs/design-notes.md ("颜色与格式的待整改名单") and changes with the pages that use it.
+/// - Outbounds (`outbound`) still colour a policy action in the log's routing lines (DIRECT teal,
+///   REJECT red, proxies sapphire). 6.4 gives a policy action no colour and no symbol, only its
+///   name in ink: `OutboundTag` (requests, rules) already draws it so; the log is on the backlog
+///   in docs/design-notes.md ("颜色与格式的待整改名单").
 /// - Log levels: errors and warnings are verdicts (red, amber); Sluice's own messages are
 ///   still sapphire, which 6.4 makes neutral (same backlog).
 ///
@@ -84,21 +85,24 @@ enum LogLevel: Equatable {
     }
 }
 
-/// A rule type as a small tag in its category colour.
-/// In a selected table row (an emphasized, accent-filled background) every colour gives way
-/// to white, so the row stays legible; elsewhere the colour is used as given.
+/// Text in a table cell. In an emphasized selected row (the window in front) it takes the
+/// system's colour for that, `alternateSelectedControlTextColor`; in an inactive window the system
+/// draws a grey selection and the row keeps its own inks (`docs/design-system.md` 6.8). Nothing is
+/// written as white: the system colour follows increased contrast and the selection's look.
+/// (The hierarchical `.primary` stays dark on the blue selection inside a SwiftUI `Table` cell,
+/// seen in the test VM 2026-12-06.)
 struct OnSelection {
     @MainActor static func ink(_ color: Color, _ prominence: BackgroundProminence) -> Color {
-        prominence == .increased ? .white : color
+        prominence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : color
     }
+    /// The quiet parts of a cell too: on the selection the system has one text colour.
     @MainActor static func soft(_ color: Color, _ prominence: BackgroundProminence) -> Color {
-        // Pure white on the blue selection, the quiet parts too: a dimmed white reads as grey.
-        prominence == .increased ? .white : color
+        ink(color, prominence)
     }
 }
 
 extension View {
-    /// `foregroundStyle` that turns white in a selected table row.
+    /// `foregroundStyle` that gives way to the system's selected-row colour.
     func cellForeground(_ color: Color, soft: Bool = false) -> some View { modifier(CellForeground(color: color, soft: soft)) }
 }
 
@@ -129,7 +133,7 @@ struct RuleTypeTag: View {
         Text(compact ? Self.short(type) : type.uppercased())
             .font(DS.codeSmall)
             .tracking(0.3)
-            .foregroundStyle(prominence == .increased ? .white : DS.ink2)
+            .foregroundStyle(OnSelection.soft(DS.ink2, prominence))
             .lineLimit(1)
             .fixedSize()
     }
@@ -188,8 +192,8 @@ struct RoutingLog: Equatable {
         func addName(_ text: String, _ color: Color) {
             out.append(NSAttributedString(string: text, attributes: [.font: name, .foregroundColor: NSColor(color)]))
         }
-        // A small dot (about half the text height) centred on the line, as `OutboundTag` draws
-        // it; the monospaced "●" at full size reads as a blot beside the names.
+        // A small dot (about half the text height) centred on the line; the monospaced "●" at
+        // full size reads as a blot beside the names.
         func dot(_ color: Color) {
             out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5), // TODO(type): system text style
                 .foregroundColor: NSColor(color), .baselineOffset: size * 0.2]))
@@ -210,9 +214,8 @@ struct RoutingLog: Equatable {
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
         if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink3) }
-        // The outbound as everywhere else (`OutboundTag`): a dot in the route's colour, then the
-        // name in regular ink. The dot stays coloured in the plain log too: it is the outbound's
-        // one mark, not a category hue.
+        // The outbound: a dot in the route's colour, then the name in regular ink (the log is
+        // still on the 6.4 backlog; `OutboundTag` elsewhere draws the name alone).
         dot(Semantic.outbound(outbound).opacity(0.85))
         addName(subscriptionNodeLabel(outbound), DS.ink)
         return out

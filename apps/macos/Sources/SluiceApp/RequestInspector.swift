@@ -1,4 +1,5 @@
 import AppKit
+import SluiceMenuKit
 import SwiftUI
 
 /// How one request was decided, link by link, from what the core recorded for it (the rule,
@@ -77,14 +78,74 @@ struct RequestDecision: Equatable {
         return row.open ? .open : .done
     }
 
-    /// The rule as people read it: the final rule by name, others by their value.
-    var ruleTitle: String {
-        if ["FINAL", "MATCH"].contains(ruleType.uppercased()) { return L("最终规则") }
-        return ruleValue.isEmpty ? ruleType : ruleValue
+}
+
+/// A matched rule as people read it (`docs/design-system.md` 9.3): what it matches first, then
+/// where it sits, and the raw rule text last (the link's help). The core reports a rule by its
+/// text, "GEOIP-DAT,https://…/geoip.dat|CN"; this reads it as "GEOIP CN" with "规则集 geoip.dat ·
+/// 第 1 条" under it.
+struct RuleReading: Equatable {
+    /// What it matches: "GEOIP CN", "chatgpt.com", "规则集 Apple.list", "最终规则".
+    let title: String
+    /// Its kind and place: "域名后缀 · 第 4 条", "规则集 geoip.dat · 第 1 条".
+    let detail: String?
+    /// The rule as the core reported it.
+    let raw: String
+
+    /// `position` is the rule's place in the profile's list (1-based), nil when the list is not
+    /// at hand; `missing` when the list was read and the rule is not in it any more.
+    init(rule: String, position: Int?) {
+        raw = rule
+        let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
+        let type = (parts.first ?? rule).uppercased()
+        let value = parts.count > 1 ? parts[1] : ""
+        let place = position.map { String(format: L("第 %@ 条"), DisplayFormat.count($0)) }
+        func joined(_ items: String?...) -> String? {
+            let kept = items.compactMap { $0 }.filter { !$0.isEmpty }
+            return kept.isEmpty ? nil : kept.joined(separator: " · ")
+        }
+        switch type {
+        case "FINAL", "MATCH":
+            title = L("最终规则"); detail = joined(L("没有其他规则命中"), place)
+        case "GEOIP-DAT":
+            // "<source>|<country>": the database is a rule set; the country is what matched.
+            let (source, tag) = Self.splitOption(value)
+            title = "GEOIP " + (tag ?? "").uppercased()
+            detail = joined(L("规则集") + " " + Self.fileName(source), place)
+        case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET":
+            // "<source>|<download via>": the set by its file name.
+            let (source, _) = Self.splitOption(value)
+            title = L(RuleKind.kind(type)?.title ?? "规则集") + " " + Self.fileName(source)
+            detail = joined(type == "RULE-SET" ? nil : type, place)
+        case "GEOIP", "SRC-GEOIP", "GEOSITE", "IP-ASN":
+            // The keyword names the database the value is looked up in: "GEOIP CN", "GEOSITE cn".
+            title = "\(type) \(RuleCell.displayValue(type: type, value: value))"
+            detail = joined(RuleKind.kind(type).map { L($0.title) }, place)
+        case "AND", "OR", "NOT":
+            title = L(RuleKind.kind(type)?.title ?? type); detail = joined(type, place)
+        default:
+            title = value.isEmpty ? type : RuleCell.displayValue(type: type, value: value)
+            detail = joined(RuleKind.kind(type).map { L($0.title) } ?? type, place)
+        }
     }
-    var ruleDetail: String? {
-        if ["FINAL", "MATCH"].contains(ruleType.uppercased()) { return L("没有其他规则命中") }
-        return ruleValue.isEmpty ? nil : ruleType
+
+    /// "a|b" into "a" and "b"; a value without "|" has no option.
+    static func splitOption(_ value: String) -> (String, String?) {
+        guard let bar = value.lastIndex(of: "|") else { return (value, nil) }
+        return (String(value[..<bar]), String(value[value.index(after: bar)...]))
+    }
+
+    /// A set's file name: the last part of its URL or path, decoded; a named set as it is.
+    static func fileName(_ source: String) -> String {
+        let trimmed = source.trimmingCharacters(in: .whitespaces)
+        let path = URL(string: trimmed)?.path(percentEncoded: false) ?? trimmed
+        let last = path.split(separator: "/").last.map(String.init) ?? trimmed
+        return last.isEmpty ? trimmed : last
+    }
+
+    /// The rule's place in `rules` (the rule page's list), nil when it is not there.
+    static func position(of rule: String, in rules: [RuleRow]) -> Int? {
+        rules.firstIndex { RuleView.same(rule, $0.matchKey) }.map { $0 + 1 }
     }
 }
 
@@ -113,6 +174,8 @@ struct RequestInspector: View {
     @State private var exchangeError: String?
     /// What a replay answered.
     @State private var replayNote: String?
+    /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
+    @State private var profileRules: [RuleRow]?
 
     init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil) {
         self.row = row; self.active = active; self.filter = filter
@@ -154,6 +217,12 @@ struct RequestInspector: View {
                                           keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
                                           failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留这个请求的 HTTP 详情") : $0.localizedDescription })
         }
+        .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {
+            guard !core.reloading else { return }
+            let path = core.configPath
+            let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            profileRules = try? await core.browserRules(path: path, text: text)
+        }
         // The same two in the main menu's 请求 while this request is selected.
         .focusedSceneValue(\.exchangeCommands, exchangeCommands)
     }
@@ -186,15 +255,16 @@ struct RequestInspector: View {
     /// How it ended, with when and how long: one line, the colour only on the dot.
     private var verdictLine: some View {
         let verdict = RequestDecision.verdict(row, httpStatus: exchange?.status, httpFailed: exchange?.error != nil)
-        let (text, tone): (String, Color?) = switch verdict {
-        case .refused: (L("已拒绝"), DS.fail)
-        case .failed: (L("失败"), DS.fail)
-        case .httpError(let status): ("HTTP \(status)", DS.warn)
+        // Refused is the policy's action, not a failure: no dot (design-system.md 6.4).
+        let (text, tone): (String, Verdict?) = switch verdict {
+        case .refused: (L("已拒绝"), nil)
+        case .failed: (L("连接失败"), .problem)
+        case .httpError(let status): ("HTTP \(status)", .attention)
         case .open: (L("进行中"), nil)
         case .done: (L("已完成"), nil)
         }
         return HStack(spacing: 8) {
-            if let tone { Circle().fill(tone).frame(width: 7, height: 7) }
+            if let tone { Circle().fill(tone.color).frame(width: 7, height: 7) }
             Text(verbatim: text).foregroundStyle(DS.ink)
             Text(verbatim: "·").foregroundStyle(DS.ink3)
             Text(verbatim: row.time).monospacedDigit()
@@ -209,17 +279,27 @@ struct RequestInspector: View {
     private var chain: some View {
         let decision = RequestDecision.make(row, groups: core.policyGroups)
         var steps: [RouteStep] = []
-        steps.append(RouteStep(label: L("规则"), value: decision.ruleTitle, detail: decision.ruleDetail,
-                               icon: "list.bullet.rectangle") {
+        // The rule: what it matches, then its kind and place; the raw text in the help. A rule
+        // the profile no longer has is a state to notice, not a footnote (attention, 6.4).
+        let position = profileRules.flatMap { RuleReading.position(of: row.rule, in: $0) }
+        let reading = RuleReading(rule: row.rule, position: position)
+        let ruleGone = profileRules != nil && position == nil && !["FINAL", "MATCH"].contains(row.ruleType.uppercased())
+        var rule = RouteStep(label: L("规则"), value: reading.title, detail: ruleGone ? L("已不在当前配置中") : reading.detail,
+                             icon: "list.bullet.rectangle") {
             core.perform(.showRule(row.rule))
             AppWindows.showPane?(.rule)
-        })
+        }
+        rule.help = reading.raw
+        if ruleGone { rule.verdict = .attention }
+        steps.append(rule)
         for group in decision.groups {
-            let kind = group.type.isEmpty ? L("已不在当前配置中") : L(GroupSection.kindLabel(group.type))
+            let gone = group.type.isEmpty
+            let kind = gone ? L("已不在当前配置中") : L(GroupSection.kindLabel(group.type))
             let detail = group.nowSelected.map { String(format: L("%@ · 现在选 %@"), kind, subscriptionShortLabel($0)) } ?? kind
             var step = RouteStep(label: L("策略组"), value: subscriptionNodeLabel(group.name), detail: detail,
-                                 icon: group.type.isEmpty ? "square.stack" : GroupSection.kindIcon(group.type),
-                                 dimmed: group.type.isEmpty) { AppWindows.showPane?(.policy) }
+                                 icon: gone ? "square.stack" : GroupSection.kindIcon(group.type)) { AppWindows.showPane?(.policy) }
+            // A group the profile no longer has: noticed, not greyed out (attention, 6.4).
+            if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {
                 step.choices = group.choices
                 step.chosen = group.nowSelected ?? group.took
@@ -300,7 +380,7 @@ struct RequestInspector: View {
                 if let url = row.url ?? exchange.map({ _ in row.displayURL }) { field("URL") { URLText(text: url).lineLimit(4) } }
                 field("协议") { Text(row.network.uppercased()) }
                 if row.httpID != nil {
-                    field("HTTP") { HStack(spacing: 8) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { "\($0) ms" } ?? "").foregroundStyle(DS.ink2) } }
+                    field("HTTP") { HStack(spacing: 8) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { DisplayFormat.elapsed(milliseconds: Int64($0)) } ?? "").foregroundStyle(DS.ink2) } }
                 }
             } }
             Divider()
@@ -312,11 +392,11 @@ struct RequestInspector: View {
             } }
             Divider()
             section("流量") { fields {
-                field("上传") { Text(DashboardRequest.bytesText(row.up, of: row)).monospacedDigit() }
-                field("下载") { Text(DashboardRequest.bytesText(row.down, of: row)).monospacedDigit() }
+                field("上传") { Text(DashboardRequest.bytesText(row.up, of: row, precision: .detail)).monospacedDigit() }
+                field("下载") { Text(DashboardRequest.bytesText(row.down, of: row, precision: .detail)).monospacedDigit() }
                 field("峰值") { Text(peakText).monospacedDigit() }
                 if row.open {
-                    field("当前") { Text("↑ \(formatBytes(Double(row.rateUp)))/s · ↓ \(formatBytes(Double(row.rateDown)))/s").monospacedDigit() }
+                    field("当前") { Text("↑ \(DashboardRequest.rateText(row.rateUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.rateDown, open: true, precision: .detail))").monospacedDigit() }
                 }
                 field("开始") { Text(startText).monospacedDigit() }
                 field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
@@ -325,16 +405,16 @@ struct RequestInspector: View {
     }
 
     private var peakText: String {
-        guard row.peakUp > 0 || row.peakDown > 0 else { return "—" }
-        return "↑ \(formatBytes(Double(row.peakUp)))/s · ↓ \(formatBytes(Double(row.peakDown)))/s"
+        guard row.peakUp > 0 || row.peakDown > 0 else { return DisplayFormat.none }
+        return "↑ \(DashboardRequest.rateText(row.peakUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.peakDown, open: true, precision: .detail))"
     }
 
     @ViewBuilder private var httpStatus: some View {
         if let status = exchange?.status {
             // Only failures take a colour; success is the normal case.
-            Text("\(status)").monospacedDigit().foregroundStyle(status >= 400 ? DS.fail : DS.ink)
+            Text("\(status)").monospacedDigit().foregroundStyle(status >= 400 ? Verdict.problem.color : DS.ink)
         } else if exchange?.error != nil {
-            Text(L("失败")).foregroundStyle(DS.fail)
+            Text(L("失败")).foregroundStyle(Verdict.problem.color)
         } else { Text(verbatim: "—") }
     }
 
@@ -362,8 +442,10 @@ struct RequestInspector: View {
     }
 
     private var startText: String {
+        // The full moment here; the table's column has the time alone (design-system.md 6.7).
         guard row.startMs > 0 else { return row.time }
-        return Date(timeIntervalSince1970: Double(row.startMs) / 1000).formatted(date: .abbreviated, time: .standard)
+        let date = Date(timeIntervalSince1970: Double(row.startMs) / 1000)
+        return DisplayFormat.date(date) + " " + DisplayFormat.timestamp(date)
     }
 
     // MARK: Timing and notes
@@ -379,7 +461,7 @@ struct RequestInspector: View {
                         HStack {
                             Text(L(steps[i].0)).font(DS.body).foregroundStyle(DS.ink2)
                             Spacer()
-                            Text(steps[i].1.map { "\($0) ms" } ?? "—").font(DS.body).monospacedDigit()
+                            Text(DisplayFormat.elapsed(milliseconds: steps[i].1.map(Int64.init))).font(DS.body).monospacedDigit()
                         }
                         GeometryReader { g in
                             Capsule().fill(DS.hairline)
@@ -403,7 +485,7 @@ struct RequestInspector: View {
                 ForEach(row.notes.indices, id: \.self) { i in
                     let note = row.notes[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(note.tone == "fail" ? DS.fail : note.tone == "warn" ? DS.warn : DS.ok).frame(width: 7, height: 7)
+                        Circle().fill(Self.noteVerdict(note).color).frame(width: 7, height: 7)
                         Text(note.text).font(DS.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
@@ -411,11 +493,22 @@ struct RequestInspector: View {
                 if let exchange { ScriptExecutionDetails(runs: exchange.scripts) }
                 if let error = exchange?.error {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(DS.fail).frame(width: 7, height: 7)
+                        Circle().fill(Verdict.problem.color).frame(width: 7, height: 7)
                         Text(String(format: L("HTTP 请求失败：%@"), error)).font(DS.body).textSelection(.enabled)
                     }
                 }
             }
+        }
+    }
+
+    /// A note's mark: a failed attempt is a problem, a retry needs attention; the policy's
+    /// refusal is an action, not a failure (6.4), so it stays neutral.
+    static func noteVerdict(_ note: ConnectionNote) -> Verdict {
+        if note.kind == "rejected" { return .neutral }
+        switch note.tone {
+        case "fail": return .problem
+        case "warn": return .attention
+        default: return .ok
         }
     }
 
@@ -449,8 +542,9 @@ struct RequestInspector: View {
                 }
                 .textSelection(.enabled).padding(.vertical, 4)
             }
+            // Done in place: a system button, not a link (design-system.md 7).
             Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                .inlineLink().padding(.top, 4)
+                .glassButton().controlSize(.small).padding(.top, 4)
         }
     }
 
@@ -459,10 +553,10 @@ struct RequestInspector: View {
             if let text = body.displayText {
                 Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                     .lineLimit(40).frame(maxWidth: .infinity, alignment: .leading)
-                HStack {
-                    Button(L("拷贝正文")) { copyText(text) }.inlineLink()
-                    if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.inlineLink() }
-                }.font(DS.footnote).padding(.top, 4)
+                HStack(spacing: DS.inline) {
+                    Button(L("拷贝正文")) { copyText(text) }.glassButton()
+                    if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.glassButton() }
+                }.controlSize(.small).padding(.top, 4)
             } else {
                 Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码这种格式"), body.encoding ?? "") : L("不是文本内容，无法显示"))
                     .font(DS.body).foregroundStyle(DS.ink3)

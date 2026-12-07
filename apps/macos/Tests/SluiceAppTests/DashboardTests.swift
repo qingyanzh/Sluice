@@ -84,7 +84,9 @@ final class DashboardTests: XCTestCase {
             let tableView = try XCTUnwrap(table(in: controller.view))
             XCTAssertEqual(tableView.numberOfRows, 240)
             let scroll = try XCTUnwrap(tableView.enclosingScrollView)
-            XCTAssertLessThanOrEqual(tableView.frame.width, scroll.contentView.bounds.width + 1, "at \(width): " +
+            // The system inspector lies over the scroll view's trailing edge (its content inset).
+            let visible = scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
+            XCTAssertLessThanOrEqual(tableView.frame.width, visible + 1, "at \(width): " +
                                      "populated tables must fit after growing and shrinking, including the vertical scroller")
             XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
                            ["时间", "客户端", "URL", "规则", "策略", "协议", "上传", "上传速率", "下载", "下载速率", "时长"].map(L),

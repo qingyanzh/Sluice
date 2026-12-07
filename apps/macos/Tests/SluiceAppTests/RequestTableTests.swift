@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import SluiceApp
 
@@ -25,19 +26,30 @@ final class RequestTableTests: XCTestCase {
     }
 
     private let columns = TableColumnFit(columns: [
-        .init(min: 80, ideal: 100), .init(min: 100, ideal: 200, grow: 1), .init(min: 50, ideal: 60, hide: 1),
+        .init(id: "a", ideal: 100), .init(id: "b", ideal: 200), .init(id: "c", ideal: 60, hide: 2), .init(id: "d", ideal: 60, hide: 1),
     ])
 
-    func testColumnsShrinkThenHideAndNeverOverflow() {
-        let padding: [CGFloat] = [10, 10, 10]
-        XCTAssertEqual(columns.widths(available: 490, padding: padding), [100, 300, 60], "spare width goes to the flexible column")
-        XCTAssertEqual(columns.widths(available: 390, padding: padding), [100, 200, 60])
-        XCTAssertEqual(columns.widths(available: 260, padding: padding), [80, 100, 50])
-        XCTAssertEqual(columns.widths(available: 230, padding: padding)[2], nil, "the least important column hides")
-        for width in stride(from: CGFloat(230), through: 600, by: 7) {
-            let used = columns.widths(available: width, padding: padding).enumerated()
-                .reduce(CGFloat(0)) { $0 + ($1.element.map { $0 + padding[0] } ?? 0) }
-            XCTAssertLessThanOrEqual(used, width, "at \(width)")
-        }
+    /// Narrow windows hide the least important columns first; people's own choices from the header
+    /// menu win over the fit.
+    func testColumnsHideByPriorityAndPeopleChoicesWin() {
+        let all = { (_: String) in Visibility.automatic }
+        let full = TableColumnFit.margins + 420 + 4 * TableColumnFit.spacing
+        XCTAssertEqual(columns.hidden(width: full, visibility: all), [])
+        XCTAssertEqual(columns.hidden(width: full - 1, visibility: all), ["d"])
+        XCTAssertEqual(columns.hidden(width: 300, visibility: all), ["c", "d"])
+        XCTAssertEqual(columns.hidden(width: 300) { $0 == "d" ? .visible : .automatic }, ["c"], "a column shown by name stays")
+        XCTAssertEqual(columns.hidden(width: full - 1) { $0 == "b" ? .hidden : .automatic }, [], "a column people hid makes room")
+    }
+
+    func testTheHeaderMenuKeepsWhatPeopleAskedFor() {
+        var stored = TableColumnCustomization<DashboardRequest>()
+        stored[visibility: "rule"] = .hidden
+        let fit = FittedColumns(stored: stored, fitted: ["downRate"])
+        XCTAssertEqual(fit.shown[visibility: "downRate"], .hidden)
+        var shownByName = fit.shown
+        shownByName[visibility: "downRate"] = .automatic
+        XCTAssertEqual(fit.receiving(shownByName)[visibility: "downRate"], .visible, "shown from the menu while fitted: kept shown")
+        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "downRate"], .automatic, "still fitted: people's choice unchanged")
+        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "rule"], .hidden)
     }
 }

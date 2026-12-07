@@ -108,13 +108,26 @@ public enum DisplayFormat {
 
     // MARK: Amounts
 
-    /// Bytes in the system's own spelling, 1024 to the unit (a 100 GB plan reads 100 GB):
-    /// "1.5 MB", "300字节" / "300 bytes"; zero is "0".
-    public static func bytes(_ count: Int64?) -> String {
+    /// How precisely an amount of bytes is written (`docs/design-system.md` 6.7): `.list` in
+    /// tables and menus, a whole number to keep columns calm ("117 KB"); `.detail` where one
+    /// item is read closely, such as an inspector, one decimal ("2.3 KB").
+    public enum BytePrecision: Sendable { case list, detail }
+
+    /// Bytes, 1024 to the unit (a 100 GB plan reads 100 GB), in the app's one spelling KB, MB,
+    /// GB, TB, as the rates and the menu bar write them: "117 KB" in a list, "2.3 KB" in detail;
+    /// under 1 KB "300字节" / "300 bytes"; zero is "0". The system's `ByteCountFormatStyle` is not
+    /// used: on macOS 27 it writes "kB" and picks its own digits ("2 MB" for 2.1 MB).
+    public static func bytes(_ count: Int64?, precision: BytePrecision = .list) -> String {
         guard let count, count >= 0 else { return none }
         guard count > 0 else { return "0" }
-        return count.formatted(ByteCountFormatStyle(style: .memory, allowedUnits: .all, spellsOutZero: false,
-                                                    includesActualByteCount: false, locale: locale))
+        guard count >= 1024 else {
+            return count.formatted(.number.grouping(.never).locale(locale)) + (english ? " bytes" : "字节")
+        }
+        var value = Double(count) / 1024, unit = 0
+        let units = ["KB", "MB", "GB", "TB"]
+        while value >= 1024 && unit < units.count - 1 { value /= 1024; unit += 1 }
+        let digits = precision == .detail ? 1 : 0
+        return value.formatted(.number.precision(.fractionLength(digits)).grouping(.never).locale(locale)) + " " + units[unit]
     }
 
     /// A rate, 1024 to the unit, KB at least: "3.1 MB/s", "86 KB/s"; zero is "0 KB/s" (a rate

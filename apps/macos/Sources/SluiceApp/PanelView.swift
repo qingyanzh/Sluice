@@ -309,25 +309,19 @@ private struct RequestsTrafficView: View {
     }
 }
 
-/// The one outbound label, the same on every page (rules, requests, details):
-/// a small dot in the route's colour (`Semantic.outbound`: DIRECT teal, REJECT red, proxies
-/// sapphire) and the short name in regular 13 pt ink. Never bold: the name is a value in the
-/// row, not its title. In a selected row both turn white.
+/// The one outbound label, the same on every page (rules, requests, details): the policy action's
+/// short name in body ink, no colour and no symbol (`docs/design-system.md` 6.4: DIRECT, REJECT and
+/// a proxy are actions, not verdicts; a red dot reads as "this rule is broken"). Never bold: the
+/// name is a value in the row, not its title. A selected row gives it the system's selected colour.
 struct OutboundTag: View {
     let name: String
-    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        let selected = prominence == .increased
-        HStack(spacing: 8) {
-            Circle().fill(selected ? Color.white : Semantic.outbound(name).opacity(0.85))
-                .frame(width: 6, height: 6)
-            // Node and group names are not cut in the middle (design-system.md 6.7); a column too
-            // narrow for them hides first.
-            Text(subscriptionShortLabel(name)).font(DS.body)
-                .foregroundStyle(selected ? .white : DS.ink)
-                .lineLimit(1).truncationMode(.tail)
-        }
-        .appHelp(subscriptionNodeLabel(name))
+        // Node and group names are not cut in the middle (design-system.md 6.7); a column too
+        // narrow for them hides first.
+        Text(subscriptionShortLabel(name)).font(DS.body)
+            .cellForeground(DS.ink)
+            .lineLimit(1).truncationMode(.tail)
+            .appHelp(subscriptionNodeLabel(name))
     }
 }
 
