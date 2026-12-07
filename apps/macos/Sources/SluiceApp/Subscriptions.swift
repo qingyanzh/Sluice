@@ -27,6 +27,24 @@ struct SubscriptionNotice: Identifiable, Hashable {
 }
 
 /// A `[Subscription]` line joined with its fetch status.
+/// How a subscription is doing, the one judgement the nodes page and the subscription card read
+/// (design-system.md 4.8, 6.4): an update failure or a plan run out or expired is a problem;
+/// a plan nearly used up (over 90%) or ending within 7 days needs attention.
+struct SubscriptionHealth: Equatable {
+    let word: String
+    let verdict: Verdict
+
+    init(_ status: SubscriptionStatus?, now: Date = Date()) {
+        guard let status else { word = L("等待更新"); verdict = .neutral; return }
+        if status.lastError != nil { word = L("更新失败"); verdict = .problem }
+        else if let date = status.expiryDate, date < now { word = L("已过期"); verdict = .problem }
+        else if let fraction = status.usedFraction, fraction >= 1 { word = L("流量已用完"); verdict = .problem }
+        else if let date = status.expiryDate, date.timeIntervalSince(now) < 7 * 86400 { word = L("即将到期"); verdict = .attention }
+        else if let fraction = status.usedFraction, fraction > 0.9 { word = L("流量即将用完"); verdict = .attention }
+        else { word = L("正常"); verdict = .ok }
+    }
+}
+
 struct SubscriptionSource: Identifiable {
     let name: String
     let url: String
@@ -279,22 +297,17 @@ private struct SubscriptionCard: View {
     let delete: () -> Void
     @State private var hovering = false
 
-    /// One state, one colour: failure red, attention orange, healthy green.
+    /// One state, one colour (`SubscriptionHealth`, the one judgement).
     private var health: (String, Color) {
-        guard let status = source.status else { return ("等待更新", DS.off) }
-        if status.lastError != nil { return ("更新失败", DS.fail) }
-        if let date = status.expiryDate, date < Date() { return ("已过期", DS.fail) }
-        if let fraction = status.usedFraction, fraction >= 1 { return ("流量已用完", DS.fail) }
-        if let date = status.expiryDate, date.timeIntervalSinceNow < 7 * 86400 { return ("即将到期", DS.warn) }
-        if let fraction = status.usedFraction, fraction > 0.9 { return ("流量即将用完", DS.warn) }
-        return ("正常", DS.ok)
+        let health = SubscriptionHealth(source.status)
+        return (health.word, health.verdict == .neutral ? DS.off : health.verdict.color)
     }
 
     var body: some View {
         let status = source.status
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconTile(symbol: "link", on: true, size: 32, tone: health.1 == DS.ok ? DS.accent : health.1)
+                IconTile(symbol: "link", on: true, size: 32, tone: SubscriptionHealth(source.status).verdict == .ok ? DS.accent : health.1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(source.name).font(DS.heading).lineLimit(1)
@@ -681,7 +694,7 @@ struct IdentifiedItem: Identifiable {
 }
 
 /// Editing a library subscription's source for every profile that uses it.
-private struct LibrarySubscriptionEditSheet: View {
+struct LibrarySubscriptionEditSheet: View {
     @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource

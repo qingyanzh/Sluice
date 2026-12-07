@@ -502,11 +502,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// in the verdict's colour otherwise (`Verdict.latency`, 6.4: a verdict is text or a dot,
     /// never a filled block); "—" before any reading.
     static func qualityValue(_ milliseconds: Int?) -> (text: String, color: NSColor) {
-        guard let judged = Verdict.latency(milliseconds) else { return (DisplayFormat.none, .secondaryLabelColor) }
-        if judged.verdict == .ok { return (DisplayFormat.latency(milliseconds: milliseconds), .secondaryLabelColor) }
-        let text = LatencyClassification(milliseconds: milliseconds) == .timeout
-            ? judged.word : "\(DisplayFormat.latency(milliseconds: milliseconds)) · \(judged.word)"
-        return (text, NSColor(judged.verdict.color))
+        let reading = LatencyReading(milliseconds: milliseconds)
+        return (reading.text, reading.verdict.map { NSColor($0.color) } ?? .secondaryLabelColor)
     }
 
     /// Up to five processes with the highest current rate (both directions), keyed like every

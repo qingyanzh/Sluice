@@ -811,15 +811,15 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 
 | 含义 | 现在的写法（文件 · 符号） | 与 6.4 |
 | --- | --- | --- |
-| 判定 | `ActivityOverview.swift` · `Verdict` 是唯一词表，但只有活动页和 `IPInfoView.swift` 用它；其余 50 多个文件直接写 `DS.ok`、`DS.warn`、`DS.fail`，并在视图里自己定阈值：`Subscriptions.swift` · `health`（已用超过 90% 注意、7 天内到期注意）；`NodeBrowser.swift` · `quota`（已用 90%）；`NodeQuality.swift` · `NodeQualityBadge`（可用率 95%、80%） | 不符合：判定在所有者，颜色经 `Verdict` |
+| 判定 | `ActivityOverview.swift` · `Verdict` 是唯一词表，但只有活动页和 `IPInfoView.swift` 用它；其余 50 多个文件直接写 `DS.ok`、`DS.warn`、`DS.fail`，并在视图里自己定阈值：`Subscriptions.swift` · `health`（已用超过 90% 注意、7 天内到期注意；12-07 收成纯函数 `SubscriptionHealth`，节点页分节标题同读）；`NodeQuality.swift` · `NodeQualityBadge`（可用率 95%、80%） | 不符合：判定在所有者，颜色经 `Verdict` |
 | 另立的状态色表 | `Components.swift` · `tone`（内核状态）；`SemanticColors.swift` · `LogLevel`；`AppEvents.swift` · `AppEventLevel`（信息级用强调色）；`MaintenanceSettingsView.swift` · `HelperSettingsCard`；`UpdateWindow.swift` · `UpdateView`；`GuardPrivacy.swift` · `udpTone` | 不符合：各自映射到 `Verdict` |
 | 把颜色当状态 | `EgressGuard.swift` · `protecting`（`tone == DS.ok`）；`DesktopCards.swift` · `AccountsDesktopCard`（`status.tone == DS.fail` 决定排版）；`ModuleList.swift` · `ModuleCard`；`Subscriptions.swift` · `SubscriptionCard`（`health.1 == DS.ok` 换成强调色图块） | 不符合：颜色是判定的结果，不反过来当判定 |
 | 策略动作 | 直连有三种颜色：`SemanticColors.swift` · `outbound` 青（请求表 `OutboundTag`、日志 `RoutingLog`、活动页），`ActivityView.swift` · `routeShares` 绿，`PolicyFlow.swift` · `PolicyFlowCanvas` 与图例绿；拒绝一律红，代理一律强调色蓝；`RuleSetsView.swift` · `RuleSetRow` 把策略名按动作上色 | 不符合：动作不着色、不加符号 |
 | 请求结果 | `DashboardRequests.swift` · `RequestStatusDot`；`RequestsTable.swift` · `sourceRow` 一个红点同时表示“被拒绝”和“失败”；`RequestInspector.swift` · `verdictLine` 把 `refused` 写成红色“已拒绝” | 不符合：拒绝是动作，失败才是异常 |
-| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值（用户 12-05 定颜色维持 `quotaTint`，其余两套收到它） |
+| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；~~`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）~~（12-07 改用共用 `QuotaBar`）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值（用户 12-05 定颜色维持 `quotaTint`，其余两套收到它） |
 | 强调色，合规 | 系统控件的 `.tint(DS.accent)`；`SystemGlass.swift`；`DesignSystem.swift` · `InlineLinkStyle`、侧栏 `Views.swift` · `SidebarSelection`、各处选中勾号与单选、工具栏状态按钮 `Components.swift` · `PageStateButton` | 符合；散写的选中标记以后收进一个共享部件（6.7 第 8 条） |
 | 强调色当标签 | `PolicyGroupSection.swift` · `GroupSection`、`PolicyGroupCard`、`PolicyGroupRow` 的“默认出口”；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
-| 强调色当普通图标 | `NodeBrowser.swift` · `identity`（节点分组标题的文档图标）；`PolicyBrowserView.swift` · `GlobalOutboundPicker`；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
+| 强调色当普通图标 | ~~节点页分组标题的文档图标~~（12-07 已删）；`PolicyBrowserView.swift` · `GlobalOutboundPicker`；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
 | 强调色当胶囊、徽标、圆点 | `PolicyBrowserView.swift` · `outboundPath`（出口链末端蓝底“HK”）；`ProxyServicePage.swift` · `hero`（“网关模式”）；`EgressGuardView.swift` · `killSwitchBadge`（“已开启”“由系统隧道提供”）；`SettingsViews.swift` · `FeatureCard`；`AccountManagementComponents.swift` · `SavedAccountCard`（套餐“Plus”与当前账号徽标）；`MaintenanceSettingsView.swift` · `UpdateSettingsCard`；`UpdateWindow.swift` · `chip`；`ActivityView.swift` · `routeShares` | 不符合 |
 | 强调色当图表、描边、底色 | `TrafficStatsView.swift` · `rateChart`（应取 `DS.series`）；`DesignSystem.swift` · `CardSurface`、`TileButtonStyle`（悬停描边）；`Guide.swift` · `GuideRing`；`ProfileSwitcher.swift` · `ProfileBadge`（渐变底） | 不符合（`GuideRing` 是引导高亮，按焦点处理，可保留） |
 | 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；`PolicyGroupSection.swift` · `kindTint`（手动选择类同样写 `DS.accent`） | 用法符合；取值改经 `DS.Hue.sapphire` |
@@ -831,7 +831,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 
 | 类别 | 现在的写法（文件 · 符号） | 与 6.7 |
 | --- | --- | --- |
-| 日期与时刻 | 大多数用 `.formatted(...)`，跟随系统区域而不是界面语言：系统区域是英文、界面是中文时，`AccountManagementComponents.swift` · `compactDate` 写出“更新于：11/20, 2:58 PM”。同一种日期有五种写法：“11/20, 2:58 PM”（`compactDate`）、“11 月 20 日”（`TokenUsage.swift` · `title`，自己拼字符串带空格）、“2026/11/20”（`Subscriptions.swift` · `expiry`）、“Nov 20, 2026”式（`License.swift` · `statusLine`；`MaintenanceSettingsView.swift` · `lastCheck`；`EgressGuardView.swift` · `BlockDetail`）、“11/20”（`NodeBrowser.swift` · `plan`）。只有 `DesktopCards.swift` · `reset` 按界面语言设区域 | 不符合：一种写法、界面语言的区域 |
+| 日期与时刻 | 大多数用 `.formatted(...)`，跟随系统区域而不是界面语言：系统区域是英文、界面是中文时，`AccountManagementComponents.swift` · `compactDate` 写出“更新于：11/20, 2:58 PM”。同一种日期有五种写法：“11/20, 2:58 PM”（`compactDate`）、“11 月 20 日”（`TokenUsage.swift` · `title`，自己拼字符串带空格）、“2026/11/20”（`Subscriptions.swift` · `expiry`）、“Nov 20, 2026”式（`License.swift` · `statusLine`；`MaintenanceSettingsView.swift` · `lastCheck`；`EgressGuardView.swift` · `BlockDetail`）、~~“11/20”（`NodeBrowser.swift` · `plan`）~~（12-07 改 `DisplayFormat.date`）。只有 `DesktopCards.swift` · `reset` 按界面语言设区域 | 不符合：一种写法、界面语言的区域 |
 | 时间戳列 | `CoreModels.swift` · `Connection`；`Core.swift` · `shortTime`；`EgressGuard.swift` · `GuardStatus` 各建一个 `HH:mm:ss`；`DashboardRequests.swift` · `clientAddress` 与 `RequestActions.swift` · `httpID` 用 `.formatted(time: .standard)`，英文区域下是“2:58:03 PM” | 前三处符合写法、但各建一个；后两处不符合 |
 | 相对时间 | `IPInfoView.swift` · `addressRow`（`.relative(presentation: .named)`）；`ScriptsView.swift`（`Text(date, style: .relative)`，每秒跳动）；`Subscriptions.swift` · `relative`（`RelativeDateTimeFormatter`）；`AppEvents.swift` · `AppEventsView`（今天写时刻、否则写日期） | 四种写法，不符合 |
 | 时长 | `AccountManagementComponents.swift` · `SavedAccountQuota`（“1 小时 30 分钟后重置”，自拼带空格）；`DashboardRequests.swift` · `durationText`（中文界面写“12 s”“3 min 20 s”）；`TakeoverTransition.swift` · `format`（`%.1f`） | 不符合 |
@@ -873,7 +873,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `MaintenanceSettingsView.swift` | 8 | 状态映射 4、视图里判定 2、徽标 2：`HelperSettingsCard.tone`、`DiagnosticsSettingsCard.body`、`DiagnosticsSettingsCard.fileLabel`、`CoreCapabilitiesCard.body` |
 | 判定色 | `MitmSettings.swift` | 4 | 视图里判定 3、提示与错误文字 1：`MitmPopover.body`、`MitmPopover.certificateRow` |
 | 判定色 | `ModuleList.swift` | 6 | 视图里判定 6：`ModuleCard.state`、`ModuleCard.body` |
-| 判定色 | `NodeBrowser.swift` | 12 | 视图里判定 8、用量与阈值 3、提示与错误文字 1：`NodesView.body`、`NodeSectionHeader.health`、`NodeSectionHeader.quota`、`NodeCountsLine.body`、`NodeDetailSheet.body`、`NodeSourceList.alert` |
+| 判定色 | `NodeBrowser.swift` | 1 | 提示与错误文字 1：`NodeDetailSheet.body`（节点页 12-07 已改，剩详情弹框） |
 | 判定色 | `NodeLibraryViews.swift` | 3 | 视图里判定 3：`LibraryRemovalSheet.body` |
 | 判定色 | `NodePicker.swift` | 4 | 视图里判定 3、提示与错误文字 1：`ExitFinder.footer`、`ExitFinderResults.resultRow` |
 | 判定色 | `NodeQuality.swift` | 5 | 用量与阈值 5：`NodeQualityBadge.body`、`NodeQualityDetail.body` |
@@ -894,7 +894,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 判定色 | `Sheets.swift` | 5 | 视图里判定 5：`SheetWell.edge`、`AddNodeSheet.pasteForm`、`AddSubscriptionSheet.body` |
 | 判定色 | `StructuredConfigEditors.swift` | 2 | 视图里判定 2：`StructuredConfigEditors.body`、`RuleConfigSheet.problemLine` |
 | 判定色 | `SubscriptionTraffic.swift` | 1 | 用量与阈值 1：`SubscriptionTrafficLayout.single` |
-| 判定色 | `Subscriptions.swift` | 17 | 视图里判定 14、用量与阈值 3：`SubscriptionNoticeBanner.body`、`SubscriptionCard.health`、`SubscriptionCard.body`、`SubscriptionCard.expiryTone`、`SubscriptionCard.trafficTile`、`SkippedNodesRow.body` |
+| 判定色 | `Subscriptions.swift` | 10 | 视图里判定与阈值：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body`、`SubscriptionCard.expiryTone`、`SubscriptionCard.trafficTile`、`SkippedNodesRow.body`（订阅健康 12-07 收成 `SubscriptionHealth`） |
 | 判定色 | `Theme.swift` | 4 | 视图里判定 4：`ThemedGlyph.body` |
 | 判定色 | `TrafficStatsView.swift` | 1 | 视图里判定 1：`TrafficStatsView.liveBody` |
 | 判定色 | `UpdateWindow.swift` | 4 | 状态映射 4：`UpdateView.tint`、`UpdateView.badge` |
@@ -919,7 +919,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 强调色 | `MaintenanceSettingsView.swift` | 1 | 胶囊或徽标 1：`UpdateSettingsCard.body` |
 | 强调色 | `ModuleList.swift` | 2 | 其他 1、选中或开关 1：`ModuleCard.state`、`ModuleCard.body` |
 | 强调色 | `NewProfileSheet.swift` | 12 | 选中或开关 7、原地文字按钮 1、普通图标 1、标签文字 1、胶囊或徽标 1、描边或光晕 1：`ProfileNodeScopeSection.body`、`RadioRow.body`、`CheckRow.body`、`ProfileKindCard.body`、`KindCardFill.body` |
-| 强调色 | `NodeBrowser.swift` | 9 | 选中或开关 4、胶囊或徽标 3、普通图标 2：`NodesView.toolbarItems`、`NodeSectionHeader.identity`、`NodeSectionHeader.quota`、`NodeRegionFilter.chip`、`NodeRegionMark.body`、`NodeSourceList.row` |
+| 强调色 | `NodeBrowser.swift` | 1 | 选中或开关 1：`NodesView.filterMenu`（筛选生效时工具栏符号用强调色，9.3 用户已定） |
 | 强调色 | `NodePicker.swift` | 2 | 原地文字按钮 1、选中或开关 1：`NodeChecklist.section`、`ExitFinderResults.familyLine` |
 | 强调色 | `PolicyBrowserView.swift` | 6 | 普通图标 2、胶囊或徽标 2、选中或开关 1、其他 1：`GlobalOutboundPicker.body`、`GlobalOutboundOption.body`、`PolicyView.outboundPath` |
 | 强调色 | `PolicyFlow.swift` | 2 | 其他 2：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color` |
@@ -954,7 +954,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `Latency.swift` | 1 | 延迟或耗时 1：`latencyText` |
 | 格式 | `License.swift` | 2 | 日期时间 2：`AccountSettingsCard.statusLine`、`AccountSettingsCard.deviceLine` |
 | 格式 | `MaintenanceSettingsView.swift` | 1 | 日期时间 1：`UpdateSettingsCard.lastCheck` |
-| 格式 | `NodeBrowser.swift` | 5 | 日期时间 3、延迟或耗时 2：`NodeSectionHeader.quota`、`NodeSectionHeader.plan`、`NodeDetailSheet.body`、`NodeSourceList.detail` |
+| 格式 | `NodeBrowser.swift` | 2 | 延迟或耗时 2：`NodeDetailSheet.body` |
 | 格式 | `NodeQuality.swift` | 2 | 日期时间 1、延迟或耗时 1：`NodeQualityDetail.body` |
 | 格式 | `NoticeCatalog.swift` | 3 | 日期时间 3：`NoticeCatalog.cachePhrase`、`NoticeCatalog.dateText` |
 | 格式 | `ProfileBundle.swift` | 2 | 机器格式 1、日期时间 1：`ProfileBundle.exportInteractively`、`ProfileBundle.restoreInteractively` |

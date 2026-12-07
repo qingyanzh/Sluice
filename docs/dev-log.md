@@ -2,6 +2,15 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-07：逐页整改第二页：节点页改系统 Table（界面 L2，用户 12-07 确认，已合入）
+
+- **改动**：系统 `Table`（名称不截、协议、地区、服务器、延迟；窄时先收服务器、地区、协议）；来源用系统 `Section(isExpanded:)`，订阅标题写剩余与到期、共用 `QuotaBar`、`SubscriptionHealth` 的词；表头排序与“筛选”同一状态；计数进状态栏只列例外；空与出错用 `ContentUnavailableView`。删自绘行、来源栏、地区胶囊、节点页内的订阅卡片。
+- **共用与判定**：新 `LatencyReading`/`LatencyCell`（正常不加点、偏慢很慢着 `Verdict` 色、没测“—”），菜单栏 `qualityValue` 改调它，`LatencyReadingTests` 拿旧实现逐值比；`NodeVerdicts` 改读 `Verdict.latency`（原把 500 ms 以上算偏慢，与他页“很慢”两套）；订阅健康收成 `SubscriptionHealth`；新增 `AppCommand` `useInGroup`、`setGlobalExit`、`showSourceOnly` 与一级子菜单 `CommandChoice`。
+- **验证到**：`swift build`；日常选定测试 1004 项，仅待办 20 失败（原有）；两个 lint 通过，名单 `NodeBrowser.swift` 判定色 12→1、强调色 9→1、格式 5→2，`Subscriptions.swift` 17→10；`review.py` 节点页 12 张看后 accept；虚拟机 sluice-test 真实窗口（本地 SOCKS5 夹具造出各种延迟）：900–1300 两种工具栏模式来回拖、前台与失焦多选、行与分节标题右键、子菜单、主菜单、排序、折叠、无结果、订阅失败、空配置，图在 `experiments/nodes-page/compare/`。
+- **发现并修**：排序箭头有了行没重排；900 宽延迟被截；空配置把目录读取失败当成“无法读取节点”（改为空状态先给添加，失败写在状态栏左侧）。
+- **已知问题**：表格加系统 `Section` 后 AppKit 打印“reentrant operation in its NSTableView delegate”，去掉折叠、标题右键、标题只放纯文字都仍有，不分节为 0，是 SwiftUI 分节自身行为，未做最小复现；退路是不分节加“来源”列。
+- **没验证**：深色只有离屏图（离屏夹具只有 2 个节点）；英文、VoiceOver、增强对比度；macOS 26.1 前旧路径只编译；“用于策略组”“设为全局出口”只看了菜单没点；删除节点与订阅编辑、改名没在真实窗口走完；列定制重启保留；`sheet-profile-entry`、`sheet-rule-set-dark` 约 1 像素抖动未收基线。
+
 ## 2026-12-07：逐页整改第一页：规则页改系统 Table（界面 L2，用户 12-07 确认，已合入）
 
 - **改动**：系统 `Table`：序号、类型、匹配目标（`.tail`）、出站策略、来源（只在跟随模板或来源时提供）；不排序；先收来源、再收类型；定制存 `rules.columns`。选中、键盘、双击回车、右键对象交给系统；拖动改 `TableRow.draggable` 加插入式 drop，落点仍由 `reordered` 判断（新增 `dragged` 把文本映射回行）。测试命中只选中；状态栏计数；空状态用 `ContentUnavailableView`；测试弹框徽标改中性文字。
