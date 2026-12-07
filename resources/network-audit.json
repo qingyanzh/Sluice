@@ -2378,17 +2378,10 @@
       "sites": [
         [
           "async",
-          "actions",
-          "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
+          "delete",
+          "Task {",
           1,
-          "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
-        ],
-        [
-          "async",
-          "chip",
-          "Task { await core.loadNodeCatalog(); changed() }",
-          1,
-          "c827b812560469609a407dc7da57fc5e9ce59c7a4236063da740c5577eee3a89"
+          "af6e20025c6bc20168c29c45cf2c46f562dfc650a354e9d8990538997550da9d"
         ],
         [
           "async",
@@ -2396,6 +2389,13 @@
           "Task {",
           1,
           "63ce3cfdfa1198ee271b71048f4cb94792e68577cf456483006621e93a81b03d"
+        ],
+        [
+          "async",
+          "name",
+          "Task { await core.loadNodeCatalog(); changed() }",
+          1,
+          "c827b812560469609a407dc7da57fc5e9ce59c7a4236063da740c5577eee3a89"
         ],
         [
           "async",
@@ -2409,7 +2409,14 @@
           "refreshFromSources",
           "Task {",
           1,
-          "92d87f39c9c08779ce8c24fe6465bf5f7b3bcc3c652833e6652edd2f4133e1a5"
+          "d6f74e9cea4ddded2237402036afd22cabe08d94a871a840ed46e27baa29cf95"
+        ],
+        [
+          "async",
+          "sourceCommands",
+          "Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }",
+          1,
+          "273e2d6b86dbe369920a0627f9c0dd4fb0fb88eec57a8e0113589e297e26e0d5"
         ],
         [
           "async",
@@ -2417,6 +2424,20 @@
           "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
           1,
           "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
+        ],
+        [
+          "callback",
+          "refit",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
+          "callback",
+          "toolbarItems",
+          "DispatchQueue.main.async { nameWidth = width; refit() }",
+          1,
+          "6ae5da255bf25ec728d1ae915f89e36a666d62f25524e15565ab4929b57d1df1"
         ]
       ]
     },

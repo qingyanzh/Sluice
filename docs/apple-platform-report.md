@@ -393,7 +393,7 @@ apps/macos/Sources/SluiceApp
 
 | 覆盖 | 文件 · 符号 | 建议与风险 |
 |---|---|---|
-| 直接 `.scrollIndicators(.never)` | `NodeBrowser.swift` · `NodeRegionFilter`、`NodeSourceList`；`SettingsViews.swift` · `SettingsWindow`；`EgressGuardView.swift` · `BlockFeed` | 优先恢复 automatic，解决行尾空间；**中风险** |
+| 直接 `.scrollIndicators(.never)` | ~~`NodeBrowser.swift` · 地区胶囊、来源栏~~（12-07 节点页改系统 `Table` 已删）；`SettingsViews.swift` · `SettingsWindow`；`EgressGuardView.swift` · `BlockFeed` | 优先恢复 automatic，解决行尾空间；**中风险** |
 | 通过 `.nestedScroll()` 隐藏 | `AppEvents.swift` · `AppEventsView`；`CommandPalette.swift` · `CommandPalette`；`DesktopCards.swift` · `AccountList`；`EgressGuardView.swift` · `AddGuardList`、`BlockFeed`、`EgressGuardEditor`；`ProfileConfigSection.swift` · `ProfileConfigSection` | 不应把“嵌套列表”自动等同“隐藏滚动条”；逐个检查可发现性；**中风险** |
 | `.scrollContentBackground(.hidden)` | `Views.swift` · `Sidebar`；`DNSView.swift` · `DNSCacheView`；`RequestsTable.swift` · `DashboardRequestsView`；`PanelView.swift` · `RequestsClientsView`；`LogsView.swift` · `LogsView`；`PolicyGroupEditor.swift` · `GroupConfigSheet`；`Reports.swift` · `SendDiagnosticsSheet`；`TrafficStatsView.swift` · `TrafficStatsView`；`Components.swift` · `glassPanel` | 是明确的默认背景覆盖，但不全是问题。侧栏保留用户样式；编辑器透明可能合理；表格应核对实际底层表面；**中高风险** |
 
@@ -410,7 +410,7 @@ apps/macos/Sources/SluiceApp
 | `DNSSettingsView.swift` · `DNSSettingsView`；`ProxyServicePage.swift` · `ProxyServicePage`；`RewriteView.swift` · `RewriteMitmSection` | 设置内容放自有卡片／hero 表面 | 系统 Form、必要列表；**中高** |
 | `EgressGuardView.swift` · `EgressGuardView`、`EgressGuardEditor`、`GuardHeroSurface` | 多处卡片与手工字段组 | 按已有待办逐页改列表／Form；状态摘要保留业务表达；**高** |
 | `ConfigView.swift` · `ConfigView`、`ProfilePartsList`；`ProfileConfigSection.swift` · `ProfileConfigSection` | 配置列表、编辑区使用自有表面 | 列表系统化；文本编辑器保留 AppKit；**高** |
-| `NodeBrowser.swift` · `NodeSectionSurface`、`NodeDetailSheet`、`NodeSourceList` | 版本分支下的卡片及自绘来源行 | 26/27 已平铺的路径保留；详细信息用 Form/List；**中高** |
+| `NodeBrowser.swift` · `NodeDetailSheet`（来源卡片与来源栏 12-07 已删） | 版本分支下的卡片及自绘来源行 | 26/27 已平铺的路径保留；详细信息用 Form/List；**中高** |
 | `ModuleList.swift` · `ModuleSurface`；`ScriptsView.swift` · `ScriptsSurface`；`RuleView.swift` · `RulesSurface`；`RuleSetsView.swift` · `RuleSetSurface` | 部分条件分支仍包卡片 | 分清主页与面板／兼容路径，不批量展开全部分支；**中** |
 | `ActivityView.swift` · `DashboardSurface`；`RequestsTable.swift` · `RequestsSurface`；`DNSView.swift` · `DNSCacheSurface` | 同一数据界面按场景切表面（面板窗口删除后只剩 macOS 26.1 以前的卡片分支） | 低 |
 | `PolicyGroupSection.swift` · `PolicyGroupCard`、`GroupCardSurface`；`PolicyBrowserView.swift` · `ExecutionSurface` | 策略摘要、成员和选项用自有组 | 成员选项优先 List/Picker；策略链没有一对一系统组件可保留；**高** |
