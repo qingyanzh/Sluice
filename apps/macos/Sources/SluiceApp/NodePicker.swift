@@ -80,7 +80,7 @@ struct NodeChecklist: View {
                             ForEach(catalog.groups.filter { matches($0.name) }) { group in
                                 let isTaken = taken.contains(group.name)
                                 PickerRow(title: subscriptionNodeLabel(group.name),
-                                          detail: [L(GroupSection.kindLabel(group.type)), L("\(group.nodes.count) 个节点")].joined(separator: " · "),
+                                          detail: [L(PolicyGroupKind.label(group.type)), L("\(group.nodes.count) 个节点")].joined(separator: " · "),
                                           ticked: isTaken ? nil : wholeGroups.wrappedValue.contains(group.name),
                                           takenNote: isTaken ? "已加入" : nil,
                                           action: {
@@ -94,7 +94,7 @@ struct NodeChecklist: View {
                     }
                     ForEach(catalog.groups) { group in
                         let nodes = group.nodes.filter { matches($0) || matches(group.name) }
-                        if !nodes.isEmpty { section(title: subscriptionNodeLabel(group.name), detail: GroupSection.kindLabel(group.type), nodes: nodes) }
+                        if !nodes.isEmpty { section(title: subscriptionNodeLabel(group.name), detail: PolicyGroupKind.label(group.type), nodes: nodes) }
                     }
                     let loose = catalog.loose.filter(matches)
                     if !loose.isEmpty { section(title: L("其他节点"), detail: nil, nodes: loose) }

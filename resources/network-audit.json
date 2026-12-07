@@ -2567,7 +2567,7 @@
       "sites": [
         [
           "async",
-          "body",
+          "choice",
           "Task {",
           1,
           "7c24c2902bb1e9e5dcb1f3d9bb97c7767672abfc2ec997ab7c5c417cf99b40de"
@@ -2577,7 +2577,7 @@
           "delete",
           "Task {",
           1,
-          "d10b004d00366d122470cfd5994bf8ca798fc7d6bae271b663e2e48de4e84200"
+          "8c94d5bdff3dbca142e2127d8769fb1fadeba45ac7c79b39e1257689e14466b3"
         ],
         [
           "async",
@@ -2588,10 +2588,38 @@
         ],
         [
           "async",
-          "placeSubviews",
+          "matches",
           ".task(id: \"\\(core.configPath)|\\(core.state == .running)\") {",
           1,
           "630695df7f671c7c1ee13b0a0d3b6061afcb23e44ff7287152c11d2aef005817"
+        ],
+        [
+          "async",
+          "primary",
+          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
+          1,
+          "dcd20db145357ef4b63d8df71cf71990552802a16f712ea74358cf3c9da65a79"
+        ],
+        [
+          "callback",
+          "matches",
+          "DispatchQueue.main.async { nameWidth = width; refit() }",
+          1,
+          "6ae5da255bf25ec728d1ae915f89e36a666d62f25524e15565ab4929b57d1df1"
+        ],
+        [
+          "callback",
+          "policyTable",
+          "DispatchQueue.main.async {",
+          1,
+          "4fbd4539c8ee379796c95530c04cc5cfa640b6e0723f5d33a8968709ee23b3f0"
+        ],
+        [
+          "callback",
+          "refit",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },

@@ -413,7 +413,7 @@ apps/macos/Sources/SluiceApp
 | `NodeBrowser.swift` · `NodeDetailSheet`（来源卡片与来源栏 12-07 已删） | 版本分支下的卡片及自绘来源行 | 26/27 已平铺的路径保留；详细信息用 Form/List；**中高** |
 | `ModuleList.swift` · `ModuleSurface`；`ScriptsView.swift` · `ScriptsSurface`；`RuleView.swift` · `RulesSurface`；`RuleSetsView.swift` · `RuleSetSurface` | 部分条件分支仍包卡片 | 分清主页与面板／兼容路径，不批量展开全部分支；**中** |
 | `ActivityView.swift` · `DashboardSurface`；`RequestsTable.swift` · `RequestsSurface`；`DNSView.swift` · `DNSCacheSurface` | 同一数据界面按场景切表面（面板窗口删除后只剩 macOS 26.1 以前的卡片分支） | 低 |
-| `PolicyGroupSection.swift` · `PolicyGroupCard`、`GroupCardSurface`；`PolicyBrowserView.swift` · `ExecutionSurface` | 策略摘要、成员和选项用自有组 | 成员选项优先 List/Picker；策略链没有一对一系统组件可保留；**高** |
+| ~~策略页卡片与执行链外壳~~（2026-12-07 改为系统 `Table` 展开行与系统弹出按钮，`PolicyBrowserView.swift`） | 策略摘要、成员和选项用自有组 | 成员选项优先 List/Picker；策略链没有一对一系统组件可保留；**高** |
 | `AccountManagementComponents.swift` · `AccountManagementCard`、`WalletCard`；`ClaudeAccountsView.swift` · `ClaudeAccountsView`；`TokenUsageView.swift` · `TokenUsageSection` | 账号及用量内容使用 card/hero | 遵守现有待确认方案，不借本次审计重新设计；**高** |
 | `ProfileOverview.swift` · `ProfileOverviewCard`；`Subscriptions.swift` · `SubscriptionCard` | 业务摘要卡片 | 不因自绘就判错；列表数据与摘要层次分别处理；**中** |
 | `AppPicker.swift` · `PickerSection`；`NodeLibraryViews.swift` · `LibraryRemovalSheet`；`ProfileHistory.swift` · `ProfileHistorySheet`；`ConfigBatchEditSheet.swift` · `ConfigBatchEditSheet`；`ProxyChainView.swift` · `ProxyChainEditor` | 弹框内的手工分组 | 优先 Form/Section/List，保留任务步骤和信息；**中高** |
