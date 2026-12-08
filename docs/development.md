@@ -22,6 +22,7 @@
 - **范围**：`apps/macos/`；内核与服务端不动。
 - **交付条件**：每步 `swift build` 与日常选定测试通过；④交整窗改前改后。
 - **验证**：①②③与清理：`swift build` 零警告；日常选定测试 1019 项全部通过（11 项跳过）；内核 `cargo test` 932 项通过；clippy 通过（第三方 `vendor/h3` 的 9 条警告未改）；网络盘点表一致。
+- **侧栏“高级”组（12-08）**：改为默认展开（系统的展开按钮只在指针停在组标题上时出现，收起时像没有内容）。验证：`swift build`、`SidebarTableTests` 新增一项、侧栏两张快照；全集未跑。
 - **下一步**：做 ④。官网下载页与首页仍写 macOS 14，是 2.1.8 的事实；发布 26.1 起的版本时一起改（`website/download.html`、`website/index.html`、`website/assets/i18n.js`）。
 
 ### 待办表
