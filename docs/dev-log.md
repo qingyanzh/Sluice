@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-07：网络裁决 2b：出口守护页读裁决（界面小档，待用户看对比）
+
+- **改动**：`EgressGuardPresentation` 移到自己的文件，总状态、服务徽标、拦截记录行改读 `Core.networkVerdict`：只有第 1–3 层让守护“暂停未验证的连接”，标题用裁决的 `waitingTitle`（等待联网／需要网页认证／外网不通）；出口层失败和确认中保留守护自己的状态。不改守护的拦截判定，换网重检任务（`EgressGuard.swift` `networkChangedForGuard`）仍读旧 `NetworkHealth`，留到删 `NetworkHealth` 时一起改。桌面卡片仍按旧标志调用，保留一个转接的 `badge(networkUnavailable:)`，卡片迁移时删。
+- **检查**：`testMovedPagesReadOnlyTheVerdict` 加入守护两个文件（守护自己的“出口异常”豁免）；临时放回一处 `networkHealth.needsAttention` 确认报出。`GuardVerdictTests` 覆盖五种状态的总状态与徽标。
+- **验证到**：`swift build`；`GuardVerdictTests|NetworkVerdictOwnerTests|EgressGuardTests|NetworkHealthTests` 通过；`review.py` 无图像变化（快照里网络都正常）。离屏前后对比在 `experiments/verdict-guard/compare/`：只有网页认证、外网不通两态变化。
+- **没验证**：没在测试虚拟机 sluice-test-2 的真实窗口截图（额度不足，这些网络状态在附着模式下也造不出）；英文、VoiceOver 没看；日常选定测试全集没跑。
+
 ## 2026-12-07：待办 22：节点页读取失败且无节点（界面小档，用户 12-07 确认，已合入）
 
 - **原因**：“有没有订阅”只看节点库，配置自己 `[Subscription]` 里的订阅没算，读取失败时被当成“没有订阅”，显示“暂无节点”加添加按钮，错误只在状态栏。快照夹具也是空配置（没有订阅），所以合入时没拦住。
