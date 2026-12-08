@@ -49,7 +49,7 @@
 | 18 | Swift 测试依赖所在机器 | 部分已修 | `ActionControlsTests` 改为注入定时、测试手动触发；桌面卡片按界面语言排版（用户 2026-12-05 确认，`design-system.md` 第 7 节），原因见 `dev-log.md` 本日“6 项失败”。`NodeLibraryCoreTests` 需公网、`MenuPresentationTests` 依赖本机应用未处理 |
 | 20 | `SubscriptionRenameTests.testStoppedRenamePreservesSelectionsAndSourceSettings` 失败 | 待做 | 12-05 在 `6c12b0e` 上同样失败（第 84 行期望 `@工作/HK` 得 nil），与界面迁移无关；查停止状态下改名时选择的迁移 |
 | 21 | 面板已开在后面时，第一次 ⌥⌘R 不把它提到最前 | 待查 | 12-06 虚拟机附着模式里改动前后都如此：从规则页开面板后主窗口仍是主窗口，点回主窗口再按一次才到最前；查 `AppWindows.showPanel` 的激活时机 |
-| 22 | 节点页读取失败且无节点 | 待做 | 应为“无法读取订阅节点”加“重试”，现为“暂无节点” |
+| 22 | 节点页读取失败且无节点 | 已合入（用户 12-07 确认） | 图在 `experiments/nodes-error-empty/compare/` |
 | 19 | `MainFlowTests` 系统代理端口不符 | 待做 | 虚拟机里两次都报 `testProxyOnSubscriptionRulesSwitchAndOff` 端口差 2；这组在日常电脑上排除，只能在虚拟机查 |
 
 滚动边缘根因已修（页面容器 `.clipped()`），不再开新调查；系统分组底色已核对。用户决定见 `design-system.md` 第 7 节，整改清单见 6.8。
