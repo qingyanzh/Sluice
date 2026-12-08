@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-08：协调收尾（合入、活动页的教训）
+
+- **合入**：2b 收尾（0d6ad4d3）、活动页样板小修（322c3cb3）、高级组四页第 1 步与第 2 步半成品补丁（245f51b5，只有 `experiments/`）。合完删掉对应分支与工作树。
+- **活动页的教训**：9.4 写的内容大半没实现（见 `development.md` 当前任务），之前多次说“已定稿、已做出来”；派给活动页会话的任务又排除了待办 6（数据接入），一轮下来页面几乎没变。以后说一页做完前，拿设计文档的内容表逐行对照真实窗口核对“有没有”。
+- **过程问题**：并行会话抢用同一台虚拟机（已改为 `vm-locks.md` 登记）；共享笔记 12-08 01:54 前被清空（原因不明），进度改为提交进仓库（`experiments/<名>/progress.md`）。
+- **没验证**：合入后只跑了相关测试与截图核对，没有跑全量测试。
+
 ## 2026-12-08：网络裁决 2b 收尾：删旧网络阶段，虚拟机真实窗口验证（分支 `claude/intelligent-bose-1cc9ac`，待用户看）
 
 - **删旧判断**：`NetworkHealth`（`Phase`、`title`、`needsAttention` 等）整个删除，文件改名 `NetworkReading.swift`；`Core` 只留链路后备 `linkUp` 与断网标记 `networkWasDown`（代替旧 `recovering`），`networkHealth*` 一族改名。守护换网复检前提改为 `!networkDown`，确认中照常复检（内核在网络未稳定时不记失败，理由见 `design-notes.md`“2b 收尾”）。检查 `testTheOldPhaseIsGone`（Sources、Tests、scripts、resources、src）；临时放回注释与旧登记两处均报出。
