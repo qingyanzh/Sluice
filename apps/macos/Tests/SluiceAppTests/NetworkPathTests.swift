@@ -294,14 +294,34 @@ final class NetworkPathTests: XCTestCase {
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(7, verdict: .init(layer: nil, state: .ok)))
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(8, verdict: .init(layer: .link, state: .failed), code: .noRouter))
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(8, verdict: .init(layer: .link, state: .failed), code: .noRouter))
-            XCTAssertEqual(reactions(), [.newGeneration])
+            XCTAssertEqual(reactions(), [.newGeneration(announce: true)])
             XCTAssertEqual(core.linkUp, false, "the core's link layer is the link")
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(7, verdict: .init(layer: nil, state: .ok)))
             XCTAssertEqual(core.networkVerdict.conclusion, .disconnected, "a late reading of the old generation is dropped")
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(9, verdict: .init(layer: .captive, state: .unknown), [.captive: .unknown, .internet: .unknown]))
             XCTAssertEqual(core.networkVerdict.conclusion, .confirming(.captive))
             XCTAssertTrue(core.networkWasDown, "after an outage, confirming keeps it until the network works")
-            XCTAssertEqual(reactions(), [.newGeneration, .newGeneration])
+            XCTAssertEqual(reactions(), [.newGeneration(announce: true), .newGeneration(announce: true)], "no notice was out yet")
+        }
+    }
+
+    /// A new network after an announced outage: one notice says the guard is checked again
+    /// (“网络已恢复，正在重新验证守护出口”), not that and “网络已变化，正在复查守护出口” as well
+    /// (seen in the test VM, link down and up again).
+    @MainActor func testANewNetworkAfterAnAnnouncedOutageLeavesTheRecheckToTheRecoveryNotice() async throws {
+        try await withCore { core, reactions in
+            core.previewState(.running)
+            core.networkNoticeGraceOverride = 0
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(4, verdict: .init(layer: nil, state: .ok)))
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(4, verdict: .init(layer: .link, state: .failed), code: .noRouter))
+            let lost = await notices(core)
+            XCTAssertEqual(lost, [L("网络已断开")])
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: .captive, state: .unknown), [.captive: .unknown, .internet: .unknown]))
+            XCTAssertEqual(reactions(), [.newGeneration(announce: false)])
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
+            let back = await notices(core)
+            XCTAssertEqual(back, [L("网络已恢复")])
+            XCTAssertEqual(core.events.items.first { $0.notice.subject == "connectivity" }?.notice.reason, L("正在重新验证守护出口"))
         }
     }
 
@@ -314,7 +334,7 @@ final class NetworkPathTests: XCTestCase {
             XCTAssertEqual(core.networkVerdict.conclusion, .internetDown)
             await core.requestNetworkCheck { Self.path(3, verdict: .init(layer: nil, state: .ok)) }
             XCTAssertEqual(core.networkVerdict.conclusion, .normal)
-            XCTAssertFalse(reactions().contains(.newGeneration))
+            XCTAssertFalse(reactions().contains { if case .newGeneration = $0 { true } else { false } })
             XCTAssertEqual(core.lastNetworkChangeAt, .distantPast)
         }
     }

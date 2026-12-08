@@ -497,10 +497,9 @@ struct DashboardRequestsView: View {
     /// filtered out (the core is stopped, still loading, or nothing has passed through yet) reads
     /// differently from a filter that hides every row, which offers to clear it.
     @ViewBuilder private var emptyState: some View {
-        let noun = active ? L("连接") : L("请求")
         if !source.isEmpty {
             ContentUnavailableView {
-                Label(L("暂无匹配的\(noun)"), systemImage: "magnifyingglass")
+                Label(active ? L("暂无匹配的连接") : L("暂无匹配的请求"), systemImage: "magnifyingglass")
             } description: {
                 Text(L("尝试其他关键词，或清除筛选"))
             } actions: {
@@ -510,7 +509,7 @@ struct DashboardRequestsView: View {
             ContentUnavailableView {
                 Label(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), systemImage: "power")
             } description: {
-                Text(L("内核运行后，经过 Sluice 的\(noun)会显示在这里"))
+                Text(active ? L("内核运行后，经过 Sluice 的连接会显示在这里") : L("内核运行后，经过 Sluice 的请求会显示在这里"))
             }
         } else if !active && !core.connectionsLoaded && !paused {
             ContentUnavailableView {
@@ -555,9 +554,9 @@ struct DashboardRequestsView: View {
     /// with no control of its own (design-system.md 4.3, 6.7: no standing notes).
     private func footer(rows: [DashboardRequest], of total: Int) -> some View {
         let count = rows.count
-        let noun = active ? L("连接") : L("请求")
-        var shown = count == total ? L("\(DisplayFormat.count(count)) 个\(noun)")
-            : L("显示 \(DisplayFormat.count(count)) / \(DisplayFormat.count(total)) 个\(noun)")
+        let (shownCount, shownTotal) = (DisplayFormat.count(count), DisplayFormat.count(total))
+        var shown = count == total ? (active ? L("\(shownCount) 个连接") : L("\(shownCount) 个请求"))
+            : active ? L("显示 \(shownCount) / \(shownTotal) 个连接") : L("显示 \(shownCount) / \(shownTotal) 个请求")
         let failures = rows.filter(Self.isFailure).count
         if failures > 0 { shown += " · " + L("\(DisplayFormat.count(failures)) 个失败") }
         let interrupted = !paused && !core.eventsConnected && core.state == .running
