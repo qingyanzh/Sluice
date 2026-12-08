@@ -41,7 +41,8 @@ final class InterpolatedLocalizationTests: XCTestCase {
         var missing: [String] = []
         for case let url as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8)
-            for (line, shape) in Self.interpolatedLiterals(in: text, after: "L(\"")
+            // `appHelp` translates its text with `L` too.
+            for (line, shape) in Self.interpolatedLiterals(in: text, after: "L(\"") + Self.interpolatedLiterals(in: text, after: ".appHelp(\"")
             where shape.unicodeScalars.contains(where: Localization.isIdeograph) && !shapes.contains(shape) {
                 missing.append("\(url.lastPathComponent):\(line): \(shape.replacingOccurrences(of: "\u{0}", with: "%@"))")
             }

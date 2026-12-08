@@ -193,7 +193,7 @@ struct Sidebar: View {
     private func rows(_ panes: [Pane]) -> some View {
         ForEach(panes, id: \.self) { p in
             SidebarRow(icon: p.icon, title: p.title, on: pane == p)
-                .appHelp(Pane.numbered.firstIndex(of: p).map { "\(p.title)  ⌘\($0 + 1)" } ?? p.title)
+                .appHelp(Pane.numbered.firstIndex(of: p).map { L(p.title) + "  ⌘\($0 + 1)" } ?? p.title)   // the title alone has its English
                 .sidebarListRow(p)
         }
     }
