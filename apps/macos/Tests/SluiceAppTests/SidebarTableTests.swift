@@ -92,6 +92,20 @@ final class SidebarTableTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(table.selectedRow, 0, "the table has no selected row: arrows would start from the top")
     }
 
+    /// A first launch shows the 高级 group open: the system shows a group's disclosure button only
+    /// while the pointer is over its title, so a group that started closed read as an empty title.
+    func testTheAdvancedGroupStartsOpen() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite + ".fresh"))
+        defer { defaults.removePersistentDomain(forName: suite + ".fresh") }
+        let window = await host(Sidebar(pane: .constant(.activity), draft: nil).defaultAppStorage(defaults), height: 900)
+        defer { window.close() }
+        let outline = try XCTUnwrap(tables(in: try XCTUnwrap(window.contentView)).first as? NSOutlineView)
+        // 高级 is the last group: its header is the last expandable row.
+        let header = try XCTUnwrap((0..<outline.numberOfRows).reversed().compactMap { outline.item(atRow: $0) }.first { outline.isExpandable($0) })
+        XCTAssertTrue(outline.isItemExpanded(header), "the 高级 group starts closed: its pages look missing")
+        XCTAssertEqual(outline.numberOfRows - 1 - outline.row(forItem: header), Pane.advanced.count, "every 高级 page has a row")
+    }
+
     func testTheSettingsSidebarIsTheSameList() async throws {
         let window = await host(SettingsWindow().defaultAppStorage(try XCTUnwrap(UserDefaults(suiteName: suite))), width: 900, height: 620)
         defer { window.close() }

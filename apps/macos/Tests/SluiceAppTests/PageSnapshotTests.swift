@@ -117,7 +117,8 @@ final class PageSnapshotTests: XCTestCase {
                                         .defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
-            // The 高级 group collapsed (as first opened) and opened by choosing one of its pages.
+            // The 高级 group closed by the user (it starts open) and opened again by choosing one
+            // of its pages.
             ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620)
                                     .defaultAppStorage(Self.sidebarDefaults(expanded: false)))),
             ("sidebar-advanced", AnyView(Sidebar(pane: .constant(.dns), draft: draft).frame(width: 240, height: 620)

@@ -122,8 +122,10 @@ struct Sidebar: View {
     @Binding var pane: Pane?
     /// The profile switcher's guard for unsaved text; nil hides the switcher.
     var draft: ConfigDraft?
-    /// Collapsed until opened once; then as the user left it (design-system.md 3.6).
-    @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = false
+    /// Open until the user closes it; then as the user left it (design-system.md 3.1). The system
+    /// shows a group's disclosure button only while the pointer is over its title, so a group
+    /// that started closed read as an empty 高级 title.
+    @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = true
     static let advancedExpandedKey = "sidebar.advancedExpanded"
     @State private var settingsHovered = false
 
