@@ -3812,6 +3812,7 @@
 "延迟" = "Latency";
 "按地区筛选，按默认顺序、延迟或名称排列；点表头也可排序" = "Filter by region and order by default, latency or name; or click a column header to sort";
 "无法读取节点" = "Can't Read Nodes";
+"无法读取订阅节点" = "Couldn't Read Subscription Nodes";
 "暂无匹配的节点" = "No Matching Nodes";
 "查看详情…" = "Show Details…";
 "正在测试延迟" = "Testing latency";
