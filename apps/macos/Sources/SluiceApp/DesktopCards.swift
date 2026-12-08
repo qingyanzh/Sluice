@@ -464,6 +464,17 @@ struct GuardDesktopCard: View {
     private var blocked: Int { Int(clamping: state.status?.totalBlocked ?? 0) }
     private var held: Int { Int(clamping: state.status?.totalHeld ?? 0) }
 
+    /// The line where the newest refusal would be, when there is none. While layers 1–3 fail
+    /// it names the network's state in the verdict's own short words (the sidebar's line,
+    /// `NetworkVerdictPresentation.waitingTitle`) and what the guard does meanwhile. A failed
+    /// exit is not a network outage: the requests it held are counted instead.
+    static func quietLine(_ verdict: NetworkVerdictPresentation, held: Int) -> String {
+        if verdict.networkDown, let waiting = verdict.waitingTitle {
+            return String(format: L("%@，未验证的连接继续暂停"), waiting)
+        }
+        return held > 0 ? String(format: L("%lld 次因无法验证出口暂停，未放行"), held) : L("最近没有拦截")
+    }
+
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
         HStack(alignment: .center, spacing: 12) {
             StateOrb(symbol: overall.icon, tone: overall.tone, pulsing: overall.protecting, size: size == .medium ? 30 : 36)
@@ -490,7 +501,7 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 8) {
             ForEach(shown) { entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkVerdict.networkDown)
                 chip {
                     GuardIcon(entry: entry, size: 14)
                     Text(verbatim: L(entry.title)).font(DS.body).heroPrimary().lineLimit(1)
@@ -519,13 +530,11 @@ struct GuardDesktopCard: View {
                 Spacer(minLength: 4)
                 Text(block.time).font(DS.footnote.monospacedDigit()).heroSecondary(DS.ink3)
             }
-        } else if core.networkHealth.needsAttention {
-            Text("等待联网，未验证的连接继续暂停").font(DS.footnote).heroSecondary(DS.ink3)
-        } else if held > 0 {
-            Text(String(format: L("%lld 次因无法验证出口暂停，未放行"), held)).font(DS.footnote).heroSecondary(DS.ink3)
+        } else if !core.networkVerdict.networkDown, held > 0 {
+            Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
                 .appHelp("节点或网络暂时无法完成出口检测时，受守护的请求会等待而不放行；这不是出口不符的拦截")
         } else {
-            Text("最近没有拦截").font(DS.footnote).heroSecondary(DS.ink3)
+            Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
         }
     }
 
@@ -533,7 +542,7 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
+                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkVerdict.networkDown)
                 HStack(spacing: 8) {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.body).lineLimit(1)
@@ -564,7 +573,7 @@ struct GuardDesktopCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("最近拦截").font(DS.bodyStrong).heroSecondary(DS.ink3)
             if blocks.isEmpty {
-                Text(core.networkHealth.needsAttention ? "等待联网，未验证的连接继续暂停" : "最近没有拦截").font(DS.footnote).heroSecondary(DS.ink3)
+                Text(Self.quietLine(core.networkVerdict, held: 0)).font(DS.footnote).heroSecondary(DS.ink3)
             }
             ForEach(blocks) { block in
                 OpensRow(help: "在面板中显示", action: { open(block) }) {
