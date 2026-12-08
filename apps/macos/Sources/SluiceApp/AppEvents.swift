@@ -378,9 +378,9 @@ struct NoticeStrip: View {
         // condition, not an event, in the verdict's words (`Core.networkVerdict`); no card in the
         // page. “重新检测” asks the running core; with no link, or no core to ask, there is none.
         let network = core.networkVerdict
-        if network.networkDown, core.networkHealthAnnounced {
+        if network.networkDown, core.networkNoticeOut {
             let retry = network.origin != .core || network.conclusion == .disconnected ? nil
-                : AppEventAction(title: "重新检测") { Task { await core.checkNetworkHealth() } }
+                : AppEventAction(title: "重新检测") { Task { await core.recheckNetwork() } }
             out.insert(Item(id: "network-health", level: .warning, title: network.title, hint: network.basis,
                             action: retry, standing: true, covers: .networkOffline), at: 0)
         }

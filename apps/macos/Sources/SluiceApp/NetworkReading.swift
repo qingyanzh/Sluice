@@ -2,79 +2,12 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// The phase the pages read today (stage 2b moves them to `NetworkVerdictPresentation`).
-/// While the core runs, the phase is its verdict and nothing else: layers 1–3 failing are the
-/// network's problems, a failed exit is not (it is the node's). Without a core the app has no
-/// verdict of its own: the phase is the system's link report (NWPath) and nothing more.
-struct NetworkHealth: Equatable {
-    enum Phase { case unknown, checking, available, disconnected, unavailable, recovering }
-    /// What decides the phase while the core runs. nil: no core; the system's link decides.
-    enum CoreReading: Equatable {
-        case path(CoreNetworkPath)
-        /// A core older than the path: its `connectivity` states the link only.
-        case legacy(CoreConnectivity)
-        /// A core that sends no network reading at all: the system's link report.
-        case silent
-    }
-    private(set) var phase: Phase = .unknown
-    private(set) var physicalConnected: Bool?
-    private(set) var core: CoreReading?
-
-    var needsAttention: Bool { [.disconnected, .unavailable, .recovering].contains(phase) }
-    var title: String {
-        switch phase {
-        case .disconnected: "网络已断开"
-        case .unavailable: "已连接网络，但暂时无法联网"
-        case .recovering: "网络已连接，正在检查联网状态"
-        case .unknown, .checking: "正在检查网络"
-        case .available: "网络可用"
-        }
-    }
-
-    /// The link alone: no core, or a core that reports nothing about the network.
-    private var linkPhase: Phase { physicalConnected.map { $0 ? .available : .disconnected } ?? .unknown }
-
-    /// The system's link report (NWPath): the whole story only without a core reading.
-    mutating func physicalPath(_ connected: Bool) {
-        switch core {
-        case .path, .legacy: return   // the core's link layer speaks for the link
-        case .silent, nil: physicalConnected = connected; phase = linkPhase
-        }
-    }
-
-    /// The running core's reading. The phase follows the core's verdict: the lowest failed
-    /// layer; a layer still being proven after an outage keeps “recovering”.
-    mutating func receive(core reading: CoreReading) {
-        core = reading
-        let confirming: Phase = needsAttention ? .recovering : .checking
-        switch reading {
-        case .path(let path):
-            if let link = path.report(.link), link.state != .unknown { physicalConnected = link.state == .ok }
-            switch (path.verdict.state, path.verdict.layer) {
-            case (.ok, _), (.failed, .exit?): phase = .available
-            case (.failed, .link?): phase = .disconnected
-            case (.failed, .captive?), (.failed, .internet?): phase = .unavailable
-            case (.failed, nil), (.unknown, _): phase = confirming
-            }
-        case .legacy(let connectivity):
-            switch connectivity.state {
-            case "offline": physicalConnected = false; phase = .disconnected
-            case "online": physicalConnected = true; phase = .available
-            case "connected": physicalConnected = true; phase = confirming
-            default: phase = .unknown
-            }
-        case .silent:
-            phase = linkPhase
-        }
-    }
-
-    /// The core stopped: only the link is left (design decision 3).
-    mutating func coreStopped() {
-        guard core != nil else { return }
-        core = nil
-        phase = linkPhase
-    }
-}
+// The core's network reading as `Core` keeps it, and the notices it leads to. The network's
+// conclusion is the core's verdict, put into words in one model (`Core.networkVerdict`,
+// `NetworkVerdictPresentation`); nothing here judges the network. The app keeps only two facts
+// of its own: the link (`Core.linkUp`) for when no core reading speaks for it, and whether the
+// network itself was down since it last worked (`Core.networkWasDown`), so that it working
+// again rechecks the guard.
 
 /// Both physical monitors must report before an initial “disconnected”; a path
 /// change on the unused interface must not mark a working connection offline.
@@ -92,7 +25,7 @@ extension Core {
     /// page reads (stage 2b). The core's verdict while it runs; otherwise only the link.
     var networkVerdict: NetworkVerdictPresentation {
         NetworkVerdictPresentation.make(running: state == .running, path: corePath, connectivity: coreConnectivity,
-                                        link: networkHealth.physicalConnected)
+                                        link: linkUp)
     }
 
     /// A running core that reports the network: NWPath (the fallback in `SluiceApp.swift`) is
@@ -132,14 +65,15 @@ extension Core {
         coreConnectivity = connectivity
         let exitBefore = corePath?.verdict
         corePath = path
-        if !networkHealthSleeping {
-            let before = networkHealth, announced = networkHealthAnnounced
-            networkHealth.receive(core: path.map { .path($0) } ?? connectivity.map { .legacy($0) } ?? .silent)
+        if !networkSleeping {
+            let announced = networkNoticeOut, wasDown = networkWasDown
+            noteCoreLink(path: path, connectivity: connectivity)
+            noteNetworkOutage()
             publishNetworkChange(from: verdictBefore)
             // The network or the exit came back on the same network: the guard's exits are
             // checked again (“网络已恢复，正在重新验证守护出口” when that notice went out).
             // Never takeover recovery: that follows a new generation only.
-            let networkBack = before.needsAttention && networkHealth.phase == .available
+            let networkBack = wasDown && networkVerdict.networkWorks
             let exitBack = exitBefore == .init(layer: .exit, state: .failed) && path?.verdict.state == .ok
             if !changed, networkBack || exitBack { networkRecovered(announce: !announced) }
         }
@@ -164,17 +98,43 @@ extension Core {
         return await SystemProxy.hasPrimaryService()
     }
 
+    /// The system's link report (NWPath), the fallback in `SluiceApp.swift`: it decides only
+    /// while no core reading speaks for the link (no core, or a core that sends no reading).
     func physicalNetworkAvailabilityChanged(_ connected: Bool) {
-        guard !networkHealthSleeping, networkHealth.physicalConnected != connected else { return }
+        guard !networkSleeping, corePath == nil, coreConnectivity == nil, linkUp != connected else { return }
         let before = networkVerdict
-        networkHealth.physicalPath(connected)
+        linkUp = connected
+        noteNetworkOutage()
         publishNetworkChange(from: before)
+    }
+
+    /// The core's link layer, kept as the link so that a core that stops leaves the link it
+    /// last saw (the system's monitor stays quiet while the core reports the network). A core
+    /// older than the path states the link in `connectivity`.
+    private func noteCoreLink(path: CoreNetworkPath?, connectivity: CoreConnectivity?) {
+        if let path {
+            if let link = path.report(.link), link.state != .unknown { linkUp = link.state == .ok }
+        } else if let connectivity {
+            switch connectivity.state {
+            case "offline": linkUp = false
+            case "online", "connected": linkUp = true
+            default: break
+            }
+        }
+    }
+
+    /// Layers 1–3 failed since the network last worked (`networkWasDown`): set while the
+    /// verdict says the network is down, kept while the core is still confirming it, cleared
+    /// once the network works again.
+    private func noteNetworkOutage() {
+        let verdict = networkVerdict
+        if verdict.networkDown { networkWasDown = true } else if verdict.networkWorks { networkWasDown = false }
     }
 
     /// “重新检测”: asks the running core to check the path again (`POST /v1/network/check`);
     /// the results come back as `connectivity` events. Without a core there is nothing to ask:
     /// the app never checks the network itself. It never starts takeover recovery.
-    func checkNetworkHealth() async {
+    func recheckNetwork() async {
         guard state == .running, let api else { return }
         await requestNetworkCheck { try await api.checkNetwork() }
     }
@@ -183,23 +143,23 @@ extension Core {
     /// it and only the system's link is left. A notice about the core's verdict is withdrawn
     /// without a “网络已恢复”: nothing came back, Sluice just no longer judges.
     func coreLeftRunning() {
+        let reported = corePath != nil || coreConnectivity != nil
         corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
-        guard networkHealth.core != nil else { return }
-        networkHealth.coreStopped()
-        guard !networkVerdict.networkDown else { return }
+        networkWasDown = networkVerdict.networkDown
+        guard reported, !networkVerdict.networkDown else { return }
         networkNoticeTask?.cancel(); networkNoticeTask = nil
-        if networkHealthAnnounced {
-            networkHealthAnnounced = false
+        if networkNoticeOut {
+            networkNoticeOut = false
             events.remove([.networkOffline, .networkRestored])
         }
     }
 
     /// Asks the core for a new check and applies the path it answers with.
     func requestNetworkCheck(_ check: () async throws -> CoreNetworkPath) async {
-        guard !networkHealthChecking, !networkHealthSleeping else { return }
+        guard !networkChecking, !networkSleeping else { return }
         let control = controlGeneration
-        networkHealthChecking = true
-        defer { networkHealthChecking = false }
+        networkChecking = true
+        defer { networkChecking = false }
         guard let path = try? await check(), !Task.isCancelled, controlGeneration == control else { return }
         receiveCoreNetwork(connectivity: coreConnectivity, path: path)
     }
@@ -213,22 +173,22 @@ extension Core {
     private func publishNetworkChange(from before: NetworkVerdictPresentation) {
         let now = networkVerdict
         if now.networkDown, !before.networkDown {
-            guard networkNoticeTask == nil, !networkHealthAnnounced else { return }
+            guard networkNoticeTask == nil, !networkNoticeOut else { return }
             let grace = networkNoticeGraceOverride ?? NetworkNoticeGrace.seconds(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) })
             networkNoticeTask = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(grace)) } catch { return }
                 guard let self else { return }
                 self.networkNoticeTask = nil
                 let verdict = self.networkVerdict
-                guard verdict.networkDown, !self.networkHealthSleeping, !self.networkHealthAnnounced else { return }
-                self.networkHealthAnnounced = true
+                guard verdict.networkDown, !self.networkSleeping, !self.networkNoticeOut else { return }
+                self.networkNoticeOut = true
                 self.events.remove([.networkOffline, .networkRestored])
                 self.events.post(NoticeCatalog.networkOffline(verdict))
             }
         } else if now.networkWorks, !before.networkWorks {
             networkNoticeTask?.cancel(); networkNoticeTask = nil
-            guard networkHealthAnnounced else { return }
-            networkHealthAnnounced = false
+            guard networkNoticeOut else { return }
+            networkNoticeOut = false
             events.remove([.networkOffline, .networkRestored])
             events.post(NoticeCatalog.networkRestored(rechecking: state == .running))
         }
@@ -238,12 +198,12 @@ extension Core {
     /// now: what the core says while it runs; otherwise the physical link, and not in the
     /// first seconds after a wake.
     func networkReadyForBackground() async -> Bool {
-        guard !networkHealthSleeping else { return false }
+        guard !networkSleeping else { return false }
         if state == .running, let api, let connectivity = (try? await api.status())?.connectivity {
             return Self.coreAllowsBackground(connectivity)
         }
         return NetworkNoticeGrace.backgroundMayRun(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) },
-                                                   physicalConnected: networkHealth.physicalConnected)
+                                                   physicalConnected: linkUp)
     }
 }
 
