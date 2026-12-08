@@ -17,7 +17,7 @@
 
 - **事项**：应用整改，按顺序四步。①②已做：最低系统版本改为 macOS 26.1；约 90 处旧系统分支只留新分支，删旧样式 `Legacy*CapsuleStyle`、旧页面实现和恒真开关；删无人引用的类型与函数共 30 个（含只给快照用的 `TrafficCard`、`StatusOrb`、`LoadingCards`、`IPInfoContent`）。
   - ③已做：`Core.swift` 从 2531 行拆成存储状态（892 行）与五个扩展文件：启动停止 `Core+Lifecycle`、读取内核 `Core+Polling`、节点与延迟 `Core+Latency`、模式出口与重载 `Core+Routing`、日志解析 `Core+Logs`；行为不变，扩展用到的约 70 个原 `private` 成员改为模块内可见。
-  - ④界面统一：能用系统组件的全部换成系统组件（`glassButton`、`StatusBadge`、写死边距），系统没有的只按 `design-system.md` 的统一规格，全部页面一次做完。
+  - ④界面统一：能用系统组件的全部换成系统组件（`glassButton`、`StatusBadge`、写死边距），系统没有的只按 `design-system.md` 的统一规格，全部页面一次做完。高级组四页表格的半成品补丁可作起点：`git show 578f06f:experiments/advanced-tables/step2-wip.patch`。
 - **负责人**：一个会话，按 ①→④ 顺序，不并行。
 - **范围**：`apps/macos/`；内核与服务端不动。
 - **交付条件**：每步 `swift build` 与日常选定测试通过；④交整窗改前改后。
@@ -71,7 +71,7 @@
 
 | 事项 | 恢复条件 |
 | --- | --- |
-| Linux 原生与 24/72 小时长跑 | Muse 交回带源码 SHA 的完整结果；任务书在 git 历史（`git show 6305dd82:docs/muse-linux-testing.md`） |
+| Linux 原生与 24/72 小时长跑 | Muse 交回带源码 SHA 的完整结果；任务书在 git 历史（`git show 2cff5fd:docs/muse-linux-testing.md`） |
 | juicity v0.5.0 大包 | 上游修正 2048 字节截包后，原 4096 用例重验 |
 | Snell 健康参考 | 4/5 需 Linux 官方服务端；v3 需健康参考；保留原负载与拒绝拆帧的独立控制证据 |
 | 自动支付回调 | 用户已决定暂缓；待支付渠道与测试契约，现由管理员手动确认 |
