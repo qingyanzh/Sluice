@@ -30,7 +30,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
     /// The exceptions are policy groups' latency-test URLs: values the core fetches through a
     /// node to test that node (DIRECT's own, the default a new group gets, and the editor's
     /// placeholder), never the app judging the network.
-    func testTheAppSendsNoNetworkHealthRequest() throws {
+    func testTheAppSendsNoNetworkCheckOfItsOwn() throws {
         let addresses = ["generate_204", "hotspot-detect", "success.html", "cp.cloudflare.com", "www.gstatic.com",
                          "connectivitycheck", "connectivity-check", "connecttest", "msftncsi", "nmcheck"]
         let allowed = [
@@ -69,7 +69,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
     /// only `Core.networkVerdict`: not the old phase, its title or attention flag, nor the
     /// system's link report, and they write none of the network's words themselves (those come
     /// from `NetworkVerdictPresentation`, so the sidebar and the activity page cannot disagree).
-    /// Each page joins this list when it moves; when the last one has, the old phase goes.
+    /// Each page joined this list when it moved; the old phase is gone (`testTheOldPhaseIsGone`).
     func testMovedPagesReadOnlyTheVerdict() throws {
         let moved: Set<String> = [
             "SluiceApp/ProfileSwitcher.swift",                // sidebar profile block (2026-12-06)
@@ -86,7 +86,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         // the network's exit layer.
         let ownWords: [String: Set<String>] = ["SluiceApp/EgressGuardPresentation.swift": ["出口异常"]]
         let old = try NSRegularExpression(pattern:
-            #"\bnetworkHealth\b|\bNetworkHealth\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkHealthChecking\b"#)
+            #"\blinkUp\b|\bnetworkWasDown\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkChecking\b"#)
         let words = ["网络已断开", "等待联网", "需要网页认证", "外网不通", "出口异常", "无法联网", "暂时无法联网",
                      "已联网", "正在确认联网", "网络可用", "网络已连接"]
         var offenders: [String] = []
@@ -107,10 +107,10 @@ final class NetworkVerdictOwnerTests: XCTestCase {
     }
 
     /// The core's layers become words in one model. Outside it (and the decoder, the stored
-    /// reading in `Core`, and the `NetworkHealth` phase that pages read until stage 2b) no file
+    /// reading in `Core` with the link and outage it keeps, `NetworkReading.swift`) no file
     /// reads the core's path, its layers or its `connectivity` to reach a conclusion of its own.
     func testOnlyThePresentationModelWordsTheLayers() throws {
-        let owners: Set<String> = ["SluiceApp/API.swift", "SluiceApp/NetworkVerdictPresentation.swift", "SluiceApp/NetworkHealth.swift"]
+        let owners: Set<String> = ["SluiceApp/API.swift", "SluiceApp/NetworkVerdictPresentation.swift", "SluiceApp/NetworkReading.swift"]
         let tokens = try NSRegularExpression(pattern:
             #"\bcorePath\b|\bcoreConnectivity\b|\bCoreNetworkPath\b|\bCoreConnectivity\b|\bCoreReading\b|\.report\(\.(link|captive|internet|exit)\)|\.verdict\.(layer|state)\b"#)
         // `Core` keeps the reading; declaring it is not reading it.
@@ -127,5 +127,32 @@ final class NetworkVerdictOwnerTests: XCTestCase {
             }
         }
         XCTAssertEqual(offenders, [], "read `Core.networkVerdict` (NetworkVerdictPresentation) instead")
+    }
+
+    /// Stage 2b's last step (docs/design-notes.md, “网络结论的归属”): the app's old network phase
+    /// (`NetworkHealth`, its `Phase`, `title`, `needsAttention`, and the names built on it) is
+    /// deleted, not kept beside the verdict. Nothing in the app, its tests, the scripts or the
+    /// audit register names it again; a page that needs the network's state reads
+    /// `Core.networkVerdict`.
+    func testTheOldPhaseIsGone() throws {
+        let repository = Self.sources.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let roots = ["apps/macos/Sources", "apps/macos/Tests", "scripts", "resources", "src"]
+        let this = URL(fileURLWithPath: #filePath).standardizedFileURL.path
+        let old = try NSRegularExpression(pattern: #"[nN]etworkHealth|\bphysicalPath\(|\bcoreStopped\(|\bCoreReading\b"#)
+        var offenders: [String] = [], scanned = 0
+        for root in roots {
+            let base = repository.appendingPathComponent(root)
+            guard let enumerator = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
+            for case let url as URL in enumerator where ["swift", "rs", "py", "sh", "json", "txt"].contains(url.pathExtension) {
+                guard url.standardizedFileURL.path != this, !url.path.contains("/.build/"),
+                      let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                scanned += 1
+                for (number, line) in lines(text) where old.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                    offenders.append("\(url.path.dropFirst(repository.path.count + 1)):\(number): \(line.trimmingCharacters(in: .whitespaces))")
+                }
+            }
+        }
+        XCTAssertGreaterThan(scanned, 200, "the scan must see the repository")
+        XCTAssertEqual(offenders, [], "the old network phase is deleted: read `Core.networkVerdict`")
     }
 }

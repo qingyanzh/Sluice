@@ -1190,6 +1190,10 @@ extension Core {
     /// card stop showing results from the old network.
     /// `announce` is false when another notice already says the exits are checked again
     /// (“网络已恢复，正在重新验证守护出口”).
+    /// Not while the network itself is down (layers 1–3 of the verdict): nothing could be
+    /// verified. While the core is still confirming the network the check runs: the core keeps
+    /// a result the unsettled network caused from being recorded (`guard.rs` `check`, via
+    /// `netstate::Attempt::disrupted`), and the network working again checks once more.
     func networkChangedForGuard(announce: Bool = true) {
         let state = EgressGuardState.shared
         let path = configPath, generation = controlGeneration
@@ -1198,7 +1202,7 @@ extension Core {
             try? await Task.sleep(for: .seconds(5))
             guard let self, !Task.isCancelled,
                   self.acceptsControlReply(path: path, generation: generation),
-                  !self.networkHealthSleeping, !self.networkHealth.needsAttention,
+                  !self.networkSleeping, !self.networkVerdict.networkDown,
                   self.state == .running, !self.guardSettings.entries.isEmpty else { return }
             // A new network may be the first chance to read the shared list in a while.
             GuardPresetFeed.shared.refreshNow()

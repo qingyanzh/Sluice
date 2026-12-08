@@ -26,7 +26,7 @@
 
 - 现在有两个判断者：
   - 内核 `src/netstate.rs`：离线 / 已连接（未证实）/ 已联网 / 未知，证据是本代次内任一到公网地址的 TCP 成功（Sluice 自己的连接 `netstate::note_success`，或直连 223.5.5.5、1.1.1.1、8.8.8.8 的 443 握手）。已联网在本代次内不回退：路由器还在、上游断了，内核察觉不到。经 `/v1/status` 的 `connectivity`（`src/api.rs:571`）给应用。
-  - 应用 `apps/macos/Sources/SluiceApp/NetworkHealth.swift`：`NetworkHealthProbe.check` 每 15 秒（失败后 5 秒）向三个网址发 HTTP 请求，两轮全失败为“已连接网络，但暂时无法联网”。内核运行时请求经 Sluice 的 HTTP 监听（`networkHealthProxy`（阶段 3 已删），`Core.swift:134`），即经规则和节点；失败一律记为 `false`，没有原因（`NetworkHealth.swift:120`）。
+  - 应用 当时的 NetworkHealth.swift（今 `apps/macos/Sources/SluiceApp/NetworkReading.swift`）：`NetworkHealthProbe.check` 每 15 秒（失败后 5 秒）向三个网址发 HTTP 请求，两轮全失败为“已连接网络，但暂时无法联网”。内核运行时请求经 Sluice 的 HTTP 监听（`networkHealthProxy`（阶段 3 已删），`Core.swift:134`），即经规则和节点；失败一律记为 `false`，没有原因（当时 NetworkHealth.swift 第 120 行）。
 - 界面结论都读 `NetworkHealth.phase`：活动页结论与信号块（`ActivityOverview.swift:84-89、111、121-129、310-318`）、通知列表“当前”项 `NoticeStrip.standingItems`（`AppEvents.swift:369-374`）与 `NoticeCatalog.networkOffline`、`NoticeCatalog.networkRestored`、侧栏（`ProfileSwitcher.swift:75-87`）、守护页 `EgressGuardPresentation.overall`、`EgressGuardPresentation.badge`（`EgressGuard.swift:1481-1518`）与拦截记录（`EgressGuardView.swift:587、782`）、桌面卡片（`DesktopCards.swift:480-554`）、换网后守护复检的前提（`EgressGuard.swift:1201`）。菜单栏程序与系统扩展里没有网络结论。
 - 内核不运行或旧内核时，物理连接来自 NWPath（只看 Wi-Fi 与有线，`SluiceApp.swift:121-139`，`PhysicalNetworkAvailability`）；内核运行且有 `connectivity` 时 NWPath 已被忽略。停机时后台闸门 `Core.networkReadyForBackground` 看 NWPath 与唤醒后 10 秒。
 - 由此产生的问题：
@@ -106,6 +106,7 @@
 | 外网不通 → 恢复 | 正常 | 正常 | 任一直连成功 → 正常 | 重新取证 | 正常或下一层结论 | 补“已恢复”；不触发接管恢复 |
 | 挡探测地址，节点能连 | 正常 | 正常 | 节点连接证实 | 按证据 | 正常 | — |
 | 挡探测地址，空闲 | 正常 | 正常 | 未知，`SETTLE` 后后台放行 | 未知 | 已连接（未证实） | 不判外网不通 |
+| 认证检测始终无回应（地址被挡或静默），上游断 | 正常 | 正常（无回应在外网证实时、以及外网确认中断后都算正常：门户自己会回应明文 HTTP） | 两个目的地网络层失败 + 探测确认 → 失败 | 不判 | 外网不通 | 通知一次（2026-12-07 虚拟机发现：原先认证层退回未知，裁决停在“正在确认联网”；`an_outage_where_the_login_check_never_answered_is_the_internet_down`） |
 | 单个节点坏，直连正常 | 正常 | 正常 | 正常 | 失败（K4 代码） | 出口异常：节点、原因 | 走节点问题，不发网络通知 |
 | 节点服务器握手被拒（端口关闭） | 正常 | 正常 | 正常（拒绝证明网络通） | 失败 | 出口异常 | — |
 | 全部走代理，上游断 | 正常 | 正常 | 两个节点服务器第一跳超时 + 探测确认 → 失败 | 不判 | 外网不通 | 通知一次 |
@@ -150,7 +151,7 @@
 - Swift 源码扫描（拟新增测试，同 `the_ipv6_answer_has_one_source` 的做法）：应用源码里不得出现网络健康类请求（`URLSession` 指向 generate_204、hotspot、success.html 一类地址，或名为 Probe 的网络检查）；`NWPathMonitor` 只在 `SluiceApp.swift` 的后备一处；网络结论文字（“网络已断开”“等待联网”“外网不通”“需要网页认证”“无法联网”“已联网”）只在呈现模型一处，放过上面两处不同含义的字面；界面文件不得直接组合层状态得出结论。
 - Rust 源码扫描：直连探测与认证探测只在 netstate 里；层状态与裁决只在 netstate 构造；`Code::NetworkNotReady` 只经 `netstate::Attempt` 产生；netstate 的探测只用直连套接字，不调用 Router。
 - 契约测试：层名、状态名、来源名、原因代码表由 Rust 测试核对 Swift 解码（同 K1 的 300/500 ms 契约测试）。
-- 行为测试：状态表每一行一条。Rust 侧测状态机、裁决与预算（含“两个目的地才回退”“挡探测地址且空闲不误判”“未证实时节点失败不出裁决”“迟到结果按代次丢弃”“空闲以外不做出口检测”）；Swift 侧在 `NetworkHealthTests`、`ActivitySummaryTests` 测呈现与通知（含“节点失败不发网络通知”“任何探测结果不触发接管恢复”“停机只显示链路且标来源”）。
+- 行为测试：状态表每一行一条。Rust 侧测状态机、裁决与预算（含“两个目的地才回退”“挡探测地址且空闲不误判”“未证实时节点失败不出裁决”“迟到结果按代次丢弃”“空闲以外不做出口检测”）；Swift 侧在 `NetworkNoticeTests`（原 NetworkHealthTests）、`ActivitySummaryTests` 测呈现与通知（含“节点失败不发网络通知”“任何探测结果不触发接管恢复”“停机只显示链路且标来源”）。
 
 **界面文案变化清单**（只列，不改；英文同步在 `apps/macos/Localization/`）
 
@@ -178,7 +179,7 @@
 - `connectivity` 的 `state`、`settled` 保持原义（外网中断、认证门户时仍是 online / 已就绪），另加 `ready` 作规则 7 的闸门。原因：旧应用只在 `settled` 时运行自己的探测，若改义，阶段 2 落地前内核判出中断反而让应用不再提示。阶段 2 的 `NetworkGate` 改读 `connectivity.ready`（旧内核没有时回退 `settled`）。
 - 应用重测入口：`POST /v1/network/check`（鉴权），触发认证复测、未证实时的直连探测，并在两分钟内允许出口按需检测；“活动页打开 / 守护需要”由阶段 2 的应用调用它表达，内核不另猜。
 - 名称表导出为 `resources/network-path.txt`（层、状态、来源、原因代码四段），Rust 契约测试核对；阶段 2 的 Swift 解码读同一文件。
-- 认证探测：`captive.apple.com/hotspot-detect.html`，用物理服务自己的 DNS 解析（门户常劫持解析，私网地址照用，Sluice 的 fake IP 不用），经物理网卡发明文 HTTP；跳转为 `network.captive_redirect`，非 Apple 正文或非 200 为 `network.captive_rewrite`；没有回应不算证据：外网未证实时退避重试，外网已证实则认证层视为正常（没看到门户）。门户之后有第一跳连通、外网疑似中断或请求重测时再测，间隔至少 10 秒。
+- 认证探测：`captive.apple.com/hotspot-detect.html`，用物理服务自己的 DNS 解析（门户常劫持解析，私网地址照用，Sluice 的 fake IP 不用），经物理网卡发明文 HTTP；跳转为 `network.captive_redirect`，非 Apple 正文或非 200 为 `network.captive_rewrite`；没有回应不算证据：外网未证实时退避重试，外网已证实或已确认中断则认证层视为正常（没看到门户；门户会自己回应明文 HTTP，确认中断后仍无回应就是外网的问题，2026-12-07）。门户之后有第一跳连通、外网疑似中断或请求重测时再测，间隔至少 10 秒。
 - 第一跳：TCP 在 `util::connect_tcp_addresses` 登记成功与失败（按主机名计目的地，限定到别的网卡的 DIRECT 不算；节点服务器连续两次网络层失败也算疑似，单节点配置只有这一个第一跳）；拒绝与复位算连通；疑似中断（30 秒内两个目的地）后的确认探测至少间隔 15 秒，直连站点大量被挡的网络不会变成连续探测。UDP 经同一入口 `util::note_udp_reply` 登记首个回包：quinn 自己收包、套接字层没有统一钩子，所以 QUIC 节点（Hysteria、Hysteria2、TUIC、juicity、MASQUE/H3）与 DoQ、DoH3 在握手完成处登记（握手完成即对端已回包），直连 UDP 转发、Snell 的 QUIC 转发与 DNS 明文查询在首次收到对端数据处登记；UDP 没有回包不算失败。源码检查要求每个打开 UDP 第一跳的文件都登记。
 - 出口层：兜底节点最近连续两次节点阶段失败为失败，最新一次成功即正常，只有一次失败且之前无样本为未知；早于本代次的样本不算；DIRECT 作正常（外网层已覆盖），REJECT 与负载均衡为未知。按需检测经 `Checker` 的同一限频（每目标一分钟），结果五分钟内、同一节点且节点定义指纹相同（整行定义的哈希，`Router::node_fingerprint`；重载换了同名节点的服务器或参数即作废，`Checker` 的缓存键也带指纹）时代替空闲的被动证据，不写入 K1。
 - 链路、外网失败时出口层显示未知（不判）；认证失败时外网层显示未知（门户放行握手，证明不了外网）。
@@ -188,7 +189,7 @@
 - 解码：`CoreNetworkPath`（`API.swift`）读 `/v1/status` 的 `path`、`connectivity` 事件的 `path`（`CoreConnectivityEvent`）与 `POST /v1/network/check` 的回答（`APIClient.checkNetwork`）；`CoreConnectivity` 加 `ready`。新内核多出的层名、状态名、来源名、原因代码一律解成“未知”，不当失败，也不让整个状态读不出来。契约测试 `NetworkPathTests.testThePathTablesMatchTheCoreContract` 逐段、按顺序核对 `resources/network-path.txt`（删一行已确认会报错）。应用不重算裁决，只读内核的 `verdict`。
 - 唯一呈现模型：`NetworkVerdictPresentation`（`NetworkVerdictPresentation.swift`），入口 `Core.networkVerdict`。由裁决生成结论（`title`）、出口的节点与原因（`exitDetail`）、各层证据（`evidence`、依据 `basis`）、来源（`originText`）、严重度（`severity`：正常 / 确认中 / 等待联网 / 出口异常）、`networkDown`（只有第 1–3 层失败）、守护与侧栏用语（`waitingTitle`：等待联网 / 需要网页认证 / 外网不通）、活动页信号字（`signal`）。内核停止只给链路，来源“系统报告，Sluice 未运行”；旧内核只给链路，来源“内核版本较旧，只报告链路”；内核运行而无任何网络读数时“系统报告，内核未提供网络状态”。英文已加。
 - `NetworkHealth.phase` 在内核运行时只由裁决决定：第 1 层失败为 disconnected，第 2、3 层失败为 unavailable，出口失败为 available（节点问题不算网络），确认中在断网之后为 recovering、否则为 checking；旧内核按 `connectivity.state`，没有 `connectivity` 时按 NWPath。应用的 HTTP 探测只在内核不运行时跑（阶段 3 删除）；内核运行时周期任务只重读 `/v1/status`。`NetworkHealth.title` 的五句旧文案没改，所以通知与各页文字本阶段不变；变化只在于出口失败不再显示成“无法联网”、不再发 `app.network_offline`。
-- 恢复：`checkNetworkHealth` 与任何检测结果都不再调用 `networkEnvironmentChanged`；接管恢复只在内核代次变化时（`Core.networkGenerationChanged`，同一控制代次内代次变大才算）。网络或出口在同一代次内恢复时只请守护复检（`Core.networkRecovered`），不碰接管。源码检查 `testTakeoverRecoveryFollowsTheGenerationInOnePlace` 要求 `NetworkHealth.swift` 只在 `networkGenerationChanged` 里调用它（放回旧写法已确认报错）。“重新检测”在内核运行时改为 `POST /v1/network/check`。
+- 恢复：`checkNetworkHealth` 与任何检测结果都不再调用 `networkEnvironmentChanged`；接管恢复只在内核代次变化时（`Core.networkGenerationChanged`，同一控制代次内代次变大才算）。网络或出口在同一代次内恢复时只请守护复检（`Core.networkRecovered`），不碰接管。源码检查 `testTakeoverRecoveryFollowsTheGenerationInOnePlace` 要求 `NetworkReading.swift`（原 NetworkHealth.swift） 只在 `networkGenerationChanged` 里调用它（放回旧写法已确认报错）。“重新检测”在内核运行时改为 `POST /v1/network/check`。
 - 后台闸门：`networkReadyForBackground` 读 `connectivity.ready`，旧内核回退 `settled`（`Core.coreAllowsBackground`）。
 - 偏离：出口失败的“节点问题”提示没有新增，仍由守护总览的失败节点与 K4 目标行表达（`EgressGuard.swift:1481` 在不需要关注网络时把失败节点算作问题，这条现在会因出口失败而成立）；阶段 2b 在活动页用 `severity == .exitProblem` 显示出口异常。认证网络本阶段仍发同一条“已连接网络，但暂时无法联网”通知（标题来自旧 `NetworkHealth.title`），单独的“需要网页认证”通知随 2b 改文案时加。
 
@@ -200,20 +201,27 @@
 | ~~活动页依据 `ActivityOverview.swift:111`~~ 已做 | — | `basis`，“已联网，没有待处理的问题”只在全部正常时 |
 | ~~活动页信号块~~ 已删 | — | 信号块早已不在页面上（`activityNetworkSignal`、`Phase.signal` 与模型的 `signal` 是死代码，一并删除）；线路与出口组按裁决：第 1–3 层出口“—”加 `waitingTitle`、节点不着色，出口失败节点红色加原因（`ExitRouteCard`） |
 | ~~通知列表“当前”项 `AppEvents.swift:368-374`~~ 已做（2026-12-07，待用户看对比） | — | 条件 `networkDown`；标题 `title`；说明 `basis`；“重新检测”只在内核裁决且有链路时出现 |
-| ~~通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkHealth.swift` `publishNetworkChange`~~ 已做（2026-12-07，待用户看对比） | — | 以 `networkDown` 判定，标题 `title`（认证网络即“需要网页认证”），说明 `basis`，字段“出口守护：未验证的连接继续暂停”；“网络已恢复”只在 `networkWorks`（正常、出口失败、仅链路已连接），确认中不发 |
+| ~~通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkReading.swift`（原 NetworkHealth.swift） `publishNetworkChange`~~ 已做（2026-12-07，待用户看对比） | — | 以 `networkDown` 判定，标题 `title`（认证网络即“需要网页认证”），说明 `basis`，字段“出口守护：未验证的连接继续暂停”；“网络已恢复”只在 `networkWorks`（正常、出口失败、仅链路已连接），确认中不发 |
 | ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行”（用户 2026-12-06） |
-| 守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518` | `needsAttention` | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
-| 守护复检前提 `EgressGuard.swift:1201` | `!needsAttention` | `!networkDown`（确认中可以复检时再定） |
-| 守护拦截记录 `EgressGuardView.swift:587、653、784` | `needsAttention`，“等待联网，未验证的连接继续暂停” | `networkDown`；文字用 `waitingTitle` |
-| 桌面卡片 `DesktopCards.swift:480、509-510、523、554` | 同上 | 同上 |
-| `NetworkHealth.title` 与 `Phase` | 各页的旧来源 | 各页改完后删除 `title`，`Phase` 只留通知判定所需或并入模型（阶段 3 连同探测一起删） |
+| ~~守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518`~~ 已做（2026-12-07） | — | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
+| ~~守护复检前提 `EgressGuard.swift:1201`~~ 已做（2026-12-07，`networkChangedForGuard`） | — | `!networkDown`；确认中照常复检，理由见下方“2b 收尾” |
+| ~~守护拦截记录 `EgressGuardView.swift:587、653、784`~~ 已做（2026-12-07） | — | `networkDown`；文字用 `waitingTitle` |
+| ~~桌面卡片 `DesktopCards.swift:480、509-510、523、554`~~ 已做（2026-12-07） | — | 同上 |
+| ~~`NetworkHealth.title` 与 `Phase`~~ 已删（2026-12-07） | — | 整个 `NetworkHealth` 删除，见下方“2b 收尾” |
+
+**2b 收尾（2026-12-07，删除应用的旧网络阶段）**：
+
+- 删除 `NetworkHealth`（`Phase`、`title`、`needsAttention`、`physicalPath`、`receive(core:)`、`coreStopped`、`CoreReading`），文件改名 `NetworkReading.swift`（只放 `Core` 对内核读数的接收与通知）。应用只留两项自己的事实，都在 `Core`：`linkUp`（链路：没有内核读数时是系统报告 NWPath，内核报告网络时是内核最近的链路层，内核停止后留下它最后看到的链路；只是链路，结论仍是 `networkVerdict`）和 `networkWasDown`（第 1–3 层失败以来网络还没恢复：确认中保持，`networkWorks` 时清除；它恢复时请守护复检，代替旧的 `recovering`）。另记 `systemLink`：NWPath 的链路报告在内核运行时也照记，内核停止时由它重置 `linkUp`，不留内核最后一次的旧链路（评审发现，原 `physicalConnected` 同样会过时）。同名的旧字段一并改名：`networkHealthSleeping`→`networkSleeping`、`networkHealthChecking`→`networkChecking`、`networkHealthAnnounced`→`networkNoticeOut`、`checkNetworkHealth`→`recheckNetwork`。
+- 守护换网复检（`networkChangedForGuard`）的前提改为 `!networkVerdict.networkDown`。确认中照常复检，查过内核：守护检测（`guard.rs` `check`）以 `netstate::Attempt` 开始，网络在检测开始或结束时未稳定（`settled`：第 1–3 层有失败、网页认证未答复且连接不足 `SETTLE` 60 秒、换了代次）时失败不记录、出口保持原样；成功是真实证据，照记。确认超过 60 秒仍无结论时内核自己也视为稳定（后台工作同样放行），守护按同一标准。断网之后网络恢复（`networkWasDown` 到 `networkWorks`）再复检一次；没有断网前科的换网只复检这一次，被丢弃的失败由内核守护检测循环在网络就绪（`netstate::ready`）后按 `recheck` 间隔重测。旧内核（只有 `connectivity`）的 `connected` 现在算网络可用（`networkWorks`），恢复复检比原来的 `online` 早一步，影响只在旧内核。旧代码在没有断网前科的确认中（`checking`）本来就复检，只在断网后的确认中（`recovering`）跳过，改后两者一致。
+- 换网后的守护复检通知（2026-12-07 虚拟机发现）：发过网络通知的断网之后换了新网络（代次变化），守护复检不再自报“网络已变化，正在复查守护出口”，等网络恢复时由“网络已恢复，正在重新验证守护出口”一条说；没发过通知时照旧自报。判断在 `networkGenerationChanged`（`announce = !networkNoticeOut`），`testANewNetworkAfterAnAnnouncedOutageLeavesTheRecheckToTheRecoveryNotice`。
+- 自动检查 `NetworkVerdictOwnerTests.testTheOldPhaseIsGone`：`apps/macos/Sources`、`apps/macos/Tests`、`scripts`、`resources`、`src` 中不出现 `networkHealth`/`NetworkHealth`（含以它开头的名字）、`physicalPath(`、`coreStopped(`、`CoreReading`。临时在 `EgressGuard.swift` 放回一行注释、在 `network_inventory.py` 放回旧登记，两处都报出；编译器另会拦下代码里的旧字段。
 
 **阶段 3 实现记录（2026-12-05，删除应用旧探测）**：
 
 - 删除：`NetworkHealthProbe`（三个检测网址、经 Sluice 监听的 `URLSession`）、周期任务 `startNetworkHealthMonitoring` / `pollNetworkHealth` / `stopNetworkHealthMonitoring` 与 `networkHealthTask`、`networkHealthProxy`、`networkHealthEligible`、`ConnectivityContext`、`networkHealthRevision`、`invalidateNetworkHealth` 及其三处调用、`NetworkHealth` 的 `failures`、`receive(success:)`、`beginCheck`、`invalidateEvidence`。周期任务在内核运行时只做的“重读 `/v1/status`”由已有的 `Core.poll`（每两拍 `refreshCoreNetwork`）承担，不另留。应用里不再有网络健康类 HTTP 请求。
 - 停机：没有内核时 `phase` 只是 NWPath 链路（连上即“网络可用”，断开即“网络已断开”，不再有等探测的“恢复中”），呈现模型标“系统报告，Sluice 未运行”。原先停机复位藏在探测循环里（`checkNetworkHealth` 发现内核不在才清读数），现在由 `Core.state` 离开 `.running` 时的唯一入口 `Core.coreLeftRunning` 清掉内核读数；因内核读数发出的网络通知在停机后撤下，不补“网络已恢复”（什么也没恢复，只是不再由 Sluice 判断）。“重新检测”没有内核时什么也不做（按钮本来只在链路正常而需要关注时出现，停机后不会出现）。后台闸门停机时不变：NWPath 加唤醒后 10 秒。
 - NWPath 后备的判断“内核在报告网络”收成 `Core.coreOwnsTheNetwork`，`SluiceApp.swift` 只读它。
-- 自动检查 `NetworkVerdictOwnerTests`（扫描 `apps/macos/Sources` 全部目标）：不出现网络健康类地址（generate_204、hotspot-detect、success.html、cp.cloudflare.com、www.gstatic.com、connectivitycheck 等）或名为网络探测、Reachability 的代码，只放过三处策略组测速地址（DIRECT 的 `directProbeURL`、新建分组默认值、编辑器占位，都是内核经节点测节点用的配置值）；`NWPathMonitor(` 全仓只在 `SluiceApp.swift` 一处；`corePath`、`coreConnectivity`、`CoreNetworkPath`、层报告与裁决字段只在 `API.swift`、`NetworkVerdictPresentation.swift`、`NetworkHealth.swift` 出现（`Core.swift` 只许两行声明）。三条各临时放回旧写法（探测类型与地址、第二个 `NWPathMonitor`、`SluiceApp.swift` 原来的 `coreConnectivity != nil`）均报错。
+- 自动检查 `NetworkVerdictOwnerTests`（扫描 `apps/macos/Sources` 全部目标）：不出现网络健康类地址（generate_204、hotspot-detect、success.html、cp.cloudflare.com、www.gstatic.com、connectivitycheck 等）或名为网络探测、Reachability 的代码，只放过三处策略组测速地址（DIRECT 的 `directProbeURL`、新建分组默认值、编辑器占位，都是内核经节点测节点用的配置值）；`NWPathMonitor(` 全仓只在 `SluiceApp.swift` 一处；`corePath`、`coreConnectivity`、`CoreNetworkPath`、层报告与裁决字段只在 `API.swift`、`NetworkVerdictPresentation.swift`、`NetworkReading.swift`（原 NetworkHealth.swift） 出现（`Core.swift` 只许两行声明）。三条各临时放回旧写法（探测类型与地址、第二个 `NWPathMonitor`、`SluiceApp.swift` 原来的 `coreConnectivity != nil`）均报错。
 - 偏离：设计写阶段 3 删 `NetworkHealth.title` 与 `Phase`，但页面仍读它们（2b 随界面迁移逐页改），本阶段不改页面文件，所以保留；2b 最后一页改完时删。`design-system.md` 9.4 状态表同样随 2b 改。
 
 ### 认证网络与系统 DNS（2026-12-05，L3）

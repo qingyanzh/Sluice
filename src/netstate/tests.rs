@@ -452,6 +452,31 @@ fn every_proxied_connection_failing_is_found_through_the_node_servers_first_hops
 }
 
 #[test]
+fn an_outage_where_the_login_check_never_answered_is_the_internet_down() {
+    // The login check gets no answer on this network (its address blocked, or silent): proven by
+    // a first hop, the login layer reads fine; once the upstream goes, the conclusion is the
+    // internet's, never a login check that stays unconfirmed for good (found in the test VM).
+    let t = Instant::now();
+    let mut m = connected(t);
+    let g = m.generation;
+    m.captive_answered(g, CaptiveAnswer::Silent, t);
+    m.observe_success(t, Source::OwnConnection);
+    assert_eq!(verdict(&m, t), FINE);
+    m.observe_lost("a.example", false, at(t, 1));
+    m.observe_lost("b.example", false, at(t, 1));
+    m.due(at(t, 1), false);
+    m.probed(g, false, at(t, 2));
+    assert_eq!(verdict(&m, at(t, 2)), concluded(Layer::Internet, FAILED));
+    assert!(m.observe_success(at(t, 5), Source::OwnConnection));
+    assert_eq!(verdict(&m, at(t, 5)), FINE);
+    // Never proven, no outage: the silent check stays unknown (a login page may be hiding).
+    let mut fresh = connected(t);
+    let g = fresh.generation;
+    fresh.captive_answered(g, CaptiveAnswer::Silent, t);
+    assert_eq!(verdict(&fresh, t).state, LayerState::Unknown);
+}
+
+#[test]
 fn an_outage_ends_with_any_first_hop_and_keeps_probing_until_then() {
     let t = Instant::now();
     let mut m = online(t);

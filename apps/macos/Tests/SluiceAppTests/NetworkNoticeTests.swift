@@ -1,19 +1,21 @@
 import XCTest
 @testable import SluiceApp
 
-/// Without a core the app has no network verdict of its own (design decision 3): the phase is
-/// the system's link report and nothing else. The core's verdict is tested in `NetworkPathTests`.
-final class NetworkHealthTests: XCTestCase {
-    func testWithoutACoreThePhaseIsTheLinkAlone() {
-        var health = NetworkHealth()
-        XCTAssertEqual(health.phase, .unknown)
-        health.physicalPath(true)
-        XCTAssertEqual(health.phase, .available)
-        XCTAssertFalse(health.needsAttention)
-        health.physicalPath(false)
-        XCTAssertEqual(health.phase, .disconnected)
-        health.physicalPath(true)
-        XCTAssertEqual(health.phase, .available, "nothing waits for a check the app no longer makes")
+/// Without a core the app has no network verdict of its own (design decision 3): the
+/// conclusion is the system's link report and nothing else. The core's verdict is tested in
+/// `NetworkPathTests`.
+final class NetworkNoticeTests: XCTestCase {
+    @MainActor func testWithoutACoreTheConclusionIsTheLinkAlone() async throws {
+        try await withCore { core in
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkUnknown)
+            core.physicalNetworkAvailabilityChanged(true)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected)
+            XCTAssertFalse(core.networkVerdict.networkDown)
+            core.physicalNetworkAvailabilityChanged(false)
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected)
+            core.physicalNetworkAvailabilityChanged(true)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected, "nothing waits for a check the app no longer makes")
+        }
     }
 
     func testUnusedInterfaceCannotDeclareWorkingNetworkDisconnected() {
@@ -31,7 +33,7 @@ final class NetworkHealthTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let config = root.appendingPathComponent("test.conf")
         try "[General]\nhttp-listen = 127.0.0.1:6152\n[Rule]\nFINAL,REJECT\n".write(to: config, atomically: true, encoding: .utf8)
-        let suite = "NetworkHealth.\(UUID().uuidString)"
+        let suite = "NetworkNotice.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.set(config.path, forKey: "configPath")
         defer {
@@ -64,11 +66,11 @@ final class NetworkHealthTests: XCTestCase {
             core.networkNoticeGraceOverride = 0.3
             core.physicalNetworkAvailabilityChanged(true)
             core.physicalNetworkAvailabilityChanged(false)
-            XCTAssertTrue(core.networkHealth.needsAttention)
+            XCTAssertTrue(core.networkVerdict.networkDown)
             core.physicalNetworkAvailabilityChanged(true)
-            XCTAssertEqual(core.networkHealth.phase, .available)
+            XCTAssertTrue(core.networkVerdict.networkWorks)
             try await Task.sleep(for: .milliseconds(500))
-            XCTAssertFalse(core.networkHealthAnnounced)
+            XCTAssertFalse(core.networkNoticeOut)
             XCTAssertTrue(core.events.items.filter { $0.notice.subject == "connectivity" }.isEmpty,
                           "a network back within the grace period (waking up) says nothing, neither lost nor restored")
         }
@@ -106,7 +108,7 @@ final class NetworkHealthTests: XCTestCase {
             core.physicalNetworkAvailabilityChanged(true)
             core.systemWillSleep()
             core.physicalNetworkAvailabilityChanged(false)
-            XCTAssertFalse(core.networkHealth.needsAttention)
+            XCTAssertFalse(core.networkVerdict.networkDown)
             let sleeping = await core.networkReadyForBackground()
             XCTAssertFalse(sleeping)
             XCTAssertTrue(core.events.items.filter { $0.key == "network.connectivity" }.isEmpty)

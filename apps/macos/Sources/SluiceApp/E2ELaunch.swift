@@ -9,6 +9,8 @@ import Foundation
 /// -SluiceE2EConfig /absolute/profile.conf uses that directory's real profiles.
 /// -SluiceE2EPane selects a pane/subpane (see `destinations`).
 /// -SluiceE2EReady /absolute/file.json reports a populated, positioned window.
+/// -SluiceE2ECards 1 shows the real desktop cards (`DesktopCards`), which attached runs leave
+/// out otherwise; their switches are read from UserDefaults.standard as usual.
 /// SLUICE_E2E_NODE_TESTS points to saved /v1/nodes/<name>/test responses, since
 /// GET snapshots expose health latency but not the detailed test response.
 struct E2ELaunch {
@@ -41,6 +43,7 @@ struct E2ELaunch {
     let destination: String
     let ready: URL
     let nodeTests: URL?
+    var showsCards = false
     let preferenceDomain = "dev.sluice.e2e.\(UUID().uuidString)"
     var pane: Pane { Self.destinations[destination]! }
 
@@ -61,7 +64,8 @@ struct E2ELaunch {
               let ready = value("-SluiceE2EReady"), ready.hasPrefix("/") else { return nil }
         return Self(host: host, port: port, config: URL(fileURLWithPath: config), destination: destination,
                     ready: URL(fileURLWithPath: ready),
-                    nodeTests: environment["SLUICE_E2E_NODE_TESTS"].map { URL(fileURLWithPath: $0) })
+                    nodeTests: environment["SLUICE_E2E_NODE_TESTS"].map { URL(fileURLWithPath: $0) },
+                    showsCards: value("-SluiceE2ECards") == "1")
     }
 
     /// Domains of earlier runs. A run cannot reliably remove its own: cfprefsd writes the

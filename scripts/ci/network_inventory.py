@@ -55,7 +55,7 @@ OWNERS={
  'src/ruleset.rs':('Router.Maintenance/RuleSet','refresh future bound to active router maintenance; retired configuration cannot publish old resource problems'),
  'apps/macos/Sources/SluiceHelper/':('Helper','authenticated owner; checked core identity; proxy lease and kill-switch policy; restore journals'),
  'apps/macos/Sources/SluiceApp/Core':('Core','control/config generation; takeover state machine; background requests use NetworkGate'),
- 'apps/macos/Sources/SluiceApp/NetworkHealth.swift':('Core.NetworkHealth','real-app opt-in; control/config/network evidence; cancel on stop/sleep'),
+ 'apps/macos/Sources/SluiceApp/NetworkReading.swift':('Core.NetworkReading','core verdict reading and link fallback only; control/network generation; notice task cancelled on stop/sleep'),
  'apps/macos/Sources/SluiceApp/System.swift':('SystemProxy/runTool','proxy status/startup fallback; writes delegated to Helper; command cancellation propagates to child with TERM/KILL and reap'),
  'apps/macos/Sources/SluiceApp/TakeoverKeeper.swift':('Core.TakeoverKeeper','claimed proxy only; paced restoration; user controls release'),
  'apps/macos/Sources/SluiceApp/SluiceApp.swift':('AppDelegate','real app only; NWPath startup/old-core fallback; monitors cancelled at termination'),

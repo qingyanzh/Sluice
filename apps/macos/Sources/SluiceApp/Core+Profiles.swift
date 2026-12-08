@@ -945,8 +945,9 @@ extension Core {
             updateCatalogMeasurements()
             savePresentation(); scheduleAutomaticLatencyTests()
             catalogError = catalog.warnings.flatMap { $0.isEmpty ? nil : $0.joined(separator: "\n") }
+            catalogProblems = catalog.problems ?? []
         } catch {
-            if configPath == path, catalogRevision == revision { catalogError = error.localizedDescription }
+            if configPath == path, catalogRevision == revision { catalogError = error.localizedDescription; catalogProblems = [] }
         }
     }
 

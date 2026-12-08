@@ -145,7 +145,7 @@ extension Core {
     /// it nor pop up an error. `systemDidWake` checks it is still in charge.
     func systemWillSleep() {
         guard !systemSleeping else { return }
-        networkHealthSleeping = true
+        networkSleeping = true
         networkNoticeTask?.cancel(); networkNoticeTask = nil
         systemSleeping = true
         proxyBeforeSleep = systemProxyOn
@@ -168,7 +168,7 @@ extension Core {
     /// silently, retrying with backoff until the physical path is usable again. A changed
     /// network restarts enhanced mode through the path monitors, as at any other time.
     func systemDidWake() {
-        networkHealthSleeping = false
+        networkSleeping = false
         lastWakeAt = Date()
         systemSleeping = false
         wakeRecoveryPending = true

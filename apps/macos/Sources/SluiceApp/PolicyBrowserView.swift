@@ -479,7 +479,7 @@ struct PolicyView: View {
             ContentUnavailableView {
                 Label(L("无法读取策略组"), systemImage: "exclamationmark.triangle")
             } description: {
-                Text(verbatim: NoticeCatalog.explain(failure).title)
+                Text(verbatim: core.catalogFailureText(failure))
             } actions: {
                 Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
             }
@@ -520,7 +520,7 @@ struct PolicyView: View {
                 Text(L("正在读取策略组"))
             } else if let failure = core.catalogError, total > 0 {
                 Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
-                Text(verbatim: NoticeCatalog.explain(failure).title).lineLimit(1).appHelp(failure)
+                Text(verbatim: core.catalogFailureText(failure)).lineLimit(1).appHelp(failure)
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit().lineLimit(1)
