@@ -78,6 +78,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
             "SluiceApp/IPInfoView.swift",                     // activity: default route and exits
             "SluiceApp/EgressGuardPresentation.swift",        // guard: conclusion and badges (2026-12-07)
             "SluiceApp/EgressGuardView.swift",                // guard: page and block feed
+            "SluiceApp/DesktopCards.swift",                   // desktop guard card (2026-12-07)
         ]
         // The guard's own conclusion about its allowed exits (owner: the guard's status), not
         // the network's exit layer.

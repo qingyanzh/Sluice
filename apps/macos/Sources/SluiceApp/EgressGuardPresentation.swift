@@ -48,10 +48,10 @@ import SwiftUI
     }
 
     /// One guard's state in two words, and its colour.
-    /// Until the desktop card reads the verdict: its old flag stands for a disconnected network.
-    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date(), networkUnavailable: Bool) -> (String, Color) {
-        badge(status, running: running, checking: checking, error: error, now: now,
-              network: networkUnavailable ? .init(conclusion: .disconnected, origin: .core, evidence: [], exitNode: nil, exitReason: nil) : .allFine)
+    /// The guard's line while layers 1–3 fail: the verdict's short title and what the guard does
+    /// meanwhile. The page's block feed and the desktop card both say it from here.
+    static func pausedLine(_ waiting: String) -> String {
+        String(format: L("%@，未验证的连接继续暂停"), waiting)
     }
 
     /// `network` is the owner's verdict; only layers 1–3 hold unverified connections.

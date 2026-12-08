@@ -2,7 +2,14 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
-## 2026-12-07：网络裁决 2b：出口守护页读裁决（界面小档，待用户看对比）
+## 2026-12-07：网络裁决 2b：桌面卡片（界面小档，用户 12-07 确认，已合入）
+
+- **改动**：`DesktopCards.swift` 守护卡没有拦截时的那一行（中尺寸底行、大尺寸“最近拦截”为空时）和传给服务状态词的“网络不通”标志改读 `Core.networkVerdict`：第 1–3 层写裁决短句（与侧栏同一句 `waitingTitle`）加“，未验证的连接继续暂停”，句子只在 `GuardDesktopCard.quietLine` 生成；出口异常、确认中不再写“等待联网”。卡片标题、副行、状态词来自共用的 `EgressGuardPresentation`，归守护页改，本次未动。`DesktopCards.swift` 加进 `testMovedPagesReadOnlyTheVerdict`（临时放回一处 `networkHealth` 确认能报出）。
+- **验证到**：`swift build`；`DesktopCardsTests|NetworkVerdictOwnerTests` 10 项通过，新测试覆盖断网、网页认证、外网不通、出口异常、确认中。改前改后文字对照在 `experiments/verdict-desktop-card/compare/states.md`；`review.py` 无快照覆盖，以单元测试和对照表 accept。
+- **没验证**：整卡五态图（标题要内核运行，测试里做不到）、真实窗口与虚拟机截图、英文。守护页标题仍读旧判断时，网页认证下卡片标题“等待联网”与底行“需要网页认证”会不一致，守护页改完才一致；`EgressGuardView.swift:784` 仍是旧句，可改用 `quietLine`。
+- **合并时（协调会话）**：卡片的服务状态词改用守护页的 `badge(network:)`，删掉旧转接；“<裁决短句>，未验证的连接继续暂停”收成 `EgressGuardPresentation.pausedLine`，守护页与卡片共用；英文去重并删旧整句。`DesktopCardsTests|NetworkVerdictOwnerTests|EgressGuard|GuardVerdict|NetworkHealthTests|LocalizationTests` 50 项通过。
+
+## 2026-12-07：网络裁决 2b：出口守护页读裁决（界面小档，用户 12-07 确认，已合入）
 
 - **改动**：`EgressGuardPresentation` 移到自己的文件，总状态、服务徽标、拦截记录行改读 `Core.networkVerdict`：只有第 1–3 层让守护“暂停未验证的连接”，标题用裁决的 `waitingTitle`（等待联网／需要网页认证／外网不通）；出口层失败和确认中保留守护自己的状态。不改守护的拦截判定，换网重检任务（`EgressGuard.swift` `networkChangedForGuard`）仍读旧 `NetworkHealth`，留到删 `NetworkHealth` 时一起改。桌面卡片仍按旧标志调用，保留一个转接的 `badge(networkUnavailable:)`，卡片迁移时删。
 - **检查**：`testMovedPagesReadOnlyTheVerdict` 加入守护两个文件（守护自己的“出口异常”豁免）；临时放回一处 `networkHealth.needsAttention` 确认报出。`GuardVerdictTests` 覆盖五种状态的总状态与徽标。

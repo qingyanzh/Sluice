@@ -784,7 +784,7 @@ struct BlockFeed: View {
     var body: some View {
         if networkUnavailable {
             HStack(spacing: 8) {
-                Text(String(format: L("%@，未验证的连接继续暂停"), waiting ?? "")).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(EgressGuardPresentation.pausedLine(waiting ?? "")).font(DS.footnote).foregroundStyle(DS.ink3)
                 Spacer(minLength: 4)
                 if blocks.contains(where: \.heldForConnectivity) {
                     Button(showConnectivityHistory ? "收起记录" : "查看记录") { showConnectivityHistory.toggle() }
