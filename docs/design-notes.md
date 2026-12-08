@@ -12,13 +12,13 @@
 - [节点、配置与资源](#节点配置与资源)
 - [协议与传输](#协议与传输)
 - [权限、数据与服务端](#权限数据与服务端)
-- [工程与验证](#工程与验证)
+- [测试隔离与内核杂项](#测试隔离与内核杂项)
 - [活动页的内核能力](#活动页的内核能力)
 <!-- /toc -->
 
 ## 网络与接管
 
-### 网络结论的归属：一条路径、五层、内核一个裁决（2026-12-05，L2 设计，方案已定，待用户确认后实现）
+### 网络结论的归属：一条路径、五层、内核一个裁决（2026-12-05，L2 设计）
 
 处理 `architecture.md` 7.2 “判定语义”一行。方案由主会话按用户授权从全局定下（下面“已定的决定”），本节只是设计，未改代码。`architecture.md` 第 3 节、6.1、7.2 的改动写在“拟改文字”里，确认后随实现一起改。前提：`netstate-monitor` 分支已合入（`netstate::spawn_monitor` 每个 runtime 一个监视任务，新任务开始时状态回到未知），本设计在它的结构上增加，不改监视任务的归属。
 
@@ -143,7 +143,7 @@
 **实现阶段**（每阶段单独验证、单独提交）
 
 1. 内核 `path`：在 netstate 加认证层（直连明文 HTTP 探测，每代次一次）、外网层回退（规则 4）、各层证据与裁决；出口层读 `stats::quality`，空闲且需要时经 `services::Checker` 按需检测；`netstate::ready` 按规则 7；`/v1/status` 加 `path`；`sysnet.rs` 换独立问题代码。
-2. 应用改为只显示：解码 `path`，`NetworkHealth.phase` 改为显示内核裁决；各页改读呈现模型（按 `engineering.md` 第 6 节一次一页，用户看前后对比）；守护“等待联网”只在第 1–3 层失败时出现，节点失败显示“出口异常”；`checkNetworkHealth` 不再调用 `Core.networkEnvironmentChanged`。
+2. 应用改为只显示：解码 `path`，`NetworkHealth.phase` 改为显示内核裁决；各页改读呈现模型；守护“等待联网”只在第 1–3 层失败时出现，节点失败显示“出口异常”；`checkNetworkHealth` 不再调用 `Core.networkEnvironmentChanged`。
 3. 删除旧探测：删 `NetworkHealthProbe` 与周期任务（`startNetworkHealthMonitoring`）、“重新检测”按钮改为请内核重测；内核不运行时只显示 NWPath 链路层；补自动检查；按上面的拟改文字改 `architecture.md` 与 `design-system.md`。
 
 **自动检查**（每条都临时放回旧写法，确认能报出）
@@ -197,12 +197,12 @@
 
 | 页面与位置 | 现在读的 | 改成 |
 | --- | --- | --- |
-| ~~活动页结论 `ActivityOverview.swift:46、59、84-88`~~ 已做（2026-12-06，`ActivitySummary.make`） | — | `Facts.network` 存 `NetworkVerdictPresentation`；第 1–3 层结论用 `waitingLine`（与侧栏 `ProfileStatus` 同一函数，停机时“已停止 · 等待联网”），橙色，依据 `basis`；出口失败红色“出口异常”，依据写节点与原因；确认中结论“正在确认联网”（灰）；依据措辞按 `design-system.md` 9.4“依据用语”，层名与来源在悬停（用户 12-06 第二轮） |
+| ~~活动页结论 `ActivityOverview.swift:46、59、84-88`~~ 已做（2026-12-06，`ActivitySummary.make`） | — | `Facts.network` 存 `NetworkVerdictPresentation`；第 1–3 层结论用 `waitingLine`（与侧栏 `ProfileStatus` 同一函数，停机时“已停止 · 等待联网”），橙色，依据 `basis`；出口失败红色“出口异常”，依据写节点与原因；确认中结论“正在确认联网”（灰）；依据措辞按 `design-system.md` 9.4“依据用语”，层名与来源在悬停 |
 | ~~活动页依据 `ActivityOverview.swift:111`~~ 已做 | — | `basis`，“已联网，没有待处理的问题”只在全部正常时 |
 | ~~活动页信号块~~ 已删 | — | 信号块早已不在页面上（`activityNetworkSignal`、`Phase.signal` 与模型的 `signal` 是死代码，一并删除）；线路与出口组按裁决：第 1–3 层出口“—”加 `waitingTitle`、节点不着色，出口失败节点红色加原因（`ExitRouteCard`） |
 | ~~通知列表“当前”项 `AppEvents.swift:368-374`~~ 已做（2026-12-07，待用户看对比） | — | 条件 `networkDown`；标题 `title`；说明 `basis`；“重新检测”只在内核裁决且有链路时出现 |
 | ~~通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkReading.swift`（原 NetworkHealth.swift） `publishNetworkChange`~~ 已做（2026-12-07，待用户看对比） | — | 以 `networkDown` 判定，标题 `title`（认证网络即“需要网页认证”），说明 `basis`，字段“出口守护：未验证的连接继续暂停”；“网络已恢复”只在 `networkWorks`（正常、出口失败、仅链路已连接），确认中不发 |
-| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行”（用户 2026-12-06） |
+| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行” |
 | ~~守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518`~~ 已做（2026-12-07） | — | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
 | ~~守护复检前提 `EgressGuard.swift:1201`~~ 已做（2026-12-07，`networkChangedForGuard`） | — | `!networkDown`；确认中照常复检，理由见下方“2b 收尾” |
 | ~~守护拦截记录 `EgressGuardView.swift:587、653、784`~~ 已做（2026-12-07） | — | `networkDown`；文字用 `waitingTitle` |
@@ -304,7 +304,7 @@
 
 ### IPv6 跟随网络：一个判定、双向原地切换（2026-11-30）
 
-- **问题的根源**：微信图片加载不出来修了四次（复盘见 `postmortems.md`）。
+- **问题的根源**：微信图片加载不出来修了四次。
   应用按 Mac 上有没有 IPv6 地址决定走不走 IPv6，微信还用自己的 HTTP DNS 取服务器地址，DNS 管不住它。
   增强模式给隧道配 `fdfe:dcba:9876::1` 并接管 IPv6，在真实网络没有可用 IPv6 时让 Mac 看起来“有 IPv6”；应用连 IPv6 被拒绝（ECONNREFUSED），把它当成服务器坏了，轮换下一台 IPv6 服务器而不回落 IPv4。
   三处各自判断 IPv6（启动看默认路由、直连看网卡地址、网络状态看路由器），只在启动时决定一次，之后只处理“没有 → 有”。
@@ -413,7 +413,7 @@
 
 ### 出口保护连续性与 Meta 账号覆盖（2026-11-30，L3）
 
-- **证据与根因**：本次只读核查和截图见 `dev-log.md`。`Ipv6Routes::enter` 在替换前撤旧路由，失败后清空保护；NE 提前提交 `ipv6Captured` 且失败无定期重试；升级正常退出可能解除 pf；STUN 判断只管识别成功的浏览器 UDP；Muse 预设只有两个域名，未覆盖账号中心。上海定位本身尚未取得对应登录源 IP，不作为这些缺口的复现结论。
+- **证据与根因**：`Ipv6Routes::enter` 在替换前撤旧路由，失败后清空保护；NE 提前提交 `ipv6Captured` 且失败无定期重试；升级正常退出可能解除 pf；STUN 判断只管识别成功的浏览器 UDP；Muse 预设只有两个域名，未覆盖账号中心。上海定位本身尚未取得对应登录源 IP，不作为这些缺口的复现结论。
 - **规则与归属**：IPv6 决定仍归 `ipv6net` / `Ipv6Routes`；替换受保护状态前先完整装上自己的 utun 上四条更具体的 `/2` 临时阻断路由，全部替换成功才撤临时阻断。
   替换失败保持阻断并重试，显式关闭和正常停止才清理。
   NE 的设置以完成回调成功为准，串行应用、代次隔离、每两秒复核，失败重试；开启 IPv6 防绕过时使用系统 `includeAllNetworks` 避免未带 IPv6 设置时绕过。
@@ -604,7 +604,7 @@
 
 ### 受保护的日志库（2026-12-05，L3）
 
-- **起因与证据**：用户 12-05 回退 2.1.9 后取日志，`~/Library/Logs/Sluice` 与 root 所有的 `/Library/Logs/Sluice` 都在 01:29:58 被整个删除后重建（两个目录的创建时间相同），只剩 40 分钟；删除者未查明，能删后者说明它有管理员权限。即便不被删，原上限按当天写入速度（约 2.3 MB/小时）也只够 Helper 约 9 小时、用户目录约 1 天。用户要求：至少保存 2–3 天，放在别人删不掉、只有 Sluice 自己删的地方。
+- **起因与证据**：12-05 回退 2.1.9 后取日志，`~/Library/Logs/Sluice` 与 root 所有的 `/Library/Logs/Sluice` 都在 01:29:58 被整个删除后重建（两个目录的创建时间相同），只剩 40 分钟；删除者未查明，能删后者说明它有管理员权限。即便不被删，原上限按当天写入速度（约 2.3 MB/小时）也只够 Helper 约 9 小时、用户目录约 1 天。要求：至少保存 2–3 天，放在别人删不掉、只有 Sluice 自己删的地方。
 - **规则（必须始终成立）**：①受保护的日志只由 Helper（root）写和删；②目录和当前文件为只可追加（`SF_APPEND`，`chflags sappnd`），归档为不可变（`SF_IMMUTABLE`，`chflags schg`），只有 root 能设和清：能新建和追加，不能删除、清空、改名，普通用户、清理工具、访达和不先清标记的 `sudo rm -rf` 都删不掉；Helper 删除时先撤下该文件与目录的标记，删完立即放回（`RotatingCoreLog.remove` 是唯一删除入口）。
   `SF_NOUNLINK`（`sunlnk`）macOS 并不执行：虚拟机实测带它的文件被 `sudo rm -rf` 直接删除，所以不用；③保留按时间：72 小时内的从不删除，超过 7 天的删除；7 天内总量超过 1 GB 时从最旧的删起，但仍不越过 72 小时；④当前文件到 10 MB 切出，压成 gzip 归档 `core-<UTC 时间>.log.gz`（`zcat` 可读），保留期判断只看归档名里的切出时间；⑤唯一的保留规则在 `LogVaultPolicy`（Helper），用户目录下的 `sluice.log` 只是工作副本，不承担保留。
 - **来源**：Helper 启动的内核（增强模式）由 Helper 直接接管输出（原有）；应用启动的内核（系统代理模式）和应用的事件日志由应用经 XPC `appendLog` 交给 Helper，写入各自的流（`core`、`events`）。没有安装 Helper 时只能留在用户目录，诊断信息如实标明“日志未受保护”。系统扩展（NE）路径不经 Helper，本轮不覆盖。
@@ -712,279 +712,7 @@
 没有真机跑过的地方：`initgroups` 在 Helper 的 launchd 环境里是否成功、pf 的 `group` 是否按套接字的有效组匹配、netops 的恢复是否在 Helper 10 秒的 SIGKILL 期限内完成（内核自己有 8 秒退出期限，netops 恢复只在内核没恢复时才做）。
 旧版 root 内核写进用户目录的缓存和配置按原有逻辑已归该用户所有（`resource_cache`、`reload` 的 `fchown`），降权内核应能照常读写，但没有在真机上逐一核对。
 
-## 工程与验证
-
-### 侧栏底层改用系统 List 的实验（2026-12-05，L2 实验，不改正式代码）
-
-回答 `design-system.md` 3.1 的风险：底层改成 `List(selection:)` + `.listStyle(.sidebar)` 后，第 7 节的侧栏样子（`2f16c95`：竖条加浮起底的选中、14 中等、行高 32、组标题、顶部配置块、底部固定的接管组和设置）能不能留住。程序在 `experiments/sidebar-list/`（独立 Swift 包，假页面，不碰网络和内核；用法见目录 README），截图在 `screenshots/`，对比图在 `compare/`。环境：macOS 27.2.1，Xcode 27.2，SDK 27.2。
-
-**试了什么**（每个接口都在本机 SDK 找到声明）
-
-| 做法 | 写法 |
-| --- | --- |
-| 1 纯系统（基准） | `Label` 行，系统选中 |
-| 2a 自绘，不动系统底 | 行内容照现在的 `SidebarRow`，`.background` 画 `SidebarSelection`；`listRowInsets`、`defaultMinListRowHeight = 0`、`scrollContentBackground(.hidden)` |
-| 2b 公开接口压系统底 | 2a 加 `.tint(.clear)`；`listItemTint` 只有 `fixed` / `preferred` / `monochrome` 三种颜色，没有“不画” |
-| 2c 关底层表格高亮 | 2a 加一个 `NSViewRepresentable`，在窗口视图树里找到侧栏背后的表格，设 `selectionHighlightStyle = .none`（AppKit 公开属性，`NSTableView.h`；但“侧栏背后是哪张表”靠 SwiftUI 的内部结构） |
-| 底部固定区 | `safeAreaInset(edge:)`、`safeAreaBar(edge:)`（26 起）、`VStack` 包住列表（现在的写法） |
-
-SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类）实现侧栏列表，`style` 为源列表，`selectionHighlightStyle` 初始是 1（源列表高亮）。SwiftUI 公开接口里没有关掉选中底的写法（`selectionDisabled` 是不让选，不是不画）。
-
-**结果**（“真实窗口”指用真实键盘鼠标在前台窗口里操作；“自测”指程序内合成按键事件经 `NSApp.sendEvent` 分发，并截窗口图）
-
-| 项 | 1 纯系统 | 2a / 2b | 2c |
-| --- | --- | --- | --- |
-| 选中样子与 `2f16c95` 一致 | 否（系统灰底、蓝色图标） | 否：系统灰底叠在自绘底外面，`.tint(.clear)` 不起作用 | 是，浅深色都与快照一致（`compare/variants-*.png`）；剩组间距多约 5 pt（系统组标题自带的上边距） |
-| 上下方向键 | 真实窗口通过，跳过组标题 | 自测通过 | 真实窗口通过 |
-| Tab / Shift-Tab | 自测：`nextValidKeyView` 是详情区文本框 | 同左 | 真实窗口通过：Tab 进文本框，Shift-Tab 回列表，方向键继续可用 |
-| ⌘ 数字 | 自测通过 | 自测通过 | 真实窗口 ⌘5 通过 |
-| 折叠与展开 | 悬停出现箭头，点击有系统动画 | 同 | 真实窗口通过 |
-| 从菜单跳进折叠组 | 见下“跳转的坑” | 同 | 修后真实窗口通过：展开、滚到、选中，之后方向键从这一行继续 |
-| 窗口失焦 | 系统把选中底变灰、文字和图标变淡 | — | 自绘选中不变（`compare/inactive.png`）；读 `appearsActive` 让竖条变灰，用户 12-05 选定变灰 |
-| VoiceOver 行名与选中 | Accessibility Inspector：单元格 `Selected = true` | 同 | 同；行内图标会被读成符号名（“Three Filled Connected Points…”），给图标加 `accessibilityHidden` 后读作“活动” |
-| 最窄 176 / 最宽 252 | 列表正常；底部开关的名字截成“系…” | 同 | 同（`compare/width.png`）；截断与列表无关，是现在 176 的最小宽度放不下“名字 + 迷你开关” |
-| 浅色 / 深色 | 通过 | 通过 | 通过 |
-| 减少透明度、增强对比度 | 未验证（要改本机系统设置） | 未验证 | 未验证 |
-
-**跳转的坑**：用代码选中一个不在当前滚动范围里的行（例如从菜单或 ⌘K 跳进刚展开的“高级”组，或窗口矮时选最后几页），绑定值变了，底层表格却没有选中行（`selectedRow = -1`），之后按方向键从第一行开始。四种做法都一样，和“先展开再选”的时机无关（同步、下一轮、等 0.35 秒、关动画都试过）；只取决于那一行有没有出现在可见范围内。在 `ScrollViewReader` 里随选中 `scrollTo` 这一行后，所有组合都正确（`selectedRow = 14`）。
-
-**底部固定区**（`compare/fixed-bottom.png`）：`safeAreaInset` 的固定区没有背景，列表内容从配置块和接管组底下透出来，文字叠在一起；`safeAreaBar` 有系统滚动边缘，但会在配置块下加一条分隔线、内容滚过时模糊，样子变了；`VStack`（现在的写法）样子不变，列表在固定区上沿直接截断，和现在一样。
-
-**推荐**：2c + `VStack` 固定区 + 选中时 `scrollTo` + 行内图标 `accessibilityHidden`。理由：它是唯一能原样保留第 7 节样子的做法，同时拿到系统的方向键导航、Tab 焦点顺序、折叠动画和辅助功能里的行与选中状态；改动只是一个属性，找不到表格时自动退回 2a，不会崩。不推荐 3.1 原来的后备方案（自己用 `NSOutlineView` 加 `NSTableRowView.drawSelection`）：要重写分组、折叠、拖宽和辅助功能，而这些 2c 已经从系统拿到。
-
-**风险与退出条件**
-
-- 2c 依赖“侧栏 `List` 背后是一张 `NSTableView`”。SwiftUI 换实现时会找不到表，样子退回 2a（系统底叠在自绘底外）。实现时加一项测试：主窗口侧栏能找到这张表且高亮为 `.none`，找不到即失败；每次升级 Xcode 或系统大版本跑一次。退出条件：SwiftUI 提供不画列表选中底的公开接口（例如列表选中样式），或用户改为接受系统选中底。
-- 自绘选中不跟随失焦，而系统侧栏失焦时会变灰；用户 12-05 定为竖条变灰、浮起底不变（上表“窗口失焦”）。
-- 行高写死 32、字号写死 14（第 7 节用户保留），所以“系统设置 → 外观 → 侧栏图标大小”不会改变这几行；3.1 原文把它列为系统负责的一项，实验后不成立（由代码推断，未在系统设置里切换验证）。
-- 第 6.3 节登记表要在实现时加一行：`selectionHighlightStyle = .none`，主窗口与设置窗口侧栏，理由与退出条件同上。
-
-**没验证**：减少透明度与增强对比度（要改本机系统设置）；VoiceOver 实际朗读（只用 Accessibility Inspector 看了属性）；“侧栏图标大小”三档；设置窗口侧栏；在 Sluice 主窗口里的真实效果（实验是独立程序，颜色和配置块照抄）。
-
-### 工程任务入口与篇幅检查（2026-12-05，L2）
-
-- **问题与证据**：进度文档 109 行却有 25,239 字节，旧检查只数行，未拦住一行 1,620 字符的交接及并存的过期状态。
-- **规则与归属**：执行规则只在 `engineering.md` 第 1 节，当前状态只在 `development.md`；不新增任务文件。任务卡必须有事项、负责人、范围、交付条件、验证、下一步。
-- **状态与切换**：缺任务卡或空字段须拒绝；合格卡通过；重复当前任务拒绝；超总字节或单行字符限制拒绝；修正后通过。执行完成、等待用户与等待环境由任务卡和待办如实记录，脚本不推断语义完成。
-- **副本与边界**：入口及文档地图引用工程流程；旧交接的 K1–K4 独有验证信息归入 `dev-log.md`，已定界面方向继续由 `design-system.md` 持有。无系统状态变更。
-- **整体文档检查补充**：扫描所有维护文档树（跳过构建目录和上游原文），地图覆盖模块与补丁说明；核对真实章节和 Markdown 链接/锚点、唯一标题与闭合代码围栏。代码块中的命令注释不当正文；历史引用不冒充当前状态。
-- **验证**：先补回归再加检查；新检查须实际拒绝旧进度文档，然后整理文档通过。测试与检查均为临时文件/只读扫描，不运行产品或网络测试。
-
-### 菜单栏状态菜单改由系统渲染：逐行盘点（2026-12-06，L1 界面）
-
-用户原话：“菜单栏状态菜单不要大改，主要是改成由系统渲染，其他好的地方设计出来由我排版。”结构、分组、顺序不改。
-
-**本机 SDK 核实（macOS 27.2 SDK，部署目标 14）**：`NSMenuItem` 的 title、image、state、keyEquivalent（含 `keyEquivalentModifierMask`）、submenu、attributedTitle、toolTip、`isAlternate` 都是 AppKit 初始就有；`NSParagraphStyle.tabStops` 10.0 起（实测系统菜单的 attributedTitle 认制表位，右对齐的值能成一列）；`NSMenuItem.sectionHeader(title:)` 14.0；`NSMenuItemBadge`（`updates/newItems/alerts(count:)`、`init(string:)`）14.0；`subtitle` 14.4（头文件注明：14 上与 attributedTitle 同用时不显示，15 起显示）；`NSMenu.presentationStyle`（palette）与 `selectionMode` 14.0；`preferredImageVisibility` 27.0，头文件注明 **27 起系统通常隐藏菜单项图标**，要始终显示须设 `.visible`；`NSStatusItem.expandedInterfaceDelegate` 27.0，只给不用 `NSMenu`、自己弹窗口的状态项，对菜单不适用，也不能据此去掉辅助程序（`apple-platform-report.md` 5.4）。
-
-**改前**：主菜单除分隔线外几乎每行都是自绘的 `MenuColumnView`：`MenuBarStatusItem.alignRightColumn` 把带快捷键的行、带子菜单的行、禁用的提示行都收进自绘行，标题、勾、快捷键（写成右列文字）、箭头、行高、选中底都由应用画；子菜单里的出站模式三项、节点选项也是。订阅、功能、切换配置三个子菜单的内容原本就是系统项。
-
-**逐行结论**（一类：直接换系统项；二类：能换，但丢掉某种表达；三类：系统表达不了，保留自绘）：
-
-| 行 | 内容 | 改前怎么画 | 结论 |
-| --- | --- | --- | --- |
-| 显示主窗口 | 标题，右列“⌘M” | 自绘 | 一类，已换。名称取新增的 `AppCommand.showMainWindow`；不带快捷键：⌘M 是系统“最小化”，且状态菜单的快捷键只在菜单开着时生效 |
-| 打开面板 | ⌥⌘R | 自绘 | 一类，已换，取 `AppCommand.openPanel` |
-| 出站模式 ▸ | 标题，右列蓝色“R”方块 | 自绘（`MenuModeBadge`） | 二类：标题与箭头系统能画，当前模式要用部件 A 表达；方块用强调色当徽标，6.4 不许 |
-| 出站模式子菜单三项 | 图标、名称、勾，右列 D/G/R 方块 | 自绘 | 一类，已换，取 `AppCommand.mode`（⌥⌘1–3）；丢掉 D/G/R 方块（与名称重复） |
-| “策略组”“进程与客户端”标题 | 与行同字号的灰字 | 自绘（原 sectionTitle，本次删除） | 一类，已换 `sectionHeader`：系统样式是小号灰字，不再与行同字号（部件 H） |
-| 每个策略组 ▸ | 组名，右列当前选择，行高 26 | 自绘 | 二类：右列值见部件 B；值的颜色已按 6.4 改为正文色（原来“拒绝”是红色） |
-| 策略组子菜单“测试延迟” | 点了菜单不关，原地显示“正在测试… / 测试完成 · 重新测试” | `MenuLatencyTestView` | 三类：系统菜单项选中即关菜单，没有原地显示进度的接口；换系统项要接受“点了关菜单”（部件 F） |
-| 节点选项（策略组、全局出口子菜单） | 左侧延迟彩点、名称、勾，右列彩色延迟胶囊 | 自绘（`MenuLatencyBadge`） | 二类：名称与勾系统能画，延迟见部件 C；彩点是图片，27 起默认被系统隐藏 |
-| 全局出口 ▸（全局模式） | 同策略组 | 自绘 | 二类，同上 |
-| “配置中没有策略组…” | 灰字提示 | 被收成自绘 | 一类，已换（系统禁用项） |
-| 订阅 ▸（“订阅 · 有更新”） | 标题 | 被收成自绘 | 一类，已换；“有更新”可换系统徽标（部件 G） |
-| 订阅子菜单 | 每个订阅的分组标题、用量一行、出错一行；全部更新；管理订阅… | 已是系统项 | 一类：用量与到期改经 `DisplayFormat`（1024 进位、“11月20日”、计数分千位），出错行颜色改经 `Verdict.problem`；“全部更新”改取 `AppCommand.updateSubscriptions`（“更新全部订阅” ⇧⌘U） |
-| 网络质量 | 名称，右列彩色延迟胶囊，点击测全部 | 自绘 | 二类，部件 D |
-| 进程与客户端（至多 5 行） | 应用图标、名称，右列速率 | 自绘 | 二类，部件 E：系统项能画图标，但 27 起要 `preferredImageVisibility = .visible` 才显示 |
-| “暂无活动连接” | 灰字 | 被收成自绘 | 一类，已换 |
-| 设置为系统代理、增强模式 | 勾，右列“⌘S”“⌘E” | 自绘 | 一类，已换，取 `AppCommand.systemProxy`（“系统代理” ⌥⌘S）、`enhancedMode`（⌥⌘E）：原写的 ⌘S、⌘E 与主菜单不一致 |
-| 拷贝终端代理命令 | 右列“⌘C” | 自绘 | 一类，已换，取新增的 `AppCommand.copyTerminalProxy`，不带快捷键（⌘C 是“拷贝”）；它还不在主菜单里（HIG 要求全部命令在主菜单，另记） |
-| 功能 ▸ | 标题 | 被收成自绘 | 一类，已换；子菜单原是系统项，名称、图标、快捷键改取 `AppCommand`：“查看请求”改称“最近请求”，策略、节点、规则、出口守护带 ⌘2–⌘5 |
-| 切换配置 ▸、重载配置、退出 | 右列“⌘R”“⌘Q” | 自绘 | 一类，已换，取 `AppCommand.switchProfile`、`reload`；退出是系统的 ⌘Q |
-
-**定稿**：2026-12-07 经过三轮：先选制表位右列（拼成完整菜单后值离箭头很远），再试“全部用徽标”和“状态写进标题”（徽标是数量用途；写进标题用户评“没有原来清楚”），最后定为：系统能无损表达的用系统，值在右侧成列的三类行用唯一的共用自绘行部件 `MenuColumnView`，左右缘和行高从系统行读（`MenuSystemRowMetrics`）。规则在 `design-system.md` 12.5，否决的写法在第 7 节，教训在 `postmortems.md`。核对时发现没有子菜单的值行（网络质量）停在箭头前那条线上，比快捷键和速率徽标左缩约 3.5 pt，改为对齐快捷键文字的实际右缘；文字框两侧留白按单元格尺寸减文字宽度算（4 pt，不是先前假设的 2 pt），箭头位置随之修正。虚拟机逐像素：自绘行与系统行标题首字同列（2912 px）；“超时”右端 3536 px，⌘R、⌘Q 3533–3534 px；自绘行与系统箭头左端同列（3520 px）。部件目录 `catalog/` 的程序是按 `22bb21e1` 的菜单库写的，之后的库已删去 `MenuModeBadge`、`MenuLatencyBadge`，不再能编译，图保留作记录。
-
-**混排的代价（改后实窗所见）**：系统行与留下的自绘行（出站模式、策略组、网络质量、进程）左缘差约 8 pt，自绘行自己定了 24 pt 的起点，系统行的起点随菜单里有没有勾、图标而变，所以无法用固定值对齐。这正是改前把整份菜单都收进自绘的原因。用户从部件目录选定二、三类行的写法后再拼；选系统写法的行越多，这个问题越少。
-
-**辅助程序要注意的两点**（实测发现，已修）：符号图标按名字传给辅助程序（`MenuSymbolItem`），传位图时 macOS 27 不隐藏，两边不一致；序列化不读系统项的读屏标签，读它会经 AppKit 旧接口“模拟打开”菜单、跑委托，菜单在辅助程序里被整份重建（`MenuBarBridgeTests.testSerializingDoesNotRunTheMenuDelegate`）。
-
-**部件目录**：`experiments/menubar-system/catalog/`（A–H 各一张，每个候选浅色、深色两张真实菜单截图：测试虚拟机里 `NSMenu.popUp` 弹出、键盘高亮一行后截屏；程序 `experiments/menubar-system/parts/`）。目录里观察到的系统行为：attributedTitle 里自己着色的文字在高亮行上不会被系统反白（判定色压在蓝底上，见 C2、C3）；`NSMenuItemBadge` 的文字不能着色；subtitle 会把行变成两行高。
-
-### 颜色含义与数字、时间格式的盘点（2026-12-05，L1 界面规范）
-
-- **问题与证据**：界面评审发现颜色有四套含义在打架（判定、策略动作、额度进度、强调色），数字和时间各页各写各的。下面是 12-05 主线代码的盘点（只读源码和本机快照基线，没有启动应用）。规则定在 `design-system.md` 6.4（颜色映射表）与 6.7（数字与时间的写法），自动检查是 `DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testNumbersAndDatesAreFormattedInOnePlace`；现有违反项登记在本节末的名单里，检查只拦新增。
-- **改法与顺序**：改动会改变显示，按 `engineering.md` 第 6 节先出前后对比、用户定了再逐页改；改到哪一页，就把那一页的行从名单里删掉或改小。共享部件先做：`Verdict` 的阈值函数（用量、到期、可用率）、策略动作改为正文色、不加符号（用户 12-05 否决了符号方案）、选中标记、格式化模块 `DisplayFormat`（新建在 `SluiceMenuKit`，应用和菜单栏共用）。
-
-#### 颜色：现状
-
-| 含义 | 现在的写法（文件 · 符号） | 与 6.4 |
-| --- | --- | --- |
-| 判定 | `ActivityOverview.swift` · `Verdict` 是唯一词表，但只有活动页和 `IPInfoView.swift` 用它；其余 50 多个文件直接写 `DS.ok`、`DS.warn`、`DS.fail`，并在视图里自己定阈值：`Subscriptions.swift` · `health`（已用超过 90% 注意、7 天内到期注意；12-07 收成纯函数 `SubscriptionHealth`，节点页分节标题同读）；`NodeQuality.swift` · `NodeQualityBadge`（可用率 95%、80%） | 不符合：判定在所有者，颜色经 `Verdict` |
-| 另立的状态色表 | `Components.swift` · `tone`（内核状态）；`SemanticColors.swift` · `LogLevel`；`AppEvents.swift` · `AppEventLevel`（信息级用强调色）；`MaintenanceSettingsView.swift` · `HelperSettingsCard`；`UpdateWindow.swift` · `UpdateView`；`GuardPrivacy.swift` · `udpTone` | 不符合：各自映射到 `Verdict` |
-| 把颜色当状态 | `EgressGuardPresentation.swift` · `protecting`（`tone == DS.ok`）；`DesktopCards.swift` · `AccountsDesktopCard`（`status.tone == DS.fail` 决定排版）；`ModuleList.swift` · `ModuleCard`；`Subscriptions.swift` · `SubscriptionCard`（`health.1 == DS.ok` 换成强调色图块） | 不符合：颜色是判定的结果，不反过来当判定 |
-| 策略动作 | 直连有三种颜色：`SemanticColors.swift` · `outbound` 青（请求表 `OutboundTag`、日志 `RoutingLog`、活动页），`ActivityView.swift` · `routeShares` 绿，`PolicyFlow.swift` · `PolicyFlowCanvas` 与图例绿；拒绝一律红，代理一律强调色蓝；`RuleSetsView.swift` · `RuleSetRow` 把策略名按动作上色 | 不符合：动作不着色、不加符号 |
-| 请求结果 | `DashboardRequests.swift` · `RequestStatusDot`；`RequestsTable.swift` · `sourceRow` 一个红点同时表示“被拒绝”和“失败”；`RequestInspector.swift` · `verdictLine` 把 `refused` 写成红色“已拒绝” | 不符合：拒绝是动作，失败才是异常 |
-| 用量条 | 三套阈值：`DesignSystem.swift` · `quotaTint`（剩余 40% 以上强调色蓝，以下红，越少越深，账号额度与订阅流量）；~~`NodeBrowser.swift` · `quota`（已用 90% 起橙，否则蓝）~~（12-07 改用共用 `QuotaBar`）；`NodeQuality.swift` · `NodeQualityDetail`（可用率绿、橙、红）。评审看到的“剩余 7% 红条，其余蓝条”来自 `quotaTint`，而同屏 `QuotaAlert.swift` · `QuotaAlertNotice` 把同一条额度判为“即将用完”（橙） | 不符合：一套阈值（用户 12-05 定颜色维持 `quotaTint`，其余两套收到它） |
-| 强调色，合规 | 系统控件的 `.tint(DS.accent)`；`SystemGlass.swift`；`DesignSystem.swift` · `InlineLinkStyle`、侧栏 `Views.swift` · `SidebarSelection`、各处选中勾号与单选、工具栏状态按钮 `Components.swift` · `PageStateButton` | 符合；散写的选中标记以后收进一个共享部件（6.7 第 8 条） |
-| 强调色当标签 | ~~策略页的“默认出口”~~（12-07 已删，用途列正文色）；`ProxyChainView.swift` · `ProxyChainEditor` 的序号；`AppEvents.swift` · `AppEventLevel` 信息级 | 不符合 |
-| 强调色当普通图标 | ~~节点页分组标题的文档图标~~（12-07 已删）；~~策略页全局出口选择器~~（12-07 已删，系统菜单）；`ExtensionsView.swift` · `AccountTool`；`License.swift` · `benefit`；`Subscriptions.swift` · `SubscriptionNoticeBanner` | 不符合 |
-| 强调色当胶囊、徽标、圆点 | ~~策略页出口链末端蓝底胶囊~~（12-07 已删）；`ProxyServicePage.swift` · `hero`（“网关模式”）；`EgressGuardView.swift` · `killSwitchBadge`（“已开启”“由系统隧道提供”）；`SettingsViews.swift` · `FeatureCard`；`AccountManagementComponents.swift` · `SavedAccountCard`（套餐“Plus”与当前账号徽标）；`MaintenanceSettingsView.swift` · `UpdateSettingsCard`；`UpdateWindow.swift` · `chip`；`ActivityView.swift` · `routeShares` | 不符合 |
-| 强调色当图表、描边、底色 | `TrafficStatsView.swift` · `rateChart`（应取 `DS.series`）；`DesignSystem.swift` · `CardSurface`、`TileButtonStyle`（悬停描边）；`Guide.swift` · `GuideRing`；`ProfileSwitcher.swift` · `ProfileBadge`（渐变底） | 不符合（`GuideRing` 是引导高亮，按焦点处理，可保留） |
-| 类别色 | `DesignSystem.swift` · `Hue`、`series`；`SemanticColors.swift` · `ruleType`（域名类直接写 `DS.accent`，与蓝宝石同值）；~~策略组类型色~~（12-07 改经 `DS.Hue`，`PolicyGroupKind.tint`） | 用法符合；取值改经 `DS.Hue.sapphire` |
-| 识别 | `Theme.swift` · `HeroTone`（账号卡片的服务品牌色） | 符合；`EgressGuardView.swift` · `hero` 按判定铺绿、红、橙整块底（`GuardHeroSurface`），不符合 |
-| 增删 | `ProfileHistory.swift` · `ChangeCount`、`DiffLine` 绿增红删，带 +/− | 6.4 的例外，保留 |
-| 设置值与计数借用判定色 | `QuotaAlert.swift` · `QuotaAlertEditor`（提醒线开启时橙字）；`RewriteView.swift` · `fact`（“开启”绿徽标）；`ProxyServicePage.swift` · `hero`（“需要认证”绿徽标）；`LANDevices.swift` · `LANDevicesSection`（连接数绿徽标） | 不符合 |
-
-#### 数字与时间：现状
-
-| 类别 | 现在的写法（文件 · 符号） | 与 6.7 |
-| --- | --- | --- |
-| 日期与时刻 | 大多数用 `.formatted(...)`，跟随系统区域而不是界面语言：系统区域是英文、界面是中文时，`AccountManagementComponents.swift` · `compactDate` 写出“更新于：11/20, 2:58 PM”。同一种日期有五种写法：“11/20, 2:58 PM”（`compactDate`）、“11 月 20 日”（`TokenUsage.swift` · `title`，自己拼字符串带空格）、“2026/11/20”（`Subscriptions.swift` · `expiry`）、“Nov 20, 2026”式（`License.swift` · `statusLine`；`MaintenanceSettingsView.swift` · `lastCheck`；`EgressGuardView.swift` · `BlockDetail`）、~~“11/20”（`NodeBrowser.swift` · `plan`）~~（12-07 改 `DisplayFormat.date`）。只有 `DesktopCards.swift` · `reset` 按界面语言设区域 | 不符合：一种写法、界面语言的区域 |
-| 时间戳列 | `CoreModels.swift` · `Connection`；`Core.swift` · `shortTime`；`EgressGuard.swift` · `GuardStatus` 各建一个 `HH:mm:ss`；`DashboardRequests.swift` · `clientAddress` 与 `RequestActions.swift` · `httpID` 用 `.formatted(time: .standard)`，英文区域下是“2:58:03 PM” | 前三处符合写法、但各建一个；后两处不符合 |
-| 相对时间 | ~~`IPInfoView.swift` · `addressRow`~~（12-08 改为 `DisplayFormat.moment`）；`ScriptsView.swift`（`Text(date, style: .relative)`，每秒跳动）；`Subscriptions.swift` · `relative`（`RelativeDateTimeFormatter`）；`AppEvents.swift` · `AppEventsView`（今天写时刻、否则写日期） | 四种写法，不符合 |
-| 时长 | `AccountManagementComponents.swift` · `SavedAccountQuota`（“1 小时 30 分钟后重置”，自拼带空格）；`DashboardRequests.swift` · `durationText`（中文界面写“12 s”“3 min 20 s”）；`TakeoverTransition.swift` · `format`（`%.1f`） | 不符合 |
-| 延迟 | `Latency.swift` · `latencyText`（没测写“未测试”，与 6.7 的“—”冲突）；`CoreModels.swift` · `ConnectionNote` 把没有读数写成“0 ms”（`ms ?? 0`）；`IPInfoView.swift`“测速 120 ms · 正常”符合 | 部分不符合 |
-| 字节与速率 | `Core.swift` · `formatBytes`（1024 进位，KB 起，小于 10 留一位；不足 0.05 KB 写成“0.0 KB”）；`Subscriptions.swift` · `bytes`（系统 `ByteCountFormatter` 二进制）；`UpdateWindow.swift` · `showUpdateFound`（系统 `ByteCountFormatter` 十进制）；`RateUnitFormatter.swift` 应用内 1024、菜单栏 1000 进位 | 三种进位与写法，不符合 |
-| 百分比 | 四舍五入：`AccountManagementComponents.swift` · `SavedAccountQuotaRow`（`%.0f%%`）；`DesktopCards.swift` · `QuotaLine`；`TokenUsageView.swift` · `summary`；`ActivityView.swift` · `routeShares`；向下取整：`QuotaAlert.swift` · `QuotaAlertNotice`；系统：`TrafficStatsView.swift` · `totalsTable`。剩余 7.6% 时卡片写 8%、提示写 7%，同一屏两份读数（第 7 节） | 不符合 |
-| 计数 | 本地化模板 `String(format: L("%lld 个…"))` 不分千位；`RuleSetsView.swift` · `RuleSetRow` 用 `.formatted()` 分千位 | 部分不符合 |
-| Token | `TokenUsage.swift` · `amount`（`%.2f`/`%.1f` 加 M、B、T，零写“0.00”“M”，评审看到的“0.00 M”） | 不符合 6.7 第 2 条 |
-| 版本号 | `Updater.swift` · `UpdateInfo` 从 `Bundle.main` 取“版本 (构建号) · 通道”。快照测试里 `Bundle.main` 是测试宿主（Xcode 27.2 工具链）而不是 Sluice，所以设置页快照显示“27.2 (25435)”；没有更新源时通道写“未配置”。打包的应用显示“2.1.8 (构建号) · 稳定版”（只读了代码，没有在打包应用里看） | 不符合：用户只看版本号；夹具读了所在机器的状态 |
-
-#### 颜色与格式的待整改名单
-
-`DesignTokenLintTests` 读这张表：每行是一个文件里还没整改的处数，检查只允许处数不增加；整改后处数变少，检查要求把这一行改小，整改完删行。“写法粗分”按每处的写法自动归类，只作整改时的线索，逐处以 6.4、6.7 为准。“机器格式”是文件名、日志戳这类不给人看的格式，按名单保留。
-
-| 检查 | 文件 | 处数 | 写法粗分：符号 |
-| --- | --- | --- | --- |
-| 判定色 | `AccountExtensionCard.swift` | 1 | 视图里判定 1：`AccountExtensionCard.body` |
-| 判定色 | `AccountManagementComponents.swift` | 3 | 视图里判定 3：`AccountRefreshButton.body`、`SavedAccountCard.body` |
-| 判定色 | `ActivityView.swift` | 1 | 视图里判定 1：`TrafficCard.routeShares` |
-| 判定色 | `AppEvents.swift` | 6 | 视图里判定 4、状态映射 2：`AppEventLevel.color`、`AppEventsButton.body`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
-| 判定色 | `ClaudeAccountsView.swift` | 2 | 提示与错误文字 2：`ClaudeAccountsView.body` |
-| 判定色 | `Components.swift` | 14 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StatusOrb.color`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
-| 判定色 | `ConfigView.swift` | 5 | 视图里判定 4、提示与错误文字 1：`ConfigView.body`、`DotLabelStyle.drawHashMarksAndLabels`、`ConfigEditor.updateNSView` |
-| 判定色 | `DNSView.swift` | 2 | 视图里判定 2：`DNSCacheView.body` |
-| 判定色 | `DesignSystem.swift` | 1 | 视图里判定 1：`ErrorText.body` |
-| 判定色 | `DesktopCards.swift` | 7 | 视图里判定 7：`AccountRowButton.body`、`AccountsDesktopCard.singleService`、`AccountsDesktopCard.column`、`AccountsDesktopCard.section`、`AccountsDesktopCard.codexSummary`、`AccountsDesktopCard.claudeSummary` |
-| 判定色 | `EgressGuardPresentation.swift` | 12 | 视图里判定 12：`EgressGuardPresentation`、`EgressGuardPresentation.overall`、`EgressGuardPresentation.badge` |
-| 判定色 | `EgressGuardView.swift` | 28 | 视图里判定 14、提示与错误文字 10、徽标 4：`EgressGuardView.body`、`EgressGuardView.hero`、`EgressGuardView.monitorTile`、`EgressGuardView.enhancedOnlyBadge`、`EgressGuardView.killSwitchBadge`、`EgressGuardView.dualStackNotice`、`EgressGuardView.exitRow`、`BlockFeed.detail`、`BlockDetail.body`、`EgressGuardEditor.exitsSection`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.footer` |
-| 判定色 | `ExtensionsView.swift` | 2 | 提示与错误文字 2：`ExtensionsView.codexContent`、`ExtensionsView.accountsSection` |
-| 判定色 | `ExternalNode.swift` | 1 | 提示与错误文字 1：`ExternalNodeForm.body` |
-| 判定色 | `GettingStarted.swift` | 1 | 视图里判定 1：`GettingStartedRows.body` |
-| 判定色 | `GuardPrivacy.swift` | 3 | 状态映射 3：`GuardStatus.udpTone` |
-| 判定色 | `Guide.swift` | 4 | 视图里判定 3、用量与阈值 1：`GuideWindow.body`、`GuideWindow.card` |
-| 判定色 | `HTTPExchange.swift` | 1 | 视图里判定 1：`ScriptExecutionDetails.body` |
-| 判定色 | `IPInfoView.swift` | 1 | 视图里判定 1：`IPAddressTile.body` |
-| 判定色 | `LANDevices.swift` | 1 | 徽标 1：`LANDevicesSection.content` |
-| 判定色 | `License.swift` | 8 | 视图里判定 5、状态映射 3：`AccountSettingsCard.body`、`AccountSettingsCard.signedIn`、`AccountSettingsCard.badge`、`AccountSignInView.body` |
-| 判定色 | `MaintenanceSettingsView.swift` | 8 | 状态映射 4、视图里判定 2、徽标 2：`HelperSettingsCard.tone`、`DiagnosticsSettingsCard.body`、`DiagnosticsSettingsCard.fileLabel`、`CoreCapabilitiesCard.body` |
-| 判定色 | `MitmSettings.swift` | 4 | 视图里判定 3、提示与错误文字 1：`MitmPopover.body`、`MitmPopover.certificateRow` |
-| 判定色 | `ModuleList.swift` | 6 | 视图里判定 6：`ModuleCard.state`、`ModuleCard.body` |
-| 判定色 | `NodeBrowser.swift` | 1 | 提示与错误文字 1：`NodeDetailSheet.body`（节点页 12-07 已改，剩详情弹框） |
-| 判定色 | `NodeLibraryViews.swift` | 3 | 视图里判定 3：`LibraryRemovalSheet.body` |
-| 判定色 | `NodePicker.swift` | 4 | 视图里判定 3、提示与错误文字 1：`ExitFinder.footer`、`ExitFinderResults.resultRow` |
-| 判定色 | `NodeQuality.swift` | 5 | 用量与阈值 5：`NodeQualityBadge.body`、`NodeQualityDetail.body` |
-| 判定色 | `PolicyFlow.swift` | 6 | 策略动作 6：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color`、`PolicyFlowCanvas.style` |
-| 判定色 | `PolicyGroupEditor.swift` | 3 | 提示与错误文字 2、徽标 1：`GroupConfigSheet.library`、`GroupConfigSheet.memberRow`、`GroupConfigSheet.footer` |
-| 判定色 | `ProblemNotice.swift` | 3 | 视图里判定 3：`ProblemNoticeView.header`、`ProblemNoticeView.remedy`、`ProblemNoticeView.details` |
-| 判定色 | `ProfileHistory.swift` | 4 | 视图里判定 4：`ChangeCount.body`、`DiffLine.body` |
-| 判定色 | `ProxyServicePage.swift` | 1 | 徽标 1：`ProxyServicePage.hero` |
-| 判定色 | `QuotaAlert.swift` | 3 | 视图里判定 3：`QuotaAlertNotice.body`、`QuotaAlertEditor.body` |
-| 判定色 | `Reports.swift` | 3 | 视图里判定 2、提示与错误文字 1：`ReportsSettingsCard.body`、`SendDiagnosticsSheet.body` |
-| 判定色 | `RewriteView.swift` | 3 | 视图里判定 2、徽标 1：`RewriteMitmSection.body`、`RewriteMitmSection.fact` |
-| 判定色 | `RuleSetsView.swift` | 1 | 视图里判定 1：`RuleSetRow.body` |
-| 判定色 | `ScriptsView.swift` | 1 | 提示与错误文字 1：`ScriptsView.body` |
-| 判定色 | `SemanticColors.swift` | 3 | 状态映射 2、策略动作 1：`Semantic.outbound`、`LogLevel.color` |
-| 判定色 | `SettingsViews.swift` | 2 | 视图里判定 2：`LoginItemCard.body`、`SettingsSectionContent.takeoverStatus` |
-| 判定色 | `Sheets.swift` | 5 | 视图里判定 5：`SheetWell.edge`、`AddNodeSheet.pasteForm`、`AddSubscriptionSheet.body` |
-| 判定色 | `StructuredConfigEditors.swift` | 2 | 视图里判定 2：`StructuredConfigEditors.body`、`RuleConfigSheet.problemLine` |
-| 判定色 | `SubscriptionTraffic.swift` | 1 | 用量与阈值 1：`SubscriptionTrafficLayout.single` |
-| 判定色 | `Subscriptions.swift` | 10 | 视图里判定与阈值：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body`、`SubscriptionCard.expiryTone`、`SubscriptionCard.trafficTile`、`SkippedNodesRow.body`（订阅健康 12-07 收成 `SubscriptionHealth`） |
-| 判定色 | `Theme.swift` | 4 | 视图里判定 4：`ThemedGlyph.body` |
-| 判定色 | `TrafficStatsView.swift` | 1 | 视图里判定 1：`TrafficStatsView.liveBody` |
-| 判定色 | `UpdateWindow.swift` | 4 | 状态映射 4：`UpdateView.tint`、`UpdateView.badge` |
-| 判定色 | `Views.swift` | 1 | 提示与错误文字 1：`MainView.body` |
-| 强调色 | `AccountManagementComponents.swift` | 5 | 胶囊或徽标 3、其他 1、标签文字 1：`SavedAccountQuota.tint`、`SavedAccountCard.body` |
-| 强调色 | `ActivityOverview.swift` | 1 | 选中或开关 1：`RouteChoiceLink.body` |
-| 强调色 | `ActivityView.swift` | 1 | 圆点 1：`TrafficCard.routeShares` |
-| 强调色 | `AppEvents.swift` | 6 | 状态映射 1、选中或开关 1、胶囊或徽标 1、其他 1、圆点 1、原地文字按钮 1：`AppEventLevel.color`、`AppEventsButton.body`、`NoticeStrip.toolbarLabel`、`NoticeStrip.bell`、`NoticeStrip.message` |
-| 强调色 | `AppPicker.swift` | 2 | 选中或开关 1、原地文字按钮 1：`PickerRow.body`、`AppPicker.body` |
-| 强调色 | `CommandPalette.swift` | 1 | 选中或开关 1：`CommandPalette.row` |
-| 强调色 | `Components.swift` | 11 | 选中或开关 7、胶囊或徽标 2、其他 2：`IconTile.tone`、`TogglePill.body`、`SearchField.body`、`GlassSegmented.legacy`、`ResizablePane.body`、`PageStateButton.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
-| 强调色 | `ConfigView.swift` | 2 | 其他 1、选中或开关 1：`ConfigEditor.updateNSView`、`ConfigPageProfileList.body` |
-| 强调色 | `RequestsTable.swift` | 2 | 选中或开关 2：`DashboardRequestsView.actions` |
-| 强调色 | `DesignSystem.swift` | 8 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`LegacyRoundIconStyle.makeBody`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
-| 强调色 | `DesktopCards.swift` | 3 | 普通图标 1、其他 1、标签文字 1：`DesktopCardRoot.body`、`CardTag.tone`、`AccountList.row` |
-| 强调色 | `EgressGuardView.swift` | 12 | 选中或开关 6、原地文字按钮 3、胶囊或徽标 2、标签文字 1：`EgressGuardView.killSwitchBadge`、`EgressGuardView.card`、`BlockFeed.body`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.choice`、`EgressGuardEditor.coverageSection` |
-| 强调色 | `ExtensionsView.swift` | 1 | 普通图标 1：`AccountTool.icon` |
-| 强调色 | `GettingStarted.swift` | 1 | 选中或开关 1：`GettingStartedRows.body` |
-| 强调色 | `Guide.swift` | 4 | 选中或开关 2、描边或光晕 2：`GuideWindow.card`、`GuideRing.body` |
-| 强调色 | `License.swift` | 2 | 选中或开关 1、普通图标 1：`AccountSignInView.field`、`AccountSignInView.benefit` |
-| 强调色 | `ListReorder.swift` | 5 | 描边或光晕 2、胶囊或徽标 2、普通图标 1：`InsertionMarker.body`、`ReorderPreview.body` |
-| 强调色 | `MaintenanceSettingsView.swift` | 1 | 胶囊或徽标 1：`UpdateSettingsCard.body` |
-| 强调色 | `ModuleList.swift` | 2 | 其他 1、选中或开关 1：`ModuleCard.state`、`ModuleCard.body` |
-| 强调色 | `NewProfileSheet.swift` | 12 | 选中或开关 7、原地文字按钮 1、普通图标 1、标签文字 1、胶囊或徽标 1、描边或光晕 1：`ProfileNodeScopeSection.body`、`RadioRow.body`、`CheckRow.body`、`ProfileKindCard.body`、`KindCardFill.body` |
-| 强调色 | `NodeBrowser.swift` | 1 | 选中或开关 1：`NodesView.filterMenu`（筛选生效时工具栏符号用强调色，9.3 用户已定） |
-| 强调色 | `NodePicker.swift` | 2 | 原地文字按钮 1、选中或开关 1：`NodeChecklist.section`、`ExitFinderResults.familyLine` |
-| 强调色 | `PolicyFlow.swift` | 2 | 其他 2：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color` |
-| 强调色 | `PolicyGroupEditor.swift` | 2 | 选中或开关 1、其他 1：`GroupConfigSheet.library`、`FlowChips.body` |
-| 强调色 | `ProblemNotice.swift` | 1 | 原地文字按钮 1：`ProblemNoticeView.details` |
-| 强调色 | `ProfileSwitcher.swift` | 5 | 其他 2、描边或光晕 1、选中或开关 1、普通图标 1：`ProfileBadge.badge`、`ProfileSwitcher.list` |
-| 强调色 | `ProxyChainView.swift` | 1 | 标签文字 1：`ProxyChainEditor.body` |
-| 强调色 | `ProxyServicePage.swift` | 1 | 胶囊或徽标 1：`ProxyServicePage.hero` |
-| 强调色 | `QuotaAlert.swift` | 3 | 胶囊或徽标 2、选中或开关 1：`QuotaChoiceStyle.makeBody` |
-| 强调色 | `SemanticColors.swift` | 3 | 状态映射 3：`Semantic.outbound`、`Semantic.ruleType`、`LogLevel.color` |
-| 强调色 | `SettingsViews.swift` | 4 | 选中或开关 2、胶囊或徽标 2：`FeatureCard.body`、`SettingsSectionContent.takeoverStatus`、`AppearancePicker.body`、`AppearancePicker.window` |
-| 强调色 | `Sheets.swift` | 3 | 选中或开关 2、普通图标 1：`SheetWell.edge`、`SheetPicker.well`、`SheetChoiceList.body` |
-| 强调色 | `StructuredConfigEditors.swift` | 1 | 原地文字按钮 1：`RuleConfigSheet.conditionEditor` |
-| 强调色 | `SubscriptionTraffic.swift` | 1 | 其他 1：`SubscriptionTrafficLayout.body` |
-| 强调色 | `Subscriptions.swift` | 3 | 普通图标 1、描边或光晕 1、选中或开关 1：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body` |
-| 强调色 | `Theme.swift` | 1 | 其他 1：`ThemedGlyph.body` |
-| 强调色 | `TokenUsageView.swift` | 1 | 选中或开关 1：`TokenUsageSection.chart` |
-| 强调色 | `TrafficStatsView.swift` | 3 | 其他 3：`TrafficStatsView.rateChart` |
-| 强调色 | `UndoToast.swift` | 1 | 原地文字按钮 1：`UndoToast.body` |
-| 强调色 | `UpdateWindow.swift` | 6 | 状态映射 2、胶囊或徽标 2、标签文字 1、圆点 1：`UpdateView.tint`、`UpdateView.badge`、`UpdateView.chip`、`UpdateView.content` |
-| 强调色 | `Views.swift` | 2 | 选中或开关 2：`SidebarSelection.body`、`SidebarRow.body`（主窗口与设置窗口侧栏共用） |
-| 格式 | `AccountManagementComponents.swift` | 7 | 日期时间 5、百分比 2：`SavedAccountCard.body`、`SavedAccountCard.compactDate`、`QuotaBar.body`、`SavedAccountQuotaRow.body` |
-| 格式 | `AppEvents.swift` | 2 | 日期时间 2：`AppEventsView.body` |
-| 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式 2（备份文件名与失败记录的时间戳）：`ClaudeCodeSessions.stamp`、`ClaudeSessionSaveLog.failures` |
-| 格式 | `Core.swift` | 2 | 时间戳 1、字节 1：`shortTime`、`formatBytes` |
-| 格式 | `CoreModels.swift` | 4 | 延迟或耗时 3、日期时间 1：`ConnectionNote.text`、`Connection` |
-| 格式 | `DesktopCards.swift` | 6 | 百分比 3、小数 2、日期时间 1：`QuotaRing.body`、`QuotaLine.body`、`QuotaLine.reset`、`QuotaGauge.body` |
-| 格式 | `EgressGuardView.swift` | 2 | 日期时间 2：`BlockDetail.body`、`BlockDetail.summary` |
-| 格式 | `HTTPExchange.swift` | 1 | 延迟或耗时 1：`Core.replay` |
-| 格式 | `Latency.swift` | 1 | 延迟或耗时 1：`latencyText` |
-| 格式 | `License.swift` | 2 | 日期时间 2：`AccountSettingsCard.statusLine`、`AccountSettingsCard.deviceLine` |
-| 格式 | `MaintenanceSettingsView.swift` | 1 | 日期时间 1：`UpdateSettingsCard.lastCheck` |
-| 格式 | `NodeBrowser.swift` | 2 | 延迟或耗时 2：`NodeDetailSheet.body` |
-| 格式 | `NodeQuality.swift` | 2 | 日期时间 1、延迟或耗时 1：`NodeQualityDetail.body` |
-| 格式 | `NoticeCatalog.swift` | 3 | 日期时间 3：`NoticeCatalog.cachePhrase`、`NoticeCatalog.dateText` |
-| 格式 | `ProfileBundle.swift` | 2 | 机器格式 1、日期时间 1：`ProfileBundle.exportInteractively`、`ProfileBundle.restoreInteractively` |
-| 格式 | `ProfileHistory.swift` | 1 | 机器格式 1（历史文件名）：`ProfileHistory.directory` |
-| 格式 | `RequestActions.swift` | 1 | 日期时间 1：`RequestFacts.httpID` |
-| 格式 | `RuleSetsView.swift` | 2 | 数字 2：`RuleSetRow.body` |
-| 格式 | `Scripts.swift` | 1 | 延迟或耗时 1：`ScriptRunStatus.detailTitle` |
-| 格式 | `ScriptsView.swift` | 2 | 日期时间 2：`ScriptsView.body` |
-| 格式 | `SubscriptionTraffic.swift` | 1 | 机器格式 1（流量账本的日期键）：`SubscriptionTrafficLedger.rename` |
-| 格式 | `Subscriptions.swift` | 4 | 日期时间 2、字节 1、数字 1：`SubscriptionFormat.bytes`、`SubscriptionFormat.expiry`、`SubscriptionFormat.relative`、`SubscriptionCard.detailTiles` |
-| 格式 | `TakeoverTransition.swift` | 1 | 小数 1：`TakeoverTransition.format` |
-| 格式 | `TokenUsage.swift` | 1 | 小数 1：`TokenReport.amount` |
-| 格式 | `TokenUsageView.swift` | 2 | 百分比 2：`TokenUsageSection.summary`、`TokenUsageSection.percent` |
-| 格式 | `TrafficStatsView.swift` | 1 | 百分比 1：`TrafficStatsView.totalsTable` |
-| 格式 | `UpdateWindow.swift` | 1 | 字节 1：`showUpdateFound` |
-| 提示灰控件 | `AppEvents.swift` | 1 | 文字按钮用 ink3 1：`NoticeStrip` 的“查看日志” |
-| 提示灰控件 | `EgressGuardView.swift` | 1 | 文字按钮用 ink3 1：`EgressGuardEditor` 的“全部清除” |
-
-### 按Apple Liquid Glass规范统一控件（2026-12-03，L1界面，影响全部页面）
-
-- **目标与依据**：控件层按HIG（Materials、Buttons、Segmented controls、Popovers）实现，以本机访达为参照。尺寸与字体不靠截图估计：在macOS 26 SDK下读系统控件自报值——常规24 pt、小20、大28、特大36（访达工具栏项）；按钮标题一律系统13 pt常规。原Sluice按钮为28 pt、中等字重、7 pt圆角矩形加1 pt描边、自绘填充垫在透明玻璃下，深色模式无玻璃。
-- **归属（唯一来源）**：`SystemGlass.swift`。
-  `PrimaryCapsuleStyle`/`SecondaryCapsuleStyle`/`TintedCapsuleStyle`/`RoundIconStyle`改为PrimitiveButtonStyle，macOS 26直接给出系统`.glassProminent`（`DS.accentSolid`）/`.glass`、胶囊或圆形、系统控件尺寸；`glassMenu`/`tintedMenu`用`systemGlassMenu`（系统下拉指示器）；`GlassSegmented`为系统分段控件；`controlSurface`为系统玻璃胶囊、无自绘填充描边；`solidPopover`为系统玻璃弹出框；`sharpScrollEdges`改为HIG的`.hard`滚动边缘。
-  旧自绘样式改名`Legacy…`只在macOS 14–25使用，尺寸用`DS.legacy…`保持不变。
-- **状态表**：浅/深色 × 活动/非活动窗口 × 启用/禁用 × 主/次/着色/图标/下拉/分段/工具栏，全部由系统绘制；非活动窗口系统会把玻璃按钮文字与强调色压灰，这是系统行为，不另做处理。内容层（卡片、表格、文字）仍为实色，不加玻璃。
-- **自动检查**：`DesignTokenLintTests.testGlassComesFromTheSystemStyles`——页面直接选玻璃样式、调用`Legacy…`或在共享表面外写`glassEffect`即失败；已用临时违规文件确认能报出。
-- **验证方法**：玻璃由窗口服务器合成，`cacheDisplay`基准图画不出，且本机终端无屏幕录制权限。`SLUICE_LIVE_CAPTURE=<目录>`让页面快照把夹具放进同一个屏幕上的审查窗口；`screencapture`失败时把窗口挂住，写`current`（名称与窗口号），由外部截图工具截完写`<名称>.done`再继续。用法见`docs/acceptance.md`。窗口挂起时处理事件，人点一下即成为前台，能看到活动窗口外观（程序自己不能抢前台）。
-- **未完成/未验证**：页面头部的控件仍在页面里，没有移入窗口工具栏（访达把视图切换放在工具栏，属版面重排，另行决定）；`GlassLens`/`StateOrb`仍是自绘的玻璃质感圆片，未换成系统玻璃；活动窗口下主按钮的蓝色玻璃没有在真实Sluice窗口里看过；macOS 14–25的旧外观未在旧系统上验证（代码路径未改）。截图基准图已在用户认可外观后重录（旧图备份在会话临时目录）。离屏基准图画不出玻璃，按钮只剩文字，仍能拦住版面、文字与颜色回退；按钮外观靠`SLUICE_LIVE_CAPTURE`实窗审查。
+## 测试隔离与内核杂项
 
 ### 隔离测试的宿主暗唤醒输入（2026-12-02，L2测试隔离）
 
@@ -996,7 +724,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 
 - **问题与证据**：`benches/soak.rs` 用 macOS 的 `ps -M` 统计线程，RSS/FD 失败可静默变零；Linux 执行手册已明确这是云端长跑前置缺口。当前独立矩阵没有 Hysteria v1、juicity、sing-box 服务端 sing-mux，历史 140 项不能覆盖它们。
 - **规则与归属**：资源采样只归 soak 测试设施，Linux 读目标进程的 `/proc/<pid>/status`、`fd`、`task`；macOS 保留系统工具语义并检查退出/解析结果。RSS 单位 KiB，缺字段、不可读取、无效零值显式失败；采样失败不进入泄漏通过结论。原负载、持续时间、回环限制及泄漏阈值保持。协议用例归 `protocol_interop.py`，下载与来源摘要归 `download_protocol_refs.py`；固定独立参考版本，不修改上游协议源码来迁就本内核，不产生第二份生产协议实现。
-- **执行边界**：最初调用本机 DeepSeek Harness 出草稿；用户随后要求主代理直接开发，已停止调用，由主代理修正实现、独立只读子代理监督代码与证据。文档由主代理维护；不碰真实账号、宿主系统网络、Helper、NE 或服务器。当时未授权提交推送；本轮提交同步见 `dev-log.md`，仍不打包或部署。
+- **执行边界**：最初调用本机 DeepSeek Harness 出草稿；用户随后要求主代理直接开发，已停止调用，由主代理修正实现、独立只读子代理监督代码与证据。文档由主代理维护；不碰真实账号、宿主系统网络、Helper、NE 或服务器。当时未授权提交推送仍不打包或部署。
 
 | 状态/切换 | 处理与验证 |
 | --- | --- |
@@ -1007,22 +735,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 完成、异常、过滤零匹配 | 释放本次进程和回环资源，保留逐项结果；零匹配与全部缺失不能当完整验证通过 |
 
 - **验证方案**：新增资源解析/失败回归与平台真实进程测试，macOS bench 编译和两分钟烟测；协议脚本回归、参考下载回归与新增协议独立回环实测。Linux 执行、24/72 小时和 Brutal 吞吐分别记账，未实际跑过的保留待验，不靠降低阈值、重录结果或跳过失败完成验收。
-
-### 截图验收与状态校准（2026-12-02，L1；夹具逻辑按 L2 验证）
-
-- **证据**：同一规则编辑器在单独运行时三列，先运行其他对话框后变两列；后者出现 17 pt 的传统滚动条占位。截图夹具仅在页面测试里设置偏好，首个 AppKit 控件已可能缓存系统样式。现有截图还缺少高级配置页和统一窄窗口入口；历史文档混用旧互通批次、已实现与未发布状态。
-- **归属与规则**：渲染条件统一归 SnapshotBaseline，夹具只改自己创建的视图/临时偏好；固定中文 locale、浅深色与滚动条样式，宽度进入截图名称。补缺失页面及空/加载/出错/有数据代表状态，不接管宿主网络或启动真实账号。旧基准先保留，必须看原图并解释差异后才能更新；不提高容差或跳过失败使其通过。文档当前状态以代码、发布提交及带身份的实际测试记录为准，历史记录保留当时语境。
-
-| 场景 | 验证 |
-| --- | --- |
-| 单独截图 / 对话框先运行 / 正反浅深色 | 同一渲染规则，规则编辑器列数与原始图片一致 |
-| 全量测试先创建其他 SwiftUI 滚动视图 | 截图在独立 XCTest 子进程启动，进程启动参数固定滚动条，避免继承 AppKit/SwiftUI 的首次测量缓存；父测试核对子进程退出状态并保存失败日志，不跳过像素对照 |
-| 普通 / 窄窗口，空 / 加载 / 错误 / 有数据 | 原始 2x 图逐页走查；只检查实际存在的状态，不伪造系统权限通过 |
-| 基准差异 | 记录原图、差异与原因；校准环境后重比，不盲目重录 |
-| 测试宿主有英文元数据、没有 Sluice 英文资源 | 不把界面判断为英文；真实英文应用资源仍启用英文。截图出现中文页面夹英文地区标签，资源一致性回归已复现 |
-| 窄窗口同时显示来源、健康与额度 | NodeSectionHeader 放不下时分行，不把可用/失败数压成色点；宽窄高度与原图回归 |
-| MITM 证书状态 | RewriteView 默认读取原所有者，截图注入固定状态，不读取本机证书决定夹具展示 |
-| 文档状态 | 区分已发布、已提交未发布、工作区修改与仍待环境验证，旧批次不当作当前覆盖 |
 
 ### 历史审查收尾与后台任务停止边界（2026-12-02，L2）
 

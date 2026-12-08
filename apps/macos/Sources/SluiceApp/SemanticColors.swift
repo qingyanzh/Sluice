@@ -10,7 +10,7 @@ import SwiftUI
 /// - Outbounds (`outbound`) still colour a policy action in the log's routing lines (DIRECT teal,
 ///   REJECT red, proxies sapphire). 6.4 gives a policy action no colour and no symbol, only its
 ///   name in ink: `OutboundTag` (requests, rules) already draws it so; the log is on the backlog
-///   in docs/design-notes.md ("颜色与格式的待整改名单").
+///   in apps/macos/Tests/design-token-backlog.md.
 /// - Log levels: errors and warnings are verdicts (red, amber); Sluice's own messages are
 ///   still sapphire, which 6.4 makes neutral (same backlog).
 ///

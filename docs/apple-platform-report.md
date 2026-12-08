@@ -216,7 +216,7 @@ macOS 27 的一部分改变来自运行时默认行为：自动滚动边缘的�
 
 ## 4. 最容易无意中挡掉系统效果的写法
 
-下面是审查规则，不是“一命中就删除”的黑名单。搜索结果必须结合容器、调用条件和用户决定判断。
+下面是审查规则，不是“一命中就删除”的黑名单。搜索结果必须结合容器和调用条件判断。
 
 | 写法 | 会挡掉或接管什么 | 搜索方式 | 优先正确写法 |
 |---|---|---|---|
@@ -280,7 +280,7 @@ apps/macos/Sources/SluiceApp
 - [ ] **数据状态**：空、无匹配、加载、失败、长名称、很多行、多选。
 - [ ] **辅助功能**：Accessibility Inspector 检查角色、名称、值、选中和禁用状态；再实际使用键盘及 VoiceOver。
 - [ ] **两代系统**：macOS 26 与 27 各做实窗检查；SDK 声明核实不能代替这一项。
-- [ ] **验收材料**：静态前后对比之外，保留滚动、失焦和辅助设置的观察结果；用户确认观感后再推进下一页。
+- [ ] **验收材料**：静态前后对比之外，保留滚动、失焦和辅助设置的观察结果。
 
 依据：[Accessibility Inspector](https://developer.apple.com/documentation/accessibility/accessibility-inspector)、[Xcode Previews](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)、[Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)、Sluice [design-system.md](design-system.md) 第 7–9 节和 [AGENTS.md](../AGENTS.md) 第 6 节。
 
@@ -290,12 +290,11 @@ apps/macos/Sources/SluiceApp
 
 以下按**共享实现所有者＋调用点**列出，避免把一个公共问题重复报成几十个独立问题。风险是本报告根据依赖范围作出的评估。
 
-严格遵守 [design-system.md](design-system.md) 第 7 节：
+Sluice 自己的识别部分不在审计范围：
 
 - 保留清澈／墨蓝石板配色，不建议整套换语义色。
 - 保留彩色线条类别图标。
 - 保留主窗口侧栏结构与竖条加浮起底选中。
-- 保留已决定的分段选择取舍；不因审计重新提被否决方案。
 - 业务图表、路由连线和状态数据图形，没有一一对应的系统组件，不能仅因使用 `Path`、渐变或形状就要求删除。
 
 ### 5.1 直接影响系统容器和滚动行为的覆盖
@@ -444,7 +443,7 @@ apps/macos/Sources/SluiceApp
 
 ## 6. 建议的实施顺序与验收边界
 
-这次审计不建议直接进行全局替换。可按以下顺序进入开发，每一步仍遵守仓库“一次一页、前后对比、用户确认”的流程。
+这次审计不建议直接进行全局替换。可按以下顺序进入开发，跨页的做法全部页面一起改、一次交改前改后（`AGENTS.md`）。
 
 1. **先做一张系统默认的隔离对照页。** 使用真实窗口工具栏、Table、搜索、检查器，不加自有外壳；在 26/27 上记录滚动和失焦表现。它将成为诊断基准，而不是新的视觉稿。
 2. **优先修容器级阻断。** 先在一页撤掉 `sharpScrollEdges` 和隐藏工具栏背景，查清实际变化；再处理强制 overlay。避免一次改变所有窗口。

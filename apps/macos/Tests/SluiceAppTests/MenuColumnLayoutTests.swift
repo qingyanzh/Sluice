@@ -10,7 +10,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     /// The value ends where a system badge would: at the arrow's image box, left of it when the
     /// row has a submenu, at its right edge otherwise; the title starts at the system rows' edge.
     /// Off screen there is nothing to read, so the fallback geometry is what is checked here;
-    /// the reading itself is checked in the VM (design-notes).
+    /// the reading itself is checked in the VM.
     @MainActor func testValueRowEndsWhereASystemBadgeWould() throws {
         let group = MenuRowItem(title: "Proxy", action: nil, keyEquivalent: "")
         group.submenu = NSMenu(title: "Proxy")
@@ -52,7 +52,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     /// edge), a value on a row without one with a system shortcut's text. The system rows are
     /// built here as macOS 27 lays them out (VM, a 216 pt menu: title field at 28, arrow field
     /// 184–201 holding a 9 pt image, shortcut key field 186–203); the real menu is checked in the
-    /// VM (design-notes).
+    /// VM.
     @MainActor func testValueRowLinesUpWithTheSystemRowsWithinOnePoint() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 216, height: 120), styleMask: [.borderless], backing: .buffered, defer: true)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 216, height: 120))

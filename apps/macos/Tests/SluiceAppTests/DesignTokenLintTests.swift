@@ -577,16 +577,14 @@ final class DesignTokenLintTests: XCTestCase {
     }
 
     /// Counts each file's matches outside its owners and compares them with the backlog in
-    /// `docs/design-notes.md` ("颜色与格式的待整改名单"): a file over its count has a new use and
+    /// `apps/macos/Tests/design-token-backlog.md`: a file over its count has a new use and
     /// fails; a file under it has been cleaned up and its row must come down too, so the list
     /// stays the true backlog and only shrinks.
     private func assertOnlyRegistered(check: String, pattern: String, owners: [(file: String, block: String)],
                                       exempt: String? = nil, folders: [String] = ["SluiceApp"], why: String) throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let notes = try String(contentsOf: root.appendingPathComponent("docs/design-notes.md"), encoding: .utf8)
-        let section = notes.components(separatedBy: "#### 颜色与格式的待整改名单").dropFirst().first?
-            .components(separatedBy: "\n### ").first ?? ""
-        XCTAssertFalse(section.isEmpty, "the backlog table in docs/design-notes.md was not found")
+        let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/design-token-backlog.md"), encoding: .utf8)
+        XCTAssertFalse(section.isEmpty, "apps/macos/Tests/design-token-backlog.md was not found")
         let row = try NSRegularExpression(pattern: #"^\| \#(check) \| `([^`]+)` \| ([0-9]+) \|"#, options: .anchorsMatchLines)
         var registered: [String: Int] = [:]
         for match in row.matches(in: section, range: NSRange(section.startIndex..., in: section)) {
@@ -625,7 +623,7 @@ final class DesignTokenLintTests: XCTestCase {
             problems.append("\(file): \(uses.count) uses, \(registered[file, default: 0]) registered — new: \(uses.joined(separator: ", "))")
         }
         for (file, count) in registered.sorted(by: { $0.key < $1.key }) where found[file, default: []].count < count {
-            problems.append("\(file): \(count) registered, \(found[file, default: []].count) left — lower the row in docs/design-notes.md")
+            problems.append("\(file): \(count) registered, \(found[file, default: []].count) left — lower the row in apps/macos/Tests/design-token-backlog.md")
         }
         XCTAssertEqual(problems, [], "\(check): \(why)")
     }

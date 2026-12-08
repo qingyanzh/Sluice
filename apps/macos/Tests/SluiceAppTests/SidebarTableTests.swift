@@ -79,7 +79,7 @@ final class SidebarTableTests: XCTestCase {
     }
 
     /// A jump into the collapsed 高级 group (⌘K, a link, another page) opens the group, and the
-    /// table selects the row, so the arrow keys go on from there (design-notes.md, "跳转的坑").
+    /// table selects the row, so the arrow keys go on from there.
     func testJumpingIntoTheCollapsedGroupOpensItAndSelectsTheRow() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite + ".jump"))
         defer { defaults.removePersistentDomain(forName: suite + ".jump") }
