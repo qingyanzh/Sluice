@@ -374,13 +374,14 @@ struct NoticeStrip: View {
     /// Conditions that hold now, read from their owners.
     @MainActor static func standingItems(core: Core) -> [Item] {
         var out: [Item] = []
-        // The connection is up but the internet (or the proxy exit) is not: a condition, not an
-        // event, read from its one owner (`Core.networkHealth`); no card in the page.
-        if core.networkHealth.needsAttention, core.networkHealthAnnounced {
-            let retry = core.networkHealth.physicalConnected == false || core.networkHealthChecking ? nil
+        // The network itself is down (layers 1–3 of the core's verdict), once announced: a
+        // condition, not an event, in the verdict's words (`Core.networkVerdict`); no card in the
+        // page. “重新检测” asks the running core; with no link, or no core to ask, there is none.
+        let network = core.networkVerdict
+        if network.networkDown, core.networkHealthAnnounced {
+            let retry = network.origin != .core || network.conclusion == .disconnected ? nil
                 : AppEventAction(title: "重新检测") { Task { await core.checkNetworkHealth() } }
-            out.insert(Item(id: "network-health", level: .warning, title: L(core.networkHealth.title),
-                            hint: L("网络、认证或代理出口可能不可用，正在自动重试。守护不会因此放行直连"),
+            out.insert(Item(id: "network-health", level: .warning, title: network.title, hint: network.basis,
                             action: retry, standing: true, covers: .networkOffline), at: 0)
         }
         if let other = core.otherSystemProxy, !core.displayedSystemProxyOn {
