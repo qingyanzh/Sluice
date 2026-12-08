@@ -20,7 +20,7 @@
 - **范围**：依据只在 `design-system.md`（第 2、3 节，3.4，6.4，6.7，9.2，9.4，12.5，第 7 节）与 `engineering.md` 第 6 节（先整体论证约束再实现，候选放进完整界面出图）。
 - **交付条件**：菜单栏样板、面板请求视图样板 12-07 用户均已确认并合入。
 - **验证**：见 `dev-log.md` 12-05～12-07；共同缺口：深色真实状态菜单、macOS 26、全屏、英文、VoiceOver。
-- **2b 剩余页面**：通知、守护、桌面卡片（面板请求视图无网络状态文字，不改；菜单栏网络质量行已读裁决的读数）；改完一页加进 `testMovedPagesReadOnlyTheVerdict`，最后删 `NetworkHealth.title`/`Phase` 与 `architecture.md` 7.2 注明。
+- **2b 剩余页面**：通知、守护、桌面卡片（面板请求视图、菜单栏网络质量行不用改；卡片自有两句已改待看）；改完一页加进 `testMovedPagesReadOnlyTheVerdict`，最后删 `NetworkHealth.title`/`Phase` 与 `architecture.md` 7.2 注明。
 - **规则页（12-07）**：改系统 `Table`，已合入。
 - **节点页（12-07）**：改系统 `Table`，已合入，见 `dev-log.md`。
 - **策略页（12-07）**：改系统 `Table`，已合入。
