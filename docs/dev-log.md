@@ -2,6 +2,13 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-07：网络裁决 2b：通知改读裁决（界面小档，待用户看对比，未合入）
+
+- **改动**：网络断开 / 恢复通知与通知列表“当前”项只读 `Core.networkVerdict`：只在第 1–3 层失败（`networkDown`）时宽限期后发一次，标题是裁决的 `title`（网络已断开 / 需要网页认证 / 外网不通，原来后两种都是“已连接网络，但暂时无法联网”），说明是 `basis`，守护后果放字段；“网络已恢复”只在新加的 `networkWorks`（正常、仅出口失败、仅链路已连接），确认中不发也不撤；“当前”项确认中撤下，“重新检测”在非内核裁决或无链路时不出现。`publishNetworkHealthChange` 改名 `publishNetworkChange`（网络清单已复核登记）；`design-notes.md` 交接表两行标已做。
+- **自动检查**：`AppEvents.swift`、`NoticeCatalog.swift` 加进 `testMovedPagesReadOnlyTheVerdict`；临时放回 `networkHealth.needsAttention` 与写死“网络已断开”，两处都被报出后还原。
+- **验证到**：`swift build`；`NetworkPath|NetworkHealth|NetworkVerdictOwner|NoticeCatalog|AppEvents|ActivitySummary` 52 项通过，新测试覆盖断网、网页认证、外网不通、出口异常、确认中与恢复；`review.py` 无图像变化（没有快照显示网络通知）。对比是单元输出，在 `experiments/verdict-notifications/compare/notifications.md`。
+- **没验证**：没有在虚拟机里真实发出通知、没有系统横幅截图；英文与读屏没看；全量 `swift test` 没跑。旧测试改为先 `previewState(.running)`（裁决只在内核运行时来自内核，旧测试没设）。
+
 ## 2026-12-07：待办 22：节点页读取失败且无节点（界面小档，用户 12-07 确认，已合入）
 
 - **原因**：“有没有订阅”只看节点库，配置自己 `[Subscription]` 里的订阅没算，读取失败时被当成“没有订阅”，显示“暂无节点”加添加按钮，错误只在状态栏。快照夹具也是空配置（没有订阅），所以合入时没拦住。
