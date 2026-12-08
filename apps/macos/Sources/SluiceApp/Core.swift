@@ -117,9 +117,19 @@ final class Core {
         didSet { if oldValue == .running, state != .running { coreLeftRunning() } }
     }
     var groups: [PolicyGroup] = []
-    var networkHealth = NetworkHealth()
-    var networkHealthChecking = false
-    var networkHealthSleeping = false
+    /// The link (layer 1) for when no core reading speaks for it: the system's report (NWPath)
+    /// while no core reports the network, otherwise the core's last link layer, so a core that
+    /// stops leaves the link it last saw. Only the link: the network's conclusion is
+    /// `networkVerdict` (the core's verdict), never this.
+    var linkUp: Bool?
+    /// The system's own link report (NWPath), kept even while the core reports the network:
+    /// when the core stops, the link is this (the core's last link layer may be old by then).
+    var systemLink: Bool?
+    /// The network itself (layers 1–3) was down since it last worked: kept while the core is
+    /// still confirming it, so its working again rechecks the guard (`receiveCoreNetwork`).
+    var networkWasDown = false
+    var networkChecking = false
+    var networkSleeping = false
     /// The core's account of the network at the last reading (`netstate`), while it runs.
     var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?
@@ -127,12 +137,14 @@ final class Core {
     var corePath: CoreNetworkPath?
     /// What a network reading led to. Tests record it here instead of running takeover
     /// recovery or the guard's recheck.
-    enum NetworkReaction: Equatable { case newGeneration, recovered }
+    /// `announce`: whether the guard's recheck says so itself (“网络已变化，正在复查守护出口”);
+    /// not when a network notice is out, whose “网络已恢复” says it once the network works.
+    enum NetworkReaction: Equatable { case newGeneration(announce: Bool), recovered }
     var networkReactionOverride: ((NetworkReaction) -> Void)?
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?
     /// The notice that the network is unavailable is out (after its grace period).
-    var networkHealthAnnounced = false
+    var networkNoticeOut = false
     var networkNoticeTask: Task<Void, Never>?
     /// Tests set the grace period (`NetworkNoticeGrace`) instead of waiting for it.
     var networkNoticeGraceOverride: Double?
@@ -177,6 +189,8 @@ final class Core {
     var moduleStatus: [ModuleStatus] = []
     var catalogGroups: [PolicyGroup] = []
     var catalogError: String?
+    /// The problems the catalog read that set `catalogError` reported (same read, same moment).
+    var catalogProblems: [CoreProblem] = []
     var loadingCatalog = false
     /// Subscription usage and the latest node change, from the core or the catalog tool.
     var subscriptions: [SubscriptionStatus] = []
@@ -1472,6 +1486,20 @@ final class Core {
     func receiveProblems(_ problems: [CoreProblem]) {
         if coreProblems != problems { coreProblems = problems }
         events.sync(problems: problems)
+    }
+
+    /// Why the node catalog could not be read, for the nodes and policy pages (their empty view and
+    /// status line): the catalog read's own problem for the subscription its warning names, as the
+    /// core classified it (“订阅「机场 Alpha」的服务器无法连接”). Not the running core's problems:
+    /// another source and another moment. Without such a problem (no core binary, the page's own
+    /// read, an unclassified warning) the warning is explained as it is (test VM, 2026-12-07).
+    func catalogFailureText(_ failure: String) -> String {
+        let named = catalogProblems.first { problem in
+            guard let subject = problem.subject, ["subscription", "template"].contains(subject.kind),
+                  problem.code.hasPrefix("fetch.") || problem.code.hasPrefix("file.") else { return false }
+            return failure.split(separator: "\n").contains { $0.hasPrefix(subject.name + ": ") }
+        }
+        return named.map { NoticeCatalog.notice(for: $0).title } ?? NoticeCatalog.explain(failure).title
     }
 
     /// What is wrong with a subscription (or template) by name, worded by the catalog.

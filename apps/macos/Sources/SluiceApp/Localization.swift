@@ -21,40 +21,104 @@ enum Localization {
 
     private static let table: [String: String] = {
         guard isEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),
-              var dictionary = NSDictionary(contentsOf: url) as? [String: String] else { return [:] }
-        // Multi-line messages also translate line by line, so each line is a key of its own.
-        for (key, value) in dictionary where key.contains("\n") {
-            let keys = key.components(separatedBy: "\n"), values = value.components(separatedBy: "\n")
-            guard keys.count == values.count else { continue }
-            for (k, v) in zip(keys, values) where !k.isEmpty && dictionary[k] == nil { dictionary[k] = v }
-        }
-        return dictionary
+              let dictionary = NSDictionary(contentsOf: url) as? [String: String] else { return [:] }
+        return Table.expanded(dictionary)
     }()
 
-    /// Keys with placeholders, as regular expressions that capture each placeholder.
-    private static let templates: [(regex: NSRegularExpression, value: String, weight: Int)] = {
-        let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
-        return table.compactMap { key, value in
-            // A template needs real words around its placeholders; "%@：%@" alone would
-            // swallow every sentence with a colon.
-            guard key.contains("%"), key.unicodeScalars.contains(where: isIdeograph) else { return nil }
-            let range = NSRange(key.startIndex..., in: key)
-            var pattern = "^"
-            var last = key.startIndex
-            for match in specifier.matches(in: key, range: range) {
-                let r = Range(match.range, in: key)!
-                pattern += NSRegularExpression.escapedPattern(for: String(key[last..<r.lowerBound]).replacingOccurrences(of: "%%", with: "%"))
-                pattern += "(.+?)"
-                last = r.upperBound
-            }
-            pattern += NSRegularExpression.escapedPattern(for: String(key[last...]).replacingOccurrences(of: "%%", with: "%")) + "$"
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
-            let fixed = specifier.stringByReplacingMatches(in: key, range: range, withTemplate: "").count
-            return (regex, value, fixed)
+    private static let templates = Table.templates(of: table)
+
+    /// The English table and its placeholder templates, apart from the bundle so tests can
+    /// translate with a table of their own (`Table(…).lookup`).
+    struct Table {
+        let table: [String: String]
+        let templates: [(regex: NSRegularExpression, value: String, weight: Int, key: String)]
+
+        init(_ dictionary: [String: String]) {
+            table = Self.expanded(dictionary)
+            templates = Self.templates(of: table)
         }
-        // The template with the most fixed text wins.
-        .sorted { $0.weight > $1.weight }
-    }()
+
+        fileprivate init(table: [String: String], templates: [(regex: NSRegularExpression, value: String, weight: Int, key: String)]) {
+            self.table = table; self.templates = templates
+        }
+
+        /// Multi-line messages also translate line by line, so each line is a key of its own.
+        static func expanded(_ source: [String: String]) -> [String: String] {
+            var dictionary = source
+            for (key, value) in source where key.contains("\n") {
+                let keys = key.components(separatedBy: "\n"), values = value.components(separatedBy: "\n")
+                guard keys.count == values.count else { continue }
+                for (k, v) in zip(keys, values) where !k.isEmpty && dictionary[k] == nil { dictionary[k] = v }
+            }
+            return dictionary
+        }
+
+        /// Keys with placeholders, as regular expressions that capture each placeholder.
+        static func templates(of table: [String: String]) -> [(regex: NSRegularExpression, value: String, weight: Int, key: String)] {
+            let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
+            return table.compactMap { key, value in
+                // A template needs real words around its placeholders; "%@：%@" alone would
+                // swallow every sentence with a colon.
+                guard key.contains("%"), key.unicodeScalars.contains(where: isIdeograph) else { return nil }
+                let range = NSRange(key.startIndex..., in: key)
+                var pattern = "^"
+                var last = key.startIndex
+                for match in specifier.matches(in: key, range: range) {
+                    let r = Range(match.range, in: key)!
+                    pattern += NSRegularExpression.escapedPattern(for: String(key[last..<r.lowerBound]).replacingOccurrences(of: "%%", with: "%"))
+                    pattern += "(.+?)"
+                    last = r.upperBound
+                }
+                pattern += NSRegularExpression.escapedPattern(for: String(key[last...]).replacingOccurrences(of: "%%", with: "%")) + "$"
+                guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
+                let fixed = specifier.stringByReplacingMatches(in: key, range: range, withTemplate: "").count
+                return (regex, value, fixed, key)
+            }
+            // The template with the most fixed text wins; ties by key, so the choice does not
+            // change from launch to launch with the dictionary's order.
+            .sorted { $0.weight != $1.weight ? $0.weight > $1.weight : $0.key < $1.key }
+        }
+
+        func lookup(_ text: String) -> String {
+            if let exact = table[text] { return exact }
+            // Multi-line messages: translate line by line.
+            if text.contains("\n") {
+                return text.split(separator: "\n", omittingEmptySubsequences: false).map { lookup(String($0)) }.joined(separator: "\n")
+            }
+            // Labels joined with " · " (kind · hint · usage): each part, when every part has its
+            // English. Otherwise a template for the whole text comes first: “覆盖 %lld 个应用 ·
+            // %lld 个域名” is one key, and translating only some parts left half the line Chinese.
+            var partly: String?
+            if text.contains(" · ") {
+                let parts = text.components(separatedBy: " · ")
+                let translated = parts.map { lookup($0) }
+                if translated != parts {
+                    let joined = translated.joined(separator: " · ")
+                    if !joined.unicodeScalars.contains(where: isChinese) { return joined }
+                    partly = joined
+                }
+            }
+            let range = NSRange(text.startIndex..., in: text)
+            for (regex, value, _, key) in templates {
+                // After a partial split only a template of the whole line (one with “ · ” itself)
+                // may take it: “香港 01 · 3 个节点” keeps its parts, “%@ 个节点” must not swallow it.
+                if partly != nil, !key.contains(" · ") { continue }
+                guard let match = regex.firstMatch(in: text, range: range) else { continue }
+                var parts: [String] = []
+                for i in 1..<match.numberOfRanges {
+                    parts.append(Range(match.range(at: i), in: text).map { translateInner(String(text[$0])) } ?? "")
+                }
+                return fill(value, with: parts)
+            }
+            return partly ?? text
+        }
+
+        /// A captured placeholder may itself be translatable text (a status, a unit).
+        private func translateInner(_ text: String) -> String {
+            guard text.unicodeScalars.contains(where: isChinese) else { return text }
+            return lookup(text)
+        }
+    }
 
     nonisolated(unsafe) private static var cache: [String: String] = [:]
     private static let lock = NSLock()
@@ -72,37 +136,9 @@ enum Localization {
         return result
     }
 
-    private static func lookup(_ text: String) -> String {
-        if let exact = table[text] { return exact }
-        // Multi-line messages: translate line by line.
-        if text.contains("\n") {
-            return text.split(separator: "\n", omittingEmptySubsequences: false).map { lookup(String($0)) }.joined(separator: "\n")
-        }
-        // Labels joined with " · " (kind · hint · usage): translate each part.
-        if text.contains(" · ") {
-            let parts = text.components(separatedBy: " · ")
-            let translated = parts.map { lookup($0) }
-            if translated != parts { return translated.joined(separator: " · ") }
-        }
-        let range = NSRange(text.startIndex..., in: text)
-        for (regex, value, _) in templates {
-            guard let match = regex.firstMatch(in: text, range: range) else { continue }
-            var parts: [String] = []
-            for i in 1..<match.numberOfRanges {
-                parts.append(Range(match.range(at: i), in: text).map { translateInner(String(text[$0])) } ?? "")
-            }
-            return fill(value, with: parts)
-        }
-        return text
-    }
+    private static func lookup(_ text: String) -> String { Table(table: table, templates: templates).lookup(text) }
 
-    /// A captured placeholder may itself be translatable text (a status, a unit).
-    private static func translateInner(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: isChinese) else { return text }
-        return lookup(text)
-    }
-
-    private static func fill(_ value: String, with parts: [String]) -> String {
+    fileprivate static func fill(_ value: String, with parts: [String]) -> String {
         // `%@`, `%lld`… in order, or positional `%2$@`, `%1$lld` (translations often reorder).
         let specifier = try! NSRegularExpression(pattern: "%(?:(\\d+)\\$)?(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
         var result = ""

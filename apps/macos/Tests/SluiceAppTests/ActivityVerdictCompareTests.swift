@@ -87,7 +87,7 @@ final class ActivityVerdictCompareTests: XCTestCase {
             core.ipLookupTime = { Date(timeIntervalSinceNow: -3 * 3600) }
             core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
             core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
-            core.networkHealth.physicalPath(item.link)
+            core.linkUp = item.link
             if running {
                 core.groups = [try JSONDecoder().decode(PolicyGroup.self, from: Data(#"{"group":"Proxy","type":"select","selected":"HK","options":[{"name":"HK","latency_ms":120},{"name":"JP","latency_ms":180},{"name":"DIRECT","latency_ms":20}]}"#.utf8))]
                 core.previewState(.running)

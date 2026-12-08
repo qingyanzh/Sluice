@@ -39,6 +39,25 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
 - 比 GitHub 多跑的：日常电脑上排除的六组启动真实内核的 Swift 测试（只用 127.0.0.1）。少跑的：`server` 在 Linux 上的构建与 Linux `/proc` 采样（部署时在服务器上构建）；手动触发的 TUN、Helper、e2e、互通等套件不在这里。
 - 只在开机、不休眠时运行；合盖期间的提交醒来后补跑。
 
+### 1.1.2 网络裁决各状态的真实窗口（测试虚拟机）
+
+在测试虚拟机里造出五层裁决的每种状态，看侧栏、出口守护页、桌面守护卡片、通知列表“当前”项与节点页的真实窗口（2026-12-07 起）。只在虚拟机里改网络，宿主机不动。
+
+- 准备：`SLUICE_VM=sluice-test scripts/vm/verdict.sh`（`NO_BUILD=1` 跳过构建）。它构建内核与应用，拼一个只为看界面的测试包 `SluiceCheck.app`（带 `en.lproj`，所以能看英文；不是发布包：没有 Helper、菜单栏程序和签名身份），连同 `scripts/vm/verdict/` 与假门户复制到虚拟机 `~/verdict`。
+- 启动：虚拟机里 `~/verdict/app.sh start verdict.conf zh|en light|dark`。内核由脚本启动，应用用 CI 附着模式连上（`-SluiceE2ECards 1` 让附着模式也显示真实的桌面卡片；普通启动不能在未安装的 Sluice.app 里启动内核，它要找 Helper）。不接管系统代理、不开增强模式。
+- 造状态：`~/verdict/state.sh normal|exit|internet|captive|login|offline|confirm|restore`，`state.sh verdict` 打印内核裁决。虚拟机没有真外网（宿主机 NAT 被挡，见 1.1），所以：
+  - 正常：把内核的探测地址 1.1.1.1 挂在 en0 上，内核对它的第一跳被拒绝即证实外网（拒绝也算到达）；pf 锚点 `com.apple/verdict` 挡掉 en0 上发往虚拟机网段以外的一切，使外网不通与宿主机无关。
+  - 出口异常：策略组选 `HK 01`（指向 TEST-NET 地址 203.0.113.9，没人回应），经它发三次请求，节点阶段两次失败即出口失败。
+  - 外网不通：去掉 1.1.1.1，经 DIRECT 向两个公网地址发请求，第一跳超时，内核探测确认。
+  - 需要网页认证：en0 别名 192.168.64.250 上起假门户（`scripts/vm/captive/fakeportal.swift`，所有域名解析到它、返回登录页），网络服务 DNS 指向它，请内核重测；`login` 模拟登录完成。
+  - 断网：`offline 45` 关 en0 45 秒（ssh 随之断开，所以按下条整轮放后台跑）。
+  - 确认中：断网后 en0 恢复、外网未证实且空闲，内核停在“正在确认联网”。
+  - 只改虚拟机网络服务的 DNS 时才复位（DNS 一变就是新网络、新代次，会多出“网络已变化”）。
+- 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面卡片）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
+- 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
+- `-SluiceE2ECards 1` 会把卡片开关、位置写进测试包自己的偏好域，只在测试虚拟机里用。
+- 做不到：真外网（“正常”是本地拒绝模拟的）；Wi-Fi 换网与休眠唤醒；系统代理与增强模式下的同一组状态（附着模式不接管）。
+
 ### 1.2 本地夹具
 
 - “需外网”表示该行指定的测试是否需要公网；“否”不表示可以在装有其他代理软件的机器上改动系统网络。“需无其他代理软件的机器”是执行条件，不能以关闭界面代替隔离机器。涉及系统代理、增强模式/TUN、辅助程序安装，或真实代理节点/公网订阅的测试必须带此标记执行。
@@ -204,7 +223,7 @@ FINAL,REJECT
 | T-76 | 增强模式在没有 IPv6 的网络启动，换到双栈网络（同一网卡），再换回；开、关“阻止 IPv6 绕行”各一次 | 开启时，没有 IPv6 的网络上 `::/1`、`8000::/1` 是隧道上的阻断路由（标志含 `B`）；换到双栈网络约 10 秒后改为接管，IPv6 网站走 Sluice（面板可见）；换回后立即恢复阻断；都不重启增强模式。`[General] ipv6 = false` 时双栈网络上也是阻断，应用立即改用 IPv4。关闭时，没有 IPv6 的网络上没有这两条路由。退出增强模式后 IPv6 路由全部删除 | 否 | `src/sysnet.rs` · `Ipv6Routes::follow`、`reconcile_ipv6`<br>`src/main.rs` · `start_tun` |  |
 | T-77 | 增强模式下，规则把 `stun.l.google.com` 分到直连，用 Chrome 打开 WebRTC 泄漏检测页；再用腾讯会议发起通话 | 检测页只看到节点出口，面板里 Chrome 的 UDP 19302 显示规则 `WEBRTC`、已拒绝；腾讯会议的 STUN 按原规则直连，通话正常；关闭“防 WebRTC 泄漏”后 Chrome 的 STUN 恢复直连 | 否 | `src/router.rs` · `Router::webrtc_would_leak`<br>`src/guard.rs` · `is_webrtc_discovery`、`is_browser` |  |
 | T-78 | 守护 ChatGPT（指定出口，允许的出口只有某固定节点的 IPv4，配置 `ipv6 = false`），节点服务器同时有 IPv4 和 IPv6；先选“自动”，再点卡片上的“改为仅 IPv4”；另用“检测出口 IP”检测该节点 | 自动时卡片和通知条写“节点以 IPv6 出站”、说明本机地址未泄露，请求被拦截；改为仅 IPv4 后配置写入 `exit-family=ipv4`，检测相符，ChatGPT 正常使用，test-ipv6 一类页面经该节点只看到 IPv4；检测出口 IP 显示实际出口、IPv4、IPv6 三项并标“双栈” | 否 | `src/guard.rs` · `ExitFamily`、`resolve_through`、`dual_stack`、`Guard::measure_families`<br>`src/router.rs` · `Router::open_as`、`REMOTE_V6`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `DualStackExit`、`Core.forceExitFamily`、`Core.allowExit`<br>`apps/macos/Sources/SluiceApp/NodePicker.swift` · `ExitFinder` |  |
-| T-79 | 保持 Wi-Fi 连接，让上游网络不可用或失去认证；反复访问守护服务，再恢复网络；另制造一个不符合允许范围的出口 | 连续两轮失败后显示联网不可用，重复检测不重复提醒；守护页和卡片等待联网，检测失败记录折叠且可查看；真实出口异常仍显示。恢复后重新检测出口，未验证前不放行，pf / 隧道保护不中断 | 是 | `apps/macos/Sources/SluiceApp/NetworkHealth.swift` · `Core.checkNetworkHealth`、`NetworkHealthProbe.check`<br>`apps/macos/Sources/SluiceApp/EgressGuardPresentation.swift` · `EgressGuardPresentation.badge`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `Core.networkChangedForGuard`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `BlockFeed` |  |
+| T-79 | 保持 Wi-Fi 连接，让上游网络不可用或失去认证；反复访问守护服务，再恢复网络；另制造一个不符合允许范围的出口 | 连续两轮失败后显示联网不可用，重复检测不重复提醒；守护页和卡片等待联网，检测失败记录折叠且可查看；真实出口异常仍显示。恢复后重新检测出口，未验证前不放行，pf / 隧道保护不中断 | 是 | `apps/macos/Sources/SluiceApp/NetworkReading.swift` · `Core.receiveCoreNetwork`、`Core.recheckNetwork`<br>`apps/macos/Sources/SluiceApp/EgressGuardPresentation.swift` · `EgressGuardPresentation.badge`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `Core.networkChangedForGuard`<br>`apps/macos/Sources/SluiceApp/EgressGuardView.swift` · `BlockFeed` |  |
 | T-80 | 严格模式和断网保护开启、Sluice 停止时，在配置里打开 MITM 但不指定 `ca-cert`，开启增强模式；再让增强模式因其他原因启动失败（如另一个程序占用 fake IP 地址）；最后关闭增强模式 | 增强模式正常启动并解密（root 内核读到配置所属用户的 CA）；启动失败时断网保护开启并保持，绑定物理网卡的用户进程外网连接被拒绝，通知条显示“增强模式没有运行，断网保护保持开启”；关闭增强模式后断网保护解除 | 是 | `src/resource_cache.rs` · `user_home`、`profile_path`<br>`src/mitm.rs` · `default_dir`<br>`apps/macos/Sources/SluiceApp/EgressGuard.swift` · `KillSwitchPolicy`、`Core.settleKillSwitchAfterSwitch`、`Core.announceHeldKillSwitch`<br>`apps/macos/Sources/SluiceApp/Core+Profiles.swift` · `Core.changeTakeover`<br>`apps/macos/Sources/SluiceApp/Core.swift` · `Core.startPrivileged` |  |
 | T-81 | 断网保护开启时：先停止 Sluice，启动另一个使用 198.18.0.0/15 隧道的代理（如 Surge 增强模式）；再开启 Sluice 增强模式；然后结束 Sluice 内核进程 | 第一步受守护和普通用户进程的外网连接都被拒绝，不会经另一个隧道出去；开启后 `pfctl -a com.apple/250.SluiceGuard -sr` 只放行 Sluice 内核持有的那块 utun；内核结束后该放行立即消失 | 是 | `apps/macos/Sources/SluiceHelper/KillSwitch.swift` · `KillSwitch.rules`、`KillSwitch.adopt`、`TunnelOwner.utun`<br>`apps/macos/Sources/SluiceHelper/main.swift` · `CoreRunner.watchTunnel` |  |
 | T-82 | Sluice 增强模式运行、断网保护开启：启动 Surge 并开启它的系统代理和增强模式；在“网络”设置里手动打开 PAC；`kill -9` Sluice 应用后重新打开；`kill -9` 内核进程 | 系统代理 1 秒内改回，通知写出 Surge；PAC 被关闭并改回；路由被覆盖时 4 秒内改回或提示“路由比 Sluice 更具体”，期间受守护应用的外网连接被拒绝；应用被结束后代理、路由和断网保护不变，重新打开后直接接管原内核（PID 不变）；内核被结束后按原模式自动重启 | 是 | `apps/macos/Sources/SluiceApp/TakeoverKeeper.swift` · `Core.reclaimSystemProxy`、`RouteTakeoverEvent`<br>`src/sysnet.rs` · `reclaim_routes`<br>`apps/macos/Sources/SluiceHelper/ProxyLease.swift` · `ProxyLease.adopt`、`ProxyLease.coreEnded`<br>`apps/macos/Sources/SluiceHelper/main.swift` · `CoreRunner.adopt`<br>`apps/macos/Sources/SluiceApp/Core.swift` · `Core.adoptHelperCore` |  |

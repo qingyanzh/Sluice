@@ -209,9 +209,11 @@ final class NetworkPathTests: XCTestCase {
     /// Row “单个节点坏，直连正常”: the exit's problem, never a network notice.
     @MainActor func testAFailedNodeSendsNoNetworkNotice() async throws {
         try await withCore { core, reactions in
+            core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(verdict: .init(layer: .exit, state: .failed), code: .refused, node: "HK 01"))
-            XCTAssertEqual(core.networkHealth.phase, .available)
-            XCTAssertFalse(core.networkHealth.needsAttention)
+            XCTAssertEqual(core.networkVerdict.conclusion, .exitFailed)
+            XCTAssertFalse(core.networkVerdict.networkDown)
+            XCTAssertFalse(core.networkWasDown, "a failed exit is no outage of the network")
             let shown = await notices(core)
             XCTAssertEqual(shown, [])
             XCTAssertEqual(reactions(), [])
@@ -272,7 +274,7 @@ final class NetworkPathTests: XCTestCase {
             for _ in 0..<3 {
                 core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: .internet, state: .failed), code: .internetSilent))
             }
-            XCTAssertEqual(core.networkHealth.phase, .unavailable)
+            XCTAssertEqual(core.networkVerdict.conclusion, .internetDown)
             let lost = await notices(core)
             XCTAssertEqual(lost, [L("外网不通")])
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
@@ -286,18 +288,40 @@ final class NetworkPathTests: XCTestCase {
     /// generation's late reading is dropped.
     @MainActor func testOnlyANewGenerationStartsTakeoverRecovery() async throws {
         try await withCore { core, reactions in
+            core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(7, verdict: .init(layer: .internet, state: .unknown), [.internet: .unknown]))
             XCTAssertEqual(reactions(), [], "the first reading is the baseline")
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(7, verdict: .init(layer: nil, state: .ok)))
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(8, verdict: .init(layer: .link, state: .failed), code: .noRouter))
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(8, verdict: .init(layer: .link, state: .failed), code: .noRouter))
-            XCTAssertEqual(reactions(), [.newGeneration])
-            XCTAssertEqual(core.networkHealth.physicalConnected, false)
+            XCTAssertEqual(reactions(), [.newGeneration(announce: true)])
+            XCTAssertEqual(core.linkUp, false, "the core's link layer is the link")
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(7, verdict: .init(layer: nil, state: .ok)))
-            XCTAssertEqual(core.networkHealth.phase, .disconnected, "a late reading of the old generation is dropped")
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected, "a late reading of the old generation is dropped")
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(9, verdict: .init(layer: .captive, state: .unknown), [.captive: .unknown, .internet: .unknown]))
-            XCTAssertEqual(core.networkHealth.phase, .recovering, "after an outage, confirming keeps the attention")
-            XCTAssertEqual(reactions(), [.newGeneration, .newGeneration])
+            XCTAssertEqual(core.networkVerdict.conclusion, .confirming(.captive))
+            XCTAssertTrue(core.networkWasDown, "after an outage, confirming keeps it until the network works")
+            XCTAssertEqual(reactions(), [.newGeneration(announce: true), .newGeneration(announce: true)], "no notice was out yet")
+        }
+    }
+
+    /// A new network after an announced outage: one notice says the guard is checked again
+    /// (“网络已恢复，正在重新验证守护出口”), not that and “网络已变化，正在复查守护出口” as well
+    /// (seen in the test VM, link down and up again).
+    @MainActor func testANewNetworkAfterAnAnnouncedOutageLeavesTheRecheckToTheRecoveryNotice() async throws {
+        try await withCore { core, reactions in
+            core.previewState(.running)
+            core.networkNoticeGraceOverride = 0
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(4, verdict: .init(layer: nil, state: .ok)))
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(4, verdict: .init(layer: .link, state: .failed), code: .noRouter))
+            let lost = await notices(core)
+            XCTAssertEqual(lost, [L("网络已断开")])
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: .captive, state: .unknown), [.captive: .unknown, .internet: .unknown]))
+            XCTAssertEqual(reactions(), [.newGeneration(announce: false)])
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
+            let back = await notices(core)
+            XCTAssertEqual(back, [L("网络已恢复")])
+            XCTAssertEqual(core.events.items.first { $0.notice.subject == "connectivity" }?.notice.reason, L("正在重新验证守护出口"))
         }
     }
 
@@ -305,11 +329,12 @@ final class NetworkPathTests: XCTestCase {
     /// its answer is applied, never as a new network.
     @MainActor func testNoCheckResultStartsTakeoverRecovery() async throws {
         try await withCore { core, reactions in
+            core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(3, verdict: .init(layer: .internet, state: .failed)))
-            XCTAssertEqual(core.networkHealth.phase, .unavailable)
+            XCTAssertEqual(core.networkVerdict.conclusion, .internetDown)
             await core.requestNetworkCheck { Self.path(3, verdict: .init(layer: nil, state: .ok)) }
-            XCTAssertEqual(core.networkHealth.phase, .available)
-            XCTAssertFalse(reactions().contains(.newGeneration))
+            XCTAssertEqual(core.networkVerdict.conclusion, .normal)
+            XCTAssertFalse(reactions().contains { if case .newGeneration = $0 { true } else { false } })
             XCTAssertEqual(core.lastNetworkChangeAt, .distantPast)
         }
     }
@@ -327,49 +352,65 @@ final class NetworkPathTests: XCTestCase {
             XCTAssertEqual(lost, [L("外网不通")])
             core.previewState(.stopped)
             core.coreLeftRunning()
-            XCTAssertNil(core.networkHealth.core)
             XCTAssertNil(core.corePath)
             XCTAssertNil(core.coreConnectivity)
             XCTAssertFalse(core.coreOwnsTheNetwork)
-            XCTAssertEqual(core.networkHealth.phase, .available, "the link is up; Sluice no longer judges beyond it")
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected, "the link is up; Sluice no longer judges beyond it")
+            // The core's last link layer is not the link for good: the system's report, kept
+            // while the core ran, takes over when it stops.
+            core.previewState(.running)
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(3, verdict: .init(layer: nil, state: .ok)))
+            core.systemLink = false
+            core.previewState(.stopped)
+            core.coreLeftRunning()
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected, "the link went while the core ran")
+            core.systemLink = true
+            core.physicalNetworkAvailabilityChanged(true)
+            XCTAssertFalse(core.networkWasDown)
             XCTAssertEqual(core.networkVerdict.originText, "系统报告，Sluice 未运行")
             let after = await notices(core)
             XCTAssertEqual(after, [], "withdrawn, not “网络已恢复”")
-            await core.checkNetworkHealth()
-            XCTAssertFalse(core.networkHealthChecking)
-            XCTAssertEqual(core.networkHealth.phase, .available)
+            await core.recheckNetwork()
+            XCTAssertFalse(core.networkChecking)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected)
             core.physicalNetworkAvailabilityChanged(false)
-            XCTAssertEqual(core.networkHealth.phase, .disconnected)
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected)
             XCTAssertEqual(reactions(), [])
         }
     }
 
-    /// Old cores: without `connectivity` the phase is the system's link and nothing waits for a
-    /// check that no longer runs; with it, its state.
-    func testOldCoresDriveThePhaseFromTheLinkAlone() {
-        var health = NetworkHealth()
-        health.physicalPath(true)
-        health.receive(core: .silent)
-        XCTAssertEqual(health.phase, .available)
-        health.physicalPath(false)
-        XCTAssertEqual(health.phase, .disconnected)
-        health.physicalPath(true)
-        XCTAssertEqual(health.phase, .available, "no app check runs while a core runs, so the link alone decides")
-        health.receive(core: .legacy(.init(state: "offline", generation: 1, settled: false)))
-        XCTAssertEqual(health.phase, .disconnected)
-        health.receive(core: .legacy(.init(state: "connected", generation: 2, settled: false)))
-        XCTAssertEqual(health.phase, .recovering)
-        health.receive(core: .legacy(.init(state: "online", generation: 2, settled: true)))
-        XCTAssertEqual(health.phase, .available)
+    /// Old cores: one that sends no reading leaves the link to the system's report; one older
+    /// than the path states the link in `connectivity`, and nothing waits for a check that no
+    /// longer runs.
+    @MainActor func testOldCoresGiveTheLinkAlone() async throws {
+        try await withCore { core, _ in
+            core.previewState(.running)
+            core.physicalNetworkAvailabilityChanged(true)
+            core.receiveCoreNetwork(connectivity: nil, path: nil)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected)
+            XCTAssertEqual(core.networkVerdict.origin, .systemCoreSilent)
+            core.physicalNetworkAvailabilityChanged(false)
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected)
+            core.physicalNetworkAvailabilityChanged(true)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected, "no app check runs while a core runs, so the link alone decides")
+            core.receiveCoreNetwork(connectivity: .init(state: "offline", generation: 1, settled: false), path: nil)
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected)
+            XCTAssertEqual(core.linkUp, false)
+            core.physicalNetworkAvailabilityChanged(true)
+            XCTAssertEqual(core.linkUp, false, "the system's report does not speak over the core's")
+            core.receiveCoreNetwork(connectivity: .init(state: "online", generation: 1, settled: true), path: nil)
+            XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected)
+            XCTAssertEqual(core.networkVerdict.origin, .legacyCore)
+        }
     }
 
     /// The app's code reaches takeover recovery from the network monitor in one place only.
     func testTakeoverRecoveryFollowsTheGenerationInOnePlace() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp/NetworkHealth.swift")
+            .deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp/NetworkReading.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
         let calls = source.components(separatedBy: "networkEnvironmentChanged()").count - 1
-        XCTAssertEqual(calls, 1, "NetworkHealth.swift calls networkEnvironmentChanged only in networkGenerationChanged")
+        XCTAssertEqual(calls, 1, "NetworkReading.swift calls networkEnvironmentChanged only in networkGenerationChanged")
         let owner = try XCTUnwrap(source.range(of: "func networkGenerationChanged()"))
         let call = try XCTUnwrap(source.range(of: "networkEnvironmentChanged()"))
         XCTAssertLessThan(source.distance(from: owner.upperBound, to: call.lowerBound), 200)

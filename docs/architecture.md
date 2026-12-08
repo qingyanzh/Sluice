@@ -204,7 +204,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 生命周期与收尾 | 崩溃、强制结束、休眠时系统网络是否还原 | 虚拟机验证了一部分（T-86），真机待验 |
 | 生命周期与收尾 | `netstate::spawn_monitor` 用进程级 `STARTED`，NE 在同进程重建 Tokio runtime 后不再创建监视任务 | 已修（12-05）：任务归属于所在 runtime（`ensure_running` 按 `runtime::Id` 与任务存活判断），新任务让状态机从未读取开始；同进程两个 runtime 依次各 1 个、重复调用不新建、并存时新者接管，源码检查禁止进程级标志守 Tokio 任务（6.1）。`live::spawn_identifier` 起的是系统线程，不属同类。原生 NE 连续开关两次后跟随换网未实测 |
 | 发布与授权 | Release 工作流未传 `LICENSE_PUBLIC_KEY`，构建只警告，应用缺失或无法解析公钥时进入 `unchecked` | 已修（12-05）：打包脚本缺失或无效公钥即失败，开发构建须显式 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过；Release 工作流取 Secret 并与线上公钥比对，`site-release.sh` 发布前挂载两份 DMG 核对；`test_license_key.py`、`test-site-release.py`。应用侧 `unchecked` 未改（理由见 `release.md` 开头）。未真打包、未在 GitHub 跑工作流（需先配 Secret）；未检查线上安装包 |
-| 判定语义 | netstate 的基础网络/后台就绪与应用 NetworkHealth 的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 已收归：五层路径与裁决在内核，应用只显示，旧探测删除（2026-12-05，源码检查 `NetworkVerdictOwnerTests`）；页面文字改读呈现模型（阶段 2b）随界面迁移逐页完成；没有在真实网络里验证 |
+| 判定语义 | netstate 的基础网络/后台就绪与应用旧网络阶段（`NetworkHealth`）的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 已收归：五层路径与裁决在内核，应用只显示，旧探测删除（2026-12-05）；各页改读呈现模型 `Core.networkVerdict`（阶段 2b），应用的旧网络阶段 `NetworkHealth` 整个删除（2026-12-07，只留链路后备 `linkUp` 与断网标记 `networkWasDown`，见 `design-notes.md`“2b 收尾”）；源码检查 `NetworkVerdictOwnerTests`（含全库不再出现旧名字）；测试虚拟机真实窗口验证（网络为模拟，见 `acceptance.md` 1.1.2），真外网未验证 |
 | 时机与并发 | 唤醒瞬间、多个定时任务同时到期、重载与换网同时发生 | 待在网络实验室里造 |
 | 平台行为 | 手动配置 IPv6 的路由器只在全局 IPv6 状态里（已处理）；本地网络隐私；沙盒；macOS 升级后的变化 | 只能实测，进网络实验室 |
 | 显示与实际不一致 | 界面上的“已生效”类状态 | capability/self_checks 接收所有者证据；Helper 不再以意图文件报告生效；未实测后端仍标 unknown，不以偏好冒充实际 |
@@ -222,7 +222,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | netstate、sysnet、netops、Helper、NE | 网络事实沿原所有者；Helper 队列串行；NE 生命周期代次与设置确认器 | 原路由/DNS/转发 journal、pf 实际复核与 NE stop/reset；实网效果仍按矩阵验收 |
 | Router.Maintenance、RuleSet、ScriptHost | 活动配置维护、联网门闸；脚本异步测速按组原子去重 | 退休取消事件/测速/规则刷新，释放去重槽；已有连接及请求钩子仍随连接 |
 | 协议 StreamTasks、JoinSet、UDP 关联 | 按连接/关联按需建立；DNS/Happy Eyeballs 子任务受调用者拥有 | 流 Drop 中止配套任务；JoinSet Drop 取消分支；XUDP/AnyTLS 关闭覆盖首包建连；SS/SS2022/SSR关闭覆盖队列等待，SOCKS回复JoinSet随控制结束并回收完成句柄，关联按完整活跃引用与实际双向活动回收且map硬限4096 |
-| Core、NetworkHealth、GuardFlowFeed、订阅/规则/出口读取 | 配置、控制与网络代次；后台网络经 NetworkGate，页面读取按任务身份 | 只接收匹配代次；停止/隐藏按页面或 Core 所有者取消；明确提交的保存/导入操作允许完成并由写入入口复核 |
+| Core（含网络读数 `NetworkReading.swift`）、GuardFlowFeed、订阅/规则/出口读取 | 配置、控制与网络代次；后台网络经 NetworkGate，页面读取按任务身份 | 只接收匹配代次；停止/隐藏按页面或 Core 所有者取消；明确提交的保存/导入操作允许完成并由写入入口复核 |
 | OptionalFeatures、AccountUsageRefresh、TokenUsageStore、ClaudeRestoreWork | 扩展开关持有任务；账号请求复核登录，扫描本地日志 | 停止传取消；await 后不发布旧用量/门闸/时间线/错误；扫描分块检查取消并在保存前复核 |
 | GuardPresetFeed、GuardAppScan、两个 Reporter、License、ReportCenter | 原功能许可与网络门闸；上报发送合并 | 等待后重查许可，撤回或取消不发送/记成功；许可证保留凭据代次、报告保留同意范围 |
 | ObservationWatch、窗口观察者、菜单预取、目录监视、节点质量记录 | 持有者或进程级单例启动；队列合并/延迟保存 | weak 捕获、取消句柄、移除观察者；路由追踪关闭时移除其 token；不另造网络判断 |

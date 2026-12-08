@@ -148,7 +148,7 @@ enum SystemWidgets {
     private var topLeft: [DesktopCardKind: NSPoint] = [:]
 
     func install(core: Core) {
-        guard E2ELaunch.current == nil else { return }
+        guard E2ELaunch.current?.showsCards ?? true else { return }
         self.core = core
         if defaultsObserver == nil {
             defaultsObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)

@@ -417,8 +417,10 @@ impl Machine {
         let captive = match self.captive.filter(|_| linked) {
             Some(CaptiveAnswer::Clear) => LayerReport::new(Layer::Captive, Ok, Source::DirectHttp),
             Some(CaptiveAnswer::Portal(reason)) => LayerReport::new(Layer::Captive, Failed, Source::DirectHttp).because(path::Code::Network(reason)),
-            // No answer and the internet works: nothing in the way of plain HTTP was seen.
-            Some(CaptiveAnswer::Silent) if self.proven() => LayerReport::new(Layer::Captive, Ok, Source::DirectHttp),
+            // No answer and the internet works: nothing in the way of plain HTTP was seen. No
+            // answer during a confirmed outage is the outage too (a login page answers plain
+            // HTTP itself): the verdict is the internet's, not a login check that never ends.
+            Some(CaptiveAnswer::Silent) if self.proven() || self.outage.is_some() => LayerReport::new(Layer::Captive, Ok, Source::DirectHttp),
             _ => LayerReport::new(Layer::Captive, Unknown, Source::DirectHttp),
         };
         // Behind a login page first hops often connect anyway: they prove nothing then.
