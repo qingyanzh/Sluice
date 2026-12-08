@@ -41,7 +41,6 @@ class PreCommitTests(unittest.TestCase):
                          "scripts/ci/icon_buttons.py", "scripts/templates.py"):
             self.write(relative, PASSING_STUB)
         self.write("docs/development.md", "status\n")
-        self.write("docs/dev-log.md", "log\n")
         self.write("src/net.rs", "fn main() {}\n")
         self.git("init", "-q")
         self.git("config", "core.hooksPath", ".githooks")
@@ -100,12 +99,12 @@ class PreCommitTests(unittest.TestCase):
     # Shared files: a reminder, never a rejection.
 
     def test_untracked_change_to_a_shared_file_is_reported(self):
-        self.write("docs/dev-log.md", "log\nanother session's line\n")
+        self.write("docs/development.md", "status\nanother session's line\n")
         self.write("notes.txt", "mine\n")
         result = self.commit("notes.txt")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(SHARED_HINT, result.stderr)
-        self.assertIn("docs/dev-log.md", result.stderr)
+        self.assertIn("docs/development.md", result.stderr)
 
     def test_new_snapshot_baseline_outside_the_commit_is_reported(self):
         self.write("apps/macos/Tests/SluiceAppTests/Snapshots/macos-26/home.png", "png")

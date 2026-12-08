@@ -3,8 +3,7 @@
 
     python3 -I scripts/ui/review.py              # impact list, render what it touches, list changes
     python3 -I scripts/ui/review.py --all        # render every fixture
-    python3 -I scripts/ui/review.py --accept     # changes looked at and intended: new baselines + record
-    python3 -I scripts/ui/review.py --waive "…"  # the diff changes nothing that is drawn: record why
+    python3 -I scripts/ui/review.py --accept     # changes looked at and intended: new baselines
 
 Rendering uses the snapshot tests (`SnapshotBaseline`): the fixtures the change reaches, light
 and dark, at the default page width and the narrow one (680, the main window's minimum), and
@@ -12,9 +11,7 @@ the empty and error states. Unchanged images are not shown at all. Each change i
 `<name>-change.png`: the changed region before and after, at full resolution, with margin.
 More than six changes also get `overview.png`, one sheet of them all at reduced size.
 
-The record (`<git dir>/ui-review/record.json`) is what the pre-commit gate (`gate.py`) checks; it
-holds each changed file's content hash, so any later edit needs another review, while staging or
-committing the reviewed change in parts does not.
+A tool, not a gate: nothing blocks a commit on it. The last run is kept in `<git dir>/ui-review/`.
 """
 from __future__ import annotations
 
@@ -28,13 +25,20 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gate  # noqa: E402
 import impact  # noqa: E402
 
 ROOT = impact.ROOT
 APP = impact.APP
 NARROW = 680
 TESTS = ["PageSnapshotTests", "DialogSnapshotTests", "AcceptanceSnapshotTests"]
+
+
+def state_dir() -> Path:
+    git_dir = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=ROOT, capture_output=True,
+                             text=True, check=True).stdout.strip()
+    path = (ROOT / git_dir).resolve() / "ui-review"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def baseline_dir() -> Path:
@@ -75,7 +79,7 @@ def overview(run: Path, items: list[dict]) -> Path | None:
 
 
 def render(args: argparse.Namespace, result: dict) -> int:
-    run = gate.state_dir() / "run"
+    run = state_dir() / "run"
     shutil.rmtree(run, ignore_errors=True)
     run.mkdir(parents=True)
     log = run / "test.log"
@@ -111,8 +115,7 @@ def render(args: argparse.Namespace, result: dict) -> int:
         print(f"渲染：{'、'.join(t.replace('SnapshotTests', '') for t in tests)}"
               f"{'（页面：' + page_filter + '）' if page_filter else ''}，{time.time() - started:.0f} 秒。")
     found = changes(run)
-    pending = {"state": gate.file_states(result["files"]), "changes": found, "uncovered": result["uncovered"]}
-    (gate.state_dir() / "pending.json").write_text(json.dumps(pending, ensure_ascii=False, indent=1))
+    (state_dir() / "pending.json").write_text(json.dumps({"changes": found}, ensure_ascii=False, indent=1))
     if not found:
         print("没有图像变化。")
     else:
@@ -123,35 +126,19 @@ def render(args: argparse.Namespace, result: dict) -> int:
         sheet = overview(run, found)
         if sheet:
             print(f"总览：{sheet}")
-    if not found and not result["uncovered"]:
-        write_record("reviewed", "没有图像变化", result, [])
-        print("已记录：无图像变化。")
+    if not found:
         return 0
-    print("\n看过且都是预期的：review.py --accept"
-          + ("（有未覆盖视图，需加 --covered-by \"怎么看过的\"）" if result["uncovered"] else ""))
+    print("\n看过且都是预期的：review.py --accept")
     return 3
 
 
-def write_record(kind: str, note: str, result: dict, accepted: list[str]) -> None:
-    record = {"state": gate.file_states(result["files"]), "kind": kind, "note": note, "accepted": accepted,
-              "files": result["files"], "time": time.strftime("%Y-%m-%d %H:%M:%S")}
-    (gate.state_dir() / "record.json").write_text(json.dumps(record, ensure_ascii=False, indent=1))
-
-
-def accept(args: argparse.Namespace, result: dict) -> int:
+def accept() -> int:
     try:
-        pending = json.loads((gate.state_dir() / "pending.json").read_text())
+        pending = json.loads((state_dir() / "pending.json").read_text())
     except (OSError, ValueError):
         print("还没有运行过 review.py。")
         return 1
-    if not gate.covers(pending.get("state"), result["files"]):
-        print("代码在检查之后又改过，重新运行 review.py。")
-        return 1
-    if result["uncovered"] and not args.covered_by:
-        print("有快照覆盖不到的改动视图：\n" + "\n".join(f"  - {u}" for u in result["uncovered"])
-              + "\n用实时截图看过后加 --covered-by \"看了什么、怎么看的\"。")
-        return 1
-    run, target = gate.state_dir() / "run", baseline_dir()
+    run, target = state_dir() / "run", baseline_dir()
     target.mkdir(parents=True, exist_ok=True)
     accepted = []
     for item in pending["changes"]:
@@ -159,8 +146,7 @@ def accept(args: argparse.Namespace, result: dict) -> int:
         if actual.exists():
             shutil.copyfile(actual, target / f"{item['name']}.png")
             accepted.append(item["name"])
-    write_record("reviewed", args.covered_by or "", result, accepted)
-    print(f"已更新 {len(accepted)} 张基线并记录。")
+    print(f"已更新 {len(accepted)} 张基线。")
     return 0
 
 
@@ -168,8 +154,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--all", action="store_true", help="render every fixture")
     parser.add_argument("--accept", action="store_true", help="accept the listed changes as baselines")
-    parser.add_argument("--covered-by", help="how changed views without a snapshot were looked at")
-    parser.add_argument("--waive", metavar="REASON", help="the diff changes nothing drawn")
     args = parser.parse_args()
     result = impact.analyse("HEAD")
     if not result["files"]:
@@ -177,12 +161,8 @@ def main() -> int:
         return 0
     print(impact.report(result))
     print()
-    if args.waive:
-        write_record("waived", args.waive, result, [])
-        print(f"已记录豁免：{args.waive}")
-        return 0
     if args.accept:
-        return accept(args, result)
+        return accept()
     return render(args, result)
 
 

@@ -5,7 +5,7 @@ import XCTest
 
 /// Renders the panel's request view (最近) offscreen with a fixed feed: many rows, long host
 /// names, refused and failed requests, a selected row in the inspector, for before-and-after
-/// review of the table sample page (`docs/engineering.md` 6). Not a real window: no toolbar, no
+/// review of the table sample page. Not a real window: no toolbar, no
 /// system glass, no inactive state; those are looked at in the test VM.
 /// `SLUICE_PANEL_COMPARE=<folder>` writes `<case>-<width>[-dark].png` there.
 final class PanelRequestsCompareTests: XCTestCase {

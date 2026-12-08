@@ -34,7 +34,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     }
 
     /// A value written into the title at a tab stop is measured from the left: once the longest
-    /// row widens the menu it ends far from the arrow (design-system.md 12.5, postmortems
+    /// row widens the menu it ends far from the arrow (design-system.md 12.5,
     /// 2026-12-07). The status menu's code writes no tab stops.
     func testStatusMenuWritesNoValueIntoTitles() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

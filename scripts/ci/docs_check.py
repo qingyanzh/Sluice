@@ -6,7 +6,6 @@
 - every `name.md` a live document refers to exists;
 - numbered section references, local Markdown links, anchors, titles and fences are valid;
 - AGENTS.md stays an entry page; the handoff has a byte/line budget and one task card;
-- every docs/dev-log.md entry from DEVLOG_LIMIT_FROM on keeps to the fixed short form.
 - a superseded rule is replaced, not left in place with an "old wording" note.
 
 Run by .githooks/pre-commit when a Markdown file is staged, and in CI. Reads files only.
@@ -24,8 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 
-# Records keep history as it was written; they may name old sections.
-HISTORY = {"dev-log.md", "postmortems.md"}
+# Records keep history as it was written; they may name old sections and removed documents.
+# Other history lives in git.
+HISTORY = {"design-notes.md"}
 
 # Only project-maintained prose: bundled upstream README files keep their own conventions.
 ROOT_DOCUMENTS = ("AGENTS.md", "README.md")
@@ -38,8 +38,6 @@ DEVELOPMENT_MAX_LINES = 150
 DEVELOPMENT_MAX_BYTES = 12 * 1024
 DEVELOPMENT_MAX_LINE_CHARS = 400
 AWAITING_USER_MAX = 2
-DEVLOG_ENTRY_MAX_LINES = 8        # engineering.md section 1.1
-DEVLOG_LIMIT_FROM = "2026-12-05"  # earlier entries are history and are not rewritten
 
 
 def maintained_documents() -> list[Path]:
@@ -166,13 +164,13 @@ def check_sizes(problems: list[str]) -> None:
     dev = (DOCS / "development.md").read_text(encoding="utf-8")
     size = len(dev.encode("utf-8"))
     if size > DEVELOPMENT_MAX_BYTES:
-        problems.append(f"docs/development.md: {size} bytes, over {DEVELOPMENT_MAX_BYTES}; keep current conclusions here, evidence in docs/dev-log.md")
+        problems.append(f"docs/development.md: {size} bytes, over {DEVELOPMENT_MAX_BYTES}; keep current conclusions here; history is in git")
     for number, line in enumerate(dev.splitlines(), 1):
         if len(line) > DEVELOPMENT_MAX_LINE_CHARS:
             problems.append(f"docs/development.md:{number}: {len(line)} characters, over {DEVELOPMENT_MAX_LINE_CHARS}; shorten the handoff instead of joining lines")
     total = dev.count("\n")
     if total > DEVELOPMENT_MAX_LINES:
-        problems.append(f"docs/development.md: {total} lines, over {DEVELOPMENT_MAX_LINES}; evidence belongs in docs/dev-log.md")
+        problems.append(f"docs/development.md: {total} lines, over {DEVELOPMENT_MAX_LINES}; history belongs in git")
     status = [l for l in section(dev, "## 1.") if l.strip()]
     if not status:
         problems.append("docs/development.md: no '## 1.' current-status section")
@@ -189,7 +187,7 @@ def check_handoff(problems: list[str]) -> None:
         if not re.search(rf"^- \*\*{field}\*\*：[^\S\n]*\S[^\n]*$", card, re.M):
             problems.append(f"docs/development.md: current task needs a nonempty '{field}' field")
     # The card is committed with the change it describes, so a commit or push state written on it
-    # is stale the moment it lands; git is the source for that (engineering.md section 1.1).
+    # is stale the moment it lands; git is the source for that.
     for state in re.findall(r"未提交|已提交|未推送|已推送|未合并|已合并", card):
         problems.append(f"docs/development.md: the current task names a commit state ('{state}'); git shows it, the card goes stale")
         break
@@ -198,24 +196,7 @@ def check_handoff(problems: list[str]) -> None:
     waiting = [row for row in section(dev, "### 待办表") if row.startswith("|") and "待用户确认" in row]
     if len(waiting) > AWAITING_USER_MAX:
         problems.append(f"docs/development.md: {len(waiting)} queue items await the user, over {AWAITING_USER_MAX}; "
-                        "get those confirmed before starting more (engineering.md section 1)")
-
-
-def check_devlog(problems: list[str]) -> None:
-    log = (DOCS / "dev-log.md").read_text(encoding="utf-8")
-    entries = [e for e in re.split(r"^## ", log, flags=re.M)[1:] if re.match(r"\d{4}-\d{2}-\d{2}", e)]
-    if not entries:
-        problems.append("docs/dev-log.md: no dated entries ('## YYYY-MM-DD：…')")
-        return
-    for entry in entries:
-        date, title = entry[:10], entry.split("\n", 1)[0]
-        if date < DEVLOG_LIMIT_FROM:
-            continue
-        lines = [l for l in entry.split("\n")[1:] if l.strip()]
-        if len(lines) > DEVLOG_ENTRY_MAX_LINES:
-            problems.append(f"docs/dev-log.md: '{title}' has {len(lines)} lines, over {DEVLOG_ENTRY_MAX_LINES} (engineering.md section 1.1)")
-        if any(len(l) > DEVELOPMENT_MAX_LINE_CHARS for l in lines):
-            problems.append(f"docs/dev-log.md: '{title}' has a line over {DEVELOPMENT_MAX_LINE_CHARS} characters; lines are not merged to fit the limit")
+                        "get those confirmed before starting more")
 
 
 # Facts a document states about the repository: paths, files, `file · symbol` and test classes
@@ -357,7 +338,6 @@ def main() -> int:
     check_structure(problems)
     check_sizes(problems)
     check_handoff(problems)
-    check_devlog(problems)
     check_superseded(problems)
     check_facts(problems)
     check_code_mentions(problems)

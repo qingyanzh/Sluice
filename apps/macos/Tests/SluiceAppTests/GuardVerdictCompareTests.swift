@@ -4,7 +4,7 @@ import XCTest
 @testable import SluiceApp
 
 /// Renders the real guard page offscreen in each network verdict, with the verdict and a guard
-/// status injected, for before-and-after review (`docs/engineering.md` 6). Not a real window:
+/// status injected, for before-and-after review. Not a real window:
 /// no system glass, no inactive state. `SLUICE_GUARD_COMPARE=<folder>` writes `<state>[-dark].png`.
 final class GuardVerdictCompareTests: XCTestCase {
     @MainActor func testRenderEachVerdict() async throws {

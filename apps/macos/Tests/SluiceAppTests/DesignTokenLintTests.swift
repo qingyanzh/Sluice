@@ -188,7 +188,7 @@ final class DesignTokenLintTests: XCTestCase {
 
     /// The main window's pages must reach under the toolbar: the system draws its scroll-edge
     /// effect only where content passes beneath it. A clip on the page container cut every page
-    /// off at the toolbar's edge, so no page had the effect (found 2026-12-05, `dev-log.md`).
+    /// off at the toolbar's edge, so no page had the effect (found 2026-12-05).
     func testMainWindowPagesAreNotClippedAtTheToolbar() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
         let views = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/Views.swift"), encoding: .utf8)

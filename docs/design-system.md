@@ -110,7 +110,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 **底层**：`List(selection:)` + `.listStyle(.sidebar)`，三个 `Section`；行内容沿用现在的图标、字号（14 中等、行高 32，6.6 的例外）和竖条加浮起底的选中（第 7 节）。系统负责：折叠与展开动画、上下键与 Tab 键导航、窗口失焦时的选中样式、VoiceOver 的分组和选中、“系统设置 → 外观 → 侧栏图标大小”、“显示”菜单的“隐藏侧栏”（`SidebarCommands`）。现在的侧栏已是 `List(.sidebar)`，但每行是按钮、选中由自己画，所以没有键盘导航和失焦样式。
 
-**实验结论（2026-12-05，`design-notes.md`“侧栏底层改用系统 List 的实验”）**：SwiftUI 没有关掉列表选中底的公开接口（`listItemTint`、`.tint(.clear)` 都不行）。能原样保留第 7 节样子的做法是：行内容和选中照现在自绘，再把侧栏背后的表格（macOS 27.2 是 `SwiftUIOutlineListView`）的 `selectionHighlightStyle` 设为 `.none`；方向键、Tab、折叠动画、⌘ 数字、跳进折叠组、辅助功能的行与选中状态都已在真实窗口里确认。实现时同时做三件事：选中变化时在 `ScrollViewReader` 里 `scrollTo` 这一行（否则选中滚动范围外的页时底层表格没有选中行）；行内图标 `accessibilityHidden`（否则 VoiceOver 先读符号名）；在 6.3 登记表加 `selectionHighlightStyle = .none` 并加测试，找不到表即失败。顶部配置块与底部固定区保留 `VStack` 写法（`safeAreaInset` 内容透出、`safeAreaBar` 加分隔线改了样子）。不再需要 `NSOutlineView` 自绘的后备方案。上面“系统负责”里的“侧栏图标大小”不成立：行高和字号是固定值。窗口失焦时浮起底不变、竖条变灰（读 `appearsActive`，用户 2026-12-05 在 `experiments/sidebar-list/compare/inactive.png` 里选定）：与系统列表失焦时去掉强调色一致，竖条常蓝会让人以为窗口还在前台。
+**实验结论（2026-12-05，`design-notes.md`“侧栏底层改用系统 List 的实验”）**：SwiftUI 没有关掉列表选中底的公开接口（`listItemTint`、`.tint(.clear)` 都不行）。能原样保留第 7 节样子的做法是：行内容和选中照现在自绘，再把侧栏背后的表格（macOS 27.2 是 `SwiftUIOutlineListView`）的 `selectionHighlightStyle` 设为 `.none`；方向键、Tab、折叠动画、⌘ 数字、跳进折叠组、辅助功能的行与选中状态都已在真实窗口里确认。实现时同时做三件事：选中变化时在 `ScrollViewReader` 里 `scrollTo` 这一行（否则选中滚动范围外的页时底层表格没有选中行）；行内图标 `accessibilityHidden`（否则 VoiceOver 先读符号名）；在 6.3 登记表加 `selectionHighlightStyle = .none` 并加测试，找不到表即失败。顶部配置块与底部固定区保留 `VStack` 写法（`safeAreaInset` 内容透出、`safeAreaBar` 加分隔线改了样子）。不再需要 `NSOutlineView` 自绘的后备方案。上面“系统负责”里的“侧栏图标大小”不成立：行高和字号是固定值。窗口失焦时浮起底不变、竖条变灰（读 `appearsActive`，用户 2026-12-05 选定）：与系统列表失焦时去掉强调色一致，竖条常蓝会让人以为窗口还在前台。
 
 ### 3.2 工具栏与页面
 
@@ -212,7 +212,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 
 ### 3.5 迁移清单
 
-结构定稿后按这张表迁移，逐页做（工程流程第 6 节），每项迁完删去对应行。
+结构定稿后按这张表迁移，随整窗一起做，每项迁完删去对应行。
 
 | 文件或位置 | 改动 |
 | --- | --- |
@@ -318,7 +318,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 受检查的写法：`scrollEdgeEffectStyle(`、`scrollEdgeEffectHidden(`、`preferredScrollEdgeEffectStyle`、`NSScrollEdgeEffectStyle`、`toolbarBackgroundVisibility(`、`scrollerStyle =`、`selectionHighlightStyle = .none`，以及 6.8 里能从源码搜出的 `ignoresSafeArea(`、`effect.isHidden`（隐藏系统材质）、`scrollContentBackground(.hidden)`、`isEmphasized: Bool { get { true }`。
 另有两条不许登记、一处也不许出现的检查：主窗口页面容器的 `.clipped(`（`testMainWindowPagesAreNotClippedAtTheToolbar`），`NSTableHeaderCell` 子类覆写 `draw(withFrame:)`/`highlight` 或自定表头高度（`testTableHeadersAreDrawnByTheSystem`）。
 检查器用系统 `.inspector`（面板“最近”“活动”，2026-12-06）：此前登记的“系统检查器在这个窗口里把表头压到工具栏下”在 macOS 27.2.1 上做最小复现（窗口工具栏、`Table` 加页脚、`.inspector`，再加面板的 `toolbar(removing: .title)` 与隐藏工具栏背景），在程序里量表头上沿与 `contentLayoutRect` 上沿，四种组合都齐平、没有被压，故改回系统检查器。其他表格页的检查器同样用系统的。
-标“待整改”的行是 12-05 登记时已有的命中，按 6.8 的类别和 `development.md` 的当前页面队列逐页去掉，去掉后删行。
+标“待整改”的行是 12-05 登记时已有的命中，按 6.8 的类别随整窗改造去掉，去掉后删行。
 
 | 写法 | 文件 | 理由 |
 | --- | --- | --- |
@@ -544,13 +544,13 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | --- | --- | --- | --- |
 | 1 底层规格 | 字号、间距、尺寸、表面、颜色用量、细节规则 | 本文件 6.2–6.7 | 系统接口与 HIG 能给的一律用系统的，其余按用户给过的要求和参照定，不再逐项问用户 |
 | 2 令牌 | `DS` 的值与上表逐项相同，旧令牌删除或并入 | `DesignSystem.swift` | 自动检查：规格表与令牌一致；视图里没有表外的字号、间距、`.system(size:)` |
-| 3 部件 | 结论区、链路、表格、检查器、来源栏、字段行等只用令牌拼成 | `Components.swift` 等 | 部件快照与两张样板页的真实窗口对比经用户确认 |
-| 4 页面 | 只做结构（模板、信息归属），不再自定数值 | 第 9 节 | 每页一张前后对比 |
+| 3 部件 | 结论区、链路、表格、检查器、来源栏、字段行等只用令牌拼成 | `Components.swift` 等 | 随页面一起在整窗对比里交付 |
+| 4 页面 | 只做结构（模板、信息归属），不再自定数值 | 第 9 节 | 全部页面一起交一次整窗前后对比 |
 
 步骤：
 1. 改底层：先查官方规范（HIG）和系统接口；系统有的直接用，没有的按已给的要求和参照定，写进 6.6/6.7，不实测、不逐项问用户。
 2. 迁移令牌：按表改 `DS`，删除合并掉的令牌，全局替换调用处；补自动检查并临时还原一处旧值，确认检查能报出。
-3. 样板：面板的请求表（模板 B）和活动页（模板 A）在测试虚拟机前台窗口做前后对比（浅色、深色、900 宽），用户确认后，其余页面随令牌一起变，逐页快速核对，不再逐页设计数值。
+3. 整窗：令牌与部件改好后全部页面一起变，在测试虚拟机前台窗口出整窗改前改后（浅色、深色、900 宽），一次交用户看；不先做样板页再逐页铺开。
 4. 之后的页面工作只按第 9 节改结构；发现需要新数值时回到步骤 1，不在页面里临时写。
 
 每一步都不改配色、类别图标和侧栏（第 7 节）。
@@ -732,7 +732,7 @@ Sluice 是给专业代理用户的（第 1 节、`architecture.md` 第 0 节）�
 
 ## 10. 评审清单
 
-改界面时逐条对照；规则本身在本文件前面各节，括号里是出处。标 **[自动]** 的项由 `DesignTokenLintTests` 或 `scripts/ui/impact.py` 检查，评审时不用再看。流程（分档、截图比对、记录）见 `engineering.md` 第 6 节。
+改界面时逐条对照；规则本身在本文件前面各节，括号里是出处。标 **[自动]** 的项由 `DesignTokenLintTests` 或 `scripts/ui/impact.py` 检查，评审时不用再看。
 
 ### 10.1 先查结构，再查外观（每次改界面必读）
 

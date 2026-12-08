@@ -1,7 +1,7 @@
 #!/bin/bash
 # Guest-only: looks for code in the core that closes a descriptor it does not own (2026-12-05:
-# EBADF on the netops socket channel, then every egress socket failed until a restart; see
-# docs/dev-log.md). Runs a split core (netops + the user's core) in enhanced mode, whose channel
+# EBADF on the netops socket channel, then every egress socket failed until a restart).
+# Runs a split core (netops + the user's core) in enhanced mode, whose channel
 # descriptors are guarded (src/fdguard.rs: closing one ends the core after it logs the stack of
 # the close), then keeps many connections going through
 # the tunnel while the network comes and goes. Never run on a daily-use host.
