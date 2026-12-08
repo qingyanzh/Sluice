@@ -2507,7 +2507,6 @@
 "等待联网" = "Waiting for network";
 "未验证的连接继续暂停" = "Unverified connections remain paused";
 "%@，未验证的连接继续暂停" = "%@; unverified connections remain paused";
-"等待联网，未验证的连接继续暂停" = "Waiting for network; unverified connections remain paused";
 "收起记录" = "Hide history";
 "查看记录" = "View history";
 
