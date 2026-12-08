@@ -275,9 +275,16 @@ extension Core {
         if mode == "direct" { return L("直连") }
         if !hasNodes { return L("无 · 直连") }
         guard state == .running else { return "—" }
-        let selected = currentOutboundReference
-        let label = subscriptionNodeLabel(selected)
-        return selected == "DIRECT" ? L("直连") : label.components(separatedBy: " / ").last ?? label
+        if defaultRouteEndsDirect { return L("直连") }
+        let label = subscriptionNodeLabel(currentOutboundReference)
+        return label.components(separatedBy: " / ").last ?? label
+    }
+
+    /// Whether the traffic no rule claims leaves without a node: direct mode, or the final
+    /// rule's policy resolving to DIRECT (a group set to it, too). The one place this is
+    /// decided: the route's last link and the exit lookups' wording both read it.
+    var defaultRouteEndsDirect: Bool {
+        mode == "direct" || currentOutboundReference.uppercased() == "DIRECT"
     }
 
     /// The listeners an app can be pointed at by hand.
@@ -363,15 +370,16 @@ struct ActivityConclusion: View {
             }
             ForEach(failing, id: \.host) { target in
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn).accessibilityHidden(true)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
                     Text(target.host).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                     Text(String(format: L("%lld 次失败"), target.count)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
+                    // The same standard button as the problems above it: one look per group (10.8).
                     Button("查看") {
                         core.requestFocus = RequestFocus(requestID: nil, host: target.host, failedOnly: true)
                         core.showPanel(.recent)
                     }
-                    .inlineLink()
+                    .glassButton()
                     .actionHelp("查看", detail: L("在面板里列出这个主机被拒绝或失败的请求"))
                 }
             }
@@ -383,7 +391,7 @@ struct ActivityConclusion: View {
         let error = problem.level == .error || problem.level == .critical
         HStack(spacing: 8) {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(error ? DS.fail : DS.warn).accessibilityHidden(true)
+                .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
             Text(problem.title).font(DS.body).lineLimit(2)
             Spacer(minLength: 8)
             if let custom = problem.custom {
@@ -439,10 +447,11 @@ struct ConclusionHeader<Actions: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
-                .font(DS.toolbarTitle).foregroundStyle(summary.verdict == .neutral || summary.verdict == .checking ? DS.ink3 : summary.verdict.color)
+                .font(DS.display).foregroundStyle(summary.verdict.color)
                 .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(summary.title).font(DS.toolbarTitle)
+                // The page's one headline reading (6.6 `display`): heavier than the toolbar title.
+                Text(summary.title).font(DS.display)
                     .contentTransition(.opacity).animation(DS.spring, value: summary.title)
                 Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                     .help(summary.help ?? "").accessibilityHint(summary.help ?? "")

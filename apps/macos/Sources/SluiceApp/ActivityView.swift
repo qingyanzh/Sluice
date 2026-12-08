@@ -30,8 +30,8 @@ struct ActivityView: View {
 /// The page's layout (`design-system.md` 9.4): one column of system groups, or two when the
 /// page is wide enough for two groups side by side. In two columns the left one answers "is it
 /// working, where does traffic leave" and the right one "can I reach my services, who uses the
-/// network"; the setup steps, while unfinished, take the right of a first row beside the
-/// status, so exceptions stay first. Columns keep their own heights.
+/// network"; the setup steps, while unfinished, open the right column beside the status, so
+/// exceptions stay first. Columns keep their own heights.
 struct ActivityColumns: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
@@ -53,25 +53,20 @@ struct ActivityColumns: View {
         Group {
             if width >= Self.twoColumnWidth {
                 ScrollView {
-                    VStack(spacing: 0) {
-                        // Every row is two columns, so the groups' edges line up (a grouped form
-                        // spanning the page keeps the system's narrower reading width). The status
-                        // with its exceptions always opens the left column.
-                        if setup {
-                            HStack(alignment: .top, spacing: 0) {
-                                column { conclusion(.status) }
-                                column { conclusion(.setup) }
-                            }
+                    // Two columns of their own heights, each running top to bottom, so a tall
+                    // group on one side leaves no hole under the other (10.5). A grouped form
+                    // spanning the page would keep the system's narrower reading width, so there
+                    // is none. The status with its exceptions opens the left column; the setup
+                    // steps, while unfinished, open the right one: both are first in reading order.
+                    HStack(alignment: .top, spacing: 0) {
+                        column {
+                            conclusion(.status)
+                            ExitRouteCard(pane: $pane)
                         }
-                        HStack(alignment: .top, spacing: 0) {
-                            column {
-                                if !setup { conclusion(.status) }
-                                ExitRouteCard(pane: $pane)
-                            }
-                            column {
-                                ActivityServicesSection(pane: $pane)
-                                trafficSection
-                            }
+                        column {
+                            if setup { conclusion(.setup) }
+                            ActivityServicesSection(pane: $pane)
+                            trafficSection
                         }
                     }
                 }
@@ -191,7 +186,7 @@ struct ActivityServicesSection: View {
                         // passes the check (mismatched or not yet verified), not a rule's REJECT.
                         // Only that exception is coloured.
                         if service.guarded {
-                            Text(held ? L("出口未通过核实，已拦截") : L("守护中")).font(DS.footnote).foregroundStyle(held ? DS.fail : DS.ink2)
+                            Text(held ? L("出口未通过核实，已拦截") : L("守护中")).font(DS.footnote).foregroundStyle(held ? Verdict.problem.color : DS.ink2)
                         }
                     }
                 } label: {
@@ -271,7 +266,8 @@ struct ActivityTrafficSection: View {
                     LabeledContent {
                         HStack(spacing: 12) {
                             Text("↓ " + formatBytes(use.rate) + "/s").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
-                            Text(Self.word(use.route)).font(DS.footnote).foregroundStyle(Self.tone(use.route))
+                            // A route is a policy action: words, not colours (6.4).
+                            Text(Self.word(use.route)).font(DS.footnote).foregroundStyle(DS.ink2)
                                 .frame(minWidth: 28, alignment: .trailing)
                         }
                     } label: {
@@ -314,15 +310,6 @@ struct ActivityTrafficSection: View {
         case .proxy: L("代理")
         case .direct: L("直连")
         case .mixed: L("混合")
-        }
-    }
-
-    /// The outbound category colours (`Semantic`); both at once has no category of its own.
-    static func tone(_ route: ActivityFacts.Route) -> Color {
-        switch route {
-        case .proxy: Semantic.outbound("PROXY")
-        case .direct: Semantic.outbound("DIRECT")
-        case .mixed: DS.ink2
         }
     }
 
