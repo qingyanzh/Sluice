@@ -76,7 +76,12 @@ final class NetworkVerdictOwnerTests: XCTestCase {
             "SluiceApp/ActivityOverview.swift",               // activity: conclusion
             "SluiceApp/ActivityView.swift",                   // activity: layout, services, traffic
             "SluiceApp/IPInfoView.swift",                     // activity: default route and exits
+            "SluiceApp/EgressGuardPresentation.swift",        // guard: conclusion and badges (2026-12-07)
+            "SluiceApp/EgressGuardView.swift",                // guard: page and block feed
         ]
+        // The guard's own conclusion about its allowed exits (owner: the guard's status), not
+        // the network's exit layer.
+        let ownWords: [String: Set<String>] = ["SluiceApp/EgressGuardPresentation.swift": ["出口异常"]]
         let old = try NSRegularExpression(pattern:
             #"\bnetworkHealth\b|\bNetworkHealth\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkHealthChecking\b"#)
         let words = ["网络已断开", "等待联网", "需要网页认证", "外网不通", "出口异常", "无法联网", "暂时无法联网",
@@ -90,7 +95,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
                 if trimmed.hasPrefix("//") || trimmed.hasPrefix("///") { continue }
                 let code = line.components(separatedBy: "//").first ?? line
                 if old.firstMatch(in: code, range: NSRange(code.startIndex..., in: code)) != nil
-                    || words.contains(where: { code.contains("\"\($0)") }) {
+                    || words.contains(where: { !(ownWords[path]?.contains($0) ?? false) && code.contains("\"\($0)") }) {
                     offenders.append("\(path):\(number): \(trimmed)")
                 }
             }
