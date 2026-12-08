@@ -17,6 +17,9 @@ nohup python3 serve.py > /dev/null 2>&1 < /dev/null & sleep 1
 # A real click on 重试: the empty view is centred in the content area, so the button sits at a
 # fixed place in the 1180x820 window app.sh puts at 590,40 (SwiftUI's empty-view button is not
 # reachable through System Events' entire contents).
+main='(first window whose subrole is "AXStandardWindow")'
+# The window may still be settling from launch: put it where the offsets assume, then click.
+A osascript -e "$(SE) to set position of $main to {590, 40}" -e "$(SE) to set size of $main to {1180, 820}" > /dev/null; sleep 1.5
 A ~/ui-review/click $((590 + 696)) $((40 + 486))
 sleep 6
 A screencapture -x "$here/$out/nodes-2-retried.png"
