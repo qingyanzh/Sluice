@@ -134,7 +134,9 @@ final class Core {
     var corePath: CoreNetworkPath?
     /// What a network reading led to. Tests record it here instead of running takeover
     /// recovery or the guard's recheck.
-    enum NetworkReaction: Equatable { case newGeneration, recovered }
+    /// `announce`: whether the guard's recheck says so itself (“网络已变化，正在复查守护出口”);
+    /// not when a network notice is out, whose “网络已恢复” says it once the network works.
+    enum NetworkReaction: Equatable { case newGeneration(announce: Bool), recovered }
     var networkReactionOverride: ((NetworkReaction) -> Void)?
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?

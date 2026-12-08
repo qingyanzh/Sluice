@@ -81,10 +81,13 @@ extension Core {
     }
 
     /// A new network under this Mac (the core's generation): takeover recovery and the guard.
+    /// After an announced outage “网络已恢复，正在重新验证守护出口” follows once the new network
+    /// works, so the guard's recheck does not announce itself as well.
     func networkGenerationChanged() {
-        if let override = networkReactionOverride { override(.newGeneration); return }
+        let announce = !networkNoticeOut
+        if let override = networkReactionOverride { override(.newGeneration(announce: announce)); return }
         networkEnvironmentChanged()
-        networkChangedForGuard()
+        networkChangedForGuard(announce: announce)
     }
 
     /// The network or the exit works again on the same network: only the guard rechecks.
