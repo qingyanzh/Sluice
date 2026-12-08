@@ -432,7 +432,6 @@ Sluice 自己的识别部分不在审计范围：
 | `Components.swift` · `IconTile`；`Theme.swift` · `ThemedGlyph`；`ProfileSwitcher.swift` · `ProfileBadge`；`EgressGuardView.swift` · `GuardIcon`；`ExtensionsView.swift` · `AccountTool` | 有图块尺寸相关的固定字号和自有类别表现 | **用户保留项／既有尺寸例外，不列为更换目标** |
 | `Components.swift` · `GlassSegmented`；`RequestInspector.swift` · 分段选择 | 使用系统 segmented Picker，再指定 controlColor tint | **保留既有取舍**；它覆盖默认强调色，但属于明确产品决定，不是遗漏 |
 | `NewProfileSheet.swift` · `CompactSegmented`；`DesignSystem.swift` · `Legacy…Style` | 26 起已有系统分支，旧自绘分支主要服务较早系统 | 不把旧分支算成 26/27 运行中的自绘；删除旧系统支持需另行决定 |
-| `SettingsViews.swift` · `SidebarMaterial` | 使用 `.sidebar`、`.behindWindow`、`.followsWindowActiveState` 的 NSVisualEffectView | 是合理的系统材质调用，**不建议重画** |
 | `Components.swift` · `SystemSearchField` | 使用 NSSearchField，并开启即时发送搜索文本 | 是已有可复用原生入口；无需强行改成纯 SwiftUI |
 | `E2ELaunch.swift` · 审查窗口设置 | 有测试窗口背景和透明性设置 | 属夹具路径，不能当生产界面问题 |
 | `HTTPExchange.swift` · `isOpaque` | 指数据正文是否可解码，并非窗口不透明 | 排除，避免关键词误报 |

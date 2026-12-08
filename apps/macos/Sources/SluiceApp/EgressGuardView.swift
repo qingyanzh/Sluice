@@ -14,13 +14,9 @@ struct EgressGuardPage: View {
                 .pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                // The title alone; the guard's actions are toolbar items declared by the view
-                // that owns their state (`EgressGuardView`).
-                PaneHeader(title: Pane.egressGuard.title, inToolbar: true) {} trailing: {}
-            } else {
-                PaneHeader(title: Pane.egressGuard.title, subtitle: Pane.egressGuard.subtitle) { EmptyView() } trailing: { EmptyView() }
-            }
+            // The title alone; the guard's actions are toolbar items declared by the view
+            // that owns their state (`EgressGuardView`).
+            PaneHeader(title: Pane.egressGuard.title, inToolbar: true) {} trailing: {}
         }
     }
 }
@@ -119,7 +115,7 @@ struct EgressGuardView: View {
                 }
                 if settings.entries.isEmpty && finderStyle {
                     // The services to pick are the toolbar's 添加守护 list: the page only says
-                    // there are none yet (docs/design-system.md 9.3).
+                    // there are none yet (docs/design-system.md 7.3).
                     EmptyState(icon: "shield.lefthalf.filled", title: L("尚未守护任何服务"),
                                detail: L("选择服务并指定允许的出口 IP，守护会拦下不合规的连接"),
                                action: (L("添加守护"), { addingFromList = true }))
@@ -185,10 +181,9 @@ struct EgressGuardView: View {
     // MARK: State and switches
 
     /// Tier 1, as on the activity page: whether the guard is protecting right now, in one line.
-    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    private var finderStyle: Bool { true }
 
-    /// 立即检测, 添加守护 and the desktop card, as Finder's toolbar items (docs/design-system.md 9.3).
-    @available(macOS 26.1, *)
+    /// 立即检测, 添加守护 and the desktop card, as Finder's toolbar items (docs/design-system.md 7.3).
     @ToolbarContentBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some CustomizableToolbarContent {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {
@@ -1670,7 +1665,7 @@ private struct GuardToolbar: ViewModifier {
     let owner: EgressGuardView
     let settings: EgressGuardSettings
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26.1, *) { content.modifier(PageToolbar(items: owner.toolbarItems(settings))) } else { content }
+        content.modifier(PageToolbar(items: owner.toolbarItems(settings)))
     }
 }
 

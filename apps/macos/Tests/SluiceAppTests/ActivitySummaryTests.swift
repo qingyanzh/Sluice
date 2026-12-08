@@ -116,7 +116,7 @@ final class ActivitySummaryTests: XCTestCase {
         XCTAssertEqual(ActivitySummary.make(facts { $0.network = legacy }).basis, "内核版本较旧，只报告链路")
     }
 
-    /// Each problem is its own row with its own action (`design-system.md` 9.4): the conclusion
+    /// Each problem is its own row with its own action (`design-system.md` 7.4): the conclusion
     /// counts them, names none and offers no button of its own.
     func testProblemsAreCountedAndListedBelowNotInTheConclusion() {
         let warnings = ActivitySummary.make(facts { $0.problems = [("订阅即将到期", false)] })

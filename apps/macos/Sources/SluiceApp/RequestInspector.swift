@@ -80,7 +80,7 @@ struct RequestDecision: Equatable {
 
 }
 
-/// A matched rule as people read it (`docs/design-system.md` 9.3): what it matches first, then
+/// A matched rule as people read it (`docs/design-system.md` 7.3): what it matches first, then
 /// where it sits, and the raw rule text last (the link's help). The core reports a rule by its
 /// text, "GEOIP-DAT,https://…/geoip.dat|CN"; this reads it as "GEOIP CN" with "规则集 geoip.dat ·
 /// 第 1 条" under it.
@@ -542,7 +542,7 @@ struct RequestInspector: View {
                 }
                 .textSelection(.enabled).padding(.vertical, 4)
             }
-            // Done in place: a system button, not a link (design-system.md 7).
+            // Done in place: a system button, not a link (design-system.md 6.1).
             Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
                 .glassButton().controlSize(.small).padding(.top, 4)
         }

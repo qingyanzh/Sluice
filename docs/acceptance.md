@@ -106,7 +106,7 @@ FINAL,REJECT
 - 终端没有屏幕录制权限时截不到开发版窗口。
 - 本机任何程序进入命名沙盒都被 SIGKILL，脚本子进程的沙盒只能在别的机器上确认。
 - 旧版 Helper 的断网保护对回环只放行 SYN，回环监听可能超时；不要把所有回环超时都归因于其他代理。
-- `target/` 会涨得很大（曾到 175 GB），清理前确认没有构建或测试在跑。
+- `target/` 会涨得很大，清理前确认没有构建或测试在跑。
 
 ## 3. 发版前手工验证
 
@@ -168,7 +168,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-31 | 添加真实订阅地址并手动更新 | 节点、用量和到期时间正确；更新后提示新增和删除的节点 | 是 | `apps/macos/Sources/SluiceApp/Sheets.swift` `AddSubscriptionSheet.body` |  |
 | T-32 | 对真实节点单个测速和整组测速 | 延迟合理；失败节点显示错误；自动组按结果选择 | 是 | `apps/macos/Sources/SluiceApp/PolicyBrowserView.swift` `PolicyView`、`Core.groupCommands` |  |
-| T-33 | 首页 IP 检测，切换出口节点 | IPv4 和 IPv6 出口地址、位置、ISP 正确；热门中文名称与“埼玉”“大阪”正确；10 个优先国家固定代码覆盖不退化，本地表不超过 512 条/24 KiB；未收录英文地名异步在线翻译，失败不阻塞 IP，缓存跨启动且有上限，切换出口后旧译名不覆盖新结果；跨国代码不误配，英文保留服务原文；切换后刷新 | 是 | `apps/macos/Sources/SluiceApp/IPInfoView.swift` `ExitRouteCard`、`IPInfoContent`、`PublicIPInfo.location`；`apps/macos/Sources/SluiceApp/IPRegionNames.swift` `IPRegionNames.chinese`；`apps/macos/Sources/SluiceApp/IPRegionTranslator.swift` `IPRegionTranslator.translate` |  |
+| T-33 | 首页 IP 检测，切换出口节点 | IPv4 和 IPv6 出口地址、位置、ISP 正确；热门中文名称与“埼玉”“大阪”正确；10 个优先国家固定代码覆盖不退化，本地表不超过 512 条/24 KiB；未收录英文地名异步在线翻译，失败不阻塞 IP，缓存跨启动且有上限，切换出口后旧译名不覆盖新结果；跨国代码不误配，英文保留服务原文；切换后刷新 | 是 | `apps/macos/Sources/SluiceApp/IPInfoView.swift` `ExitRouteCard`、`PublicIPInfo.location`；`apps/macos/Sources/SluiceApp/IPRegionNames.swift` `IPRegionNames.chinese`；`apps/macos/Sources/SluiceApp/IPRegionTranslator.swift` `IPRegionTranslator.translate` |  |
 | T-34 | 生成 CA 并在钥匙串信任，开启指定主机的 MITM | 浏览器访问目标站点无证书警告；重写规则生效；未匹配主机不解密 | 是 | `src/mitm.rs` |  |
 
 ### Codex 桌面账号扩展
@@ -254,7 +254,7 @@ FINAL,REJECT
 
 复现：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint`（本机已知回环测试见 development）；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。
 Swift：`swift build`、`swift test --filter 'ScriptTests|CommandPaletteTests|ModuleConfigTests|HTTPExchangeTests'`。
-NE 只编译/链接：先按 macOS 14 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
+NE 只编译/链接：先按 macOS 26.1 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
 
 以下运行边界仍须在满足本节网络前提的真机上验证，自动测试和链接成功不代表已经执行：
 

@@ -145,11 +145,6 @@ struct AppEvent: Identifiable {
         }
     }
 
-    /// A problem that ended the core (its last stderr line): posted like any other notice.
-    func postFatal(_ problem: CoreProblem, action: AppEventAction? = nil, now: Date = Date()) {
-        post(NoticeCatalog.notice(for: problem), action: action, now: now)
-    }
-
     private func insert(_ event: AppEvent) {
         let at = items.firstIndex { $0.date <= event.date } ?? items.endIndex
         items.insert(event, at: at)
@@ -178,57 +173,6 @@ struct AppEvent: Identifiable {
         items[i].unread = false
     }
 
-}
-
-struct AppEventsButton: View {
-    @ObservedObject var events: AppEvents
-    @Environment(Core.self) private var core
-    var handlesRequests = false
-    var showLogs: (() -> Void)? = nil
-    @State private var shown = false
-    @State private var hovering = false
-
-    /// A bell the size of the buttons in the dashboard's header row (the system's regular 24 pt,
-    /// a circle); unread events show as a small count on its corner, red when one needs attention.
-    var body: some View {
-        let unread = events.unreadCount
-        let urgent = events.items.contains { $0.unread && ($0.level == .error || $0.level == .critical) }
-        Button { shown.toggle() } label: {
-            Image(systemName: "bell").font(.body)
-                .foregroundStyle(shown ? DS.accent : DS.ink)
-                .frame(width: DS.controlHeight, height: DS.controlHeight)
-                .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), lifted: hovering)
-                .overlay(alignment: .topTrailing) {
-                    if unread > 0 {
-                        Text(unread > 99 ? "99+" : "\(unread)").font(DS.micro).monospacedDigit()
-                            .foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                            .background(urgent ? DS.fail : DS.accent, in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-                            .offset(x: 6, y: -6)
-                            .transition(.float)
-                    }
-                }
-                .contentShape(ControlShape())
-                .animation(DS.spring, value: unread)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .accessibilityLabel(L("事件"))
-        .accessibilityValue(unread > 0 ? L("\(unread) 条未读") : "")
-        .appHelp("查看状态、警告与错误")
-        .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
-            AppEventsView(events: events) {
-                shown = false
-                if let showLogs { showLogs() } else { core.showPanel(.logs) }
-            }
-        }
-        .onChange(of: core.requestedEvents) { _, requested in
-            if requested && handlesRequests { core.requestedEvents = false; shown = true }
-        }
-        .onAppear {
-            if core.requestedEvents && handlesRequests { core.requestedEvents = false; shown = true }
-        }
-    }
 }
 
 struct AppEventsView: View {
@@ -532,6 +476,6 @@ struct NoticeStrip: View {
 /// A capsule of its own only before macOS 26; there the toolbar item's system capsule is it.
 private struct OwnCapsuleBefore26: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26, *) { content } else { content.controlSurface(Capsule()) }
+        content
     }
 }

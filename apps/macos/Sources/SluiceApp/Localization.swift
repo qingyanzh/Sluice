@@ -165,9 +165,7 @@ extension View {
     /// the user's preferred languages include a tall script (Thai, Hindi, Arabic, Vietnamese),
     /// even for Latin and Chinese text, and fixed-size surfaces such as the desktop cards overflow.
     @ViewBuilder func appTypesetting() -> some View {
-        if #available(macOS 15, *) {
-            typesettingLanguage(Locale.Language(identifier: Localization.isEnglish ? "en" : "zh-Hans"))
-        } else { self }
+        typesettingLanguage(Locale.Language(identifier: Localization.isEnglish ? "en" : "zh-Hans"))
     }
 }
 

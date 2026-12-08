@@ -2,7 +2,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The catalog is the only place notice text is written; these keep it complete and in line
-/// with docs/design-system.md 11.1.
+/// with docs/design-system.md 8.1.
 final class NoticeCatalogTests: XCTestCase {
     /// `resources/problem-codes.txt`, which the core's own test checks against `Code`.
     private func coreCodes() throws -> [String] {

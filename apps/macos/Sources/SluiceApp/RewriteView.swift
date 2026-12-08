@@ -16,12 +16,8 @@ struct RewriteView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                // ToolbarContentBuilder cannot build an empty set of page items.
-                PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
-            } else {
-                PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
-            }
+            // ToolbarContentBuilder cannot build an empty set of page items.
+            PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }

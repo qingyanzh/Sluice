@@ -177,7 +177,7 @@ struct NetworkVerdictPresentation: Equatable {
     }
 
     /// The basis under the conclusion: one sentence, the symptom and then its key evidence, no
-    /// subject and no full stop (`design-system.md` 9.4 “依据用语”). The layer's name and the
+    /// subject and no full stop (`design-system.md` 7.4 “依据用语”). The layer's name and the
     /// check that saw it are in `basisHelp`. “已联网” only when every layer is fine.
     var basis: String {
         switch conclusion {
@@ -212,7 +212,7 @@ struct NetworkVerdictPresentation: Equatable {
         }
     }
 
-    /// The table in `design-system.md` 9.4 (“依据用语”): each code the core sends for a failed
+    /// The table in `design-system.md` 7.4 (“依据用语”): each code the core sends for a failed
     /// layer, as the basis says it. A code or layer the table does not name falls back to the
     /// layer's own sentence, never to the core's name.
     static func failureText(layer: CoreNetworkPath.Layer, code: CoreNetworkPath.Code?, node: String?) -> String {

@@ -45,7 +45,7 @@ final class CommandSourceLintTests: XCTestCase {
 
     /// The menu bar's status menu takes its commands (switches, modes, panel, reload…) from
     /// `AppCommand` too: a row that spells a command's name or a shortcut itself fails here, so
-    /// the status menu can never show "⌘S" where the main menu says ⌥⌘S (design-system.md 12.5).
+    /// the status menu can never show "⌘S" where the main menu says ⌥⌘S (design-system.md 9.5).
     func testStatusMenuTakesItsCommandsFromTheDefinitions() throws {
         let file = try XCTUnwrap(sources().first { $0.name == "MenuBar.swift" }?.text)
         let text = try XCTUnwrap(blocks(in: file, after: "func menuNeedsUpdate(").first)

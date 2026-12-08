@@ -28,7 +28,7 @@ Surge 风格不代表兼容 Surge 的全部配置；功能和参数以当前源�
 
 ### 从源码构建 macOS 应用
 
-应用部署目标为 macOS 14 或更新版本。源码构建还需要能识别项目所用 SwiftUI/AppKit API 的 Xcode SDK、Swift 与 Rust/Cargo；Package.swift 的 tools-version 5.10 不是可用旧 SDK 构建的保证。以下打包命令均在仓库根目录执行，开发会话须先有用户的打包指令：
+应用部署目标为 macOS 26.1 或更新版本。源码构建还需要能识别项目所用 SwiftUI/AppKit API 的 Xcode SDK、Swift 与 Rust/Cargo；Package.swift 的 tools-version 5.10 不是可用旧 SDK 构建的保证。以下打包命令均在仓库根目录执行，开发会话须先有用户的打包指令：
 
 ```sh
 ALLOW_UNLICENSED_BUILD=1 scripts/build-app.sh

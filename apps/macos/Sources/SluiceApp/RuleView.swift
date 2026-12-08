@@ -96,25 +96,8 @@ struct RuleView: View {
             if loaded, !previewSelection.isEmpty { selection = previewSelection }
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: "规则", inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-            PaneHeader(title: "规则", subtitle: Pane.rule.subtitle) {
-                SearchField(prompt: "搜索规则", text: $filter, width: 160)
-            } trailing: {
-                let disabled = skipped.values.map(\.count).reduce(0, +)
-                if disabled > 0 {
-                    Button("恢复已停用的 \(disabled) 条") { restoreSkipped() }.glassButton()
-                        .appHelp("重新启用所有来自来源、已在本机停用的规则")
-                }
-                Button { editingRules = true } label: { CommandLabel(.batchEditRules) }
-                    .glassButton().adaptiveAction(AppCommand.batchEditRules.shortTitle, help: "在表格中多选、批量修改和排序本地规则").disabled(!core.canChangeProfile)
-                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }
-                    .glassButton(prominent: true).adaptiveAction(AppCommand.addRule.shortTitle, help: "添加一条本地规则，放在最终规则之前").disabled(!core.canChangeProfile)
-                    .guideAnchor(.addRule)
-            }
-            }
+            PaneHeader(title: "规则", inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
         .sheet(item: $ruleEdit) { edit in
@@ -172,7 +155,7 @@ struct RuleView: View {
     /// Whether the profile follows a template or source: only then do rules have a 来源.
     private var hasSources: Bool { rules.contains { $0.source != nil } }
 
-    /// The columns and the order they give way (design-system.md 9.2, 9.3): the source first, then
+    /// The columns and the order they give way (design-system.md 7.2, 9.3): the source first, then
     /// the type; the number, the target and the policy never hide. The four that stay at the
     /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
     /// table's spacing; the target takes what the window adds (the other columns stop at a
@@ -332,14 +315,13 @@ struct RuleView: View {
         .padding(.horizontal, finderStyle ? DS.gutter : 12).frame(height: DashboardRequestsView.edgeHeight)
     }
 
-    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    private var finderStyle: Bool { true }
     @State private var testShown = false
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 530, withText: 630)
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         let disabled = skipped.values.map(\.count).reduce(0, +)
         PageItem("rules.test") {

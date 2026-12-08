@@ -39,22 +39,12 @@ struct LogsView: View {
                     || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter))
         }
         VStack(spacing: 0) {
-            if #available(macOS 26.1, *) {
-                // The controls are the window's toolbar items, as Finder's (docs/design-system.md
-                // 6.1). The count of problems is a state and goes to the status line.
-                Color.clear.frame(height: 0)
-                    .modifier(PanelToolbar(owner: .logs, selection: view,
-                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                           items: toolbarItems(lines)))
-            } else {
-                PaneHeader(title: "日志") {
-                    kindMenu
-                    SystemSearchField(prompt: "搜索日志", text: $filter).frame(width: 200)
-                } trailing: {
-                    followButton.labelStyle(.titleAndIcon)
-                    moreMenu(lines, toolbar: false).labelStyle(.iconOnly)
-                }
-            }
+            // The controls are the window's toolbar items, as Finder's (docs/design-system.md
+            // 6.1). The count of problems is a state and goes to the status line.
+            Color.clear.frame(height: 0)
+                .modifier(PanelToolbar(owner: .logs, selection: view,
+                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                       items: toolbarItems(lines)))
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 // The system's toolbar search, which folds into a magnifier when the toolbar is
                 // short of room (design-system.md 6.1).
@@ -123,7 +113,6 @@ struct LogsView: View {
 
     /// The page's items in Finder's order: filter, follow, more, then the search field; each
     /// its own capsule (a `ToolbarSpacer` between).
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private func toolbarItems(_ lines: [LogLine]) -> some CustomizableToolbarContent {
         PageChoice(id: "panel.logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
                    expanded: Self.kindsFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText),

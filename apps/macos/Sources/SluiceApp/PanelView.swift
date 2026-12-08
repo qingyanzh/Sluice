@@ -67,14 +67,7 @@ struct PanelView: View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
         VStack(spacing: 0) {
-            if #available(macOS 26.1, *) {} else {
-                // Before the toolbar items (macOS 26.1): the switch as the panel's first row.
-                HStack {
-                    GlassSegmented(options: RequestsViewKind.allCases.map { ($0, $0.title, nil) }, selection: selection)
-                        .frame(maxWidth: 420)
-                    Spacer()
-                }.padding(.horizontal, 12).padding(.vertical, 8)
-            }
+            
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
                     view(kind)
@@ -120,7 +113,6 @@ struct PanelView: View {
 /// while it fits, one menu below; two items with their own identifiers (design-system.md 6.1, 9.1).
 /// Each view's are its own too: two views' items are in the toolbar together for a moment while
 /// they swap.
-@available(macOS 26.1, *)
 struct RequestsViewChoice: CustomizableToolbarContent {
     let owner: RequestsViewKind
     let selection: Binding<RequestsViewKind>
@@ -153,7 +145,6 @@ struct RequestsViewChoice: CustomizableToolbarContent {
 /// The panel's toolbar for one view: the view switch at the left, then the view's own items on
 /// the right (each with its gap), the notices last. No title: the window is named 面板 for the
 /// Window menu and Mission Control, and the switch says which view is shown.
-@available(macOS 26.1, *)
 struct PanelToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     let owner: RequestsViewKind
     let selection: Binding<RequestsViewKind>
@@ -164,7 +155,6 @@ struct PanelToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     }
 }
 
-@available(macOS 26.1, *)
 private struct PanelToolbarItems<Items: CustomizableToolbarContent>: CustomizableToolbarContent {
     let owner: RequestsViewKind
     let selection: Binding<RequestsViewKind>
@@ -243,14 +233,8 @@ private struct RequestsClientsView: View {
         }.filter { trimmed.isEmpty || $0.id.localizedCaseInsensitiveContains(trimmed) }
         let total = Set(core.activeConnections.map { DashboardRequest.clientAddress($0.src) }).count
         VStack(spacing: 0) {
-            if #available(macOS 26.1, *) {
-                Color.clear.frame(height: 0)
-                    .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
-            } else {
-                PaneHeader(title: "客户端", compact: true) {
-                    SearchField(prompt: "来源地址", text: $query, width: 200)
-                } trailing: {}
-            }
+            Color.clear.frame(height: 0)
+                .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("来源", value: \.id)
                 TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
@@ -279,7 +263,6 @@ private struct RequestsClientsView: View {
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: RequestsViewKind.clients.observer) }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageSearch(id: "panel.clients", prompt: "来源地址", text: $query,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
@@ -294,15 +277,12 @@ private struct RequestsTrafficView: View {
     static let choiceFits = ToolbarFit(iconsOnly: 400, withText: 440)
     var body: some View {
         VStack(spacing: 0) {
-            if #available(macOS 26.1, *) {
-                Color.clear.frame(height: 0)
-                    .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
-            }
+            Color.clear.frame(height: 0)
+                .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
             ScrollView { TrafficStatsView().padding(.horizontal, DS.gutter).padding(.vertical, 12) }.scrollBarRoom()
         }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         // No items of its own: only the switch and the notices.
         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -328,28 +308,13 @@ struct OutboundTag: View {
 
 extension View {
 
-    /// Reports whether a scroll view is scrolled to (within a few points of) its end (macOS 15+).
-    @ViewBuilder func onScrollAtBottomChange(_ action: @escaping (Bool) -> Void) -> some View {
-        if #available(macOS 15, *) {
-            onScrollGeometryChange(for: Bool.self) { g in
-                g.contentSize.height > g.containerSize.height
-                    && g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 8
-            } action: { _, bottom in action(bottom) }
-        } else { self }
-    }
 }
 
 extension View {
     /// A pop-up or button that fills its row. On macOS 26 system controls keep their intrinsic
     /// width inside a wider frame, so they are asked to size flexibly.
     @ViewBuilder func flexibleWidth() -> some View {
-        if #available(macOS 26, *) { buttonSizing(.flexible).frame(maxWidth: .infinity) } else { frame(maxWidth: .infinity) }
+        buttonSizing(.flexible).frame(maxWidth: .infinity)
     }
 
-    /// A page-level alert: the content on the one alert surface (error, warning or info tone).
-    func alertCard(tone: Color) -> some View {
-        padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(AlertSurface(tone: tone))
-    }
 }

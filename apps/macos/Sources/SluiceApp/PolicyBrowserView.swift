@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// One row of the policy table: a group, or one member of a group (design-system.md 9.3).
+/// One row of the policy table: a group, or one member of a group (design-system.md 7.3).
 struct PolicyRow: Identifiable {
     let id: String
     /// The group this row is, or the group the member belongs to.
@@ -132,22 +132,10 @@ struct PolicyView: View {
             }
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                // The title alone; the actions are the window's toolbar items, as Finder's; the
-                // outbound mode is the route's first step on the page (docs/design-system.md 9.3).
-                PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-                PaneHeader(title: "策略", subtitle: "\(core.strategyGroups.count) 个策略组") {
-                    SearchField(prompt: "搜索节点或策略组", text: $filter, width: 240)
-                } trailing: {
-                    Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
-                        .glassButton().adaptiveAction("引用关系", help: "规则、策略组和节点之间的引用关系")
-                    TestAllLatencyButton(help: "测试当前配置的所有策略组")
-                    Button { edit(nil) } label: { CommandLabel(.newGroup) }
-                        .glassButton().adaptiveAction(AppCommand.newGroup.shortTitle, help: "创建策略组并选择节点与出站方式").disabled(!core.canChangeProfile)
-                }
-            }
+            // The title alone; the actions are the window's toolbar items, as Finder's; the
+            // outbound mode is the route's first step on the page (docs/design-system.md 7.3).
+            PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .onPageVisibility { if $0 { refreshText() } }
         // 文件 → 新建, and the main menu's commands on the selected group or member (3.4).
@@ -279,7 +267,7 @@ struct PolicyView: View {
     /// Whether some group comes from a template or source: only then is 来源 offered.
     private var hasSources: Bool { core.strategyGroups.contains { PolicyOrganization.importedSource(of: $0.group) != nil } }
 
-    /// The columns and the order they give way (design-system.md 9.2, 9.3): the source first,
+    /// The columns and the order they give way (design-system.md 7.2, 9.3): the source first,
     /// then the use, the type, the place and the member count; the name, the current choice and
     /// the latency never hide. The name's ideal is the longest name shown, so a long name sends
     /// the other columns away before it is cut.
@@ -504,7 +492,7 @@ struct PolicyView: View {
     }
 
     /// The status line, as Activity Monitor's: the count and the groups whose node does not
-    /// answer on the right, what is going on on the left (design-system.md 9.2 5).
+    /// answer on the right, what is going on on the left (design-system.md 7.2 5).
     private func footer(rows: [PolicyRow]) -> some View {
         let total = core.strategyGroups.count
         var shown = rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
@@ -536,10 +524,9 @@ struct PolicyView: View {
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         // The outbound mode is the first step of the route on the page; occasional views go
-        // into 更多, so the toolbar holds three actions at most (docs/design-system.md 9.1).
+        // into 更多, so the toolbar holds three actions at most (docs/design-system.md 7.1).
         PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }
         PageItem("policy.new") {
             Button { edit(nil) } label: { CommandLabel(.newGroup) }
@@ -557,7 +544,7 @@ struct PolicyView: View {
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
-    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    private var finderStyle: Bool { true }
 
     // MARK: commands
 

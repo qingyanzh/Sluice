@@ -4,7 +4,6 @@ import SwiftUI
 // macOS 26 every push button is the system's own glass button, so its height, font, capsule
 // shape, glass, hover and press come from AppKit exactly as in Finder. Sluice sets only the
 // role (prominent, tinted words, icon) and the size class; it never redraws the glass.
-// Before macOS 26 the earlier hand-drawn styles (`Legacy…`) stand in.
 //
 // Sizes are the system's control sizes (measured from AppKit on macOS 26): small 20 pt,
 // regular 24 pt, large 28 pt, extra large 36 pt (toolbar items, as Finder's); the title is
@@ -42,53 +41,47 @@ enum GlassButtonRole {
     case tinted
 }
 
-/// The system Liquid Glass button for a role and size (macOS 26), or `legacy` before.
-private struct SystemGlassButton<Legacy: ButtonStyle>: View {
+/// The system Liquid Glass button for a role and size.
+private struct SystemGlassButton: View {
     let configuration: PrimitiveButtonStyleConfiguration
     let role: GlassButtonRole
     let size: GlassButtonSize
     var fill = false
     var chevron = false
     var circle = false
-    let legacy: Legacy
     @Environment(\.onHero) private var onHero
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        if #available(macOS 26, *) {
-            let button = Button(role: configuration.role) { configuration.trigger() } label: {
-                HStack(spacing: 4) {
-                    configuration.label
-                    if chevron {
-                        // A pull-down says it opens a menu, as the system's own pull-downs do.
-                        Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
+        let button = Button(role: configuration.role) { configuration.trigger() } label: {
+            HStack(spacing: 4) {
+                configuration.label
+                if chevron {
+                    // A pull-down says it opens a menu, as the system's own pull-downs do.
+                    Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .modifier(TintedWords(on: role == .tinted && enabled))
-                // The system's content box (16 pt, measured on macOS 26): the style adds its own
-                // margins per size, so a title set in a smaller font or a 12 pt symbol still gives
-                // a button of the system's height, and an icon-only one a true circle.
-                .frame(width: circle ? GlassButtonSize.content : nil, height: circle ? GlassButtonSize.content : nil)
-                .frame(minHeight: GlassButtonSize.content)
-                .frame(maxWidth: fill ? .infinity : nil)
             }
-            .font(.body)
-            .controlSize(size.control)
-            .buttonBorderShape(circle ? .circle : .capsule)
-            // On a coloured hero card the main action stays clear glass: an accent lens on a
-            // gradient would read as a second colour block.
-            if role == .prominent && !onHero {
-                button.buttonStyle(.glassProminent).tint(DS.accentSolid)
-            } else {
-                // Clear glass. Every window sets `.tint(DS.accent)` at its root (for switches and
-                // segmented controls), and the system tints `.glass` with an inherited tint: without
-                // this every secondary button would turn into an accent lens.
-                button.buttonStyle(.glass).tint(nil)
-            }
+            .modifier(TintedWords(on: role == .tinted && enabled))
+            // The system's content box (16 pt, measured on macOS 26): the style adds its own
+            // margins per size, so a title set in a smaller font or a 12 pt symbol still gives
+            // a button of the system's height, and an icon-only one a true circle.
+            .frame(width: circle ? GlassButtonSize.content : nil, height: circle ? GlassButtonSize.content : nil)
+            .frame(minHeight: GlassButtonSize.content)
+            .frame(maxWidth: fill ? .infinity : nil)
+        }
+        .font(.body)
+        .controlSize(size.control)
+        .buttonBorderShape(circle ? .circle : .capsule)
+        // On a coloured hero card the main action stays clear glass: an accent lens on a
+        // gradient would read as a second colour block.
+        if role == .prominent && !onHero {
+            button.buttonStyle(.glassProminent).tint(DS.accentSolid)
         } else {
-            Button(role: configuration.role) { configuration.trigger() } label: { configuration.label }
-                .buttonStyle(legacy)
+            // Clear glass. Every window sets `.tint(DS.accent)` at its root (for switches and
+            // segmented controls), and the system tints `.glass` with an inherited tint: without
+            // this every secondary button would turn into an accent lens.
+            button.buttonStyle(.glass).tint(nil)
         }
     }
 }
@@ -99,8 +92,7 @@ struct PrimaryCapsuleStyle: PrimitiveButtonStyle {
     var fill = false
     var chevron = false
     func makeBody(configuration: Configuration) -> some View {
-        SystemGlassButton(configuration: configuration, role: .prominent, size: large ? .large : .regular, fill: fill, chevron: chevron,
-                          legacy: LegacyPrimaryCapsuleStyle(large: large, fill: fill, chevron: chevron))
+        SystemGlassButton(configuration: configuration, role: .prominent, size: large ? .large : .regular, fill: fill, chevron: chevron)
     }
 }
 
@@ -112,8 +104,7 @@ struct SecondaryCapsuleStyle: PrimitiveButtonStyle {
     var chevron = false
     func makeBody(configuration: Configuration) -> some View {
         SystemGlassButton(configuration: configuration, role: .standard, size: compact ? .toolbar : large ? .large : .regular,
-                          fill: fill, chevron: chevron,
-                          legacy: LegacySecondaryCapsuleStyle(large: large, compact: compact, fill: fill, chevron: chevron))
+                          fill: fill, chevron: chevron)
     }
 }
 
@@ -121,7 +112,7 @@ struct SecondaryCapsuleStyle: PrimitiveButtonStyle {
 struct TintedCapsuleStyle: PrimitiveButtonStyle {
     var compact = true
     func makeBody(configuration: Configuration) -> some View {
-        SystemGlassButton(configuration: configuration, role: .tinted, size: .regular, legacy: LegacyTintedCapsuleStyle(compact: compact))
+        SystemGlassButton(configuration: configuration, role: .tinted, size: .regular)
     }
 }
 
@@ -129,8 +120,7 @@ struct TintedCapsuleStyle: PrimitiveButtonStyle {
 struct RoundIconStyle: PrimitiveButtonStyle {
     var prominent = false
     func makeBody(configuration: Configuration) -> some View {
-        SystemGlassButton(configuration: configuration, role: prominent ? .prominent : .standard, size: .regular, circle: true,
-                          legacy: LegacyRoundIconStyle(prominent: prominent))
+        SystemGlassButton(configuration: configuration, role: prominent ? .prominent : .standard, size: .regular, circle: true)
     }
 }
 
@@ -139,13 +129,11 @@ extension View {
     /// filled pop-up whatever button style it is given, so the menu is borderless with the
     /// system indicator and sits on the system's interactive Liquid Glass, at exactly the
     /// regular glass button's metrics (16 pt content, 4 pt above and below, 12 pt at the sides).
-    @available(macOS 26, *)
     func systemGlassMenu(_ role: GlassButtonRole, toolbar: Bool = false) -> some View {
         modifier(SystemGlassMenu(role: role, toolbar: toolbar))
     }
 }
 
-@available(macOS 26, *)
 private struct SystemGlassMenu: ViewModifier {
     let role: GlassButtonRole
     var toolbar = false
@@ -181,11 +169,7 @@ extension View {
     /// capsule, tinted with `tint` (macOS 26); before, `tint` on the toolbar's control fill.
     @ViewBuilder
     func toolbarGlass(tint: Color) -> some View {
-        if #available(macOS 26, *) {
-            background { Color.clear.glassEffect(.regular.tint(tint), in: Capsule()) }
-        } else {
-            background { ZStack { Capsule().fill(DS.controlFill(onCard: false)); Capsule().fill(tint) } }
-        }
+        background { Color.clear.glassEffect(.regular.tint(tint), in: Capsule()) }
     }
 }
 
@@ -195,11 +179,7 @@ extension View {
 struct ControlShape: InsettableShape {
     var inset: CGFloat = 0
     func path(in rect: CGRect) -> Path {
-        if #available(macOS 26, *) {
-            Capsule(style: .continuous).inset(by: inset).path(in: rect)
-        } else {
-            RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).inset(by: inset).path(in: rect)
-        }
+        Capsule(style: .continuous).inset(by: inset).path(in: rect)
     }
     func inset(by amount: CGFloat) -> ControlShape { ControlShape(inset: inset + amount) }
 }

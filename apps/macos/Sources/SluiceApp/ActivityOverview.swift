@@ -98,7 +98,7 @@ struct ActivitySummary: Equatable {
         }
         if !f.problems.isEmpty {
             // Each problem is its own row under the conclusion, with its own action
-            // (`design-system.md` 9.4): the conclusion counts them and repeats none.
+            // (`design-system.md` 7.4): the conclusion counts them and repeats none.
             let title = f.problems.count == 1 ? L("1 个问题需要处理") : String(format: L("%d 个问题需要处理"), f.problems.count)
             return .init(title: title, basis: L("处理后自动重新检查"), verdict: f.problems.contains { $0.error } ? .problem : .attention,
                          action: nil)
@@ -227,7 +227,7 @@ struct RouteChain: View {
 }
 
 /// A link whose value is picked in place: a popover list of its choices (many nodes read
-/// better in a list than in a menu, `design-system.md` 10.8).
+/// better in a list than in a menu, `design-system.md` 6.1).
 private struct RouteChoiceLink<Label: View>: View {
     let step: RouteStep
     @ViewBuilder let label: () -> Label
@@ -319,7 +319,7 @@ extension Core {
     }
 }
 
-/// The activity page's first section (`design-system.md` 9.4): the conclusion; each standing
+/// The activity page's first section (`design-system.md` 7.4): the conclusion; each standing
 /// problem with its own action; the targets that keep failing; the setup steps while they are
 /// unfinished. When everything is fine it is one row.
 struct ActivityConclusion: View {
@@ -423,8 +423,8 @@ struct ActivityConclusion: View {
             }
             Button("启动内核") { core.restart() }.glassButton()
         case .turnOnProxy:
-            // From macOS 26.1 the switch is the toolbar's 系统代理 (docs/design-system.md 3).
-            if #unavailable(macOS 26.1) { SystemProxyButton().glassButton(prominent: true) }
+            // The switch is the toolbar's 系统代理 (docs/design-system.md 3).
+            EmptyView()
         case .addSubscription:
             Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton()
             Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()

@@ -32,7 +32,7 @@ struct GettingStartedStep: Identifiable, Equatable {
     static let customKey = "gettingStarted.customRules"
 }
 
-/// The setup steps as rows of the activity page's status section (`design-system.md` 9.4):
+/// The setup steps as rows of the activity page's status section (`design-system.md` 7.4):
 /// done ones ticked, the next with the guide that walks through it, the later ones dimmed.
 /// The section header carries 不再显示.
 struct GettingStartedRows: View {

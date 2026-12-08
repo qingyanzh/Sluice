@@ -4,7 +4,7 @@ import Foundation
 
 let package = Package(
     name: "SluiceApp",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("26.1")],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.6.4"),
     ],
@@ -16,8 +16,7 @@ let package = Package(
         .target(name: "SluiceCodexShared"),
         .target(name: "SluiceClaudeShared"),
         // The status item in a menu-bar-only process (SluiceMenuKit/MenuBridgeProtocol.swift).
-        .executableTarget(name: "SluiceMenuBar", dependencies: ["SluiceMenuKit"], path: "Sources/SluiceMenuBar",
-                          linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])]),
+        .executableTarget(name: "SluiceMenuBar", dependencies: ["SluiceMenuKit"], path: "Sources/SluiceMenuBar"),
         .executableTarget(name: "SluiceClaudeExtension", dependencies: ["SluiceClaudeShared"]),
         .executableTarget(name: "SluiceCodexExtension", dependencies: ["SluiceCodexShared"]),
         // Test-only helpers shared by the test targets (Tests/SluiceTestSupport).
@@ -28,10 +27,7 @@ let package = Package(
             dependencies: ["SluiceMenuKit", "SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
-            // Record the macOS 26 SDK as the build SDK (deployment stays 14): apps that report an
-            // older SDK run in the compatibility appearance and get no system Liquid Glass.
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
-                                           "-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])]
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
         // Privileged launchd daemon that runs the core as root for enhanced mode (docs/architecture.md section 8).
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),

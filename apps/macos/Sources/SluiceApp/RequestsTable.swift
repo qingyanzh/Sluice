@@ -82,25 +82,12 @@ struct DashboardRequestsView: View {
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
         VStack(spacing: 0) {
             let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
-            if #available(macOS 26.1, *) {
-                // The title alone; the controls are the window's toolbar items, as Finder's
-                // (docs/design-system.md 9.3). The count is in the status line.
-                Color.clear.frame(height: 0)
-                    .modifier(PanelToolbar(owner: kind, selection: view,
-                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                           items: toolbarItems(source: source)))
-            } else {
-                // Before macOS 26.1 the page's switch is its first row; this row only counts and acts.
-                AdaptiveToolbar(spacing: 8) {
-                    Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
-                    Spacer(minLength: 12)
-                    SearchField(prompt: "应用、目标或策略", text: $filters.query, width: 210)
-                    actions(source: source)
-                }
-                .glassButton()
-                .padding(.horizontal, 12).padding(.vertical, 12)
-                Divider()
-            }
+            // The title alone; the controls are the window's toolbar items, as Finder's
+            // (docs/design-system.md 7.3). The count is in the status line.
+            Color.clear.frame(height: 0)
+                .modifier(PanelToolbar(owner: kind, selection: view,
+                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                       items: toolbarItems(source: source)))
             GeometryReader { geometry in
                 HStack(spacing: flat ? 0 : DS.gap) {
                     // Narrow windows give the table the room; the list comes back with its button.
@@ -161,7 +148,7 @@ struct DashboardRequestsView: View {
     }
     /// Under Finder's toolbar the table runs edge to edge, no card.
     private var flat: Bool {
-        if #available(macOS 26.1, *) { return true } else { return false }
+        return true
     }
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
@@ -172,7 +159,6 @@ struct DashboardRequestsView: View {
     /// Below this the two pane switches join the “更多” menu (Finder keeps view options there).
     static let panesFit = ToolbarFit(iconsOnly: 450, withText: 570)
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private func toolbarItems(source: [DashboardRequest]) -> some CustomizableToolbarContent {
         let listShown = showApplications ?? roomForApplications
         let prefix = "panel.\(kind.rawValue)"
@@ -271,7 +257,7 @@ struct DashboardRequestsView: View {
                     }
     }
 
-    /// The app or host list beside the table (`docs/design-system.md` 9.3, the user's plan C): its
+    /// The app or host list beside the table (`docs/design-system.md` 7.3, the user's plan C): its
     /// header is the app/host switch, level with the table's header; under it all requests, then
     /// each app or host with its count, a red dot only where requests were refused or failed;
     /// at its foot, level with the table's status line, which outcomes to show. Counts follow

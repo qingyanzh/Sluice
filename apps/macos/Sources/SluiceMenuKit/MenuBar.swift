@@ -177,7 +177,7 @@ public struct MenuBarImageCache {
     }
 }
 
-/// The system badge at a row's right edge, next to its submenu arrow (design-system.md 12.5:
+/// The system badge at a row's right edge, next to its submenu arrow (design-system.md 9.5:
 /// every current value and reading in the status menu): AppKit draws it, uncoloured.
 public enum MenuRowBadge: Codable, Equatable, Sendable {
     case text(String)

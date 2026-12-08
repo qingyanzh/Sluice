@@ -79,7 +79,7 @@ final class PageSnapshotTests: XCTestCase {
         }
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
-            // The route section as the page draws it, in the system grouped form (design-system.md 9.4).
+            // The route section as the page draws it, in the system grouped form (design-system.md 7.4).
             ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
                 .frame(width: 820, alignment: .top))),
             // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
@@ -173,7 +173,6 @@ final class PageSnapshotTests: XCTestCase {
             ("reorder-drag", AnyView(Self.reorderDrag())),
             ("loading", AnyView(VStack(alignment: .leading, spacing: 20) {
                 LoadingRows(label: "正在加载规则…", rows: 5).frame(width: 760).glass()
-                LoadingCards(label: "正在读取策略组…", count: 3).frame(width: 860)
             }.padding(24).background(DS.sheet))),
             ("events", AnyView(Self.eventList())),
             ("guide", AnyView(GuideWindow().frame(width: 420, height: 640))),
@@ -189,9 +188,6 @@ final class PageSnapshotTests: XCTestCase {
             ("group-types", AnyView(SheetChoiceList(choices: GroupConfigSheet.typeChoices, selection: "url-test") { _ in }.background(DS.sheet))),
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
-            ("live-traffic-narrow", AnyView(Self.liveTraffic(width: 320))),
-            ("live-traffic", AnyView(Self.liveTraffic(width: 336))),
-            ("live-traffic-wide", AnyView(Self.liveTraffic(width: 480))),
             ("profile-history", AnyView(ProfileHistorySheet())),
             ("new-profile", AnyView(NewProfileSheet())),
             ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
@@ -312,27 +308,10 @@ final class PageSnapshotTests: XCTestCase {
         .padding(DS.gutter).frame(width: 820, alignment: .leading)
     }
 
-    /// The activity hero's state mark in every state, each in a hero card beside its title, and the
-    /// egress guard's mark: one image shows whether the states tell apart in both appearances.
+    /// The egress guard's state mark in each state, in a hero card beside its title: one image
+    /// shows whether the states tell apart in both appearances.
     static func statusOrbs() -> some View {
-        let states: [(Core.State, String, HeroTone)] = [(.running, "运行中", .violet), (.starting, "正在启动", .graphite),
-                                                        (.stopped, "已停止", .graphite), (.failed("内核退出"), "启动失败", .red)]
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                ForEach(states.indices, id: \.self) { index in
-                    HStack(spacing: 14) {
-                        StatusOrb(state: states[index].0)
-                        Text(states[index].1).font(DS.display)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .heroCard(states[index].2)
-                }
-                HStack(spacing: 14) {
-                    StatusOrb(state: .stopped, attention: true)
-                    Text("代理未运行").font(DS.display)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
-            }
             HStack(spacing: 14) {
                 HStack(spacing: 14) {
                     StateOrb(symbol: "lock.shield.fill", tone: DS.ok, pulsing: true)
@@ -539,20 +518,6 @@ final class PageSnapshotTests: XCTestCase {
 
     static func tokenReport() -> TokenReport {
         TokenReport.make(tokenEvents(), tool: .codex, now: tokenNow, calendar: .current) { _ in nil }
-    }
-
-    /// Populated traffic must fit a half-width dashboard card, including its footer.
-    static func liveTraffic(width: CGFloat) -> some View {
-        let time = Date(timeIntervalSince1970: 1_800_000_000)
-        let history: [TrafficRatePoint] = (0..<60).map { (i: Int) -> TrafficRatePoint in
-            let up = Double(2 + (i % 9)) * 1024.0
-            let down = Double(8 + (i % 17)) * 1024.0
-            return TrafficRatePoint(time: time.addingTimeInterval(Double(i)), up: up, down: down)
-        }
-        return TrafficCard(up: DisplayedRate(), down: DisplayedRate(), history: history,
-                           totalUp: 22 * 1024 * 1024, totalDown: 76 * 1024 * 1024,
-                           topApp: ("TencentMeeting", 2560), proxyShare: 0)
-            .frame(width: width)
     }
 
     /// The subscription traffic card's content for `count` subscriptions, at the card's size.

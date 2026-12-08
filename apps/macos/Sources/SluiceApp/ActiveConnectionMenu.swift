@@ -61,15 +61,6 @@ struct RowContextMenu: NSViewRepresentable {
             addItem(item)
         }
 
-        /// A submenu that owns its own action receivers.
-        func addSubmenu(_ title: String, build: (Menu) -> Void) {
-            let child = Menu()
-            build(child)
-            let item = NSMenuItem(title: L(title), action: nil, keyEquivalent: "")
-            item.submenu = child
-            item.isEnabled = child.numberOfItems > 0
-            addItem(item)
-        }
     }
 
     private final class Action: NSObject {

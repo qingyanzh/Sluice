@@ -606,16 +606,3 @@ struct AppearancePicker: View {
         .background(page)
     }
 }
-
-/// The system's sidebar material (translucent, behind the window), for a sidebar drawn without a
-/// split view.
-struct SidebarMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
