@@ -1,0 +1,2316 @@
+diff --git a/apps/macos/Sources/SluiceApp/AdvancedTables.swift b/apps/macos/Sources/SluiceApp/AdvancedTables.swift
+new file mode 100644
+index 00000000..89b4774a
+--- /dev/null
++++ b/apps/macos/Sources/SluiceApp/AdvancedTables.swift
+@@ -0,0 +1,1301 @@
++import AppKit
++import SluiceMenuKit
++import SwiftUI
++
++// The 高级 group's four table pages (规则集, 模块, 脚本, 重写与解密): system tables in the manner
++// of the rules, nodes and policy pages (`docs/design-system.md` 9.2, 9.3; decisions D1–D5 of
++// 2026-12-08 in section 7). Each page lists only the current profile, its count and exceptions
++// in the status bar, and its commands come from `Commands.swift`.
++
++/// How much room the table has and which columns it shows, for a name column that gives way
++/// last (6.7, 1).
++struct TableRoom: Equatable {
++    var width: CGFloat
++    var hidden: Set<String>
++
++    /// The least width the name column keeps: its whole longest name while the other shown
++    /// columns still fit at their least widths, else what is left (never under `least`).
++    func nameFloor(_ longest: CGFloat, others: [String: CGFloat], least: CGFloat = 120) -> CGFloat {
++        let taken = others.filter { !hidden.contains($0.key) }.values.reduce(TableColumnFit.margins + TableColumnFit.spacing) { $0 + $1 + TableColumnFit.spacing }
++        return max(least, min(longest, (width - taken).rounded(.down)))
++    }
++}
++
++/// A table built once its width is known, with the columns that fit (`TableColumnFit`) and the
++/// customization people made, remembered under `key` (9.2, 3).
++struct FittedTable<Row: Identifiable, Content: View>: View {
++    let fit: TableColumnFit
++    /// Columns that do not apply here at all (always hidden, not offered).
++    var absent: Set<String> = []
++    @AppStorage private var saved: Data
++    @State private var fitted: Set<String> = []
++    @State private var width: CGFloat = 0
++    @State private var settling = false
++    let content: (Binding<TableColumnCustomization<Row>>, TableRoom) -> Content
++
++    init(key: String, fit: TableColumnFit, absent: Set<String> = [],
++         @ViewBuilder content: @escaping (Binding<TableColumnCustomization<Row>>, TableRoom) -> Content) {
++        self.fit = fit; self.absent = absent; self.content = content
++        _saved = AppStorage(wrappedValue: Data(), key)
++    }
++
++    private var columns: FittedColumns<Row> { FittedColumns(stored: FittedColumns.decode(saved), fitted: fitted) }
++    private var binding: Binding<TableColumnCustomization<Row>> {
++        Binding(get: { columns.shown }, set: { if !settling { saved = FittedColumns.encode(columns.receiving($0)) } })
++    }
++    private var room: TableRoom {
++        let stored = columns.stored
++        return TableRoom(width: width, hidden: fitted.union(fit.columns.map(\.id).filter { stored[visibility: $0] == .hidden }))
++    }
++
++    var body: some View {
++        Group {
++            if width > 0 { content(binding, room).id(fitted) } else { Color.clear }
++        }
++        .frame(maxWidth: .infinity, maxHeight: .infinity)
++        .onTableWidthChange { width = $0; refit() }
++        .onChange(of: saved) { refit() }
++        .onChange(of: absent) { refit() }
++        .onChange(of: fit) { refit() }
++    }
++
++    private func refit() {
++        guard width > 0 else { return }
++        let stored = FittedColumns<Row>.decode(saved)
++        let present = TableColumnFit(columns: fit.columns.filter { !absent.contains($0.id) })
++        let next = present.hidden(width: width) { stored[visibility: $0] }.union(absent)
++        guard next != fitted else { return }
++        settling = true
++        saved = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: fit.columns.map(\.id)))
++        fitted = next
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
++    }
++}
++
++/// The line under a table page (9.2, 5): what is wrong or going on at the left, with the one
++/// button that deals with it, the count and its exceptions at the right.
++struct TableStatusBar<Left: View>: View {
++    let right: String
++    @ViewBuilder let left: () -> Left
++    var body: some View {
++        HStack(spacing: DS.inline) {
++            left()
++            Spacer(minLength: DS.gap)
++            Text(verbatim: right).monospacedDigit()
++        }
++        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
++        .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
++    }
++}
++
++/// Where a rule set, module or script is read from, written one way on all four pages: the host
++/// of an address, else the path from the profile's folder (`docs/design-system.md` 6.7).
++enum ConfigLocation {
++    static func short(_ source: String, base: String) -> String {
++        if let url = URL(string: source), let host = url.host, url.scheme?.hasPrefix("http") == true { return host }
++        let dir = base.hasSuffix("/") ? base : base + "/"
++        return source.hasPrefix(dir) ? String(source.dropFirst(dir.count)) : source
++    }
++    /// A host keeps its domain at the end (`.head`); a path keeps its start (`.tail`).
++    static func truncation(_ source: String) -> Text.TruncationMode { source.contains("://") ? .head : .tail }
++}
++
++/// Widths measured in the table's font, for columns sized by their content.
++enum TableText {
++    static func width(_ text: String) -> CGFloat {
++        (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width.rounded(.up)
++    }
++    /// The widest of `texts` plus the cell's margins, between `floor` and `cap`.
++    static func longest(_ texts: [String], extra: CGFloat = 24, floor: CGFloat = 140, cap: CGFloat = 480) -> CGFloat {
++        let widest = texts.lazy.map(width).max() ?? 0
++        return min(cap, max(floor, widest + extra))
++    }
++    /// A column as wide as its header at least (“启用”, “On”).
++    static func header(_ key: String, extra: CGFloat = 18) -> CGFloat { width(L(key)) + extra }
++}
++
++extension TableColumnFit {
++    /// The same fit with `id`'s ideal width set.
++    func with(_ id: String, ideal: CGFloat) -> TableColumnFit {
++        var fit = self
++        if let i = fit.columns.firstIndex(where: { $0.id == id }) { fit.columns[i].ideal = ideal }
++        return fit
++    }
++    func ideal(_ id: String) -> CGFloat { columns.first { $0.id == id }?.ideal ?? 60 }
++}
++
++/// A count written with what it counts, and the exceptions after it (`· 1 个更新失败`).
++enum TableCount {
++    /// `words` counted, in the order first seen: “1 个未应用 · 2 个更新失败”.
++    static func exceptions(_ words: [String]) -> [(Int, String)] {
++        var order: [String] = []
++        for word in words where !order.contains(word) { order.append(word) }
++        return order.map { word in (words.filter { $0 == word }.count, L("个") + word) }
++    }
++    static func line(_ total: Int, _ unit: String, exceptions: [(Int, String)] = [], shown: Int? = nil) -> String {
++        var head = L("\(DisplayFormat.count(total)) \(unit)")
++        if let shown, shown != total { head = L("显示 \(DisplayFormat.count(shown)) / \(DisplayFormat.count(total)) \(unit)") }
++        let parts = exceptions.filter { $0.0 > 0 }.map { L("\(DisplayFormat.count($0.0)) \($0.1)") }
++        return ([head] + parts).joined(separator: " · ")
++    }
++}
++
++/// A cell of code (a pattern, an argument, a hash): set in the code font, but “—” for none in the
++/// body font, where it is a dash and not a hyphen (6.7, 2).
++struct CodeCell: View {
++    let text: String
++    var tone: Color = DS.ink2
++    var soft = true
++    var body: some View {
++        Text(verbatim: text).font(text == "—" ? DS.body : DS.code).cellForeground(tone, soft: soft)
++            .lineLimit(1).truncationMode(.tail).appHelp(text == "—" ? "" : text)
++    }
++}
++
++/// An inspector's fields (9.2, 9): names right-aligned, values left, selectable.
++struct InspectorFields<Content: View>: View {
++    @ViewBuilder let content: () -> Content
++    var body: some View {
++        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: DS.gap, verticalSpacing: DS.inline) { content() }
++    }
++    @ViewBuilder static func field(_ name: String, _ value: String, code: Bool = false) -> some View {
++        GridRow {
++            Text(verbatim: L(name)).font(DS.body).foregroundStyle(DS.ink2).gridColumnAlignment(.trailing)
++            Text(verbatim: value).font(code ? DS.code : DS.body).foregroundStyle(DS.ink).textSelection(.enabled)
++                .fixedSize(horizontal: false, vertical: true)
++        }
++    }
++}
++
++/// Why something failed, in an inspector: the sentence first, the core's own words under it
++/// (9.2, 9).
++struct InspectorReason: View {
++    let heading: String
++    let notice: AppNotice
++    var verdict: Verdict = .problem
++    var body: some View {
++        VStack(alignment: .leading, spacing: DS.inline) {
++            Text(verbatim: L(heading)).font(DS.heading)
++            Label {
++                Text(verbatim: [notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，"))).foregroundStyle(DS.ink)
++            } icon: { Circle().fill(verdict.color).frame(width: 7, height: 7) }
++            .labelStyle(.titleAndIcon).font(DS.body).fixedSize(horizontal: false, vertical: true)
++            if let raw = notice.raw, !raw.isEmpty {
++                Text(verbatim: raw).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
++            }
++        }
++        .frame(maxWidth: .infinity, alignment: .leading)
++    }
++}
++
++/// The 检查器 toolbar item of a table page (9.3): the same switch as the panel's.
++@available(macOS 26.1, *)
++struct InspectorToggleItem: CustomizableToolbarContent {
++    let id: String
++    @Binding var on: Bool
++    let help: String
++    var body: some CustomizableToolbarContent {
++        PageItem(id) {
++            PageStateButton(title: "检查器", symbol: "sidebar.right", on: on, help: help) { withAnimation(DS.spring) { on.toggle() } }
++        }
++    }
++}
++
++private func copy(_ text: String) {
++    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
++}
++
++// MARK: 规则集
++
++struct RuleSetRowModel: Identifiable, Hashable {
++    let id: String
++    let kind: String
++    let name: String
++    let location: String
++    let source: String
++    /// Where the core read it from (本地缓存, 已下载 …), for the location's hover.
++    let origin: String?
++    let entries: Int?
++    let hits: Int?
++    let updated: Date?
++    let failure: String?
++    let rules: [Int]
++    let policies: [String]
++    var entriesKey: Int { entries ?? -1 }
++    var hitsKey: Int { hits ?? -1 }
++    var updatedKey: Double { updated?.timeIntervalSince1970 ?? 0 }
++    var firstRule: Int { rules.first ?? .max }
++}
++
++enum RuleSetReading {
++    static func origin(_ from: String?) -> String? {
++        switch from {
++        case "database": L("GeoSite 数据库")
++        case "cache": L("本地缓存")
++        case "network": L("已下载")
++        case "signed": L("签名镜像")
++        case "builtin": L("内置")
++        default: nil
++        }
++    }
++    /// The rules that use a set (第 10、14 条) and where they send it (DIRECT、Proxy), each once.
++    static func uses(_ rules: [(index: Int, policy: String)]) -> (rules: [Int], policies: [String]) {
++        var policies: [String] = []
++        for use in rules where !policies.contains(use.policy) { policies.append(use.policy) }
++        return (rules.map(\.index), policies)
++    }
++    static func rulesText(_ rules: [Int]) -> String {
++        rules.isEmpty ? "—" : L("第 \(rules.map(String.init).joined(separator: L("、"))) 条")
++    }
++    /// A failed update: with nothing to use it is a problem, with the last copy in use a notice.
++    static func failure(entries: Int?) -> (String, Verdict) {
++        entries == nil ? (L("更新失败"), .problem) : (L("更新失败，使用上次版本"), .attention)
++    }
++}
++
++struct RuleSetsTablePage: View {
++    /// A search to start with, for the snapshots of “暂无匹配的…”.
++    var previewFilter = ""
++    @Environment(Core.self) var core
++    @Environment(\.pageWidth) private var pageWidth
++    @Environment(\.toolbarShowsText) private var toolbarShowsText
++    @State private var sets: [RuleSetStatus] = []
++    @State private var loaded = false
++    @State private var error: String?
++    @State private var updating = false
++    @State private var filter = ""
++    @State private var selection: Set<String> = []
++    @State private var sortOrder = [KeyPathComparator(\RuleSetRowModel.firstRule)]
++
++    /// Gives way first: the rules (the outbound policy says where it goes), the hits, the type,
++    /// the location; the name keeps up to `nameCap` of its width so the location stays at the
++    /// usual window widths (plan 9, 8).
++    static let columns = TableColumnFit(columns: [
++        .init(id: "kind", ideal: 92, hide: 3),
++        .init(id: "name", ideal: 200),
++        .init(id: "location", ideal: 110, hide: 4),
++        .init(id: "entries", ideal: 64),
++        .init(id: "hits", ideal: 52, hide: 2),
++        .init(id: "updated", ideal: 140),
++        .init(id: "rules", ideal: 92, hide: 1),
++        .init(id: "policy", ideal: 110),
++    ])
++    static let nameCap: CGFloat = 200
++
++    private var base: String { URL(fileURLWithPath: core.configPath).deletingLastPathComponent().path }
++
++    private var allRows: [RuleSetRowModel] {
++        if core.state == .running {
++            return sets.map { set in
++                let uses = RuleSetReading.uses(set.rules.map { ($0.index, $0.policy) })
++                return RuleSetRowModel(id: set.id, kind: set.label, name: RuleSetLabel.file(set.source),
++                                       location: ConfigLocation.short(set.source, base: base), source: set.source, origin: RuleSetReading.origin(set.from),
++                                       entries: set.error != nil && set.entries == 0 ? nil : set.entries, hits: set.hits,
++                                       updated: set.updated_at.map { Date(timeIntervalSince1970: TimeInterval($0)) }, failure: set.error,
++                                       rules: uses.rules, policies: uses.policies)
++            }
++        }
++        return RuleSetSources.sources(in: core.readConfig()).map { item in
++            RuleSetRowModel(id: "\(item.kind)|\(item.source)", kind: item.kind, name: RuleSetLabel.file(item.source),
++                            location: ConfigLocation.short(item.source, base: base), source: item.source, origin: nil,
++                            entries: nil, hits: nil, updated: nil, failure: nil, rules: [], policies: [])
++        }
++    }
++    private func rows(_ all: [RuleSetRowModel]) -> [RuleSetRowModel] {
++        let shown = filter.isEmpty ? all : all.filter { row in
++            [row.name, row.kind, row.location, row.source].contains { $0.localizedCaseInsensitiveContains(filter) }
++                || row.policies.contains { $0.localizedCaseInsensitiveContains(filter) }
++        }
++        return shown.sorted(using: sortOrder)
++    }
++
++    var body: some View {
++        let all = allRows
++        let rows = rows(all)
++        let longest = TableText.longest(all.map(\.name))
++        VStack(spacing: 0) {
++            FittedTable<RuleSetRowModel, _>(key: "ruleSets.columns", fit: Self.columns.with("name", ideal: min(longest, Self.nameCap))) { customization, room in
++                table(rows, all: all, customization: customization, nameFloor: room.nameFloor(min(longest, Self.nameCap), others: [
++                    "kind": 80, "location": 80, "entries": 52, "hits": 44, "updated": 64, "rules": 64, "policy": 90]))
++            }
++            Divider()
++            TableStatusBar(right: TableCount.line(all.count, L("个规则集"), exceptions: [(all.filter { $0.failure != nil }.count, L("个更新失败"))],
++                                                  shown: filter.isEmpty ? nil : rows.count)) {
++                if updating { ProgressView().controlSize(.mini); Text("正在更新…") }
++                else if core.state != .running { Text("Sluice 未运行，条目、命中与更新时间在运行时读取") }
++                else if let error, !all.isEmpty { Text(verbatim: error).foregroundStyle(Verdict.problem.color) }
++            }
++        }
++        .paneHeader {
++            if #available(macOS 26.1, *) {
++                PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
++                    .modifier(PageToolbar(items: toolbarItems))
++            } else {
++                PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
++                    SearchField(prompt: "搜索规则集", text: $filter, width: 160)
++                } trailing: {
++                Button {
++                    updating = true
++                    Task { error = await core.updateRuleSets(); await load(); updating = false }
++                } label: { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
++                    .glassButton().disabled(updating || core.state != .running || sets.isEmpty)
++                }
++            }
++        }
++        .onAppear { if !previewFilter.isEmpty { filter = previewFilter } }
++        .focusedSceneValue(\.pageCommands, pageCommands(all))
++        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
++    }
++
++    private func table(_ rows: [RuleSetRowModel], all: [RuleSetRowModel], customization: Binding<TableColumnCustomization<RuleSetRowModel>>,
++                       nameFloor: CGFloat) -> some View {
++        Table(of: RuleSetRowModel.self, selection: $selection, sortOrder: $sortOrder, columnCustomization: customization) {
++            TableColumn("类型") { (row: RuleSetRowModel) in RuleTypeTag(type: row.kind) }
++                .width(min: 80, ideal: Self.columns.ideal("kind"), max: 120).customizationID("kind")
++            TableColumn("名称", value: \RuleSetRowModel.name) { row in
++                Text(verbatim: row.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail).appHelp(row.name)
++            }
++            .width(min: nameFloor, ideal: TableText.longest(all.map(\.name))).customizationID("name").disabledCustomizationBehavior(.visibility)
++            TableColumn("位置") { (row: RuleSetRowModel) in
++                Text(verbatim: row.location).cellForeground(DS.ink2, soft: true).lineLimit(1)
++                    .truncationMode(ConfigLocation.truncation(row.source))
++                    .appHelp(row.origin.map { "\(row.source)\n\($0)" } ?? row.source)
++            }
++            .width(min: 80, ideal: Self.columns.ideal("location"), max: 260).customizationID("location")
++            TableColumn("条目", value: \RuleSetRowModel.entriesKey) { row in
++                Text(verbatim: row.entries.map { DisplayFormat.count($0) } ?? "—").monospacedDigit().cellForeground(DS.ink)
++            }
++            .width(min: 52, ideal: Self.columns.ideal("entries"), max: 90).alignment(.trailing).customizationID("entries").disabledCustomizationBehavior(.visibility)
++            TableColumn("命中", value: \RuleSetRowModel.hitsKey) { row in
++                Text(verbatim: row.hits.map { DisplayFormat.count($0) } ?? "—").monospacedDigit().cellForeground(DS.ink)
++            }
++            .width(min: 44, ideal: Self.columns.ideal("hits"), max: 80).alignment(.trailing).customizationID("hits")
++            TableColumn("更新时间", value: \RuleSetRowModel.updatedKey) { row in
++                if let failure = row.failure {
++                    let (word, verdict) = RuleSetReading.failure(entries: row.entries)
++                    Text(verbatim: word).cellForeground(verdict.color).lineLimit(1).appHelp(failure)
++                } else {
++                    Text(verbatim: row.updated.map { DisplayFormat.moment($0) } ?? "—").monospacedDigit().cellForeground(DS.ink2, soft: true)
++                        .appHelp(row.updated.map { DisplayFormat.dateTime($0) } ?? "")
++                }
++            }
++            .width(min: 64, ideal: Self.columns.ideal("updated"), max: 200).customizationID("updated").disabledCustomizationBehavior(.visibility)
++            TableColumn("规则") { (row: RuleSetRowModel) in
++                Text(verbatim: RuleSetReading.rulesText(row.rules)).monospacedDigit().cellForeground(DS.ink2, soft: true).lineLimit(1)
++            }
++            .width(min: 64, ideal: Self.columns.ideal("rules"), max: 140).customizationID("rules")
++            TableColumn("出站策略") { (row: RuleSetRowModel) in
++                OutboundTag(name: row.policies.isEmpty ? "—" : row.policies.joined(separator: L("、")))
++            }
++            .width(min: 90, ideal: Self.columns.ideal("policy"), max: 220).customizationID("policy").disabledCustomizationBehavior(.visibility)
++        } rows: {
++            ForEach(rows) { TableRow($0) }
++        }
++        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
++        .contextMenu(forSelectionType: String.self) { ids in
++            if let id = ids.first, let row = all.first(where: { $0.id == id }) {
++                ContextCommands([.command(.showRule), .separator, .command(.copyLocation)], rowCommands(row))
++            }
++        } primaryAction: { ids in
++            if let id = ids.first, let row = all.first(where: { $0.id == id }) { reveal(row) }
++        }
++        .overlay { if rows.isEmpty { emptyState(any: !all.isEmpty) } }
++    }
++
++    private func rowCommands(_ row: RuleSetRowModel) -> CommandSet {
++        var set = CommandSet()
++        set.set(.showRule, enabled: !row.rules.isEmpty) { reveal(row) }
++        set.set(.copyLocation) { copy(row.source) }
++        return set
++    }
++    private func pageCommands(_ all: [RuleSetRowModel]) -> CommandSet {
++        guard selection.count == 1, let id = selection.first, let row = all.first(where: { $0.id == id }) else { return CommandSet() }
++        return rowCommands(row)
++    }
++
++    private func reveal(_ row: RuleSetRowModel) {
++        guard let first = row.rules.first, let set = sets.first(where: { $0.id == row.id }), let use = set.rules.first(where: { $0.index == first }) else { return }
++        core.focusedRule = use.rule
++        core.requestedPane = .rule
++    }
++
++    @ViewBuilder private func emptyState(any: Bool) -> some View {
++        if !loaded && core.state == .running {
++            ContentUnavailableView { Label { Text("正在读取规则集") } icon: { ProgressView().controlSize(.large) } }
++        } else if any {
++            ContentUnavailableView {
++                Label("暂无匹配的规则集", systemImage: "magnifyingglass")
++            } description: { Text("尝试其他关键词，或清除搜索") } actions: { Button("清除搜索") { filter = "" }.glassButton() }
++        } else if let error, core.state == .running {
++            ContentUnavailableView {
++                Label("无法读取规则集", systemImage: "exclamationmark.triangle")
++            } description: { Text(verbatim: error) } actions: { Button("重试") { Task { await load() } }.glassButton() }
++        } else {
++            ContentUnavailableView {
++                Label("暂无规则集", systemImage: Pane.ruleSets.icon)
++            } description: { Text("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 会列在这里") }
++        }
++    }
++
++    @available(macOS 26.1, *)
++    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
++        PageItem("ruleSets.update") {
++            Button {
++                updating = true
++                Task { error = await core.updateRuleSets(); await load(); updating = false }
++            } label: { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
++                .actionHelp("全部更新", detail: "立即下载当前配置的全部远程规则集，失败时保留原有内容")
++                .disabled(updating || core.state != .running || sets.isEmpty)
++        }
++        PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter,
++                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
++    }
++
++    private func load() async {
++        let path = core.configPath, generation = core.controlGeneration
++        do {
++            let fresh = try await core.ruleSetStatus()
++            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
++            sets = fresh; loaded = true
++            if core.state == .running { error = nil }
++        } catch {
++            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
++            self.error = error.localizedDescription; loaded = true
++        }
++    }
++}
++
++// MARK: 模块
++
++struct ModuleRowModel: Identifiable, Hashable {
++    let id: String
++    let number: Int
++    let name: String
++    let title: String?
++    let enabled: Bool
++    let location: String
++    let source: String
++    let state: String
++    let verdict: Verdict
++    let detail: String?
++    let arguments: String
++    let description: String
++    let ignored: [String]
++    /// The exception's own word for the status bar count (未应用, 不适用于本机, 更新失败).
++    var word: String { state.components(separatedBy: "，").first ?? state }
++    var isException: Bool { verdict == .problem || verdict == .attention }
++}
++
++enum ModuleReading {
++    /// The state cell: the exceptions in their verdict's colour, the rest in the text colours.
++    static func state(_ entry: ModuleEntry, _ status: ModuleStatus?, running: Bool) -> (String, Verdict, String?) {
++        if !entry.enabled { return (L("已停用"), .neutral, nil) }
++        guard running, let status else { return ("—", .neutral, nil) }
++        if let error = status.error, !error.isEmpty { return (L("未应用"), .problem, error) }
++        if let skipped = status.skipped { return (L("不适用于本机"), .attention, skipped) }
++        if let stale = status.stale, !stale.isEmpty { return (L("更新失败，使用上次版本"), .attention, stale) }
++        let applied = L("已应用 \(DisplayFormat.count(status.lines)) 行")
++        if !status.ignored.isEmpty { return (applied + " · " + L("忽略 \(status.ignored.count) 行"), .ok, status.ignored.joined(separator: "\n")) }
++        return (applied, .ok, nil)
++    }
++    /// `name=value` of each declared argument, as the module line writes them.
++    static func arguments(_ arguments: [[String]]) -> String {
++        arguments.compactMap { $0.count == 3 ? "\($0[0])=\($0[2])" : nil }.joined(separator: " ")
++    }
++    /// `entries` with the modules named `moving` placed before the one now at `index`.
++    static func moving(_ moving: [String], to index: Int, in entries: [ModuleEntry]) -> [ModuleEntry] {
++        let picked = entries.filter { moving.contains($0.name) }
++        guard !picked.isEmpty else { return entries }
++        let before = entries.prefix(max(0, min(index, entries.count))).filter { !moving.contains($0.name) }.count
++        var rest = entries.filter { !moving.contains($0.name) }
++        rest.insert(contentsOf: picked, at: before)
++        return rest
++    }
++}
++
++struct ModulesTablePage: View {
++    /// A search to start with, for the snapshots of “暂无匹配的…”.
++    var previewFilter = ""
++    @Environment(Core.self) var core
++    @Environment(\.pageWidth) private var pageWidth
++    @Environment(\.toolbarShowsText) private var toolbarShowsText
++    @State private var entries: [ModuleEntry] = []
++    @State private var adding = false
++    @State private var editing: ModuleEntry?
++    @State private var removing: String?
++    @State private var error: String?
++    @State private var busy = false
++    @State private var filter = ""
++    @State private var selection: Set<String> = []
++    @AppStorage("modules.inspector") private var showDetails = false
++
++    /// Gives way first: the description, the arguments, the location.
++    static let columns = TableColumnFit(columns: [
++        .init(id: "number", ideal: 36),
++        .init(id: "enabled", ideal: 40),
++        .init(id: "name", ideal: 250),
++        .init(id: "state", ideal: 160),
++        .init(id: "location", ideal: 170, hide: 3),
++        .init(id: "arguments", ideal: 120, hide: 2),
++        .init(id: "description", ideal: 220, hide: 1),
++    ])
++    private var base: String { URL(fileURLWithPath: core.configPath).deletingLastPathComponent().path }
++    private var enabledWidth: CGFloat { max(40, TableText.header("启用")) }
++
++    private var allRows: [ModuleRowModel] {
++        entries.enumerated().map { index, entry in
++            let status = core.moduleStatus.first { $0.name == entry.name }
++            let (state, verdict, detail) = ModuleReading.state(entry, status, running: core.state == .running)
++            return ModuleRowModel(id: entry.name, number: index + 1, name: entry.name, title: status?.title, enabled: entry.enabled,
++                                  location: ConfigLocation.short(entry.location, base: base), source: entry.location,
++                                  state: state, verdict: verdict, detail: detail,
++                                  arguments: ModuleReading.arguments(status?.arguments ?? []),
++                                  description: status?.description ?? "", ignored: status?.ignored ?? [])
++        }
++    }
++    private func rows(_ all: [ModuleRowModel]) -> [ModuleRowModel] {
++        filter.isEmpty ? all : all.filter { [$0.name, $0.location, $0.description, $0.title ?? ""].contains { $0.localizedCaseInsensitiveContains(filter) } }
++    }
++
++    var body: some View {
++        let all = allRows
++        let rows = rows(all)
++        let longest = TableText.longest(all.map(\.name))
++        let stateWidth = TableText.longest(all.map(\.state), extra: 20, floor: 90, cap: 220)
++        VStack(spacing: 0) {
++            FittedTable<ModuleRowModel, _>(key: "modules.columns",
++                                          fit: Self.columns.with("name", ideal: longest).with("state", ideal: stateWidth).with("enabled", ideal: enabledWidth)) { customization, room in
++                table(rows, all: all, customization: customization, stateWidth: stateWidth,
++                      nameFloor: room.nameFloor(longest, others: ["number": 30, "enabled": enabledWidth, "state": 90, "location": 80, "arguments": 60, "description": 80]))
++            }
++            Divider()
++            TableStatusBar(right: TableCount.line(all.count, L("个模块"), exceptions: TableCount.exceptions(all.filter(\.isException).map(\.word)),
++                                                  shown: filter.isEmpty ? nil : rows.count)) {
++                if core.state != .running { Text("Sluice 未运行，模块的应用结果在运行时读取") }
++                else if let error { Text(verbatim: error).foregroundStyle(Verdict.problem.color) }
++            }
++        }
++        .inspector(isPresented: $showDetails) {
++            ModuleInspector(row: all.first { selection.count == 1 && selection.contains($0.id) },
++                            problem: { core.problem(forModule: $0) })
++                .inspectorColumnWidth(min: 260, ideal: 280, max: 520)
++        }
++        .paneHeader {
++            if #available(macOS 26.1, *) {
++                PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
++                    .modifier(PageToolbar(items: toolbarItems))
++            } else {
++                PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
++                    SearchField(prompt: "搜索模块", text: $filter, width: 160)
++                } trailing: {
++                Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }.glassButton()
++                Button { withAnimation(DS.spring) { showDetails.toggle() } } label: { Label("检查器", systemImage: "sidebar.right") }.glassButton()
++                Button { adding = true } label: { CommandLabel(.addModule) }.glassButton(prominent: true).disabled(!core.canChangeProfile)
++                }
++            }
++        }
++        .onAppear { if !previewFilter.isEmpty { filter = previewFilter } }
++        .focusedSceneValue(\.pageCommands, pageCommands)
++        .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
++        .sheet(item: $editing) { entry in
++            ModuleArgumentsSheet(entry: entry, status: core.moduleStatus.first { $0.name == entry.name }) { updated in
++                guard let index = entries.firstIndex(where: { $0.name == entry.name }) else { return }
++                var next = entries; next[index] = updated; save(next)
++            }
++        }
++        .confirmationDialog(String(format: L("移除模块「%@」"), removing ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
++            Button("移除", role: .destructive) { if let name = removing { save(entries.filter { $0.name != name }) }; removing = nil }
++            Button("取消", role: .cancel) { removing = nil }
++        } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
++        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
++            guard !core.reloading else { return }
++            entries = ModuleConfig.entries(in: core.readConfig())
++            await core.refreshModules()
++        }
++    }
++
++    private func table(_ rows: [ModuleRowModel], all: [ModuleRowModel], customization: Binding<TableColumnCustomization<ModuleRowModel>>,
++                       stateWidth: CGFloat, nameFloor: CGFloat) -> some View {
++        Table(of: ModuleRowModel.self, selection: $selection, columnCustomization: customization) {
++            TableColumn("序号") { (row: ModuleRowModel) in Text(verbatim: "\(row.number)").monospacedDigit().cellForeground(DS.ink3, soft: true) }
++                .width(min: 30, ideal: Self.columns.ideal("number"), max: 50).alignment(.trailing).customizationID("number").disabledCustomizationBehavior(.visibility)
++            TableColumn("启用") { (row: ModuleRowModel) in
++                Toggle("启用", isOn: Binding(get: { row.enabled }, set: { _ in toggle([row.id]) }))
++                    .toggleStyle(.checkbox).labelsHidden().disabled(busy || !core.canChangeProfile)
++                    .appHelp(row.enabled ? "停用这个模块" : "启用这个模块")
++            }
++            .width(min: enabledWidth, ideal: enabledWidth, max: enabledWidth + 12).alignment(.center).customizationID("enabled")
++            TableColumn("名称") { (row: ModuleRowModel) in
++                Text(verbatim: row.name).cellForeground(row.enabled ? DS.ink : DS.ink2).lineLimit(1)
++                    .appHelp(row.title.map { $0 == row.name ? row.name : "\(row.name)\n\($0)" } ?? row.name)
++            }
++            .width(min: nameFloor, ideal: TableText.longest(all.map(\.name))).customizationID("name").disabledCustomizationBehavior(.visibility)
++            TableColumn("状态") { (row: ModuleRowModel) in
++                Text(verbatim: row.state).lineLimit(1)
++                    .cellForeground(row.isException ? row.verdict.color : row.enabled && row.state != "—" ? DS.ink : DS.ink2, soft: !row.isException && !row.enabled)
++                    .appHelp(row.detail ?? "")
++            }
++            .width(min: 90, ideal: stateWidth, max: 240).customizationID("state").disabledCustomizationBehavior(.visibility)
++            TableColumn("位置") { (row: ModuleRowModel) in
++                Text(verbatim: row.location).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(ConfigLocation.truncation(row.source)).appHelp(row.source)
++            }
++            .width(min: 80, ideal: Self.columns.ideal("location"), max: 280).customizationID("location")
++            TableColumn("参数") { (row: ModuleRowModel) in CodeCell(text: row.arguments.isEmpty ? "—" : row.arguments) }
++                .width(min: 60, ideal: Self.columns.ideal("arguments"), max: 240).customizationID("arguments")
++            TableColumn("说明") { (row: ModuleRowModel) in
++                Text(verbatim: row.description.isEmpty ? "—" : row.description).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail).appHelp(row.description)
++            }
++            .width(min: 80, ideal: Self.columns.ideal("description")).customizationID("description")
++        } rows: {
++            // Modules move by dragging (earlier ones win), not while searching (12.1).
++            ForEach(rows) { row in
++                if filter.isEmpty && core.canChangeProfile { TableRow(row).draggable(row.id) } else { TableRow(row) }
++            }
++            .dropDestination(for: String.self) { index, names in
++                guard filter.isEmpty, core.canChangeProfile else { return }
++                let next = ModuleReading.moving(names, to: index, in: entries)
++                if next.map(\.name) != entries.map(\.name) { save(next) }
++            }
++        }
++        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
++        .contextMenu(forSelectionType: String.self) { ids in
++            if !ids.isEmpty {
++                ContextCommands(Self.rowMenu, rowCommands(ids))
++            } else {
++                ContextCommands([.command(.addModule)], .one(.addModule) { adding = true })
++            }
++        } primaryAction: { ids in
++            if ids.count == 1, let id = ids.first, let entry = entries.first(where: { $0.name == id }), core.canChangeProfile { editing = entry }
++        }
++        .overlay {
++            if rows.isEmpty {
++                if !all.isEmpty {
++                    ContentUnavailableView { Label("暂无匹配的模块", systemImage: "magnifyingglass") } description: { Text("尝试其他关键词，或清除搜索") } actions: { Button("清除搜索") { filter = "" }.glassButton() }
++                } else {
++                    ContentUnavailableView { Label("暂无模块", systemImage: Pane.modules.icon) } description: { Text("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上") } actions: {
++                        Button { adding = true } label: { CommandLabel(.addModule) }.glassButton().disabled(!core.canChangeProfile)
++                    }
++                }
++            }
++        }
++    }
++
++    static let rowMenu: [CommandEntry] = [.command(.edit), .command(.toggleEnabled), .separator, .command(.moveUp), .command(.moveDown), .separator,
++                                          .command(.copyLocation), .command(.showDetails), .separator, .command(.delete)]
++
++    /// The commands for `ids` (the rows the menu was opened on, or the selection).
++    private func rowCommands(_ ids: Set<String>) -> CommandSet {
++        var set = CommandSet()
++        let picked = entries.filter { ids.contains($0.name) }
++        guard let first = picked.first, let index = entries.firstIndex(where: { $0.name == first.name }) else { return set }
++        let can = core.canChangeProfile && !busy
++        let one = picked.count == 1
++        set.set(.edit, enabled: can && one) { editing = entries[index] }
++        set.set(.toggleEnabled, enabled: can, title: first.enabled ? L("停用") : L("启用")) { toggle(Set(picked.map(\.name)), on: !first.enabled) }
++        set.set(.moveUp, enabled: can && one && index > 0) { var next = entries; next.swapAt(index, index - 1); save(next) }
++        set.set(.moveDown, enabled: can && one && index < entries.count - 1) { var next = entries; next.swapAt(index, index + 1); save(next) }
++        set.set(.copyLocation, enabled: one) { copy(entries[index].location) }
++        set.set(.showDetails, enabled: one) { selection = [first.name]; withAnimation(DS.spring) { showDetails = true } }
++        set.set(.delete, enabled: can && one, destructive: true) { removing = first.name }
++        return set
++    }
++    private var pageCommands: CommandSet {
++        var set = selection.isEmpty ? CommandSet() : rowCommands(selection)
++        set.set(.newItem, enabled: core.canChangeProfile, title: L("添加模块…")) { adding = true }
++        return set
++    }
++
++    private func toggle(_ names: Set<String>, on: Bool? = nil) {
++        let target = on ?? !(entries.first { names.contains($0.name) }?.enabled ?? false)
++        save(entries.map { entry in var entry = entry; if names.contains(entry.name) { entry.enabled = target }; return entry })
++    }
++
++    private func save(_ updated: [ModuleEntry]) {
++        busy = true
++        Task {
++            error = await core.saveModules(updated)
++            entries = ModuleConfig.entries(in: core.readConfig())
++            busy = false
++        }
++    }
++
++    @available(macOS 26.1, *)
++    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
++        PageItem("modules.refresh") {
++            Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
++                .actionHelp("刷新", detail: "重新读取模块，远程模块按更新间隔下载")
++        }
++        PageItem("modules.add") {
++            Button { adding = true } label: { Label("添加模块", systemImage: "plus") }
++                .actionHelp("添加模块", detail: "从文件或地址添加 .sgmodule 模块").disabled(!core.canChangeProfile)
++        }
++        InspectorToggleItem(id: "modules.inspector", on: $showDetails, help: "在右侧显示所选模块的位置、参数、说明、忽略的行和出错原因")
++        PageSearch(id: "modules", prompt: "搜索模块", text: $filter,
++                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
++    }
++}
++
++/// The selected module in full: what its row can only start (D5). The name and state are in the
++/// row already (6.7, 5).
++private struct ModuleInspector: View {
++    let row: ModuleRowModel?
++    let problem: (String) -> AppNotice?
++    var body: some View {
++        if let row {
++            ScrollView {
++                VStack(alignment: .leading, spacing: DS.gap) {
++                    InspectorFields {
++                        if let title = row.title, title != row.name { InspectorFields<EmptyView>.field("模块标题", title) }
++                        InspectorFields<EmptyView>.field("位置", row.source)
++                        if !row.arguments.isEmpty { InspectorFields<EmptyView>.field("参数", row.arguments, code: true) }
++                        if !row.description.isEmpty { InspectorFields<EmptyView>.field("说明", row.description) }
++                    }
++                    if let detail = row.detail {
++                        if row.isException {
++                            InspectorReason(heading: "原因", notice: problem(row.name).map { var n = $0; n.raw = detail; return n }
++                                                ?? AppNotice(code: .failed, level: .error, title: row.word, raw: detail),
++                                            verdict: row.verdict)
++                        } else {
++                            VStack(alignment: .leading, spacing: DS.inline) {
++                                Text("已忽略的行").font(DS.heading)
++                                Text(verbatim: detail).font(DS.code).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
++                            }
++                            .frame(maxWidth: .infinity, alignment: .leading)
++                        }
++                    }
++                }
++                .padding(DS.cardPadding)
++            }
++        } else {
++            ContentUnavailableView("未选择模块", systemImage: Pane.modules.icon)
++        }
++    }
++}
++
++// MARK: 脚本
++
++struct ScriptRowModel: Identifiable, Hashable {
++    let id: String
++    let number: Int
++    let name: String
++    let enabled: Bool
++    let type: String
++    let condition: String
++    let location: String
++    let path: String
++    let fromModule: Bool
++    let last: String
++    /// The last run in full, for the hover and the inspector.
++    let lastDetail: String
++    let failure: String?
++    let hash: String
++    let fullHash: String?
++}
++
++enum ScriptReading {
++    static func last(_ script: ScriptStatus) -> (short: String, full: String) {
++        if let run = script.last, let date = script.lastDate {
++            if run.error != nil { return (L("执行出错"), "\(DisplayFormat.dateTime(date)) · \(run.outcomeLabel)") }
++            let ms = DisplayFormat.elapsed(milliseconds: Int64(run.ms))
++            return ("\(DisplayFormat.moment(date)) · \(ms)", "\(DisplayFormat.dateTime(date)) · \(ms) · \(run.outcomeLabel)")
++        }
++        return script.error != nil ? (L("执行出错"), L("执行出错")) : ("—", "—")
++    }
++}
++
++struct ScriptsTablePage: View {
++    /// A search to start with, for the snapshots of “暂无匹配的…”.
++    var previewFilter = ""
++    @Environment(Core.self) var core
++    @Environment(\.pageWidth) private var pageWidth
++    @Environment(\.toolbarShowsText) private var toolbarShowsText
++    @State private var error: String?
++    @State private var busy = false
++    @State private var running: Set<String> = []
++    @State private var filter = ""
++    @State private var enabled = true
++    @State private var switches: [String: Bool] = [:]
++    @State private var selection: Set<String> = []
++    @AppStorage("scripts.inspector") private var showDetails = false
++
++    /// Gives way first: the hash (hidden until asked for), the source, the location, the
++    /// condition, the type.
++    static let columns = TableColumnFit(columns: [
++        .init(id: "number", ideal: 36),
++        .init(id: "enabled", ideal: 40),
++        .init(id: "name", ideal: 230),
++        .init(id: "type", ideal: 56, hide: 5),
++        .init(id: "condition", ideal: 220, hide: 4),
++        .init(id: "location", ideal: 150, hide: 3),
++        .init(id: "source", ideal: 52, hide: 2),
++        .init(id: "last", ideal: 120),
++        .init(id: "hash", ideal: 110, hide: 1),
++    ])
++    private var base: String { URL(fileURLWithPath: core.configPath).deletingLastPathComponent().path }
++    private var enabledWidth: CGFloat { max(40, TableText.header("启用")) }
++
++    private var allRows: [ScriptRowModel] {
++        let own = Set(ScriptProfile.entries(in: core.readConfig()).map(\.name))
++        return core.scriptStatus.enumerated().map { index, script in
++            let last = ScriptReading.last(script)
++            return ScriptRowModel(id: script.name, number: index + 1, name: script.name, enabled: switches[script.name] ?? script.enabled,
++                                  type: script.typeLabel, condition: script.condition.isEmpty ? "—" : script.condition,
++                                  location: ConfigLocation.short(script.path, base: base), path: script.path,
++                                  fromModule: !own.contains(script.name), last: last.short, lastDetail: last.full, failure: script.lastError,
++                                  hash: script.hash.map { String($0.prefix(12)) } ?? "—", fullHash: script.hash)
++        }
++    }
++    private func rows(_ all: [ScriptRowModel]) -> [ScriptRowModel] {
++        filter.isEmpty ? all : all.filter { [$0.name, $0.type, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
++    }
++
++    var body: some View {
++        let all = allRows
++        let rows = rows(all)
++        let longest = TableText.longest(all.map(\.name))
++        VStack(spacing: 0) {
++            FittedTable<ScriptRowModel, _>(key: "scripts.columns", fit: Self.columns.with("name", ideal: longest).with("enabled", ideal: enabledWidth)) { customization, room in
++                table(rows, all: all, customization: customization,
++                      nameFloor: room.nameFloor(longest, others: ["number": 30, "enabled": enabledWidth, "type": 40, "condition": 100, "location": 80,
++                                                                  "source": 40, "last": 80, "hash": 60]))
++            }
++            Divider()
++            TableStatusBar(right: TableCount.line(all.count, L("个脚本"), exceptions: [(all.filter { $0.failure != nil }.count, L("个执行出错"))],
++                                                  shown: filter.isEmpty ? nil : rows.count)) {
++                if !enabled { Text("脚本已全部停用") }
++                else if let name = running.first { ProgressView().controlSize(.mini); Text(verbatim: L("正在运行 \(name)")) }
++                else if core.state != .running { Text("Sluice 未运行，脚本在运行时执行") }
++                else if let error { Text(verbatim: error).foregroundStyle(Verdict.problem.color) }
++            }
++        }
++        .inspector(isPresented: $showDetails) {
++            ScriptInspector(row: all.first { selection.count == 1 && selection.contains($0.id) })
++                .inspectorColumnWidth(min: 260, ideal: 280, max: 520)
++        }
++        .paneHeader {
++            if #available(macOS 26.1, *) {
++                PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
++                    .modifier(PageToolbar(items: toolbarItems))
++            } else {
++                PaneHeader(title: Pane.scripts.title, subtitle: Pane.scripts.subtitle) {
++                    SearchField(prompt: "搜索脚本", text: $filter, width: 160)
++                } trailing: {
++                Toggle("启用脚本", isOn: Binding(get: { enabled }, set: { on in
++                    enabled = on; busy = true
++                    Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
++                })).toggleStyle(.switch).disabled(busy || !core.canChangeProfile)
++                Button { Task { await refresh() } } label: { Label("刷新", systemImage: "arrow.clockwise") }.glassButton().disabled(busy)
++                Button { withAnimation(DS.spring) { showDetails.toggle() } } label: { Label("检查器", systemImage: "sidebar.right") }.glassButton()
++                }
++            }
++        }
++        .onAppear { if !previewFilter.isEmpty { filter = previewFilter } }
++        .focusedSceneValue(\.pageCommands, selection.count == 1 ? all.first { selection.contains($0.id) }.map(rowCommands) : nil)
++        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
++    }
++
++    private func table(_ rows: [ScriptRowModel], all: [ScriptRowModel], customization: Binding<TableColumnCustomization<ScriptRowModel>>,
++                       nameFloor: CGFloat) -> some View {
++        Table(of: ScriptRowModel.self, selection: $selection, columnCustomization: customization) {
++            TableColumn("序号") { (row: ScriptRowModel) in Text(verbatim: "\(row.number)").monospacedDigit().cellForeground(DS.ink3, soft: true) }
++                .width(min: 30, ideal: Self.columns.ideal("number"), max: 50).alignment(.trailing).customizationID("number").disabledCustomizationBehavior(.visibility)
++            TableColumn("启用") { (row: ScriptRowModel) in
++                Toggle("启用", isOn: Binding(get: { row.enabled }, set: { set(row.id, on: $0) }))
++                    .toggleStyle(.checkbox).labelsHidden().disabled(busy || !core.canChangeProfile)
++                    .appHelp(row.fromModule ? "来自模块：开关在内核重启前有效" : (row.enabled ? "停用这个脚本" : "启用这个脚本"))
++            }
++            .width(min: enabledWidth, ideal: enabledWidth, max: enabledWidth + 12).alignment(.center).customizationID("enabled")
++            TableColumn("名称") { (row: ScriptRowModel) in
++                Text(verbatim: row.name).cellForeground(row.enabled && enabled ? DS.ink : DS.ink2).lineLimit(1).appHelp(row.name)
++            }
++            .width(min: nameFloor, ideal: TableText.longest(all.map(\.name))).customizationID("name").disabledCustomizationBehavior(.visibility)
++            TableColumn("类型") { (row: ScriptRowModel) in Text(verbatim: row.type).cellForeground(DS.ink2, soft: true) }
++                .width(min: 40, ideal: Self.columns.ideal("type"), max: 80).customizationID("type")
++            TableColumn("触发条件") { (row: ScriptRowModel) in CodeCell(text: row.condition) }
++                .width(min: 100, ideal: Self.columns.ideal("condition")).customizationID("condition")
++            TableColumn("位置") { (row: ScriptRowModel) in
++                Text(verbatim: row.location).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail).appHelp(row.path)
++            }
++            .width(min: 80, ideal: Self.columns.ideal("location"), max: 260).customizationID("location")
++            TableColumn("来源") { (row: ScriptRowModel) in Text(row.fromModule ? "模块" : "本机").cellForeground(DS.ink2, soft: true) }
++                .width(min: 40, ideal: Self.columns.ideal("source"), max: 80).customizationID("source")
++            TableColumn("上次运行") { (row: ScriptRowModel) in
++                Text(verbatim: row.last).monospacedDigit().lineLimit(1)
++                    .cellForeground(row.failure != nil ? Verdict.problem.color : DS.ink2, soft: row.failure == nil)
++                    .appHelp(row.failure.map { "\(row.lastDetail)\n\($0)" } ?? row.lastDetail)
++            }
++            .width(min: 80, ideal: Self.columns.ideal("last"), max: 180).customizationID("last").disabledCustomizationBehavior(.visibility)
++            TableColumn("哈希") { (row: ScriptRowModel) in CodeCell(text: row.hash, tone: DS.ink3) }
++                .width(min: 60, ideal: Self.columns.ideal("hash"), max: 160).customizationID("hash").defaultVisibility(.hidden)
++        } rows: {
++            ForEach(rows) { TableRow($0) }
++        }
++        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
++        .contextMenu(forSelectionType: String.self) { ids in
++            if let id = ids.first, let row = all.first(where: { $0.id == id }) {
++                ContextCommands([.command(.runScript), .command(.toggleEnabled), .separator, .command(.copyLocation), .command(.revealInFinder),
++                                 .command(.showDetails)], rowCommands(row))
++            }
++        } primaryAction: { ids in
++            // Running a script has effects, so a double-click only opens its details.
++            if ids.count == 1 { withAnimation(DS.spring) { showDetails = true } }
++        }
++        .overlay {
++            if rows.isEmpty {
++                if !all.isEmpty {
++                    ContentUnavailableView { Label("暂无匹配的脚本", systemImage: "magnifyingglass") } description: { Text("尝试其他关键词，或清除搜索") } actions: { Button("清除搜索") { filter = "" }.glassButton() }
++                } else {
++                    ContentUnavailableView { Label("暂无脚本", systemImage: Pane.scripts.icon) } description: { Text("在配置的 [Script] 中添加脚本，或启用含脚本的模块") }
++                }
++            }
++        }
++    }
++
++    private func rowCommands(_ row: ScriptRowModel) -> CommandSet {
++        var set = CommandSet()
++        let script = core.scriptStatus.first { $0.name == row.id }
++        set.set(.runScript, enabled: script?.canRun == true && enabled && core.state == .running && !running.contains(row.id)) {
++            running.insert(row.id)
++            Task { error = await core.runScript(row.id); running.remove(row.id) }
++        }
++        set.set(.toggleEnabled, enabled: !busy && core.canChangeProfile, title: row.enabled ? L("停用") : L("启用")) { self.set(row.id, on: !row.enabled) }
++        set.set(.copyLocation, title: L("拷贝路径")) { copy(row.path) }
++        set.set(.revealInFinder, enabled: FileManager.default.fileExists(atPath: row.path)) {
++            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: row.path)])
++        }
++        set.set(.showDetails) { selection = [row.id]; withAnimation(DS.spring) { showDetails = true } }
++        return set
++    }
++
++    @available(macOS 26.1, *)
++    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
++        PageItem("scripts.enabled") {
++            PageStateButton(title: "启用脚本", symbol: "scroll", on: enabled, help: "启用或停用当前配置的全部脚本") {
++                enabled.toggle(); busy = true
++                let on = enabled
++                Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
++            }
++            .disabled(busy || !core.canChangeProfile)
++        }
++        PageItem("scripts.refresh") {
++            Button { Task { await refresh() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
++                .actionHelp("刷新", detail: "重新读取当前配置的脚本状态与执行结果").disabled(busy)
++        }
++        InspectorToggleItem(id: "scripts.inspector", on: $showDetails, help: "在右侧显示所选脚本的触发条件、路径、哈希和上次运行的结果")
++        PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter,
++                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
++    }
++
++    private func refresh() async { await core.refreshScripts(); enabled = core.scriptingEnabled; switches = [:] }
++    private func set(_ name: String, on: Bool) {
++        switches[name] = on; busy = true
++        Task { error = await core.setScript(name, enabled: on); switches[name] = nil; busy = false }
++    }
++}
++
++/// The selected script in full (D5): its condition, path, hash and last run.
++private struct ScriptInspector: View {
++    let row: ScriptRowModel?
++    var body: some View {
++        if let row {
++            ScrollView {
++                VStack(alignment: .leading, spacing: DS.gap) {
++                    InspectorFields {
++                        InspectorFields<EmptyView>.field("类型", row.type)
++                        if row.condition != "—" { InspectorFields<EmptyView>.field("触发条件", row.condition, code: true) }
++                        InspectorFields<EmptyView>.field("位置", row.path)
++                        InspectorFields<EmptyView>.field("来源", L(row.fromModule ? "模块" : "本机"))
++                        if let hash = row.fullHash { InspectorFields<EmptyView>.field("哈希", hash, code: true) }
++                        if row.failure == nil { InspectorFields<EmptyView>.field("上次运行", row.lastDetail) }
++                    }
++                    if let failure = row.failure {
++                        // The core reports a script's error in its own words only, without a code.
++                        InspectorReason(heading: "上次运行", notice: AppNotice(code: .failed, level: .error, title: L("执行出错"),
++                                                                             reason: row.lastDetail == L("执行出错") ? nil : row.lastDetail, raw: failure))
++                    }
++                }
++                .padding(DS.cardPadding)
++            }
++        } else {
++            ContentUnavailableView("未选择脚本", systemImage: Pane.scripts.icon)
++        }
++    }
++}
++
++// MARK: 重写
++
++struct RewriteRowModel: Identifiable, Hashable {
++    let id: String
++    let kind: RewriteEntry.Kind
++    let line: Int
++    let number: Int
++    let pattern: String
++    let direction: String
++    let action: String
++    let content: String
++    /// The profile line, for 拷贝.
++    let text: String
++}
++
++enum RewriteReading {
++    /// One rewrite line as the table's columns: the direction leads the action (“响应 · 删除”,
++    /// so a narrow table never reads it as a request header), then what it writes.
++    static func row(_ entry: RewriteEntry, line: Int, number: Int, text: String = "") -> RewriteRowModel {
++        let direction = entry.kind == .header || entry.kind == .body ? L(entry.response ? "响应" : "请求") : "—"
++        var action: String, content: String
++        switch entry.kind {
++        case .url:
++            action = switch entry.action {
++            case "reject": L("拒绝 · 404")
++            case "reject-200": L("拒绝 · 空响应")
++            case "reject-dict": L("拒绝 · 空 JSON 对象")
++            case "reject-array": L("拒绝 · 空 JSON 数组")
++            case let other where other.hasPrefix("reject"): L("拒绝 · 透明图片")
++            case "header": L("内部改写")
++            default: L("重定向 \(entry.action)")
++            }
++            content = entry.action.hasPrefix("reject") ? "—" : entry.replacement
++        case .header:
++            action = L(entry.action == "header-add" ? "追加" : entry.action == "header-del" ? "删除" : "替换")
++            content = entry.action == "header-del" ? entry.headerName : "\(entry.headerName): \(entry.headerValue)"
++        case .body:
++            action = L("替换 \(entry.pairs.count) 处")
++            content = entry.pairs.map { "\($0.pattern) → \($0.replacement)" }.joined(separator: " · ")
++        case .local:
++            action = "\(entry.status) · \(entry.dataType)"
++            content = entry.data
++        }
++        if direction != "—" { action = "\(direction) · \(action)" }
++        return RewriteRowModel(id: "\(entry.kind.rawValue)|\(line)", kind: entry.kind, line: line, number: number, pattern: entry.pattern,
++                               direction: direction, action: action, content: content.isEmpty ? "—" : content, text: text)
++    }
++
++    /// `text` with the lines `a` and `b` of `section` swapped.
++    static func swapping(_ a: Int, _ b: Int, in section: String, of text: String) -> String? {
++        let config = ProfilePageConfig(text: text)
++        let entries = config.entries(in: section)
++        guard let first = entries.first(where: { $0.id == a })?.value, let second = entries.first(where: { $0.id == b })?.value else { return nil }
++        let swapped = config.setting(second, at: a, in: section)
++        return ProfilePageConfig(text: swapped).setting(first, at: b, in: section)
++    }
++}
++
++/// The certificate the decryption needs, in one sentence for the rewrite page and the panel's
++/// HTTPS 解密 (`MitmPopover`).
++enum MitmCertificateText {
++    static func sentence(_ state: MitmCertificate.State, customCA: Bool) -> String {
++        if customCA { return L("使用配置中指定的证书") }
++        switch state {
++        case .missing: return L("暂无证书")
++        case .untrusted: return L("证书尚未受信任，HTTPS 应用会报证书错误")
++        case .trusted: return L("证书已生成并受信任")
++        }
++    }
++}
++
++struct RewriteTablePage: View {
++    /// A search to start with, for the snapshots of “暂无匹配的…”.
++    var previewFilter = ""
++    var certificateState: () -> MitmCertificate.State = MitmCertificate.state
++    @Environment(Core.self) private var core
++    @Environment(\.pageWidth) private var pageWidth
++    @Environment(\.toolbarShowsText) private var toolbarShowsText
++    @State private var text = ""
++    @State private var filter = ""
++    @State private var selection: Set<String> = []
++    @State private var editing: ProfilePageEdit?
++    @State private var editingTitle = ""
++    @State private var showingMitm = false
++    @State private var certificate = MitmCertificate.State.missing
++    @AppStorage("rewrite.collapsed") private var collapsedKinds = ""
++
++    static let columns = TableColumnFit(columns: [
++        .init(id: "number", ideal: 36),
++        .init(id: "pattern", ideal: 300),
++        .init(id: "action", ideal: 150),
++        .init(id: "content", ideal: 280),
++    ])
++
++    private func rows(_ kind: RewriteEntry.Kind) -> [RewriteRowModel] {
++        ProfilePageConfig(text: text).entries(in: kind.rawValue).enumerated().compactMap { index, entry in
++            RewriteEntry(kind: kind, line: entry.value).map { RewriteReading.row($0, line: entry.id, number: index + 1, text: entry.value) }
++        }.filter { filter.isEmpty || [$0.pattern, $0.action, $0.content].contains { $0.localizedCaseInsensitiveContains(filter) } }
++    }
++    private var total: Int { RewriteEntry.Kind.allCases.reduce(0) { $0 + ProfilePageConfig(text: text).entries(in: $1.rawValue).count } }
++    private var mitm: MitmSettings { RewriteMitmConfig.settings(in: text) }
++
++    var body: some View {
++        let sections = RewriteEntry.Kind.allCases.map { ($0, rows($0)) }
++        let all = sections.flatMap(\.1)
++        let total = total
++        VStack(spacing: 0) {
++            FittedTable<RewriteRowModel, _>(key: "rewrite.columns", fit: Self.columns) { customization, _ in
++                Table(of: RewriteRowModel.self, selection: $selection, columnCustomization: customization) {
++                    TableColumn("序号") { (row: RewriteRowModel) in Text(verbatim: "\(row.number)").monospacedDigit().cellForeground(DS.ink3, soft: true) }
++                        .width(min: 30, ideal: Self.columns.ideal("number"), max: 50).alignment(.trailing).customizationID("number").disabledCustomizationBehavior(.visibility)
++                    TableColumn("URL 匹配") { (row: RewriteRowModel) in CodeCell(text: row.pattern, tone: DS.ink, soft: false) }
++                        .width(min: 160, ideal: Self.columns.ideal("pattern")).customizationID("pattern").disabledCustomizationBehavior(.visibility)
++                    TableColumn("操作") { (row: RewriteRowModel) in Text(verbatim: row.action).cellForeground(DS.ink).lineLimit(1) }
++                        .width(min: 70, ideal: Self.columns.ideal("action"), max: 180).customizationID("action").disabledCustomizationBehavior(.visibility)
++                    TableColumn("内容") { (row: RewriteRowModel) in CodeCell(text: row.content) }
++                        .width(min: 120, ideal: Self.columns.ideal("content")).customizationID("content").disabledCustomizationBehavior(.visibility)
++                } rows: {
++                    ForEach(sections, id: \.0) { kind, rows in
++                        if !rows.isEmpty {
++                            Section(isExpanded: expanded(kind)) {
++                                ForEach(rows) { TableRow($0) }
++                            } header: {
++                                Text(verbatim: "\(kind.title)  \(DisplayFormat.count(rows.count))").font(DS.heading)
++                            }
++                        }
++                    }
++                }
++                .font(DS.body).alternatingRowBackgrounds(all.isEmpty ? .disabled : .enabled)
++                .contextMenu(forSelectionType: String.self) { ids in
++                    if let id = ids.first, let row = all.first(where: { $0.id == id }) {
++                        ContextCommands([.command(.edit), .separator, .command(.moveUp), .command(.moveDown), .separator,
++                                         .command(.copyRequest), .separator, .command(.delete)], rowCommands(row))
++                    } else {
++                        ContextCommands([.command(.addRewrite)], addCommands)
++                    }
++                } primaryAction: { ids in
++                    if ids.count == 1, let id = ids.first, let row = all.first(where: { $0.id == id }), core.canChangeProfile { edit(row) }
++                }
++                .overlay {
++                    if all.isEmpty {
++                        if total > 0 {
++                            ContentUnavailableView { Label("暂无匹配的重写", systemImage: "magnifyingglass") } description: { Text("尝试其他关键词，或清除搜索") } actions: { Button("清除搜索") { filter = "" }.glassButton() }
++                        } else {
++                            ContentUnavailableView { Label("暂无重写", systemImage: Pane.rewrite.icon) } description: { Text("URL 重写、头部与正文重写、本地映射会列在这里") } actions: {
++                                Menu { ForEach(RewriteEntry.Kind.allCases) { kind in Button(kind.title) { add(kind) } } } label: { CommandLabel(.addRewrite) }
++                                    .fixedSize().glassMenu().disabled(!core.canChangeProfile)
++                            }
++                        }
++                    }
++                }
++            }
++            Divider()
++            TableStatusBar(right: TableCount.line(total, L("条重写"), shown: filter.isEmpty ? nil : all.count)) {
++                if mitm.active && !mitm.customCA && certificate != .trusted {
++                    Text(verbatim: MitmCertificateText.sentence(certificate, customCA: false)).foregroundStyle(Verdict.attention.color)
++                    if certificate == .missing {
++                        Button("生成证书") { Task { _ = await core.generateMitmCertificate(); certificate = certificateState() } }
++                            .glassButton().controlSize(.small)
++                    } else {
++                        Button("信任证书…") { NSWorkspace.shared.open(MitmCertificate.certificate) }.glassButton().controlSize(.small)
++                            .appHelp("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”")
++                        Button("重新检查") { certificate = certificateState() }.glassButton().controlSize(.small)
++                    }
++                }
++            }
++        }
++        .paneHeader {
++            if #available(macOS 26.1, *) {
++                PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
++                    .modifier(PageToolbar(items: toolbarItems))
++            } else {
++                PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) {
++                    SearchField(prompt: "搜索重写", text: $filter, width: 160)
++                } trailing: {
++                Button { showingMitm = true } label: { Label("HTTPS 解密", systemImage: "lock.shield") }.glassButton()
++                    .popover(isPresented: $showingMitm) { MitmPopover(settings: core.mitmSettings, suggestedHost: nil) }
++                Menu { ForEach(RewriteEntry.Kind.allCases) { kind in Button(kind.title) { add(kind) } } } label: { CommandLabel(.addRewrite) }
++                    .fixedSize().glassMenu(prominent: true).disabled(!core.canChangeProfile)
++                }
++            }
++        }
++        .onAppear { if !previewFilter.isEmpty { filter = previewFilter } }
++        .focusedSceneValue(\.pageCommands, pageCommands(all))
++        .sheet(item: $editing) { request in
++            ProfileConfigEntrySheet(request: request, title: editingTitle) { line in await save(line, request: request) }
++        }
++        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { text = core.readConfig() } }
++        .task(id: core.configPath) { certificate = certificateState() }
++        .onChange(of: showingMitm) { _, open in if !open { certificate = certificateState() } }
++    }
++
++    private func expanded(_ kind: RewriteEntry.Kind) -> Binding<Bool> {
++        Binding(get: { !collapsedKinds.split(separator: ",").contains(Substring(kind.rawValue)) },
++                set: { open in
++                    var set = Set(collapsedKinds.split(separator: ",").map(String.init))
++                    if open { set.remove(kind.rawValue) } else { set.insert(kind.rawValue) }
++                    collapsedKinds = set.sorted().joined(separator: ",")
++                })
++    }
++
++    private func edit(_ row: RewriteRowModel) {
++        editingTitle = row.kind.title
++        editing = ProfilePageEdit(section: row.kind.rawValue, line: row.line, snapshot: text, path: core.configPath)
++    }
++    private func add(_ kind: RewriteEntry.Kind) {
++        editingTitle = kind.title
++        editing = ProfilePageEdit(section: kind.rawValue, line: nil, snapshot: text, path: core.configPath)
++    }
++
++    private var addCommands: CommandSet {
++        var set = CommandSet()
++        set.set(.addRewrite, enabled: core.canChangeProfile, choices: RewriteEntry.Kind.allCases.map { kind in
++            CommandChoice(title: kind.title) { add(kind) }
++        })
++        return set
++    }
++
++    private func rowCommands(_ row: RewriteRowModel) -> CommandSet {
++        var set = CommandSet()
++        let can = core.canChangeProfile
++        let lines = ProfilePageConfig(text: text).entries(in: row.kind.rawValue).map(\.id)
++        let index = lines.firstIndex(of: row.line)
++        set.set(.edit, enabled: can) { edit(row) }
++        set.set(.moveUp, enabled: can && filter.isEmpty && (index ?? 0) > 0) { if let index { move(row, with: lines[index - 1]) } }
++        set.set(.moveDown, enabled: can && filter.isEmpty && index.map { $0 < lines.count - 1 } == true) { if let index { move(row, with: lines[index + 1]) } }
++        set.set(.copyRequest) { copy(row.text) }
++        set.set(.delete, enabled: can, destructive: true) {
++            let request = ProfilePageEdit(section: row.kind.rawValue, line: row.line, snapshot: text, path: core.configPath)
++            Task {
++                if await save(nil, request: request) == nil { core.offerUndo("已删除 \(row.pattern)", before: request.snapshot, after: core.readConfig()) }
++            }
++        }
++        return set
++    }
++    private func pageCommands(_ all: [RewriteRowModel]) -> CommandSet {
++        var set = CommandSet()
++        if selection.count == 1, let id = selection.first, let row = all.first(where: { $0.id == id }) { set = rowCommands(row); set[.delete] = nil }
++        set.set(.newItem, enabled: core.canChangeProfile, choices: RewriteEntry.Kind.allCases.map { kind in CommandChoice(title: kind.title) { add(kind) } })
++        return set
++    }
++
++    private func move(_ row: RewriteRowModel, with other: Int) {
++        guard core.canChangeProfile, let updated = RewriteReading.swapping(row.line, other, in: row.kind.rawValue, of: text) else { return }
++        let snapshot = text
++        Task {
++            _ = await core.saveConfig(updated, expected: snapshot)
++            text = core.readConfig()
++            selection = ["\(row.kind.rawValue)|\(other)"]
++        }
++    }
++
++    private func save(_ line: String?, request: ProfilePageEdit) async -> String? {
++        guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { return L("配置已切换、更新或正在应用，请关闭后重新编辑") }
++        let updated = ProfilePageConfig(text: request.snapshot).setting(line, at: request.line, in: request.section)
++        let result = await core.saveConfig(updated, expected: request.snapshot)
++        if core.configPath == request.path { text = core.readConfig() }
++        return result
++    }
++
++    @available(macOS 26.1, *)
++    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
++        PageItem("rewrite.mitm") {
++            Button { showingMitm = true } label: { Label("HTTPS 解密", systemImage: "lock.shield") }
++                .actionHelp("HTTPS 解密", detail: mitm.active ? "已开启。解密开关、解密的主机、证书与 HTTP 抓包" : "未开启。解密开关、解密的主机、证书与 HTTP 抓包")
++                .popover(isPresented: $showingMitm) { MitmPopover(settings: core.mitmSettings, suggestedHost: nil) }
++        }
++        PageItem("rewrite.add") {
++            Menu {
++                ForEach(RewriteEntry.Kind.allCases) { kind in Button(kind.title) { add(kind) } }
++            } label: { Label("添加", systemImage: "plus") }
++                .actionHelp("添加", detail: "添加 URL 重写、头部重写、正文重写或本地映射").disabled(!core.canChangeProfile)
++        }
++        PageSearch(id: "rewrite", prompt: "搜索重写", text: $filter,
++                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
++    }
++}
+diff --git a/apps/macos/Sources/SluiceApp/Commands.swift b/apps/macos/Sources/SluiceApp/Commands.swift
+index 4dee64fc..4c8ea8df 100644
+--- a/apps/macos/Sources/SluiceApp/Commands.swift
++++ b/apps/macos/Sources/SluiceApp/Commands.swift
+@@ -88,6 +88,10 @@ extension AppCommand {
+     static let useInGroup = AppCommand(id: "nodes.useInGroup", title: "用于策略组", icon: "checkmark.circle")
+     static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
+     static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "只看此订阅的节点", icon: "line.3.horizontal.decrease")
++    static let copyLocation = AppCommand(id: "object.copyLocation", title: "拷贝地址", icon: "doc.on.doc")
++    static let addModule = AppCommand(id: "modules.add", title: "添加模块…", icon: "plus")
++    static let addRewrite = AppCommand(id: "rewrite.add", title: "添加重写", icon: "plus")
++    static let revealInFinder = AppCommand(id: "object.revealInFinder", title: "在访达中显示", icon: "folder")
+     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
+     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
+     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
+@@ -147,7 +151,7 @@ extension AppCommand {
+         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
+         addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
+         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
+-        delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
++        delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, copyLocation, addModule, addRewrite, revealInFinder, updateSubscription, duplicateGroup, overrideGroup,
+         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
+         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
+         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
+diff --git a/apps/macos/Sources/SluiceApp/Core.swift b/apps/macos/Sources/SluiceApp/Core.swift
+index f3e77456..4950c2bc 100644
+--- a/apps/macos/Sources/SluiceApp/Core.swift
++++ b/apps/macos/Sources/SluiceApp/Core.swift
+@@ -1474,6 +1474,11 @@ final class Core {
+         events.sync(problems: problems)
+     }
+ 
++    /// Why a module is not applied or is stale, worded by the catalog from the core's code.
++    func problem(forModule name: String) -> AppNotice? {
++        coreProblems.first { $0.subject?.kind == "module" && $0.subject?.name == name }.map(NoticeCatalog.notice(for:))
++    }
++
+     /// What is wrong with a subscription (or template) by name, worded by the catalog.
+     func problem(forSubscription name: String) -> AppNotice? {
+         let mine = coreProblems.filter { ["subscription", "template"].contains($0.subject?.kind) && $0.subject?.name == name }
+diff --git a/apps/macos/Sources/SluiceApp/MitmSettings.swift b/apps/macos/Sources/SluiceApp/MitmSettings.swift
+index 5e54a1f0..ceeeee48 100644
+--- a/apps/macos/Sources/SluiceApp/MitmSettings.swift
++++ b/apps/macos/Sources/SluiceApp/MitmSettings.swift
+@@ -307,10 +307,10 @@ struct MitmPopover: View {
+ 
+     @ViewBuilder private var certificateRow: some View {
+         let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
+-        case (true, _): ("checkmark.seal", DS.ok, L("使用配置中指定的证书"))
+-        case (_, .trusted): ("checkmark.seal.fill", DS.ok, L("证书已生成并受信任"))
+-        case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, L("证书尚未受信任，HTTPS 应用会报证书错误"))
+-        case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
++        case (true, _): ("checkmark.seal", DS.ok, MitmCertificateText.sentence(certificate, customCA: true))
++        case (_, .trusted): ("checkmark.seal.fill", DS.ok, MitmCertificateText.sentence(.trusted, customCA: false))
++        case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, MitmCertificateText.sentence(.untrusted, customCA: false))
++        case (_, .missing): ("seal", DS.ink3, MitmCertificateText.sentence(.missing, customCA: false))
+         }
+         HStack(spacing: 12) {
+             Image(systemName: icon).foregroundStyle(tone)
+diff --git a/apps/macos/Sources/SluiceApp/ModuleList.swift b/apps/macos/Sources/SluiceApp/ModuleList.swift
+index e38cd853..d70d7eda 100644
+--- a/apps/macos/Sources/SluiceApp/ModuleList.swift
++++ b/apps/macos/Sources/SluiceApp/ModuleList.swift
+@@ -213,228 +213,9 @@ enum RulesPage: String {
+     static let key = "rules.page"
+ }
+ 
++/// The 模块 page: a system table of the profile's modules (`ModulesTablePage`).
+ struct ModulesView: View {
+-    @Environment(Core.self) var core
+-    @State private var entries: [ModuleEntry] = []
+-    @State private var adding = false
+-    @State private var editing: ModuleEntry?
+-    @State private var error: String?
+-    @State private var busy = false
+-    /// A drag reordering the modules (`ListReorder`).
+-    @State private var drag = ReorderState()
+-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+-
+-    private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
+-
+-    private var flat: Bool {
+-        if #available(macOS 26.1, *) { true } else { false }
+-    }
+-
+-    var body: some View {
+-        ScrollView {
+-            VStack(alignment: .leading, spacing: DS.gap) {
+-                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
+-                if entries.isEmpty {
+-                    EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
+-                               action: (L("添加模块"), { adding = true }))
+-                        .frame(height: 220).modifier(ModuleSurface(card: !flat))
+-                }
+-                // Earlier modules win: a card is dragged above or below another (`reorderRow`).
+-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+-                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1, flat: flat,
+-                               toggle: { set(index) { $0.enabled.toggle() } },
+-                               edit: { editing = entry },
+-                               move: { offset in move(index, by: offset) },
+-                               remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
+-                        .reorderRow(list: "modules", id: index, index: index, count: entries.count, state: $drag,
+-                                    accepts: entries.count > 1 && core.canChangeProfile && !busy,
+-                                    moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) != nil },
+-                                    perform: { ids, gap in
+-                                        guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
+-                                        let current = entries
+-                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
+-                                        save(entries)
+-                                        return true
+-                                    },
+-                                    preview: { _ in ReorderPreview(title: entry.name, count: 1) })
+-                }
+-                PageFootnote(text: "模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。")
+-                    .padding(.horizontal, flat ? DS.gutter : 0)
+-            }
+-            .padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter)
+-            .pageScrollContent()
+-        }
+-        .disabled(busy)
+-        .paneHeader {
+-            if #available(macOS 26.1, *) {
+-                PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
+-                    .modifier(PageToolbar(items: toolbarItems))
+-            } else {
+-                PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
+-                    EmptyView()
+-                } trailing: {
+-                    Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
+-                        .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))
+-                    Button { adding = true } label: { Label(L("添加模块"), systemImage: "plus") }
+-                        .glassButton().adaptiveAction(L("添加模块"), help: L("从文件或地址添加 .sgmodule 模块")).disabled(!core.canChangeProfile)
+-                }
+-            }
+-        }
+-        .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
+-        .sheet(item: $editing) { entry in
+-            ModuleArgumentsSheet(entry: entry, status: status(entry)) { updated in
+-                guard let index = entries.firstIndex(where: { $0.name == entry.name }) else { return }
+-                set(index) { $0 = updated }
+-            }
+-        }
+-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
+-            guard !core.reloading else { return }
+-            entries = ModuleConfig.entries(in: core.readConfig())
+-            await core.refreshModules()
+-        }
+-    }
+-
+-    @available(macOS 26.1, *)
+-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+-        PageItem("modules.refresh") {
+-            Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
+-                .actionHelp("刷新", detail: "重新读取模块，远程模块按更新间隔下载")
+-        }
+-        PageItem("modules.add") {
+-            Button { adding = true } label: { Label("添加模块", systemImage: "plus") }
+-                .actionHelp("添加模块", detail: "从文件或地址添加 .sgmodule 模块")
+-                .disabled(!core.canChangeProfile)
+-        }
+-    }
+-
+-    private func set(_ index: Int, _ change: (inout ModuleEntry) -> Void) {
+-        var updated = entries
+-        change(&updated[index])
+-        save(updated)
+-    }
+-
+-    private func move(_ index: Int, by offset: Int) {
+-        let target = index + offset
+-        guard entries.indices.contains(target) else { return }
+-        var updated = entries
+-        updated.swapAt(index, target)
+-        save(updated)
+-    }
+-
+-    private func save(_ updated: [ModuleEntry]) {
+-        busy = true
+-        Task {
+-            error = await core.saveModules(updated)
+-            entries = ModuleConfig.entries(in: core.readConfig())
+-            busy = false
+-        }
+-    }
+-}
+-
+-private struct ModuleCard: View {
+-    let entry: ModuleEntry
+-    let status: ModuleStatus?
+-    let first: Bool
+-    let last: Bool
+-    let flat: Bool
+-    let toggle: () -> Void
+-    let edit: () -> Void
+-    let move: (Int) -> Void
+-    let remove: () -> Void
+-    @State private var hovering = false
+-    @State private var confirmingRemoval = false
+-    @State private var showingIgnored = false
+-
+-    private var state: (String, Color) {
+-        if !entry.enabled { return (L("已停用"), DS.ink2) }
+-        if let error = status?.error, !error.isEmpty { return (L("未应用"), DS.fail) }
+-        if status?.skipped != nil { return (L("不适用于本机"), DS.warn) }
+-        if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ok) }
+-        return (L("已启用"), DS.accent)
+-    }
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: 12) {
+-            HStack(spacing: 12) {
+-                IconTile(symbol: "puzzlepiece.extension", on: entry.enabled, size: 32, tone: state.1 == DS.ok ? DS.accent : state.1)
+-                VStack(alignment: .leading, spacing: 2) {
+-                    HStack(spacing: 8) {
+-                        Text(entry.name).font(DS.heading).lineLimit(1)
+-                        if let title = status?.title, title != entry.name { Text(title).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1) }
+-                        StatusBadge(text: state.0, tone: state.1)
+-                    }
+-                    Text(entry.isRemote ? (URL(string: entry.location)?.host ?? entry.location) : entry.location)
+-                        .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+-                }
+-                Spacer(minLength: 12)
+-                Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
+-                    .appHelp(entry.enabled ? "停用这个模块" : "启用这个模块")
+-                Menu {
+-                    Button("参数和更新间隔…", action: edit)
+-                    Button("上移", action: { move(-1) }).disabled(first)
+-                    Button("下移", action: { move(1) }).disabled(last)
+-                    Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
+-                    Divider()
+-                    Button("移除模块", role: .destructive) { confirmingRemoval = true }
+-                } label: { Image(systemName: "ellipsis") }
+-                    .roundMenu()
+-                    .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
+-            }
+-            if let description = status?.description, !description.isEmpty {
+-                Text(description).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+-            }
+-            let arguments = status?.arguments ?? []
+-            if !arguments.isEmpty {
+-                Text(arguments.compactMap { $0.count == 3 ? "\($0[0]) = \($0[2])" : nil }.joined(separator: L("，")))
+-                    .font(DS.codeSmall).foregroundStyle(DS.ink2).lineLimit(2)
+-            }
+-            if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
+-                HStack(alignment: .top, spacing: 8) {
+-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn)
+-                    Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+-                }
+-            }
+-            if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
+-                VStack(alignment: .leading, spacing: 8) {
+-                    Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
+-                        HStack(spacing: 8) {
+-                            Image(systemName: "info.circle").foregroundStyle(DS.ink3)
+-                            Text(String(format: L("已忽略 %lld 行，其余照常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
+-                            Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink3)
+-                        }
+-                    }.buttonStyle(.plain)
+-                    if showingIgnored {
+-                        ForEach(Array(ignored.enumerated()), id: \.offset) { _, line in
+-                            Text(line).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+-                        }
+-                    }
+-                }
+-            }
+-            if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
+-                HStack(alignment: .top, spacing: 8) {
+-                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? DS.fail : DS.ink3)
+-                    Text(message).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+-                }
+-            }
+-        }
+-        .padding(DS.cardPadding)
+-        .frame(maxWidth: .infinity, alignment: .topLeading)
+-        .modifier(ModuleSurface(card: !flat, highlighted: hovering))
+-        .animation(DS.highlight, value: hovering)
+-        .onHover { hovering = $0 }
+-        .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
+-            Button("移除", role: .destructive, action: remove)
+-            Button("取消", role: .cancel) {}
+-        } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
+-    }
+-}
+-
+-private struct ModuleSurface: ViewModifier {
+-    let card: Bool
+-    var highlighted = false
+-    @ViewBuilder func body(content: Content) -> some View {
+-        if card { content.glass(highlighted: highlighted) } else { content }
+-    }
++    var body: some View { ModulesTablePage() }
+ }
+ 
+ struct AddModuleSheet: View {
+diff --git a/apps/macos/Sources/SluiceApp/ProfilePageConfig.swift b/apps/macos/Sources/SluiceApp/ProfilePageConfig.swift
+index bcf2f550..79afea17 100644
+--- a/apps/macos/Sources/SluiceApp/ProfilePageConfig.swift
++++ b/apps/macos/Sources/SluiceApp/ProfilePageConfig.swift
+@@ -185,7 +185,7 @@ struct RewriteEntry: Equatable {
+         case url = "URL Rewrite", header = "Header Rewrite", body = "Body Rewrite", local = "Map Local"
+         var id: String { rawValue }
+         var title: String {
+-            switch self { case .url: L("URL 重写"); case .header: L("请求头重写"); case .body: L("正文重写"); case .local: L("本地映射") }
++            switch self { case .url: L("URL 重写"); case .header: L("头部重写"); case .body: L("正文重写"); case .local: L("本地映射") }
+         }
+     }
+     struct Pair: Equatable, Identifiable {
+diff --git a/apps/macos/Sources/SluiceApp/RewriteView.swift b/apps/macos/Sources/SluiceApp/RewriteView.swift
+index d5f8f1cb..af85a762 100644
+--- a/apps/macos/Sources/SluiceApp/RewriteView.swift
++++ b/apps/macos/Sources/SluiceApp/RewriteView.swift
+@@ -1,150 +1,9 @@
+-import AppKit
+ import SwiftUI
+ 
++/// The 重写与解密 page: one system table of the profile's rewrites (`RewriteTablePage`). The
++/// decryption settings have one home, the HTTPS 解密 popover (`MitmPopover`), opened from the
++/// page's toolbar and from the panel.
+ struct RewriteView: View {
+     var certificateState: () -> MitmCertificate.State = MitmCertificate.state
+-    @Environment(Core.self) private var core
+-    @State private var text = ""
+-    var body: some View {
+-        ScrollView {
+-            VStack(alignment: .leading, spacing: DS.gap) {
+-                RewriteMitmSection(text: text, reloaded: reload, certificateState: certificateState)
+-                ForEach(RewriteEntry.Kind.allCases) { kind in
+-                    ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
+-                }
+-                PageFootnote(text: "HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书")
+-            }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
+-        }
+-        .paneHeader {
+-            if #available(macOS 26.1, *) {
+-                // ToolbarContentBuilder cannot build an empty set of page items.
+-                PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
+-            } else {
+-                PaneHeader(title: Pane.rewrite.title, subtitle: Pane.rewrite.subtitle) { EmptyView() } trailing: { EmptyView() }
+-            }
+-        }
+-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
+-    }
+-
+-    private func reload() { text = core.readConfig() }
+-}
+-
+-private struct RewriteMitmSection: View {
+-    @Environment(Core.self) private var core
+-    let text: String
+-    let reloaded: () -> Void
+-    let certificateState: () -> MitmCertificate.State
+-    @State private var editing: ProfilePageEdit?
+-    @State private var certificate = MitmCertificate.State.missing
+-    @State private var busy = false
+-    @State private var error: String?
+-    private var settings: MitmSettings { RewriteMitmConfig.settings(in: text) }
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: 12) {
+-            HStack {
+-                Text(L("HTTPS 解密（MITM）")).font(DS.heading)
+-                Spacer()
+-                Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
+-                    .glassButton().disabled(busy || !core.canChangeProfile)
+-            }
+-            HStack(alignment: .top, spacing: 24) {
+-                fact(L("HTTPS 解密"), on: settings.enabled)
+-                fact(L("HTTP 抓包"), on: settings.httpCapture)
+-                VStack(alignment: .leading, spacing: 4) {
+-                    Text("解密的主机").font(DS.footnote).foregroundStyle(DS.ink3)
+-                    Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
+-                        .font(settings.hostnames.isEmpty ? DS.body : DS.code)
+-                        .foregroundStyle(settings.hostnames.isEmpty ? DS.ink3 : DS.ink).lineLimit(2)
+-                }
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-            }
+-            Divider()
+-            HStack(spacing: 12) {
+-                Image(systemName: certificate == .trusted || settings.customCA ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+-                    .foregroundStyle(certificate == .trusted || settings.customCA ? DS.ok : DS.warn)
+-                Text(certificateText).fixedSize(horizontal: false, vertical: true)
+-                Spacer(minLength: 0)
+-                if !settings.customCA {
+-                    if certificate == .missing {
+-                        Button(L("生成证书")) {
+-                            busy = true
+-                            Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }
+-                        }.glassButton().disabled(busy)
+-                    } else if certificate == .untrusted {
+-                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }.glassButton()
+-                            .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+-                    }
+-                    Button(L("重新检查")) { certificate = certificateState() }.glassButton().disabled(busy)
+-                }
+-            }
+-            if let error { ErrorText(raw: error) }
+-        }.font(DS.body).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
+-        .task(id: core.configPath) { certificate = certificateState() }
+-        .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
+-    }
+-    private func fact(_ title: String, on: Bool) -> some View {
+-        VStack(alignment: .leading, spacing: 4) {
+-            Text(title).font(DS.footnote).foregroundStyle(DS.ink3)
+-            StatusBadge(text: L(on ? "开启" : "关闭"), tone: on ? DS.ok : DS.ink3)
+-        }
+-    }
+-
+-    private var certificateText: String {
+-        if settings.customCA { return L("使用配置中指定的证书") }
+-        switch certificate {
+-        case .missing: return L("暂无证书")
+-        case .untrusted: return L("证书尚未受信任，HTTPS 应用会报证书错误")
+-        case .trusted: return L("证书已生成并受信任")
+-        }
+-    }
+-}
+-
+-struct RewriteMitmSheet: View {
+-    @Environment(Core.self) private var core
+-    @Environment(\.dismiss) private var dismiss
+-    let request: ProfilePageEdit
+-    let reloaded: () -> Void
+-    @State private var settings: MitmSettings
+-    @State private var hosts: String
+-    @State private var busy = false
+-    @State private var error: String?
+-    init(request: ProfilePageEdit, reloaded: @escaping () -> Void) {
+-        self.request = request; self.reloaded = reloaded
+-        let settings = RewriteMitmConfig.settings(in: request.snapshot)
+-        _settings = State(initialValue: settings)
+-        _hosts = State(initialValue: settings.hostnames.joined(separator: ", "))
+-    }
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: 16) {
+-            SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
+-            SheetRowGroup {
+-                SheetSwitchRow(title: "HTTPS 解密", detail: "只解密下面列出的主机", isOn: $settings.enabled)
+-                SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，不需要证书", isOn: $settings.httpCapture)
+-            }
+-            .disabled(busy)
+-            VStack(alignment: .leading, spacing: 8) {
+-                SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts)
+-                Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
+-                    .font(DS.footnote).foregroundStyle(DS.ink2)
+-            }
+-            .disabled(busy || !settings.enabled)
+-            .opacity(settings.enabled ? 1 : 0.55)
+-            .animation(DS.spring, value: settings.enabled)
+-            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
+-                        cancelEnabled: !busy, cancel: { dismiss() }) {
+-                guard ProfilePageConfig.singleLine(hosts) else { error = L("主机列表只能填写一行，多台主机用逗号分隔"); return }
+-                guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
+-                settings.hostnames = hosts.split(separator: ",").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty }
+-                settings.excludeCommonAPIs(ifBroadenedFrom: RewriteMitmConfig.settings(in: request.snapshot).hostnames)
+-                busy = true
+-                Task {
+-                    error = await core.saveConfig(RewriteMitmConfig.applying(settings, to: request.snapshot), expected: request.snapshot)
+-                    busy = false
+-                    if core.configPath == request.path { reloaded() }
+-                    if error == nil { dismiss() }
+-                }
+-            }
+-        }.fittedSheet(width: 600).interactiveDismissDisabled(busy)
+-    }
++    var body: some View { RewriteTablePage(certificateState: certificateState) }
+ }
+diff --git a/apps/macos/Sources/SluiceApp/RuleSetsView.swift b/apps/macos/Sources/SluiceApp/RuleSetsView.swift
+index aa894c0b..9c4d793b 100644
+--- a/apps/macos/Sources/SluiceApp/RuleSetsView.swift
++++ b/apps/macos/Sources/SluiceApp/RuleSetsView.swift
+@@ -72,259 +72,9 @@ extension Core {
+     }
+ }
+ 
++/// The 规则集 page: a system table of the current profile's rule sets (`RuleSetsTablePage`).
+ struct RuleSetsView: View {
+-    @Environment(Core.self) var core
+-    @Environment(\.pageWidth) private var pageWidth
+-    @Environment(\.toolbarShowsText) private var toolbarShowsText
+-    @State private var sets: [RuleSetStatus] = []
+-    @State private var error: String?
+-    @State private var updating = false
+-    @State private var filter = ""
+-
+-    /// Rule sets other profiles name, with the profiles that name them.
+-    private var elsewhere: [(kind: String, source: String, profiles: [String])] {
+-        var out: [(kind: String, source: String, profiles: [String])] = []
+-        for (profile, text) in core.profileTexts() where profile != core.activeProfileName {
+-            for item in RuleSetSources.sources(in: text) {
+-                if let i = out.firstIndex(where: { $0.kind == item.kind && $0.source == item.source }) { out[i].profiles.append(profile) }
+-                else { out.append((item.kind, item.source, [profile])) }
+-            }
+-        }
+-        return out
+-    }
+-
+-    private var stoppedSources: [(kind: String, source: String)] { RuleSetSources.sources(in: core.readConfig()) }
+-
+-    private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
+-
+-    private var flat: Bool {
+-        if #available(macOS 26.1, *) { true } else { false }
+-    }
+-
+-    var body: some View {
+-        ScrollView {
+-            VStack(alignment: .leading, spacing: DS.gap) {
+-                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
+-                SectionTitle(text: String(format: L("当前配置（%@）"), core.activeProfileName ?? ""))
+-                    .padding(.horizontal, flat ? DS.gutter : 0)
+-                if core.state == .running {
+-                    let shown = sets.filter { matches($0.source) || matches($0.label) || $0.rules.contains { matches($0.policy) } }
+-                    if shown.isEmpty {
+-                        EmptyState(icon: "list.bullet.rectangle", title: sets.isEmpty ? L("暂无规则集") : L("没有匹配的规则集"),
+-                                   detail: sets.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("尝试其他关键词"),
+-                                   action: nil).frame(height: 160).modifier(RuleSetSurface(card: !flat))
+-                    }
+-                    if !shown.isEmpty { RuleSetTable(sets: shown, flat: flat) }
+-                } else {
+-                    let sources = stoppedSources.filter { matches($0.source) }
+-                    if sources.isEmpty {
+-                        EmptyState(icon: "list.bullet.rectangle", title: L("暂无规则集"), detail: L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里"), action: nil)
+-                            .frame(height: 160).modifier(RuleSetSurface(card: !flat))
+-                    }
+-                    if !sources.isEmpty { SourceTable(items: sources.map { ($0.kind, $0.source, []) }, flat: flat) }
+-                    PageFootnote(text: "代理运行时显示每个规则集的条目数、更新时间和命中次数")
+-                        .padding(.horizontal, flat ? DS.gutter : 0)
+-                }
+-                let others = elsewhere.filter { matches($0.source) }
+-                if !others.isEmpty {
+-                    SectionTitle(text: L("其他配置用到的规则集"))
+-                        .padding(.horizontal, flat ? DS.gutter : 0)
+-                    SourceTable(items: others, flat: flat)
+-                }
+-            }
+-            .padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter)
+-            .pageScrollContent()
+-        }
+-        .paneHeader {
+-            if #available(macOS 26.1, *) {
+-                PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
+-                    .modifier(PageToolbar(items: toolbarItems))
+-            } else {
+-                PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
+-                    SearchField(prompt: L("搜索规则集"), text: $filter)
+-                } trailing: {
+-                    Button {
+-                        updating = true
+-                        Task {
+-                            error = await core.updateRuleSets()
+-                            await load()
+-                            updating = false
+-                        }
+-                    } label: { Label(updating ? L("正在更新…") : L("全部更新"), systemImage: "arrow.triangle.2.circlepath") }
+-                        .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的全部远程规则集，失败时保留原有内容"))
+-                        .disabled(updating || core.state != .running)
+-                }
+-            }
+-        }
+-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
+-    }
+-
+-    @available(macOS 26.1, *)
+-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+-        PageItem("ruleSets.update") {
+-            Button {
+-                updating = true
+-                Task {
+-                    error = await core.updateRuleSets()
+-                    await load()
+-                    updating = false
+-                }
+-            } label: { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
+-                .actionHelp("全部更新", detail: updating ? "正在更新…" : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
+-                .disabled(updating || core.state != .running)
+-        }
+-        PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter,
+-                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+-    }
+-
+-    private func load() async {
+-        let path = core.configPath, generation = core.controlGeneration
+-        do {
+-            let fresh = try await core.ruleSetStatus()
+-            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
+-            sets = fresh
+-            if core.state == .running { error = nil }
+-        } catch {
+-            guard !Task.isCancelled, core.configPath == path, core.controlGeneration == generation else { return }
+-            self.error = error.localizedDescription
+-        }
+-    }
+-}
+-
+-/// The columns of the rule set table, shared by its header and rows.
+-private enum RuleSetColumns {
+-    static let entries: CGFloat = 84
+-    static let hits: CGFloat = 64
+-    static let updated: CGFloat = 108
+-    static let uses: CGFloat = 190
+-    static let menu: CGFloat = 28
+-}
+-
+-/// The rule sets the running profile uses, as one table: what each is, how big, how often it
+-/// matched, when it was read and which rules send its matches where.
+-private struct RuleSetTable: View {
+-    let sets: [RuleSetStatus]
+-    let flat: Bool
+-
+-    var body: some View {
+-        VStack(spacing: 0) {
+-            HStack(spacing: 12) {
+-                Text("规则集").frame(maxWidth: .infinity, alignment: .leading)
+-                Text("条目").frame(width: RuleSetColumns.entries, alignment: .trailing)
+-                Text("命中").frame(width: RuleSetColumns.hits, alignment: .trailing)
+-                Text("更新").frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
+-                Text("规则与策略").frame(width: RuleSetColumns.uses, alignment: .leading)
+-                Color.clear.frame(width: RuleSetColumns.menu, height: 1)
+-            }
+-            .font(DS.captionStrong).foregroundStyle(DS.ink3)
+-            .padding(.horizontal, 12).padding(.vertical, 12)
+-            Divider()
+-            ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
+-                if index > 0 { Divider().padding(.leading, 12) }
+-                RuleSetRow(set: set)
+-            }
+-        }
+-        .modifier(RuleSetSurface(card: !flat))
+-    }
+-}
+-
+-private struct RuleSetRow: View {
+-    let set: RuleSetStatus
+-    @State private var hovering = false
+-
+-    var body: some View {
+-        HStack(alignment: .center, spacing: 12) {
+-            HStack(spacing: 12) {
+-                RuleTypeTag(type: set.label)
+-                VStack(alignment: .leading, spacing: 2) {
+-                    Text(RuleSetLabel.file(set.source)).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+-                    Text(RuleSetLabel.origin(set.source, from: set.from)).font(DS.footnote).foregroundStyle(DS.ink3)
+-                        .lineLimit(1).truncationMode(.middle)
+-                }
+-                .appHelp(set.source)
+-            }
+-            .frame(maxWidth: .infinity, alignment: .leading)
+-            Text(set.entries.formatted()).font(DS.body.monospacedDigit())
+-                .frame(width: RuleSetColumns.entries, alignment: .trailing)
+-            Text(set.hits.formatted()).font(DS.body.monospacedDigit()).foregroundStyle(set.hits > 0 ? DS.ink : DS.ink3)
+-                .frame(width: RuleSetColumns.hits, alignment: .trailing)
+-            Group {
+-                if set.error != nil {
+-                    Label("更新失败", systemImage: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
+-                        .appHelp(set.error ?? "")
+-                } else {
+-                    Text(set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"))
+-                        .foregroundStyle(DS.ink2)
+-                }
+-            }
+-            .font(DS.body).lineLimit(1)
+-            .frame(width: RuleSetColumns.updated, alignment: .leading).padding(.leading, 12)
+-            VStack(alignment: .leading, spacing: 4) {
+-                if set.rules.isEmpty {
+-                    Text("仅用于 DNS 规则").font(DS.body).foregroundStyle(DS.ink3)
+-                }
+-                ForEach(set.rules.prefix(3), id: \.self) { use in
+-                    HStack(spacing: 8) {
+-                        Text(String(format: L("第 %lld 条"), use.index)).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3)
+-                        Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+-                        Text(use.policy).font(DS.bodyStrong).foregroundStyle(Semantic.outbound(use.policy)).lineLimit(1)
+-                    }
+-                }
+-                if set.rules.count > 3 {
+-                    Text(String(format: L("另有 %lld 条规则"), set.rules.count - 3)).font(DS.footnote).foregroundStyle(DS.ink3)
+-                }
+-            }
+-            .frame(width: RuleSetColumns.uses, alignment: .leading)
+-            Menu {
+-                Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(set.source, forType: .string) }
+-            } label: { Image(systemName: "ellipsis") }
+-                .roundMenu().actionHelp("更多操作", detail: "拷贝规则集地址")
+-                .frame(width: RuleSetColumns.menu)
+-                .opacity(hovering ? 1 : 0.5)
+-        }
+-        .padding(.horizontal, 12).padding(.vertical, 12)
+-        .background(hovering ? DS.selection : Color.clear)
+-        .contentShape(Rectangle())
+-        .onHover { hovering = $0 }
+-    }
+-}
+-
+-/// Rule sets of profiles that are not running, with the profiles that name them.
+-private struct SourceTable: View {
+-    let items: [(kind: String, source: String, profiles: [String])]
+-    let flat: Bool
+-
+-    var body: some View {
+-        VStack(spacing: 0) {
+-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+-                if index > 0 { Divider().padding(.leading, 12) }
+-                HStack(spacing: 12) {
+-                    RuleTypeTag(type: item.kind)
+-                    VStack(alignment: .leading, spacing: 2) {
+-                        Text(RuleSetLabel.file(item.source)).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
+-                        Text(RuleSetLabel.origin(item.source, from: nil)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+-                    }
+-                    .appHelp(item.source)
+-                    Spacer(minLength: 12)
+-                    if !item.profiles.isEmpty {
+-                        Label(item.profiles.joined(separator: L("、")), systemImage: "doc.text")
+-                            .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
+-                            .appHelp(L("使用此规则集的配置"))
+-                    }
+-                }
+-                .padding(.horizontal, 12).padding(.vertical, 12)
+-            }
+-        }
+-        .frame(maxWidth: .infinity, alignment: .leading)
+-        .modifier(RuleSetSurface(card: !flat))
+-    }
+-}
+-
+-private struct RuleSetSurface: ViewModifier {
+-    let card: Bool
+-    @ViewBuilder func body(content: Content) -> some View {
+-        if card { content.glass() } else { content }
+-    }
++    var body: some View { RuleSetsTablePage() }
+ }
+ 
+ enum RuleSetLabel {
+diff --git a/apps/macos/Sources/SluiceApp/ScriptsView.swift b/apps/macos/Sources/SluiceApp/ScriptsView.swift
+index 7cd4afad..0c328d1d 100644
+--- a/apps/macos/Sources/SluiceApp/ScriptsView.swift
++++ b/apps/macos/Sources/SluiceApp/ScriptsView.swift
+@@ -1,115 +1,6 @@
+ import SwiftUI
+ 
++/// The 脚本 page: a system table of the profile's and its modules' scripts (`ScriptsTablePage`).
+ struct ScriptsView: View {
+-    @Environment(Core.self) var core
+-    @Environment(\.pageWidth) private var pageWidth
+-    @Environment(\.toolbarShowsText) private var toolbarShowsText
+-    @State private var error: String?
+-    @State private var busy = false
+-    @State private var running: Set<String> = []
+-    @State private var filter = ""
+-    @State private var enabled = true
+-    @State private var switches: [String: Bool] = [:]
+-    private var shown: [ScriptStatus] {
+-        core.scriptStatus.filter { filter.isEmpty || [$0.name, $0.type, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
+-    }
+-    private var flat: Bool {
+-        if #available(macOS 26.1, *) { true } else { false }
+-    }
+-    var body: some View {
+-        ScrollView {
+-            VStack(alignment: .leading, spacing: DS.gap) {
+-                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
+-                if shown.isEmpty {
+-                    EmptyState(icon: "curlybraces", title: L("暂无脚本"), detail: L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"), action: nil)
+-                        .frame(height: 180).modifier(ScriptsSurface(card: !flat))
+-                }
+-                ForEach(shown) { script in
+-                    VStack(alignment: .leading, spacing: DS.gap) {
+-                        HStack(spacing: 12) {
+-                            IconTile(symbol: "curlybraces", on: script.enabled, size: 32)
+-                            Text(script.name).font(DS.heading)
+-                            StatusBadge(text: script.typeLabel, tone: DS.ink2)
+-                            Spacer()
+-                            if script.type == "cron" {
+-                                Button {
+-                                    running.insert(script.name)
+-                                    Task { error = await core.runScript(script.name); running.remove(script.name) }
+-                                } label: {
+-                                    HStack { if running.contains(script.name) { ProgressView().controlSize(.mini) }; Text("运行") }
+-                                }.glassButton().disabled(!script.canRun || !enabled || core.state != .running || running.contains(script.name) || busy)
+-                            }
+-                            Toggle("启用脚本", isOn: Binding(get: { switches[script.name] ?? script.enabled }, set: { on in set(script, on: on) }))
+-                                .toggleStyle(.switch).controlSize(.small).tint(DS.accent).labelsHidden().disabled(busy || !core.canChangeProfile)
+-                        }
+-                        if !script.condition.isEmpty { Text(script.condition).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled) }
+-                        Text(script.path).font(DS.body).foregroundStyle(DS.ink2).textSelection(.enabled)
+-                        if let hash = script.hash { Text("BLAKE3 \(hash)").font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
+-                        if let date = script.lastDate {
+-                            HStack { Text("上次运行"); Text(date, style: .relative); if let run = script.last { Text("\(run.ms) ms · \(run.outcomeLabel)") } }
+-                                .font(DS.body).foregroundStyle(DS.ink3)
+-                        } else { Text("尚未运行").font(DS.body).foregroundStyle(DS.ink3) }
+-                        if let failure = script.lastError { Text(failure).font(DS.body).foregroundStyle(DS.fail).textSelection(.enabled) }
+-                        if !ScriptProfile.entries(in: core.readConfig()).contains(where: { $0.name == script.name }) {
+-                            Text("来自模块，开关状态在内核重启前有效").font(DS.body).foregroundStyle(DS.ink3)
+-                        }
+-                    }
+-                    .padding(DS.cardPadding).frame(maxWidth: .infinity, alignment: .leading).modifier(ScriptsSurface(card: !flat))
+-                    // On the page, scripts are parted by a hairline instead of cards.
+-                    if flat && script.id != shown.last?.id { Divider().padding(.horizontal, DS.gutter) }
+-                }
+-                PageFootnote(text: "脚本随当前配置运行。请求和响应脚本只执行首个匹配项，出错时保留原请求，规则与 DNS 脚本出错时回退。")
+-                    .padding(.horizontal, flat ? DS.gutter : 0)
+-            }.padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter).pageScrollContent()
+-        }
+-        .paneHeader {
+-            if #available(macOS 26.1, *) {
+-                PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
+-                    .modifier(PageToolbar(items: toolbarItems))
+-            } else {
+-                PaneHeader(title: Pane.scripts.title, subtitle: Pane.scripts.subtitle) {
+-                    HStack { SearchField(prompt: L("搜索脚本"), text: $filter, width: 180) }
+-                } trailing: {
+-                    Toggle("脚本", isOn: Binding(get: { enabled }, set: { on in
+-                        enabled = on; busy = true
+-                        Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
+-                    })).toggleStyle(.switch).controlSize(.small).tint(DS.accent).disabled(busy || !core.canChangeProfile)
+-                    Button { Task { await refresh() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }.glassButton().disabled(busy)
+-                }
+-            }
+-        }
+-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
+-        .onPageVisibility { active in if active { Task { await refresh() } } }
+-    }
+-
+-    @available(macOS 26.1, *)
+-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+-        PageItem("scripts.enabled") {
+-            PageStateButton(title: "启用脚本", symbol: "scroll", on: enabled, help: "启用或停用当前配置的全部脚本") {
+-                enabled.toggle(); busy = true
+-                let on = enabled
+-                Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
+-            }
+-            .disabled(busy || !core.canChangeProfile)
+-        }
+-        PageItem("scripts.refresh") {
+-            Button { Task { await refresh() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
+-                .actionHelp("刷新", detail: "重新读取当前配置的脚本状态与执行结果")
+-                .disabled(busy)
+-        }
+-        PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter,
+-                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+-    }
+-    private func refresh() async { await core.refreshScripts(); enabled = core.scriptingEnabled; switches = [:] }
+-    private func set(_ script: ScriptStatus, on: Bool) {
+-        switches[script.name] = on; busy = true
+-        Task { error = await core.setScript(script.name, enabled: on); switches[script.name] = nil; busy = false }
+-    }
+-}
+-
+-private struct ScriptsSurface: ViewModifier {
+-    let card: Bool
+-    @ViewBuilder func body(content: Content) -> some View {
+-        if card { content.glass() } else { content }
+-    }
++    var body: some View { ScriptsTablePage() }
+ }
+diff --git a/apps/macos/Sources/SluiceMenuKit/DisplayFormat.swift b/apps/macos/Sources/SluiceMenuKit/DisplayFormat.swift
+index 4f256247..f1c1ab3f 100644
+--- a/apps/macos/Sources/SluiceMenuKit/DisplayFormat.swift
++++ b/apps/macos/Sources/SluiceMenuKit/DisplayFormat.swift
+@@ -89,6 +89,8 @@ public enum DisplayFormat {
+     /// "12.4秒" / "12.4 sec" under a minute, then "3分钟20秒" / "3 min, 20 sec".
+     public static func elapsed(milliseconds: Int64?) -> String {
+         guard let milliseconds, milliseconds >= 0 else { return none }
++        // The core counts whole milliseconds: 0 is a run shorter than one, not no reading (6.7, 2).
++        if milliseconds == 0 { return english ? "under 1 ms" : "不到1 ms" }
+         if milliseconds < 1000 { return "\(milliseconds.formatted(.number.locale(locale))) ms" }
+         let duration = Duration.milliseconds(milliseconds)
+         if milliseconds < 60_000 {
+diff --git a/apps/macos/Tests/SluiceAppTests/AdvancedTableSnapshotTests.swift b/apps/macos/Tests/SluiceAppTests/AdvancedTableSnapshotTests.swift
+new file mode 100644
+index 00000000..237650c0
+--- /dev/null
++++ b/apps/macos/Tests/SluiceAppTests/AdvancedTableSnapshotTests.swift
+@@ -0,0 +1,117 @@
++import AppKit
++import SwiftUI
++import XCTest
++@testable import SluiceApp
++
++/// The 高级 group's four table pages (`docs/design-system.md` 9.2, 9.3): with data, empty, with a
++/// search that matches nothing, light and dark, at the page widths of a 900 and a 1100 pt window.
++/// The core is not running here (rows from the profile, figures “—”); the running states are
++/// checked in the real window (`experiments/advanced-tables/plan.md` 8).
++final class AdvancedTableSnapshotTests: XCTestCase {
++    static let profile = #"""
++    [General]
++    scripting = true
++    [Proxy]
++    香港 01 = direct
++    [Proxy Group]
++    Proxy = select, 香港 01
++    流媒体 = select, 香港 01
++    [Rule]
++    RULE-SET,https://rules.example.com/OpenAI.list,Proxy
++    RULE-SET,https://rules.example.com/blackmatrix7-ios_rule_script-Surge-YouTubeMusic-Streaming.list,流媒体
++    DOMAIN-SET,rules/apple-cdn.txt,DIRECT
++    GEOSITE,category-ads-all,REJECT
++    FINAL,Proxy
++    [Module]
++    广告与跟踪过滤 = modules/adblock.sgmodule, argument="policy=REJECT"
++    公司内网与开发环境的统一分流和请求头注入 = modules/company.sgmodule
++    流媒体解锁 = https://modules.example.com/streaming.sgmodule
++    旧版测试模块 = modules/legacy.sgmodule, enabled=false
++    [Script]
++    请求标记 = type=http-request, pattern=^https?://api\.example\.com/v1/, script-path=scripts/request.js
++    每小时检查订阅剩余流量与到期时间 = type=cron, cronexp="0 * * * *", script-path=scripts/job.js
++    [URL Rewrite]
++    ^https?://example\.com/old(.*)$ https://example.com/new$1 302
++    ^https?://ads\.example\.com/ _ reject
++    [Header Rewrite]
++    http-response ^https?://example\.com/ header-del Server
++    [Body Rewrite]
++    http-response ^https?://example\.com/ "Example Domain" "Sluice Domain"
++    [Map Local]
++    ^https://example\.com/api/status data-type=text, data="ready", status-code=200
++    """#
++
++    @MainActor func testAdvancedTableSnapshots() throws {
++        guard SnapshotBaseline.active else { return }
++        if try SnapshotBaseline.runIsolated("AdvancedTableSnapshotTests/testAdvancedTableSnapshots", in: Self.self) { return }
++        let restore = SnapshotBaseline.prepare()
++        defer { restore() }
++        let appearance = NSApplication.shared.appearance
++        defer { NSApplication.shared.appearance = appearance }
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++
++        // At a fixed time of today, so the last run reads the same on every run.
++        let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9.5 * 3600)
++        let ms = UInt64(morning.timeIntervalSince1970 * 1000)
++        let scripts = try JSONDecoder().decode([ScriptStatus].self, from: Data("""
++        [{"name":"请求标记","type":"http-request","path":"\(root.path)/scripts/request.js","enabled":true,"pattern":"^https?://api\\\\.example\\\\.com/v1/",
++          "hash":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","last":{"name":"请求标记","type":"http-request","time_ms":\(ms),"ms":0,"outcome":"done"}},
++         {"name":"每小时检查订阅剩余流量与到期时间","type":"cron","path":"\(root.path)/scripts/job.js","enabled":true,"cronexp":"0 * * * *",
++          "last":{"name":"每小时检查订阅剩余流量与到期时间","type":"cron","time_ms":\(ms),"ms":12,"outcome":"error","error":"TypeError: undefined is not a function"}}]
++        """.utf8))
++
++        var suites: [String] = []
++        defer { suites.forEach { UserDefaults().removePersistentDomain(forName: $0) } }
++        func core(_ text: String, _ suite: String) throws -> (Core, UserDefaults) {
++            let folder = root.appendingPathComponent(suite)
++            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
++            let config = folder.appendingPathComponent("adv.conf")
++            try text.write(to: config, atomically: true, encoding: .utf8)
++            let name = "AdvancedTables.\(suite).\(UUID().uuidString)"
++            suites.append(name)
++            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
++            defaults.set(config.path, forKey: "configPath")
++            defaults.set(false, forKey: "autoStart")
++            return (Core(defaults: defaults, profilesDirectory: folder.appendingPathComponent("profiles"), discoverExisting: false), defaults)
++        }
++        let (full, fullDefaults) = try core(Self.profile, "full")
++        full.scriptStatus = scripts
++        let (empty, emptyDefaults) = try core("[General]\n[Rule]\nFINAL,DIRECT\n", "empty")
++
++        let pages: [(String, Core, UserDefaults, AnyView)] = [
++            ("rule-sets", full, fullDefaults, AnyView(RuleSetsTablePage())),
++            ("rule-sets-empty", empty, emptyDefaults, AnyView(RuleSetsTablePage())),
++            ("rule-sets-no-match", full, fullDefaults, AnyView(RuleSetsTablePage(previewFilter: "不存在"))),
++            ("modules", full, fullDefaults, AnyView(ModulesTablePage())),
++            ("modules-empty", empty, emptyDefaults, AnyView(ModulesTablePage())),
++            ("modules-no-match", full, fullDefaults, AnyView(ModulesTablePage(previewFilter: "不存在"))),
++            ("scripts", full, fullDefaults, AnyView(ScriptsTablePage())),
++            ("scripts-empty", empty, emptyDefaults, AnyView(ScriptsTablePage())),
++            ("rewrite", full, fullDefaults, AnyView(RewriteTablePage(certificateState: { .untrusted }))),
++            ("rewrite-empty", empty, emptyDefaults, AnyView(RewriteTablePage(certificateState: { .missing }))),
++            ("rewrite-no-match", full, fullDefaults, AnyView(RewriteTablePage(previewFilter: "不存在", certificateState: { .missing }))),
++        ]
++        // The page beside the sidebar in a 900 and a 1100 pt window.
++        for width in [680.0, 880.0] {
++            for dark in [false, true] {
++                NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
++                for (name, core, defaults, page) in pages where !dark || !name.hasSuffix("-no-match") {
++                    let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN"))
++                        .environment(\.pageWidth, width).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page))
++                    let window = SnapshotBaseline.window(width: width, height: 520)
++                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
++                    window.contentView = host
++                    SnapshotBaseline.settle(host)
++                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
++                    host.cacheDisplay(in: host.bounds, to: bitmap)
++                    let shot = "advanced-\(name)-\(Int(width))\(dark ? "-dark" : "")"
++                    try SnapshotBaseline.check(bitmap, name: shot)
++                    SnapshotBaseline.liveCapture(window, name: shot)
++                    window.contentView = nil
++                }
++            }
++        }
++    }
++}
+diff --git a/apps/macos/Tests/SluiceAppTests/DisplayFormatTests.swift b/apps/macos/Tests/SluiceAppTests/DisplayFormatTests.swift
+index a6698c30..6e33bfd9 100644
+--- a/apps/macos/Tests/SluiceAppTests/DisplayFormatTests.swift
++++ b/apps/macos/Tests/SluiceAppTests/DisplayFormatTests.swift
+@@ -57,12 +57,14 @@ final class DisplayFormatTests: XCTestCase {
+         XCTAssertEqual(DisplayFormat.remaining(30), "不到1分钟")
+         XCTAssertEqual(DisplayFormat.remaining(nil), "—")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 850), "850 ms")
++        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 0), "不到1 ms")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 12_400), "12.4秒")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 200_000), "3分钟20秒")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: nil), "—")
+         english()
+         XCTAssertEqual(DisplayFormat.remaining(5400), "1 hr, 30 min")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 12_400), "12.4 sec")
++        XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 0), "under 1 ms")
+         XCTAssertEqual(DisplayFormat.elapsed(milliseconds: 200_000), "3 min, 20 sec")
+     }
+ 
