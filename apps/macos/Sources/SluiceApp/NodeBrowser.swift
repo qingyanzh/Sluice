@@ -541,7 +541,7 @@ struct NodesView: View {
             ContentUnavailableView {
                 Label(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), systemImage: "exclamationmark.triangle")
             } description: {
-                Text(verbatim: NoticeCatalog.explain(failure).title)
+                Text(verbatim: core.catalogFailureText(failure))
             } actions: {
                 Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }.glassButton()
             }
@@ -598,7 +598,7 @@ struct NodesView: View {
             } else if let failure = loadError ?? core.catalogError {
                 // Always visible here, also when the empty view leads with adding nodes.
                 Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
-                Text(verbatim: NoticeCatalog.explain(failure).title).lineLimit(1).appHelp(failure)
+                Text(verbatim: core.catalogFailureText(failure)).lineLimit(1).appHelp(failure)
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit().lineLimit(1)

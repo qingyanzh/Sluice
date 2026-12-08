@@ -213,6 +213,7 @@
 
 - 删除 `NetworkHealth`（`Phase`、`title`、`needsAttention`、`physicalPath`、`receive(core:)`、`coreStopped`、`CoreReading`），文件改名 `NetworkReading.swift`（只放 `Core` 对内核读数的接收与通知）。应用只留两项自己的事实，都在 `Core`：`linkUp`（链路：没有内核读数时是系统报告 NWPath，内核报告网络时是内核最近的链路层，内核停止后留下它最后看到的链路；只是链路，结论仍是 `networkVerdict`）和 `networkWasDown`（第 1–3 层失败以来网络还没恢复：确认中保持，`networkWorks` 时清除；它恢复时请守护复检，代替旧的 `recovering`）。同名的旧字段一并改名：`networkHealthSleeping`→`networkSleeping`、`networkHealthChecking`→`networkChecking`、`networkHealthAnnounced`→`networkNoticeOut`、`checkNetworkHealth`→`recheckNetwork`。
 - 守护换网复检（`networkChangedForGuard`）的前提改为 `!networkVerdict.networkDown`。确认中照常复检，查过内核：守护检测（`guard.rs` `check`）以 `netstate::Attempt` 开始，网络在检测开始或结束时未稳定（`settled`：第 1–3 层有失败、网页认证未答复且连接不足 `SETTLE` 60 秒、换了代次）时失败不记录、出口保持原样；成功是真实证据，照记。确认超过 60 秒仍无结论时内核自己也视为稳定（后台工作同样放行），守护按同一标准。网络之后恢复（`networkWasDown` 到 `networkWorks`）再复检一次。旧代码在没有断网前科的确认中（`checking`）本来就复检，只在断网后的确认中（`recovering`）跳过，改后两者一致。
+- 换网后的守护复检通知（2026-12-07 虚拟机发现）：发过网络通知的断网之后换了新网络（代次变化），守护复检不再自报“网络已变化，正在复查守护出口”，等网络恢复时由“网络已恢复，正在重新验证守护出口”一条说；没发过通知时照旧自报。判断在 `networkGenerationChanged`（`announce = !networkNoticeOut`），`testANewNetworkAfterAnAnnouncedOutageLeavesTheRecheckToTheRecoveryNotice`。
 - 自动检查 `NetworkVerdictOwnerTests.testTheOldPhaseIsGone`：`apps/macos/Sources`、`apps/macos/Tests`、`scripts`、`resources`、`src` 中不出现 `networkHealth`/`NetworkHealth`（含以它开头的名字）、`physicalPath(`、`coreStopped(`、`CoreReading`。临时在 `EgressGuard.swift` 放回一行注释、在 `network_inventory.py` 放回旧登记，两处都报出；编译器另会拦下代码里的旧字段。
 
 **阶段 3 实现记录（2026-12-05，删除应用旧探测）**：
