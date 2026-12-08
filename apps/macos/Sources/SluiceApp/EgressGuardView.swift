@@ -584,7 +584,7 @@ struct EgressGuardView: View {
                 GuardProtocolSummary(mode: entry.udpMode, nodes: status?.nodes ?? [], ech: echSummary)
             }
             section("最近拦截", trailing: status.map { $0.held > 0 ? L("共 \($0.blocked) 次") + " · " + L("另有 \($0.held) 次等待验证出口") : L("共 \($0.blocked) 次") }) {
-                BlockFeed(blocks: status?.recent ?? [], running: core.state == .running, networkUnavailable: core.networkHealth.needsAttention)
+                BlockFeed(blocks: status?.recent ?? [], running: core.state == .running, network: core.networkVerdict)
             }
             HStack(spacing: 8) {
                 let apps = GuardApps(entry.apps)
@@ -650,7 +650,7 @@ struct EgressGuardView: View {
     }
 
     private func summaryBadge(_ status: GuardStatus.Guard?) -> some View {
-        let (text, tone) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError, networkUnavailable: core.networkHealth.needsAttention)
+        let (text, tone) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
         return StatusBadge(text: L(text), tone: tone)
             .appHelp(status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } }.joined(separator: "\n") ?? "")
     }
@@ -761,7 +761,10 @@ struct GuardIcon: View {
 struct BlockFeed: View {
     let blocks: [GuardStatus.Block]
     let running: Bool
-    var networkUnavailable = false
+    /// The owner's verdict: only layers 1–3 hold unverified connections.
+    var network: NetworkVerdictPresentation = .allFine
+    private var waiting: String? { network.networkDown ? network.waitingTitle : nil }
+    private var networkUnavailable: Bool { waiting != nil }
     @State private var showConnectivityHistory = false
     @State private var open: String?
     private var shownBlocks: [GuardStatus.Block] {
@@ -781,7 +784,7 @@ struct BlockFeed: View {
     var body: some View {
         if networkUnavailable {
             HStack(spacing: 8) {
-                Text("等待联网，未验证的连接继续暂停").font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(String(format: L("%@，未验证的连接继续暂停"), waiting ?? "")).font(DS.footnote).foregroundStyle(DS.ink3)
                 Spacer(minLength: 4)
                 if blocks.contains(where: \.heldForConnectivity) {
                     Button(showConnectivityHistory ? "收起记录" : "查看记录") { showConnectivityHistory.toggle() }
