@@ -52,7 +52,9 @@ final class PageSnapshotTests: XCTestCase {
                                 isp: "Example Networks", policy: "DIRECT", provider: "test")
         }
         // Three hours back, so “N 小时前” reads the same however long rendering takes.
-        core.ipLookupTime = { Date(timeIntervalSinceNow: -3 * 3600) }
+        // Today at 00:05: the exit row writes a past moment as a time of day (6.7), the same
+        // whenever the snapshot runs.
+        core.ipLookupTime = { Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60) }
         core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
         // Nor this Mac's system proxy: the pages draw a Mac with none set.
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
