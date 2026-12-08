@@ -31,14 +31,14 @@ enum Localization {
     /// translate with a table of their own (`Table(…).lookup`).
     struct Table {
         let table: [String: String]
-        let templates: [(regex: NSRegularExpression, value: String, weight: Int)]
+        let templates: [(regex: NSRegularExpression, value: String, weight: Int, key: String)]
 
         init(_ dictionary: [String: String]) {
             table = Self.expanded(dictionary)
             templates = Self.templates(of: table)
         }
 
-        fileprivate init(table: [String: String], templates: [(regex: NSRegularExpression, value: String, weight: Int)]) {
+        fileprivate init(table: [String: String], templates: [(regex: NSRegularExpression, value: String, weight: Int, key: String)]) {
             self.table = table; self.templates = templates
         }
 
@@ -54,7 +54,7 @@ enum Localization {
         }
 
         /// Keys with placeholders, as regular expressions that capture each placeholder.
-        static func templates(of table: [String: String]) -> [(regex: NSRegularExpression, value: String, weight: Int)] {
+        static func templates(of table: [String: String]) -> [(regex: NSRegularExpression, value: String, weight: Int, key: String)] {
             let specifier = try! NSRegularExpression(pattern: "%(?:@|lld|ld|d|u|llu|f|\\.\\d+f)")
             return table.compactMap { key, value in
                 // A template needs real words around its placeholders; "%@：%@" alone would
@@ -72,10 +72,11 @@ enum Localization {
                 pattern += NSRegularExpression.escapedPattern(for: String(key[last...]).replacingOccurrences(of: "%%", with: "%")) + "$"
                 guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { return nil }
                 let fixed = specifier.stringByReplacingMatches(in: key, range: range, withTemplate: "").count
-                return (regex, value, fixed)
+                return (regex, value, fixed, key)
             }
-            // The template with the most fixed text wins.
-            .sorted { $0.weight > $1.weight }
+            // The template with the most fixed text wins; ties by key, so the choice does not
+            // change from launch to launch with the dictionary's order.
+            .sorted { $0.weight != $1.weight ? $0.weight > $1.weight : $0.key < $1.key }
         }
 
         func lookup(_ text: String) -> String {
@@ -98,7 +99,10 @@ enum Localization {
                 }
             }
             let range = NSRange(text.startIndex..., in: text)
-            for (regex, value, _) in templates {
+            for (regex, value, _, key) in templates {
+                // After a partial split only a template of the whole line (one with “ · ” itself)
+                // may take it: “香港 01 · 3 个节点” keeps its parts, “%@ 个节点” must not swallow it.
+                if partly != nil, !key.contains(" · ") { continue }
                 guard let match = regex.firstMatch(in: text, range: range) else { continue }
                 var parts: [String] = []
                 for i in 1..<match.numberOfRanges {

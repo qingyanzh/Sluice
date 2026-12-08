@@ -3343,7 +3343,7 @@
           "observeNetworkChanges",
           "DispatchQueue.main.async { [weak self] in",
           1,
-          "cdedd76a8e6cbfeb8ab6a78c129bc21f6b7f1d8163ac81c36484835d5930e8dd"
+          "082f44009841ddd71c94c5f6e8475ba86032aed382d2a16763bf5e9dd4e1a4d0"
         ],
         [
           "callback",
@@ -3371,7 +3371,7 @@
           "observeNetworkChanges",
           "monitor.pathUpdateHandler = { [weak self] path in",
           1,
-          "7cda60c8e49046dc4efb7e29495941ece78001dd65d6dfd698321ab777d0338f"
+          "5fdebcd400610248214f6cb87f64964d4718ee10d1986ca928b3b06c11def4ce"
         ],
         [
           "callback",

@@ -14,11 +14,18 @@ final class CatalogFailureTextTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
         let raw = "机场 Alpha: download http://x.invalid:8099/[REDACTED] download failed: Connection refused (os error 61)"
-        XCTAssertEqual(core.catalogFailureText(raw), L("操作未完成"), "without the owner's problem only the fallback is left")
+        XCTAssertEqual(core.catalogFailureText(raw), L("操作未完成"), "without the read's problem only the fallback is left")
+        // The running core's problems are another source: never borrowed.
         core.receiveProblems([CoreProblem(code: "fetch.unreachable", subject: .init(kind: "subscription", name: "机场 Alpha"))])
-        let text = core.catalogFailureText(raw)
-        XCTAssertNotEqual(text, L("操作未完成"))
-        XCTAssertEqual(text, core.problem(forSubscription: "机场 Alpha")?.title)
+        XCTAssertEqual(core.catalogFailureText(raw), L("操作未完成"))
+        // The catalog read's problem for another subscription does not explain this warning.
+        core.catalogProblems = [CoreProblem(code: "fetch.timeout", subject: .init(kind: "subscription", name: "备用 Beta"))]
+        XCTAssertEqual(core.catalogFailureText(raw), L("操作未完成"))
+        XCTAssertEqual(core.catalogFailureText("找不到 Sluice 内核"), "找不到 Sluice 内核")
+        let own = CoreProblem(code: "fetch.unreachable", subject: .init(kind: "subscription", name: "机场 Alpha"))
+        core.catalogProblems.append(own)
+        XCTAssertEqual(core.catalogFailureText(raw), NoticeCatalog.notice(for: own).title)
+        XCTAssertNotEqual(core.catalogFailureText(raw), L("操作未完成"))
     }
 
     /// The two pages read `Core.catalogFailureText`; neither words a catalog failure itself.

@@ -148,6 +148,7 @@ extension Core {
     func coreLeftRunning() {
         let reported = corePath != nil || coreConnectivity != nil
         corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
+        if let systemLink { linkUp = systemLink }
         networkWasDown = networkVerdict.networkDown
         guard reported, !networkVerdict.networkDown else { return }
         networkNoticeTask?.cancel(); networkNoticeTask = nil

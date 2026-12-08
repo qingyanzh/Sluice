@@ -140,14 +140,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 let satisfied = path.status == .satisfied
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    // The system's link is kept even while the core reports the network, so a
+                    // core that stops leaves the link as it is now (`Core.systemLink`).
+                    let connected = self.physicalAvailability.update(name, connected: satisfied)
+                    if let connected { self.core?.systemLink = connected }
                     // NWPath is only the startup/old-core fallback. The running core
                     // owns network changes, including DNS and physical-interface state.
                     if self.core?.coreOwnsTheNetwork == true { return }
                     let previous = self.physicalPaths[name]
                     self.physicalPaths[name] = signature
-                    if let connected = self.physicalAvailability.update(name, connected: satisfied) {
-                        self.core?.physicalNetworkAvailabilityChanged(connected)
-                    }
+                    if let connected { self.core?.physicalNetworkAvailabilityChanged(connected) }
                     if let before = self.pathsBeforeSleep {
                         guard SleepPaths.isNewNetwork(signature, satisfied: satisfied, beforeSleep: before[name]) else { return }
                         self.pathsBeforeSleep?[name] = signature
