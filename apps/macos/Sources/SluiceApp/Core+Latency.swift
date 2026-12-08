@@ -1,0 +1,414 @@
+import Combine
+import AppKit
+import Foundation
+import NetworkExtension
+import ServiceManagement
+import SwiftUI
+
+// Choosing nodes and testing their latency, one group, one node or a batch.
+extension Core {
+    private func perform(_ what: String, _ body: @escaping (APIClient) async throws -> Void) {
+        guard let api else { return }
+        Task {
+            do {
+                try await body(api)
+                lastActionError = nil
+                _ = await refreshPolicies(api)
+            } catch {
+                fail(what, error)
+            }
+        }
+    }
+
+    func select(group: String, option: String) {
+        guard state == .running, !reloading, !restarting, !updatingProxyChain,
+              groups.contains(where: { $0.group == group && $0.isSelectable && $0.options.contains(where: { $0.name == option }) }) else { return }
+        guard let api, let index = groups.firstIndex(where: { $0.group == group }) else { return }
+        // Show the choice at once; the core confirms in the background and a
+        // failure restores the previous selection.
+        let previous = pendingSelections[group]?.previous ?? groups[index].selected
+        let token = UUID()
+        pendingSelections[group] = PendingSelection(option: option, previous: previous, token: token)
+        if groups[index].selected != option { groups[index].selected = option }
+        let path = configPath
+        Task {
+            do {
+                try await api.select(group: group, option: option)
+                guard pendingSelections[group]?.token == token else { return }
+                pendingSelections[group] = nil
+                if configPath == path { lastActionError = nil }
+            } catch {
+                guard pendingSelections[group]?.token == token else { return }
+                pendingSelections[group] = nil
+                guard configPath == path else { return }
+                if let index = groups.firstIndex(where: { $0.group == group }), groups[index].selected == option {
+                    groups[index].selected = previous
+                }
+                fail(L("切换到 \(option)"), error)
+            }
+            _ = await refreshPolicies(api)
+        }
+    }
+
+    func test(group: String) {
+        guard canTestNodes else {
+            appendLog(level: "INFO", message: "配置正在更新，暂不开始策略组测速")
+            return
+        }
+        guard !testingGroups.contains(group) else { return }
+        cancelAutomaticLatencyTests()
+        // A foreground group test takes priority over queued automatic/batch work.
+        // Already-running node probes finish before the new group request starts.
+        cancelBatchNodeTest()
+        let path = configPath
+        let liveAPI = state == .running ? api : nil
+        let token = UUID()
+        let current = policyGroups.first { $0.group == group }
+        let options = current?.type == "relay" ? [group] : current?.options.map(\.name) ?? []
+        let optionCount = options.count
+        groupTestTokens[group] = token
+        groupPendingOptions[group] = Set(options)
+        lastActionError = nil
+        testingGroups.insert(group)
+        testingTotal += 1
+        let binary = coreBinary
+        groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in
+            do {
+                while true {
+                    let readiness = await InteractiveMainActor.run {
+                        (self.configPath == path && self.groupTestTokens[group] == token, self.canTestNodes, self.testingNodes.isEmpty)
+                    }
+                    guard readiness.0 else { return }
+                    guard readiness.1 else { throw APIError(message: "配置正在更新，测试已中止，请重试") }
+                    if readiness.2 { break }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                let receive: @Sendable (GroupTestEvent) async throws -> Void = { event in
+                    let valid = await InteractiveMainActor.run {
+                        guard self.configPath == path, self.groupTestTokens[group] == token else { return false }
+                        if case .result(let option, let url) = event { self.receiveGroupProgress(option, url: url, group: group) }
+                        return true
+                    }
+                    if !valid { throw CancellationError() }
+                }
+                let result: GroupTestResult
+                if let liveAPI { result = try await liveAPI.testGroupStream(group, optionCount: optionCount, receive: receive) }
+                else {
+                    guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
+                    result = try await GroupProbeStream.run(binary: binary, config: path, group: group, receive: receive)
+                }
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.groupTestTokens[group] == token else { return }
+                    defer { self.finishGroupTest(group, token: token) }
+                    self.latencyRevision += 1
+                    // Options a progress frame has not published yet; never over a newer
+                    // individual retest of an option already published.
+                    for option in result.results where self.groupPendingOptions[group]?.contains(option.name) == true {
+                        self.recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
+                                                             connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
+                    }
+                    self.updateGroups(self.groups.map { current in
+                        current.updated(selected: current.group == result.tested ? result.selected : current.selected)
+                    }, preferTestResults: true)
+                    self.catalogGroups = self.catalogGroups.map { current in
+                        current.updated(selected: current.group == result.tested ? result.selected : current.selected)
+                    }
+                    self.updateCatalogMeasurements()
+                    self.lastActionError = nil
+                }
+            } catch {
+                await InteractiveMainActor.run {
+                    guard self.configPath == path, self.groupTestTokens[group] == token else { return }
+                    if !(error is CancellationError) {
+                        self.appendLog(level: "WARN", message: "测试 \(group) 未完成：\(error.localizedDescription)")
+                        for name in self.groupPendingOptions[group] ?? [] {
+                            self.recordMeasurement(NodeTestResult(node: name, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                                                  status: (error as? APIError)?.status, error: error.localizedDescription), for: name)
+                        }
+                        self.updateGroups(self.groups, preferTestResults: true)
+                        self.updateCatalogMeasurements()
+                    }
+                    self.finishGroupTest(group, token: token)
+                }
+            }
+        }
+    }
+
+    private func finishGroupTest(_ group: String, token: UUID) {
+        guard groupTestTokens[group] == token else { return }
+        groupTestTasks.removeValue(forKey: group)
+        testingGroups.remove(group); groupTestTokens.removeValue(forKey: group)
+        groupPendingOptions.removeValue(forKey: group)
+        if testingGroups.isEmpty { testingTotal = 0 }
+    }
+
+    private func receiveGroupProgress(_ option: GroupOption, url: String?, group: String) {
+        guard groupPendingOptions[group]?.contains(option.name) == true else { return }
+        recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs.map { $0 >= 0 } ?? false,
+                                         connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: url), for: option.name)
+        groupPendingOptions[group]?.remove(option.name)
+        latencyRevision += 1
+        updateGroups(groups, preferTestResults: true)
+        updateCatalogMeasurements()
+    }
+
+    func isTesting(group: String, option: String) -> Bool {
+        testingGroups.contains(group) && (groupPendingOptions[group]?.contains(option) ?? true)
+    }
+
+    func isTesting(node: String) -> Bool {
+        testingNodes.contains(node) || policyGroups.contains { group in
+            group.options.contains { $0.name == node && isTesting(group: group.group, option: $0.name) }
+        }
+    }
+
+    func test(node: String) {
+        cancelAutomaticLatencyTests()
+        guard canTestNodes, !isTesting(node: node) else { return }
+        let path = configPath
+        let token = UUID()
+        nodeTestTokens[node] = token
+        let liveAPI = state == .running ? api : nil
+        testingNodes.insert(node)
+        let binary = coreBinary
+        Task.detached(priority: .userInitiated) { [self] in
+            do {
+                let result: NodeTestResult
+                // The core picks the URL (`Router::test_url`): the group's own URL, or for
+                // DIRECT under the default one a site reachable without a proxy. Forcing
+                // `directProbeURL` here would ignore a URL the user set on the group.
+                let url: String? = nil
+                if let liveAPI { result = try await liveAPI.test(node: node, url: url) }
+                else {
+                    guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
+                    result = try await Self.probe(binary: binary, config: path, node: node, url: url)
+                }
+                let entry = NodeResultEntry(node: node, token: token, path: path, result: result, warning: nil, date: Date())
+                await InteractiveMainActor.run { self.queueNodeResult(entry) }
+            } catch {
+                let entry: NodeResultEntry
+                if error is CancellationError {
+                    entry = NodeResultEntry(node: node, token: token, path: path, result: nil, warning: nil, date: Date())
+                } else {
+                    entry = NodeResultEntry(node: node, token: token, path: path,
+                        result: NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                               status: (error as? APIError)?.status, error: error.localizedDescription),
+                        warning: "测试 \(subscriptionNodeLabel(node)) 未完成：\(error.localizedDescription)", date: Date())
+                }
+                await InteractiveMainActor.run { self.queueNodeResult(entry) }
+            }
+        }
+    }
+
+    var canTestNodes: Bool { state != .starting && !reloading && !restarting && (state == .running || coreBinary != nil) }
+    var policyGroups: [PolicyGroup] { groups.isEmpty ? catalogGroups : groups }
+    var strategyGroups: [PolicyGroup] { policyGroups.filter { $0.type != "relay" } }
+    var latencyLookup: PolicyLatencyLookup {
+        PolicyLatencyLookup(groups: policyGroups, measurements: nodeLatencies, explicitTests: Set(nodeTests.keys))
+    }
+    var currentPolicyReference: String {
+        switch mode {
+        case "direct": "DIRECT"
+        case "global": menuGlobalRoute.selected
+        default: summary.finalPolicy
+        }
+    }
+    var networkLatency: Int? { latencyLookup.latency(currentPolicyReference) }
+    var currentOutboundReference: String { latencyLookup.leaf(currentPolicyReference) ?? currentPolicyReference }
+
+    func savePresentation() {
+        if presentations.count >= 16, presentations[configPath] == nil { presentations.removeValue(forKey: presentations.keys.sorted().first!) }
+        presentations[configPath] = Presentation(groups: groups, catalogGroups: catalogGroups, nodes: catalogNodes,
+            latencies: nodeLatencies, tests: nodeTests, measuredAt: automaticMeasuredAt, subscriptions: subscriptions, global: globalRoute, mode: mode)
+    }
+
+    func enableAutomaticLatencyTesting() {
+        guard !automaticLatencyEnabled else { return }
+        automaticLatencyEnabled = true
+        Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() }
+    }
+
+    func cancelAutomaticLatencyTests() {
+        automaticLatencyGeneration = UUID()
+        automaticLatencyTask?.cancel(); automaticLatencyTask = nil
+        for name in automaticTestingNames { automaticMeasuredAt.removeValue(forKey: name) }
+        testingNodes.subtract(automaticTestingNames); automaticTestingNames = []
+        automaticLatencyTotal = 0; automaticLatencyRemaining = 0
+    }
+
+    func scheduleAutomaticLatencyTests(force: Bool = false) {
+        guard automaticLatencyEnabled, automaticLatencyTask == nil, canTestNodes, !takeoverBusy, testingGroups.isEmpty, testingNodes.isEmpty else { return }
+        let path = configPath
+        let preferred = [currentPolicyReference]
+        let names = MenuPolicyPresentation.testCandidates(groups: policyGroups, nodes: catalogNodes, preferred: preferred).filter {
+            force || Date().timeIntervalSince(automaticMeasuredAt[$0] ?? .distantPast) >= (nodeLatencies[$0] == -1 ? 60 : 300)
+        }
+        guard !names.isEmpty else { return }
+        let liveAPI = state == .running ? api : nil
+        let binary = coreBinary
+        let urls = MenuPolicyPresentation.probeURLs(groups: policyGroups)
+        automaticLatencyTotal = names.count; automaticLatencyRemaining = names.count
+        let generation = UUID()
+        automaticLatencyGeneration = generation
+        automaticLatencyTask = Task {
+            defer {
+                if automaticLatencyGeneration == generation {
+                    for name in automaticTestingNames { automaticMeasuredAt.removeValue(forKey: name) }
+                    testingNodes.subtract(automaticTestingNames); automaticTestingNames = []; automaticLatencyTask = nil
+                    automaticLatencyRemaining = 0; automaticLatencyTotal = 0
+                }
+            }
+            for start in stride(from: 0, to: names.count, by: 4) {
+                guard !Task.isCancelled, configPath == path, canTestNodes, !takeoverBusy else { return }
+                let batch = Array(names[start..<min(start + 4, names.count)])
+                for name in batch { testingNodes.insert(name); automaticTestingNames.insert(name); automaticMeasuredAt[name] = Date() }
+                let results = await withTaskGroup(of: (String, NodeTestResult).self, returning: [(String, NodeTestResult)].self) { tasks in
+                    for name in batch {
+                        tasks.addTask {
+                            do {
+                                let result: NodeTestResult
+                                if let liveAPI { result = try await liveAPI.test(node: name, url: urls[name]) }
+                                else if let binary { result = try await Self.probe(binary: binary, config: path, node: name, url: urls[name]) }
+                                else { throw APIError(message: "找不到内核") }
+                                return (name, result)
+                            } catch {
+                                return (name, NodeTestResult(node: name, outbound: nil, ok: false, connectMs: nil, latencyMs: nil, status: nil, error: error.localizedDescription))
+                            }
+                        }
+                    }
+                    var result: [(String, NodeTestResult)] = []
+                    for await value in tasks { result.append(value) }
+                    return result
+                }
+                guard !Task.isCancelled, configPath == path, automaticLatencyGeneration == generation, !takeoverBusy else { return }
+                for (name, result) in results { testingNodes.remove(name); automaticTestingNames.remove(name); recordMeasurement(result, for: name) }
+                automaticLatencyRemaining = max(0, automaticLatencyRemaining - batch.count)
+                latencyRevision += 1
+                updateGroups(groups, preferTestResults: true); updateCatalogMeasurements(); savePresentation()
+            }
+        }
+    }
+
+    func recordMeasurement(_ result: NodeTestResult, for reference: String, at date: Date = Date()) {
+        nodeTests[reference] = result
+        automaticMeasuredAt[reference] = date
+        nodeLatencies[reference] = result.ok ? (result.latencyMs ?? -1) : -1
+    }
+
+    func measuredOption(_ option: GroupOption) -> GroupOption {
+        let error: String?
+        if let measurement = nodeTests[option.name] { error = measurement.error }
+        else { error = option.error }
+        return GroupOption(name: option.name, latencyMs: nodeLatencies[option.name] ?? option.latencyMs, error: error)
+    }
+
+    func updateCatalogMeasurements() {
+        let next = catalogGroups.map { group in
+            group.updated(options: group.options.map(measuredOption))
+        }
+        // Assigning an equal value still notifies every observer.
+        if catalogGroups != next { catalogGroups = next }
+    }
+
+    nonisolated static func probe(binary: URL, config: String, node: String, url: String? = nil) async throws -> NodeTestResult {
+        let args = ["probe", config, node] + (url.map { [$0] } ?? [])
+        let (status, output) = await runTool(binary.path, args)
+        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return try JSONDecoder().decode(NodeTestResult.self, from: Data(output.utf8))
+    }
+
+    var testingGlobalNodes: Bool { !batchPendingNodes.isEmpty }
+    func isGlobalNodeTesting(_ name: String) -> Bool { batchPendingNodes.contains(name) || isTesting(node: name) }
+
+    func cancelBatchNodeTest() {
+        batchQueue = []
+        batchPendingNodes = []
+    }
+
+    /// At most this many node tests run at once; a batch starts the next one as each finishes.
+    static let concurrentNodeTests = 16
+
+    func testNodes(_ names: [String]) {
+        guard canTestNodes, testingGroups.isEmpty, batchQueue.isEmpty, batchPendingNodes.isEmpty else { return }
+        cancelAutomaticLatencyTests()
+        var seen = Set<String>()
+        let names = names.filter { seen.insert($0).inserted }
+        batchPath = configPath
+        batchQueue = names.reversed()
+        batchPendingNodes = Set(names)
+        startQueuedNodeTests()
+    }
+
+    /// Starts queued batch tests up to the concurrency limit. Called when a batch starts and
+    /// whenever results are applied, so nothing polls for a free slot.
+    private func startQueuedNodeTests() {
+        guard !batchQueue.isEmpty else { return }
+        guard configPath == batchPath, canTestNodes else {
+            // The batch no longer applies (another profile, core restarting): drop what has not started.
+            batchQueue = []
+            batchPendingNodes.formIntersection(testingNodes)
+            return
+        }
+        while testingNodes.count < Self.concurrentNodeTests, let name = batchQueue.popLast() {
+            test(node: name)
+            if !testingNodes.contains(name) { batchPendingNodes.remove(name) }
+        }
+    }
+
+    struct NodeResultEntry {
+        let node: String
+        let token: UUID
+        let path: String
+        /// Nil when the test was cancelled: the node only stops being shown as testing.
+        let result: NodeTestResult?
+        let warning: String?
+        let date: Date
+    }
+
+    /// Queues a finished test. Each published change redraws every view observing `Core`,
+    /// so results arriving together (a batch finishes up to 16 at a time) are applied in one
+    /// pass rather than several writes and a full group recomputation per node.
+    func queueNodeResult(_ entry: NodeResultEntry) {
+        pendingNodeResults.append(entry)
+        guard nodeResultFlush == nil else { return }
+        nodeResultFlush = Task.detached(priority: .userInitiated) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            await InteractiveMainActor.run { self?.flushNodeResults() }
+        }
+    }
+
+    func flushNodeResults() {
+        nodeResultFlush = nil
+        let entries = pendingNodeResults.filter { configPath == $0.path && nodeTestTokens[$0.node] == $0.token }
+        pendingNodeResults = []
+        guard !entries.isEmpty else { return }
+        var tests = nodeTests, measuredAt = automaticMeasuredAt, latencies = nodeLatencies
+        var measured = false, succeeded = false
+        for entry in entries {
+            if let warning = entry.warning { appendLog(level: "WARN", message: warning) }
+            guard let result = entry.result else { continue }
+            measured = true
+            if entry.warning == nil { succeeded = true }
+            tests[entry.node] = result
+            measuredAt[entry.node] = entry.date
+            latencies[entry.node] = result.ok ? (result.latencyMs ?? -1) : -1
+        }
+        if measured {
+            latencyRevision += 1
+            if nodeTests != tests { nodeTests = tests }
+            automaticMeasuredAt = measuredAt
+            if nodeLatencies != latencies { nodeLatencies = latencies }
+            updateGroups(groups, preferTestResults: true)
+            updateCatalogMeasurements()
+        }
+        if succeeded { lastActionError = nil }
+        var testing = testingNodes, pending = batchPendingNodes
+        for entry in entries {
+            nodeTestTokens.removeValue(forKey: entry.node)
+            testing.remove(entry.node); pending.remove(entry.node)
+        }
+        testingNodes = testing
+        if batchPendingNodes != pending { batchPendingNodes = pending }
+        startQueuedNodeTests()
+    }
+}

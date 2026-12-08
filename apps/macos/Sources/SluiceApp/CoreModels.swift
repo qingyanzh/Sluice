@@ -237,7 +237,7 @@ struct Connection: Decodable, Identifiable, Equatable {
 }
 
 extension Connection {
-    private static let clock: DateFormatter = {
+    static let clock: DateFormatter = {
         let clock = DateFormatter()
         // A fixed 24-hour clock; the user's 12-hour preference would otherwise turn it into "凌晨 h:mm:ss".
         clock.locale = Locale(identifier: "en_US_POSIX")

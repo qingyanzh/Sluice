@@ -671,6 +671,275 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Core+Latency.swift": {
+      "owner": "Core",
+      "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
+      "sites": [
+        [
+          "async",
+          "enableAutomaticLatencyTesting",
+          "Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() }",
+          1,
+          "5730e0070373687503e7b68620100969c9911fcdbf450ece99fb98f7a04e73b0"
+        ],
+        [
+          "async",
+          "perform",
+          "Task {",
+          1,
+          "2c675e9fbebd8616c49a950d2103b3806056d10ade1bbfb600dc8de249def52f"
+        ],
+        [
+          "async",
+          "queueNodeResult",
+          "nodeResultFlush = Task.detached(priority: .userInitiated) { [weak self] in",
+          1,
+          "ca8355dd08ce6a64edf96ae56a27444c091503a80ebd39080148994eddedadd2"
+        ],
+        [
+          "async",
+          "scheduleAutomaticLatencyTests",
+          "automaticLatencyTask = Task {",
+          1,
+          "2d1dcc99d6b73511bcb1466785d0d8fb34195187529ebf80fb1ebbdee79e6323"
+        ],
+        [
+          "async",
+          "select",
+          "Task {",
+          1,
+          "bb806aac664564496b311674575f548efef279d874f3857c2865e7e02ba7cadc"
+        ],
+        [
+          "async",
+          "test",
+          "Task.detached(priority: .userInitiated) { [self] in",
+          1,
+          "972fcc63812c97172a8618be1896f787dcb5210f129c00d766b96cf2ca547f6c"
+        ],
+        [
+          "async",
+          "test",
+          "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
+          1,
+          "ad46f2f18b80d51063bc9d759b7e1c955e6297abe70fdac31f0484e5b068778b"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Core+Lifecycle.swift": {
+      "owner": "Core",
+      "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
+      "sites": [
+        [
+          "async",
+          "exited",
+          "Task {",
+          1,
+          "4b02426d95d6da8289e274d3aa4b5d0a7f30cb8f0d84be35b2941911cd529c81"
+        ],
+        [
+          "async",
+          "exited",
+          "Task { await releaseKillSwitch() }",
+          1,
+          "f0f2562ffa42ea836e97175d36b0012786b0f3ad7b3b9747f18137b3d03bd593"
+        ],
+        [
+          "async",
+          "followLog",
+          "let (next, result) = await Task.detached(priority: .utility) {",
+          1,
+          "628f7ae6164f6c04db9ad8be25ff0ae288c25c5f6cd887f8a75a8bc36fc83ace"
+        ],
+        [
+          "async",
+          "followLog",
+          "let task = Task {",
+          1,
+          "787e13b844a439f0ea445a37139d3f547df15a836c939887169ffc2e1b64c235"
+        ],
+        [
+          "async",
+          "restart",
+          "Task {",
+          1,
+          "b13699929e8f3e9b34bb112f1127418dff1d6329b438a8a151a115bee187a1dd"
+        ],
+        [
+          "async",
+          "restoreSystemProxyAfterRestart",
+          "if !HelperPrompt.handle(error, retry: { [weak self] in Task { await self?.restoreSystemProxyAfterRestart() } }) {",
+          1,
+          "27743a1d2aea522ff3cfb00dbcc66353d0a03ae0cbee23eb262caf87045cd3c6"
+        ],
+        [
+          "async",
+          "rootStarted",
+          "pollTask = Task { await self.poll() }",
+          1,
+          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
+        ],
+        [
+          "async",
+          "start",
+          "pollTask = Task { await self.poll() }",
+          1,
+          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
+        ],
+        [
+          "async",
+          "startNetworkExtension",
+          "Task {",
+          1,
+          "d4221ca007e0e3478fdcbfeeb98cdda6e30dbcbb92d03d4c350a78919b9793c3"
+        ],
+        [
+          "async",
+          "startNetworkExtension",
+          "pollTask = Task { await self.poll() }",
+          1,
+          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
+        ],
+        [
+          "async",
+          "startPrivileged",
+          "Task {",
+          1,
+          "b493e5372223b33e5f6ef1b83b1954380d2e8b0edbd04dc1d29dceb42a11093d"
+        ],
+        [
+          "async",
+          "stop",
+          "Task {",
+          1,
+          "5180b4182a9a2f54342c555cc80905a4636c30bd5835fddcb0d58649e5168c4b"
+        ],
+        [
+          "async",
+          "stop",
+          "Task {",
+          1,
+          "b7226474568c388e4c64b765f01ac460d9e958909693b41432ece46f0af28360"
+        ],
+        [
+          "async",
+          "stop",
+          "Task {",
+          1,
+          "dc09f7fc9201cf5b7986772b4a7d21e7e82d0d5c32ad24afe50aed3f79c34179"
+        ],
+        [
+          "async",
+          "stopForQuit",
+          "Task.detached {",
+          1,
+          "156e7b6cc192cf939a8ef48b88c98592f3a45b85f3e9f35431db33736f3d0463"
+        ],
+        [
+          "callback",
+          "start",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "73f380f979e7dd28c8c20e7a3cd1cfbb0a0b87e0747d23e3ea96ced5363898ad"
+        ],
+        [
+          "callback",
+          "start",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "bdb50f35cc4086cd3fd267adac9974a00d5c07ae01ccd0be19013cbd583dfc77"
+        ],
+        [
+          "process",
+          "start",
+          "let p = Process()",
+          1,
+          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Core+Logs.swift": {
+      "owner": "Core",
+      "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
+      "sites": [
+        [
+          "async",
+          "appendLog",
+          "logFlushTask = Task { [weak self] in",
+          1,
+          "41bfde60ac66909945cf3c761757a38ef7ff373a2acc774e598e26a8b9e74e65"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Core+Polling.swift": {
+      "owner": "Core",
+      "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
+      "sites": [
+        [
+          "async",
+          "observeActiveConnections",
+          "Task { await refreshActiveConnections(api) }",
+          1,
+          "221b2cc15a8f75c7325a32f0b984fa94b3eeb3c76993fc2c8c497fb370e6a05e"
+        ],
+        [
+          "async",
+          "poll",
+          "Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }",
+          1,
+          "7a81097164a3d3584f7fc6d7e383495c69eaf384e5c490b5d7d3f93047fa67b3"
+        ],
+        [
+          "async",
+          "poll",
+          "eventTask = Task { await self.followEvents(api) }",
+          1,
+          "cbfa33ca0c157fc14b66b15dd041519565ba2e1fb6abe27089c481c9dfb651f1"
+        ],
+        [
+          "async",
+          "poll",
+          "let nap = Task { _ = try? await Task.sleep(for: Self.eventPollInterval) }",
+          1,
+          "6ff7a702e9491098cda5e464c3fbef959437c2c3861a27de027d4641c5ffac85"
+        ],
+        [
+          "async",
+          "receiveEvent",
+          "Task { await refreshGuardStatus() }",
+          1,
+          "557360dac6198a047b39f4bf71c2e65686d2adf5cd1e63a6a5b4bc429500d134"
+        ],
+        [
+          "async",
+          "receiveEvent",
+          "Task { await refreshScripts() }",
+          1,
+          "0a9cf32dd7b377ad857d5958374facec5ba8665b6b7e28b3fc9d2221b48b1d83"
+        ],
+        [
+          "async",
+          "receiveEvent",
+          "policyEventTask = Task {",
+          1,
+          "d94dc9291f756f73b7595bc4c10c723ea80672a60e7f7945a59a9aa37b41ca6d"
+        ],
+        [
+          "async",
+          "refreshEventSnapshots",
+          "eventRefreshTask = Task {",
+          1,
+          "66ee24ef85dcaa6321eba2ecf7e791adf26d7ee4ef73dfff32cb57ebb6231330"
+        ],
+        [
+          "async",
+          "sampleTraffic",
+          "let task = Task { try await api.traffic() }",
+          1,
+          "a0112fbe9e0ea148b039f08accf49bed03a0748df34c5e3a16e762d2f1eaabbc"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Core+Profiles.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
@@ -737,6 +1006,54 @@
           "if automaticLatencyEnabled { Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() } }",
           1,
           "5730e0070373687503e7b68620100969c9911fcdbf450ece99fb98f7a04e73b0"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Core+Routing.swift": {
+      "owner": "Core",
+      "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
+      "sites": [
+        [
+          "async",
+          "closeAllConnections",
+          "Task {",
+          1,
+          "4fa941fde88b928a314d5f6533792f3aa809fc3ebbc2d00fb623c3e774c7f46c"
+        ],
+        [
+          "async",
+          "closeConnection",
+          "Task {",
+          1,
+          "22f80436d58cae539d279bc599678bebaf42163e2dcec54139572a2abe297784"
+        ],
+        [
+          "async",
+          "recheckRegionsIfDue",
+          "Task {",
+          1,
+          "d4c174afb9035021e01bc884984ee411bcdeef069e639a9a585a5a3f39a6b1c6"
+        ],
+        [
+          "async",
+          "reload",
+          "Task {",
+          1,
+          "434a730620f282b1f6702676f9563919713f01323ea589681a95603b0dd932f3"
+        ],
+        [
+          "async",
+          "selectGlobal",
+          "Task {",
+          1,
+          "8292b092b0b24e3bca10229e4520bbfc966126105adfa6cb0098202f1e9f0f9d"
+        ],
+        [
+          "async",
+          "setMode",
+          "Task {",
+          1,
+          "5e27a6fb5dc4ac6b790bab6fe39dd751a44a4e5c82d54a9f66160e59cb683a55"
         ]
       ]
     },
@@ -815,76 +1132,6 @@
         ],
         [
           "async",
-          "appendLog",
-          "logFlushTask = Task { [weak self] in",
-          1,
-          "41bfde60ac66909945cf3c761757a38ef7ff373a2acc774e598e26a8b9e74e65"
-        ],
-        [
-          "async",
-          "closeAllConnections",
-          "Task {",
-          1,
-          "4fa941fde88b928a314d5f6533792f3aa809fc3ebbc2d00fb623c3e774c7f46c"
-        ],
-        [
-          "async",
-          "closeConnection",
-          "Task {",
-          1,
-          "22f80436d58cae539d279bc599678bebaf42163e2dcec54139572a2abe297784"
-        ],
-        [
-          "async",
-          "enableAutomaticLatencyTesting",
-          "Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() }",
-          1,
-          "5730e0070373687503e7b68620100969c9911fcdbf450ece99fb98f7a04e73b0"
-        ],
-        [
-          "async",
-          "exited",
-          "Task {",
-          1,
-          "4b02426d95d6da8289e274d3aa4b5d0a7f30cb8f0d84be35b2941911cd529c81"
-        ],
-        [
-          "async",
-          "exited",
-          "Task { await releaseKillSwitch() }",
-          1,
-          "f0f2562ffa42ea836e97175d36b0012786b0f3ad7b3b9747f18137b3d03bd593"
-        ],
-        [
-          "async",
-          "followLog",
-          "let (next, result) = await Task.detached(priority: .utility) {",
-          1,
-          "628f7ae6164f6c04db9ad8be25ff0ae288c25c5f6cd887f8a75a8bc36fc83ace"
-        ],
-        [
-          "async",
-          "followLog",
-          "let task = Task {",
-          1,
-          "787e13b844a439f0ea445a37139d3f547df15a836c939887169ffc2e1b64c235"
-        ],
-        [
-          "async",
-          "observeActiveConnections",
-          "Task { await refreshActiveConnections(api) }",
-          1,
-          "221b2cc15a8f75c7325a32f0b984fa94b3eeb3c76993fc2c8c497fb370e6a05e"
-        ],
-        [
-          "async",
-          "perform",
-          "Task {",
-          1,
-          "2c675e9fbebd8616c49a950d2103b3806056d10ade1bbfb600dc8de249def52f"
-        ],
-        [
-          "async",
           "perform",
           "Task {",
           1,
@@ -896,62 +1143,6 @@
           "Task { if let error = await updateSubscriptions() { fail(L(\"更新订阅\"), message: error) } }",
           1,
           "0866846a2baeb6a24827cd299bbaeb3c503b1f47a9bfbb196dd85b4528f3c860"
-        ],
-        [
-          "async",
-          "poll",
-          "Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }",
-          1,
-          "7a81097164a3d3584f7fc6d7e383495c69eaf384e5c490b5d7d3f93047fa67b3"
-        ],
-        [
-          "async",
-          "poll",
-          "eventTask = Task { await self.followEvents(api) }",
-          1,
-          "cbfa33ca0c157fc14b66b15dd041519565ba2e1fb6abe27089c481c9dfb651f1"
-        ],
-        [
-          "async",
-          "poll",
-          "let nap = Task { _ = try? await Task.sleep(for: Self.eventPollInterval) }",
-          1,
-          "6ff7a702e9491098cda5e464c3fbef959437c2c3861a27de027d4641c5ffac85"
-        ],
-        [
-          "async",
-          "queueNodeResult",
-          "nodeResultFlush = Task.detached(priority: .userInitiated) { [weak self] in",
-          1,
-          "ca8355dd08ce6a64edf96ae56a27444c091503a80ebd39080148994eddedadd2"
-        ],
-        [
-          "async",
-          "receiveEvent",
-          "Task { await refreshGuardStatus() }",
-          1,
-          "557360dac6198a047b39f4bf71c2e65686d2adf5cd1e63a6a5b4bc429500d134"
-        ],
-        [
-          "async",
-          "receiveEvent",
-          "Task { await refreshScripts() }",
-          1,
-          "0a9cf32dd7b377ad857d5958374facec5ba8665b6b7e28b3fc9d2221b48b1d83"
-        ],
-        [
-          "async",
-          "receiveEvent",
-          "policyEventTask = Task {",
-          1,
-          "d94dc9291f756f73b7595bc4c10c723ea80672a60e7f7945a59a9aa37b41ca6d"
-        ],
-        [
-          "async",
-          "recheckRegionsIfDue",
-          "Task {",
-          1,
-          "d4c174afb9035021e01bc884984ee411bcdeef069e639a9a585a5a3f39a6b1c6"
         ],
         [
           "async",
@@ -969,171 +1160,10 @@
         ],
         [
           "async",
-          "refreshEventSnapshots",
-          "eventRefreshTask = Task {",
-          1,
-          "66ee24ef85dcaa6321eba2ecf7e791adf26d7ee4ef73dfff32cb57ebb6231330"
-        ],
-        [
-          "async",
           "refreshIPInfo",
           "ipRegionTranslationTasks[family] = Task { [weak self] in",
           1,
           "ff7b379b8686a95833ae9a6e7fa3b98bb9059bb51562f6ba3ae7f19dbb8c5697"
-        ],
-        [
-          "async",
-          "reload",
-          "Task {",
-          1,
-          "434a730620f282b1f6702676f9563919713f01323ea589681a95603b0dd932f3"
-        ],
-        [
-          "async",
-          "restart",
-          "Task {",
-          1,
-          "b13699929e8f3e9b34bb112f1127418dff1d6329b438a8a151a115bee187a1dd"
-        ],
-        [
-          "async",
-          "restoreSystemProxyAfterRestart",
-          "if !HelperPrompt.handle(error, retry: { [weak self] in Task { await self?.restoreSystemProxyAfterRestart() } }) {",
-          1,
-          "27743a1d2aea522ff3cfb00dbcc66353d0a03ae0cbee23eb262caf87045cd3c6"
-        ],
-        [
-          "async",
-          "rootStarted",
-          "pollTask = Task { await self.poll() }",
-          1,
-          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
-        ],
-        [
-          "async",
-          "sampleTraffic",
-          "let task = Task { try await api.traffic() }",
-          1,
-          "a0112fbe9e0ea148b039f08accf49bed03a0748df34c5e3a16e762d2f1eaabbc"
-        ],
-        [
-          "async",
-          "scheduleAutomaticLatencyTests",
-          "automaticLatencyTask = Task {",
-          1,
-          "2d1dcc99d6b73511bcb1466785d0d8fb34195187529ebf80fb1ebbdee79e6323"
-        ],
-        [
-          "async",
-          "select",
-          "Task {",
-          1,
-          "bb806aac664564496b311674575f548efef279d874f3857c2865e7e02ba7cadc"
-        ],
-        [
-          "async",
-          "selectGlobal",
-          "Task {",
-          1,
-          "8292b092b0b24e3bca10229e4520bbfc966126105adfa6cb0098202f1e9f0f9d"
-        ],
-        [
-          "async",
-          "setMode",
-          "Task {",
-          1,
-          "5e27a6fb5dc4ac6b790bab6fe39dd751a44a4e5c82d54a9f66160e59cb683a55"
-        ],
-        [
-          "async",
-          "start",
-          "pollTask = Task { await self.poll() }",
-          1,
-          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
-        ],
-        [
-          "async",
-          "startNetworkExtension",
-          "Task {",
-          1,
-          "d4221ca007e0e3478fdcbfeeb98cdda6e30dbcbb92d03d4c350a78919b9793c3"
-        ],
-        [
-          "async",
-          "startNetworkExtension",
-          "pollTask = Task { await self.poll() }",
-          1,
-          "1d8bd8c1746695a724e7f901a9c4a5d3b6fb9adc0484b7db2f598c56d4d674c3"
-        ],
-        [
-          "async",
-          "startPrivileged",
-          "Task {",
-          1,
-          "b493e5372223b33e5f6ef1b83b1954380d2e8b0edbd04dc1d29dceb42a11093d"
-        ],
-        [
-          "async",
-          "stop",
-          "Task {",
-          1,
-          "5180b4182a9a2f54342c555cc80905a4636c30bd5835fddcb0d58649e5168c4b"
-        ],
-        [
-          "async",
-          "stop",
-          "Task {",
-          1,
-          "b7226474568c388e4c64b765f01ac460d9e958909693b41432ece46f0af28360"
-        ],
-        [
-          "async",
-          "stop",
-          "Task {",
-          1,
-          "dc09f7fc9201cf5b7986772b4a7d21e7e82d0d5c32ad24afe50aed3f79c34179"
-        ],
-        [
-          "async",
-          "stopForQuit",
-          "Task.detached {",
-          1,
-          "156e7b6cc192cf939a8ef48b88c98592f3a45b85f3e9f35431db33736f3d0463"
-        ],
-        [
-          "async",
-          "test",
-          "Task.detached(priority: .userInitiated) { [self] in",
-          1,
-          "972fcc63812c97172a8618be1896f787dcb5210f129c00d766b96cf2ca547f6c"
-        ],
-        [
-          "async",
-          "test",
-          "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
-          1,
-          "ad46f2f18b80d51063bc9d759b7e1c955e6297abe70fdac31f0484e5b068778b"
-        ],
-        [
-          "callback",
-          "start",
-          "DispatchQueue.main.async { [weak self] in",
-          1,
-          "73f380f979e7dd28c8c20e7a3cd1cfbb0a0b87e0747d23e3ea96ced5363898ad"
-        ],
-        [
-          "callback",
-          "start",
-          "DispatchQueue.main.async { [weak self] in",
-          1,
-          "bdb50f35cc4086cd3fd267adac9974a00d5c07ae01ccd0be19013cbd583dfc77"
-        ],
-        [
-          "process",
-          "start",
-          "let p = Process()",
-          1,
-          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
         ]
       ]
     },
