@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 import Darwin
 import SystemConfiguration
@@ -280,11 +281,9 @@ private struct IPAddressTile: View {
     }
 }
 
-/// The activity page's route out: this Mac's network → Sluice → the default exit → the public
-/// address, each link opening where it is set; the full address details fold below it.
-/// The activity page's route out (`design-system.md` 9.4): this Mac's network, Sluice, the
-/// policy group, the node with its latency judged, and the exit IP as the page's largest reading,
-/// the IPv6 exit under it. One 重新检测 for the whole page; nothing folded away.
+/// The activity page's default route and exit (`design-system.md` 9.4): the route as one row
+/// (outbound mode › group › node, the node's measurement under it), the IPv4 and IPv6 exits,
+/// and what the takeover covers. One 重新检测 for the whole page; nothing folded away.
 struct ExitRouteCard: View {
     @Environment(\.pageActive) private var pageActive
     @Environment(Core.self) var core
@@ -296,6 +295,9 @@ struct ExitRouteCard: View {
     }
 
     private var direct: Bool { core.state != .running || core.currentPolicyReference == "DIRECT" }
+    /// The exit lookup leaves without a node: Sluice not running, or the route ending in DIRECT
+    /// (a group set to it, too), so a failure is the direct path's and is worded so.
+    private var exitDirect: Bool { direct || core.defaultRouteEndsDirect }
 
     private var running: Bool { core.state == .running }
     private var mode: OutboundMode? { OutboundMode(rawValue: core.mode) }
@@ -320,9 +322,17 @@ struct ExitRouteCard: View {
         let latency = core.networkLatency
         var judged = Verdict.latency(latency)?.verdict
         var detail: String? = L("未测速")
-        if network.networkDown {
+        if core.defaultRouteEndsDirect {
+            // DIRECT is a policy action, not a node (6.4): no latency judged, no colour.
+            detail = nil; judged = nil
+        } else if network.networkDown {
             // Below the node the network is down: no measurement says anything about the node.
             detail = nil; judged = nil
+        } else if network.severity == .confirming {
+            // 9.4 确认中: the last reading stays, unjudged, marked 检测中.
+            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, L("检测中")) }
+            else { detail = L("检测中") }
+            judged = nil
         } else if network.severity == .exitProblem {
             // The conclusion names the exit's failure; the node's link says only its reason.
             detail = network.exitReason ?? network.title; judged = .problem
@@ -354,16 +364,19 @@ struct ExitRouteCard: View {
             addressRow(.ipv4, network)
             if core.summary.ipv6Enabled { addressRow(.ipv6, network) }
             if running && takeover.on {
+                // The way traffic is taken over as the value, what it covers under the name, the
+                // way the address rows read: the coverage sentence is the row's point and must not
+                // be cut to make room for the button (12-08, narrow window).
                 LabeledContent {
                     HStack(spacing: 8) {
-                        Text(core.displayedEnhancedModeOn ? L("接管全部流量") : L("只接管读取系统代理的应用，UDP 不经 Sluice"))
-                            .font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.trailing)
+                        Text(takeover.title).font(DS.body).foregroundStyle(DS.ink2)
                         if !core.displayedEnhancedModeOn {
                             Button("改用增强模式") { core.requestEnhancedMode(true) }.glassButton().disabled(!core.canRequestTakeover)
                         }
                     }
                 } label: {
                     Text("接管范围")
+                    Text(core.displayedEnhancedModeOn ? L("接管全部流量") : L("只接管读取系统代理的应用，UDP 不经 Sluice"))
                 }
             }
         } header: {
@@ -442,23 +455,29 @@ struct ExitRouteCard: View {
     @ViewBuilder private func addressRow(_ family: IPFamily, _ network: NetworkVerdictPresentation) -> some View {
         let down = network.networkDown, unreachable = network.severity == .exitProblem
         let info = down || unreachable ? nil : core.publicIPAddresses[family]
-        let checking = !down && !unreachable && core.loadingIPFamilies.contains(family)
+        // While the running core is still confirming the network (9.4 确认中; a stopped core gives
+        // no verdict, which also reads as unconfirmed, and its direct lookup stands) the last reading stays,
+        // dimmed, marked 检测中, as during a lookup.
+        let checking = !down && !unreachable && (core.loadingIPFamilies.contains(family) || running && network.severity == .confirming)
         let failure = core.ipInfoErrors[family]
         let name = family == .ipv4 ? L("IPv4 出口") : L("IPv6 出口")
         LabeledContent {
             HStack(spacing: 8) {
                 if let info {
-                    Text(info.ip).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled).opacity(checking ? 0.5 : 1)
+                    // An old reading while a new one is taken: the hint colour, not transparency (6.2).
+                    Text(info.ip).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
                     Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
                         .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: info.ip)
                 } else {
-                    Text(checking ? L("检测中") : "—")
-                        .font(DS.body).foregroundStyle(DS.ink2)
+                    Text(verbatim: "—").font(DS.body).foregroundStyle(DS.ink2)
                 }
-                if checking, info != nil {
+                // 检测中 in one place and one style, with or without an old reading.
+                if checking {
                     Text("检测中").font(DS.footnote).foregroundStyle(DS.ink3)
                 } else if info != nil, let at = core.ipInfoLoadedAt[family] {
-                    Text(at, format: .relative(presentation: .named)).font(DS.footnote).foregroundStyle(DS.ink3)
+                    // A past moment as a time, never a ticking “3 分钟前” (6.7).
+                    Text(DisplayFormat.moment(at)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .help(DisplayFormat.dateTime(at))
                 }
             }
         } label: {
@@ -472,7 +491,7 @@ struct ExitRouteCard: View {
                 // Sluice not running: the Mac's own exit, and the line says so (9.4).
                 Text(([running ? nil : L("未经 Sluice"), place, info.isp] as [String?]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             } else if let failure, !checking {
-                Text(Self.lookupFailure(failure, direct: direct)).help(failure)
+                Text(Self.lookupFailure(failure, direct: exitDirect)).help(failure)
             }
         }
     }
