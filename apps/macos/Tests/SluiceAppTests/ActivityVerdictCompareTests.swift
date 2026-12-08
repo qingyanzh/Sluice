@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SluiceCodexShared
 import XCTest
 @testable import SluiceApp
 
@@ -19,6 +20,12 @@ final class ActivityVerdictCompareTests: XCTestCase {
         var lookupFails = false
         /// The failure the core's direct lookup prints (English, as the command line does).
         var directFailure = "error: ip-info: os error 65: No route to host"
+        /// Takeover by the system proxy (default), enhanced mode, or none.
+        var takeover: TakeoverMode = .system
+        /// A Claude account in Sluice: its service row without a guard.
+        var claude = false
+        /// What the Proxy group has selected.
+        var selected = "HK"
     }
 
     static let cases: [Case] = [
@@ -30,6 +37,8 @@ final class ActivityVerdictCompareTests: XCTestCase {
         Case(name: "6-stopped-offline", running: false, link: false, lookupFails: true),
         Case(name: "7-confirming", path: NetworkPathTests.path(verdict: .init(layer: .internet, state: .unknown), [.internet: .unknown, .exit: .unknown])),
         Case(name: "8-stopped-online", running: false),
+        Case(name: "10-group-direct", path: NetworkPathTests.path(verdict: .init(layer: nil, state: .ok)), lookupFails: true, selected: "DIRECT"),
+        Case(name: "9-enhanced-claude", path: NetworkPathTests.path(verdict: .init(layer: nil, state: .ok)), takeover: .enhanced, claude: true),
     ]
 
     static func path(_ layer: Path.Layer, code: Path.Code, source: Path.Source, node: String? = nil) -> Path {
@@ -73,6 +82,10 @@ final class ActivityVerdictCompareTests: XCTestCase {
             defaults.set(config.path, forKey: "configPath")
             defaults.set(false, forKey: "autoStart")
             defaults.set(true, forKey: GettingStartedStep.hiddenKey)
+            CodexExtensionManager.claude.previewSnapshot(item.claude
+                ? CodexSnapshot(accounts: [CodexAccount(id: "a", label: "工作", email: "a@example.com", workspace: "")], currentID: "a",
+                                desktopRunning: false, credentialWarning: nil) : nil)
+            defer { CodexExtensionManager.claude.previewSnapshot(nil) }
             let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
             core.automaticMeasuredAt = ["HK": .distantFuture, "JP": .distantFuture]
             let fails = item.lookupFails, running = item.running, direct = item.directFailure
@@ -84,14 +97,19 @@ final class ActivityVerdictCompareTests: XCTestCase {
                 return PublicIPInfo(ip: "203.0.113.8", country: "美国", countryCode: "US", region: "加利福尼亚", regionCode: "CA", city: "圣何塞",
                                     isp: "Example Networks", policy: running ? "Proxy" : "DIRECT", provider: "test")
             }
-            core.ipLookupTime = { Date(timeIntervalSinceNow: -3 * 3600) }
+            // Today at 00:05: the exit row writes a past moment as a time of day (6.7), the same
+        // whenever the snapshot runs.
+        core.ipLookupTime = { Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60) }
             core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
             core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
             core.linkUp = item.link
             if running {
-                core.groups = [try JSONDecoder().decode(PolicyGroup.self, from: Data(#"{"group":"Proxy","type":"select","selected":"HK","options":[{"name":"HK","latency_ms":120},{"name":"JP","latency_ms":180},{"name":"DIRECT","latency_ms":20}]}"#.utf8))]
+                core.groups = [try JSONDecoder().decode(PolicyGroup.self, from: Data(#"{"group":"Proxy","type":"select","selected":"\#(item.selected)","options":[{"name":"HK","latency_ms":120},{"name":"JP","latency_ms":180},{"name":"DIRECT","latency_ms":20}]}"#.utf8))]
                 core.previewState(.running)
-                core.systemProxyOn = true
+                core.systemProxyOn = item.takeover != .off
+                if item.takeover == .enhanced {
+                    core.pendingTakeover = PendingTakeover(id: UUID(), control: .enhancedMode, target: .enhanced, keepCoreOnDisable: true)
+                }
                 core.receiveCoreNetwork(connectivity: nil, path: item.path)
             }
             // The exit lookups land before the first picture (the page's own task would race it).
@@ -117,6 +135,7 @@ final class ActivityVerdictCompareTests: XCTestCase {
                     window.contentView = nil
                 }
             }
+            core.pendingTakeover = nil
             if running { core.previewState(.stopped) }
         }
     }

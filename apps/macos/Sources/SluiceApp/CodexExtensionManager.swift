@@ -35,6 +35,11 @@ final class CodexExtensionManager: ObservableObject {
     @Published private(set) var snapshot: CodexSnapshot? {
         didSet { quotaWatch?.evaluate(snapshot) }
     }
+    #if DEBUG
+    /// Offscreen page reviews only: a page reading the shared manager (the activity page's
+    /// services) shows these accounts without the extension running.
+    func previewSnapshot(_ snapshot: CodexSnapshot?) { self.snapshot = snapshot }
+    #endif
     /// Re-judges the quota alert from the current snapshot (after the alert line changes).
     func checkQuota() { quotaWatch?.evaluate(snapshot) }
     @Published var error: String?

@@ -84,6 +84,12 @@ def render(args: argparse.Namespace, result: dict) -> int:
     page_filter = None if args.all or result["everything"] else ",".join(result["page_filter"])
     if not tests:
         print("没有快照渲染这次改动的视图。")
+    elif not any(baseline_dir().glob("*.png")):
+        # Baselines are local to one checkout (ignored by git): a fresh worktree has none, and
+        # the snapshot tests then compare nothing, which used to read as "没有图像变化".
+        print(f"没有基线：{baseline_dir()} 里没有快照，比不出任何变化。\n"
+              "在工作树里先从主工作区复制同一系统版本的基线（apps/macos/Tests/SluiceAppTests/Snapshots/），再运行。")
+        return 1
     else:
         started = time.time()
         build = subprocess.run(["swift", "build", "--build-tests"], cwd=APP, capture_output=True, text=True)

@@ -841,7 +841,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | --- | --- | --- |
 | 日期与时刻 | 大多数用 `.formatted(...)`，跟随系统区域而不是界面语言：系统区域是英文、界面是中文时，`AccountManagementComponents.swift` · `compactDate` 写出“更新于：11/20, 2:58 PM”。同一种日期有五种写法：“11/20, 2:58 PM”（`compactDate`）、“11 月 20 日”（`TokenUsage.swift` · `title`，自己拼字符串带空格）、“2026/11/20”（`Subscriptions.swift` · `expiry`）、“Nov 20, 2026”式（`License.swift` · `statusLine`；`MaintenanceSettingsView.swift` · `lastCheck`；`EgressGuardView.swift` · `BlockDetail`）、~~“11/20”（`NodeBrowser.swift` · `plan`）~~（12-07 改 `DisplayFormat.date`）。只有 `DesktopCards.swift` · `reset` 按界面语言设区域 | 不符合：一种写法、界面语言的区域 |
 | 时间戳列 | `CoreModels.swift` · `Connection`；`Core.swift` · `shortTime`；`EgressGuard.swift` · `GuardStatus` 各建一个 `HH:mm:ss`；`DashboardRequests.swift` · `clientAddress` 与 `RequestActions.swift` · `httpID` 用 `.formatted(time: .standard)`，英文区域下是“2:58:03 PM” | 前三处符合写法、但各建一个；后两处不符合 |
-| 相对时间 | `IPInfoView.swift` · `addressRow`（`.relative(presentation: .named)`）；`ScriptsView.swift`（`Text(date, style: .relative)`，每秒跳动）；`Subscriptions.swift` · `relative`（`RelativeDateTimeFormatter`）；`AppEvents.swift` · `AppEventsView`（今天写时刻、否则写日期） | 四种写法，不符合 |
+| 相对时间 | ~~`IPInfoView.swift` · `addressRow`~~（12-08 改为 `DisplayFormat.moment`）；`ScriptsView.swift`（`Text(date, style: .relative)`，每秒跳动）；`Subscriptions.swift` · `relative`（`RelativeDateTimeFormatter`）；`AppEvents.swift` · `AppEventsView`（今天写时刻、否则写日期） | 四种写法，不符合 |
 | 时长 | `AccountManagementComponents.swift` · `SavedAccountQuota`（“1 小时 30 分钟后重置”，自拼带空格）；`DashboardRequests.swift` · `durationText`（中文界面写“12 s”“3 min 20 s”）；`TakeoverTransition.swift` · `format`（`%.1f`） | 不符合 |
 | 延迟 | `Latency.swift` · `latencyText`（没测写“未测试”，与 6.7 的“—”冲突）；`CoreModels.swift` · `ConnectionNote` 把没有读数写成“0 ms”（`ms ?? 0`）；`IPInfoView.swift`“测速 120 ms · 正常”符合 | 部分不符合 |
 | 字节与速率 | `Core.swift` · `formatBytes`（1024 进位，KB 起，小于 10 留一位；不足 0.05 KB 写成“0.0 KB”）；`Subscriptions.swift` · `bytes`（系统 `ByteCountFormatter` 二进制）；`UpdateWindow.swift` · `showUpdateFound`（系统 `ByteCountFormatter` 十进制）；`RateUnitFormatter.swift` 应用内 1024、菜单栏 1000 进位 | 三种进位与写法，不符合 |
@@ -858,8 +858,7 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | --- | --- | --- | --- |
 | 判定色 | `AccountExtensionCard.swift` | 1 | 视图里判定 1：`AccountExtensionCard.body` |
 | 判定色 | `AccountManagementComponents.swift` | 3 | 视图里判定 3：`AccountRefreshButton.body`、`SavedAccountCard.body` |
-| 判定色 | `ActivityOverview.swift` | 3 | 视图里判定 3：`ActivityConclusion.statusSection`、`ActivityConclusion.problemRow` |
-| 判定色 | `ActivityView.swift` | 2 | 视图里判定 2：`ActivityServicesSection.body`、`TrafficCard.routeShares` |
+| 判定色 | `ActivityView.swift` | 1 | 视图里判定 1：`TrafficCard.routeShares` |
 | 判定色 | `AppEvents.swift` | 6 | 视图里判定 4、状态映射 2：`AppEventLevel.color`、`AppEventsButton.body`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
 | 判定色 | `ClaudeAccountsView.swift` | 2 | 提示与错误文字 2：`ClaudeAccountsView.body` |
 | 判定色 | `Components.swift` | 14 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StatusOrb.color`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
@@ -954,7 +953,6 @@ SwiftUI 在 macOS 27.2 上用 `SwiftUIOutlineListView`（`NSOutlineView` 子类�
 | 格式 | `DesktopCards.swift` | 6 | 百分比 3、小数 2、日期时间 1：`QuotaRing.body`、`QuotaLine.body`、`QuotaLine.reset`、`QuotaGauge.body` |
 | 格式 | `EgressGuardView.swift` | 2 | 日期时间 2：`BlockDetail.body`、`BlockDetail.summary` |
 | 格式 | `HTTPExchange.swift` | 1 | 延迟或耗时 1：`Core.replay` |
-| 格式 | `IPInfoView.swift` | 1 | 数字 1：`ExitRouteCard.addressRow` |
 | 格式 | `Latency.swift` | 1 | 延迟或耗时 1：`latencyText` |
 | 格式 | `License.swift` | 2 | 日期时间 2：`AccountSettingsCard.statusLine`、`AccountSettingsCard.deviceLine` |
 | 格式 | `MaintenanceSettingsView.swift` | 1 | 日期时间 1：`UpdateSettingsCard.lastCheck` |
