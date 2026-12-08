@@ -117,9 +117,16 @@ final class Core {
         didSet { if oldValue == .running, state != .running { coreLeftRunning() } }
     }
     var groups: [PolicyGroup] = []
-    var networkHealth = NetworkHealth()
-    var networkHealthChecking = false
-    var networkHealthSleeping = false
+    /// The link (layer 1) for when no core reading speaks for it: the system's report (NWPath)
+    /// while no core reports the network, otherwise the core's last link layer, so a core that
+    /// stops leaves the link it last saw. Only the link: the network's conclusion is
+    /// `networkVerdict` (the core's verdict), never this.
+    var linkUp: Bool?
+    /// The network itself (layers 1–3) was down since it last worked: kept while the core is
+    /// still confirming it, so its working again rechecks the guard (`receiveCoreNetwork`).
+    var networkWasDown = false
+    var networkChecking = false
+    var networkSleeping = false
     /// The core's account of the network at the last reading (`netstate`), while it runs.
     var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?
@@ -132,7 +139,7 @@ final class Core {
     /// When the Mac last woke (`systemDidWake`): notices wait a little longer then.
     var lastWakeAt: Date?
     /// The notice that the network is unavailable is out (after its grace period).
-    var networkHealthAnnounced = false
+    var networkNoticeOut = false
     var networkNoticeTask: Task<Void, Never>?
     /// Tests set the grace period (`NetworkNoticeGrace`) instead of waiting for it.
     var networkNoticeGraceOverride: Double?

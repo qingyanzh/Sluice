@@ -176,9 +176,9 @@
         [
           "async",
           "standingItems",
-          ": AppEventAction(title: \"重新检测\") { Task { await core.checkNetworkHealth() } }",
+          ": AppEventAction(title: \"重新检测\") { Task { await core.recheckNetwork() } }",
           1,
-          "798857e468093f9945d958c31eecc6667d28725cb677da4cf21f0771aa22f48d"
+          "f2347eec8b2cb3cd87ad0fe6d02bf404abfee3b899fab7a0485322f547799cad"
         ]
       ]
     },
@@ -1358,7 +1358,7 @@
           "networkChangedForGuard",
           "state.networkRecheck = Task { [weak self] in",
           1,
-          "160eb70f43fc5cbec2604f1bac749a478223d5d9b010c610c1b18f4f80f12c37"
+          "2eb0f50e628ea555e694695665af5129869d8eb26f5fa8b08eb9ad72141d6b21"
         ],
         [
           "async",
@@ -2325,16 +2325,16 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NetworkHealth.swift": {
-      "owner": "Core.NetworkHealth",
-      "lifecycle": "real-app opt-in; control/config/network evidence; cancel on stop/sleep",
+    "apps/macos/Sources/SluiceApp/NetworkReading.swift": {
+      "owner": "Core.NetworkReading",
+      "lifecycle": "core verdict reading and link fallback only; control/network generation; notice task cancelled on stop/sleep",
       "sites": [
         [
           "async",
           "publishNetworkChange",
           "networkNoticeTask = Task { [weak self] in",
           1,
-          "84e252e04e1b6d2c2412e9477e6143200f00b5ab5bc4c62cd7e5f22458d0982a"
+          "5f95ae89ced6916ecfdce0cc45d7075de023d264aadd350a07c00922a81c267e"
         ],
         [
           "network-read",
