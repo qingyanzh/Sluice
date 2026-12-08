@@ -76,6 +76,8 @@ final class NetworkVerdictOwnerTests: XCTestCase {
             "SluiceApp/ActivityOverview.swift",               // activity: conclusion
             "SluiceApp/ActivityView.swift",                   // activity: layout, services, traffic
             "SluiceApp/IPInfoView.swift",                     // activity: default route and exits
+            "SluiceApp/AppEvents.swift",                      // notifications: the list's current item (2026-12-07)
+            "SluiceApp/NoticeCatalog.swift",                  // notifications: lost and restored
         ]
         let old = try NSRegularExpression(pattern:
             #"\bnetworkHealth\b|\bNetworkHealth\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkHealthChecking\b"#)

@@ -128,13 +128,14 @@ extension Core {
         } else {
             coreNetworkEpoch = nil
         }
+        let verdictBefore = networkVerdict
         coreConnectivity = connectivity
         let exitBefore = corePath?.verdict
         corePath = path
         if !networkHealthSleeping {
             let before = networkHealth, announced = networkHealthAnnounced
             networkHealth.receive(core: path.map { .path($0) } ?? connectivity.map { .legacy($0) } ?? .silent)
-            publishNetworkHealthChange(from: before)
+            publishNetworkChange(from: verdictBefore)
             // The network or the exit came back on the same network: the guard's exits are
             // checked again (“网络已恢复，正在重新验证守护出口” when that notice went out).
             // Never takeover recovery: that follows a new generation only.
@@ -165,9 +166,9 @@ extension Core {
 
     func physicalNetworkAvailabilityChanged(_ connected: Bool) {
         guard !networkHealthSleeping, networkHealth.physicalConnected != connected else { return }
-        let before = networkHealth
+        let before = networkVerdict
         networkHealth.physicalPath(connected)
-        publishNetworkHealthChange(from: before)
+        publishNetworkChange(from: before)
     }
 
     /// “重新检测”: asks the running core to check the path again (`POST /v1/network/check`);
@@ -185,7 +186,7 @@ extension Core {
         corePath = nil; coreConnectivity = nil; coreNetworkEpoch = nil
         guard networkHealth.core != nil else { return }
         networkHealth.coreStopped()
-        guard !networkHealth.needsAttention else { return }
+        guard !networkVerdict.networkDown else { return }
         networkNoticeTask?.cancel(); networkNoticeTask = nil
         if networkHealthAnnounced {
             networkHealthAnnounced = false
@@ -203,20 +204,28 @@ extension Core {
         receiveCoreNetwork(connectivity: coreConnectivity, path: path)
     }
 
-    /// One notice per outage, and none for a network that comes back within its grace
-    /// period (`NetworkNoticeGrace`): waking up, the interface takes a few seconds.
-    private func publishNetworkHealthChange(from before: NetworkHealth) {
-        if networkHealth.needsAttention, !before.needsAttention {
+    /// One notice per outage of the network itself (layers 1–3 of the verdict, `networkDown`),
+    /// and none for a network that comes back within its grace period (`NetworkNoticeGrace`):
+    /// waking up, the interface takes a few seconds. A failed exit is the node's problem and
+    /// never announces one (design-notes “单个节点坏，直连正常”). The words are the verdict's
+    /// (`NoticeCatalog.networkOffline`); “网络已恢复” only once the network works again, not
+    /// while the core is still confirming it.
+    private func publishNetworkChange(from before: NetworkVerdictPresentation) {
+        let now = networkVerdict
+        if now.networkDown, !before.networkDown {
+            guard networkNoticeTask == nil, !networkHealthAnnounced else { return }
             let grace = networkNoticeGraceOverride ?? NetworkNoticeGrace.seconds(sinceWake: lastWakeAt.map { Date().timeIntervalSince($0) })
-            networkNoticeTask?.cancel()
             networkNoticeTask = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(grace)) } catch { return }
-                guard let self, self.networkHealth.needsAttention, !self.networkHealthSleeping, !self.networkHealthAnnounced else { return }
+                guard let self else { return }
+                self.networkNoticeTask = nil
+                let verdict = self.networkVerdict
+                guard verdict.networkDown, !self.networkHealthSleeping, !self.networkHealthAnnounced else { return }
                 self.networkHealthAnnounced = true
                 self.events.remove([.networkOffline, .networkRestored])
-                self.events.post(NoticeCatalog.networkOffline(L(self.networkHealth.title)))
+                self.events.post(NoticeCatalog.networkOffline(verdict))
             }
-        } else if !networkHealth.needsAttention, before.needsAttention, networkHealth.phase == .available {
+        } else if now.networkWorks, !before.networkWorks {
             networkNoticeTask?.cancel(); networkNoticeTask = nil
             guard networkHealthAnnounced else { return }
             networkHealthAnnounced = false
