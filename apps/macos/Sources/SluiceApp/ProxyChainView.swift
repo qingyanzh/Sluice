@@ -59,59 +59,6 @@ struct ChainEditorRequest: Identifiable {
     }
 }
 
-struct ProxyChainCard: View {
-    @Environment(Core.self) var core
-    @State private var chains: [StructuredConfig.Group] = []
-    @State private var editing: ChainEditorRequest?
-    @State private var removal: LibraryRemoval?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            AdaptiveToolbar(spacing: 12) {
-                ThemedGlyph(symbol: "link", tint: DS.violet, size: 28)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("链路节点").font(DS.heading)
-                    Text("将多个节点串联，供策略组选择").font(DS.body).foregroundStyle(DS.ink3)
-                }
-                Spacer(minLength: 8)
-                if core.updatingProxyChain { ProgressView().controlSize(.small) }
-                Button("新建链路", systemImage: "plus") { editing = .library(core: core) }
-                    .glassButton().adaptiveAction("新建链路", help: "新建链路：把多个节点按顺序串联成一个节点").disabled(!canEdit)
-            }
-            if chains.isEmpty {
-                Text("保存链路后，在策略组中选择使用，不会自动修改默认出口").font(DS.body).foregroundStyle(DS.ink3)
-            }
-            ForEach(chains, id: \.name) { chain in
-                VStack(alignment: .leading, spacing: 12) {
-                    AdaptiveToolbar(spacing: 12) {
-                        Text(chain.name).font(DS.bodyStrong).lineLimit(1)
-                        Text("\(chain.members.count) 跳").font(DS.body).foregroundStyle(DS.ink3)
-                        Spacer(minLength: 8)
-                        LatencyBadge(latency: core.latencyLookup.latency(chain.name), testing: core.isTesting(node: chain.name))
-                        Button("测试", systemImage: "gauge.with.dots.needle.33percent") { core.test(node: chain.name) }
-                            .glassButton().adaptiveAction("测试", help: "测试整条链路的延迟").disabled(!core.canTestNodes || core.isTesting(node: chain.name) || core.updatingProxyChain)
-                        Button("编辑", systemImage: "slider.horizontal.3") { editing = .library(core: core, group: chain) }.glassButton().adaptiveAction("编辑", help: "编辑链路节点及中转顺序").disabled(!canEdit)
-                        Button { removal = LibraryRemoval(item: .chain(chain.name), core: core) } label: { Label("删除", systemImage: "trash") }.glassButton().adaptiveAction("删除", help: "删除链路节点").disabled(!canEdit)
-                    }
-                    Text(chain.members.map(subscriptionNodeLabel).joined(separator: " → "))
-                        .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                    let references = ProxyChainChanges.references(to: chain.name, in: core.readConfig(), globalSelection: core.menuGlobalRoute.selected)
-                    Text(references.isEmpty ? "尚未被策略组引用" : "引用：" + references.joined(separator: "、"))
-                        .font(DS.body).foregroundStyle(DS.ink3).lineLimit(2)
-                }.padding(.vertical, 8)
-                if chain.name != chains.last?.name { Divider() }
-            }
-        }.card()
-        .task(id: "\(core.configPath)|\(core.updatingProxyChain)|\(core.reloading)") { refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
-        .sheet(item: $editing, onDismiss: refresh) { request in
-            ProxyChainEditor(group: request.group, path: request.path, snapshot: request.text, originalName: request.originalName, inLibrary: request.inLibrary)
-        }
-        .libraryRemoval($removal, removed: refresh)
-    }
-    private var canEdit: Bool { core.canChangeProfile && !core.updatingProxyChain }
-    private func refresh() { chains = StructuredConfig(core.nodeLibrary.read()).chainNodes.map(\.value) }
-}
-
 private struct ChainNodeChoice: Identifiable {
     let id: String
     let title: String

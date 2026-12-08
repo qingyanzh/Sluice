@@ -30,25 +30,6 @@ extension Core.State {
     }
 }
 
-/// The activity hero's state mark: the core as a glass power button. Running lights it green,
-/// stopped leaves it clear; starting, failing and a system proxy left pointing at a stopped core
-/// (`attention`) each have their own colour and symbol.
-struct StatusOrb: View {
-    let state: Core.State
-    /// Stopped, but something is wrong (the system proxy still points at Sluice).
-    var attention = false
-    private var color: Color { attention ? DS.warn : state.tone }
-    private var symbol: String {
-        if attention { return "exclamationmark" }
-        switch state {
-        case .running, .stopped: return "power"
-        case .starting: return "ellipsis"
-        case .failed: return "exclamationmark"
-        }
-    }
-    var body: some View { StateOrb(symbol: symbol, tone: color, pulsing: state == .running && !attention) }
-}
-
 /// The tier-1 state mark of a page's hero card (activity, egress guard, the desktop guard card),
 /// drawn as a Liquid Glass button: a disc of glass with a rim of light along its top-leading and
 /// bottom-trailing edges and a little light gathered at the bottom, as glass refracts it.
@@ -226,22 +207,6 @@ struct TogglePill: View {
     }
 }
 
-/// System Proxy and Enhanced Mode: the window's takeover switches, always at the far right.
-struct TakeoverPills: View {
-    @Environment(Core.self) private var core
-    var body: some View {
-        HStack(spacing: 8) {
-            TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                       warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }
-                .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
-                .guideAnchor(.systemProxy)
-            EnhancedModePill()
-        }
-        .fixedSize()
-    }
-}
-
 /// A page that declares the window toolbar itself (`PaneHeader(inToolbar:)`): the main window
 /// then adds none of its own items, so one declaration fixes the whole order.
 struct PageOwnsToolbar: PreferenceKey {
@@ -252,7 +217,7 @@ struct PageOwnsToolbar: PreferenceKey {
 private struct PillStyle: ViewModifier {
     let toolbar: Bool
     @ViewBuilder func body(content: Content) -> some View {
-        if toolbar, #available(macOS 26, *) { content } else { content.buttonStyle(SecondaryCapsuleStyle(compact: toolbar)) }
+        if toolbar { content } else { content.buttonStyle(SecondaryCapsuleStyle(compact: toolbar)) }
     }
 }
 
@@ -264,19 +229,6 @@ struct EnhancedModePill: View {
         }
         .disabled(!core.canRequestTakeover)
         .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
-    }
-}
-
-/// The core's state as one quiet line under the sidebar: a dot and a word. The window's
-/// toolbar already shows the takeover; this only says whether Sluice itself is running.
-struct SystemProxyButton: View {
-    @Environment(Core.self) var core
-    var body: some View {
-        Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {
-            Label(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", systemImage: core.displayedSystemProxyOn ? "power" : "network")
-        }
-        .disabled(!core.canRequestTakeover)
-        .actionHelp(core.displayedSystemProxyOn ? "关闭代理" : "开启系统代理", detail: core.displayedSystemProxyOn ? "关闭系统代理" : "开启系统代理，自动启动代理服务")
     }
 }
 
@@ -489,7 +441,7 @@ extension EnvironmentValues {
 }
 
 /// Page widths at which a toolbar item takes its wider form, one for each display mode (icons
-/// only; icons and names), measured in the running window (docs/design-system.md 9.1).
+/// only; icons and names), measured in the running window (docs/design-system.md 7.1).
 struct ToolbarFit {
     let iconsOnly: CGFloat
     let withText: CGFloat
@@ -607,22 +559,18 @@ struct GlassSegmented<T: Hashable>: View {
     @Environment(\.isEnabled) private var enabled
     @State private var hovered: T?
     var body: some View {
-        if #available(macOS 26, *) {
-            // The system's segmented control (HIG → Segmented controls): its own glass track,
-            // grey selection, height and 13 pt title, as Finder's view switcher.
-            Picker("", selection: $selection.animation(DS.slide)) {
-                ForEach(options, id: \.0) { value, title, icon in
-                    if let icon { Label(title, systemImage: icon).tag(value) } else { Text(title).tag(value) }
-                }
+        // The system's segmented control (HIG → Segmented controls): its own glass track,
+        // grey selection, height and 13 pt title, as Finder's view switcher.
+        Picker("", selection: $selection.animation(DS.slide)) {
+            ForEach(options, id: \.0) { value, title, icon in
+                if let icon { Label(title, systemImage: icon).tag(value) } else { Text(title).tag(value) }
             }
-            .pickerStyle(.segmented).labelsHidden()
-            // The chosen segment lifted on the grey track, as Finder's: in content the system
-            // fills it with the accent (the window's tint, or the system's; `.tint(nil)` keeps
-            // it), which the design rules out (docs/design-system.md 7). Checked on macOS 27.
-            .tint(Color(nsColor: .controlColor))
-        } else {
-            legacy
         }
+        .pickerStyle(.segmented).labelsHidden()
+        // The chosen segment lifted on the grey track, as Finder's: in content the system
+        // fills it with the accent (the window's tint, or the system's; `.tint(nil)` keeps
+        // it), which the design rules out (docs/design-system.md 6.4). Checked on macOS 27.
+        .tint(Color(nsColor: .controlColor))
     }
 
     private var legacy: some View {
@@ -699,7 +647,7 @@ extension View {
 
     @ViewBuilder
     fileprivate func rawGlass<S: Shape>(_ shape: S, tint: Color?, interactive: Bool, enabled: Bool, clear: Bool) -> some View {
-        if #available(macOS 26, *), enabled {
+        if enabled {
             // `clear` is the see-through variant, for surfaces on the glass window itself.
             let kind = clear ? Glass.clear : Glass.regular
             let base = tint.map { kind.tint($0) } ?? kind
@@ -707,11 +655,6 @@ extension View {
         } else {
             self
         }
-    }
-
-    /// Apple's clear Liquid Glass tinted with `tint` (a plain fill before macOS 26).
-    func solidSurface<S: Shape>(_ shape: S, tint: Color, interactive: Bool = false) -> some View {
-        modifier(SolidSurface(shape: shape, tint: tint, interactive: interactive))
     }
 
     /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
@@ -741,18 +684,9 @@ extension View {
     /// one that opens a menu.
     @ViewBuilder
     func glassMenu(prominent: Bool = false, toolbar: Bool = false) -> some View {
-        if #available(macOS 26, *) {
-            // The system's glass pull-down, with its own indicator (a menu ignores a primitive
-            // button style, so the system style is set on the menu itself).
-            systemGlassMenu(prominent ? .prominent : .standard, toolbar: toolbar)
-        } else {
-            // A custom button style draws no system indicator: the style adds the chevron itself.
-            Group {
-                if prominent { menuStyle(.button).buttonStyle(LegacyPrimaryCapsuleStyle(chevron: true)) }
-                else { menuStyle(.button).buttonStyle(LegacySecondaryCapsuleStyle(chevron: true)) }
-            }
-            .menuIndicator(.hidden).fixedSize()
-        }
+        // The system's glass pull-down, with its own indicator (a menu ignores a primitive
+        // button style, so the system style is set on the menu itself).
+        systemGlassMenu(prominent ? .prominent : .standard, toolbar: toolbar)
     }
 
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
@@ -778,11 +712,7 @@ extension View {
                                      @ViewBuilder content: @escaping () -> Content) -> some View {
         popover(isPresented: isPresented, arrowEdge: arrowEdge) {
             // macOS 26: the system's glass popover (HIG → Popovers); a solid sheet before.
-            if #available(macOS 26, *) {
-                content().environment(\.onCard, true)
-            } else {
-                content().presentationBackground(DS.sheet).environment(\.onCard, true)
-            }
+            content().environment(\.onCard, true)
         }
     }
 
@@ -792,11 +722,7 @@ extension View {
     /// A pull-down menu in the tinted style.
     @ViewBuilder
     func tintedMenu(compact: Bool = true) -> some View {
-        if #available(macOS 26, *) {
-            systemGlassMenu(.tinted)
-        } else {
-            menuStyle(.button).buttonStyle(LegacyTintedCapsuleStyle(compact: compact)).menuIndicator(.hidden).fixedSize()
-        }
+        systemGlassMenu(.tinted)
     }
 
     /// A grouped card inside a sheet or popover: the card colour and a hairline, no shadow, so
@@ -895,7 +821,6 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
         }
     }
 
-    static var titleAlone: Bool { if #available(macOS 26.1, *) { true } else { false } }
 
     /// Width left for the subtitle beside the title, the notice and the mode buttons.
     private var subtitleRoom: CGFloat {
@@ -908,15 +833,6 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(L(title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
                 .lineLimit(1).fixedSize()
-            // The subtitle takes only what the notice and the modes leave, and goes when that is
-            // too little: a toolbar item asking for more than fits is moved into an overflow menu.
-            // Finder's toolbar shows the title alone: from macOS 26.1 a page's state is in its
-            // conclusion or status line (docs/design-system.md 3).
-            if !Self.titleAlone, let subtitle, !subtitle.isEmpty, subtitleRoom >= 90 {
-                Text(subtitle).font(DS.body).monospacedDigit().foregroundStyle(DS.ink2)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: subtitleRoom, alignment: .leading)
-            }
         }
         // Lines up with the page content below (the gutter), not with the sidebar's edge.
         .padding(.leading, 20)
@@ -1181,11 +1097,9 @@ struct ResizablePane<Content: View>: View {
 extension View {
     /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
     @ViewBuilder func hidingSystemToolbarTitle() -> some View {
-        if #available(macOS 15, *) {
-            // The toolbar draws no band of its own: the page colour runs up behind the title,
-            // so the title bar and the page read as one surface.
-            toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else { self }
+        // The toolbar draws no band of its own: the page colour runs up behind the title,
+        // so the title bar and the page read as one surface.
+        toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 }
 
@@ -1195,7 +1109,6 @@ extension View {
 /// text, a `ToolbarSpacer` between items so no two share a capsule), then the window's notices
 /// and takeover switches, the enhanced mode last. The whole row in one place, so its order is
 /// fixed (docs/design-system.md 3, 6.1).
-@available(macOS 26.1, *)
 struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     let items: Items
     @Environment(Core.self) private var core
@@ -1211,7 +1124,7 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
                     // Identifiers of their own: while the pages swap, the main window's items and
                     // these are both in the toolbar for a moment, and one identifier twice is an
                     // AppKit exception.
-                    WindowToolbarTail(core: core, owner: "page", takeover: !SidebarTakeover.shown)
+                    WindowToolbarTail(core: core, owner: "page", takeover: false)
                 }
                 .preference(key: PageOwnsToolbar.self, value: true)
         } else {
@@ -1232,46 +1145,41 @@ struct MainWindowToolbar: ViewModifier {
     static let id = "main"
     let pageOwnsToolbar: Bool
     let commandSearch: Bool
-    /// The activity page keeps the takeover switches in its toolbar as well (user decision,
-    /// 2026-12-04); every other page has them only in the sidebar.
+    /// The activity page keeps the takeover switches in its toolbar as well; every other page
+    /// has them only in the sidebar.
     var takeover = false
     let openCommands: () -> Void
     /// Before macOS 26.1 (the toolbar visibility priority): the switches in one item, as before.
     let legacy: AnyView
     @Environment(Core.self) private var core
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26.1, *) {
-            content.toolbar(id: Self.id) {
-                if !pageOwnsToolbar {
-                    ToolbarSpacer(.flexible)
-                    // The activity page opens the panel, where the traffic is watched (3.3).
-                    if takeover {
-                        ToolbarItem(id: "window.panel", placement: .primaryAction) {
-                            Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
-                                .actionHelp("面板", detail: "在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R")
-                        }
-                        ToolbarSpacer(.fixed, placement: .primaryAction)
+        content.toolbar(id: Self.id) {
+            if !pageOwnsToolbar {
+                ToolbarSpacer(.flexible)
+                // The activity page opens the panel, where the traffic is watched (3.3).
+                if takeover {
+                    ToolbarItem(id: "window.panel", placement: .primaryAction) {
+                        Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
+                            .actionHelp("面板", detail: "在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R")
                     }
-                    if commandSearch {
-                        ToolbarItem(id: "commands", placement: .primaryAction) {
-                            Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
-                                .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
-                        }
-                        ToolbarSpacer(.fixed, placement: .primaryAction)
-                    }
-                    WindowToolbarTail(core: core, owner: "window", takeover: takeover || !SidebarTakeover.shown)
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
+                if commandSearch {
+                    ToolbarItem(id: "commands", placement: .primaryAction) {
+                        Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
+                            .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+                    }
+                    ToolbarSpacer(.fixed, placement: .primaryAction)
+                }
+                WindowToolbarTail(core: core, owner: "window", takeover: takeover)
             }
-        } else {
-            content.toolbar { if !pageOwnsToolbar { ToolbarItem(placement: .primaryAction) { legacy } } }
         }
     }
 }
 
 /// One toolbar item of a page, with the gap after it, so no two items share a capsule
-/// (docs/design-system.md 9.1). The content is the system's control: a `Label` button or menu,
+/// (docs/design-system.md 7.1). The content is the system's control: a `Label` button or menu,
 /// a segmented picker, a search field.
-@available(macOS 26.1, *)
 struct PageItem<Content: View>: CustomizableToolbarContent {
     let id: String
     let content: Content
@@ -1286,7 +1194,6 @@ struct PageItem<Content: View>: CustomizableToolbarContent {
 /// system's segmented control by name when there is room, else one menu. The two forms are two
 /// items with their own identifiers: an item whose content changes size in place is not laid
 /// out again by the toolbar.
-@available(macOS 26.1, *)
 struct PageChoice<Value: Hashable>: CustomizableToolbarContent {
     let id: String
     /// The name of the choice (its label in the menu form and under the icon).
@@ -1357,7 +1264,6 @@ struct SystemSearchField: NSViewRepresentable {
 
 /// The page's search: the system's search field as a toolbar item, shorter (another item) on a
 /// narrow page.
-@available(macOS 26.1, *)
 struct PageSearch: CustomizableToolbarContent {
     let id: String
     let prompt: String
@@ -1380,7 +1286,7 @@ struct PageSearch: CustomizableToolbarContent {
 
 /// A state that is on or off (follow the latest, pause updates, show a pane): a plain button,
 /// its symbol in the accent while on and in the text colour while off; never greyed like a
-/// disabled control, never a solid fill (docs/design-system.md 9.1).
+/// disabled control, never a solid fill (docs/design-system.md 7.1).
 struct PageStateButton: View {
     let title: String
     let symbol: String
@@ -1436,7 +1342,6 @@ struct ToolbarShowsTextReader: NSViewRepresentable {
 
 /// The window's own items, the same on every page: notices, then the takeover switches, the
 /// enhanced mode at the far right. Each its own capsule.
-@available(macOS 26.1, *)
 struct WindowToolbarTail: CustomizableToolbarContent {
     let core: Core
     /// Who declares them (`window` or `page`), part of each identifier.
@@ -1459,7 +1364,7 @@ struct WindowToolbarTail: CustomizableToolbarContent {
 }
 
 /// System Proxy as a toolbar switch: the system's toggle, filled with the accent when on (the
-/// takeover is the one solid accent the design keeps, docs/design-system.md 7), with the warning
+/// takeover is the one solid accent the design keeps, docs/design-system.md 6.4), with the warning
 /// colour when it is on but the core is not running.
 struct SystemProxyToolbarSwitch: View {
     @Environment(Core.self) private var core
@@ -1482,7 +1387,6 @@ struct SystemProxyToolbarSwitch: View {
 /// each, the system's switch on the right (the accent when on, the warning colour when the
 /// system proxy is on without a running core). They belong to the window, not to a page.
 struct SidebarTakeover: View {
-    static var shown: Bool { if #available(macOS 26.1, *) { true } else { false } }
     @Environment(Core.self) private var core
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1509,7 +1413,7 @@ struct SidebarTakeover: View {
     private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
                      set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 8) {
-            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-system.md 10.8):
+            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-system.md 6.1):
             // the names go to the hint colour, not only the mini switch.
             Image(systemName: icon).font(DS.body)
                 .foregroundStyle(enabled ? DS.ink.opacity(0.78) : DS.ink3).frame(width: 20, height: 20)
@@ -1555,11 +1459,7 @@ private struct WindowTitle<Item: View>: ViewModifier {
             content
                 .navigationTitle(title)
                 .toolbar {
-                    if #available(macOS 26, *) {
-                        ToolbarItem(placement: .navigation) { item }.sharedBackgroundVisibility(.hidden)
-                    } else {
-                        ToolbarItem(placement: .navigation) { item }
-                    }
+                    ToolbarItem(placement: .navigation) { item }.sharedBackgroundVisibility(.hidden)
                 }
         } else {
             content
@@ -1713,39 +1613,6 @@ struct LoadingRows: View {
                 }
             }
             .frame(height: rowHeight * CGFloat(rows))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L(label))
-    }
-}
-
-/// `LoadingRows` for pages of cards (the policy groups): quiet cards with a title bar and two
-/// lines, as many as a first screen holds.
-struct LoadingCards: View {
-    let label: String
-    var count = 6
-    var minimum: CGFloat = 260
-    var height: CGFloat = 112
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(L(label)).font(DS.body).foregroundStyle(DS.ink3)
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: DS.gap)], spacing: DS.gap) {
-                ForEach(0..<count, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 12) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 96, height: 10)
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(height: 8)
-                            .padding(.trailing, index % 2 == 0 ? 32 : 32)
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(DS.quotaTrack).frame(width: 140, height: 8)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(16).frame(height: height).frame(maxWidth: .infinity, alignment: .leading)
-                    .glass()
-                }
-            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L(label))

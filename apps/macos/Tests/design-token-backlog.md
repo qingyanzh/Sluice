@@ -7,10 +7,9 @@
 | --- | --- | --- | --- |
 | 判定色 | `AccountExtensionCard.swift` | 1 | 视图里判定 1：`AccountExtensionCard.body` |
 | 判定色 | `AccountManagementComponents.swift` | 3 | 视图里判定 3：`AccountRefreshButton.body`、`SavedAccountCard.body` |
-| 判定色 | `ActivityView.swift` | 1 | 视图里判定 1：`TrafficCard.routeShares` |
-| 判定色 | `AppEvents.swift` | 6 | 视图里判定 4、状态映射 2：`AppEventLevel.color`、`AppEventsButton.body`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
+| 判定色 | `AppEvents.swift` | 5 | `AppEventLevel.color`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
 | 判定色 | `ClaudeAccountsView.swift` | 2 | 提示与错误文字 2：`ClaudeAccountsView.body` |
-| 判定色 | `Components.swift` | 14 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StatusOrb.color`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
+| 判定色 | `Components.swift` | 13 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
 | 判定色 | `ConfigView.swift` | 5 | 视图里判定 4、提示与错误文字 1：`ConfigView.body`、`DotLabelStyle.drawHashMarksAndLabels`、`ConfigEditor.updateNSView` |
 | 判定色 | `DNSView.swift` | 2 | 视图里判定 2：`DNSCacheView.body` |
 | 判定色 | `DesignSystem.swift` | 1 | 视图里判定 1：`ErrorText.body` |
@@ -23,7 +22,6 @@
 | 判定色 | `GuardPrivacy.swift` | 3 | 状态映射 3：`GuardStatus.udpTone` |
 | 判定色 | `Guide.swift` | 4 | 视图里判定 3、用量与阈值 1：`GuideWindow.body`、`GuideWindow.card` |
 | 判定色 | `HTTPExchange.swift` | 1 | 视图里判定 1：`ScriptExecutionDetails.body` |
-| 判定色 | `IPInfoView.swift` | 1 | 视图里判定 1：`IPAddressTile.body` |
 | 判定色 | `LANDevices.swift` | 1 | 徽标 1：`LANDevicesSection.content` |
 | 判定色 | `License.swift` | 8 | 视图里判定 5、状态映射 3：`AccountSettingsCard.body`、`AccountSettingsCard.signedIn`、`AccountSettingsCard.badge`、`AccountSignInView.body` |
 | 判定色 | `MaintenanceSettingsView.swift` | 8 | 状态映射 4、视图里判定 2、徽标 2：`HelperSettingsCard.tone`、`DiagnosticsSettingsCard.body`、`DiagnosticsSettingsCard.fileLabel`、`CoreCapabilitiesCard.body` |
@@ -55,14 +53,13 @@
 | 判定色 | `Views.swift` | 1 | 提示与错误文字 1：`MainView.body` |
 | 强调色 | `AccountManagementComponents.swift` | 5 | 胶囊或徽标 3、其他 1、标签文字 1：`SavedAccountQuota.tint`、`SavedAccountCard.body` |
 | 强调色 | `ActivityOverview.swift` | 1 | 选中或开关 1：`RouteChoiceLink.body` |
-| 强调色 | `ActivityView.swift` | 1 | 圆点 1：`TrafficCard.routeShares` |
-| 强调色 | `AppEvents.swift` | 6 | 状态映射 1、选中或开关 1、胶囊或徽标 1、其他 1、圆点 1、原地文字按钮 1：`AppEventLevel.color`、`AppEventsButton.body`、`NoticeStrip.toolbarLabel`、`NoticeStrip.bell`、`NoticeStrip.message` |
+| 强调色 | `AppEvents.swift` | 4 | `AppEventLevel.color`、`NoticeStrip.toolbarLabel`、`NoticeStrip.bell`、`NoticeStrip.message` |
 | 强调色 | `AppPicker.swift` | 2 | 选中或开关 1、原地文字按钮 1：`PickerRow.body`、`AppPicker.body` |
 | 强调色 | `CommandPalette.swift` | 1 | 选中或开关 1：`CommandPalette.row` |
 | 强调色 | `Components.swift` | 11 | 选中或开关 7、胶囊或徽标 2、其他 2：`IconTile.tone`、`TogglePill.body`、`SearchField.body`、`GlassSegmented.legacy`、`ResizablePane.body`、`PageStateButton.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
 | 强调色 | `ConfigView.swift` | 2 | 其他 1、选中或开关 1：`ConfigEditor.updateNSView`、`ConfigPageProfileList.body` |
 | 强调色 | `RequestsTable.swift` | 2 | 选中或开关 2：`DashboardRequestsView.actions` |
-| 强调色 | `DesignSystem.swift` | 8 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`LegacyRoundIconStyle.makeBody`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
+| 强调色 | `DesignSystem.swift` | 4 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
 | 强调色 | `DesktopCards.swift` | 3 | 普通图标 1、其他 1、标签文字 1：`DesktopCardRoot.body`、`CardTag.tone`、`AccountList.row` |
 | 强调色 | `EgressGuardView.swift` | 12 | 选中或开关 6、原地文字按钮 3、胶囊或徽标 2、标签文字 1：`EgressGuardView.killSwitchBadge`、`EgressGuardView.card`、`BlockFeed.body`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.choice`、`EgressGuardEditor.coverageSection` |
 | 强调色 | `ExtensionsView.swift` | 1 | 普通图标 1：`AccountTool.icon` |

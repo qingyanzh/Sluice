@@ -241,7 +241,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func perform(_ id: Int, generation: UUID) {
         // The app may open a window: let it come forward.
-        if #available(macOS 14, *) { NSApp.yieldActivation(toApplicationWithBundleIdentifier: "dev.sluice.Sluice") }
+        NSApp.yieldActivation(toApplicationWithBundleIdentifier: "dev.sluice.Sluice")
         _ = send(.perform(id, generation: generation))
     }
 

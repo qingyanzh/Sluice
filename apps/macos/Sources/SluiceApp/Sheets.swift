@@ -3,7 +3,7 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-// Every dialog is built from these parts, so they read as one family (docs/design-system.md 12.3,
+// Every dialog is built from these parts, so they read as one family (docs/design-system.md 9.3,
 // "Dialogs"): `SheetHeader` on top, `SheetLabel` over each control, text on a `sheetWell()`
 // (`SheetField`, or any TextField with `.textFieldStyle(.sheet)`), choices in a `SheetPicker`
 // of the same height, and `SheetFooter` at the bottom. No native bordered fields or pop-ups.

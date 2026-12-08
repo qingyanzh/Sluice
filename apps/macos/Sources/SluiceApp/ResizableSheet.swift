@@ -14,8 +14,7 @@ extension View {
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
             .background(DS.sheet).environment(\.onCard, true)
         Group {
-            if #available(macOS 15.0, *) { content.presentationSizing(.fitted) }
-            else { content }
+            content.presentationSizing(.fitted)
         }
         .background(SheetResizeObserver(minimum: NSSize(width: minWidth ?? min(width, 480), height: minHeight)))
     }
@@ -53,7 +52,7 @@ private struct FittedSheet<Content: View>: View {
             .background(SheetHeightFollower(height: height) { limit in
                 if abs(maximumHeight - limit) > 0.5 { maximumHeight = limit }
             })
-        if #available(macOS 15.0, *) { sized.presentationSizing(.fitted) } else { sized }
+        sized.presentationSizing(.fitted)
     }
 }
 

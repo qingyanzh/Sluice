@@ -132,7 +132,7 @@
 - 第 3 节表：“网络是否可用”一行改为“网络路径（链路、认证、外网）及裁决 | 内核 `netstate` | `/v1/status` 的 `path` 与事件；后台工作经 `netstate::wait_ready`，应用经 `NetworkGate` | 内核不运行或旧内核时只有链路层，取 NWPath，标注系统报告；内核运行即以内核为准”。新增一行“当前出口是否可用 | `stats::quality` / Router，按需检测经 `services::Checker` | `path` 的出口层 | 停机时没有出口，不显示”。
 - 6.1 加一行：“网络结论只来自 netstate；判断网络的探测只经物理网卡直连；节点或目标的失败不推出网络不可用 | `netstate`、`path` 裁决 | 源码唯一来源检查、契约测试、实验室用例 | 规划”。
 - 7.2 “判定语义”一行改为“已收归：五层路径与裁决在内核，应用只显示，旧探测删除”（实现并验证后）。
-- `design-system.md` 9.4 状态表“断网或无法联网”拆成“断网 / 需要网页认证 / 外网不通 / 出口异常”，第 389 行的依据只在全部正常时写“已联网”。
+- `design-system.md` 7.4 状态表“断网或无法联网”拆成“断网 / 需要网页认证 / 外网不通 / 出口异常”，第 389 行的依据只在全部正常时写“已联网”。
 
 **副本**（实现时收成一处）
 
@@ -197,7 +197,7 @@
 
 | 页面与位置 | 现在读的 | 改成 |
 | --- | --- | --- |
-| ~~活动页结论 `ActivityOverview.swift:46、59、84-88`~~ 已做（2026-12-06，`ActivitySummary.make`） | — | `Facts.network` 存 `NetworkVerdictPresentation`；第 1–3 层结论用 `waitingLine`（与侧栏 `ProfileStatus` 同一函数，停机时“已停止 · 等待联网”），橙色，依据 `basis`；出口失败红色“出口异常”，依据写节点与原因；确认中结论“正在确认联网”（灰）；依据措辞按 `design-system.md` 9.4“依据用语”，层名与来源在悬停 |
+| ~~活动页结论 `ActivityOverview.swift:46、59、84-88`~~ 已做（2026-12-06，`ActivitySummary.make`） | — | `Facts.network` 存 `NetworkVerdictPresentation`；第 1–3 层结论用 `waitingLine`（与侧栏 `ProfileStatus` 同一函数，停机时“已停止 · 等待联网”），橙色，依据 `basis`；出口失败红色“出口异常”，依据写节点与原因；确认中结论“正在确认联网”（灰）；依据措辞按 `design-system.md` 7.4“依据用语”，层名与来源在悬停 |
 | ~~活动页依据 `ActivityOverview.swift:111`~~ 已做 | — | `basis`，“已联网，没有待处理的问题”只在全部正常时 |
 | ~~活动页信号块~~ 已删 | — | 信号块早已不在页面上（`activityNetworkSignal`、`Phase.signal` 与模型的 `signal` 是死代码，一并删除）；线路与出口组按裁决：第 1–3 层出口“—”加 `waitingTitle`、节点不着色，出口失败节点红色加原因（`ExitRouteCard`） |
 | ~~通知列表“当前”项 `AppEvents.swift:368-374`~~ 已做（2026-12-07，待用户看对比） | — | 条件 `networkDown`；标题 `title`；说明 `basis`；“重新检测”只在内核裁决且有链路时出现 |
@@ -222,7 +222,7 @@
 - 停机：没有内核时 `phase` 只是 NWPath 链路（连上即“网络可用”，断开即“网络已断开”，不再有等探测的“恢复中”），呈现模型标“系统报告，Sluice 未运行”。原先停机复位藏在探测循环里（`checkNetworkHealth` 发现内核不在才清读数），现在由 `Core.state` 离开 `.running` 时的唯一入口 `Core.coreLeftRunning` 清掉内核读数；因内核读数发出的网络通知在停机后撤下，不补“网络已恢复”（什么也没恢复，只是不再由 Sluice 判断）。“重新检测”没有内核时什么也不做（按钮本来只在链路正常而需要关注时出现，停机后不会出现）。后台闸门停机时不变：NWPath 加唤醒后 10 秒。
 - NWPath 后备的判断“内核在报告网络”收成 `Core.coreOwnsTheNetwork`，`SluiceApp.swift` 只读它。
 - 自动检查 `NetworkVerdictOwnerTests`（扫描 `apps/macos/Sources` 全部目标）：不出现网络健康类地址（generate_204、hotspot-detect、success.html、cp.cloudflare.com、www.gstatic.com、connectivitycheck 等）或名为网络探测、Reachability 的代码，只放过三处策略组测速地址（DIRECT 的 `directProbeURL`、新建分组默认值、编辑器占位，都是内核经节点测节点用的配置值）；`NWPathMonitor(` 全仓只在 `SluiceApp.swift` 一处；`corePath`、`coreConnectivity`、`CoreNetworkPath`、层报告与裁决字段只在 `API.swift`、`NetworkVerdictPresentation.swift`、`NetworkReading.swift`（原 NetworkHealth.swift） 出现（`Core.swift` 只许两行声明）。三条各临时放回旧写法（探测类型与地址、第二个 `NWPathMonitor`、`SluiceApp.swift` 原来的 `coreConnectivity != nil`）均报错。
-- 偏离：设计写阶段 3 删 `NetworkHealth.title` 与 `Phase`，但页面仍读它们（2b 随界面迁移逐页改），本阶段不改页面文件，所以保留；2b 最后一页改完时删。`design-system.md` 9.4 状态表同样随 2b 改。
+- 偏离：设计写阶段 3 删 `NetworkHealth.title` 与 `Phase`，但页面仍读它们（2b 随界面迁移逐页改），本阶段不改页面文件，所以保留；2b 最后一页改完时删。`design-system.md` 7.4 状态表同样随 2b 改。
 
 ### 认证网络与系统 DNS（2026-12-05，L3）
 
@@ -780,7 +780,7 @@
   - 日志只是日志：`appendLog` 不再生成事件，内核日志行也不再被解析成提示。状态事件（内核启动、代理服务端口、网络变化、断网保护开关）在发生处直接发。
   - 应用与 Helper 之间仍是字符串 RPC，会留下网络改动的回复（恢复原网络设置失败、内核 SIGKILL 后未退出）由 `SluiceHelperShared.HelperReply` 的常量写出和识别，`APIError(helperReply:)` 转成 `network.restore_failed`；接管回滚未完成（`TakeoverTransition`）直接带这个问题。增强模式预检的地址冲突带 `tun.conflict`；`SystemProxyPreferencesBusy` 对应 `app.system_busy`。
   - 只有文字的错误（旧状态字段、表单检查）经 `NoticeCatalog.explain`：有 `@problem` 行按代码写；应用自己写给人看的中文保留第一行；其余一律“操作未完成”加原文。诊断包的事件带代码（`key`）和恢复时间，兜底出现的错误能从这里补进目录。
-- **文案规范**见 `design-system.md` 第 11.1 节。`NoticeCatalogTests` 检查每个代码都有条目、每条文案符合规范（标题长度、不加句号、禁用词、说明一句不超过 40 字），并覆盖本次的 GLaDOS 案例（订阅返回只有占位内容：标题“订阅「测试」未返回可用节点”，说明“已沿用 11月26日 的缓存，订阅链接可能已失效”，按钮“编辑订阅”）。
+- **文案规范**见 `design-system.md` 第 8.1 节。`NoticeCatalogTests` 检查每个代码都有条目、每条文案符合规范（标题长度、不加句号、禁用词、说明一句不超过 40 字），并覆盖本次的 GLaDOS 案例（订阅返回只有占位内容：标题“订阅「测试」未返回可用节点”，说明“已沿用 11月26日 的缓存，订阅链接可能已失效”，按钮“编辑订阅”）。
 
 ### JavaScript 脚本
 
@@ -853,7 +853,7 @@
 
 ### K4 连接失败代码（L2）
 
-- **证据**：`dispatch_with` 仅写 notes，`connect_decided`、UDP 准备及已建立流的错误没有统一结构化结果；应用不能解析错误文字。当前 `design-system.md` 9.4 没有 K4 条目，本项依据用户明确要求。
+- **证据**：`dispatch_with` 仅写 notes，`connect_decided`、UDP 准备及已建立流的错误没有统一结构化结果；应用不能解析错误文字。当前 `design-system.md` 7.4 没有 K4 条目，本项依据用户明确要求。
 - **所有者与副本**：新增内核 `connection_failure`，独立 `resources/connection-failure-codes.txt` 固定名称并校验；不扩充问题板 `Code`，因此原 `problem-codes.txt` 与应用 NoticeCatalog 三方契约不变。`Traffic` 共享最终失败，API 只读。
 - **规则**：字段成对出现；成功（含重试后成功）、REJECT、正常 EOF、主动关闭不标失败；错误在发生处携带类型/阶段，绝不检查文字。DIRECT/命名直连归 target；代理建立期间默认 node，只有协议明确报告目标失败才归 target。relay 中间跳的目标错误归 node，最后一跳归 target。
 - **状态表**：TCP 拒绝/不可达→refused/unreachable；解析出错→dns；握手关闭/非法回复→handshake；认证拒绝→authentication；超时→timeout；TLS 失败→tls；明确代理目标拒绝/不可达→target 对应代码；其余→failed。代理的未知远端错误保留 node，不能凭文字细分；透明 TLS 无法观察目标 TLS。失败记录在结束后保留，重试成功清空，已有字段语义不变。

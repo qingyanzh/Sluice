@@ -25,8 +25,7 @@ struct ConfigView: View {
     private var textShown: Bool { showText || draft.text != draft.saved || draft.changedOnDisk }
 
     /// 概况 / 配置文本, the profile list on a narrow window, 新建配置 and the occasional actions,
-    /// as Finder's toolbar items (docs/design-system.md 9.3).
-    @available(macOS 26.1, *)
+    /// as Finder's toolbar items (docs/design-system.md 7.3).
     @ToolbarContentBuilder private func toolbarItems(narrow: Bool) -> some CustomizableToolbarContent {
         PageChoice(id: "profile.view", title: "显示", options: [(false, "概况"), (true, "配置文本")],
                    selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
@@ -68,45 +67,10 @@ struct ConfigView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 let name = URL(fileURLWithPath: core.configPath).lastPathComponent
-                if #available(macOS 26.1, *) {
-                    // The title alone; the view switch and the actions are toolbar items, as
-                    // Finder's. Unsaved edits always show the text and its own status line.
-                    PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
-                        .modifier(PageToolbar(items: toolbarItems(narrow: geometry.size.width < 940)))
-                } else {
-                PaneHeader(title: "配置", subtitle: draft.text == draft.saved ? "\(name) · 已保存" : "\(name) · 有未保存的修改") {
-                    GlassSegmented(options: [(false, "概况", nil), (true, "配置文本", nil)],
-                                   selection: Binding(get: { textShown }, set: { showText = $0 }))
-                        .frame(width: 200)
-                        .disabled(draft.text != draft.saved || draft.changedOnDisk)
-                    // The profile list, in a popover, when the window is too narrow for its column.
-                    if geometry.size.width < 940 {
-                        Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }.glassButton()
-                            .solidPopover(isPresented: $managingProfiles) {
-                                ConfigPageProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
-                                                  edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
-                                                  detach: { managingProfiles = false; pendingDetach = $0 })
-                                    .frame(width: 280, height: 420).padding(12)
-                            }
-                    }
-                } trailing: {
-                    // One main action; the occasional ones (files, versions, bundles) share one menu.
-                    Menu {
-                        Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
-                        Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
-                        Divider()
-                        Button("导出配置包…", systemImage: "square.and.arrow.up") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }
-                        Button("从配置包恢复…", systemImage: "square.and.arrow.down") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }
-                        Divider()
-                        Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
-                    } label: { Image(systemName: "ellipsis") }
-                        .roundMenu().disabled(draft.busy)
-                        .actionHelp("更多", detail: "在 Finder 中显示、历史版本、配置包与刷新配置列表")
-                    Button { creatingProfile = true } label: { Label("新建配置", systemImage: "plus") }
-                        .glassButton(prominent: true).disabled(draft.busy)
-                        .appHelp("新建智能配置或自定义配置")
-                }
-                }
+                // The title alone; the view switch and the actions are toolbar items, as
+                // Finder's. Unsaved edits always show the text and its own status line.
+                PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
+                    .modifier(PageToolbar(items: toolbarItems(narrow: geometry.size.width < 940)))
                 if draft.changedOnDisk {
                     Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
                         Button("拷贝草稿") { copyText(draft.text) }.glassButton()

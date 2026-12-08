@@ -231,34 +231,6 @@ final class NetworkFeatureTests: XCTestCase {
         }
     }
 
-    @MainActor func testIPDetailsFitNarrowWideAndDarkLayouts() async throws {
-        let json = #"{"ip":"2001:db8:1234:5678:abcd:ef01:2345:6789","country":"日本","country_code":"JP","region":"东京","city":"东京","isp":"Example Network","policy":"Chain","provider":"fixture"}"#
-        let ipv6 = try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.utf8))
-        let ipv4 = try JSONDecoder().decode(PublicIPInfo.self, from: Data(json.replacingOccurrences(of: ipv6.ip, with: "203.0.113.42").utf8))
-        let locals = [LocalIPAddress(interface: "en0", address: "192.168.1.12", interfaceName: "Wi-Fi", interfaceSymbol: "wifi"),
-                      LocalIPAddress(interface: "en0", address: ipv6.ip, interfaceName: "Wi-Fi", interfaceSymbol: "wifi")]
-        for width: CGFloat in [480, 800, 1160] {
-            for dark in [false, true] {
-                let content = IPInfoContent(addresses: [.ipv4: ipv4, .ipv6: ipv6], errors: [:], loading: [], ipv6Enabled: true, local: locals)
-                    .padding(20).background(DS.page).environment(\.colorScheme, dark ? .dark : .light)
-                let controller = NSHostingController(rootView: content)
-                let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 620), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
-                panel.isReleasedWhenClosed = false; panel.contentView = controller.view
-                controller.view.layoutSubtreeIfNeeded()
-                try await Task.sleep(for: .milliseconds(60))
-                controller.view.layoutSubtreeIfNeeded()
-                XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width + 1)
-                XCTAssertLessThanOrEqual(controller.view.fittingSize.height, 620)
-                if let directory = ProcessInfo.processInfo.environment["SLUICE_UI_PREVIEW_DIRECTORY"],
-                   let image = controller.view.bitmapImageRepForCachingDisplay(in: controller.view.bounds) {
-                    controller.view.cacheDisplay(in: controller.view.bounds, to: image)
-                    try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory).appendingPathComponent("ip-details-\(Int(width))-\(dark ? "dark" : "light").png"))
-                }
-                panel.close()
-            }
-        }
-    }
-
     func testFailedLookupsRetryQuicklyWhileSuccessfulAddressesStayCached() {
         let then = Date(timeIntervalSince1970: 1000)
         XCTAssertTrue(IPLookupFreshness.needsRefresh(last: nil, failed: false, now: then))

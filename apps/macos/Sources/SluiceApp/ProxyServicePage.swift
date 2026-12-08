@@ -80,7 +80,7 @@ struct ProxyServicePage: View {
                 }
                 if lan.allowLan { LANDevicesSection() }
                 PageFootnote(text: String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
-                if #available(macOS 26.1, *), dirty {
+                if dirty {
                     HStack {
                         Spacer()
                         Button(L("还原")) { load() }.glassButton().disabled(busy)
@@ -93,23 +93,8 @@ struct ProxyServicePage: View {
             .pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-                PaneHeader(title: Pane.service.title, subtitle: Pane.service.subtitle) {
-                    EmptyView()
-                } trailing: {
-                    if dirty {
-                        Button(L("还原")) { load() }.glassButton().disabled(busy)
-                        Button(busy ? L("正在保存…") : L("保存")) { save() }.glassButton(prominent: true)
-                            .disabled(busy || lan.problem != nil || portProblem != nil)
-                    }
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
-                        Label(L("显示配置文件"), systemImage: "doc.text.magnifyingglass")
-                    }.glassButton().appHelp(core.configPath)
-                }
-            }
+            PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .disabled(!core.canChangeProfile && !busy)
         .onAppear(perform: load)
@@ -117,7 +102,6 @@ struct ProxyServicePage: View {
         .onChange(of: core.summary.httpListen) { if !dirty { load() } }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("service.reveal") {
             Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {

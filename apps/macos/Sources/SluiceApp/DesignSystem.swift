@@ -410,14 +410,6 @@ struct CardSurface: ViewModifier {
     }
 }
 
-/// A solid surface in `tint` (the name is kept for the call sites).
-struct SolidSurface<S: Shape>: ViewModifier {
-    let shape: S
-    let tint: Color
-    var interactive = false
-    func body(content: Content) -> some View { content.background(tint, in: shape) }
-}
-
 /// Any solid surface: panel, thumb, bar.
 struct SurfaceFill<S: Shape>: ViewModifier {
     let color: Color
@@ -558,7 +550,7 @@ struct EmptyState: View {
             }
             if action != nil || secondary != nil {
                 HStack(spacing: 8) {
-                    // A secondary button: an empty state never carries a solid accent (docs/design-system.md 7).
+                    // A secondary button: an empty state never carries a solid accent (docs/design-system.md 6.4).
                     if let action { Button(action.0, action: action.1).glassButton() }
                     if let secondary { Button(secondary.0, action: secondary.1).glassButton() }
                 }
@@ -574,35 +566,6 @@ struct EmptyState: View {
 // A button style's own `@State` and `@Environment` are installed only when the style is
 // handed straight to `.buttonStyle`. Wrapped (`AnyButtonStyle`) or not, the styles below keep
 // them in a body view instead, so hover and the disabled look work wherever they are used.
-
-/// A 30 pt round icon button: the accent gradient when it starts something, otherwise the
-/// context's glass control surface (`controlSurface`).
-struct LegacyRoundIconStyle: ButtonStyle {
-    var prominent = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, prominent: prominent) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let prominent: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            configuration.label
-                .font(DS.captionStrong)
-                .foregroundStyle(prominent ? Color.white : DS.ink2)
-                .frame(width: 30, height: 30)
-                .background(prominent ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.clear), in: Circle())
-                .modifier(RoundIconSurface(prominent: prominent, hovering: hovering && enabled))
-                .opacity(enabled ? 1 : 0.45)
-                // One press feedback everywhere: 97 % and a slight fade; hover changes only the tone.
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-                .animation(DS.highlight, value: hovering)
-                .onHover { pointer = $0 }
-        }
-    }
-}
 
 /// The "more" (…) menu beside a card's buttons: a bare symbol at rest, so it does not compete
 /// with the buttons next to it; a small glass capsule appears under it only on hover.
@@ -760,146 +723,6 @@ struct InlineLinkStyle: ButtonStyle {
     }
 }
 
-/// The one filled button: a soft accent capsule with white text.
-struct LegacyPrimaryCapsuleStyle: ButtonStyle {
-    /// The page's main action (start/stop on the home page) is one size up.
-    var large = false
-    /// Stretch to the container's width (a form's main action).
-    var fill = false
-    /// A pull-down (`glassMenu`): a small chevron after the title says it opens a menu.
-    var chevron = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, fill: fill, chevron: chevron) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let large: Bool
-        let fill: Bool
-        let chevron: Bool
-        @Environment(\.isEnabled) private var enabled
-        @Environment(\.onHero) private var onHero
-        @Environment(\.colorScheme) private var scheme
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            HStack(spacing: 5) {
-                configuration.label
-                if chevron {
-                    Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.bold).foregroundStyle(Color.white.opacity(0.85))
-                        .accessibilityHidden(true)
-                }
-            }
-                .font(large ? DS.bodyStrong : DS.bodyStrong)
-                .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-                .foregroundStyle(onHero ? Color.black.opacity(0.85) : .white)
-                .padding(.horizontal, large ? 14 : 12).padding(.vertical, 3)
-                .frame(maxWidth: fill ? .infinity : nil, minHeight: large ? DS.legacyLargeControlHeight : DS.legacyControlHeight)
-                .background {
-                    let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-                    // A lit gradient with a bright top edge; the glow below says "this is the action".
-                    // On a vivid hero card the main action is solid white, as on iOS cards.
-                    shape.fill(onHero ? AnyShapeStyle(Color.white.opacity(0.94)) : AnyShapeStyle(DS.accentGradient))
-                        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.04)],
-                                                                   startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                        .opacity(enabled ? 1 : 0.4)
-                        // A tight contact shadow under the lens, not a glow around it; it lengthens a
-                        // little under the pointer.
-                        .shadow(color: DS.accentSolid.opacity(enabled && !InterfaceTheme.matte(scheme) ? (hovering ? 0.30 : 0.20) : 0), radius: hovering ? 5 : 2.5, y: hovering ? 2.5 : 1.5)
-                }
-                // The same look under clear Liquid Glass: its rim light and press response.
-                .glassSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: enabled, clear: true)
-                .brightness(hovering && enabled ? 0.07 : 0)
-                .animation(DS.highlight, value: hovering)
-                .onHover { pointer = $0 }
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-        }
-    }
-}
-
-/// The secondary button: surface fill, a visible border and full-strength text, so it
-/// reads as clickable next to helper text. Disabled is clearly faded (say why in `.help`).
-struct LegacySecondaryCapsuleStyle: ButtonStyle {
-    var large = false
-    /// Toolbar status buttons share this style at the compact control height.
-    var compact = false
-    /// Stretch to the container's width (dialog actions).
-    var fill = false
-    /// A pull-down (`glassMenu`): a small chevron after the title says it opens a menu.
-    var chevron = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, large: large, compact: compact, fill: fill, chevron: chevron) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let large: Bool
-        let compact: Bool
-        let fill: Bool
-        let chevron: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-            HStack(spacing: 5) {
-                configuration.label
-                if chevron {
-                    Image(systemName: "chevron.down").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink2)
-                        .accessibilityHidden(true)
-                }
-            }
-                .font(large ? DS.bodyStrong : DS.bodyStrong)
-                .lineLimit(1).fixedSize(horizontal: !fill, vertical: true)
-                .foregroundStyle(DS.ink)
-                .padding(.horizontal, compact ? 10 : large ? 18 : 14).padding(.vertical, compact ? 0 : 4)
-                .frame(maxWidth: fill ? .infinity : nil,
-                       minHeight: compact ? DS.legacyCompactControlHeight : large ? DS.legacyLargeControlHeight : DS.legacyControlHeight)
-                // One shared fill, rim and clear glass for regular and toolbar buttons.
-                // Keep the glass and hover shadow behind the label so its colour stays crisp.
-                .background {
-                    Color.clear.controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
-                        .shadow(color: .black.opacity(hovering && enabled ? 0.11 : 0), radius: 6, y: 2)
-                }
-                .contentShape(shape)
-                .animation(DS.highlight, value: hovering)
-                .opacity(enabled ? 1 : 0.55)
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-                .onHover { pointer = $0 }
-        }
-    }
-}
-
-/// Between primary and secondary: an accent-coloured action that is not the one main action
-/// (several may share a card, such as "Switch" for each account). Accent text on a soft
-/// accent wash with an accent hairline; the wash deepens on hover.
-struct LegacyTintedCapsuleStyle: ButtonStyle {
-    var compact = true
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, compact: compact) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let compact: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-            configuration.label
-                .font(DS.bodyStrong)
-                .lineLimit(1).fixedSize()
-                .foregroundStyle(enabled ? DS.accent : DS.ink3)
-                .padding(.horizontal, 12)
-                .frame(minHeight: compact ? DS.legacyCompactControlHeight : DS.legacyControlHeight)
-                // The context's glass control surface with accent words: no blue wash.
-                .controlSurface(shape, interactive: enabled, lifted: hovering && enabled)
-                .contentShape(shape)
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-                .animation(DS.highlight, value: hovering)
-                .onHover { pointer = $0 }
-        }
-    }
-}
-
 /// The one status chip used everywhere: a dot and a short label in a tinted capsule.
 /// Every state carries its colour in the words, a light wash and a faint rim of the same
 /// hue (green working, blue proxy or active, violet licence, orange attention, red failure),
@@ -950,16 +773,6 @@ extension View {
         overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 
-    /// An icon tile or small badge-shaped surface: Liquid Glass (a hairline before macOS 26).
-    @ViewBuilder
-    func glassTile<S: InsettableShape>(in shape: S) -> some View {
-        if #available(macOS 26, *) {
-            background { Color.clear.glassEffect(.clear, in: shape) }
-        } else {
-            quietPanel(in: shape)
-        }
-    }
-
     /// The hovered or selected row of a list: lifted as a white sheet with a hairline and a
     /// soft shadow (glass on white reads grey); a selected row also gets an accent edge.
     /// Nothing at rest. The row itself never changes identity, so its state survives hovering.
@@ -985,45 +798,13 @@ private struct ControlSurface<S: InsettableShape>: ViewModifier {
     @Environment(\.onHero) private var onHero
     @Environment(\.colorScheme) private var scheme
     func body(content: Content) -> some View {
-        if #available(macOS 26, *) {
-            // The system's own Liquid Glass, as Finder's toolbar groups and search field: a
-            // capsule (a circle when square) with no fill or stroke of ours, in light and dark.
-            // Hover lifts the glass a little, as the system's glass buttons do.
-            content.background {
-                Color.clear.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: Capsule())
-                    .brightness(lifted ? 0.03 : 0)
-            }
-        } else if onHero {
-            // On a vivid hero card: white glass, so a control belongs to the gradient under it.
-            content
-                .background(Color.white.opacity(lifted ? 0.26 : 0.16), in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75))
-        } else {
-            plain(content)
+        // The system's own Liquid Glass, as Finder's toolbar groups and search field: a
+        // capsule (a circle when square) with no fill or stroke of ours, in light and dark.
+        // Hover lifts the glass a little, as the system's glass buttons do.
+        content.background {
+            Color.clear.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: Capsule())
+                .brightness(lifted ? 0.03 : 0)
         }
-    }
-
-    @ViewBuilder private func plain(_ content: Content) -> some View {
-        if InterfaceTheme.matte(scheme) {
-            // Aurora dark: a matte fill, no rim and no glass, as controls on iOS dark cards.
-            // Lifted under the pointer: the stronger well and a faint light edge, which on a dark
-            // card is what the eye reads as "raised" (a shadow does not show on near-black).
-            // A faint light edge at rest too: on a tinted surface (a notice) the fill alone matched
-            // the background and the button read as plain words.
-            content.background(lifted ? DS.wellStrong : DS.controlFill(onCard: onCard), in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(lifted ? 0.14 : 0.07), lineWidth: 1))
-        } else {
-            glassy(content)
-        }
-    }
-
-    private func glassy(_ content: Content) -> some View {
-        // Exactly the secondary button's surface (`SecondaryCapsuleStyle`): the same fill, the
-        // same 1 pt edge and the same glass, so every glass control on one background matches.
-        content
-            .solidSurface(shape, tint: lifted ? DS.controlRaised(onCard: onCard) : DS.controlFill(onCard: onCard), interactive: interactive)
-            .overlay(shape.strokeBorder(lifted ? Color.primary.opacity(0.26) : DS.stroke, lineWidth: 1))
-            .glassSurface(shape, interactive: interactive, clear: true)
     }
 }
 
@@ -1078,26 +859,5 @@ extension View {
     /// (`rowHighlight` fades it) instead of springing in one list and snapping in the next.
     func pressFeedback(_ pressed: Bool, scale: CGFloat = 0.97, fade: Double = 1) -> some View {
         animation(DS.spring) { $0.scaleEffect(pressed ? scale : 1).opacity(pressed ? fade : 1) }
-    }
-}
-
-/// A round icon button's surface: the accent gradient when prominent, otherwise the context's
-/// glass control surface, lifted under the pointer.
-private struct RoundIconSurface: ViewModifier {
-    let prominent: Bool
-    let hovering: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if prominent { content } else { content.controlSurface(Circle(), lifted: hovering) }
-    }
-}
-
-/// The selected tab or segment of a hand-made strip: the context's selection tone
-/// (`DS.selectionFill`) with a faint shadow, as in `GlassSegmented`.
-struct SelectionFill<S: Shape>: View {
-    let shape: S
-    @Environment(\.onCard) private var onCard
-    var body: some View {
-        shape.fill(DS.selectionFill(onCard: onCard))
-            .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
     }
 }

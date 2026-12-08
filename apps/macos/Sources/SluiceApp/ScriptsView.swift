@@ -14,7 +14,7 @@ struct ScriptsView: View {
         core.scriptStatus.filter { filter.isEmpty || [$0.name, $0.type, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
     }
     private var flat: Bool {
-        if #available(macOS 26.1, *) { true } else { false }
+        true
     }
     var body: some View {
         ScrollView {
@@ -63,26 +63,13 @@ struct ScriptsView: View {
             }.padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-                PaneHeader(title: Pane.scripts.title, subtitle: Pane.scripts.subtitle) {
-                    HStack { SearchField(prompt: L("搜索脚本"), text: $filter, width: 180) }
-                } trailing: {
-                    Toggle("脚本", isOn: Binding(get: { enabled }, set: { on in
-                        enabled = on; busy = true
-                        Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
-                    })).toggleStyle(.switch).controlSize(.small).tint(DS.accent).disabled(busy || !core.canChangeProfile)
-                    Button { Task { await refresh() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }.glassButton().disabled(busy)
-                }
-            }
+            PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
         .onPageVisibility { active in if active { Task { await refresh() } } }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("scripts.enabled") {
             PageStateButton(title: "启用脚本", symbol: "scroll", on: enabled, help: "启用或停用当前配置的全部脚本") {

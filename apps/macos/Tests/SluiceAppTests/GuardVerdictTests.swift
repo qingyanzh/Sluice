@@ -3,7 +3,7 @@ import XCTest
 
 /// The guard page reads the owner's network verdict (`Core.networkVerdict`): only layers 1–3
 /// hold unverified connections and the verdict names which one; a failed exit or a verdict being
-/// confirmed leaves the guard's own state (docs/design-system.md 9.4).
+/// confirmed leaves the guard's own state (docs/design-system.md 7.4).
 @MainActor final class GuardVerdictTests: XCTestCase {
     private func verdict(_ conclusion: NetworkVerdictPresentation.Conclusion) -> NetworkVerdictPresentation {
         .init(conclusion: conclusion, origin: .core, evidence: [], exitNode: conclusion == .exitFailed ? "HK 01" : nil, exitReason: nil)

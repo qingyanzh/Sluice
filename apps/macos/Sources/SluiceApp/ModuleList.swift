@@ -227,7 +227,7 @@ struct ModulesView: View {
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
     private var flat: Bool {
-        if #available(macOS 26.1, *) { true } else { false }
+        true
     }
 
     var body: some View {
@@ -266,19 +266,8 @@ struct ModulesView: View {
         }
         .disabled(busy)
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-                PaneHeader(title: Pane.modules.title, subtitle: Pane.modules.subtitle) {
-                    EmptyView()
-                } trailing: {
-                    Button { Task { await core.refreshModules() } } label: { Label(L("刷新"), systemImage: "arrow.clockwise") }
-                        .glassButton().adaptiveAction(L("刷新"), help: L("重新读取模块，远程模块按更新间隔下载"))
-                    Button { adding = true } label: { Label(L("添加模块"), systemImage: "plus") }
-                        .glassButton().adaptiveAction(L("添加模块"), help: L("从文件或地址添加 .sgmodule 模块")).disabled(!core.canChangeProfile)
-                }
-            }
+            PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
         .sheet(item: $editing) { entry in
@@ -294,7 +283,6 @@ struct ModulesView: View {
         }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("modules.refresh") {
             Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }

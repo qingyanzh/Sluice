@@ -162,7 +162,7 @@ struct NodesView: View {
     /// before a name is cut (6.7 1).
     @State private var nameWidth: CGFloat = 200
 
-    private var finderStyle: Bool { if #available(macOS 26.1, *) { true } else { false } }
+    private var finderStyle: Bool { true }
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
@@ -251,7 +251,6 @@ struct NodesView: View {
         return styled(menu, toolbar: toolbar, indicator: false)
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private func toolbarItems(_ all: [NodeRecord], regions: [NodeRegionFilter.Region], activeRegion: String?) -> some CustomizableToolbarContent {
         PageItem("nodes.source") {
             sourceMenu(toolbar: true)
@@ -317,25 +316,10 @@ struct NodesView: View {
             }
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                // The title alone; source, filter, actions and search are the window's toolbar
-                // items, as Finder's (docs/design-system.md 9.3).
-                PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
-            } else {
-                PaneHeader(title: "节点", subtitle: Pane.nodes.subtitle) {
-                    SearchField(prompt: "名称、协议或服务器", text: $search, width: 160)
-                } trailing: {
-                    HStack(spacing: 8) {
-                        sourceMenu(toolbar: false)
-                        filterMenu(regions: regions, activeRegion: activeRegion, toolbar: false)
-                        testAllButton(allRecords).glassButton()
-                        addMenu(toolbar: false)
-                        moreMenu(allRecords, toolbar: false)
-                    }
-                    .fixedSize()
-                }
-            }
+            // The title alone; source, filter, actions and search are the window's toolbar
+            // items, as Finder's (docs/design-system.md 7.3).
+            PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
         }
         .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
@@ -399,7 +383,7 @@ struct NodesView: View {
 
     // MARK: table
 
-    /// The columns and the order they give way (design-system.md 9.2, 9.3): the server first,
+    /// The columns and the order they give way (design-system.md 7.2, 9.3): the server first,
     /// then the region, then the protocol; the name and the latency never hide. The name's ideal
     /// is the longest name shown, so a long name sends the other columns away before it is cut.
     private var columns: TableColumnFit {
@@ -578,7 +562,7 @@ struct NodesView: View {
     }
 
     /// The status line, as Activity Monitor's: the count and the exceptions on the right, what is
-    /// going on (testing, reading, a failed read) on the left (design-system.md 9.2 5).
+    /// going on (testing, reading, a failed read) on the left (design-system.md 7.2 5).
     private func footer(rows: [NodeRow], total: Int) -> some View {
         let counts = NodeVerdicts(rows.map { $0.record.isSubscription ? nil : $0.latency })
         var shown = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")

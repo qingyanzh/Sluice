@@ -21,23 +21,13 @@ struct DNSSettingsView: View {
             }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-            PaneHeader(title: Pane.dns.title, subtitle: Pane.dns.subtitle) {
-                EmptyView()
-            } trailing: {
-                Button { showCache() } label: { Label(L("DNS 缓存"), systemImage: "list.bullet.rectangle") }
-                    .glassButton().appHelp(L("在面板的 DNS 视图里查看和清空内核的 DNS 缓存"))
-            }
-            }
+            PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }
     }
-    /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 9.3).
-    @available(macOS 26.1, *)
+    /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 7.3).
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("dns.cache") {
             Button { showCache() } label: { Label(LocalizedStringKey(AppCommand.panelView(.dns).title), systemImage: "list.bullet.rectangle") }

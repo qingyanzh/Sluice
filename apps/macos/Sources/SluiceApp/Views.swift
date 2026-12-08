@@ -115,7 +115,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 
 /// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
 /// 3.1): the system gives keyboard navigation, the collapsible 高级 group and accessibility; the
-/// rows and the selection keep the look the user kept (2f16c95, design-system.md 7). The profile
+/// rows and the selection keep their own look (design-system.md 3.1). The profile
 /// switcher above and the takeover switches and settings below stay put while the list scrolls.
 struct Sidebar: View {
     @Environment(\.openWindow) private var openWindow
@@ -152,11 +152,9 @@ struct Sidebar: View {
                 if let new, Pane.advanced.contains(new), !advancedExpanded { advancedExpanded = true }
             }
             // The takeover switches belong to the whole window: at the foot of the sidebar, the
-            // same place on every page (docs/design-system.md 3, user decision 2026-12-04).
-            if SidebarTakeover.shown {
-                Divider().opacity(0.5).padding(.horizontal, 16)
-                SidebarTakeover()
-            }
+            // same place on every page (docs/design-system.md 3).
+            Divider().opacity(0.5).padding(.horizontal, 16)
+            SidebarTakeover()
             // The pages scroll above; settings below stay put, set off by a hairline.
             Divider().opacity(0.5).padding(.horizontal, 16)
             VStack(spacing: 2) {
@@ -340,7 +338,7 @@ struct SidebarTableHighlight: NSViewRepresentable {
 /// The selected row of a sidebar, in the main window and the settings window alike: a soft lift
 /// (frosted in dark mode) with a short accent marker on its leading edge. The marker turns grey
 /// while the window is in the background, as the system's own selection loses its colour; the
-/// lift stays (user decision 2026-12-05, design-system.md 7).
+/// lift stays (design-system.md 3.1).
 struct SidebarSelection: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appearsActive) private var active

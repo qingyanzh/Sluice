@@ -22,7 +22,7 @@ struct DesktopCardToggle: View {
 }
 
 /// The desktop card switch as a window toolbar item: a state button, the accent while the card
-/// shows (docs/design-system.md 9.1).
+/// shows (docs/design-system.md 7.1).
 struct DesktopCardToolbarToggle: View {
     let kind: DesktopCardKind
     @AppStorage private var on: Bool

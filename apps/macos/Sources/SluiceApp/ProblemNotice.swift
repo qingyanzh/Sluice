@@ -7,7 +7,7 @@ struct ProblemNotice: Identifiable {
 
 /// Immediate attention for failures that can leave network settings unrestored.
 ///
-/// Built like every other dialog (docs/design-system.md 12.3): the header in the
+/// Built like every other dialog (docs/design-system.md 9.3): the header in the
 /// warning tone, what to do on one card, the raw error on a second card that can be copied,
 /// then the footer. The sheet supplies its own margin.
 struct ProblemNoticeView: View {

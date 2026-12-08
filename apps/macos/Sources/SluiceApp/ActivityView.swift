@@ -2,7 +2,7 @@ import SluiceMenuKit
 import Charts
 import SwiftUI
 
-/// The activity page (`docs/design-system.md` 9.4), written the way macOS writes its status
+/// The activity page (`docs/design-system.md` 7.4), written the way macOS writes its status
 /// pages: a grouped form of sections and rows, every size and surface the system's. Four
 /// sections in order of what a proxy user comes for: is it working, where does the default
 /// traffic leave, can I reach the services I use, and (smallest) who is using the network.
@@ -27,7 +27,7 @@ struct ActivityView: View {
     }
 }
 
-/// The page's layout (`design-system.md` 9.4): one column of system groups, or two when the
+/// The page's layout (`design-system.md` 7.4): one column of system groups, or two when the
 /// page is wide enough for two groups side by side. In two columns the left one answers "is it
 /// working, where does traffic leave" and the right one "can I reach my services, who uses the
 /// network"; the setup steps, while unfinished, open the right column beside the status, so
@@ -360,26 +360,6 @@ struct ActivityTrafficSection: View {
     }
 }
 
-/// A single header, inset, height and baseline rhythm for dashboard cards.
-private struct DashboardRouteLayout: Layout {
-    private func widths(_ width: CGFloat) -> [CGFloat] {
-        let available = max(0, width - 2)
-        return [available / 3, 1, available / 3, 1, available / 3]
-    }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 900
-        let heights = zip(subviews, widths(width)).map { $0.sizeThatFits(.init(width: $1, height: nil)).height }
-        return CGSize(width: width, height: heights.max() ?? 0)
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        for (view, width) in zip(subviews, widths(bounds.width)) {
-            view.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .init(width: width, height: bounds.height))
-            x += width
-        }
-    }
-}
-
 struct DashboardCard<Content: View>: View {
     let title: String
     let icon: String
@@ -425,140 +405,6 @@ private struct DashboardSurface: ViewModifier {
                 .frame(height: DS.dashboardCardHeight, alignment: .topLeading)
                 .glass()
         }
-    }
-}
-
-struct TrafficCard: View {
-    let up: DisplayedRate
-    let down: DisplayedRate
-    let history: [TrafficRatePoint]
-    var running = true
-    /// Shown alone when there is nothing to read (not running, or nothing goes through Sluice).
-    var waiting: String? = nil
-    /// Bytes moved since the core started.
-    var totalUp: UInt64?
-    var totalDown: UInt64?
-    /// The app downloading fastest now, and the share of current traffic through the proxy.
-    var topApp: (name: String, rate: Double)?
-    var proxyShare: Double?
-    @State private var calmRates = DashboardRateSampler()
-    @State private var peakFormatter = RateUnitFormatter()
-    @State private var peakText = "0 B/s"
-
-    var body: some View {
-        let peak = history.map { max($0.up, $0.down) }.max() ?? 0
-        DashboardCard(title: "实时流量", icon: "waveform.path", tint: DS.Hue.sapphire.color, note: waiting == nil && peak > 0 ? String(format: L("峰值 %@"), peakText) : "") {
-            if let waiting {
-                Text(waiting).font(DS.body).foregroundStyle(DS.ink2)
-                Spacer(minLength: 0)
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    rate("下载", value: calmRates.rates.down, color: DS.trafficDown, total: totalDown)
-                    rate("上传", value: calmRates.rates.up, color: DS.trafficUp, total: totalUp)
-                }
-                Chart {
-                    ForEach(history) { value in
-                        let position = value.time
-                        AreaMark(x: .value("采样", position), y: .value("速率", value.down), series: .value("方向", "下载"))
-                            .foregroundStyle(LinearGradient(colors: [DS.trafficDown.opacity(0.16), DS.trafficDown.opacity(0.02)], startPoint: .top, endPoint: .bottom)).interpolationMethod(.monotone)
-                        LineMark(x: .value("采样", position), y: .value("速率", value.down), series: .value("方向", "下载"))
-                            .foregroundStyle(DS.trafficDown).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
-                        LineMark(x: .value("采样", position), y: .value("速率", value.up), series: .value("方向", "上传"))
-                            .foregroundStyle(DS.trafficUp).lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round)).interpolationMethod(.monotone)
-                    }
-                }
-                .chartXScale(domain: chartStart...(history.last?.time ?? Date())).chartYScale(domain: 0...max(peak * 1.2, 1024))
-                .chartXAxis(.hidden).chartYAxis(.hidden)
-                .chartBackground { _ in
-                    if running && peak > 0 {
-                        VStack(spacing: 0) {
-                            ForEach(0..<3) { _ in
-                                Spacer()
-                                Rectangle().fill(DS.hairline).frame(height: 0.5)
-                            }
-                        }
-                    }
-                }
-                .overlay {
-                    // While running, the line under the chart already says nothing is moving.
-                    if !running {
-                        Text("启动后显示实时流量").font(DS.body).foregroundStyle(DS.ink3)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("最近 60 次流量采样")
-                .accessibilityValue("下载每秒 \(down.formatted.text)，上传每秒 \(up.formatted.text)")
-                .frame(maxHeight: .infinity)
-                // Keep both facts inside the card; narrow cards give the route shares their own row.
-                if running {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { transferSource; Spacer(minLength: 8); routeShares }
-                        VStack(alignment: .leading, spacing: 4) {
-                            transferSource
-                            routeShares
-                        }
-                    }
-                }
-            }
-        }
-        .onChange(of: history.last?.time, initial: true) {
-            if let sample = history.last { calmRates.record(up: sample.up, down: sample.down, at: sample.time) }
-        }
-        .onChange(of: running) { if !running { calmRates = DashboardRateSampler() } }
-        .onChange(of: peak, initial: true) { peakText = peakFormatter.format(peak).text }
-    }
-
-    private var transferSource: some View {
-        HStack(spacing: 8) {
-            if let topApp {
-                Image(nsImage: AppNames.icon(topApp.name)).resizable().frame(width: 14, height: 14)
-                Text(topApp.name).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
-                Text("↓ " + formatBytes(Double(topApp.rate)) + "/s").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
-            } else {
-                Text(running ? "当前没有应用在传输" : "启动后显示").font(DS.footnote).foregroundStyle(DS.ink3)
-            }
-        }
-    }
-
-    private var routeShares: some View {
-        HStack(spacing: 8) {
-            if let proxyShare {
-                Circle().fill(DS.accent).frame(width: 6, height: 6)
-                Text("代理 \(Int((proxyShare * 100).rounded()))%").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
-                Circle().fill(DS.ok).frame(width: 6, height: 6).padding(.leading, 4)
-                Text("直连 \(100 - Int((proxyShare * 100).rounded()))%").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
-            }
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    /// Up to the last 60 s; a short history fills the width instead of hugging the right edge.
-    private var chartStart: Date {
-        let last = history.last?.time ?? Date()
-        let window = last.addingTimeInterval(-59)
-        let lower = max(history.first?.time ?? window, window)
-        return lower < last ? lower : window
-    }
-
-    private func rate(_ title: String, value: DisplayedRate, color: Color, total: UInt64?) -> some View {
-        let number = value.formatted.number, unit = value.formatted.unit + "/s"
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(number).font(DS.figure).liveFigure(Double(number) ?? 0).fixedSize(horizontal: true, vertical: false)
-                Text(unit).font(DS.bodyStrong).foregroundStyle(DS.ink2)
-            }
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .animation(.easeOut(duration: 0.25), value: number)
-            HStack(spacing: 4) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(title).font(DS.body).foregroundStyle(DS.ink2)
-                if let total {
-                    Text("· 本次 " + formatBytes(Double(total))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
-                }
-            }
-            .lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 }
 

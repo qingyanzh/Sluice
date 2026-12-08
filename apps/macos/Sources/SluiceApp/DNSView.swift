@@ -33,7 +33,7 @@ struct DNSCacheView: View {
     }
 
     private var flat: Bool {
-        if #available(macOS 26.1, *) { return true } else { return false }
+        return true
     }
 
     /// The search field shortens first, then the five views fold into a menu (measured in the
@@ -47,30 +47,10 @@ struct DNSCacheView: View {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
-            if #available(macOS 26.1, *) {
-                Color.clear.frame(height: 0)
-                    .modifier(PanelToolbar(owner: .dns, selection: view,
-                                           expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                           items: toolbarItems))
-            } else {
-                PaneHeader(title: L("DNS 缓存"), subtitle: L("缓存的域名解析与剩余有效期"), compact: true) {
-                    SearchField(prompt: "域名、类型或解析结果", text: $search, width: 220)
-                } trailing: {
-                    Button { requestID = UUID() } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
-                    }
-                    .adaptiveAction("刷新", help: "刷新 DNS 缓存")
-                    .disabled(core.state != .running || working)
-                    Button {
-                        flushRequested = true
-                        requestID = UUID()
-                    } label: {
-                        Label("清空缓存", systemImage: "trash")
-                    }
-                    .adaptiveAction("清空缓存", help: "清空内核 DNS 缓存，下次访问时重新解析")
-                    .disabled(core.state != .running || working)
-                }
-            }
+            Color.clear.frame(height: 0)
+                .modifier(PanelToolbar(owner: .dns, selection: view,
+                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
+                                       items: toolbarItems))
             if let loadError, !entries.isEmpty {
                 ErrorText(raw: loadError)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,7 +132,6 @@ struct DNSCacheView: View {
 
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         // The cache refreshes itself every second, so no refresh item (design-system.md 3.3).
         PageItem("panel.dns.flush") {

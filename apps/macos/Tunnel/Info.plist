@@ -15,7 +15,7 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>26.1</string>
 	<key>NSSystemExtensionUsageDescription</key>
 	<string>Sluice uses a packet tunnel to manage enhanced mode traffic, DNS, and routing.</string>
 	<key>NetworkExtension</key>

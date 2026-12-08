@@ -42,7 +42,7 @@ if [[ $network_extension == 1 ]]; then
   done
 fi
 export SLUICE_BUILD_EXTENSION=$network_extension
-export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-14.0}
+export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-26.1}
 if [[ ${UNIVERSAL:-0} == 1 || $build_arch == universal ]]; then
   echo "Universal installers are no longer published; use BUILD_ARCH=arm64 or x86_64." >&2
   exit 2
@@ -103,7 +103,7 @@ cat > "$menu_app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>Sluice</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.1</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$build</string>
 </dict>
@@ -145,7 +145,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$build</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>26.1</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>SUFeedURL</key><string>$feed</string>
   <key>SUEnableAutomaticChecks</key><true/>

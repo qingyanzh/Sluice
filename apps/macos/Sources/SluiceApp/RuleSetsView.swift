@@ -98,7 +98,7 @@ struct RuleSetsView: View {
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
 
     private var flat: Bool {
-        if #available(macOS 26.1, *) { true } else { false }
+        true
     }
 
     var body: some View {
@@ -136,30 +136,12 @@ struct RuleSetsView: View {
             .pageScrollContent()
         }
         .paneHeader {
-            if #available(macOS 26.1, *) {
-                PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
-                    .modifier(PageToolbar(items: toolbarItems))
-            } else {
-                PaneHeader(title: Pane.ruleSets.title, subtitle: Pane.ruleSets.subtitle) {
-                    SearchField(prompt: L("搜索规则集"), text: $filter)
-                } trailing: {
-                    Button {
-                        updating = true
-                        Task {
-                            error = await core.updateRuleSets()
-                            await load()
-                            updating = false
-                        }
-                    } label: { Label(updating ? L("正在更新…") : L("全部更新"), systemImage: "arrow.triangle.2.circlepath") }
-                        .glassButton().adaptiveAction(L("全部更新"), help: L("立即下载当前配置的全部远程规则集，失败时保留原有内容"))
-                        .disabled(updating || core.state != .running)
-                }
-            }
+            PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
     }
 
-    @available(macOS 26.1, *)
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("ruleSets.update") {
             Button {

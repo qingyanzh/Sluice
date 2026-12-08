@@ -596,20 +596,6 @@
         ],
         [
           "system-write",
-          "body",
-          "Button { core.setSystemProxy(!core.displayedSystemProxyOn) } label: {",
-          1,
-          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
-        ],
-        [
-          "system-write",
-          "file",
-          "warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
-          1,
-          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
-        ],
-        [
-          "system-write",
           "watch",
           "Toggle(isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) })) {",
           1,
@@ -668,20 +654,6 @@
           "Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
           1,
           "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
-        ],
-        [
-          "async",
-          "toolbarItems",
-          "Button(\"从配置包恢复…\", systemImage: \"square.and.arrow.down\") { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } }",
-          1,
-          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
-        ],
-        [
-          "async",
-          "toolbarItems",
-          "Button(\"导出配置包…\", systemImage: \"square.and.arrow.up\") { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } }",
-          1,
-          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
         ],
         [
           "async",
@@ -2288,13 +2260,6 @@
           "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
           1,
           "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
-        ],
-        [
-          "async",
-          "status",
-          "Button { Task { await core.refreshModules() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }",
-          1,
-          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
         ]
       ]
     },
@@ -2789,13 +2754,6 @@
       "sites": [
         [
           "async",
-          "make",
-          ".task(id: \"\\(core.configPath)|\\(core.updatingProxyChain)|\\(core.reloading)\") { refresh() }",
-          1,
-          "42110519eae2cf9360962f59511204483f28bd33088fb5fdfec0f0f09e05557b"
-        ],
-        [
-          "async",
           "reduce",
           ".task { await load() }",
           1,
@@ -3034,13 +2992,6 @@
           "matches",
           "Task {",
           1,
-          "76955c1d1e4f246973e077d01bd18e1643e83ebf72152a384980e8af0451b989"
-        ],
-        [
-          "async",
-          "matches",
-          "Task {",
-          1,
           "a57582d0e49234ea139e723bb01b20000c684fc7efc607afddd40fb79bc30a08"
         ]
       ]
@@ -3225,13 +3176,6 @@
         [
           "async",
           "file",
-          "Button { Task { await refresh() } } label: { Label(L(\"刷新\"), systemImage: \"arrow.clockwise\") }.glassButton().disabled(busy)",
-          1,
-          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
-        ],
-        [
-          "async",
-          "file",
           "Task { error = await core.runScript(script.name); running.remove(script.name) }",
           1,
           "abec94ebfe5eb26b4a8e150219dcfba13eef31b58211a7ad5de44260035908ea"
@@ -3240,7 +3184,7 @@
           "async",
           "file",
           "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
-          2,
+          1,
           "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ],
         [
@@ -3400,19 +3344,6 @@
           "let monitor = NWPathMonitor(requiredInterfaceType: type)",
           1,
           "ab1946ace8820326f88f210c12d9386f0596575ea159ad4cac67ba46635f821e"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/SubscriptionTraffic.swift": {
-      "owner": "SubscriptionTraffic",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "sources",
-          "Task {",
-          1,
-          "2aa5920e65631ffafb08f467a489fe67d4d48b9239d40d3fb3a0ebddef93cbeb"
         ]
       ]
     },

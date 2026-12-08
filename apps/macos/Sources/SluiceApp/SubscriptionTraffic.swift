@@ -111,48 +111,6 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
     }
 }
 
-/// Today's traffic per subscription, with a seven-day bar for each.
-struct SubscriptionTrafficCard: View {
-    @Environment(Core.self) var core
-    @State private var confirmReset = false
-
-    var body: some View {
-        let ledger = core.subscriptionTraffic
-        let todays = ledger.days[SubscriptionTrafficLedger.day()] ?? [:]
-        // Only the subscriptions the running profile draws nodes from; before its groups load,
-        // every subscription.
-        let used = Set(core.policyGroups.flatMap { $0.options.map(\.name) }.compactMap(PolicyFlowLayout.source(of:)))
-        let names = ledger.sources(for: core.subscriptions).filter { used.isEmpty || used.contains($0) }
-        let total = names.reduce(0.0) { $0 + Double(todays[$1] ?? 0) }
-        DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.Hue.violet.color, note: "今日 · \(formatBytes(Double(total)))",
-                      action: ("重置", "arrow.counterclockwise", { confirmReset = true }),
-                      actionEnabled: !core.resettingSubscriptionTraffic) {
-            if names.isEmpty {
-                Spacer(minLength: 0)
-                Text(core.state == .running ? "经过订阅节点的流量会按天统计在这里" : "启动后按天统计每个订阅的流量")
-                    .font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity)
-                Spacer(minLength: 0)
-            } else {
-                SubscriptionTrafficLayout(items: names.map { name in
-                    SubscriptionTrafficLayout.Item(name: name, status: core.subscriptions.first { $0.group == name },
-                                                   today: todays[name] ?? 0, week: ledger.recent(name))
-                }) { core.requestedPane = .subscriptions }
-            }
-        }
-        .confirmationDialog("重置订阅流量统计", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("重置", role: .destructive) {
-                Task {
-                    if let error = await core.resetSubscriptionTraffic() { core.fail(L("重置订阅流量"), message: error) }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("清空本机记录的订阅流量，随后重新累计，订阅套餐用量不会改变")
-        }
-    }
-
-}
-
 /// Subscription traffic laid out for how many subscriptions there are, inside the card's fixed
 /// height: one gets the whole card; two sit side by side; three are compact rows; four or more
 /// are a two-by-two grid, the last cell saying how many more there are (it opens the list).

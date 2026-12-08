@@ -282,7 +282,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // A current value stays in a column at the right, next to the arrow: the outbound mode,
         // each group's choice and the network reading use the one row of our own that reads its
         // edges from the system rows (`MenuColumnView`); quantities are system badges (C1, E1,
-        // G2). design-system.md 12.5.
+        // G2). design-system.md 9.5.
         let showsGroups = MenuPolicyPresentation.showsGroups(mode: state.mode) && !state.groups.isEmpty
 
         menu.addItem(.separator())
