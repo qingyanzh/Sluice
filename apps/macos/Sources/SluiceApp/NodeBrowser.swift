@@ -88,6 +88,12 @@ struct NodeRecord: Identifiable {
         isSubscription = false; section = "Imported"
     }
 
+    /// The record behind a source's own row (`NodeRow.heading`): its name only.
+    init(heading id: String, title: String) {
+        self.id = id; reference = id; name = title; kind = ""; endpoint = ""; transport = ""
+        filter = ""; interval = ""; isSubscription = false; section = "Heading"
+    }
+
     func matches(_ query: String) -> Bool {
         query.isEmpty || [name, displayName, subscriptionNodeLabel(reference), kind, endpoint, transport].contains { $0.localizedCaseInsensitiveContains(query) }
     }
@@ -98,16 +104,28 @@ struct NodeRow: Identifiable {
     let record: NodeRecord
     let latency: Int?
     let testing: Bool
-    var id: String { record.id }
+    /// The source this row stands for (a subscription, the nodes added by hand, the chains); nil
+    /// for a node. A source is a parent row whose children are its nodes (`DisclosureTableRow`).
+    var heading: NodeTableSection? = nil
+    var id: String { heading?.id ?? record.id }
     var name: String { record.displayName }
     var kind: String { record.kind.uppercased() }
     /// The region the name points to, in the app's language; "" when it points to none.
     let region: String
     var server: String { record.endpoint }
+
     /// The latency order: measured fastest first, then not measured, then failed.
     var latencyKey: Int {
         guard let latency else { return 1_000_000 }
         return latency < 0 ? 2_000_000 : latency
+    }
+}
+
+extension NodeRow {
+    /// A source's own row, the parent of its nodes.
+    init(heading section: NodeTableSection) {
+        self.init(record: NodeRecord(heading: section.id, title: section.title), latency: nil, testing: false, region: "")
+        heading = section
     }
 }
 
@@ -153,20 +171,29 @@ struct NodesView: View {
     @State private var removeError: String?
     /// The sources folded in the table, one per line.
     @AppStorage("nodes.collapsed") private var collapsed = ""
+    /// Whether people left the window's inspector open on this page.
+    @AppStorage("nodes.inspector") private var showInspector = true
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// The search field shortens on a narrow page (measured in the running window).
+    static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
+    /// What the window's inspector shows for this page (`NodesInspectorPane` reads it).
+    @State private var inspection = NodesInspection()
+    @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths (9.2).
     @AppStorage("nodes.columns") private var savedColumns = Data()
+    @AppStorage("nodes.columns.width") private var savedColumnsWidth = 0.0
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
     @State private var settling = false
+    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
+    @State private var tableGeneration = 0
     /// The name column's ideal width: the longest name shown, so the other columns give way
     /// before a name is cut (6.7 1).
     @State private var nameWidth: CGFloat = 200
 
     private var finderStyle: Bool { true }
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// The search field shortens on a narrow page (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
 
     private var smart: Bool { if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom { true } else { false } }
 
@@ -183,9 +210,9 @@ struct NodesView: View {
         }
     }
 
-    /// The page's menus: toolbar items under Finder's toolbar, glass buttons before macOS 26.1.
+    /// The page's menus are system toolbar menus.
     private func styled<V: View>(_ menu: V, toolbar: Bool, indicator: Bool = true) -> some View {
-        Group { if toolbar { menu.toolbarMenu(indicator: indicator) } else { menu.glassMenu() } }
+        menu.toolbarMenu(indicator: indicator)
     }
 
     private func sourceMenu(toolbar: Bool) -> some View {
@@ -203,7 +230,7 @@ struct NodesView: View {
             }
             .pickerStyle(.inline).labelsHidden()
         } label: { Label(LocalizedStringKey(sourceName), systemImage: "tray.2") }
-        return styled(menu, toolbar: toolbar)
+        return styled(menu, toolbar: toolbar, indicator: false)
     }
 
     private func filterMenu(regions: [NodeRegionFilter.Region], activeRegion: String?, toolbar: Bool) -> some View {
@@ -219,10 +246,11 @@ struct NodesView: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label("筛选", systemImage: "line.3.horizontal.decrease")
-                .foregroundStyle(narrowed ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
+            // A filter in use shows as the filled symbol, as the system's own filter buttons.
+            Label("筛选", systemImage: "line.3.horizontal.decrease.circle")
+                .symbolVariant(narrowed ? .fill : .none)
         }
-        return styled(menu, toolbar: toolbar)
+        return styled(menu, toolbar: toolbar, indicator: false)
     }
 
     private func testAllButton(_ all: [NodeRecord]) -> some View {
@@ -252,7 +280,9 @@ struct NodesView: View {
     }
 
     @ToolbarContentBuilder private func toolbarItems(_ all: [NodeRecord], regions: [NodeRegionFilter.Region], activeRegion: String?) -> some CustomizableToolbarContent {
-        PageItem("nodes.source") {
+        // Grouped as Mail groups its buttons: what is shown (source, filter) in one capsule, the
+        // test on its own, adding and the rest in one, the inspector's switch last.
+        PageItem("nodes.source", gap: false) {
             sourceMenu(toolbar: true)
                 .actionHelp("来源", detail: "全部节点、某个订阅、手动添加的节点或链路")
         }
@@ -264,7 +294,7 @@ struct NodesView: View {
             testAllButton(all)
                 .actionHelp(core.testingNodes.isEmpty ? AppCommand.testLatency.title : "正在测试…", detail: "测试全部节点的延迟，无需启动代理")
         }
-        PageItem("nodes.add") {
+        PageItem("nodes.add", gap: false) {
             addMenu(toolbar: true)
                 .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
                 .guideAnchor(.addNodes)
@@ -274,6 +304,8 @@ struct NodesView: View {
             moreMenu(all, toolbar: true)
                 .actionHelp("更多", detail: smart ? "刷新列表；经每个节点查询出口地址，按实际地区放进智能配置的地区组" : "重新下载订阅并读取全部节点")
         }
+        // The system's search field as the page's last item, as on the other table pages: over
+        // the content, not at the window's far end over the inspector (`.searchable` goes there).
         PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
@@ -305,6 +337,8 @@ struct NodesView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onTableWidthChange { width in tableWidth = width; refit() }
+                // Once the width has settled: widths the table recorded at another width are rebuilt.
+                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                 .onChange(of: savedColumns) { refit() }
                 // After the table's own update: refitting rebuilds the table, which must not happen
                 // while it is laying out its rows (AppKit warns of a reentrant delegate).
@@ -320,6 +354,28 @@ struct NodesView: View {
             // items, as Finder's (docs/design-system.md 7.3).
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
+        }
+        .preference(key: PageHasToolbarSearch.self, value: true)
+        // A selected subscription's details in the window's inspector (`WindowInspector`, at the
+        // split view's detail column so its switch sits above it): the plan, the nodes by verdict,
+        // the dates and the source's commands.
+        .onChange(of: InspectorKey(active: pageActive, selection: selection.count == 1 ? selection.first : nil,
+                                   running: core.state == .running, updating: core.updatingSubscriptions), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            guard key.active else { inspector.detach("nodes"); return }
+            // One content for as long as the page shows, its view never swapped: a new view would
+            // reset the column to its ideal width, and the table beside it would change width (the
+            // selected row's highlight jumped at its right end). What it shows comes from the model.
+            if inspector.owner != "nodes" {
+                inspector.attach("nodes", shown: showInspector, help: "在右侧显示选中订阅或节点的详情") { showInspector = $0 }
+                inspector.show("nodes", NodesInspectorPane(model: inspection))
+            }
+            let subscription = selectedSubscription(sections)
+            let node = key.selection.flatMap { id in rows.first { $0.id == id && $0.heading == nil }?.record }
+            inspection.subscription = subscription?.subscription
+            inspection.subscriptionCommands = subscription.map(sourceCommands)
+            inspection.node = node
+            inspection.nodeCommands = node.map { rowCommands([$0]) }
         }
         .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
@@ -383,16 +439,16 @@ struct NodesView: View {
 
     // MARK: table
 
-    /// The columns and the order they give way (design-system.md 7.2, 9.3): the server first,
-    /// then the region, then the protocol; the name and the latency never hide. The name's ideal
-    /// is the longest name shown, so a long name sends the other columns away before it is cut.
+    /// The columns and the order they give way (design-system.md 7.2, 9.3): the region first, then
+    /// the protocol; the name and the latency never hide. The name's ideal is the longest name
+    /// shown, so a long name sends the other columns away before it is cut.
     private var columns: TableColumnFit {
         TableColumnFit(columns: [
             .init(id: "name", ideal: nameWidth),
             .init(id: "kind", ideal: 84, hide: 3),
             .init(id: "region", ideal: 64, hide: 2),
-            .init(id: "server", ideal: 200, hide: 1),
-            .init(id: "latency", ideal: 104),
+            .init(id: "server", ideal: 220, hide: 1),
+            .init(id: "latency", ideal: 88),
         ])
     }
 
@@ -408,7 +464,17 @@ struct NodesView: View {
     }
     private var columnCustomization: Binding<TableColumnCustomization<NodeRow>> {
         Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)) } })
+                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
+    }
+    /// Widths recorded at another table width (another window size, the sidebar shown or not)
+    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
+    private func dropStaleWidths() {
+        guard tableWidth > 0, FittedColumns<NodeRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
+        settling = true
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<NodeRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
+        savedColumnsWidth = tableWidth
+        tableGeneration += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
     private func refit() {
         guard tableWidth > 0 else { return }
@@ -428,60 +494,68 @@ struct NodesView: View {
     private func nodesTable(_ sections: [NodeTableSection], rows: [NodeRow], total: Int) -> some View {
         Table(of: NodeRow.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columnCustomization) {
             TableColumn("名称", value: \.name, comparator: .localizedStandard) { (node: NodeRow) in
-                // Whole; only a name wider than the narrowest window allows is cut, at its end,
-                // with the full name in the help (6.7 1).
-                Text(verbatim: node.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
-                    .appHelp(node.name)
+                if let source = node.heading { NodeSourceCell(section: source) } else { NodeNameCell(node: node) }
             }
-            .width(min: 140, ideal: nameWidth).customizationID("name").disabledCustomizationBehavior(.visibility)
+            .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
             TableColumn("协议", value: \.kind) { (node: NodeRow) in
-                Text(verbatim: node.kind).font(DS.codeSmall).cellForeground(DS.ink2).lineLimit(1)
+                if node.heading == nil { Text(verbatim: NodeProtocolName.display(node.kind)).cellForeground(DS.ink2).lineLimit(1) }
             }
             .width(min: 60, ideal: 84, max: 120).customizationID("kind")
             TableColumn("地区", value: \.region) { (node: NodeRow) in
-                Text(verbatim: node.region.isEmpty ? DisplayFormat.none : node.region)
-                    .cellForeground(node.region.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
+                if node.heading == nil {
+                    Text(verbatim: node.region.isEmpty ? DisplayFormat.none : node.region)
+                        .cellForeground(node.region.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
+                }
             }
             .width(min: 44, ideal: 64, max: 110).customizationID("region")
             TableColumn("服务器", value: \.server) { (node: NodeRow) in
                 // A host keeps its domain (the end); a chain's path keeps its first hop.
-                Text(verbatim: node.server).font(DS.code).cellForeground(DS.ink2).lineLimit(1)
-                    .truncationMode(node.record.isChain ? .tail : .head)
-                    .appHelp(node.server)
+                if node.heading == nil {
+                    Text(verbatim: node.server).cellForeground(DS.ink2).lineLimit(1)
+                        .truncationMode(node.record.isChain ? .tail : .head).appHelp(node.server)
+                }
             }
-            .width(min: 120, ideal: 200, max: 320).customizationID("server")
+            .width(min: 120, ideal: 220, max: 320).customizationID("server")
             TableColumn("延迟", value: \.latencyKey) { (node: NodeRow) in
-                LatencyCell(milliseconds: node.latency, testing: node.testing)
+                if let source = node.heading { NodeSourceAvailability(section: source) }
+                else { LatencyCell(milliseconds: node.latency, testing: node.testing) }
             }
-            // As wide as the longest reading ("624 ms · 很慢"): the word is the point, it never cuts.
-            .width(min: 96, ideal: 104, max: 140).alignment(.trailing)
+            .width(min: 76, ideal: 88, max: 120).alignment(.trailing)
             .customizationID("latency").disabledCustomizationBehavior(.visibility)
         } rows: {
             ForEach(sections) { section in
                 if section.title.isEmpty {
                     ForEach(section.rows) { TableRow($0) }
                 } else {
-                    Section(isExpanded: expanded(section.id)) {
+                    // A source is an ordinary parent row (as Finder's folders): the system centres
+                    // it in its row and indents its nodes.
+                    DisclosureTableRow(NodeRow(heading: section), isExpanded: expanded(section.id)) {
                         ForEach(section.rows) { TableRow($0) }
-                    } header: {
-                        NodeSourceHeader(section: section)
-                            .contextMenu { ContextCommands(Self.sourceMenu, sourceCommands(section)) }
                     }
                 }
             }
         }
+        // The system's alternating rows. The base row height is a source's, so its disclosure
+        // triangle stays centred; node rows are taller (`DS.tableRowHeight`).
         .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(fitted)
+        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
         .contextMenu(forSelectionType: String.self) { ids in
             let targets = rows.filter { ids.contains($0.id) }.map(\.record)
-            if targets.isEmpty {
-                ContextCommands(Self.addMenu, addCommands)
-            } else {
+            // A source's row: that source's commands. Nothing for the empty space (adding is in
+            // the toolbar and the main menu).
+            if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) {
+                ContextCommands(Self.sourceMenu, sourceCommands(source))
+            } else if !targets.isEmpty {
                 ContextCommands(Self.rowMenu, rowCommands(targets))
             }
         } primaryAction: { ids in
-            // Double-click and Return: a chain's editor, another node's details.
+            // Double-click and Return: a subscription's editor, a chain's editor, another node's details.
+            if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) {
+                sourceCommands(source)[.edit]?.perform()
+                return
+            }
             guard ids.count == 1, let node = rows.first(where: { ids.contains($0.id) })?.record else { return }
             open(node)
         }
@@ -499,6 +573,12 @@ struct NodesView: View {
             if rows.isEmpty { emptyState(total: total).transition(.opacity) }
         }
         .animation(DS.highlight, value: loaded)
+    }
+
+    /// The subscription whose row is the one row selected; nil otherwise.
+    private func selectedSubscription(_ sections: [NodeTableSection]) -> NodeTableSection? {
+        guard selection.count == 1 else { return nil }
+        return sections.first { $0.subscription != nil && selection.contains($0.id) }
     }
 
     private func expanded(_ id: String) -> Binding<Bool> {
@@ -527,7 +607,7 @@ struct NodesView: View {
             } description: {
                 Text(verbatim: core.catalogFailureText(failure))
             } actions: {
-                Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }.glassButton()
+                Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }
             }
             .appHelp(failure)
         } else if total == 0 {
@@ -537,8 +617,8 @@ struct NodesView: View {
                 Text(L("添加订阅批量导入节点，或粘贴单个分享链接"))
             } actions: {
                 HStack {
-                    Button { showAddSub = true } label: { CommandLabel(.addSubscription) }.glassButton()
-                    Button { showAddNode = true } label: { CommandLabel(.addNode) }.glassButton()
+                    Button { showAddSub = true } label: { CommandLabel(.addSubscription) }
+                    Button { showAddNode = true } label: { CommandLabel(.addNode) }
                 }
             }
         } else if search.isEmpty && region == nil {
@@ -548,7 +628,7 @@ struct NodesView: View {
             } description: {
                 Text(L("在“来源”里选择其他来源，或查看全部节点"))
             } actions: {
-                if sourceKey != "all" { Button(L("查看全部节点")) { sourceKey = "all" }.glassButton() }
+                if sourceKey != "all" { Button(L("查看全部节点")) { sourceKey = "all" } }
             }
         } else {
             ContentUnavailableView {
@@ -556,7 +636,7 @@ struct NodesView: View {
             } description: {
                 Text(L("尝试其他关键词，或清除筛选"))
             } actions: {
-                Button(L("清除筛选")) { search = ""; sourceKey = "all"; region = nil }.glassButton()
+                Button(L("清除筛选")) { search = ""; sourceKey = "all"; region = nil }
             }
         }
     }
@@ -581,7 +661,7 @@ struct NodesView: View {
                 Text(L("正在读取订阅节点"))
             } else if let failure = loadError ?? core.catalogError {
                 // Always visible here, also when the empty view leads with adding nodes.
-                Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.color)
                 Text(verbatim: core.catalogFailureText(failure)).lineLimit(1).appHelp(failure)
             }
             Spacer()
@@ -624,7 +704,7 @@ struct NodesView: View {
     static let rowMenu: [CommandEntry] = [.command(.edit), .command(.showDetails), .command(.testLatency), .separator,
                                           .command(.useInGroup), .command(.setGlobalExit), .separator,
                                           .command(.copyName), .command(.copyServer), .separator, .command(.delete)]
-    static let sourceMenu: [CommandEntry] = [.command(.testLatency), .command(.showSourceOnly), .separator,
+    static let sourceMenu: [CommandEntry] = [.command(.updateSubscriptions), .command(.testLatency), .command(.showSourceOnly), .separator,
                                              .command(.edit), .command(.rename), .command(.copyAddress), .separator, .command(.delete)]
 
     /// The toolbar's 添加 menu and the main menu's: subscriptions, nodes and chains.
@@ -688,6 +768,10 @@ struct NodesView: View {
         let testable = section.rows.filter { !$0.record.isSubscription }.map(\.record.reference)
         if !testable.isEmpty { set.set(.testLatency, enabled: canTest, title: L("测试这组节点的延迟")) { core.testNodes(testable) } }
         guard let name = section.subscription else { return set }
+        // The core updates every subscription at once; one alone is not yet possible.
+        set.set(.updateSubscriptions, enabled: core.state == .running && !core.updatingSubscriptions) {
+            Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) }; refresh() }
+        }
         if sourceKey != "sub:" + name { set.set(.showSourceOnly) { sourceKey = "sub:" + name } }
         if let source = NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.first(where: { $0.name == name }) {
             set.set(.edit, enabled: core.canChangeProfile) { subscriptionEdit = source }
@@ -778,35 +862,76 @@ struct NodesView: View {
     }
 }
 
-/// A source's header row in the nodes table: its name and node count, and for a subscription
-/// its plan (what is left and when it ends) and, when it is not well, the word for it in its
-/// verdict's colour (`SubscriptionHealth`, 6.4). The quota bar is the shared one (`QuotaBar`).
-struct NodeSourceHeader: View {
+/// A node's name cell: the name in the text colour (whole; cut at its end, with the full name in
+/// the help, only when the column cannot hold it, 6.7 item 1) and its server under it in
+/// secondary monospaced text, so the row is two lines high as a list of things to choose from.
+struct NodeNameCell: View {
+    let node: NodeRow
+
+    var body: some View {
+        // The name alone, whole; cut at its end only when the column cannot hold it (6.7 1).
+        Text(verbatim: node.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
+            .appHelp(node.name)
+    }
+}
+
+/// A source's own row in the nodes table, one line: a small System Settings style icon, its name,
+/// its health when it is not well (`SubscriptionHealth`: the word and the system's warning symbol
+/// in the verdict's colour), and after it in secondary text what the provider reports (how many
+/// nodes, how much of the plan is used, what is left and when it ends). The whole line is in the
+/// help; selecting a subscription opens its details in the inspector (`SubscriptionInspector`).
+struct NodeSourceCell: View {
     let section: NodeTableSection
 
     var body: some View {
+        let health = SubscriptionHealth(section.status)
+        let flagged = section.subscription != nil && (health.verdict == .attention || health.verdict == .problem)
+        let details = Self.details(section)
         HStack(spacing: DS.inline) {
-            Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.heading).foregroundStyle(DS.ink).lineLimit(1)
-            Text(verbatim: DisplayFormat.count(section.rows.count)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
-            Spacer(minLength: DS.gap)
-            if section.subscription != nil { plan }
+            NodeSourceIcon(section: section, size: NodeRowMetrics.icon)
+            Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.groupTitle).cellForeground(DS.ink)
+                .lineLimit(1).layoutPriority(2)
+            if flagged {
+                Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
+                    .fixedSize().layoutPriority(1)
+            }
+            Text(verbatim: details).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
+                .lineLimit(1).truncationMode(.tail)
         }
+        // A source's row is `DS.tableGroupRowHeight`, a step above its nodes'.
+        .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
+        .appHelp([subscriptionNodeLabel(section.title), flagged ? (section.status?.lastError ?? health.word) : nil, details]
+            .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var plan: some View {
-        let health = SubscriptionHealth(section.status)
-        let flagged = health.verdict == .attention || health.verdict == .problem
-        let parts = Self.planParts(section.status)
-        let words = (flagged ? [health.word] : []) + parts
-        if !words.isEmpty {
-            Text(verbatim: words.joined(separator: " · ")).font(DS.footnote).monospacedDigit()
-                .foregroundStyle(flagged ? health.verdict.color : DS.ink2).lineLimit(1)
-                .appHelp(section.status?.lastError ?? health.word)
+    /// A subscription, the nodes added by hand, the chains, a profile's own.
+    static func symbol(_ section: NodeTableSection) -> String {
+        if section.subscription != nil { return "antenna.radiowaves.left.and.right" }
+        switch section.id {
+        case "chains": return "link"
+        case "manual": return "server.rack"
+        default: return "doc.text.fill"
         }
-        if let used = section.status?.usedFraction {
-            QuotaBar(remaining: (1 - used) * 100, label: L("订阅流量"), fillsUsed: true).frame(width: 64)
+    }
+
+    /// The squircle's system colour: blue for a subscription, indigo for chains, grey otherwise.
+    static func tint(_ section: NodeTableSection) -> Color {
+        if section.subscription != nil { return Color(nsColor: .systemBlue) }
+        return section.id == "chains" ? Color(nsColor: .systemIndigo) : Color(nsColor: .systemGray)
+    }
+
+    /// "28 个节点 · 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期".
+    static func details(_ section: NodeTableSection) -> String {
+        var parts = [L("\(DisplayFormat.count(section.rows.count)) 个节点")]
+        if let status = section.status {
+            if let used = status.used, let total = status.total, total > 0 {
+                parts.append(L("已用 \(DisplayFormat.bytes(Int64(clamping: used))) / \(DisplayFormat.bytes(Int64(clamping: total)))"))
+            }
+            parts += planParts(status)
         }
+        return parts.joined(separator: " · ")
     }
 
     /// "剩余 38%", "12月27日到期" (DisplayFormat: what is left rounds down).
@@ -814,9 +939,56 @@ struct NodeSourceHeader: View {
         guard let status else { return [] }
         var parts: [String] = []
         if let used = status.usedFraction { parts.append(L("剩余 \(DisplayFormat.percent(1 - used, rounding: .down))")) }
-        if let date = status.expiryDate { parts.append(L("\(DisplayFormat.date(date)) 到期")) }
+        if let date = status.expiryDate { parts.append(L("\(DisplayFormat.date(date))到期")) }
         return parts
     }
+}
+
+/// A source's icon as System Settings marks its panes (`SettingsIconTile`). Node rows have none.
+struct NodeSourceIcon: View {
+    let section: NodeTableSection
+    let size: CGFloat
+
+    var body: some View {
+        SettingsIconTile(symbol: NodeSourceCell.symbol(section), tint: NodeSourceCell.tint(section), size: size)
+    }
+}
+
+/// An icon as System Settings marks its panes: a white symbol in proportion to a squircle of one
+/// system colour with the system's gradient. Shared by the nodes' sources and the policy groups.
+struct SettingsIconTile: View {
+    let symbol: String
+    let tint: Color
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: symbol)
+            // In proportion to the tile, as System Settings draws its icons (6.6: fixed-size tiles).
+            .font(.system(size: size * 0.55, weight: .semibold)).foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(tint.gradient, in: RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A source's row in the latency column: how many of its measured nodes answer, plain.
+struct NodeSourceAvailability: View {
+    let section: NodeTableSection
+
+    var body: some View {
+        let measured = section.rows.compactMap(\.latency)
+        if !measured.isEmpty {
+            Text(verbatim: L("\(DisplayFormat.count(measured.filter { $0 >= 0 }.count)) / \(DisplayFormat.count(section.rows.count)) 可用"))
+                .font(DS.body).monospacedDigit().cellForeground(DS.ink2).lineLimit(1)
+        }
+    }
+}
+
+/// The nodes table's metrics: sources `DS.tableGroupRowHeight` high, nodes `DS.tableRowHeight`.
+enum NodeRowMetrics {
+    /// A source's icon in its row (a group's on the policy page): as large as the source row
+    /// holds (`DS.tableGroupRowHeight` less the row's padding); the inspector shows it larger.
+    static let icon: CGFloat = 22
 }
 
 /// How the nodes shown are doing, by the one latency judgement every page uses
@@ -1095,5 +1267,235 @@ enum NodeSource: Equatable {
         case .subscriptions: !node.canDelete
         case .subscription(let name): !node.canDelete && node.transport == name
         }
+    }
+}
+
+/// A protocol as people write it ("AnyTLS", "Hysteria2", "VMess"), not the config's lowercase or
+/// all capitals.
+enum NodeProtocolName {
+    static let names: [String: String] = [
+        "anytls": "AnyTLS", "trojan": "Trojan", "vmess": "VMess", "vless": "VLESS", "ss": "Shadowsocks",
+        "shadowsocks": "Shadowsocks", "ssr": "ShadowsocksR", "hysteria": "Hysteria", "hysteria2": "Hysteria2",
+        "hy2": "Hysteria2", "tuic": "TUIC", "wireguard": "WireGuard", "socks5": "SOCKS5", "socks5-tls": "SOCKS5 TLS",
+        "http": "HTTP", "https": "HTTPS", "snell": "Snell", "juicity": "Juicity", "mieru": "Mieru",
+        "ssh": "SSH", "direct": "DIRECT", "http2": "HTTP/2", "masque": "MASQUE",
+    ]
+    static func display(_ kind: String) -> String { names[kind.lowercased()] ?? kind }
+}
+
+/// A subscription's details in the nodes page's inspector, laid out as the system's own detail
+/// panes (Finder's Get Info, Settings' storage): who it is at the top, the plan as one reading and
+/// a bar, the nodes by verdict, then the facts as labelled rows; the row in the table carries the
+/// short line, this the whole of it.
+struct SubscriptionInspector: View {
+    let section: NodeTableSection
+    let commands: CommandSet
+
+    var body: some View {
+        let status = section.status
+        let health = SubscriptionHealth(status)
+        let verdicts = NodeVerdicts(section.rows.map(\.latency))
+        Form {
+            Section {
+                HStack(spacing: DS.gap) {
+                    NodeSourceIcon(section: section, size: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.display).foregroundStyle(DS.ink).lineLimit(1)
+                        Text(verbatim: status.map { L("订阅 · \($0.host)") } ?? L("订阅")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 4)
+                // The verdict only when it asks for attention (6.4: a list stresses exceptions).
+                if health.verdict == .attention || health.verdict == .problem {
+                    Label(health.word, systemImage: Self.symbol(health.verdict))
+                        .font(DS.bodyStrong).foregroundStyle(health.verdict.color)
+                }
+            }
+            if let status, let used = status.used, let total = status.total, total > 0 {
+                let fraction = min(1, Double(used) / Double(total))
+                Section("流量") {
+                    VStack(alignment: .leading, spacing: DS.inline) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(verbatim: DisplayFormat.bytes(Int64(clamping: used))).font(DS.display).monospacedDigit().foregroundStyle(DS.ink)
+                            Text(verbatim: L("共 \(DisplayFormat.bytes(Int64(clamping: total)))")).font(DS.body).foregroundStyle(DS.ink2)
+                            Spacer()
+                            Text(verbatim: L("剩余 \(DisplayFormat.percent(1 - fraction, rounding: .down))")).font(DS.body).monospacedDigit()
+                                .foregroundStyle((1 - fraction) * 100 < DS.quotaLow ? Verdict.problem.color : DS.ink2)
+                        }
+                        ProgressView(value: fraction).tint(DS.quotaTint(remaining: (1 - fraction) * 100))
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Section("节点") {
+                LabeledContent("总数", value: L("\(DisplayFormat.count(section.rows.count)) 个"))
+                if verdicts.normal > 0 { verdictRow("正常", verdicts.normal, .ok) }
+                if verdicts.slow > 0 { verdictRow("偏慢", verdicts.slow, .attention) }
+                if verdicts.verySlow > 0 { verdictRow("很慢", verdicts.verySlow, .problem) }
+                if verdicts.failed > 0 { verdictRow("超时", verdicts.failed, .problem) }
+                if verdicts.untested > 0 { LabeledContent("未测试", value: L("\(DisplayFormat.count(verdicts.untested)) 个")) }
+            }
+            Section("订阅") {
+                if let date = status?.expiryDate { LabeledContent("到期", value: DisplayFormat.date(date)) }
+                if let date = status?.lastFetchDate { LabeledContent("更新于", value: DisplayFormat.dateTime(date)) }
+                if let error = status?.lastError {
+                    Text(verbatim: error).font(DS.footnote).foregroundStyle(Verdict.problem.color).textSelection(.enabled)
+                }
+            }
+            Section {
+                HStack {
+                    if let edit = commands[.edit] {
+                        Button(L("编辑…")) { edit.perform() }.disabled(!edit.enabled)
+                    }
+                    Spacer()
+                    if let update = commands[.updateSubscriptions] {
+                        Button(L("更新订阅")) { update.perform() }.disabled(!update.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    /// A count of nodes with its verdict's dot, as the latency column marks a reading.
+    private func verdictRow(_ title: String, _ count: Int, _ verdict: Verdict) -> some View {
+        LabeledContent {
+            Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
+        } label: {
+            HStack(spacing: DS.inline) {
+                Circle().fill(verdict.color).frame(width: 8, height: 8)
+                Text(LocalizedStringKey(title))
+            }
+        }
+    }
+
+    static func symbol(_ verdict: Verdict) -> String {
+        switch verdict {
+        case .ok: "checkmark.circle.fill"
+        case .attention: "exclamationmark.triangle.fill"
+        case .problem: "xmark.octagon.fill"
+        case .neutral, .checking: "clock"
+        }
+    }
+}
+
+/// What the nodes page's inspector content depends on, beyond the live data its view reads itself.
+private struct InspectorKey: Equatable {
+    let active: Bool
+    let selection: String?
+    let running: Bool
+    let updating: Bool
+}
+
+/// What the nodes page's inspector shows: the subscription or the node selected (one at a time),
+/// with their commands. The page sets it; `NodesInspectorPane` reads it.
+@Observable @MainActor final class NodesInspection {
+    var subscription: String?
+    var subscriptionCommands: CommandSet?
+    var node: NodeRecord?
+    var nodeCommands: CommandSet?
+}
+
+/// The window inspector's content on the nodes page, one view for as long as the page shows: a
+/// subscription's details, a node's, or the empty view. It reads the subscription, the nodes and
+/// their latencies from the core itself, so it stays current while it shows.
+struct NodesInspectorPane: View {
+    @Environment(Core.self) private var core
+    let model: NodesInspection
+
+    var body: some View {
+        if let subscription = model.subscription, let commands = model.subscriptionCommands {
+            let rows = core.catalogNodes.map(NodeRecord.init(subscription:)).filter { $0.transport == subscription }.map { record in
+                NodeRow(record: record, latency: latency(record), testing: core.isTesting(node: record.reference), region: "")
+            }
+            SubscriptionInspector(section: NodeTableSection(id: "sub:" + subscription, title: subscription, subscription: subscription,
+                                                            status: core.subscriptions.first { $0.group == subscription }, rows: rows),
+                                  commands: commands)
+        } else if let node = model.node, let commands = model.nodeCommands {
+            NodeInspector(node: node, latency: latency(node), commands: commands)
+        } else {
+            ContentUnavailableView {
+                Label(L("未选择节点"), systemImage: "sidebar.right")
+            } description: {
+                Text(L("选择一个订阅或节点，查看它的详情"))
+            }
+        }
+    }
+
+    private func latency(_ record: NodeRecord) -> Int? {
+        core.nodeLatencies[record.reference] ?? core.groups.lazy.flatMap(\.options).first { $0.name == record.reference && $0.latencyMs != nil }?.latencyMs
+    }
+}
+
+/// A node's details in the window's inspector, in the same grouped layout as a subscription's: who
+/// it is, how it answers now and over a day, how it connects, and the last test's particulars.
+struct NodeInspector: View {
+    @Environment(Core.self) private var core
+    let node: NodeRecord
+    let latency: Int?
+    let commands: CommandSet
+
+    var body: some View {
+        let reading = LatencyReading(milliseconds: latency, testing: core.isTesting(node: node.reference))
+        let region = NodeRegion.code(for: node.displayName).map(NodeRegionFilter.name)
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: node.displayName).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
+                    Text(verbatim: [NodeProtocolName.display(node.kind), region].compactMap { $0 }.joined(separator: " · "))
+                        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                }
+                .padding(.vertical, 4)
+            }
+            Section("延迟") {
+                LabeledContent("最近一次") {
+                    HStack(spacing: DS.inline) {
+                        if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
+                            Circle().fill(verdict.color).frame(width: 8, height: 8)
+                        }
+                        Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
+                    }
+                }
+                // Only once there is a day's record of tests (an empty row says nothing).
+                if let availability = NodeQualityHistory.shared.ledger.summary(node.reference, hours: 24, now: Date()).availability {
+                    LabeledContent("近 24 小时可用率", value: DisplayFormat.percent(availability, rounding: .down))
+                }
+            }
+            Section("连接") {
+                if let program = node.external {
+                    LabeledContent("程序", value: program.exec)
+                    LabeledContent("SOCKS5 端口", value: "127.0.0.1:\(program.port)")
+                } else {
+                    LabeledContent("服务器") { Text(verbatim: node.endpoint).font(DS.code).textSelection(.enabled).lineLimit(1).truncationMode(.head) }
+                }
+                LabeledContent(node.canDelete ? "传输方式" : "来源", value: node.transport)
+            }
+            if let result = core.nodeTests[node.reference] {
+                Section("最近测试") {
+                    // Only what the test measured: an empty row says nothing.
+                    if let connect = result.connectMs {
+                        LabeledContent("连接耗时", value: DisplayFormat.latency(milliseconds: Int(clamping: connect)))
+                    }
+                    if let latency = result.latencyMs {
+                        LabeledContent("响应延迟", value: DisplayFormat.latency(milliseconds: Int(clamping: latency)))
+                    }
+                    if let outbound = result.outbound { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
+                    if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
+                    if let error = result.error { ErrorText(raw: error) }
+                }
+            }
+            Section {
+                HStack {
+                    if let copy = commands[.copyServer] {
+                        Button(L("拷贝服务器")) { copy.perform() }.disabled(!copy.enabled)
+                    }
+                    Spacer()
+                    if let test = commands[.testLatency] {
+                        Button(L("测试延迟")) { test.perform() }.disabled(!test.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }

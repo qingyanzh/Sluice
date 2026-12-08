@@ -5,10 +5,8 @@
 
 | 检查 | 文件 | 处数 | 写法粗分：符号 |
 | --- | --- | --- | --- |
-| 判定色 | `AccountExtensionCard.swift` | 1 | 视图里判定 1：`AccountExtensionCard.body` |
-| 判定色 | `AccountManagementComponents.swift` | 3 | 视图里判定 3：`AccountRefreshButton.body`、`SavedAccountCard.body` |
+| 判定色 | `AccountManagementComponents.swift` | 2 | 视图里判定 2：`AccountRefreshButton.body` |
 | 判定色 | `AppEvents.swift` | 5 | `AppEventLevel.color`、`AppEventsView.body`、`NoticeStrip.toolbarLabel` |
-| 判定色 | `ClaudeAccountsView.swift` | 2 | 提示与错误文字 2：`ClaudeAccountsView.body` |
 | 判定色 | `Components.swift` | 13 | 视图里判定 7、状态映射 6、用量与阈值 1：`Core.tone`、`StateOrb.lens`、`TogglePill.body`、`AnyButtonStyle.latencyStyle`、`LatencyBadge.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
 | 判定色 | `ConfigView.swift` | 5 | 视图里判定 4、提示与错误文字 1：`ConfigView.body`、`DotLabelStyle.drawHashMarksAndLabels`、`ConfigEditor.updateNSView` |
 | 判定色 | `DNSView.swift` | 2 | 视图里判定 2：`DNSCacheView.body` |
@@ -16,7 +14,6 @@
 | 判定色 | `DesktopCards.swift` | 7 | 视图里判定 7：`AccountRowButton.body`、`AccountsDesktopCard.singleService`、`AccountsDesktopCard.column`、`AccountsDesktopCard.section`、`AccountsDesktopCard.codexSummary`、`AccountsDesktopCard.claudeSummary` |
 | 判定色 | `EgressGuardPresentation.swift` | 12 | 视图里判定 12：`EgressGuardPresentation`、`EgressGuardPresentation.overall`、`EgressGuardPresentation.badge` |
 | 判定色 | `EgressGuardView.swift` | 28 | 视图里判定 14、提示与错误文字 10、徽标 4：`EgressGuardView.body`、`EgressGuardView.hero`、`EgressGuardView.monitorTile`、`EgressGuardView.enhancedOnlyBadge`、`EgressGuardView.killSwitchBadge`、`EgressGuardView.dualStackNotice`、`EgressGuardView.exitRow`、`BlockFeed.detail`、`BlockDetail.body`、`EgressGuardEditor.exitsSection`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.footer` |
-| 判定色 | `ExtensionsView.swift` | 2 | 提示与错误文字 2：`ExtensionsView.codexContent`、`ExtensionsView.accountsSection` |
 | 判定色 | `ExternalNode.swift` | 1 | 提示与错误文字 1：`ExternalNodeForm.body` |
 | 判定色 | `GettingStarted.swift` | 1 | 视图里判定 1：`GettingStartedRows.body` |
 | 判定色 | `GuardPrivacy.swift` | 3 | 状态映射 3：`GuardStatus.udpTone` |
@@ -51,7 +48,7 @@
 | 判定色 | `TrafficStatsView.swift` | 1 | 视图里判定 1：`TrafficStatsView.liveBody` |
 | 判定色 | `UpdateWindow.swift` | 4 | 状态映射 4：`UpdateView.tint`、`UpdateView.badge` |
 | 判定色 | `Views.swift` | 1 | 提示与错误文字 1：`MainView.body` |
-| 强调色 | `AccountManagementComponents.swift` | 5 | 胶囊或徽标 3、其他 1、标签文字 1：`SavedAccountQuota.tint`、`SavedAccountCard.body` |
+| 强调色 | `AccountManagementComponents.swift` | 1 | 其他 1：`SavedAccountQuota.tint` |
 | 强调色 | `ActivityOverview.swift` | 1 | 选中或开关 1：`RouteChoiceLink.body` |
 | 强调色 | `AppEvents.swift` | 4 | `AppEventLevel.color`、`NoticeStrip.toolbarLabel`、`NoticeStrip.bell`、`NoticeStrip.message` |
 | 强调色 | `AppPicker.swift` | 2 | 选中或开关 1、原地文字按钮 1：`PickerRow.body`、`AppPicker.body` |
@@ -59,7 +56,7 @@
 | 强调色 | `Components.swift` | 11 | 选中或开关 7、胶囊或徽标 2、其他 2：`IconTile.tone`、`TogglePill.body`、`SearchField.body`、`GlassSegmented.legacy`、`ResizablePane.body`、`PageStateButton.body`、`SystemProxyToolbarSwitch.body`、`SidebarTakeover.row`、`AccentSlider.body` |
 | 强调色 | `ConfigView.swift` | 2 | 其他 1、选中或开关 1：`ConfigEditor.updateNSView`、`ConfigPageProfileList.body` |
 | 强调色 | `RequestsTable.swift` | 2 | 选中或开关 2：`DashboardRequestsView.actions` |
-| 强调色 | `DesignSystem.swift` | 4 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
+| 强调色 | `DesignSystem.swift` | 5 | 描边或光晕 4、其他 2、选中或开关 2：`CardSurface.body`、`CardSurface.lit`、`TileButtonStyle.makeBody`、`LegacyPrimaryCapsuleStyle.makeBody`、`LegacyTintedCapsuleStyle.makeBody`、`RowHighlight.body` |
 | 强调色 | `DesktopCards.swift` | 3 | 普通图标 1、其他 1、标签文字 1：`DesktopCardRoot.body`、`CardTag.tone`、`AccountList.row` |
 | 强调色 | `EgressGuardView.swift` | 12 | 选中或开关 6、原地文字按钮 3、胶囊或徽标 2、标签文字 1：`EgressGuardView.killSwitchBadge`、`EgressGuardView.card`、`BlockFeed.body`、`EgressGuardEditor.exitOption`、`EgressGuardEditor.choice`、`EgressGuardEditor.coverageSection` |
 | 强调色 | `ExtensionsView.swift` | 1 | 普通图标 1：`AccountTool.icon` |
@@ -70,7 +67,6 @@
 | 强调色 | `MaintenanceSettingsView.swift` | 1 | 胶囊或徽标 1：`UpdateSettingsCard.body` |
 | 强调色 | `ModuleList.swift` | 2 | 其他 1、选中或开关 1：`ModuleCard.state`、`ModuleCard.body` |
 | 强调色 | `NewProfileSheet.swift` | 12 | 选中或开关 7、原地文字按钮 1、普通图标 1、标签文字 1、胶囊或徽标 1、描边或光晕 1：`ProfileNodeScopeSection.body`、`RadioRow.body`、`CheckRow.body`、`ProfileKindCard.body`、`KindCardFill.body` |
-| 强调色 | `NodeBrowser.swift` | 1 | 选中或开关 1：`NodesView.filterMenu`（筛选生效时工具栏符号用强调色，9.3 用户已定） |
 | 强调色 | `NodePicker.swift` | 2 | 原地文字按钮 1、选中或开关 1：`NodeChecklist.section`、`ExitFinderResults.familyLine` |
 | 强调色 | `PolicyFlow.swift` | 2 | 其他 2：`PolicyFlowWindow.body`、`PolicyFlowCanvas.color` |
 | 强调色 | `PolicyGroupEditor.swift` | 2 | 选中或开关 1、其他 1：`GroupConfigSheet.library`、`FlowChips.body` |
@@ -86,7 +82,6 @@
 | 强调色 | `SubscriptionTraffic.swift` | 1 | 其他 1：`SubscriptionTrafficLayout.body` |
 | 强调色 | `Subscriptions.swift` | 3 | 普通图标 1、描边或光晕 1、选中或开关 1：`SubscriptionNoticeBanner.body`、`SubscriptionCard.body` |
 | 强调色 | `Theme.swift` | 1 | 其他 1：`ThemedGlyph.body` |
-| 强调色 | `TokenUsageView.swift` | 1 | 选中或开关 1：`TokenUsageSection.chart` |
 | 强调色 | `TrafficStatsView.swift` | 3 | 其他 3：`TrafficStatsView.rateChart` |
 | 强调色 | `UndoToast.swift` | 1 | 原地文字按钮 1：`UndoToast.body` |
 | 强调色 | `UpdateWindow.swift` | 6 | 状态映射 2、胶囊或徽标 2、标签文字 1、圆点 1：`UpdateView.tint`、`UpdateView.badge`、`UpdateView.chip`、`UpdateView.content` |
@@ -116,7 +111,7 @@
 | 格式 | `Subscriptions.swift` | 4 | 日期时间 2、字节 1、数字 1：`SubscriptionFormat.bytes`、`SubscriptionFormat.expiry`、`SubscriptionFormat.relative`、`SubscriptionCard.detailTiles` |
 | 格式 | `TakeoverTransition.swift` | 1 | 小数 1：`TakeoverTransition.format` |
 | 格式 | `TokenUsage.swift` | 1 | 小数 1：`TokenReport.amount` |
-| 格式 | `TokenUsageView.swift` | 2 | 百分比 2：`TokenUsageSection.summary`、`TokenUsageSection.percent` |
+| 格式 | `TokenUsageView.swift` | 1 | 百分比 1：`TokenUsageSection.percent` |
 | 格式 | `TrafficStatsView.swift` | 1 | 百分比 1：`TrafficStatsView.totalsTable` |
 | 格式 | `UpdateWindow.swift` | 1 | 字节 1：`showUpdateFound` |
 | 提示灰控件 | `AppEvents.swift` | 1 | 文字按钮用 ink3 1：`NoticeStrip` 的“查看日志” |

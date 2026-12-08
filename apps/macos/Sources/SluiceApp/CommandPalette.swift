@@ -123,7 +123,7 @@ enum CommandPaletteModel {
         }
         out.append(command(.testRule, .page(.testRule), subtitle: "查看主机会匹配哪条规则", keywords: "test rule route match 测试 规则"))
         // The subscriptions view lives on the nodes page but is still worth finding by name.
-        for pane in Pane.ordered + [.subscriptions] {
+        for pane in Pane.ordered + [.subscriptions] where pane.isAvailable() {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
                                       icon: pane.icon, keywords: pane.rawValue, action: .pane(pane)))
         }

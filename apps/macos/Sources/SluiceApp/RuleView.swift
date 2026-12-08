@@ -42,11 +42,14 @@ struct RuleView: View {
     var previewSelection: Set<Int> = []
     /// The columns people chose from the header menu, their order and widths (9.2).
     @AppStorage("rules.columns") private var savedColumns = Data()
+    @AppStorage("rules.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
     /// While the table is rebuilt for a new set of columns (see `DashboardRequestsView`).
     @State private var settling = false
+    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
+    @State private var tableGeneration = 0
     /// The table takes the keyboard back when the test popover closes, so the rule it hit shows
     /// as the active selection, not the grey one of an unfocused table.
     @FocusState private var tableFocused: Bool
@@ -81,6 +84,8 @@ struct RuleView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onTableWidthChange { width in tableWidth = width; refit() }
+                // Once the width has settled: widths the table recorded at another width are rebuilt.
+                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                 .onChange(of: savedColumns) { refit() }
                 .onChange(of: hasSources) { refit() }
                 Divider()
@@ -175,7 +180,17 @@ struct RuleView: View {
     /// The table's customization: people's, with what does not fit (or does not apply) hidden.
     private var columnCustomization: Binding<TableColumnCustomization<RuleRow>> {
         Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)) } })
+                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
+    }
+    /// Widths recorded at another table width (another window size, the sidebar shown or not)
+    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
+    private func dropStaleWidths() {
+        guard tableWidth > 0, FittedColumns<RuleRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
+        settling = true
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
+        savedColumnsWidth = tableWidth
+        tableGeneration += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
     private func refit() {
         guard tableWidth > 0 else { return }
@@ -223,7 +238,7 @@ struct RuleView: View {
             }
             .width(min: 104, ideal: Self.ideal("type"), max: 150).customizationID("type")
             TableColumn("匹配目标") { (rule: RuleRow) in RuleTargetCell(rule: rule) }
-                .width(min: 160, ideal: Self.ideal("target")).customizationID("target").disabledCustomizationBehavior(.visibility)
+                .width(min: 160, ideal: fittedColumns.filling("target", in: Self.columns, width: tableWidth)).customizationID("target").disabledCustomizationBehavior(.visibility)
             TableColumn("出站策略") { (rule: RuleRow) in OutboundTag(name: rule.policy) }
                 .width(min: 90, ideal: Self.ideal("policy"), max: 200).customizationID("policy").disabledCustomizationBehavior(.visibility)
             // Not offered for a profile written here, whose every rule is this Mac's.
@@ -246,8 +261,10 @@ struct RuleView: View {
             .dropDestination(for: String.self) { index, lines in dropLines(lines, at: index) }
         }
         .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        // A rule's row as a node's (`DS.tableRowHeight`); the table has no parent rows.
+        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(fitted)
+        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
         .focused($tableFocused)
         .contextMenu(forSelectionType: Int.self) { ids in
             if let id = ids.first, let rule = rules.first(where: { $0.id == id }) {

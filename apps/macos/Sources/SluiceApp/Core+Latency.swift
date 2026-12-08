@@ -170,7 +170,7 @@ extension Core {
         nodeTestTokens[node] = token
         let liveAPI = state == .running ? api : nil
         testingNodes.insert(node)
-        let binary = coreBinary
+        let binary = coreBinary, probe = nodeProbe
         Task.detached(priority: .userInitiated) { [self] in
             do {
                 let result: NodeTestResult
@@ -181,7 +181,7 @@ extension Core {
                 if let liveAPI { result = try await liveAPI.test(node: node, url: url) }
                 else {
                     guard let binary else { throw APIError(message: "找不到 Sluice 内核") }
-                    result = try await Self.probe(binary: binary, config: path, node: node, url: url)
+                    result = try await probe(binary, path, node, url)
                 }
                 let entry = NodeResultEntry(node: node, token: token, path: path, result: result, warning: nil, date: Date())
                 await InteractiveMainActor.run { self.queueNodeResult(entry) }
@@ -245,7 +245,7 @@ extension Core {
         }
         guard !names.isEmpty else { return }
         let liveAPI = state == .running ? api : nil
-        let binary = coreBinary
+        let binary = coreBinary, probe = nodeProbe
         let urls = MenuPolicyPresentation.probeURLs(groups: policyGroups)
         automaticLatencyTotal = names.count; automaticLatencyRemaining = names.count
         let generation = UUID()
@@ -268,7 +268,7 @@ extension Core {
                             do {
                                 let result: NodeTestResult
                                 if let liveAPI { result = try await liveAPI.test(node: name, url: urls[name]) }
-                                else if let binary { result = try await Self.probe(binary: binary, config: path, node: name, url: urls[name]) }
+                                else if let binary { result = try await probe(binary, path, name, urls[name]) }
                                 else { throw APIError(message: "找不到内核") }
                                 return (name, result)
                             } catch {

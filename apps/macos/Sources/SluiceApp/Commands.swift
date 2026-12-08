@@ -153,7 +153,7 @@ extension AppCommand {
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
         showMainWindow, copyTerminalProxy,
-    ] + Pane.numbered.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
+    ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
 }
 
 // MARK: - What can run now
@@ -457,7 +457,7 @@ extension Core {
         set.set(.testRule) { [self] in requestPageAction(.testRule) }
         set.set(.openPanel) { [self] in showPanel() }
         for view in RequestsViewKind.allCases { set.set(.panelView(view)) { [self] in showPanel(view) } }
-        for pane in Pane.numbered + Pane.advanced {
+        for pane in Pane.numbered + Pane.extensions + Pane.advanced where pane.isAvailable() {
             set.set(.page(pane)) { [self] in
                 if let show = AppWindows.showPane { show(pane) } else { requestedPane = pane }
             }

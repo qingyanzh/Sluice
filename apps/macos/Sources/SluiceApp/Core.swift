@@ -246,6 +246,10 @@ final class Core {
     @ObservationIgnored var ipLookupTime: () -> Date = Date.init
     /// This Mac's own addresses for the IP card; fixed for isolated runs, as `ipLookup`.
     @ObservationIgnored var localAddresses: () -> [LocalIPAddress] = LocalIPAddress.current
+    /// Measures one node without a running core (`sluice probe`); tests give their own.
+    @ObservationIgnored var nodeProbe: @Sendable (URL, String, String, String?) async throws -> NodeTestResult = { binary, config, node, url in
+        try await Core.probe(binary: binary, config: config, node: node, url: url)
+    }
     /// How the system proxy is read: this Mac's settings, or a fixed answer for isolated runs.
     @ObservationIgnored var systemProxyStatus: (String?, String?, Bool) async -> SystemProxy.Status = { http, socks, running in
         await SystemProxy.status(http: http, socks: socks, coreRunning: running)
@@ -401,7 +405,7 @@ final class Core {
         case .showProxyService: requestedPane = .service
         case .showLogs: showPanel(.logs)
         case .showEgressGuard: requestedPane = .egressGuard
-        case .showAccounts: AppWindows.showSettings?(.features)
+        case .showAccounts: AppWindows.showPane?(.accounts)
         case .useSystemProxy: requestOrdinaryProxy()
         case .repairHelper: HelperPrompt.ask(.failed(""), retry: { [weak self] in self?.start() })
         case .copyFileIntoSluice(let subscription):

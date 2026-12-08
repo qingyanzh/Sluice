@@ -161,13 +161,12 @@ final class DesignTokenLintTests: XCTestCase {
                          // design-system.md 3.1: the sidebar table's own selection turned off.
                          "selectionHighlightStyle = .none"]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let spec = try String(contentsOf: root.appendingPathComponent("docs/design-system.md"), encoding: .utf8)
-        let section = spec.components(separatedBy: "#### 覆盖系统默认的登记").dropFirst().first?.components(separatedBy: "\n### ").first ?? ""
+        let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/system-overrides.md"), encoding: .utf8)
         let row = try NSRegularExpression(pattern: #"^\| `([^`]+)` \| `([^`]+)` \| [^|]*\S[^|]* \|"#, options: .anchorsMatchLines)
         let registered = Set(row.matches(in: section, range: NSRange(section.startIndex..., in: section)).map {
             "\((section as NSString).substring(with: $0.range(at: 1))) in \((section as NSString).substring(with: $0.range(at: 2)))"
         })
-        XCTAssertFalse(section.isEmpty, "the override table in design-system.md 6.3 was not found")
+        XCTAssertFalse(section.isEmpty, "the override table in apps/macos/Tests/system-overrides.md was not found")
         let folder = root.appendingPathComponent("apps/macos/Sources/SluiceApp")
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
         var used: Set<String> = []
@@ -182,8 +181,8 @@ final class DesignTokenLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(unregistered, [], "overrides of a system default: use the default, or register the reason in docs/design-system.md 6.3")
-        XCTAssertEqual(registered.subtracting(used).sorted(), [], "rows in docs/design-system.md 6.3 whose override is gone")
+        XCTAssertEqual(unregistered, [], "overrides of a system default: use the default, or register the reason in apps/macos/Tests/system-overrides.md")
+        XCTAssertEqual(registered.subtracting(used).sorted(), [], "rows in apps/macos/Tests/system-overrides.md whose override is gone")
     }
 
     /// The main window's pages must reach under the toolbar: the system draws its scroll-edge

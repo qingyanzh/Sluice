@@ -1,28 +1,8 @@
 import SwiftUI
 import SluiceClaudeShared
 
-struct AccountManagementCard<Controls: View, Details: View>: View {
-    let tool: AccountTool
-    let subtitle: String
-    @ViewBuilder var controls: Controls
-    @ViewBuilder var details: Details
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                tool.icon
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(tool.title).font(DS.heading)
-                    Text(subtitle).font(DS.footnote).foregroundStyle(DS.ink3)
-                }
-                Spacer(minLength: 8)
-                controls
-            }
-            details
-        }.padding(DS.cardPadding).glass()
-    }
-}
-
+/// The saved accounts' commands, a row at the top of their group: adding and saving on the left,
+/// the alert line, refreshing and opening the app on the right (design-system.md 7.3, 扩展页).
 struct SavedAccountsHeader: View {
     let openTitle: LocalizedStringKey
     var addHelp = ""
@@ -31,33 +11,28 @@ struct SavedAccountsHeader: View {
     let add: () -> Void
     let refresh: () async throws -> AccountRefreshResult
     let open: () -> Void
-    /// A control placed before the buttons (the Claude quota alert line).
+    /// A control placed before the refresh button (the quota alert line).
     var extra: AnyView? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                Text("已保存账号").font(DS.heading).fixedSize()
-                Spacer(minLength: 8)
-                toolbar
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("已保存账号").font(DS.heading)
-                toolbar
+            HStack(spacing: DS.inline) { leading; Spacer(minLength: DS.inline); trailing }
+            VStack(alignment: .leading, spacing: DS.inline) {
+                HStack(spacing: DS.inline) { leading }
+                HStack(spacing: DS.inline) { trailing }
             }
         }
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            if let extra { extra }
-            Button("保存当前账号", action: capture).glassButton()
-            Button("添加账号…", action: add).glassButton(prominent: true).appHelp(addHelp)
-            AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
-            Button(action: open) {
-                Text(openTitle).frame(minWidth: 94)
-            }.glassButton()
-        }
+    @ViewBuilder private var leading: some View {
+        Button("添加账号…", action: add).appHelp(addHelp)
+        Button("保存当前账号", action: capture)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if let extra { extra }
+        AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
+        Button(action: open) { Text(openTitle) }
     }
 }
 
@@ -99,7 +74,6 @@ private struct AccountRefreshButton: View {
             }
             .fixedSize()
         }
-        .glassButton()
         .disabled(refreshing || unavailableHelp != nil)
         .appHelp(error ?? unavailableHelp ?? idleHelp ?? "")
         .task(id: result) {
@@ -112,15 +86,10 @@ private struct AccountRefreshButton: View {
     }
 }
 
+/// The saved accounts, each its own group (`SavedAccountCard`), one under another.
 struct SavedAccountsGrid<Content: View>: View {
     @ViewBuilder var content: Content
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: DS.gap, alignment: .top),
-                            GridItem(.flexible(), alignment: .top)], spacing: DS.gap) {
-            content
-        }
-    }
+    var body: some View { content }
 }
 
 struct SavedAccountQuota {
@@ -156,6 +125,10 @@ struct SavedAccountQuota {
     }
 }
 
+/// One saved account as a group of the accounts page (design-system.md 7.3, 扩展页): its name,
+/// plan and whether it is the one in use (else the switch button) on the first row, with its
+/// other commands in a menu; then each quota with what is left and when it resets; the reset
+/// cards folded; when the figures were read, and refreshing them.
 struct SavedAccountCard: View {
     let label: String
     let detail: String
@@ -172,10 +145,8 @@ struct SavedAccountCard: View {
     var resetCardCount: Int? = nil
     /// Tokens this account used in the last 7 days (`TokenUsageStore`), as `TokenReport.tokens` writes it.
     var tokenNote: String? = nil
-    /// The service's colour: in Dark Cards the account is a wallet card in it.
+    /// The service's colour (desktop cards); the page's groups are the system's.
     var tone: HeroTone = .blue
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.onHero) private var onHero
     @State private var resetCardsExpanded = false
     let refresh: () async throws -> Void
     let rename: () -> Void
@@ -183,103 +154,86 @@ struct SavedAccountCard: View {
     let activate: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(label).font(DS.bodyStrong).lineLimit(2).truncationMode(.middle).appHelp(label)
-                    Spacer(minLength: 0)
-                    if let plan, !plan.isEmpty {
-                        Text(plan.prefix(1).uppercased() + String(plan.dropFirst()))
-                            .font(DS.bodyStrong).foregroundStyle(onHero ? Color.white : DS.accent)
-                            .lineLimit(1).layoutPriority(1)
-                            .padding(.horizontal, 12).frame(height: 24)
-                            .background(onHero ? Color.white.opacity(0.2) : DS.accent.opacity(0.10), in: Capsule())
-                            .overlay(Capsule().strokeBorder(onHero ? Color.clear : DS.accent.opacity(0.22), lineWidth: 0.5))
-                            .appHelp(plan)
+        Section {
+            HStack(spacing: DS.inline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
+                    if !detail.isEmpty {
+                        Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
+                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
                     }
-                    if let currentBadge { StatusBadge(text: currentBadge, tone: DS.accent).fixedSize() }
-                }.frame(minHeight: 24)
-                Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
-                    .lineLimit(1, reservesSpace: true).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
-                    .accessibilityHidden(detail.isEmpty)
+                }
+                Spacer(minLength: DS.inline)
+                if let plan, !plan.isEmpty {
+                    Text(plan.prefix(1).uppercased() + String(plan.dropFirst())).foregroundStyle(DS.ink2).lineLimit(1).appHelp(plan)
+                }
+                if let currentBadge {
+                    Label(L(currentBadge), systemImage: "checkmark.circle.fill").foregroundStyle(.tint).labelStyle(.titleAndIcon).fixedSize()
+                } else {
+                    Button("切换", action: activate).disabled(!canSwitch).appHelp("退出并切换账号")
+                }
+                Menu {
+                    Button("修改备注…", action: rename)
+                    Button("移除账号…", role: .destructive, action: remove)
+                } label: {
+                    Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .actionHelp("更多", detail: "修改备注或移除账号")
             }
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in
-                    quotaRow(quota)
+            ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in SavedAccountQuotaRow(quota: quota) }
+            if let tokenNote {
+                LabeledContent("近 7 天 Token") { TokenAmount(text: tokenNote) }
+            }
+            if usageNote == nil {
+                DisclosureGroup(isExpanded: $resetCardsExpanded) { resetCardRows } label: {
+                    LabeledContent("额度重置卡") {
+                        if let resetCardCount { Text(String(format: L("%d 张"), resetCardCount)).foregroundStyle(DS.ink2) }
+                    }
                 }
             }
-            if let tokenNote {
-                HStack(spacing: 4) {
-                    Text("近 7 天 Token").foregroundStyle(DS.ink2)
-                    Spacer(minLength: 4)
-                    TokenAmount(text: tokenNote)
-                }.font(DS.body)
-            }
-            HStack(spacing: 8) {
+            HStack(spacing: DS.inline) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
                 else if let checkedAt {
-                    Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink3)
-                        .fixedSize()
+                    Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink2)
                         .appHelp(checkedAt.formatted(date: .complete, time: .shortened))
-                } else { Text("用量尚未获取").foregroundStyle(DS.ink3) }
+                } else { Text("用量尚未获取").foregroundStyle(DS.ink2) }
                 if let usageError {
-                    Text(L(usageError)).foregroundStyle(DS.warn).appHelp(L(usageError))
+                    Label(L(usageError), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                        .lineLimit(1).appHelp(L(usageError))
                 }
-            }.font(DS.footnote).lineLimit(1, reservesSpace: true)
-            if usageNote == nil {
-                DisclosureGroup(isExpanded: $resetCardsExpanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let resetCards {
-                            if resetCards.isEmpty {
-                                Text(L(resetCardCount == nil || resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
-                                    .foregroundStyle(DS.ink3)
-                            }
-                            ForEach(Array(resetCards.enumerated()), id: \.offset) { _, card in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 4) {
-                                        Text(L("类型：") + L(card.type))
-                                        Spacer(minLength: 4)
-                                        Text(String(format: L("%d 张"), card.count)).fixedSize()
-                                    }
-                                    if let expiry = card.expiresAt {
-                                        Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
-                                            .appHelp(expiry.formatted(date: .complete, time: .complete))
-                                    } else { Text(L(card.noExpiry ? "无到期限制" : "到期时间未提供")) }
-                                }.foregroundStyle(DS.ink2)
-                            }
-                        } else {
-                            Text(L(resetCardCount == nil ? "重置卡信息未获取" : resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
-                                .foregroundStyle(DS.ink3)
-                        }
-                    }.font(DS.footnote).padding(.top, 8)
-                } label: {
-                    HStack {
-                        Text("额度重置卡")
-                        if let resetCardCount { Text(String(format: L("%d 张"), resetCardCount)).foregroundStyle(DS.ink3) }
-                    }.font(DS.body)
-                }
-            }
-            HStack(spacing: 8) {
+                Spacer(minLength: DS.inline)
                 if usageNote == nil {
                     AccountRefreshButton(title: "刷新用量",
                                          unavailableHelp: canRefresh ? nil : L(refreshUnavailableHelp),
                                          refresh: { try await refresh(); return .refreshed })
                 }
-                Spacer(minLength: 0)
-                Menu("更多") {
-                    Button("修改备注…", action: rename)
-                    Button("移除账号…", role: .destructive, action: remove)
-                }.glassMenu().actionHelp("更多", detail: "修改备注或移除账号")
-                if currentBadge == nil {
-                    Button("切换", action: activate).glassButton(prominent: true)
-                        .disabled(!canSwitch).appHelp("退出并切换账号")
-                }
             }
+            .font(DS.footnote)
         }
-        .modifier(WalletCard(tone: tone, dark: colorScheme == .dark, padding: 14))
     }
 
-    private func quotaRow(_ quota: SavedAccountQuota) -> some View { SavedAccountQuotaRow(quota: quota) }
+    @ViewBuilder private var resetCardRows: some View {
+        if let resetCards {
+            if resetCards.isEmpty {
+                Text(L(resetCardCount == nil || resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情")).foregroundStyle(DS.ink2)
+            }
+            ForEach(Array(resetCards.enumerated()), id: \.offset) { _, card in
+                LabeledContent {
+                    Text(String(format: L("%d 张"), card.count)).foregroundStyle(DS.ink2)
+                } label: {
+                    Text(L(card.type))
+                    if let expiry = card.expiresAt {
+                        Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
+                            .appHelp(expiry.formatted(date: .complete, time: .complete))
+                    } else { Text(L(card.noExpiry ? "无到期限制" : "到期时间未提供")) }
+                }
+            }
+        } else {
+            Text(L(resetCardCount == nil ? "重置卡信息未获取" : resetCardCount == 0 ? "暂无可用重置卡" : "官方未提供重置卡详情"))
+                .foregroundStyle(DS.ink2)
+        }
+    }
 
     static func compactDate(_ date: Date) -> String {
         date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
@@ -301,33 +255,22 @@ struct SavedResetCard {
 /// A quota used up is one plain light grey bar: nothing left to show, and no alarm colour.
 struct QuotaBar: View {
     @Environment(\.onHero) private var onHero
-    /// Percent left, 0–100; nil draws the empty track (not fetched yet).
+    /// Percent left, 0–100; nil draws an empty bar (not fetched yet).
     let remaining: Double?
     var label = ""
     /// Fill with what is used instead of what is left (subscription traffic); the colour still
-    /// follows what is left: blue until 60% is used, then red.
+    /// follows what is left: the accent until 60% is used, then red.
     var fillsUsed = false
+    /// The system's linear progress bar, in the quota scale (`DS.quotaTint`).
     var body: some View {
-        if let remaining, remaining <= 0 {
-            Capsule().fill(DS.quotaTrack).frame(height: 6)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(label)
-                .accessibilityValue(L("已用完"))
-        } else if let remaining {
-            GeometryReader { geometry in
-                Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(onHero ? Color.white : DS.quotaTint(remaining: remaining))
-                            .frame(width: geometry.size.width * min(100, max(0, fillsUsed ? 100 - remaining : remaining)) / 100)
-                    }
-            }
-            .frame(height: 6)
+        let left = remaining.map { min(100, max(0, $0)) }
+        let shown = left.map { fillsUsed ? 100 - $0 : $0 } ?? 0
+        ProgressView(value: shown, total: 100)
+            .progressViewStyle(.linear)
+            .tint(onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue(String(format: L("剩余 %.0f%%"), remaining))
-        } else {
-            Capsule().strokeBorder(DS.hairline, lineWidth: 0.75).frame(height: 6).accessibilityHidden(true)
-        }
+            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
     }
 }
 

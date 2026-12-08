@@ -5,6 +5,7 @@ import SwiftUI
 
 enum Pane: String, CaseIterable, Identifiable {
     case activity, overview, policy, subscriptions, nodes, rule, ruleSets, modules, scripts, rewrite, egressGuard, service, dns, profile
+    case tokenUsage, accounts
     var id: String { rawValue }
 
     var title: String {
@@ -23,6 +24,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "配置"
         case .egressGuard: "出口守护"
         case .service: "代理服务"
+        case .tokenUsage: "Token 用量"
+        case .accounts: "账号切换"
         }
     }
 
@@ -42,6 +45,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: "curlybraces.square"
         case .egressGuard: "lock.shield"
         case .service: "point.3.filled.connected.trianglepath.dotted"
+        case .tokenUsage: "chart.bar.xaxis"
+        case .accounts: "person.2.circle"
         }
     }
 
@@ -62,6 +67,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .profile: ""
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
         case .service: "本机与局域网设备怎样连到 Sluice"
+        case .tokenUsage: "Codex 与 Claude Code 按日、周、月的 Token 用量"
+        case .accounts: "ChatGPT 与 Claude 桌面端的账号、额度与切换"
         }
     }
 
@@ -74,12 +81,25 @@ enum Pane: String, CaseIterable, Identifiable {
         ("", [.activity]),
         // Subscriptions are a view of the nodes page (`.subscriptions` still opens it there).
         ("代理", [.policy, .nodes, .rule, .egressGuard]),
+        // Optional extensions, each its own page, listed while it is turned on (设置 → 扩展).
+        ("扩展", extensions),
         ("高级", advanced),
     ]
+    static let extensions: [Pane] = [.tokenUsage, .accounts]
+    /// The optional extension a page belongs to; nil for the proxy's own pages.
+    var feature: OptionalFeature? {
+        switch self {
+        case .tokenUsage: .tokenUsage
+        case .accounts: .accounts
+        default: nil
+        }
+    }
+    /// Whether the page is there now: an extension's page only while it is turned on.
+    func isAvailable(_ defaults: UserDefaults = .standard) -> Bool { feature?.isOn(defaults) ?? true }
     /// The collapsible group, in the order of the former 高级配置 window.
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
     /// The pages with ⌘1…⌘5: everything above 高级, in sidebar order.
-    static let numbered: [Pane] = sections.filter { $0.0 != "高级" }.flatMap(\.1)
+    static let numbered: [Pane] = sections.filter { $0.0 != "高级" && $0.0 != "扩展" }.flatMap(\.1)
     /// 设置 sits apart at the bottom of the sidebar, above the status footer.
     static let pinned: Pane = .overview
     /// Sidebar order; then the profile page (from the switcher) and settings.
@@ -138,7 +158,7 @@ struct Sidebar: View {
                     .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
             }
             SidebarList(selection: $pane) {
-                ForEach(Pane.sections, id: \.0) { title, panes in
+                ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable() }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
                     if panes == Pane.advanced {
                         Section(isExpanded: $advancedExpanded) { rows(panes) } header: { SidebarHeader(title: title) }
                     } else if title.isEmpty {
@@ -404,6 +424,8 @@ struct MainView: View {
     @State private var paletteShown = false
     /// The page on screen has its own toolbar search (`PageHasToolbarSearch`).
     @State private var pageHasSearch = false
+    /// The window's inspector column, filled by the page on screen (`WindowInspector`).
+    @State private var windowInspector = WindowInspector()
     /// The page on screen declares the whole toolbar row (`PageOwnsToolbar`).
     @State private var pageOwnsToolbar = false
     @State private var keptPanes: [Pane] = []
@@ -463,12 +485,14 @@ struct MainView: View {
                 case .profile: ConfigView(draft: configDraft)
                 case .egressGuard: EgressGuardPage()
                 case .service: ProxyServicePage()
+                case .tokenUsage: ExtensionPageView(part: .tokens)
+                case .accounts: ExtensionPageView(part: .accounts)
                 }
     }
 
     private var windowCommands: CommandSet {
         var set = CommandSet()
-        for target in Pane.numbered + Pane.advanced {
+        for target in Pane.numbered + Pane.extensions + Pane.advanced where target.isAvailable() {
             set.set(.page(target)) { withAnimation(DS.spring) { pane = target } }
         }
         set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
@@ -530,7 +554,10 @@ struct MainView: View {
                 // The sidebar switches panes inside withAnimation; the swap itself is never animated.
                 .transaction { $0.animation = nil }
             }
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            // The page keeps the room its table needs: with the inspector open as well the split
+            // view makes the window wider (AppKit's minimum), it never squeezes the page under the
+            // inspector (a table scrolled sideways, its disclosure triangles out of sight).
+            .frame(minWidth: DS.pageMinWidth, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             // No clip: a page's scroll view passes under the toolbar, where the system draws its
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             .background(Backdrop().ignoresSafeArea())
@@ -540,6 +567,7 @@ struct MainView: View {
                                         takeover: (pane ?? .activity) == .activity,
                                         openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } },
                                         legacy: AnyView(topPills)))
+            .environment(\.windowInspector, windowInspector)
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
             .onPreferenceChange(PageHasToolbarSearch.self) { if pageHasSearch != $0 { pageHasSearch = $0 } }
             .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
@@ -547,6 +575,33 @@ struct MainView: View {
             .environment(\.pageWidth, pageWidth)
             .environment(\.toolbarShowsText, toolbarShowsText)
             .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
+        }
+        // The inspector on the split view itself: a trailing column the full height of the window,
+        // its own section of the toolbar above it, where its switch sits (Apple's inspector
+        // guidance). On the detail column instead, the toolbar over it stayed the page's.
+        .inspector(isPresented: Binding(get: { windowInspector.owner != nil && windowInspector.isPresented },
+                                        set: { windowInspector.set($0) })) {
+            Group {
+                if let content = windowInspector.content { content } else { Color.clear }
+            }
+            // The column's width is the column's, never its content's: content that sized it
+            // would resize the page beside it as the selection changes.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .inspectorColumnWidth(min: 260, ideal: DS.inspectorWidth, max: 420)
+            .toolbar {
+                // Only on a page that has an inspector. While it shows, the space before the
+                // switch keeps the page's items over the content and the switch over the column;
+                // while it is hidden the switch follows the page's items at the window's end.
+                if windowInspector.owner != nil {
+                    if windowInspector.isPresented { ToolbarSpacer(.flexible) }
+                    ToolbarItem {
+                        Button { withAnimation(DS.spring) { windowInspector.toggle() } } label: {
+                            Label(L("检查器"), systemImage: "sidebar.right")
+                        }
+                        .actionHelp(windowInspector.isPresented ? "隐藏检查器" : "显示检查器", detail: windowInspector.help)
+                    }
+                }
+            }
         }
         .overlay { UndoToast() }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
@@ -558,7 +613,10 @@ struct MainView: View {
         .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
-        .frame(minWidth: 900, minHeight: 640)
+        // With the inspector open the window keeps room for the sidebar, the page's minimum and
+        // the inspector's: the split view does not count the inspector in the window's minimum.
+        .frame(minWidth: windowInspector.owner != nil && windowInspector.isPresented
+               ? max(900, DS.sidebarWidth + DS.pageMinWidth + DS.inspectorWidth) : 900, minHeight: 640)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
         .onChange(of: pane) { old, new in

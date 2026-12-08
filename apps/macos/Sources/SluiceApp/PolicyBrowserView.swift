@@ -89,14 +89,23 @@ struct PolicyView: View {
     /// The section of groups no rule uses: closed until opened.
     @State private var showUnused = false
     @State private var selection: String?
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageActive) private var pageActive
+    /// Whether people left the window's inspector open on this page.
+    @AppStorage("policy.inspector") private var showInspector = true
+    /// What the window's inspector shows for this page (`PolicyInspectorPane` reads it).
+    @State private var inspection = PolicyInspection()
     @State private var scrollTarget: String?
     @State private var sortOrder = [KeyPathComparator(\PolicyRow.place)]
     /// The columns people chose from the header menu, their order and widths (9.2).
     @AppStorage("policy.columns") private var savedColumns = Data()
+    @AppStorage("policy.columns.width") private var savedColumnsWidth = 0.0
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
     @State private var nameWidth: CGFloat = 220
     @State private var settling = false
+    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
+    @State private var tableGeneration = 0
     /// Visual review only: the groups shown open and the row shown selected.
     var previewExpanded: Set<String> = []
     var previewSelection: String?
@@ -122,6 +131,8 @@ struct PolicyView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onTableWidthChange { width in tableWidth = width; refit() }
+                // Once the width has settled: widths the table recorded at another width are rebuilt.
+                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                 .onChange(of: savedColumns) { refit() }
                 .onChange(of: hasSources) { refit() }
                 .onChange(of: Self.longestName(rows), initial: true) { _, width in
@@ -138,6 +149,22 @@ struct PolicyView: View {
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .onPageVisibility { if $0 { refreshText() } }
+        // The selected group or member in the window's inspector: one view for as long as the
+        // page shows, only its data changes (a new view resizes the column, see the nodes page).
+        .onChange(of: PolicyInspectorKey(active: pageActive, selection: selection, groups: core.strategyGroups.count), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            guard key.active else { inspector.detach("policy"); return }
+            if inspector.owner != "policy" {
+                inspector.attach("policy", shown: showInspector, help: "在右侧显示选中策略组或成员的详情") { showInspector = $0 }
+                inspector.show("policy", PolicyInspectorPane(model: inspection))
+            }
+            let row = key.selection.flatMap { find($0, in: rows) }
+            inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
+            inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
+            inspection.usage = inspection.group.map { organization.usage(of: $0) } ?? ""
+            inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
+            inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
+        }
         // 文件 → 新建, and the main menu's commands on the selected group or member (3.4).
         .focusedSceneValue(\.pageCommands, pageCommands(rows, organization: organization))
         .onChange(of: core.requestedPageAction, initial: true) { _, action in
@@ -274,14 +301,10 @@ struct PolicyView: View {
     private var columns: TableColumnFit {
         TableColumnFit(columns: [
             .init(id: "name", ideal: nameWidth),
-            .init(id: "number", ideal: 44, hide: 4),
-            .init(id: "kind", ideal: 76, hide: 3),
-            .init(id: "current", ideal: 170),
-            .init(id: "latency", ideal: 104),
-            .init(id: "members", ideal: 120, hide: 5),
-            .init(id: "usage", ideal: 120, hide: 2),
-            .init(id: "source", ideal: 100, hide: 1),
-        ].filter { hasSources || $0.id != "source" })
+            .init(id: "server", ideal: 180, hide: 1),
+            .init(id: "current", ideal: 170, hide: 2),
+            .init(id: "latency", ideal: 88),
+        ])
     }
 
     /// The widest name in the table's font, with the room its icon, check and indent take (the
@@ -298,43 +321,49 @@ struct PolicyView: View {
     }
     private var columnCustomization: Binding<TableColumnCustomization<PolicyRow>> {
         Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)) } })
+                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
+    }
+    /// Widths recorded at another table width (another window size, the sidebar shown or not)
+    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
+    private func dropStaleWidths() {
+        guard tableWidth > 0, FittedColumns<PolicyRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
+        settling = true
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<PolicyRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
+        savedColumnsWidth = tableWidth
+        tableGeneration += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
     private func refit() {
         guard tableWidth > 0 else { return }
         let stored = FittedColumns<PolicyRow>.decode(savedColumns)
-        var next = columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        if !hasSources { next.insert("source") }
+        let next = columns.hidden(width: tableWidth) { stored[visibility: $0] }
         guard next != fitted else { return }
         settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id) + ["source"]))
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id)))
         fitted = next
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
 
     private func policyTable(used: [PolicyRow], unused: [PolicyRow], organization: PolicyOrganization) -> some View {
         let all = used + unused
+        let catalog = PolicyInspectorPane.catalog(core.catalogNodes)
         return ScrollViewReader { proxy in
             Table(of: PolicyRow.self, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
                 TableColumn("名称", value: \.name, comparator: .localizedStandard) { (row: PolicyRow) in
-                    PolicyNameCell(row: row)
+                    if row.isGroup { PolicyGroupCell(row: row, usage: organization.usage(of: row.group.group)) }
+                    else { PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""]) }
                 }
-                .width(min: 140, ideal: nameWidth).customizationID("name").disabledCustomizationBehavior(.visibility)
-                TableColumn("序号", value: \.place) { (row: PolicyRow) in
-                    Text(verbatim: "\(row.place)").monospacedDigit().cellForeground(DS.ink3, soft: true)
-                }
-                .width(min: 36, ideal: 44, max: 60).alignment(.trailing).customizationID("number")
-                TableColumn("方式") { (row: PolicyRow) in
-                    if let group = row.isGroup ? row.group : row.nested {
-                        Text(verbatim: L(PolicyGroupKind.label(group.type))).cellForeground(DS.ink2).lineLimit(1)
-                            .appHelp(L(PolicyGroupKind.orderHint(group.type)))
+                .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
+                TableColumn("服务器") { (row: PolicyRow) in
+                    if !row.isGroup, row.nested == nil, let node = catalog[row.option?.name ?? ""] {
+                        Text(verbatim: node.endpoint).cellForeground(DS.ink2).lineLimit(1).truncationMode(.head).appHelp(node.endpoint)
                     }
                 }
-                .width(min: 60, ideal: 76, max: 110).customizationID("kind")
+                .width(min: 120, ideal: 180, max: 320).customizationID("server")
                 TableColumn("当前") { (row: PolicyRow) in
                     PolicyCurrentCell(core: core, row: row)
                 }
-                .width(min: 110, ideal: 170, max: 300).customizationID("current").disabledCustomizationBehavior(.visibility)
+                .width(min: 110, ideal: 170, max: 300).customizationID("current")
                 TableColumn("延迟", value: \.latencyKey) { (row: PolicyRow) in
                     if row.isGroup && row.group.type == "load-balance" {
                         Text(verbatim: DisplayFormat.none).cellForeground(DS.ink3)
@@ -342,28 +371,8 @@ struct PolicyView: View {
                         LatencyCell(milliseconds: row.latency, testing: row.testing)
                     }
                 }
-                // As wide as the longest reading ("624 ms · 很慢"): the word is the point, it never cuts.
-                .width(min: 96, ideal: 104, max: 140).alignment(.trailing)
+                .width(min: 76, ideal: 88, max: 120).alignment(.trailing)
                 .customizationID("latency").disabledCustomizationBehavior(.visibility)
-                TableColumn("成员") { (row: PolicyRow) in
-                    if row.isGroup { PolicyMembersCell(group: row.group) }
-                }
-                .width(min: 64, ideal: 120, max: 200).customizationID("members")
-                TableColumn("用途") { (row: PolicyRow) in
-                    if row.isGroup {
-                        let usage = organization.usage(of: row.group.group)
-                        Text(verbatim: L(usage)).cellForeground(usage == "未引用" ? DS.ink3 : usage.hasPrefix("默认出口") ? DS.ink : DS.ink2)
-                            .lineLimit(1).appHelp(L(usage))
-                    }
-                }
-                .width(min: 64, ideal: 120, max: 200).customizationID("usage")
-                TableColumn("来源") { (row: PolicyRow) in
-                    if row.isGroup {
-                        Text(verbatim: PolicyOrganization.importedSource(of: row.group.group) ?? L("本机")).cellForeground(DS.ink2).lineLimit(1)
-                    }
-                }
-                .width(min: 64, ideal: 100, max: 160).customizationID("source")
-                .disabledCustomizationBehavior(hasSources ? [] : .visibility)
             } rows: {
                 ForEach(used) { row in
                     DisclosureTableRow(row, isExpanded: expanded(row.group.group)) {
@@ -383,8 +392,11 @@ struct PolicyView: View {
                 }
             }
             .font(DS.body).alternatingRowBackgrounds(all.isEmpty ? .disabled : .enabled)
+            // The base row height is a group's, so its disclosure triangle stays centred; member
+            // rows are taller (`DS.tableRowHeight`), as nodes on the nodes page.
+            .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
             // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-            .id(fitted)
+            .id(TableIdentity(fitted: fitted, generation: tableGeneration))
             .contextMenu(forSelectionType: String.self) { ids in
                 if let id = ids.first, let row = find(id, in: all) {
                     if row.isGroup {
@@ -540,7 +552,7 @@ struct PolicyView: View {
             .toolbarMenu(indicator: false)
             .actionHelp("更多", detail: "规则、策略组和节点之间的引用关系")
         }
-        PageSearch(id: "policy", prompt: "搜索节点或策略组", text: $filter,
+        PageSearch(id: "policy", prompt: "节点或策略组", text: $filter,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
@@ -554,7 +566,7 @@ struct PolicyView: View {
         .command(.groupReferences), .command(.copyName), .separator,
         .command(.delete),
     ]
-    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .separator, .command(.copyName)]
+    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .separator, .command(.copyName), .command(.copyServer)]
 
     /// What a group's menu does: choose and test (`Core.groupCommands`), then what this profile
     /// can do with it — edit and delete its own, copy or override a template's.
@@ -601,6 +613,10 @@ struct PolicyView: View {
             set.set(.testLatency, enabled: core.canTestNodes && !core.isTesting(node: option.name)) { core.test(node: option.name) }
         }
         set.set(.copyName) { copyText(subscriptionNodeLabel(option.name)) }
+        // A node member's server, as a node's on the nodes page (the inspector and the menu).
+        if row.nested == nil, let endpoint = PolicyInspectorPane.catalog(core.catalogNodes)[option.name]?.copyableEndpoint {
+            set.set(.copyServer) { copyText(endpoint) }
+        }
         return set
     }
 
@@ -676,30 +692,6 @@ struct PolicyView: View {
     }
 }
 
-/// A row's name: a group's type symbol (its category hue) and name; a member's check (the one
-/// the group uses), a nested group's type symbol, and the name in full (6.7 1).
-private struct PolicyNameCell: View {
-    let row: PolicyRow
-
-    var body: some View {
-        HStack(spacing: DS.inline) {
-            if let option = row.option {
-                ChosenMark(chosen: row.group.selected == option.name)
-                if let nested = row.nested { kindIcon(nested.type) }
-            } else {
-                kindIcon(row.group.type)
-            }
-            Text(verbatim: row.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
-        }
-        .appHelp(subscriptionNodeLabel(row.option?.name ?? row.group.group))
-    }
-
-    private func kindIcon(_ type: String) -> some View {
-        Image(systemName: PolicyGroupKind.icon(type)).cellForeground(PolicyGroupKind.tint(type))
-            .accessibilityLabel(L(PolicyGroupKind.label(type)))
-    }
-}
-
 /// The check on the member a group uses: the accent (a selection mark, 6.4) through the
 /// system tint, the selected row's text colour on the selection.
 private struct ChosenMark: View {
@@ -765,25 +757,6 @@ private struct PolicyCurrentCell: View {
         let name = subscriptionShortLabel(option.name)
         guard option.latencyMs != nil else { return name }
         return name + " · " + LatencyReading(milliseconds: option.latencyMs).text
-    }
-}
-
-/// How many members a group has, and how many failed once tested: the exceptions in their
-/// verdict's colour (4.3), all failed a problem, some an attention. A group whose regions the
-/// core had to drop (`noteText`) says so here, its note in the help.
-private struct PolicyMembersCell: View {
-    let group: PolicyGroup
-    @Environment(\.backgroundProminence) private var prominence
-
-    var body: some View {
-        let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
-        let note = group.noteText
-        let exceptions = [failed > 0 ? L("\(DisplayFormat.count(failed)) 个超时") : nil, note != nil ? L("缺少可用地区") : nil].compactMap { $0 }
-        let verdict: Verdict = failed > 0 && failed == group.options.count ? .problem : .attention
-        let count = L("\(DisplayFormat.count(group.options.count)) 个")
-        Text("\(Text(verbatim: count).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))\(Text(verbatim: exceptions.isEmpty ? "" : " · " + exceptions.joined(separator: " · ")).foregroundStyle(OnSelection.ink(verdict.color, prominence)))" as LocalizedStringKey)
-            .monospacedDigit().lineLimit(1)
-            .appHelp(note ?? ([count] + exceptions).joined(separator: " · "))
     }
 }
 
@@ -868,5 +841,194 @@ private struct PolicyReferencesSheet: View {
                 }
             }
         }.resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
+    }
+}
+
+/// A group's own row, one line as a source's on the nodes page: its type as a System Settings
+/// icon, its name, and after it in secondary text how it chooses, its members and what is wrong
+/// with them ("自动测试 · 26 个 · 5 个超时"), a group no rule uses saying so last.
+private struct PolicyGroupCell: View {
+    let row: PolicyRow
+    let usage: String
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let group = row.group
+        let failed = group.options.filter { ($0.latencyMs ?? 0) < 0 }.count
+        let verdict: Verdict = failed > 0 && failed == group.options.count ? .problem : .attention
+        let details = [L(PolicyGroupKind.label(group.type)), L("\(DisplayFormat.count(group.options.count)) 个")].joined(separator: " · ")
+        let exceptions = [failed > 0 ? L("\(DisplayFormat.count(failed)) 个超时") : nil, group.noteText != nil ? L("缺少可用地区") : nil].compactMap { $0 }
+        HStack(spacing: DS.inline) {
+            SettingsIconTile(symbol: PolicyGroupKind.icon(group.type), tint: PolicyGroupKind.tint(group.type), size: NodeRowMetrics.icon)
+            Text(verbatim: row.name).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1).layoutPriority(2)
+            // One run of text, the exceptions in their verdict's colour (the selected row's text
+            // colour on the selection).
+            let tail = (usage.hasPrefix("默认出口") ? " · " + L("默认出口") : "")
+            Text("\(Text(verbatim: details).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))\(Text(verbatim: exceptions.isEmpty ? "" : " · " + exceptions.joined(separator: " · ")).foregroundStyle(OnSelection.ink(verdict.color, prominence)))\(Text(verbatim: tail).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))" as LocalizedStringKey)
+                .font(DS.body).monospacedDigit().lineLimit(1).truncationMode(.tail)
+        }
+        .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
+        .appHelp([subscriptionNodeLabel(group.group), details, L(usage), group.noteText].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A member's name cell: the check on the one the group uses and the name (a nested group: its
+/// type symbol before it); the server is a column of its own.
+private struct PolicyMemberCell: View {
+    let row: PolicyRow
+    let node: NodeRecord?
+
+    var body: some View {
+        HStack(spacing: DS.inline) {
+            ChosenMark(chosen: row.group.selected == row.option?.name)
+            if let nested = row.nested {
+                Image(systemName: PolicyGroupKind.icon(nested.type)).cellForeground(PolicyGroupKind.tint(nested.type))
+                    .accessibilityLabel(L(PolicyGroupKind.label(nested.type)))
+            }
+            Text(verbatim: row.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
+        }
+        .appHelp(subscriptionNodeLabel(row.option?.name ?? row.name))
+    }
+}
+
+/// What the policy page's inspector content depends on.
+private struct PolicyInspectorKey: Equatable {
+    let active: Bool
+    let selection: String?
+    let groups: Int
+}
+
+/// What the policy page's inspector shows: the group selected (or the group a nested member is),
+/// or the node a member is, with their commands. The page sets it; `PolicyInspectorPane` reads it.
+@Observable @MainActor final class PolicyInspection {
+    var group: String?
+    var member: String?
+    var usage = ""
+    var groupCommands: CommandSet?
+    var memberCommands: CommandSet?
+}
+
+/// The window inspector's content on the policy page, one view for as long as the page shows.
+struct PolicyInspectorPane: View {
+    @Environment(Core.self) private var core
+    let model: PolicyInspection
+
+    /// The subscription nodes a group's member names: a member is written by the node's id or by
+    /// its name, so both lead to it.
+    static func catalog(_ nodes: [SubscriptionNode]) -> [String: NodeRecord] {
+        var out: [String: NodeRecord] = [:]
+        for node in nodes {
+            let record = NodeRecord(subscription: node)
+            if out[node.id] == nil { out[node.id] = record }
+            if out[node.name] == nil { out[node.name] = record }
+        }
+        return out
+    }
+
+    var body: some View {
+        if let member = model.member, let commands = model.memberCommands, let node = Self.catalog(core.catalogNodes)[member] {
+            NodeInspector(node: node, latency: core.nodeLatencies[member] ?? core.strategyGroups.lazy.flatMap(\.options).first { $0.name == member && $0.latencyMs != nil }?.latencyMs,
+                          commands: commands)
+        } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
+            PolicyGroupInspector(group: group, usage: model.usage, commands: commands)
+        } else {
+            ContentUnavailableView {
+                Label(L("未选择策略组"), systemImage: "sidebar.right")
+            } description: {
+                Text(L("选择一个策略组或成员，查看它的详情"))
+            }
+        }
+    }
+}
+
+/// A group's details in the window's inspector, in the nodes page's layout: who it is, what it
+/// uses now (a manual group's choice as the system's picker), its members by verdict, and where
+/// it is used.
+private struct PolicyGroupInspector: View {
+    @Environment(Core.self) private var core
+    let group: PolicyGroup
+    let usage: String
+    let commands: CommandSet
+
+    var body: some View {
+        let byName = Dictionary(core.strategyGroups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
+        let latency = group.selected.isEmpty ? nil
+            : PolicyRows.latency(of: group.selected, measured: group.options.first { $0.name == group.selected }?.latencyMs, groups: byName, known: core.nodeLatencies)
+        let reading = LatencyReading(milliseconds: latency)
+        let verdicts = NodeVerdicts(group.options.map(\.latencyMs))
+        Form {
+            Section {
+                HStack(spacing: DS.gap) {
+                    SettingsIconTile(symbol: PolicyGroupKind.icon(group.type), tint: PolicyGroupKind.tint(group.type), size: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: subscriptionShortLabel(group.group)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
+                        Text(verbatim: L(PolicyGroupKind.label(group.type))).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 4)
+                if let note = group.noteText {
+                    Label(L("缺少可用地区"), systemImage: "exclamationmark.triangle.fill").font(DS.bodyStrong)
+                        .foregroundStyle(Verdict.attention.color).appHelp(note)
+                }
+            }
+            Section("当前") {
+                if group.type == "load-balance" {
+                    LabeledContent("选用", value: L("按连接分配"))
+                } else if group.isSelectable, core.state == .running, !group.options.isEmpty {
+                    Picker(L("选用"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
+                        ForEach(group.options, id: \.name) { Text(verbatim: subscriptionShortLabel($0.name)).tag($0.name) }
+                    }
+                    .disabled(!core.canChangeRouting || core.reloading || core.restarting)
+                } else {
+                    LabeledContent("选用", value: group.selected.isEmpty ? DisplayFormat.none : subscriptionShortLabel(group.selected))
+                }
+                if group.type != "load-balance" {
+                    LabeledContent("延迟") {
+                        HStack(spacing: DS.inline) {
+                            if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
+                                Circle().fill(verdict.color).frame(width: 8, height: 8)
+                            }
+                            Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
+                        }
+                    }
+                }
+            }
+            Section("成员") {
+                LabeledContent("总数", value: L("\(DisplayFormat.count(group.options.count)) 个"))
+                if verdicts.normal > 0 { verdictRow("正常", verdicts.normal, .ok) }
+                if verdicts.slow > 0 { verdictRow("偏慢", verdicts.slow, .attention) }
+                if verdicts.verySlow > 0 { verdictRow("很慢", verdicts.verySlow, .problem) }
+                if verdicts.failed > 0 { verdictRow("超时", verdicts.failed, .problem) }
+                if verdicts.untested > 0 { LabeledContent("未测试", value: L("\(DisplayFormat.count(verdicts.untested)) 个")) }
+            }
+            Section("用途") {
+                LabeledContent("引用", value: L(usage))
+                LabeledContent("来源", value: PolicyOrganization.importedSource(of: group.group) ?? L("本机"))
+            }
+            Section {
+                HStack {
+                    if let edit = commands[.edit] {
+                        Button(L("编辑…")) { edit.perform() }.disabled(!edit.enabled)
+                    }
+                    Spacer()
+                    if let test = commands[.testLatency] {
+                        Button(L("测试延迟")) { test.perform() }.disabled(!test.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func verdictRow(_ title: String, _ count: Int, _ verdict: Verdict) -> some View {
+        LabeledContent {
+            Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
+        } label: {
+            HStack(spacing: DS.inline) {
+                Circle().fill(verdict.color).frame(width: 8, height: 8)
+                Text(LocalizedStringKey(title))
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@ import SwiftUI
 ///   accounts desktop card, quota alerts and keeping Claude on the last chosen account.
 /// - `tokenUsage`: reading Codex and Claude Code logs for token usage.
 ///
-/// 设置 → 扩展 (`ExtensionsSettings`) shows the accounts and usage of whichever is on.
+/// Each is a page in the main window's sidebar (扩展) while it is on; 设置 → 扩展 has the switches.
 enum OptionalFeature: String, CaseIterable, Identifiable {
     case accounts, tokenUsage
 

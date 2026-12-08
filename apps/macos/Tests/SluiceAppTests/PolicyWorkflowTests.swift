@@ -3,7 +3,7 @@ import XCTest
 
 final class PolicyWorkflowTests: XCTestCase {
     @MainActor func testReadOnlyPreviewPolicySavingDefaultRuleLinkAndIndependentImport() async throws {
-        guard let binary = Core.developmentCore else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
+        guard Core.developmentCore != nil else { throw XCTSkip("Build the core first (cargo build, or SLUICE_CORE)") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

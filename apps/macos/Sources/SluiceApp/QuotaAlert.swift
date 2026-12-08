@@ -107,7 +107,7 @@ struct QuotaAlertNotice: View {
         let quota = advice.quota
         let left = quota.remaining ?? 0
         HStack(alignment: .center, spacing: 12) {
-            AlertBadge(tone: tone, icon: "gauge.with.dots.needle.67percent")
+            Image(systemName: "gauge.with.dots.needle.67percent").font(DS.heading).foregroundStyle(tone)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(String(format: L(advice.exhausted ? "%@已用完" : "%@即将用完"), L(quota.title)))
@@ -134,11 +134,9 @@ struct QuotaAlertNotice: View {
             }
             Spacer(minLength: 12)
             if let switchAccount, advice.target != nil {
-                Button("切换账号", action: switchAccount).glassButton(prominent: true).environment(\.onCard, false)
+                Button("切换账号", action: switchAccount)
             }
         }
-        .padding(.vertical, 12).padding(.leading, 12).padding(.trailing, 12)
-        .modifier(AlertSurface(tone: tone))
         .accessibilityElement(children: .contain)
     }
 }
@@ -157,7 +155,6 @@ struct QuotaAlertMenu: View {
         Button { shown.toggle() } label: {
             Text(line > 0 ? String(format: L("额度提醒 %lld%%"), line) : L("额度提醒已关闭")).monospacedDigit()
         }
-        .buttonStyle(SecondaryCapsuleStyle(chevron: true))
         .fixedSize()
         .appHelp("设置当前账号用到多少额度时提醒")
         .solidPopover(isPresented: $shown, arrowEdge: .bottom) {

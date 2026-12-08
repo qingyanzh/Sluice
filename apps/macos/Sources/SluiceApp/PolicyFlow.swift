@@ -36,7 +36,7 @@ struct PolicyFlowWindow: View {
         }
         .paneHeader {
             PaneHeader(title: "引用关系", subtitle: String(format: L("%lld 个策略组 · %lld 条规则"), groups.count, rules.count)) {
-                SearchField(prompt: L("搜索节点或策略组"), text: $query)
+                SearchField(prompt: L("节点或策略组"), text: $query)
                     .frame(width: 240)
                     .onChange(of: query) { _, text in
                         let match = layout.first(matching: text)

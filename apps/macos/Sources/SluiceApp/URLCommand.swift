@@ -2,8 +2,8 @@ import AppKit
 
 /// `sluice://` links, for Shortcuts ("Open URLs"), scripts and other apps:
 ///
-/// - `sluice://open/<page>`: show a page (`policy`, `egressGuard`, `dns`, …); `extensions`, once a
-///   page, opens 设置 → 扩展 (docs/design-system.md 2, old links keep working)
+/// - `sluice://open/<page>`: show a page (`policy`, `egressGuard`, `dns`, `tokenUsage`, `accounts`,
+///   …); `extensions` opens 设置 → 扩展, the extensions' switches (docs/design-system.md 2)
 /// - `sluice://open/requests?view=recent|active|dns|clients|traffic|logs`: the panel on that view
 ///   (without `view` it keeps the view it shows); `open/logs` its log, `open/dashboard` its 最近
 /// - `sluice://system-proxy/on|off|toggle`, `sluice://enhanced-mode/on|off|toggle`

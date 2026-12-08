@@ -23,15 +23,12 @@ final class CodexQuotaPresentationTests: XCTestCase {
         XCTAssertEqual(CodexQuotaPresentation(quota(-1, name: "codex · secondary")).title, L("其他额度"))
     }
 
-    func testSharedQuotaHuesAndBrightnessAcrossThresholds() {
+    func testSharedQuotaHuesAcrossThresholds() {
         for scheme: ColorScheme in [.light, .dark] {
             var environment = EnvironmentValues()
             environment.colorScheme = scheme
             func tint(_ remaining: Double) -> Color.Resolved {
                 SavedAccountQuota(title: "", remaining: remaining).tint.resolve(in: environment)
-            }
-            func luminance(_ color: Color.Resolved) -> Float {
-                0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
             }
 
             // Blue from 40% left, red below; no green.
@@ -39,15 +36,11 @@ final class CodexQuotaPresentationTests: XCTestCase {
             for remaining in [40.0, 50, 75, 100] {
                 XCTAssertEqual(tint(remaining), blue)
             }
-            let red = tint(39.99)
-            XCTAssertGreaterThan(red.linearRed, red.linearBlue)
-            XCTAssertGreaterThan(red.linearBlue, red.linearGreen)
-
-            let brightness = [39.99, 20, 0].map { luminance(tint($0)) }
-            for (higherQuota, lowerQuota) in zip(brightness, brightness.dropFirst()) {
-                XCTAssertGreaterThan(higherQuota, lowerQuota)
+            // Below 40% the system red, the same at every level (design-system.md 6.4).
+            let red = Color(nsColor: .systemRed).resolve(in: environment)
+            for remaining in [39.99, 20, 0, -1] {
+                XCTAssertEqual(tint(remaining), red)
             }
-            XCTAssertEqual(tint(-1), tint(0))
             XCTAssertEqual(tint(101), blue)
         }
     }

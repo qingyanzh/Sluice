@@ -105,16 +105,20 @@ final class PageSnapshotTests: XCTestCase {
             ("proxy-service", AnyView(ProxyServicePage())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
-            // 设置 → 扩展 (the accounts' page until 2026-12-05). Not the extension installed on this
-            // Mac, nor its token logs: no extension at a fixed path (shown on the page; /var/empty
-            // holds nothing) and fixed usage at a fixed time.
-            ("extensions", AnyView(Self.extensionsSettings(ExtensionsView(manager: CodexExtensionManager(root: URL(fileURLWithPath: "/var/empty/Sluice/Extensions/codex-desktop"), defaults: defaults),
-                                                                          tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))
-                                        .defaultAppStorage(Self.featuresOn(defaults)))),
-            // The ChatGPT account in use past the alert line, with a roomier saved account to go to.
-            ("extensions-quota", AnyView(Self.extensionsSettings(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
-                                                                                tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow)))
-                                        .defaultAppStorage(Self.featuresOn(defaults)))),
+            // 设置 → 扩展: the extensions' switches only (their pages are in the main window).
+            ("extensions", AnyView(Self.extensionsSettings().defaultAppStorage(Self.featuresOn(defaults)))),
+            // 账号切换 for ChatGPT, not the extension installed on this Mac: the account in use past
+            // the alert line, with a roomier saved account to go to.
+            ("extensions-quota", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
+                                                        tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow),
+                                                        part: .accounts, tool: .chatGPT)
+                                        .frame(width: 820, height: 900).defaultAppStorage(Self.featuresOn(defaults)))),
+            // Token 用量 for ChatGPT: fixed usage at a fixed time (not this Mac's logs), told apart
+            // by the saved accounts.
+            ("extension-tokens", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
+                                                        tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow),
+                                                        part: .tokens, tool: .chatGPT)
+                                        .frame(width: 820, height: 1000).defaultAppStorage(Self.featuresOn(defaults)))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             // The 高级 group closed by the user (it starts open) and opened again by choosing one
@@ -170,6 +174,13 @@ final class PageSnapshotTests: XCTestCase {
             }.padding(24).frame(width: 760, alignment: .leading))),
             ("status-orbs", AnyView(Self.statusOrbs())),
             ("notices", AnyView(Self.notices())),
+            // The other pages' notice card (出口守护 and the rest), still their own surface.
+            ("notice-cards", AnyView(VStack(alignment: .leading, spacing: 12) {
+                Notice(tone: DS.warn, icon: "exclamationmark.shield", title: "出口守护部分生效",
+                       detail: "未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现") {
+                    Button("开启增强模式") {}.glassButton(prominent: true)
+                }
+            }.padding(24).frame(width: 860, alignment: .leading))),
             ("quota-alert-editor", AnyView(Self.quotaAlertEditors())),
             ("reorder-drag", AnyView(Self.reorderDrag())),
             ("loading", AnyView(VStack(alignment: .leading, spacing: 20) {
@@ -178,8 +189,8 @@ final class PageSnapshotTests: XCTestCase {
             ("events", AnyView(Self.eventList())),
             ("guide", AnyView(GuideWindow().frame(width: 420, height: 640))),
             ("interaction-states", AnyView(Self.interactionStates())),
-            ("tokens-hover-late", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2).frame(width: 820).padding(20))),
-            ("tokens-hover-early", AnyView(TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26).frame(width: 820).padding(20))),
+            ("tokens-hover-late", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2) }.formStyle(.grouped).frame(width: 820, height: 900))),
+            ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("policy-flow-focus", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant("出口")).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("settings-general", AnyView(SettingsPaneContent(pane: .general).frame(width: 720, height: 620))),
@@ -403,26 +414,31 @@ final class PageSnapshotTests: XCTestCase {
 
     /// The in-page notices in their real uses: a quota near its line and used up (accounts page),
     /// a partial guard (guard page), a failure with a close button and a sign-in wait.
+    /// The extension pages' notices as they draw there: rows of the system grouped form.
     static func notices() -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: tokenNow.addingTimeInterval(8_040),
-                                                        target: "b", targetRemaining: 64),
-                              label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, switchAccount: {}, now: tokenNow)
-            ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .week, used: 100, resetsAt: tokenNow.addingTimeInterval(200_000),
-                                                        target: nil, targetRemaining: nil),
-                              label: { _ in "alex@example.com" }, switchAccount: nil, now: tokenNow)
-            Notice(tone: DS.warn, icon: "exclamationmark.shield", title: "出口守护部分生效",
-                   detail: "未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现") {
-                Button("开启增强模式") {}.glassButton(prominent: true)
+        Form {
+            Section {
+                ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: tokenNow.addingTimeInterval(8_040),
+                                                            target: "b", targetRemaining: 64),
+                                  label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, switchAccount: {}, now: tokenNow)
             }
-            Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: "扩展操作未完成", detail: "无法写入扩展目录：权限不足") {
-                Button("关闭") {}.glassButton()
+            Section {
+                ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .week, used: 100, resetsAt: tokenNow.addingTimeInterval(200_000),
+                                                            target: nil, targetRemaining: nil),
+                                  label: { _ in "alex@example.com" }, switchAccount: nil, now: tokenNow)
             }
-            Notice(tone: DS.info, icon: "person.crop.circle", title: "请在 Claude 完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
-                Button("取消等待") {}.glassButton()
+            Section {
+                FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: "扩展操作未完成", detail: "无法写入扩展目录：权限不足") {
+                    Button("关闭") {}
+                }
+            }
+            Section {
+                FormNotice(verdict: .neutral, icon: "person.crop.circle", title: "请在 Claude 完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
+                    Button("取消等待") {}
+                }
             }
         }
-        .padding(24).frame(width: 860, alignment: .leading)
+        .formStyle(.grouped).frame(width: 760, height: 520)
     }
 
     /// Every control and tappable surface at rest and under the pointer, side by side: hover is
@@ -482,12 +498,11 @@ final class PageSnapshotTests: XCTestCase {
     static let tokenNow = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15))!
 
     /// Thirty days of Codex usage up to `tokenNow`, four models a day.
-    /// 设置 → 扩展 as the settings window lays it out, with the given accounts view.
-    static func extensionsSettings(_ accounts: ExtensionsView) -> some View {
+    /// 设置 → 扩展 as the settings window lays it out: the extensions' switches.
+    static func extensionsSettings() -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DS.sectionGap) {
-                OptionalFeatureSettings()
-                accounts
+                ExtensionsSettings()
             }
             .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, DS.gutter)
             .frame(maxWidth: .infinity, alignment: .leading)

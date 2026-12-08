@@ -72,6 +72,8 @@ private struct ViewMenuItems: View {
         let actions = core.globalCommands.merging(window).merging(page)
         Divider()
         ForEach(Pane.numbered) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
+        // The extensions turned on, without numbers (they come and go with their switches).
+        ForEach(Pane.extensions.filter { $0.isAvailable() }) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
         Menu("高级") { // submenu
             ForEach(Pane.advanced) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
         }
