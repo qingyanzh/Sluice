@@ -66,7 +66,7 @@ struct NodeChecklist: View {
     /// Whole groups chosen as one item (the guard's exit nodes), when offered.
     var wholeGroups: Binding<[String]>? = nil
     /// The search prompt, which also names the window.
-    var prompt = "搜索节点或策略组"
+    var prompt = "节点或策略组"
     @State private var query = ""
 
     var body: some View {

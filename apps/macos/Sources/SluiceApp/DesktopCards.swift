@@ -322,7 +322,7 @@ struct DesktopCardRoot: View {
         }
         // A click anywhere that is not a control opens the page with the details.
         .contentShape(Rectangle())
-        .onTapGesture { kind == .guardStatus ? AppWindows.showPane?(.egressGuard) : AppWindows.showSettings?(.features) }
+        .onTapGesture { kind == .guardStatus ? AppWindows.showPane?(.egressGuard) : AppWindows.showPane?(.accounts) }
         .modifier(DesktopCardSurface(kind: kind, size: size))
         // The pin: shown under the pointer, or always while the card floats above windows.
         .overlay(alignment: .topTrailing) {
@@ -361,7 +361,7 @@ extension DesktopCardRoot {
     var cardCommands: CommandSet {
         var set = CommandSet()
         if kind == .guardStatus { set.set(.openGuardPage) { AppWindows.showPane?(.egressGuard) } }
-        else { set.set(.openAccounts) { AppWindows.showSettings?(.features) } }
+        else { set.set(.openAccounts) { AppWindows.showPane?(.accounts) } }
         set.set(.hideCard) { DesktopCards.setEnabled(kind, false) }
         return set
     }
@@ -876,7 +876,7 @@ struct AccountList: View {
                 .nestedScroll()
             }
             Divider().padding(.top, 8)
-            Button { close(); AppWindows.showSettings?(.features) } label: {
+            Button { close(); AppWindows.showPane?(.accounts) } label: {
                 Label("管理账号…", systemImage: "gearshape").font(DS.body).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 12).contentShape(Rectangle())
             }.buttonStyle(.plain).heroSecondary(DS.ink2)
@@ -1020,7 +1020,7 @@ struct AccountsDesktopCard: View {
             Text("在扩展中启用账号管理后显示")
                 .font(DS.body).heroSecondary(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("打开账号切换") { AppWindows.showSettings?(.features) }.glassButton()
+            Button("打开账号切换") { AppWindows.showPane?(.accounts) }.glassButton()
         }
     }
 

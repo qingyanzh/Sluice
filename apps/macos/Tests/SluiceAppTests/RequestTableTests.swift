@@ -41,6 +41,14 @@ final class RequestTableTests: XCTestCase {
         XCTAssertEqual(columns.hidden(width: full - 1) { $0 == "b" ? .hidden : .automatic }, [], "a column people hid makes room")
     }
 
+    /// Widths recorded at another table width are dropped when the table is built again, so it fills.
+    func testWidthsRecordedAtAnotherWidthAreStale() {
+        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 860))
+        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 845), "a scroller's width does not rebuild the table")
+        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 460, width: 860))
+        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 0, width: 860), "unknown counts as stale")
+    }
+
     func testTheHeaderMenuKeepsWhatPeopleAskedFor() {
         var stored = TableColumnCustomization<DashboardRequest>()
         stored[visibility: "rule"] = .hidden

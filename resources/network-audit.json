@@ -42,14 +42,14 @@
         [
           "async",
           "file",
-          "Button(\"从文件安装…\") { Task { await manager.installFromFile() } }.glassButton().disabled(manager.blocksInput || operationInProgress)",
+          "Button(\"从文件安装…\") { Task { await manager.installFromFile() } }",
           1,
           "ddc4b6391735829a207957fe6143594dbe11f9a91cd133eb468b3fe2521c0190"
         ],
         [
           "async",
           "file",
-          "Button(\"更改…\") { Task { await manager.chooseInstallationDirectory() } }.glassButton()",
+          "Button(\"更改…\") { Task { await manager.chooseInstallationDirectory() } }",
           1,
           "f5a74c71f58666dabafaf50ffc25fda612849ff53db5566efe4777443bce281e"
         ],
@@ -223,13 +223,6 @@
         [
           "async",
           "file",
-          "Task {",
-          1,
-          "4a3b4b9119fed6a2779e08e107f69c54779f3408f8d410d2464e3a54077cedbc"
-        ],
-        [
-          "async",
-          "file",
           "Task { await openDesktop(destination, replacingCurrent: true) }",
           1,
           "a3756125b291403373288964e514f023453c716b4c169ae4058e801dbb4826ac"
@@ -247,6 +240,13 @@
           "capture: { Task { await captureAccount() } },",
           1,
           "26fef9a1d59057ee93e59f2487c3edbd8116bd2eeda5d9d64620587586d03a1a"
+        ],
+        [
+          "async",
+          "openClaude",
+          "Task {",
+          1,
+          "6b8c8d7be7127c27a3064aaf2bcfb12f04b02658db033d0118694cc457f89c95"
         ]
       ]
     },
@@ -575,20 +575,6 @@
         ],
         [
           "callback",
-          "viewDidMoveToWindow",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in",
-          1,
-          "4b647a486e9d9c835fb3fea8d8eda2339d55113b9398a41565fff932426c10f7"
-        ],
-        [
-          "callback",
-          "viewDidMoveToWindow",
-          "observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self, weak window] _ in",
-          1,
-          "eb125d173672ce5a2ec0b8a7e186c402b4794fefe14861fb781779fa14d63652"
-        ],
-        [
-          "callback",
           "watch",
           "DispatchQueue.main.async {",
           1,
@@ -701,7 +687,7 @@
           "scheduleAutomaticLatencyTests",
           "automaticLatencyTask = Task {",
           1,
-          "2d1dcc99d6b73511bcb1466785d0d8fb34195187529ebf80fb1ebbdee79e6323"
+          "661a17cf95a8bdc9083453cd10af23a0e87651510df9c0c95150cd2339548942"
         ],
         [
           "async",
@@ -715,7 +701,7 @@
           "test",
           "Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "972fcc63812c97172a8618be1896f787dcb5210f129c00d766b96cf2ca547f6c"
+          "e3be4919e969942a7017b03289ed199cdd12d31d013216822bb7fcbc3ce93f64"
         ],
         [
           "async",
@@ -1572,31 +1558,17 @@
       "sites": [
         [
           "async",
-          "codexTokenNote",
-          "add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },",
+          "icon",
+          ".task(id: part) { if part == .tokens { await tokens.keepFresh() } }",
           1,
-          "c9d80c806edf5bb77cea6a132f2cd3104ae87d01e2cbf9f8e393e4d735bae20f"
-        ],
-        [
-          "async",
-          "codexTokenNote",
-          "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
-          1,
-          "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
+          "1eb6bd8986c8f1bffdd47878d1ea185afc0e5baa82b9e2c2a32ede24e630ad84"
         ],
         [
           "async",
           "icon",
-          ".task {",
+          ".task(id: shown) {",
           1,
-          "62ccef7b2fba7270de2cc61a642195a81672bed24e20d39448dbaf9106f7f5d0"
-        ],
-        [
-          "async",
-          "icon",
-          ".task(id: tokenFeature) { if tokenFeature { await tokens.keepFresh() } }",
-          1,
-          "a11162d4a02f19c52c01bcca1ffd5219d38545db98f58fa3d78160ef3fe12165"
+          "b931156dd3257bceb0c7ddf1080ac1c7c9adb01b18e9cf8f1c81b0f2c8d18747"
         ],
         [
           "async",
@@ -1618,6 +1590,20 @@
           "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }",
           1,
           "008316e5a461c562a87472e3ca8ff7ceae49111f39807478d1f6353463b9d70a"
+        ],
+        [
+          "async",
+          "switchTarget",
+          "add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },",
+          1,
+          "c9d80c806edf5bb77cea6a132f2cd3104ae87d01e2cbf9f8e393e4d735bae20f"
+        ],
+        [
+          "async",
+          "switchTarget",
+          "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
+          1,
+          "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
         ]
       ]
     },
@@ -2388,7 +2374,7 @@
         [
           "async",
           "emptyState",
-          "Button(L(\"重试\")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }.glassButton()",
+          "Button(L(\"重试\")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }",
           1,
           "4052a110198e33a3558eaa713eafe30369b3ff39a544ac916dd9aabc57cda3fb"
         ],
@@ -2416,6 +2402,13 @@
         [
           "async",
           "sourceCommands",
+          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) }; refresh() }",
+          1,
+          "1aeeb1ac919de1813e46fd7124af4c6b72cc7fae5ab488bd560d41fec8f193b1"
+        ],
+        [
+          "async",
+          "sourceCommands",
           "Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }",
           1,
           "273e2d6b86dbe369920a0627f9c0dd4fb0fb88eec57a8e0113589e297e26e0d5"
@@ -2423,9 +2416,23 @@
         [
           "async",
           "toolbarItems",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
+          "toolbarItems",
           "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
           1,
           "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ],
         [
           "callback",
@@ -2597,10 +2604,24 @@
         ],
         [
           "async",
+          "matches",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
           "primary",
           "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
           1,
           "dcd20db145357ef4b63d8df71cf71990552802a16f712ea74358cf3c9da65a79"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ],
         [
           "callback",
@@ -2896,6 +2917,20 @@
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
+          "async",
+          "apply",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
           "callback",
           "refit",
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
@@ -3088,6 +3123,13 @@
         ],
         [
           "async",
+          "same",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
           "save",
           "Task {",
           1,
@@ -3106,6 +3148,13 @@
           "Task {",
           1,
           "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ],
         [
           "callback",

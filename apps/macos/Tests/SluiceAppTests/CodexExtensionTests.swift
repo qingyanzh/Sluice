@@ -152,43 +152,39 @@ final class CodexExtensionTests: XCTestCase {
         return CodexExtensionManager.preview(CodexSnapshot(accounts: [account, other], currentID: account.id, desktopRunning: true, credentialWarning: nil))
     }
 
-    @MainActor func testTwoAccountsFitCommonPaneWidthsWithoutHorizontalOverflow() {
-        let manager = twoAccountPreview()
-        for width: CGFloat in [620, 820] {
-            // `content` is read outside a view hierarchy, where its settings come from the test
-            // process's own standard defaults (never Sluice's).
-            for feature in OptionalFeature.allCases { UserDefaults.standard.set(true, forKey: feature.key) }
-            defer { for feature in OptionalFeature.allCases { UserDefaults.standard.removeObject(forKey: feature.key) } }
-            let controller = NSHostingController(rootView: ExtensionsView(manager: manager).content.frame(width: width))
-            let size = controller.sizeThatFits(in: NSSize(width: width, height: 2000))
-            // The token section sits below the accounts; only the accounts' part is limited.
-            let tokens = NSHostingController(rootView: TokenUsageSection(tool: .codex, report: TokenReport(), loading: false, loaded: false)
-                .frame(width: width)).sizeThatFits(in: NSSize(width: width, height: 2000)).height
-            XCTAssertLessThanOrEqual(size.width, width + 1)
-            XCTAssertGreaterThan(size.height, 250, "The account content must be present")
-            XCTAssertLessThanOrEqual(size.height - tokens - DS.sectionGap, 460, "Two accounts should fit on one row with their quotas stacked")
+    /// The saved accounts' commands fit one row at the common page widths and wrap to two rows,
+    /// never overflow, at the narrowest page (`DS.pageMinWidth`, less the form's margins).
+    @MainActor func testAccountCommandsFitThePageWithoutHorizontalOverflow() {
+        let header = SavedAccountsHeader(openTitle: "打开 ChatGPT", capture: {}, add: {}, refresh: { .refreshed }, open: {},
+                                         extra: AnyView(QuotaAlertMenu(threshold: .constant(90), storageKey: "test.quota") {}))
+        for width: CGFloat in [DS.pageMinWidth - 60, 620, 820] {
+            let size = NSHostingController(rootView: header.frame(width: width)).sizeThatFits(in: NSSize(width: width, height: 400))
+            XCTAssertLessThanOrEqual(size.width, width + 1, "commands at \(width)")
         }
+        let wide = NSHostingController(rootView: header.frame(width: 820)).sizeThatFits(in: NSSize(width: 820, height: 400)).height
+        XCTAssertLessThan(wide, 40, "one row at a common width")
     }
 
+    /// Refreshing reads the quotas again in place: the extension's rows and an account's rows keep
+    /// their height (the progress stays in the refresh button).
     @MainActor func testRefreshKeepsExtensionAndAccountCardHeights() throws {
         let manager = twoAccountPreview()
         let snapshot = try XCTUnwrap(manager.snapshot)
-        let width: CGFloat = 620
         func height(_ view: some View, width: CGFloat) -> CGFloat {
             NSHostingController(rootView: view.frame(width: width))
                 .sizeThatFits(in: NSSize(width: width, height: 2000)).height
         }
-        XCTAssertEqual(height(ExtensionsView(manager: manager).content, width: width),
-                       height(ExtensionsView(manager: .preview(snapshot, refreshing: true)).content, width: width))
-        XCTAssertEqual(height(ClaudeAccountsView(extensionManager: .claudePreview()), width: width),
-                       height(ClaudeAccountsView(extensionManager: .claudePreview(refreshing: true)), width: width))
+        XCTAssertEqual(height(AccountExtensionCard(manager: manager, tool: .chatGPT), width: 620),
+                       height(AccountExtensionCard(manager: .preview(snapshot, refreshing: true), tool: .chatGPT), width: 620))
+        XCTAssertEqual(height(AccountExtensionCard(manager: .claudePreview(), tool: .claude), width: 620),
+                       height(AccountExtensionCard(manager: .claudePreview(refreshing: true), tool: .claude), width: 620))
         func accountCard(error: String?) -> some View {
             SavedAccountCard(label: "personal@example.com", detail: "", quotas: [],
                              usageError: error, checkedAt: Date(timeIntervalSince1970: 1_800_000_000),
                              refresh: {}, rename: {}, remove: {}, activate: {})
         }
-        XCTAssertEqual(height(accountCard(error: nil), width: 290),
-                       height(accountCard(error: "无法刷新用量，请检查授权和网络后重试"), width: 290))
+        XCTAssertEqual(height(accountCard(error: nil), width: 460),
+                       height(accountCard(error: "无法刷新用量，请检查授权和网络后重试"), width: 460))
     }
 
     @MainActor func testRenderExtensionCenter() async throws {

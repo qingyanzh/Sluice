@@ -64,9 +64,11 @@ final class SidebarOrderTests: XCTestCase {
     /// docs/design-system.md 3.1: activity alone and untitled, then 代理 and 高级 (last); ⌘1–⌘5 for
     /// the pages above 高级. Requests and the log are the panel window's, not pages here.
     func testTheSidebarHoldsActivityThenTwoGroupsWithAdvancedLast() {
-        XCTAssertEqual(Pane.sections.map(\.1), [[.activity], [.policy, .nodes, .rule, .egressGuard],
+        XCTAssertEqual(Pane.sections.map(\.1), [[.activity], [.policy, .nodes, .rule, .egressGuard], [.tokenUsage, .accounts],
                                                 [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]])
-        XCTAssertEqual(Pane.sections.map(\.0), ["", "代理", "高级"], "activity has no group title")
+        XCTAssertEqual(Pane.sections.map(\.0), ["", "代理", "扩展", "高级"], "activity has no group title")
+        // The extensions have no ⌘ number and are listed only while turned on.
+        XCTAssertEqual(Pane.extensions.compactMap(\.feature), [.tokenUsage, .accounts])
         XCTAssertEqual(Pane.sections.last?.1, Pane.advanced)
         XCTAssertEqual(Pane.numbered, [.activity, .policy, .nodes, .rule, .egressGuard])
         let listed = Pane.sections.flatMap(\.1)
@@ -78,6 +80,18 @@ final class SidebarOrderTests: XCTestCase {
         XCTAssertEqual(Array(Pane.ordered.prefix(listed.count)), listed)
         XCTAssertEqual(Array(Pane.ordered.suffix(2)), [.profile, .overview])
         XCTAssertEqual(Set(Pane.ordered).count, Pane.ordered.count)
+    }
+
+    /// An extension's page is there only while the extension is on (设置 → 扩展).
+    func testAnExtensionsPageIsThereOnlyWhileItIsOn() throws {
+        let suite = "ExtensionPanes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(Pane.tokenUsage.isAvailable(defaults) && Pane.accounts.isAvailable(defaults), "on by default")
+        defaults.set(false, forKey: OptionalFeature.accounts.key)
+        XCTAssertFalse(Pane.accounts.isAvailable(defaults))
+        XCTAssertTrue(Pane.tokenUsage.isAvailable(defaults), "each extension on its own")
+        XCTAssertTrue(Pane.policy.isAvailable(defaults), "the proxy's pages are always there")
     }
 }
 

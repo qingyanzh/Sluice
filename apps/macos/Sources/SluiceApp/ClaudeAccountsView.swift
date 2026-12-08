@@ -9,6 +9,8 @@ struct ClaudeAccountsView: View {
     @ObservedObject var refresher: AccountUsageRefresh = .shared
     /// Visual review only: the account taken as open when no Claude is running.
     var previewActive: String? = nil
+    /// The extension this view is (`ExtensionPart`).
+    var part: ExtensionPart = .accounts
 
     private enum Destination: Equatable, Identifiable {
         case standard
@@ -40,7 +42,6 @@ struct ClaudeAccountsView: View {
     @State private var pendingLogin: UUID?
     @ObservedObject private var tokens = TokenUsageStore.shared
     @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
 
     private var profiles: [Profile] {
         DecodedJSON.value([Profile].self, from: storedProfiles, slot: "claudeDesktop.profiles") ?? []
@@ -73,74 +74,9 @@ struct ClaudeAccountsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.sectionGap) {
-            if accountsFeature {
-                AccountExtensionCard(manager: extensionManager, tool: .claude,
-                                     feedback: feedback, operationInProgress: opening)
-                if let error = extensionManager.error {
-                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
-                        Button("关闭") { extensionManager.error = nil }.glassButton()
-                    }
-                }
-
-                if let launchError {
-                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(launchError)) {
-                        Button("关闭") { self.launchError = nil }.glassButton()
-                    }
-                }
-                if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
-                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) },
-                                      switchAccount: advice.target.map { target in { switching = destination(forKey: target) } })
-                }
-                if pendingLogin != nil {
-                    Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
-                           detail: L("登录后自动读取邮箱、套餐和额度")) {
-                        Button("取消等待") { pendingLogin = nil }.glassButton()
-                    }
-                }
-
-                if enabled && extensionManager.installed {
-                    VStack(alignment: .leading, spacing: DS.gap) {
-                        SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
-                                            refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
-                                            capture: { Task { await captureAccount() } },
-                                            add: { Task { await addAccount() } },
-                                            refresh: { try await refreshStatus() },
-                                            open: {
-                                                Task {
-                                                    if ClaudeDesktopSession.focusRunningApplication() {
-                                                        if let active = await detectCurrent() {
-                                                            _ = try? await refresher.inspectClaude(active.storageKey, allowInteraction: true)
-                                                            current = active
-                                                        }
-                                                    } else {
-                                                        await openDesktop(lastDestination, replacingCurrent: false)
-                                                    }
-                                                }
-                                            },
-                                            extra: AnyView(quotaMenu))
-                        if defaultLabel.isEmpty && profiles.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("暂无已保存账号").font(DS.body)
-                                Text("保存当前账号，或登录其他账号").font(DS.body).foregroundStyle(DS.ink2)
-                            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
-                        }
-                        SavedAccountsGrid {
-                            if !defaultLabel.isEmpty {
-                                accountCard(destination: .standard, profile: nil)
-                            }
-                            ForEach(profiles) { profile in
-                                accountCard(destination: .saved(profile.id), profile: profile)
-                            }
-                        }
-                    }.disabled(pendingLogin != nil || extensionManager.blocksInput)
-                }
-            }
-            // Read from Claude Code's own logs: shown with or without the extension.
-            if tokenFeature {
-                TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
-            }
-        }
+        // The system's grouped form, as the ChatGPT page (`ExtensionsView`).
+        Form { sections }
+        .formStyle(.grouped)
         .disabled(opening)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -208,6 +144,86 @@ struct ClaudeAccountsView: View {
         } message: { _ in Text("移除列表入口，保留登录和会话文件") }
     }
 
+    @ViewBuilder private var sections: some View {
+        if part == .accounts {
+            AccountExtensionCard(manager: extensionManager, tool: .claude, feedback: feedback, operationInProgress: opening)
+            if let error = extensionManager.error {
+                Section {
+                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(error)) {
+                        Button("关闭") { extensionManager.error = nil }
+                    }
+                }
+            }
+            if let launchError {
+                Section {
+                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(launchError)) {
+                        Button("关闭") { self.launchError = nil }
+                    }
+                }
+            }
+            if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
+                Section {
+                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) },
+                                      switchAccount: advice.target.map { target in { switching = destination(forKey: target) } })
+                }
+            }
+            if pendingLogin != nil {
+                Section {
+                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
+                               detail: L("登录后自动读取邮箱、套餐和额度")) {
+                        Button("取消等待") { pendingLogin = nil }
+                    }
+                }
+            }
+            if enabled && extensionManager.installed {
+                Section {
+                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
+                                        refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
+                                        capture: { Task { await captureAccount() } },
+                                        add: { Task { await addAccount() } },
+                                        refresh: { try await refreshStatus() },
+                                        open: { openClaude() },
+                                        extra: AnyView(quotaMenu))
+                    if defaultLabel.isEmpty && profiles.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("暂无已保存账号")
+                            Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
+                        }
+                    }
+                } header: {
+                    Text("已保存账号")
+                }
+                .disabled(pendingLogin != nil || extensionManager.blocksInput)
+                SavedAccountsGrid {
+                    if !defaultLabel.isEmpty {
+                        accountCard(destination: .standard, profile: nil).disabled(pendingLogin != nil || extensionManager.blocksInput)
+                    }
+                    ForEach(profiles) { profile in
+                        accountCard(destination: .saved(profile.id), profile: profile).disabled(pendingLogin != nil || extensionManager.blocksInput)
+                    }
+                }
+            }
+        }
+        // Read from Claude Code's own logs: shown with or without the accounts extension.
+        if part == .tokens {
+            TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil, titled: false)
+        }
+    }
+
+    /// Brings Claude forward (reading which account it has open), or opens it on the last one.
+    private func openClaude() {
+        Task {
+            if ClaudeDesktopSession.focusRunningApplication() {
+                if let active = await detectCurrent() {
+                    _ = try? await refresher.inspectClaude(active.storageKey, allowInteraction: true)
+                    current = active
+                }
+            } else {
+                await openDesktop(lastDestination, replacingCurrent: false)
+            }
+        }
+    }
+
     /// The account open now is past the alert line (from the cached readings).
     private var quotaAdvice: ClaudeQuotaAdvice? {
         guard let active = current?.storageKey ?? previewActive else { return nil }
@@ -230,8 +246,11 @@ struct ClaudeAccountsView: View {
 
     private var claudeTokens: TokenReport {
         let timeline = ClaudeAccountTimeline.current, sole = soleAccountKey
-        return tokens.report(.claude, key: attributionKey) { event in
-            TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: sole).map { key in
+        // Told apart by account only while the accounts extension is on (totals only otherwise).
+        let attribute = accountsFeature
+        return tokens.report(.claude, key: attributionKey + (attribute ? "" : "|off")) { event in
+            guard attribute else { return nil }
+            return TokenUsageStore.claudeAccountKey(event, timeline: timeline, soleAccount: sole).map { key in
                 TokenLogins.email(key) ?? displayLabel(destination(forKey: key))
             }
         }
@@ -239,17 +258,6 @@ struct ClaudeAccountsView: View {
 
     private func destination(forKey key: String) -> Destination {
         UUID(uuidString: key).map(Destination.saved) ?? .standard
-    }
-
-    /// The Claude app's Code tokens of the last 7 days while this account was the open one.
-    private func claudeTokenNote(_ destination: Destination) -> String? {
-        guard tokenFeature, tokens.updatedAt != nil else { return nil }
-        let email = usage[destination.storageKey]?.email?.lowercased()
-        let timeline = ClaudeAccountTimeline.current, sole = soleAccountKey
-        return TokenReport.tokens(tokens.weekTotal(.claude, key: destination.storageKey + "|" + attributionKey) {
-            let key = TokenUsageStore.claudeAccountKey($0, timeline: timeline, soleAccount: sole)
-            return key == destination.storageKey || (key.flatMap(TokenLogins.email) == email && email != nil)
-        })
     }
 
     private func accountCard(destination: Destination, profile: Profile?) -> some View {
@@ -272,7 +280,7 @@ struct ClaudeAccountsView: View {
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }),
-                                tokenNote: claudeTokenNote(destination), tone: .orange,
+                                tone: .orange,
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }

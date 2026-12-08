@@ -9,58 +9,79 @@ struct AccountExtensionCard: View {
     @State private var uninstalling = false
     @State private var eraseAccounts = false
 
+    /// The extension as the first group of its page (design-system.md 7.3, 扩展页): what it is and
+    /// its switch; under it its state, and its install, update and location rows (folded once it
+    /// is installed, as they are seldom needed).
     var body: some View {
-        AccountManagementCard(tool: tool, subtitle: manager.version.map(L) ?? L("账号切换与额度")) {
-            if manager.installed {
-                Toggle("启用扩展", isOn: Binding(get: { manager.enabled }, set: { manager.setEnabled($0) }))
-                    .toggleStyle(.switch).tint(DS.accent).disabled(manager.blocksInput || operationInProgress)
-                Button("扩展设置") { showingExtensionSettings.toggle() }.glassButton()
-            } else { StatusBadge(text: "未安装", tone: DS.ink3) }
-        } details: {
-            if !manager.installed || showingExtensionSettings {
-                Text("权限：登录文件、钥匙串、官方账号服务").font(DS.body).foregroundStyle(DS.ink2)
-                HStack(spacing: 12) {
-                    Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
-                        .glassButton(prominent: !manager.installed).disabled(manager.blocksInput || operationInProgress)
-                    Button("从文件安装…") { Task { await manager.installFromFile() } }.glassButton().disabled(manager.blocksInput || operationInProgress)
-                    if manager.installed {
-                        Button("卸载…", role: .destructive) { eraseAccounts = false; uninstalling = true }.glassButton().disabled(manager.blocksInput || operationInProgress)
-                    }
-                    Spacer()
+        Section {
+            LabeledContent {
+                if manager.installed {
+                    Toggle("启用扩展", isOn: Binding(get: { manager.enabled }, set: { manager.setEnabled($0) }))
+                        .labelsHidden().toggleStyle(.switch).disabled(manager.blocksInput || operationInProgress)
+                } else {
+                    Text("未安装").foregroundStyle(DS.ink2)
                 }
-                installationLocation
-            }
-            if let feedback = feedback ?? manager.feedback {
-                Label(L(feedback), systemImage: "checkmark.circle").font(DS.footnote).foregroundStyle(DS.ok).textSelection(.enabled)
+            } label: {
+                HStack(spacing: DS.gap) {
+                    tool.icon(size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tool.title).font(DS.bodyStrong)
+                        Text(subtitleText).font(DS.footnote).foregroundStyle(DS.ink2)
+                    }
+                }
             }
             if (manager.busy && !manager.isRefreshing) || operationInProgress {
-                HStack(spacing: 8) {
+                HStack(spacing: DS.inline) {
                     ProgressView().controlSize(.small)
-                    Text(L(manager.busy ? manager.progressMessage : "正在处理…")).font(DS.body).foregroundStyle(DS.ink2)
-                    Spacer()
-                    if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() }.glassButton() }
+                    Text(L(manager.busy ? manager.progressMessage : "正在处理…")).foregroundStyle(DS.ink2)
+                    Spacer(minLength: DS.inline)
+                    if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() } }
                 }
-            } else if manager.installed && !manager.enabled {
-                Text("已停用，暂停账号操作与额度刷新").font(DS.body).foregroundStyle(DS.ink3)
+            }
+            if let feedback = feedback ?? manager.feedback {
+                Label(L(feedback), systemImage: "checkmark.circle").foregroundStyle(Verdict.ok.color).textSelection(.enabled)
+            }
+            if manager.installed {
+                DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) { settingsRows }
+            } else {
+                settingsRows
             }
         }
         .sheet(isPresented: $uninstalling) { uninstallSheet }
     }
 
+    private var subtitleText: String {
+        let version = manager.version.map(L) ?? L("账号切换与额度")
+        return manager.installed && !manager.enabled ? version + " · " + L("已停用，暂停账号操作与额度刷新") : version
+    }
+
+    @ViewBuilder private var settingsRows: some View {
+        LabeledContent("权限", value: L("登录文件、钥匙串、官方账号服务"))
+        installationLocation
+        HStack(spacing: DS.inline) {
+            Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
+            Button("从文件安装…") { Task { await manager.installFromFile() } }
+            Spacer(minLength: DS.inline)
+            if manager.installed {
+                Button("卸载…", role: .destructive) { eraseAccounts = false; uninstalling = true }
+            }
+        }
+        .disabled(manager.blocksInput || operationInProgress)
+    }
+
     private var installationLocation: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "folder").foregroundStyle(DS.ink3)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("安装位置").font(DS.footnote).foregroundStyle(DS.ink3)
-                Text(manager.installationDirectory.path).font(DS.body).foregroundStyle(DS.ink2)
+        LabeledContent("安装位置") {
+            HStack(spacing: DS.inline) {
+                Text(manager.installationDirectory.path).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .appHelp(manager.installationDirectory.path)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Button("更改…") { Task { await manager.chooseInstallationDirectory() } }.glassButton()
-            if !manager.usesDefaultDirectory {
-                Button("恢复默认") { manager.restoreDefaultDirectory() }.glassButton()
+                Button("更改…") { Task { await manager.chooseInstallationDirectory() } }
+                if !manager.usesDefaultDirectory {
+                    Button("恢复默认") { manager.restoreDefaultDirectory() }
+                }
             }
-        }.disabled(manager.blocksInput || operationInProgress)
+        }
+        .disabled(manager.blocksInput || operationInProgress)
     }
 
     private var uninstallSheet: some View {
@@ -70,11 +91,11 @@ struct AccountExtensionCard: View {
             Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink3)
             HStack {
                 Spacer()
-                Button("取消") { uninstalling = false }.glassButton().keyboardShortcut(.cancelAction)
+                Button("取消") { uninstalling = false }.keyboardShortcut(.cancelAction)
                 Button("卸载扩展", role: .destructive) {
                     uninstalling = false
                     Task { await manager.uninstall(eraseAccounts: eraseAccounts) }
-                }.glassButton(prominent: true)
+                }
             }
         }.fittedSheet(width: 480)
     }

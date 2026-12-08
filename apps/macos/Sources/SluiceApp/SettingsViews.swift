@@ -469,7 +469,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
-        case .features: "ChatGPT 与 Claude 的账号、额度和 Token 用量"
+        case .features: "Token 用量与账号切换：打开后出现在主窗口侧栏"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }

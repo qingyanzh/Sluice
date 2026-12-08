@@ -13,9 +13,36 @@ final class RichPageSnapshotTests: XCTestCase {
         defer { restore() }
         let appearance = NSApplication.shared.appearance
         defer { NSApplication.shared.appearance = appearance }
+        let (core, defaults, cleanup) = try Self.fixture()
+        defer { cleanup() }
+        let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
+        let pages: [(String, AnyView)] = [
+            ("rich-nodes", AnyView(NodesView(intent: .constant(nil)))),
+            ("rich-policy", AnyView(PolicyView(draft: ConfigDraft()))),
+        ]
+        let width = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 1100
+        for dark in [false, true] {
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for (name, page) in pages where filter.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
+                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+                let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 760),
+                                      styleMask: [.titled], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.contentView = host
+                SnapshotBaseline.settle(host)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try SnapshotBaseline.check(bitmap, name: "page-\(name)-width-\(Int(width))\(dark ? "-dark" : "")", compare: false)
+                window.contentView = nil
+            }
+        }
+    }
+
+    /// Two subscriptions, dozens of nodes with latencies, a handful of groups, in this test's own
+    /// folder and defaults; `cleanup` removes both.
+    @MainActor static func fixture() throws -> (core: Core, defaults: UserDefaults, cleanup: () -> Void) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let config = root.appendingPathComponent("base.conf")
         try """
         [General]
@@ -42,7 +69,6 @@ final class RichPageSnapshotTests: XCTestCase {
         """.write(to: root.appendingPathComponent(NodeLibrary.fileName), atomically: true, encoding: .utf8)
         let suite = "RichSnapshots.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         defaults.set("all", forKey: "nodes.source")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
@@ -68,6 +94,14 @@ final class RichPageSnapshotTests: XCTestCase {
         for (index, node) in nodes.enumerated() where index % 4 != 3 {
             core.nodeLatencies[node.id] = index % 11 == 5 ? -1 : 40 + (index * 37) % 400
         }
+        // Nothing from this Mac: no system proxy reading, no node is really measured.
+        core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
+        let known = core.nodeLatencies
+        core.nodeProbe = { _, _, node, _ in
+            let ms = known[node]
+            return NodeTestResult(node: node, outbound: nil, ok: (ms ?? -1) >= 0, connectMs: nil,
+                                  latencyMs: ms.flatMap { $0 >= 0 ? $0 : nil }, status: nil, error: ms == nil ? "fixture" : nil)
+        }
         let statuses = [#"{"group":"RESIP","url":"x","download":223870000000,"total":378170000000,"expire":1830000000,"node_count":28}"#,
                         #"{"group":"魔戒","url":"x","download":190000000000,"total":200000000000,"node_count":9}"#]
         core.subscriptions = try statuses.map { try JSONDecoder().decode(SubscriptionStatus.self, from: Data($0.utf8)) }
@@ -81,25 +115,197 @@ final class RichPageSnapshotTests: XCTestCase {
             PolicyGroup(group: "自动", type: "url-test", selected: main, options: [option(main, 302), option(backup, 745)] + nodes.dropFirst(2).prefix(10).map { option($0.id, core.nodeLatencies[$0.id]) }),
         ]
 
-        let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
-        let pages: [(String, AnyView)] = [
-            ("rich-nodes", AnyView(NodesView(intent: .constant(nil)))),
-            ("rich-policy", AnyView(PolicyView(draft: ConfigDraft()))),
-        ]
-        let width = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 1100
+        return (core, defaults, { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) })
+    }
+
+    /// The real main window on this Mac with the nodes page open, for review: a titled, resizable
+    /// window with the system toolbar and sidebar, the fixture's data, no core started. Runs only
+    /// when SLUICE_REVIEW_WINDOW names a folder; writes nodes-<width>[-dark].png there.
+    @MainActor func testNodesPageInTheRealWindow() throws {
+        guard let folder = ProcessInfo.processInfo.environment["SLUICE_REVIEW_WINDOW"].map({ URL(fileURLWithPath: $0) }) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (core, defaults, cleanup) = try Self.fixture()
+        defer { cleanup() }
+        let appearance = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = appearance }
+        NSApp.setActivationPolicy(.regular)
+        // SLUICE_REVIEW_PANE=policy: the policy page instead of the nodes page.
+        switch ProcessInfo.processInfo.environment["SLUICE_REVIEW_PANE"] {
+        case "policy": core.requestedPane = .policy
+        case "rules": core.requestedPane = .rule
+        case "tokens": core.requestedPane = .tokenUsage
+        case "accounts": core.requestedPane = .accounts
+        default: core.requestedPane = .nodes
+        }
+        // SLUICE_REVIEW_COLLAPSED: every source folded, to check the source rows alone.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_COLLAPSED"] != nil {
+            defaults.set(["sub:RESIP", "sub:魔戒", "manual", "chains", "own"].joined(separator: "\n"), forKey: "nodes.collapsed")
+        }
+        // SLUICE_REVIEW_NO_INSPECTOR: the inspector left closed, to check its switch stays.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_NO_INSPECTOR"] != nil { defaults.set(false, forKey: "nodes.inspector") }
+        // One window for every shot, its size and appearance changed between them: a second window
+        // would join the first one's toolbar family (one identifier), which AppKit keeps in step
+        // and which throws when their items differ.
+        let controller = NSHostingController(rootView: MainView().defaultAppStorage(defaults).environment(core)
+            .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func place(width: Double) {
+            // Never under the window's minimum, as a real window: SwiftUI's (the sidebar, the
+            // page's minimum and the inspector).
+            let minimum = controller.sizeThatFits(in: CGSize(width: 1, height: 760)).width
+            window.setContentSize(NSSize(width: max(width, minimum), height: 760))
+            // The screen with the menu bar, where people look; `main` can be another display.
+            if let screen = NSScreen.screens.first {
+                window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 40))
+            }
+        }
+        place(width: 1300)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        // SLUICE_REVIEW_SELECT=<row>: select that row, as a click would, to show what follows
+        // (a subscription's inspector).
+        if let index = ProcessInfo.processInfo.environment["SLUICE_REVIEW_SELECT"].flatMap(Int.init) {
+            func table(in view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView, table.numberOfRows > index, table.tableColumns.count >= 3 { return table }
+                return view.subviews.lazy.compactMap(table(in:)).first
+            }
+            if let table = window.contentView.flatMap(table(in:)) {
+                // SLUICE_REVIEW_WIDTHS: select rows in turn and report the table's width after each,
+                // which must not change (a changing width moves the selection's right end).
+                if ProcessInfo.processInfo.environment["SLUICE_REVIEW_WIDTHS"] != nil {
+                    var widths: [CGFloat] = []  // safe-area right × 1000 + the selected row view's right end
+                    for row in [0, 2, 1, 3, 0, -1] {
+                        if row < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([row], byExtendingSelection: false) }
+                        for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); let rowView = table.selectedRow >= 0 ? table.rowView(atRow: table.selectedRow, makeIfNecessary: false) : nil
+                            widths.append((table.enclosingScrollView?.safeAreaInsets.right ?? -1) * 1000 + (rowView.map { $0.convert($0.bounds, to: nil).maxX } ?? 0)) }
+                    }
+                    print("TABLE-WIDTHS", Set(widths).sorted())
+                }
+                // SLUICE_REVIEW_EXPAND=<row>: open that parent row first (a policy group).
+                if let open = ProcessInfo.processInfo.environment["SLUICE_REVIEW_EXPAND"].flatMap(Int.init),
+                   let outline = table as? NSOutlineView, let item = outline.item(atRow: open) {
+                    outline.expandItem(item)
+                    RunLoop.main.run(until: Date().addingTimeInterval(1))
+                }
+                table.selectRowIndexes([index], byExtendingSelection: false)
+                RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            }
+        }
+        // SLUICE_REVIEW_CLICKS: click rows with real mouse events and log, frame by frame, every
+        // geometry the selection's look depends on, to find what moves.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_CLICKS"] != nil {
+            NSApp.finishLaunching()
+            func pump(_ seconds: Double) {
+                let end = Date().addingTimeInterval(seconds)
+                while Date() < end {
+                    if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.005), inMode: .default, dequeue: true) { NSApp.sendEvent(e) }
+                    NSApp.updateWindows()
+                }
+            }
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            func frame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+            func probe() -> String {
+                let all = window.contentView.map(views) ?? []
+                guard let table = all.compactMap({ $0 as? NSTableView }).first(where: { $0.tableColumns.count >= 3 }) else { return "no table" }
+                let r = table.selectedRow
+                let rowView = r >= 0 ? table.rowView(atRow: r, makeIfNecessary: false) : nil
+                let scroll = table.enclosingScrollView
+                let scroller = scroll?.verticalScroller
+                let cols = table.tableColumns.map { Int($0.width.rounded()) }
+                let splits = all.compactMap { $0 as? NSSplitView }.map { $0.subviews.map { Int(frame($0).width) } }
+                let rv = rowView.map { "\(Int(frame($0).minX))..\(Int(frame($0).maxX))" } ?? "-"
+                let sc = scroller.map { "\($0.isHidden ? "hid" : "vis") a\(String(format: "%.2f", $0.alphaValue)) w\(Int($0.frame.width))" } ?? "-"
+                return "row=\(r) rowView=\(rv) table=\(Int(frame(table).width)) clip=\(Int(scroll.map { frame($0.contentView).width } ?? 0)) scroll=\(Int(scroll.map { frame($0).width } ?? 0)) scroller=\(sc) style=\(scroll?.scrollerStyle.rawValue ?? -1) cols=\(cols) splits=\(splits) key=\(window.isKeyWindow) fr=\(type(of: window.firstResponder as Any))"
+            }
+            pump(1.5)
+            let all = window.contentView.map(views) ?? []
+            NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); pump(0.5)
+            if let table = all.compactMap({ $0 as? NSTableView }).first(where: { $0.tableColumns.count >= 3 }) {
+                print("TABLE at \(frame(table)) rows \(table.numberOfRows)")
+                for row in [1, 3, 0, 2, 1] {
+                    let rect = table.rect(ofRow: row)
+                    let point = table.convert(NSPoint(x: rect.midX / 2, y: rect.midY), to: nil)
+                    print("CLICK row \(row)")
+                    func event(_ type: NSEvent.EventType) -> NSEvent {
+                        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                    }
+                    // The table tracks the press until the release: the release waits in the queue.
+                    NSApp.postEvent(event(.leftMouseUp), atStart: false)
+                    window.sendEvent(event(.leftMouseDown))
+                    var last = ""
+                    let start = Date()
+                    while Date().timeIntervalSince(start) < 1.2 {
+                        pump(0.016)
+                        let now = probe()
+                        if now != last { print(String(format: "  +%.3f ", Date().timeIntervalSince(start)) + now); last = now }
+                    }
+                }
+            }
+        }
+        // SLUICE_REVIEW_SCROLL=<points>: scroll the nodes table, to see what passes under the toolbar.
+        if let offset = ProcessInfo.processInfo.environment["SLUICE_REVIEW_SCROLL"].flatMap(Double.init) {
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            if let table = (window.contentView.map(views) ?? []).compactMap({ $0 as? NSTableView }).first(where: { $0.tableColumns.count >= 3 }),
+               let clip = table.enclosingScrollView?.contentView {
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + offset))
+                table.enclosingScrollView?.reflectScrolledClipView(clip)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            }
+        }
         for dark in [false, true] {
             NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for (name, page) in pages where filter.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
-                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
-                let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 760),
-                                      styleMask: [.titled], backing: .buffered, defer: false)
-                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-                window.contentView = host
-                SnapshotBaseline.settle(host)
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                try SnapshotBaseline.check(bitmap, name: "page-\(name)-width-\(Int(width))\(dark ? "-dark" : "")", compare: false)
-                window.contentView = nil
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            defaults.set(dark ? "dark" : "light", forKey: "appearance")
+            for width in [1300.0, 900.0] {
+                place(width: width)
+                RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                let name = "nodes-\(Int(width))\(dark ? "-dark" : "")"
+                if !dark {
+                    func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+                    for table in (window.contentView.map(views) ?? []).compactMap({ $0 as? NSTableView }) where table.tableColumns.count >= 3 {
+                        print("ROW-HEIGHTS", table.rowSizeStyle.rawValue, table.effectiveRowSizeStyle.rawValue, (0..<min(table.numberOfRows, 6)).map { Int(table.rect(ofRow: $0).height) })
+                        // Each disclosure triangle's centre against its row's centre (0 = centred).
+                        var offsets: [String] = []
+                        for row in 0..<min(table.numberOfRows, 6) {
+                            guard let rowView = table.rowView(atRow: row, makeIfNecessary: false) else { continue }
+                            for button in views(rowView).compactMap({ $0 as? NSButton }) where button.frame.width < 24 {
+                                let mid = button.convert(NSPoint(x: 0, y: button.bounds.midY), to: rowView).y
+                                offsets.append("r\(row):h\(Int(rowView.bounds.height)) off\(String(format: "%.1f", mid - rowView.bounds.midY))")
+                            }
+                        }
+                        print("TRIANGLES", offsets)
+                        print("COLUMNS", Int(table.bounds.width), table.tableColumns.filter { !$0.isHidden }.map { "\($0.title):\(Int($0.width))" })
+                    }
+                }
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                process.arguments = ["-x", "-o", "-l\(window.windowNumber)", folder.appendingPathComponent("\(name).png").path]
+                try process.run()
+                process.waitUntilExit()
+            }
+        }
+        // SLUICE_REVIEW_HOLD=<seconds>: leave the window on screen, light and wide, to be used by hand.
+        if let hold = ProcessInfo.processInfo.environment["SLUICE_REVIEW_HOLD"].flatMap(Double.init) {
+            NSApplication.shared.appearance = NSAppearance(named: .aqua)
+            window.appearance = NSAppearance(named: .aqua)
+            defaults.set("light", forKey: "appearance")
+            place(width: 1300)
+            // A test process runs no application event loop: hand the mouse and keyboard events to
+            // the window ourselves, so its controls work.
+            NSApp.finishLaunching()
+            let end = Date().addingTimeInterval(hold)
+            while Date() < end, window.isVisible {
+                if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(event)
+                }
+                NSApp.updateWindows()
             }
         }
     }

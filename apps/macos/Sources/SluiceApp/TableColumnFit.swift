@@ -52,11 +52,34 @@ struct FittedColumns<Row: Identifiable> {
     }
     static func encode(_ value: TableColumnCustomization<Row>) -> Data { (try? JSONEncoder().encode(value)) ?? Data() }
 
+    /// Whether widths recorded at `recordedAt` (the table's width when it last reported its
+    /// columns; 0 when unknown) are stale at `width`, asked once the width has settled. A table
+    /// built while its window was still being sized (or restored from widths recorded in a
+    /// narrower window) keeps those widths when it widens and leaves an empty band at the right;
+    /// built again from the ideal widths, it fills. A table that did widen its own columns has
+    /// reported them at the new width, so it is not stale and is left alone.
+    /// A change under 24 pt (a scroller appearing, a rounding step) is not one: rebuilding the table
+    /// for it would flash the selection.
+    static func isStale(recordedAt: Double, width: CGFloat) -> Bool { abs(recordedAt - Double(width)) >= 24 }
+
     /// What the table shows: people's customization, the unfitted columns hidden.
     var shown: TableColumnCustomization<Row> {
         var value = stored
         for id in fitted { value[visibility: id] = .hidden }
         return value
+    }
+
+    /// The ideal width for the one column that takes up the rest (`id`, a column with no maximum:
+    /// the name, the target, the URL) so the ideal widths fill a table `width` wide. A table is
+    /// built at its ideal widths and does not widen them to its own width (only a live resize
+    /// does), so without this a page opened in a wider window leaves an empty band at the right.
+    /// Never below the column's own ideal in `fit`.
+    func filling(_ id: String, in fit: TableColumnFit, width: CGFloat) -> CGFloat {
+        let own = fit.columns.first { $0.id == id }?.ideal ?? 0
+        guard width > 0 else { return own }
+        let others = fit.columns.filter { $0.id != id && !fitted.contains($0.id) && stored[visibility: $0.id] != .hidden }
+        let used = others.reduce(TableColumnFit.margins + TableColumnFit.spacing) { $0 + $1.ideal + TableColumnFit.spacing }
+        return max(own, (width - used - 2).rounded(.down))
     }
 
     /// The customization with people's visibility only: their widths dropped. Used when the
@@ -87,4 +110,10 @@ extension View {
     func onTableWidthChange(_ action: @escaping (CGFloat) -> Void) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { action($0) }
     }
+}
+
+/// What a fitted table is built for: a new set of hidden columns, or widths rebuilt (`isStale`).
+struct TableIdentity: Hashable {
+    let fitted: Set<String>
+    let generation: Int
 }

@@ -18,15 +18,15 @@ final class NodesLayoutTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(config.path, forKey: "configPath")
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
-        // A subscription's header: name, count and plan on one line, the plan in the shared
-        // reading ("剩余 41% · …到期"), not wrapping at the narrowest table.
+        // A subscription's row: its name and after it the count and the plan in the shared
+        // reading ("剩余 41% · …到期"), one line at the rows' fixed height at the narrowest table.
         let status = SubscriptionStatus(group: "RESIP", url: "x", download: 223_870_000_000, total: 378_170_000_000, expire: 1_830_000_000)
-        XCTAssertEqual(NodeSourceHeader.planParts(status).first, L("剩余 \(DisplayFormat.percent(1 - (status.usedFraction ?? 0), rounding: .down))"))
+        XCTAssertEqual(NodeSourceCell.planParts(status).first, L("剩余 \(DisplayFormat.percent(1 - (status.usedFraction ?? 0), rounding: .down))"))
         let section = NodeTableSection(id: "sub:RESIP", title: "RESIP", subscription: "RESIP", status: status, rows: [])
-        let header = NSHostingController(rootView: NodeSourceHeader(section: section).environment(\.locale, Locale(identifier: "zh_Hans_CN")))
+        let header = NSHostingController(rootView: NodeSourceCell(section: section).environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         let fitted = header.sizeThatFits(in: CGSize(width: 900 - DS.sidebarWidth, height: 200))
         XCTAssertLessThanOrEqual(fitted.width, 900 - DS.sidebarWidth)
-        XCTAssertLessThan(fitted.height, 30, "the header stays one line at the narrowest window")
+        XCTAssertLessThanOrEqual(fitted.height, DS.tableRowHeight, "the source row keeps one line within the table row height at the narrowest window")
         XCTAssertFalse(core.isMeasuringLatency)
         let view = NodesView(intent: .constant(nil)).environment(core).foregroundStyle(DS.ink).background(DS.page)
         for width in [900 - DS.sidebarWidth, 1000] {

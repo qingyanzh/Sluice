@@ -54,12 +54,15 @@ struct DashboardRequestsView: View {
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
     /// The columns people chose from the header menu, their order and widths; each view keeps its own.
     @AppStorage private var savedColumns: Data
+    @AppStorage private var savedColumnsWidth: Double
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
     /// While the table is rebuilt for a new set of columns: the outgoing table writes back the
     /// widths it had stretched to, which must not reach the new one.
     @State private var settling = false
+    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
+    @State private var tableGeneration = 0
     @AppStorage("dashboard.showDetails") private var showDetails = true
     /// The app list beside the table: nil follows the width (shown from 940 pt beside the inspector).
     @State private var showApplications: Bool?
@@ -70,6 +73,7 @@ struct DashboardRequestsView: View {
     init(active: Bool, view: Binding<RequestsViewKind>) {
         self.active = active; self.view = view
         _savedColumns = AppStorage(wrappedValue: Data(), "panel.\(active ? "active" : "recent").columns")
+        _savedColumnsWidth = AppStorage(wrappedValue: 0, "panel.\(active ? "active" : "recent").columns.width")
     }
 
     private var source: [DashboardRequest] {
@@ -107,6 +111,8 @@ struct DashboardRequestsView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onTableWidthChange { width in tableWidth = width; refit() }
+                        // Once the width has settled: widths the table recorded at another width are rebuilt.
+                        .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                         .onChange(of: savedColumns) { refit() }
                         Divider()
                         footer(rows: rows, of: source.count)
@@ -412,7 +418,16 @@ struct DashboardRequestsView: View {
     /// The table's customization: people's, with what does not fit hidden on top.
     private var columnCustomization: Binding<TableColumnCustomization<DashboardRequest>> {
         Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)) } })
+                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
+    }
+    /// Widths recorded at another table width no longer fill it (`FittedColumns.isStale`).
+    private func dropStaleWidths() {
+        guard tableWidth > 0, FittedColumns<DashboardRequest>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
+        settling = true
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<DashboardRequest>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
+        savedColumnsWidth = tableWidth
+        tableGeneration += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
     private func refit() {
         guard tableWidth > 0 else { return }
@@ -441,7 +456,7 @@ struct DashboardRequestsView: View {
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }
                 .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
-                .width(min: 120, ideal: Self.ideal("url")).customizationID("url").disabledCustomizationBehavior(.visibility)
+                .width(min: 120, ideal: fittedColumns.filling("url", in: Self.columns, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }
                 .width(min: 96, ideal: Self.ideal("rule")).customizationID("rule")
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }
@@ -465,7 +480,7 @@ struct DashboardRequestsView: View {
         .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         // A new set of fitted columns builds a new table: cells made for the old layout were
         // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
-        .id(fitted)
+        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: entries(for: row), hidesDisabled: true) { intent in

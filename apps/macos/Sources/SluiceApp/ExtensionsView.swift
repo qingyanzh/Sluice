@@ -38,8 +38,17 @@ enum AccountTool: Hashable {
     }
 }
 
-/// 设置 → 扩展: the two account tools.
-enum ExtensionPage: Hashable { case chatGPT, claude }
+/// The desktop app an extension page shows (its toolbar choice).
+enum ExtensionPage: String, Hashable { case chatGPT, claude }
+
+/// Which optional extension a page is: each its own page in the main window's sidebar (扩展),
+/// independent of the other (design-system.md 7.3).
+enum ExtensionPart: String, Hashable {
+    /// 账号切换: saved accounts, their quotas, switching, the extension's install.
+    case accounts
+    /// Token 用量: the local Codex and Claude Code logs, by day, week and month.
+    case tokens
+}
 
 struct ExtensionsView: View {
     @ObservedObject var manager: CodexExtensionManager
@@ -49,33 +58,44 @@ struct ExtensionsView: View {
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
     @State private var page = ExtensionPage.chatGPT
+    /// The extension this view is.
+    var part: ExtensionPart = .accounts
+    /// The app shown, chosen in the page's toolbar; nil shows the view's own switch (tests).
+    var tool: ExtensionPage? = nil
+    private var shown: ExtensionPage { tool ?? page }
     @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
     @AppStorage(CodexQuotaAdvisor.thresholdKey) private var quotaThreshold = QuotaAlertLine.defaultThreshold
 
     /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
-    @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil) {
+    @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil,
+                    part: ExtensionPart = .accounts, tool: ExtensionPage? = nil) {
         _manager = ObservedObject(wrappedValue: manager ?? .shared)
         _tokens = ObservedObject(wrappedValue: tokens ?? .shared)
+        self.part = part; self.tool = tool
     }
 
     var body: some View {
-        // 设置 → 扩展, under the feature switches: which tool, then its accounts and usage. The
-        // accounts desktop card is switched in 设置 → 菜单栏与桌面 with the other card.
-        VStack(alignment: .leading, spacing: DS.sectionGap) {
-            Picker("账号工具", selection: $page) {
-                Text("ChatGPT").tag(ExtensionPage.chatGPT)
-                Text("Claude").tag(ExtensionPage.claude)
+        // One extension's page for one app as the system's grouped form, the app chosen in the
+        // page's toolbar (or, without one, by the switch here).
+        VStack(spacing: 0) {
+            if tool == nil {
+                Picker("账号工具", selection: $page) {
+                    Text("ChatGPT").tag(ExtensionPage.chatGPT)
+                    Text("Claude").tag(ExtensionPage.claude)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .appHelp("ChatGPT 或 Claude")
+                .padding(.top, DS.inline)
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
-            .appHelp("ChatGPT 或 Claude 的账号与用量")
             pages
         }
-        .task {
-            if accountsFeature && page == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
+        // The saved accounts: for the accounts page, and for the token page to tell whose the
+        // tokens are while the accounts extension is on.
+        .task(id: shown) {
+            if accountsFeature && shown == .chatGPT && manager.enabled { await manager.perform(CodexExtensionRequest(.status)) }
         }
-        // The token logs are read whichever tool is shown, and kept current while the page is open.
-        .task(id: tokenFeature) { if tokenFeature { await tokens.keepFresh() } }
+        // The token logs, kept current while the token page is open.
+        .task(id: part) { if part == .tokens { await tokens.keepFresh() } }
         .alert(String(format: L("切换到 %@"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
@@ -95,55 +115,54 @@ struct ExtensionsView: View {
         .sheet(item: $renaming) { account in renameSheet(account) }
     }
 
-    /// The tool's accounts and usage alone, with page margins (layout tests and previews).
-    var content: some View {
-        pages.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-    }
+    /// The tool's accounts and usage alone (layout tests and previews).
+    var content: some View { pages }
 
-    private var pages: some View {
-        // The pages sit side by side as the switch reads, ChatGPT left of Claude, and slide
-        // with its thumb (`DS.slide`), the same way in both directions.
-        ZStack(alignment: .topLeading) {
-            if page == .claude {
-                ClaudeAccountsView().transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                codexContent.transition(.move(edge: .leading).combined(with: .opacity))
-            }
+    @ViewBuilder private var pages: some View {
+        if shown == .claude {
+            ClaudeAccountsView(part: part)
+        } else {
+            Form { codexContent }.formStyle(.grouped)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
     }
 
-    private var codexContent: some View {
-        VStack(alignment: .leading, spacing: DS.sectionGap) {
-            if accountsFeature {
-                AccountExtensionCard(manager: manager, tool: .chatGPT)
-                if let error = manager.error {
-                    Notice(tone: DS.fail, icon: "exclamationmark.triangle", title: L("扩展操作未完成"), detail: L(error)) {
-                        Button("关闭") { manager.error = nil }.glassButton()
+    @ViewBuilder private var codexContent: some View {
+        if part == .accounts {
+            AccountExtensionCard(manager: manager, tool: .chatGPT)
+            if let error = manager.error {
+                Section {
+                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(error)) {
+                        Button("关闭") { manager.error = nil }
                     }
                 }
-                if manager.waitingForDesktopLogin {
-                    Notice(tone: DS.info, icon: "person.crop.circle", title: L("请在 ChatGPT 登录新账号"),
-                           detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
-                        Button("取消等待") { manager.cancel() }.glassButton()
+            }
+            if manager.waitingForDesktopLogin {
+                Section {
+                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 ChatGPT 登录新账号"),
+                               detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
+                        Button("取消等待") { manager.cancel() }
                     }
                 }
-                if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
-                   let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
+            }
+            if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
+               let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
+                Section {
                     QuotaAlertNotice(advice: advice, label: { CodexQuotaAdvisor.label($0, in: manager.snapshot) },
                                      switchAccount: switchTarget(advice).map { account in { switching = account } })
                 }
-                if manager.installed && manager.enabled { accountsSection }
             }
-            // Read from Codex's own logs: shown with or without the extension.
-            if tokenFeature {
-                TokenUsageSection(tool: .codex, report: codexTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil)
-            }
+            if manager.installed && manager.enabled { accountsSection }
+        }
+        // Read from Codex's own logs: shown with or without the accounts extension.
+        if part == .tokens {
+            TokenUsageSection(tool: .codex, report: codexTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil, titled: false)
         }
     }
 
     private var savedAccounts: [CodexAccount] { manager.snapshot?.accounts ?? [] }
+    /// The accounts the tokens are told apart by: the saved ones while the accounts extension is
+    /// on (the token page's 账号 list), none while it is off (totals only).
+    private var attributedAccounts: [CodexAccount] { accountsFeature ? savedAccounts : [] }
 
     /// The suggested account, when the page can switch to it now.
     private func switchTarget(_ advice: QuotaAdvice) -> CodexAccount? {
@@ -156,7 +175,7 @@ struct ExtensionsView: View {
     /// when it (or the logs) changes, not on every redraw (a quota reading, a menu choice).
     private var attributionKey: String {
         var hasher = Hasher()
-        for account in savedAccounts {
+        for account in attributedAccounts {
             hasher.combine(account.id); hasher.combine(account.label); hasher.combine(account.email)
             hasher.combine(account.workspace); hasher.combine(account.usesAPIKey)
         }
@@ -164,21 +183,12 @@ struct ExtensionsView: View {
     }
 
     private var codexTokens: TokenReport {
-        let accounts = savedAccounts
+        let accounts = attributedAccounts
         return tokens.report(.codex, key: attributionKey) { TokenUsageStore.codexAccount($0, accounts: accounts) }
     }
 
-    /// This account's tokens, when its sessions can be told from the other saved accounts'.
-    private func codexTokenNote(_ account: CodexAccount) -> String? {
-        guard tokenFeature, tokens.updatedAt != nil, !account.usesAPIKey else { return nil }
-        let accounts = savedAccounts
-        return TokenReport.tokens(tokens.weekTotal(.codex, key: account.id + "|" + attributionKey) {
-            TokenUsageStore.isCodexAccount($0, account, among: accounts)
-        })
-    }
-
-    private var accountsSection: some View {
-        VStack(alignment: .leading, spacing: DS.gap) {
+    @ViewBuilder private var accountsSection: some View {
+        Section {
             SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号会重开 ChatGPT，请先保存工作"),
                                 refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
@@ -187,20 +197,23 @@ struct ExtensionsView: View {
                                 open: { manager.openDesktop() },
                                 extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }))
             if let warning = manager.snapshot?.credentialWarning {
-                Text(L(warning)).font(DS.body).foregroundStyle(DS.warn).textSelection(.enabled)
+                Label(L(warning), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).textSelection(.enabled)
             }
-            if let snapshot = manager.snapshot {
-                if snapshot.accounts.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("暂无已保存账号").font(DS.body)
-                        Text("保存当前账号，或登录其他账号").font(DS.body).foregroundStyle(DS.ink2)
-                    }.padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
-                }
-                SavedAccountsGrid {
-                    ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
+            if let snapshot = manager.snapshot, snapshot.accounts.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("暂无已保存账号")
+                    Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
-        }.disabled(manager.blocksInput)
+        } header: {
+            Text("已保存账号")
+        }
+        .disabled(manager.blocksInput)
+        if let snapshot = manager.snapshot {
+            SavedAccountsGrid {
+                ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot).disabled(manager.blocksInput) }
+            }
+        }
     }
 
     private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {
@@ -222,7 +235,7 @@ struct ExtensionsView: View {
                                     .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",
                                           expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
                                 }, resetCardCount: account.resetCredits?.availableCount,
-                                tokenNote: codexTokenNote(account), tone: .green,
+                                tone: .green,
                                 refresh: { try await manager.refreshUsage(for: account.id) },
                                 rename: { newLabel = account.label; renaming = account },
                                 remove: { removing = account },
@@ -242,13 +255,11 @@ struct ExtensionsView: View {
     }
 }
 
-/// 设置 → 扩展: a switch for each optional feature, then the accounts and token usage of the
-/// features turned on (they had a main-window page until 2026-12-05, design-system.md 2).
+/// 设置 → 扩展: a switch for each optional extension. What they show is each its own page in the
+/// main window's sidebar (扩展), there while it is on (design-system.md 7.3).
 struct ExtensionsSettings: View {
-    @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
-    @AppStorage(OptionalFeature.tokenUsage.key) private var tokenFeature = OptionalFeature.onByDefault
     var body: some View {
         OptionalFeatureSettings()
-        if accountsFeature || tokenFeature { ExtensionsView() }
+        Text("打开的扩展出现在主窗口侧栏的“扩展”里").font(DS.footnote).foregroundStyle(DS.ink2)
     }
 }

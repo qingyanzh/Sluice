@@ -323,69 +323,24 @@ struct TestAllLatencyButton: View {
 /// The window background: the page colour lit by two very soft glows, so glass surfaces
 /// have something to refract and the layers read apart. Static, so it costs nothing to draw.
 struct Backdrop: View {
-    @Environment(\.colorScheme) private var scheme
+    /// The window's background, the system's own colour (`windowBackgroundColor`): opaque, so
+    /// nothing of the desktop shows through the transparent window, and no tint or glow of our own.
     var body: some View {
-        // Always the opaque page; nothing of the desktop shows through.
-        solid.ignoresSafeArea()
-    }
-
-    private var solid: some View {
-        let dark = scheme == .dark
-        return LinearGradient(colors: [DS.page, DS.pageDeep], startPoint: .top, endPoint: .bottom)
-            .overlay {
-                // The faintest trace of the accent at the top, spread across the whole window.
-                // Paper, not glass: one broad warm light from the top that fades down the
-                // page. No hue of its own, so the background stays a warm white (or warm
-                // graphite) and never drifts toward blue or violet.
-                GeometryReader { g in
-                    let reach = max(g.size.width, g.size.height)
-                    RadialGradient(colors: [Color.white.opacity(dark ? 0.035 : 0.18), .clear],
-                                   center: UnitPoint(x: 0.5, y: -0.1), startRadius: 0, endRadius: reach * 0.8)
-                }
-            }
-            .ignoresSafeArea()
+        Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
     }
 }
 
-/// Keeps every scroll view in its window on thin overlay scrollers, even with a mouse attached:
-/// the always-visible legacy scroller draws its own grey track down the side of the page.
-final class OverlayScrollerHost: NSView {
+/// Configures its window's glass (opacity, background) the moment it joins it. Scroll views keep
+/// the scroller style the system gives them (System Settings → Appearance → Show scroll bars, and
+/// whether a mouse is attached): forcing overlay scrollers fought AppKit, which sets the system's
+/// style back on every update, so tables changed width by a scroller on each click and the
+/// selection's right end jumped (measured in the real window, 2026-12-08).
+final class WindowGlassHost: NSView {
     var vivid = true
-    private var observer: NSObjectProtocol?
-    private var lastWalk: CFTimeInterval = 0
-    private var trailingWalk = false
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
-        guard let window else { return }
-        // Configure the window the moment the view joins it, before it is first drawn, so it never
-        // flashes the system's opaque white background.
-        Self.configure(window, vivid: vivid)
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self, weak window] _ in
-            MainActor.assumeIsolated {
-                // didUpdate fires on every event; new scroll views only appear with new pages, so
-                // a walk at most every half second is plenty and keeps typing and scrolling light.
-                guard let self, let root = window?.contentView?.superview else { return }
-                let now = CACurrentMediaTime()
-                guard now - self.lastWalk > 0.5 else {
-                    // Skipped: walk once more just after the window settles, so a page that
-                    // appeared in between never shows the legacy scroller.
-                    if !self.trailingWalk {
-                        self.trailingWalk = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak window] in
-                            guard let self else { return }
-                            self.trailingWalk = false
-                            self.lastWalk = CACurrentMediaTime()
-                            if let root = window?.contentView?.superview { Self.apply(root) }
-                        }
-                    }
-                    return
-                }
-                self.lastWalk = now
-                Self.apply(root)
-            }
-        }
-        Self.apply(window.contentView?.superview ?? self)
+        // Before the window is first drawn, so it never flashes the system's opaque background.
+        if let window { Self.configure(window, vivid: vivid) }
     }
     static func configure(_ window: NSWindow, vivid: Bool) {
         // A sheet's frame draws the system's opaque sheet frost under its content; hide it so
@@ -397,29 +352,17 @@ final class OverlayScrollerHost: NSView {
         let background: NSColor = vivid ? .clear : .windowBackgroundColor
         if window.backgroundColor != background { window.backgroundColor = background }
     }
-    private static func apply(_ view: NSView) {
-        if let scroll = view as? NSScrollView, scroll.scrollerStyle != .overlay {
-            // Switching the scroller style relays out the clip view; keep the reading position.
-            let origin = scroll.contentView.bounds.origin
-            scroll.scrollerStyle = .overlay
-            scroll.autohidesScrollers = true
-            scroll.contentView.scroll(to: origin)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        for child in view.subviews { apply(child) }
-    }
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 
 /// Makes the hosting window transparent for the vivid glass style, opaque otherwise.
 struct WindowGlass: NSViewRepresentable {
     var vivid: Bool
-    func makeNSView(context: Context) -> OverlayScrollerHost {
-        let host = OverlayScrollerHost(); host.vivid = vivid; return host
+    func makeNSView(context: Context) -> WindowGlassHost {
+        let host = WindowGlassHost(); host.vivid = vivid; return host
     }
-    func updateNSView(_ view: OverlayScrollerHost, context: Context) {
+    func updateNSView(_ view: WindowGlassHost, context: Context) {
         view.vivid = vivid
-        if let window = view.window { OverlayScrollerHost.configure(window, vivid: vivid) }
+        if let window = view.window { WindowGlassHost.configure(window, vivid: vivid) }
     }
 }
 
@@ -1095,11 +1038,11 @@ struct ResizablePane<Content: View>: View {
 }
 
 extension View {
-    /// The system draws no title in the toolbar (macOS 15+); pages draw their own.
+    /// The system draws no title in the toolbar (macOS 15+); pages draw their own. The toolbar's
+    /// background stays the system's: its scroll-edge effect over content scrolled under it, as
+    /// Finder's (hiding it let the rows show through under the title and the search).
     @ViewBuilder func hidingSystemToolbarTitle() -> some View {
-        // The toolbar draws no band of its own: the page colour runs up behind the title,
-        // so the title bar and the page read as one surface.
-        toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        toolbar(removing: .title)
     }
 }
 
@@ -1182,11 +1125,14 @@ struct MainWindowToolbar: ViewModifier {
 /// a segmented picker, a search field.
 struct PageItem<Content: View>: CustomizableToolbarContent {
     let id: String
+    /// The gap after it. Without one the next item shares its glass capsule, as Mail groups its
+    /// related buttons (reply, reply all, forward); with one a new group starts.
+    var gap = true
     let content: Content
-    init(_ id: String, @ViewBuilder content: () -> Content) { self.id = id; self.content = content() }
+    init(_ id: String, gap: Bool = true, @ViewBuilder content: () -> Content) { self.id = id; self.gap = gap; self.content = content() }
     var body: some CustomizableToolbarContent {
         ToolbarItem(id: id, placement: .primaryAction) { content }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
+        if gap { ToolbarSpacer(.fixed, placement: .primaryAction) }
     }
 }
 
@@ -1439,6 +1385,48 @@ struct EnhancedModeToolbarSwitch: View {
         .tint(DS.accent)
         .disabled(!core.canRequestTakeover)
         .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
+    }
+}
+
+/// The main window's inspector (`.inspector` on the split view's detail column, as Apple places it):
+/// the window owns the column and the switch above it; the page on screen gives what it shows.
+/// At window level the toolbar gets a section above the column, so the switch sits over the
+/// inspector and the page's own items stay over the content.
+@Observable @MainActor final class WindowInspector {
+    /// Who supplies the content now (a page's name); nil when the page on screen has none.
+    private(set) var owner: String?
+    private(set) var content: AnyView?
+    var isPresented = false
+    /// What the switch says in its help.
+    private(set) var help = ""
+    /// Told when people show or hide the inspector, so the page keeps its choice.
+    @ObservationIgnored private var remember: ((Bool) -> Void)?
+
+    /// The page on screen offers an inspector: what it shows, and whether people left it open.
+    func attach(_ owner: String, shown: Bool, help: String, remember: @escaping (Bool) -> Void) {
+        if self.owner != owner { self.owner = owner; isPresented = shown }
+        // Unchanged values are not set again: each set tells the window to update.
+        if self.help != help { self.help = help }
+        self.remember = remember
+    }
+    func show(_ owner: String, _ view: some View) {
+        guard self.owner == owner else { return }
+        content = AnyView(view)
+    }
+    func detach(_ owner: String) {
+        guard self.owner == owner else { return }
+        self.owner = nil; content = nil; remember = nil
+    }
+    func toggle() { set(!isPresented) }
+    func set(_ shown: Bool) { isPresented = shown; remember?(shown) }
+}
+
+private struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
+extension EnvironmentValues {
+    /// The main window's inspector; nil in other windows.
+    var windowInspector: WindowInspector? {
+        get { self[WindowInspectorKey.self] }
+        set { self[WindowInspectorKey.self] = newValue }
     }
 }
 
