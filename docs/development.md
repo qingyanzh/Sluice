@@ -16,13 +16,13 @@
 ### 当前任务
 
 - **事项**：应用整改，按顺序四步。①②已做：最低系统版本改为 macOS 26.1；约 90 处旧系统分支只留新分支，删旧样式 `Legacy*CapsuleStyle`、旧页面实现和恒真开关；删无人引用的类型与函数共 30 个（含只给快照用的 `TrafficCard`、`StatusOrb`、`LoadingCards`、`IPInfoContent`）。
-  - ③拆 `Core.swift`（2531 行）：按所有者分成连接与轮询、配置、接管、订阅与节点等扩展文件，行为不变。
+  - ③已做：`Core.swift` 从 2531 行拆成存储状态（892 行）与五个扩展文件：启动停止 `Core+Lifecycle`、读取内核 `Core+Polling`、节点与延迟 `Core+Latency`、模式出口与重载 `Core+Routing`、日志解析 `Core+Logs`；行为不变，扩展用到的约 70 个原 `private` 成员改为模块内可见。
   - ④界面统一：能用系统组件的全部换成系统组件（`glassButton`、`StatusBadge`、写死边距），系统没有的只按 `design-system.md` 的统一规格，全部页面一次做完。
 - **负责人**：一个会话，按 ①→④ 顺序，不并行。
 - **范围**：`apps/macos/`；内核与服务端不动。
 - **交付条件**：每步 `swift build` 与日常选定测试通过；④交整窗改前改后。
-- **验证**：①②：`swift build`；日常选定测试 1019 项，11 项跳过，唯一失败是代理链弹框快照的已知不稳定（待办 11）；`DesignTokenLintTests` 28 项通过（待整改名单随删除下调）；两张改了内容的快照重录。
-- **下一步**：做 ③。官网下载页与首页仍写 macOS 14，是 2.1.8 的事实；发布 26.1 起的版本时一起改（`website/download.html`、`website/index.html`、`website/assets/i18n.js`）。
+- **验证**：①②③：`swift build`；日常选定测试 1019 项，11 项跳过，代理链快照偶发失败（待办 11，单独重跑通过）；网络盘点表 705 处调用只换了所在文件，没有增减。
+- **下一步**：做 ④。官网下载页与首页仍写 macOS 14，是 2.1.8 的事实；发布 26.1 起的版本时一起改（`website/download.html`、`website/index.html`、`website/assets/i18n.js`）。
 
 ### 待办表
 
