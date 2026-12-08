@@ -406,8 +406,7 @@ struct TokenAmount: View {
     @Environment(\.onHero) private var onHero
     var body: some View {
         if let unit = text.last, "MBT".contains(unit) {
-            Text(verbatim: String(text.dropLast())).font(font).monospacedDigit()
-                + Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3)
+            Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3))" as LocalizedStringKey)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
         }

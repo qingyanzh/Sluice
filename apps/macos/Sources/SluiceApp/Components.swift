@@ -1142,7 +1142,7 @@ struct MainWindowToolbar: ViewModifier {
     /// its own (`windowToolbarID`): AppKit keeps toolbars that share one in step, so the main
     /// window swapping pages rewrote the request window's toolbar mid-layout and crashed the
     /// app (seen in the test VM, 2026-12-06).
-    static let id = "main"
+    nonisolated static let id = "main"
     let pageOwnsToolbar: Bool
     let commandSearch: Bool
     /// The activity page keeps the takeover switches in its toolbar as well; every other page

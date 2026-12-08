@@ -846,10 +846,10 @@ struct BlockFeed: View {
     private func detail(_ block: GuardStatus.Block) -> Text {
         var text = Text(verbatim: block.appName ?? L("未知来源")).foregroundStyle(DS.ink2)
         if let node = block.node {
-            text = text + Text(verbatim: " · " + L("经 \(subscriptionShortLabel(node))")).foregroundStyle(DS.ink3)
-            if let ip = block.ips.first { text = text + Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink3) + Text(verbatim: ip).foregroundStyle(DS.fail) }
+            text = Text("\(text)\(Text(verbatim: " · " + L("经 \(subscriptionShortLabel(node))")).foregroundStyle(DS.ink3))" as LocalizedStringKey)
+            if let ip = block.ips.first { text = Text("\(text)\(Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink3))\(Text(verbatim: ip).foregroundStyle(DS.fail))" as LocalizedStringKey) }
         } else {
-            text = text + Text(verbatim: " · " + L(block.short)).foregroundStyle(DS.ink3)
+            text = Text("\(text)\(Text(verbatim: " · " + L(block.short)).foregroundStyle(DS.ink3))" as LocalizedStringKey)
         }
         return text
     }

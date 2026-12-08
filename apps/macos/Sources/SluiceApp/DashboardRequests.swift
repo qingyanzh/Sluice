@@ -207,7 +207,7 @@ struct URLText: View {
     var body: some View {
         let parts = Self.split(text)
         let quiet = OnSelection.soft(DS.ink3, prominence), main = OnSelection.ink(DS.ink, prominence)
-        (Text(parts.0).foregroundStyle(quiet) + Text(parts.1).foregroundStyle(main) + Text(parts.2).foregroundStyle(quiet))
+        Text("\(Text(parts.0).foregroundStyle(quiet))\(Text(parts.1).foregroundStyle(main))\(Text(parts.2).foregroundStyle(quiet))" as LocalizedStringKey)
             .lineLimit(1).truncationMode(.tail)
     }
 

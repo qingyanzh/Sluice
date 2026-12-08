@@ -5,10 +5,10 @@ import Foundation
     /// first ends the helper it ran before (after an app update, the old build), then starts
     /// the new one on the next connection; until then a check reaches the old helper (an
     /// older version) or nothing (a timeout).
-    static let settleTime: Duration = .seconds(20)
-    static let settlePause: Duration = .milliseconds(500)
+    nonisolated static let settleTime: Duration = .seconds(20)
+    nonisolated static let settlePause: Duration = .milliseconds(500)
     /// How long a registered helper gets to answer before its registration counts as stale.
-    static let firstWait: Duration = .seconds(5)
+    nonisolated static let firstWait: Duration = .seconds(5)
 
     /// An SMAppService registration can outlive its app's executable. Check an
     /// actual XPC reply, refresh that registration once, then fail explicitly.

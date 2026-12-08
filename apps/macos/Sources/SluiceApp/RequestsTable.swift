@@ -81,7 +81,6 @@ struct DashboardRequestsView: View {
         let source = source
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
         VStack(spacing: 0) {
-            let subtitle = rows.count == source.count ? "\(rows.count) 个\(active ? "连接" : "请求")" : "显示 \(rows.count) / \(source.count) 个"
             // The title alone; the controls are the window's toolbar items, as Finder's
             // (docs/design-system.md 7.3). The count is in the status line.
             Color.clear.frame(height: 0)

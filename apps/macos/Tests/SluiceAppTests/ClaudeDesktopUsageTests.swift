@@ -69,7 +69,7 @@ final class ClaudeDesktopUsageTests: XCTestCase {
     func testQueriesTheSelectedDesktopOrganizationWithoutCodeLogin() async throws {
         let organization = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         let result = try await ClaudeDesktopUsage.query(directory: URL(fileURLWithPath: "/fixture"),
-                                                       readSession: { _ in .init(key: "fixture-session", organization: organization) }) { request in
+                                                       readSession: { _ in .init(key: "fixture-session", organization: organization) }, transport: { request in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "sessionKey=fixture-session")
             XCTAssertEqual(request.url?.host, "claude.ai")
             let data: Data
@@ -86,7 +86,7 @@ final class ClaudeDesktopUsageTests: XCTestCase {
                 throw ClaudeUsage.Failure.invalidResponse
             }
             return (data, try XCTUnwrap(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)))
-        }
+        })
         XCTAssertEqual(result.email, "person@example.test")
         XCTAssertEqual(result.plan, "Pro")
         XCTAssertEqual(result.snapshot.session?.remaining, 88)
@@ -96,7 +96,7 @@ final class ClaudeDesktopUsageTests: XCTestCase {
     func testOfficialPlanDisplayNameTakesPrecedenceOverSharedCapabilities() async throws {
         let organization = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
         let result = try await ClaudeDesktopUsage.query(directory: URL(fileURLWithPath: "/fixture"),
-                                                       readSession: { _ in .init(key: "fixture-session", organization: organization) }) { request in
+                                                       readSession: { _ in .init(key: "fixture-session", organization: organization) }, transport: { request in
             let data: Data
             switch request.url?.path {
             case "/api/organizations":
@@ -107,7 +107,7 @@ final class ClaudeDesktopUsageTests: XCTestCase {
                 data = Data(#"{"five_hour":{"utilization":12}}"#.utf8)
             }
             return (data, try XCTUnwrap(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)))
-        }
+        })
         XCTAssertEqual(result.plan, "Max 5x")
     }
 

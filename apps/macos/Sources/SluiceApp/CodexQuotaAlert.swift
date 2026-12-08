@@ -88,7 +88,8 @@ enum CodexQuotaAdvisor {
 /// Switches the ChatGPT desktop account from outside its page (the quota alert, its system
 /// notification): asks first, since ChatGPT quits and reopens.
 @MainActor enum CodexDesktopSwitch {
-    static func confirmAndSwitch(to id: String, manager: CodexExtensionManager = .shared) {
+    static func confirmAndSwitch(to id: String, manager: CodexExtensionManager? = nil) {
+        let manager = manager ?? .shared
         guard manager.installed, manager.enabled, !manager.busy, let snapshot = manager.snapshot,
               CodexAccountSwitching.canSwitch(to: id, in: snapshot) else { return }
         guard confirmDesktopSwitch(to: CodexQuotaAdvisor.label(id, in: snapshot),

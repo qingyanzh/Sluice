@@ -201,8 +201,7 @@ struct QuotaAlertEditor: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("用到").font(DS.bodyStrong).foregroundStyle(DS.ink2)
-                    (Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.ink3)
-                        + Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(DS.ink2))
+                    Text("\(Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.ink3))\(Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(DS.ink2))" as LocalizedStringKey)
                         .liveFigure(Double(line))
                     Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)

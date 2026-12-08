@@ -66,7 +66,6 @@ struct ConfigView: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                let name = URL(fileURLWithPath: core.configPath).lastPathComponent
                 // The title alone; the view switch and the actions are toolbar items, as
                 // Finder's. Unsaved edits always show the text and its own status line.
                 PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
