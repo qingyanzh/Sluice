@@ -2,7 +2,8 @@
 # Guest-only: one round over the network verdict's states in a real window (docs/acceptance.md
 # 1.1.2). Run detached (`nohup ./tour.sh <name> zh light &`): the offline step takes en0 down,
 # and ssh with it. Each state gets the whole screen with the guard page and the desktop card
-# (<state>.png) and the notification list opened from the toolbar (<state>-list.png), in
+# (<state>.png), the notification list opened from the toolbar (<state>-list.png) and the
+# activity page (<state>-activity.png, by a click on the sidebar), in
 # shots/<name>/; the core's verdict at each shot goes to shots/<name>/verdicts.txt.
 set -u
 cd "$(dirname "$0")"; here=$PWD
@@ -22,7 +23,12 @@ shoot() {
   A screencapture -x "$here/$out/$1.png"
   bell "$notifications"; sleep 1.5; A screencapture -x "$here/$out/$1-list.png"
   A osascript -e 'tell application "System Events" to key code 53' > /dev/null; sleep 0.8
+  pane activity; A screencapture -x "$here/$out/$1-activity.png"; pane guard
 }
+# Switches the page by a real click on the sidebar row (window at 590,40, app.sh): the attach
+# mode's own pane request only listens once the first page reported ready, which the guard
+# page does not.
+pane() { case $1 in activity) A ~/ui-review/click $((590 + 73)) $((40 + 130)) ;; *) A ~/ui-review/click $((590 + 91)) $((40 + 306)) ;; esac; sleep 2.5; }
 guarded() { curl -s -m 8 -o /dev/null -x http://127.0.0.1:6252 https://chatgpt.com/ & }
 case $lang in en) notifications=Notifications ;; *) notifications=通知 ;; esac
 grace=14   # the notice waits 10 s (NetworkNoticeGrace) before it goes out

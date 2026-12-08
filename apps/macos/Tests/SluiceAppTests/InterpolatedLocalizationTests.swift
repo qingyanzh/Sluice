@@ -80,4 +80,13 @@ final class InterpolatedLocalizationTests: XCTestCase {
         }
         return out
     }
+
+    /// The notification list's level words (`AppEventLevel.title`) reach `L` as plain strings, so
+    /// no literal scan sees them: “警告 · Current” in the English list (test VM, 2026-12-07).
+    func testEveryEventLevelHasEnglish() throws {
+        let keys = try englishKeys()
+        for level in [AppEventLevel.info, .status, .warning, .error, .critical] {
+            XCTAssertNotNil(keys[level.title], level.title)
+        }
+    }
 }

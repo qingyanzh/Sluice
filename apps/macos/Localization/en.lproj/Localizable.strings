@@ -3863,3 +3863,6 @@
 "经 %@ 连接失败（%@ ms）：%@" = "Connection via %@ failed (%@ ms): %@";
 "经 %@ 连接超时（%@ ms）" = "Connection via %@ timed out (%@ ms)";
 "改用 %@ 重试" = "Retrying with %@";
+"信息" = "Info";
+"状态" = "Status";
+"警告" = "Warning";

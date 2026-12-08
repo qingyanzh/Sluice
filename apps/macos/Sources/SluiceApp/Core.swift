@@ -1483,6 +1483,15 @@ final class Core {
         events.sync(problems: problems)
     }
 
+    /// Why the node catalog could not be read, for the nodes and policy pages (their empty view and
+    /// status line): a subscription's own problem as the core classified it (“机场 Alpha的服务器
+    /// 无法连接”) before the raw warning, which on its own reads only “操作未完成” (test VM, 2026-12-07).
+    func catalogFailureText(_ failure: String) -> String {
+        let failing = coreProblems.compactMap { ["subscription", "template"].contains($0.subject?.kind) ? $0.subject?.name : nil }
+        if let notice = failing.lazy.compactMap({ self.problem(forSubscription: $0) }).first { return notice.title }
+        return NoticeCatalog.explain(failure).title
+    }
+
     /// What is wrong with a subscription (or template) by name, worded by the catalog.
     func problem(forSubscription name: String) -> AppNotice? {
         let mine = coreProblems.filter { ["subscription", "template"].contains($0.subject?.kind) && $0.subject?.name == name }
