@@ -781,9 +781,7 @@ private struct PolicyMembersCell: View {
         let exceptions = [failed > 0 ? L("\(DisplayFormat.count(failed)) 个超时") : nil, note != nil ? L("缺少可用地区") : nil].compactMap { $0 }
         let verdict: Verdict = failed > 0 && failed == group.options.count ? .problem : .attention
         let count = L("\(DisplayFormat.count(group.options.count)) 个")
-        (Text(verbatim: count).foregroundStyle(OnSelection.ink(DS.ink2, prominence))
-         + Text(verbatim: exceptions.isEmpty ? "" : " · " + exceptions.joined(separator: " · "))
-            .foregroundStyle(OnSelection.ink(verdict.color, prominence)))
+        Text("\(Text(verbatim: count).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))\(Text(verbatim: exceptions.isEmpty ? "" : " · " + exceptions.joined(separator: " · ")).foregroundStyle(OnSelection.ink(verdict.color, prominence)))" as LocalizedStringKey)
             .monospacedDigit().lineLimit(1)
             .appHelp(note ?? ([count] + exceptions).joined(separator: " · "))
     }

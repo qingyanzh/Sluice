@@ -116,7 +116,7 @@ struct ProfileStatusLine: View {
             // Only the state takes a verdict colour; the profile's kind stays quiet.
             ViewThatFits(in: .horizontal) {
                 if status.showsKind {
-                    (Text(status.text).foregroundColor(status.textTone) + Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))
+                    Text("\(Text(status.text).foregroundColor(status.textTone))\(Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))" as LocalizedStringKey)
                         .lineLimit(1).fixedSize()
                 }
                 Text(status.text).foregroundColor(status.textTone).lineLimit(1)

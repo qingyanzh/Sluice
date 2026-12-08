@@ -137,7 +137,7 @@ final class CodexExtensionTests: XCTestCase {
         await manager.uninstall(eraseAccounts: false)
         XCTAssertFalse(manager.installed); XCTAssertFalse(manager.enabled); XCTAssertNil(manager.error)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
-        XCTAssertEqual(try String(contentsOf: accounts), "saved-accounts")
+        XCTAssertEqual(try String(contentsOf: accounts, encoding: .utf8), "saved-accounts")
     }
 
     @MainActor private func twoAccountPreview() -> CodexExtensionManager {
@@ -387,7 +387,7 @@ extension CodexWorkerPipeTests {
                 XCTFail("the worker must stop")
             } catch { if !FileManager.default.fileExists(atPath: childFile.path) { XCTFail("worker did not initialize: \(error)") } }
             XCTAssertLessThan(start.duration(to: .now), .seconds(5))
-            let pid = try XCTUnwrap(Int32(String(contentsOf: childFile)))
+            let pid = try XCTUnwrap(Int32(String(contentsOf: childFile, encoding: .utf8)))
             // errno is read at once: an assertion's own calls may change it.
             let probe = kill(pid, 0), code = errno
             XCTAssertEqual(probe, -1, "the account-server descendant must have exited before returning")

@@ -20,7 +20,7 @@ final class CodexServerProcess {
             guard posix_spawn_file_actions_adddup2(&actions, source, destination) == 0 else { throw CodexFailure("无法连接账号接口") }
         }
         guard posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0 else { throw CodexFailure("无法连接账号接口") }
-        guard posix_spawn_file_actions_addchdir_np(&actions, home.path) == 0,
+        guard posix_spawn_file_actions_addchdir(&actions, home.path) == 0,
               posix_spawnattr_setpgroup(&attributes, getpgrp()) == 0,
               posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
             throw CodexFailure("无法启动账号接口")

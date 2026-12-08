@@ -13,7 +13,7 @@ private final class LicenseMemoryDefaults: UserDefaults, @unchecked Sendable {
     override func removeObject(forKey key: String) { values[key] = nil }
 }
 
-private final class LicenseResponseStub: URLProtocol, @unchecked Sendable {
+private final class LicenseResponseStub: URLProtocol {
     @MainActor static var started: ((LicenseResponseStub) -> Void)?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

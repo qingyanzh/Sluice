@@ -91,8 +91,7 @@ struct SettingsRow<Controls: View>: View {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Circle().fill(status.tone).frame(width: 6, height: 6)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        (Text(L(status.text)).foregroundColor(status.tone)
-                         + Text(detail.isEmpty ? "" : " · " + L(detail)).foregroundColor(DS.ink2))
+                        Text("\(Text(L(status.text)).foregroundColor(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)).foregroundColor(DS.ink2))" as LocalizedStringKey)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     .font(DS.body)

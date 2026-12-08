@@ -85,9 +85,6 @@ impl Code {
             _ => Code::FetchInvalid,
         }
     }
-
-    /// Codes from downloading a remote resource: a stale copy may stand in for it.
-    pub fn is_fetch(self) -> bool { self.name().starts_with("fetch.") }
 }
 
 impl fmt::Display for Code {

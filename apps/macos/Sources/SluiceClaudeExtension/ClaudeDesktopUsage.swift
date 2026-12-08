@@ -1,6 +1,7 @@
 import CommonCrypto
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 import SQLite3
 import SluiceClaudeShared
@@ -229,7 +230,12 @@ enum ClaudeDesktopUsage {
             kSecMatchLimit as String: kSecMatchLimitOne,
             kSecReturnData as String: true,
         ]
-        if !allowInteraction { query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
+        if !allowInteraction {
+            // Fail instead of asking: the context forbids any authentication prompt.
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
             throw ClaudeUsage.Failure(message: "请允许 Sluice 读取 Claude 桌面登录的钥匙串")

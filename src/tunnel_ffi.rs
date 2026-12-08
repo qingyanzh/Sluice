@@ -307,7 +307,7 @@ mod tests {
             assert!(!swift.contains(duplicate), "extension must read core facts: {duplicate}");
         }
         let app = include_str!("../apps/macos/Sources/SluiceApp/SluiceApp.swift");
-        assert!(app.contains("core.coreConnectivity != nil { return }"), "path monitoring is fallback only");
+        assert!(app.contains("self.core?.coreOwnsTheNetwork == true { return }"), "path monitoring is fallback only");
         for file in [include_str!("../apps/macos/Sources/SluiceApp/TakeoverKeeper.swift"),
                      include_str!("../apps/macos/Sources/SluiceApp/Core+SystemProxy.swift")] {
             assert!(!file.contains("SystemProxy.hasPrimaryService()"), "runtime decisions read the core's primary service");

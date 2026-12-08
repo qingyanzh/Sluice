@@ -244,7 +244,7 @@ struct RequestInspector: View {
             Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 4) {
                 let parts = RequestFacts.split(row.target)
-                (Text(parts.host).foregroundStyle(DS.ink) + Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))
+                Text("\(Text(parts.host).foregroundStyle(DS.ink))\(Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))" as LocalizedStringKey)
                     .font(DS.heading).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
                 verdictLine.padding(.top, 2)
             }

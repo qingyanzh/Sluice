@@ -33,7 +33,7 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 - [0. 发布一个版本的可执行清单](#0-发布一个版本的可执行清单)
 - [1. 创建 Developer ID 证书](#1-创建-developer-id-证书)
 - [2. App 专用密码与 Team ID](#2-app-专用密码与-team-id)
-- [3. 生成 Sparkle 密钥](#3-生成-sparkle-密钥)
+- [3. Sparkle 密钥](#3-sparkle-密钥)
 - [4. 在 GitHub 中配置](#4-在-github-中配置)
 - [5. 发布新版本](#5-发布新版本)
 - [本地构建](#本地构建)
@@ -150,26 +150,9 @@ VERSION="$V" scripts/site-release.sh deploy/downloads
 - 在 <https://account.apple.com> →「登录与安全」→「App 专用密码」生成一个，用于 `notarytool`。
 - Team ID 在 <https://developer.apple.com/account> 的 Membership 页面，10 位字母数字。
 
-## 3. 生成 Sparkle 密钥
+## 3. Sparkle 密钥
 
-```bash
-cd apps/macos && swift package resolve
-.build/artifacts/sparkle/Sparkle/bin/generate_keys            # 生成并存入登录钥匙串，打印公钥
-.build/artifacts/sparkle/Sparkle/bin/generate_keys -x sparkle_private.key   # 导出私钥
-```
-
-当前项目使用的 Sparkle 公钥记录在 [`resources/sparkle-public-key.txt`](../resources/sparkle-public-key.txt)，构建脚本会自动写入 Info.plist 的 `SUPublicEDKey`。如需轮换密钥，先生成新密钥并更新该文件，再重新发布应用；已经安装的旧版本仍只能验证旧公钥签名的更新。
-私钥只保存在发布机的钥匙串或受保护的 CI Secret 中。导出文件应设为 `600`，不要提交到 Git、网站服务器或安装包。服务器上的 `LICENSE_SIGNING_KEY` 是授权令牌密钥，与 Sparkle 密钥无关。
-**私钥丢失后已安装的版本将无法再验证更新**，只能让用户手动下载新版。
-
-本机发布示例：
-
-```bash
-install -d -m 700 ~/.config/sluice
-apps/macos/.build/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/.config/sluice/sparkle_private.key
-chmod 600 ~/.config/sluice/sparkle_private.key
-SPARKLE_ED_KEY_FILE=~/.config/sluice/sparkle_private.key scripts/site-release.sh
-```
+公钥记录在 [`resources/sparkle-public-key.txt`](../resources/sparkle-public-key.txt)，构建脚本写入 Info.plist。私钥只在发布机钥匙串或受保护的 CI Secret 里，不提交、不上传。**私钥丢失后已安装的版本无法再验证更新**，只能让用户手动下载新版。需要重新生成时用 Sparkle 的 `generate_keys`（`apps/macos/.build/artifacts/sparkle/Sparkle/bin/`）。
 
 ### 当前密钥记录（2026-11-05）
 
@@ -301,14 +284,3 @@ Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带�
 | 2.0.2 | 2026-11-25 | `781176a`（`8b74eac`） | `20261125144044` | 705 / 755 | `release-2.0.2.ngszi5oi` | `0b77030257c77b8bfecc71ecd0dc1d5b19c4c2fc666f55b8813709b1b98161db` |
 | 2.0.1 | 2026-11-24 | `4e38056`（`27a8767`） | `20261124155039` | 676 / 745 | `release-2.0.1.0fxezcno` | `8d5a5221a0a3a00538af79a22708c4d45ec35cab1e0c39281b353c6b105076e0` |
 
-- **2.1.5**：流量与用量界面、单应用桌面卡片、倒计时修复；只发布两份原生包、取消通用包；发布与部署缓存提速，schema 15 不变。
-- **2.1.4**：客户端与请求表修复、事件落盘、Helper 共用修复流程、七页后台正式版、守护审核过滤和版本提醒响应头；schema 15 不变。
-- **2.1.3**：网络就绪闸门、唤醒后台更新、弹框与规则编辑、后台待办与授权状态、过期报价清理；schema 15 不变。
-- **2.1.2**：隧道与 IPv6 阻断、守护误报、引导与提示、接管与设置窗口、官网访问统计（schema 15）及后台设计；精简重复检查、复用缓存并重叠构建与上传。
-- **2.1.1**：内核降权、全账户断网保护、守护使用统计（schema 14）、可选扩展、新手引导、外部程序/HTTP2 节点、Claude 会话移动、旧逻辑清理。T-86 虚拟机复跑通过。
-- **2.0.6**：问题提示、术语与界面、节点选项对照、Claude 共用 Code 会话、锁/事件驱动/依赖与网络读取优化；重新构建 Linux 服务并核验 schema 13 数据兼容性。
-- **2.0.5**：配置包带本地订阅文件、诊断包应用日志、Helper 日志轮换、模板本地版本改名跟随、规则与节点体验修正、脚本 worker 描述符隔离、IP 与位置卡片等界面调整。模板与 GeoSite 沿用 2.0.3 发布的版本。
-- **2.0.4**：PR #33 的界面调整与 PR #34 的 fake IP 统一还原。
-- **2.0.3**：首次独立发布模板 `2026112501`（最低应用 2.0.3，改名映射 Telegram/社交媒体 → 社交）与签名 GeoSite（4,357,159 字节，SHA-256 `ae35a23f40a8e0486f0ed1723780ba6805a9f917a51ff30441eb2c41f688244c`）；Helper 协议 8 与 hardened runtime。打包时修正了签名脚本在 `pipefail` 下 `codesign -dv | grep -q` 的误报（先读入变量再判断）。服务器上清理了约 2.9 GB 过期 debug 测试缓存。
-- **2.0.2**：服务器上删除约 2.6 GB 旧内核缓存。
-- **2.0.1**：服务端数据库迁移 schema 10 → 13（先在真实数据库副本上验证，再停写、备份、迁移并逐字段复验）；备份另含 `pre-switch.db` 与 `post-migration.db`。
