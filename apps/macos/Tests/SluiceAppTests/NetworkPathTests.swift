@@ -356,6 +356,16 @@ final class NetworkPathTests: XCTestCase {
             XCTAssertNil(core.coreConnectivity)
             XCTAssertFalse(core.coreOwnsTheNetwork)
             XCTAssertEqual(core.networkVerdict.conclusion, .linkConnected, "the link is up; Sluice no longer judges beyond it")
+            // The core's last link layer is not the link for good: the system's report, kept
+            // while the core ran, takes over when it stops.
+            core.previewState(.running)
+            core.receiveCoreNetwork(connectivity: nil, path: Self.path(3, verdict: .init(layer: nil, state: .ok)))
+            core.systemLink = false
+            core.previewState(.stopped)
+            core.coreLeftRunning()
+            XCTAssertEqual(core.networkVerdict.conclusion, .disconnected, "the link went while the core ran")
+            core.systemLink = true
+            core.physicalNetworkAvailabilityChanged(true)
             XCTAssertFalse(core.networkWasDown)
             XCTAssertEqual(core.networkVerdict.originText, "系统报告，Sluice 未运行")
             let after = await notices(core)

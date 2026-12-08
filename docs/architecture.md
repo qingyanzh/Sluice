@@ -204,7 +204,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 生命周期与收尾 | 崩溃、强制结束、休眠时系统网络是否还原 | 虚拟机验证了一部分（T-86），真机待验 |
 | 生命周期与收尾 | `netstate::spawn_monitor` 用进程级 `STARTED`，NE 在同进程重建 Tokio runtime 后不再创建监视任务 | 已修（12-05）：任务归属于所在 runtime（`ensure_running` 按 `runtime::Id` 与任务存活判断），新任务让状态机从未读取开始；同进程两个 runtime 依次各 1 个、重复调用不新建、并存时新者接管，源码检查禁止进程级标志守 Tokio 任务（6.1）。`live::spawn_identifier` 起的是系统线程，不属同类。原生 NE 连续开关两次后跟随换网未实测 |
 | 发布与授权 | Release 工作流未传 `LICENSE_PUBLIC_KEY`，构建只警告，应用缺失或无法解析公钥时进入 `unchecked` | 已修（12-05）：打包脚本缺失或无效公钥即失败，开发构建须显式 `ALLOW_UNLICENSED_BUILD=1`，`RELEASE_BUILD=1` 禁止跳过；Release 工作流取 Secret 并与线上公钥比对，`site-release.sh` 发布前挂载两份 DMG 核对；`test_license_key.py`、`test-site-release.py`。应用侧 `unchecked` 未改（理由见 `release.md` 开头）。未真打包、未在 GitHub 跑工作流（需先配 Secret）；未检查线上安装包 |
-| 判定语义 | netstate 的基础网络/后台就绪与应用旧网络阶段（`NetworkHealth`）的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 已收归：五层路径与裁决在内核，应用只显示，旧探测删除（2026-12-05）；各页改读呈现模型 `Core.networkVerdict`（阶段 2b），应用的旧网络阶段 `NetworkHealth` 整个删除（2026-12-07，只留链路后备 `linkUp` 与断网标记 `networkWasDown`，见 `design-notes.md`“2b 收尾”）；源码检查 `NetworkVerdictOwnerTests`（含全库不再出现旧名字）；真实网络验证见 `acceptance.md` 2.6 |
+| 判定语义 | netstate 的基础网络/后台就绪与应用旧网络阶段（`NetworkHealth`）的客户端 HTTP 路径可用性是不同观测，尚未统一结构化诊断 | 已收归：五层路径与裁决在内核，应用只显示，旧探测删除（2026-12-05）；各页改读呈现模型 `Core.networkVerdict`（阶段 2b），应用的旧网络阶段 `NetworkHealth` 整个删除（2026-12-07，只留链路后备 `linkUp` 与断网标记 `networkWasDown`，见 `design-notes.md`“2b 收尾”）；源码检查 `NetworkVerdictOwnerTests`（含全库不再出现旧名字）；测试虚拟机真实窗口验证（网络为模拟，见 `acceptance.md` 1.1.2），真外网未验证 |
 | 时机与并发 | 唤醒瞬间、多个定时任务同时到期、重载与换网同时发生 | 待在网络实验室里造 |
 | 平台行为 | 手动配置 IPv6 的路由器只在全局 IPv6 状态里（已处理）；本地网络隐私；沙盒；macOS 升级后的变化 | 只能实测，进网络实验室 |
 | 显示与实际不一致 | 界面上的“已生效”类状态 | capability/self_checks 接收所有者证据；Helper 不再以意图文件报告生效；未实测后端仍标 unknown，不以偏好冒充实际 |

@@ -24,6 +24,10 @@ final class InterpolatedLocalizationTests: XCTestCase {
         XCTAssertEqual(table.lookup("覆盖 0 个应用 · 2 个域名"), "Covers 0 apps · 2 domains")
         XCTAssertEqual(table.lookup("系统代理 · 已开启"), "System Proxy · On", "parts that all translate still join")
         XCTAssertEqual(table.lookup("系统代理 · 未知的话"), "System Proxy · 未知的话", "no template: the parts that translate still do")
+        let nodes = Localization.Table(["%lld 个节点": "%lld nodes", "%@ 个节点": "%@ nodes"])
+        XCTAssertEqual(nodes.lookup("香港 01 · 3 个节点"), "香港 01 · 3 nodes", "a user's Chinese name keeps its part; a one-part template does not swallow the line")
+        let cased = Localization.Table(["%@ 个请求": "%@ requests", "%lld 个请求": "%lld Requests"])
+        XCTAssertEqual(cased.lookup("12 个请求"), "12 requests", "equal templates: the same one every launch")
     }
 
     /// Every `L("…\(x)…")` with Chinese in it has an English key for its shape (any placeholder

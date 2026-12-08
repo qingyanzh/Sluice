@@ -122,6 +122,9 @@ final class Core {
     /// stops leaves the link it last saw. Only the link: the network's conclusion is
     /// `networkVerdict` (the core's verdict), never this.
     var linkUp: Bool?
+    /// The system's own link report (NWPath), kept even while the core reports the network:
+    /// when the core stops, the link is this (the core's last link layer may be old by then).
+    var systemLink: Bool?
     /// The network itself (layers 1–3) was down since it last worked: kept while the core is
     /// still confirming it, so its working again rechecks the guard (`receiveCoreNetwork`).
     var networkWasDown = false
@@ -186,6 +189,8 @@ final class Core {
     var moduleStatus: [ModuleStatus] = []
     var catalogGroups: [PolicyGroup] = []
     var catalogError: String?
+    /// The problems the catalog read that set `catalogError` reported (same read, same moment).
+    var catalogProblems: [CoreProblem] = []
     var loadingCatalog = false
     /// Subscription usage and the latest node change, from the core or the catalog tool.
     var subscriptions: [SubscriptionStatus] = []
@@ -1484,12 +1489,17 @@ final class Core {
     }
 
     /// Why the node catalog could not be read, for the nodes and policy pages (their empty view and
-    /// status line): a subscription's own problem as the core classified it (“机场 Alpha的服务器
-    /// 无法连接”) before the raw warning, which on its own reads only “操作未完成” (test VM, 2026-12-07).
+    /// status line): the catalog read's own problem for the subscription its warning names, as the
+    /// core classified it (“订阅「机场 Alpha」的服务器无法连接”). Not the running core's problems:
+    /// another source and another moment. Without such a problem (no core binary, the page's own
+    /// read, an unclassified warning) the warning is explained as it is (test VM, 2026-12-07).
     func catalogFailureText(_ failure: String) -> String {
-        let failing = coreProblems.compactMap { ["subscription", "template"].contains($0.subject?.kind) ? $0.subject?.name : nil }
-        if let notice = failing.lazy.compactMap({ self.problem(forSubscription: $0) }).first { return notice.title }
-        return NoticeCatalog.explain(failure).title
+        let named = catalogProblems.first { problem in
+            guard let subject = problem.subject, ["subscription", "template"].contains(subject.kind),
+                  problem.code.hasPrefix("fetch.") || problem.code.hasPrefix("file.") else { return false }
+            return failure.split(separator: "\n").contains { $0.hasPrefix(subject.name + ": ") }
+        }
+        return named.map { NoticeCatalog.notice(for: $0).title } ?? NoticeCatalog.explain(failure).title
     }
 
     /// What is wrong with a subscription (or template) by name, worded by the catalog.
