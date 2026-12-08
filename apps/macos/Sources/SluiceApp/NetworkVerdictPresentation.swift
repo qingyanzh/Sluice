@@ -116,6 +116,11 @@ struct NetworkVerdictPresentation: Equatable {
     /// attention. A failed exit is a node problem, never a network one.
     var networkDown: Bool { [.disconnected, .captive, .internetDown].contains(conclusion) }
 
+    /// The network itself works: every layer fine, only the exit failed (a node problem), or
+    /// only the link is known and it is up. Not while the core is still confirming. A network
+    /// notice is withdrawn with “网络已恢复” only on this.
+    var networkWorks: Bool { [.normal, .exitFailed, .linkConnected].contains(conclusion) }
+
     var severity: Severity {
         switch conclusion {
         case .normal, .linkConnected: .normal

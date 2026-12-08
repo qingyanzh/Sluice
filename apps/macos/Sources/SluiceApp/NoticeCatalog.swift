@@ -320,8 +320,11 @@ enum NoticeCatalog {
 
     // MARK: connectivity
 
-    static func networkOffline(_ title: String) -> AppNotice {
-        AppNotice(code: .networkOffline, subject: "connectivity", level: .warning, title: title, reason: L("正在重新检测，未验证的守护连接继续暂停"))
+    /// The network itself is down (layers 1–3): the verdict's conclusion and its basis, in the
+    /// words of `NetworkVerdictPresentation` (design-system 9.4); the guard's consequence as a field.
+    static func networkOffline(_ verdict: NetworkVerdictPresentation) -> AppNotice {
+        AppNotice(code: .networkOffline, subject: "connectivity", level: .warning, title: verdict.title, reason: verdict.basis,
+                  fields: [.init(label: L("出口守护"), value: L("未验证的连接继续暂停"))])
     }
     static func networkRestored(rechecking: Bool) -> AppNotice {
         AppNotice(code: .networkRestored, subject: "connectivity", level: .info, title: L("网络已恢复"), reason: rechecking ? L("正在重新验证守护出口") : nil)

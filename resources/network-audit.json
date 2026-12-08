@@ -2331,10 +2331,10 @@
       "sites": [
         [
           "async",
-          "publishNetworkHealthChange",
+          "publishNetworkChange",
           "networkNoticeTask = Task { [weak self] in",
           1,
-          "9fd8127e3fbc0f7c93ca1e64253f3e9e82e1ff26cf800f2658837e1273f5b878"
+          "84e252e04e1b6d2c2412e9477e6143200f00b5ab5bc4c62cd7e5f22458d0982a"
         ],
         [
           "network-read",

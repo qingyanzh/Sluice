@@ -218,17 +218,63 @@ final class NetworkPathTests: XCTestCase {
         }
     }
 
+    /// The notice and the notification list's current item say the verdict in its words
+    /// (`NetworkVerdictPresentation`): each state of the table that is the network's own
+    /// announces once with the conclusion as title and the basis as reason; “正在确认联网” and a
+    /// failed exit announce nothing; the network working again posts “网络已恢复”.
+    @MainActor func testEachNetworkStateIsAnnouncedInTheVerdictsWords() async throws {
+        let down: [(Path.Verdict, Path.Code?, String, String)] = [
+            (.init(layer: .link, state: .failed), .noRouter, "网络已断开", "未连接到路由器（无默认网关）"),
+            (.init(layer: .captive, state: .failed), .captiveRedirect, "需要网页认证", "联网检测被重定向至登录页"),
+            (.init(layer: .internet, state: .failed), .internetSilent, "外网不通", "公网探测无响应"),
+        ]
+        for (verdict, code, title, basis) in down {
+            try await withCore { core, _ in
+                core.previewState(.running)
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: verdict, code: code))
+                await core.networkNoticeTask?.value
+                let shown = core.events.items.filter { $0.notice.subject == "connectivity" }
+                XCTAssertEqual(shown.map(\.title), [L(title)])
+                XCTAssertEqual(shown.first?.notice.reason, L(basis))
+                let current = NoticeStrip.standingItems(core: core).first { $0.id == "network-health" }
+                XCTAssertEqual(current?.title, L(title))
+                XCTAssertEqual(current?.hint, L(basis))
+                XCTAssertEqual(current?.action == nil, verdict.layer == .link, "“重新检测” asks the core unless there is no link")
+                // Still confirming after the outage: no “已恢复” yet, the notice stays.
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: .internet, state: .unknown), [.internet: .unknown]))
+                XCTAssertEqual(core.events.items.filter { $0.notice.subject == "connectivity" }.map(\.title), [L(title)])
+                XCTAssertNil(NoticeStrip.standingItems(core: core).first { $0.id == "network-health" }, "confirming is not the network down")
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
+                XCTAssertEqual(core.events.items.filter { $0.notice.subject == "connectivity" }.map(\.title), [L("网络已恢复")])
+                XCTAssertEqual(core.events.items.first { $0.notice.subject == "connectivity" }?.notice.reason, L("正在重新验证守护出口"))
+            }
+        }
+        // “出口异常” and “正在确认联网”: no network notice at all.
+        for verdict in [Path.Verdict(layer: .exit, state: .failed), Path.Verdict(layer: .internet, state: .unknown)] {
+            try await withCore { core, _ in
+                core.previewState(.running)
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
+                core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: verdict, verdict.state == .unknown ? [verdict.layer!: .unknown] : [:], code: .timeout, node: "HK 01"))
+                await core.networkNoticeTask?.value
+                XCTAssertTrue(core.events.items.filter { $0.notice.subject == "connectivity" }.isEmpty)
+                XCTAssertNil(NoticeStrip.standingItems(core: core).first { $0.id == "network-health" })
+            }
+        }
+    }
+
     /// Rows “已联网 → 上游断” and “外网不通 → 恢复”: one notice, “已恢复” after; the guard
     /// rechecks, takeover recovery does not run.
     @MainActor func testAnInternetOutageIsAnnouncedOnceAndItsRecoveryNeverStartsTakeoverRecovery() async throws {
         try await withCore { core, reactions in
+            core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
             for _ in 0..<3 {
                 core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: .internet, state: .failed), code: .internetSilent))
             }
             XCTAssertEqual(core.networkHealth.phase, .unavailable)
             let lost = await notices(core)
-            XCTAssertEqual(lost, [L("已连接网络，但暂时无法联网")])
+            XCTAssertEqual(lost, [L("外网不通")])
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
             let back = await notices(core)
             XCTAssertEqual(back, [L("网络已恢复")])
@@ -275,9 +321,11 @@ final class NetworkPathTests: XCTestCase {
     @MainActor func testAStoppedCoreLeavesOnlyTheSystemsLink() async throws {
         try await withCore { core, reactions in
             core.physicalNetworkAvailabilityChanged(true)
+            core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(2, verdict: .init(layer: .internet, state: .failed), code: .internetSilent))
             let lost = await notices(core)
-            XCTAssertEqual(lost, [L("已连接网络，但暂时无法联网")])
+            XCTAssertEqual(lost, [L("外网不通")])
+            core.previewState(.stopped)
             core.coreLeftRunning()
             XCTAssertNil(core.networkHealth.core)
             XCTAssertNil(core.corePath)

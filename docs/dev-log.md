@@ -2,12 +2,19 @@
 
 每项工作结束时在最上面加一条（写法见 `engineering.md`“收尾”）。只详细保留最近两天，更早的按主题收成摘要，摘要标题下注明全文所在的提交（`git show <提交>:docs/dev-log.md`；2026-12-04 以前在 `docs/development.md`）。
 
+## 2026-12-07：网络裁决 2b：通知改读裁决（界面小档，用户 12-07 确认，已合入）
+
+- **改动**：网络断开 / 恢复通知与通知列表“当前”项只读 `Core.networkVerdict`：只在第 1–3 层失败（`networkDown`）时宽限期后发一次，标题是裁决的 `title`（网络已断开 / 需要网页认证 / 外网不通，原来后两种都是“已连接网络，但暂时无法联网”），说明是 `basis`，守护后果放字段；“网络已恢复”只在新加的 `networkWorks`（正常、仅出口失败、仅链路已连接），确认中不发也不撤；“当前”项确认中撤下，“重新检测”在非内核裁决或无链路时不出现。`publishNetworkHealthChange` 改名 `publishNetworkChange`（网络清单已复核登记）；`design-notes.md` 交接表两行标已做。
+- **自动检查**：`AppEvents.swift`、`NoticeCatalog.swift` 加进 `testMovedPagesReadOnlyTheVerdict`；临时放回 `networkHealth.needsAttention` 与写死“网络已断开”，两处都被报出后还原。
+- **验证到**：`swift build`；`NetworkPath|NetworkHealth|NetworkVerdictOwner|NoticeCatalog|AppEvents|ActivitySummary` 52 项通过，新测试覆盖断网、网页认证、外网不通、出口异常、确认中与恢复；`review.py` 无图像变化（没有快照显示网络通知）。对比是单元输出，在 `experiments/verdict-notifications/compare/notifications.md`。
+- **没验证**：没有在虚拟机里真实发出通知、没有系统横幅截图；英文与读屏没看；全量 `swift test` 没跑。旧测试改为先 `previewState(.running)`（裁决只在内核运行时来自内核，旧测试没设）。
+
 ## 2026-12-07：网络裁决 2b：桌面卡片（界面小档，用户 12-07 确认，已合入）
 
 - **改动**：`DesktopCards.swift` 守护卡没有拦截时的那一行（中尺寸底行、大尺寸“最近拦截”为空时）和传给服务状态词的“网络不通”标志改读 `Core.networkVerdict`：第 1–3 层写裁决短句（与侧栏同一句 `waitingTitle`）加“，未验证的连接继续暂停”，句子只在 `GuardDesktopCard.quietLine` 生成；出口异常、确认中不再写“等待联网”。卡片标题、副行、状态词来自共用的 `EgressGuardPresentation`，归守护页改，本次未动。`DesktopCards.swift` 加进 `testMovedPagesReadOnlyTheVerdict`（临时放回一处 `networkHealth` 确认能报出）。
 - **验证到**：`swift build`；`DesktopCardsTests|NetworkVerdictOwnerTests` 10 项通过，新测试覆盖断网、网页认证、外网不通、出口异常、确认中。改前改后文字对照在 `experiments/verdict-desktop-card/compare/states.md`；`review.py` 无快照覆盖，以单元测试和对照表 accept。
 - **没验证**：整卡五态图（标题要内核运行，测试里做不到）、真实窗口与虚拟机截图、英文。守护页标题仍读旧判断时，网页认证下卡片标题“等待联网”与底行“需要网页认证”会不一致，守护页改完才一致；`EgressGuardView.swift:784` 仍是旧句，可改用 `quietLine`。
-- **合并时（协调会话）**：卡片的服务状态词改用守护页的 `badge(network:)`，删掉旧转接；“<裁决短句>，未验证的连接继续暂停”收成 `EgressGuardPresentation.pausedLine`，守护页与卡片共用；英文去重并删旧整句。`DesktopCardsTests|NetworkVerdictOwnerTests|EgressGuard|GuardVerdict|NetworkHealthTests|LocalizationTests` 50 项通过。
+- **合并时（协调会话）**：卡片的服务状态词改用守护页的 `badge(network:)`，删掉旧转接；“<裁决短句>，未验证的连接继续暂停”收成 `EgressGuardPresentation.pausedLine`，守护页与卡片共用；英文去重并删旧整句。`DesktopCardsTests|NetworkVerdictOwnerTests|EgressGuard|GuardVerdict|NetworkHealthTests|LocalizationTests` 50 项通过。守护页把 `EgressGuardPresentation` 移进新文件后，`design-notes.md` 颜色待整改名单仍登记在 `EgressGuard.swift`，`testVerdictColorsComeFromVerdict` 失败（守护会话没跑这项），合并通知时改正。
 
 ## 2026-12-07：网络裁决 2b：出口守护页读裁决（界面小档，用户 12-07 确认，已合入）
 
