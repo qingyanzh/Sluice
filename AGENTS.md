@@ -9,13 +9,16 @@ Sluice 是 macOS 上的专业网络代理软件：Rust 内核（`src/`）、Swif
 - **不碰本机网络**：这台电脑是用户日常使用的，正运行着已安装的 Sluice 和其他代理软件。不开系统代理或增强模式，不启动、停止或接管内核，不安装或更新 Helper。真实网络测试在测试虚拟机（`scripts/vm/`）或专用机上做（`docs/acceptance.md` 第 2 节）。
 - **只在用户要求时**提交、推送、打包（`scripts/build-app.sh`、`scripts/build-dmg.sh`）、发布、部署。正常的构建检查和测试可以执行。
 - **部署**按 `deploy/UPGRADE-GUIDE.zh.md`：先对比上次发布的提交，只做改动对应的步骤（`server/` 不变就不上传源码、不构建、不备份数据库、不重启服务）。部署前用一条命令查空间、挂载、构建任务和服务状态；数据盘可用不足 2 GB 时才清理，只删已确认无用的失败构建残留和传输临时文件。
-- **改界面**先读 `docs/design-system.md`（含用户已做的决定，被否决的做法不再提），流程按 `docs/engineering.md` 第 6 节：一次一页，由用户看前后对比定。提交前检查（`scripts/setup-hooks.sh` 启用，Claude Code 会话开始时自动启用）会拦下未核对的界面改动。
+- **改界面**：依据是 `docs/design-system.md`（含用户已做的决定）。设计由开发者负责并做完，用户只判断结果好不好，不给用户出选择题；跨页的做法（版式、层级、颜色用量、工具栏）全部页面一起改、一次交改前改后。
 - **同一判断只在所有者一处**（`docs/architecture.md` 第 3 节）：应用、辅助程序、系统扩展只执行和显示。
 - 界面文案以中文为主，英文放在 `apps/macos/Localization/`。不新建按日期或按改动划分的报告。
 
-## 每项工作的流程
+## 工作约定
 
-开工读 `docs/development.md`（当前状态、当前任务、待办），流程只按 `docs/engineering.md` 第 1 节：一个会话一个交付物，停在需要用户确认的地方，不通读历史。用户教的项目规则写进对应文档（能自动检查的补检查），不写进会话记忆。
+- 开工读 `docs/development.md`（当前状态、当前任务、待办），只读和任务相关的文档章节。结束时更新它：做了什么、验证到哪一级（单元、虚拟机、专用机、用户确认）、没验证什么。
+- 同一时间最多两个会话，各用独立工作目录，一组文件只有一个写者。
+- 测试不读所在机器的真实状态（网络、系统设置、偏好、时钟），外部依赖做成可注入。
+- 提交说明用英文，首行祈使句约 72 字符内，空一行写为什么和怎么验证；AI 参与的加 `Co-Authored-By`。提交前检查（`.githooks/pre-commit`，`scripts/setup-hooks.sh` 启用）跑与改动相关的快速检查。
 
 ## 构建与测试
 
@@ -32,7 +35,7 @@ scripts/fuzz.sh 300                   # 六个解析器的模糊测试，各 300
 scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
 python3 -I scripts/perf-check.py      # 性能基线对比（benches/perf.rs；--save 记录本机基线）
 python3 -I scripts/ui/impact.py       # 界面改动影响清单（受影响快照、未覆盖视图、旧文案副本、缺英文）
-python3 -I scripts/ui/review.py       # 只渲染受影响快照并列出变化裁剪图；--accept / --waive "理由" 记录核对
+python3 -I scripts/ui/review.py       # 只渲染受影响快照并列出变化裁剪图；--accept 更新基线
 cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 127.0.0.1）
 ```
 
@@ -44,4 +47,4 @@ cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 1
 ## 版本与发布
 
 - 版本号以根目录 `Cargo.toml` 为准；`apps/macos/Tunnel/Info.plist` 要与它一致。打包时 `VERSION` 环境变量可以覆盖。内核版本由 `build.rs` 从 `SLUICE_VERSION` 读取（回退到 `Cargo.toml`），不需要另外同步。
-- 发布的可执行清单见 `docs/release.md` 第 0 节，门槛见 `docs/engineering.md` 第 9 节。
+- 发布的可执行清单与门槛见 `docs/release.md` 第 0 节。

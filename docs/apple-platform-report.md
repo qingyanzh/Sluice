@@ -136,7 +136,7 @@ Table(rows, selection: $selection) {
 | 目标系统真实窗口 | 检查玻璃、活跃/非活跃、滚动边缘、系统设置响应 | 自动回归检查 |
 | 页面快照 | 检查版式、文本、静态颜色的意外变化 | 交互过程、窗口服务器合成和系统动态效果 |
 
-来源：[Xcode：Interacting with previews in the canvas](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)、[Accessibility Inspector](https://developer.apple.com/documentation/accessibility/accessibility-inspector)、仓库 [engineering.md](engineering.md) 第 6 节关于离屏快照的验证边界。
+来源：[Xcode：Interacting with previews in the canvas](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)、[Accessibility Inspector](https://developer.apple.com/documentation/accessibility/accessibility-inspector)、仓库 [AGENTS.md](../AGENTS.md) 第 6 节关于离屏快照的验证边界。
 上述工具本次没有实际运行。
 
 ---
@@ -282,7 +282,7 @@ apps/macos/Sources/SluiceApp
 - [ ] **两代系统**：macOS 26 与 27 各做实窗检查；SDK 声明核实不能代替这一项。
 - [ ] **验收材料**：静态前后对比之外，保留滚动、失焦和辅助设置的观察结果；用户确认观感后再推进下一页。
 
-依据：[Accessibility Inspector](https://developer.apple.com/documentation/accessibility/accessibility-inspector)、[Xcode Previews](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)、[Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)、Sluice [design-system.md](design-system.md) 第 7–9 节和 [engineering.md](engineering.md) 第 6 节。
+依据：[Accessibility Inspector](https://developer.apple.com/documentation/accessibility/accessibility-inspector)、[Xcode Previews](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)、[Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)、Sluice [design-system.md](design-system.md) 第 7–9 节和 [AGENTS.md](../AGENTS.md) 第 6 节。
 
 ---
 

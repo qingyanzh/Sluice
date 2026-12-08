@@ -200,4 +200,4 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/order
 
 ## 8. 交付
 
-在 `docs/release.md`“发布历史”表加一行（发布提交、构建号、回滚备份目录、Apple 芯片包 SHA-256），在 `docs/dev-log.md` 写明做了第 1 节里的哪几项，更新 `docs/development.md` 当前状态；记录、各项验证结果，以及没有做的验证。
+在 `docs/release.md`“发布历史”表加一行（发布提交、构建号、回滚备份目录、Apple 芯片包 SHA-256），更新 `docs/development.md` 当前状态：做了第 1 节里的哪几项、各项验证结果，以及没有做的验证。

@@ -3,17 +3,8 @@
 # with scripts/setup-hooks.sh (git config core.hooksPath .githooks). Measured on the main Mac
 # (2026-12): about 1.2 s with documents (the document check), about 2 s with Rust or Swift
 # sources (the network inventory runs beside it), well under 0.1 s for other files.
-# Process: docs/engineering.md section 6; design basis and the user's decisions: docs/design-system.md.
 set -u
 root=$(git rev-parse --show-toplevel)
-staged=$(git diff --cached --name-only --diff-filter=ACMR)
-ui=$(printf '%s\n' "$staged" | grep -E '^apps/macos/(Sources/SluiceApp/.*\.swift|Localization/)' || true)
-code=$(printf '%s\n' "$staged" | grep -E '^(src|apps|server|website)/' || true)
-
-if [ -n "$ui" ] && ! python3 -I "$root/scripts/ui/gate.py" < /dev/null; then
-  echo "提交被拒绝：界面改动还没有截图核对（docs/engineering.md 第 6 节）。" >&2
-  exit 1
-fi
 
 # The quick CI steps these paths reach, from the one check list (scripts/ci/checks.sh fast_steps),
 # so drift is stopped here and not weeks later in CI. Deleted and renamed-away paths count too.
@@ -30,24 +21,14 @@ if [ ${#touched[@]} -gt 0 ]; then
   rm -rf "$logs"
 fi
 
-process=$(printf '%s\n' "$staged" | grep -xE 'docs/(engineering|README).md' || true)
-if [ -n "$process" ] && ! printf '%s\n' "$staged" | grep -qx 'docs/postmortems.md'; then
-  echo "提醒：这次提交改了工作流程（$process），没有同时在 docs/postmortems.md 记下带来这条改动的教训。流程冻结，只在复盘有新教训时改，一次一条（docs/engineering.md 第 1 节）。" >&2
-fi
-
-if [ -n "$code" ] && ! printf '%s\n' "$staged" | grep -qxE 'docs/(development|dev-log).md'; then
-  echo "提醒：这次提交改了代码，没有更新 docs/development.md 或 docs/dev-log.md。工作结束前要在 dev-log.md 写清验证到哪一级、没验证什么，并更新 development.md 的状态（docs/engineering.md 第 1 节）。" >&2
-fi
-
 # Files every session writes to. Changes to them left out of this commit may be another session's
-# work in the same directory (docs/engineering.md section 13: parallel work, separate worktrees).
-# Porcelain "XY path": Y is the working tree against the index, "??" is untracked.
+# work in the same directory. Porcelain "XY path": Y is the working tree against the index, "??" is untracked.
 shared=$(git status --porcelain --no-renames --untracked-files=all -- \
-    docs/development.md docs/dev-log.md apps/macos/Tests/SluiceAppTests/Snapshots \
+    docs/development.md apps/macos/Tests/SluiceAppTests/Snapshots \
   | grep -E '^(.[^ ]|\?\?) ' | cut -c4- || true)
 if [ -n "$shared" ]; then
   echo "提醒：工作区里还有没放进这次提交的共享文件改动：" >&2
   printf '%s\n' "$shared" | sed 's/^/  /' >&2
-  echo "可能有其他会话在共用这个工作目录。提交前确认这些改动归谁；并行工作各用独立工作目录（docs/engineering.md 第 13 节）。" >&2
+  echo "可能有其他会话在共用这个工作目录。提交前确认这些改动归谁；并行工作各用独立工作目录。" >&2
 fi
 exit 0

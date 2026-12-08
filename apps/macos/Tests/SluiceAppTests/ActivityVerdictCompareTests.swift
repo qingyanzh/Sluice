@@ -6,7 +6,7 @@ import XCTest
 
 /// Renders the real activity page offscreen in each network verdict, with the verdict injected
 /// (the test VM's attach mode cannot produce these networks), for before-and-after review
-/// (`docs/engineering.md` 6). Not a real window: no system glass, no inactive state.
+/// Not a real window: no system glass, no inactive state.
 /// `SLUICE_VERDICT_COMPARE=<folder>` writes `<state>-<wide|narrow>[-dark].png` there.
 final class ActivityVerdictCompareTests: XCTestCase {
     typealias Path = CoreNetworkPath

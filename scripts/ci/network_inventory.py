@@ -2,7 +2,7 @@
 """Audit register for asynchronous work and system/network access.
 
 This is a review gate, not a proof that a task is correct. New or changed sites
-must be classified against docs/engineering.md and recorded after review.
+must be classified and recorded after review.
 """
 from collections import Counter
 import argparse

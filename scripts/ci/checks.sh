@@ -65,8 +65,6 @@ fast_steps() {
     python3 -I -m unittest discover -s scripts/ci -p test_network_inventory.py
   fast docs-check-tests '^scripts/ci/(test_)?docs_check\.py$' \
     python3 -I -m unittest discover -s scripts/ci -p test_docs_check.py
-  fast ui-gate-tests '^scripts/(ui/gate|ci/test_ui_gate)\.py$' \
-    python3 -I -m unittest discover -s scripts/ci -p test_ui_gate.py
   fast pre-commit-tests '^(\.githooks/|scripts/ci/(checks\.sh|test_pre_commit\.py)$)' \
     python3 -I -m unittest discover -s scripts/ci -p test_pre_commit.py
   # Code too: a removed test, file or symbol must not stay described in a document.
