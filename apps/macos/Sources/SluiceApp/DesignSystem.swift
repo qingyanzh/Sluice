@@ -48,8 +48,6 @@ enum DS {
     static let largeControlHeight: CGFloat = 28
     /// Every control in the window toolbar: one height, near 13 pt text (docs/design-system.md 6.1).
     static let toolbarControlHeight: CGFloat = 28
-    /// The hand-drawn buttons before macOS 26 (`Legacy…` styles) keep their own sizes.
-    static let legacyControlHeight: CGFloat = 28
     static let legacyCompactControlHeight: CGFloat = 24
     static let legacyLargeControlHeight: CGFloat = 30
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
@@ -58,10 +56,6 @@ enum DS {
     static let highlight = Animation.easeOut(duration: 0.15)
     /// A figure changing in place (`liveFigure`): its digits roll to the new value.
     static let figureChange = Animation.spring(response: 0.36, dampingFraction: 0.9)
-    /// A segmented control's thumb sliding to the picked segment: slower than `spring`, so the move is seen.
-    static let slide = Animation.spring(response: 0.5, dampingFraction: 0.86)
-    /// Entrance: cards rise into place one after another.
-    static let entrance = Animation.spring(response: 0.5, dampingFraction: 0.86)
 
     // MARK: Slate & Sapphire palette
     //
@@ -137,12 +131,25 @@ enum DS {
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
     static let quotaTrack = Color.primary.opacity(0.08)
 
-    /// The quota scale, by what is left: the accent blue from 40%, red below, darkening slightly
-    /// as the quota runs out. Kept as it is by the user's choice on 2026-12-05 (docs/design-system.md
-    /// 6.4): the one place a quota threshold is set. Subscription traffic uses the same line (red once less than 40% of
-    /// the plan is left, i.e. more than 60% used).
+    /// The quota scale, by what is left: the accent blue from 40%, below it the released 2.1.8's
+    /// muted red (the verdict red, #BB3F44 / #F08687), darkening slightly as the quota runs out;
+    /// the system red read too loud on a bar (user, 2026-12-09). The one place a quota threshold is
+    /// set (docs/design-system.md 6.4). Subscription traffic uses the same line (red once less than
+    /// 40% of the plan is left, i.e. more than 60% used).
     static func quotaTint(remaining: Double) -> Color {
-        min(100, max(0, remaining)) < quotaLow ? Color(nsColor: .systemRed) : accent
+        let percent = min(100, max(0, remaining))
+        guard percent < quotaLow else { return accent }
+        let brightness = 0.94 + 0.06 * percent / quotaLow
+        func shade(_ component: CGFloat) -> CGFloat {
+            let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+            let dimmed = linear * brightness
+            return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
+        }
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF08687 : 0xBB3F44
+            return NSColor(srgbRed: shade(CGFloat((v >> 16) & 0xFF) / 255), green: shade(CGFloat((v >> 8) & 0xFF) / 255),
+                           blue: shade(CGFloat(v & 0xFF) / 255), alpha: 1)
+        })
     }
 
     /// Category hue: the system teal.
@@ -503,166 +510,6 @@ struct EmptyState: View {
     }
 }
 
-
-// A button style's own `@State` and `@Environment` are installed only when the style is
-// handed straight to `.buttonStyle`. Wrapped (`AnyButtonStyle`) or not, the styles below keep
-// them in a body view instead, so hover and the disabled look work wherever they are used.
-
-/// The "more" (…) menu beside a card's buttons: a bare symbol at rest, so it does not compete
-/// with the buttons next to it; a small glass capsule appears under it only on hover.
-struct MoreIconStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var enabled
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            configuration.label
-                .font(.body)
-                // An available control is never in hint grey (design-system.md 6.2): ink2 at rest.
-                .foregroundStyle(hovering && enabled ? DS.ink : DS.ink2)
-                // The system's regular control size, a circle, as the round glass buttons beside it.
-                .frame(width: DS.controlHeight, height: DS.controlHeight)
-                .background {
-                    if hovering && enabled { Color.clear.controlSurface(Circle()).transition(.opacity) }
-                }
-                .contentShape(Circle())
-                .opacity(enabled ? 1 : 0.45)
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-                .animation(DS.highlight, value: hovering)
-                .onHover { pointer = $0 }
-        }
-    }
-}
-
-/// A bare symbol that acts inline (remove a row, clear a field, dismiss a hint): the symbol as
-/// drawn by its label, with at least the 20 × 20 pt hit area macOS asks of any control, and the
-/// symbol coming up to ink under the pointer. Never a `.plain` icon button, whose hit area is
-/// only the glyph (13 pt for a small "minus" was hard to hit).
-struct InlineIconStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var enabled
-        @State private var hovering = false
-        var body: some View {
-            configuration.label
-                .frame(minWidth: 20, minHeight: 20)
-                .contentShape(Rectangle())
-                .brightness(hovering && enabled ? -0.15 : 0)
-                .opacity(enabled ? 1 : 0.45)
-                .pressFeedback(configuration.isPressed, fade: 0.85)
-                .animation(DS.highlight, value: hovering)
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
-/// Every plain, tappable surface (rows, tiles, segments) sinks slightly while pressed.
-struct PressableStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .pressFeedback(configuration.isPressed, fade: 0.85)
-    }
-}
-
-/// A whole card or tile that opens something (a preset, a fact on a hero card): under the
-/// pointer it lifts a point, its shadow deepens and its edge takes a faint accent rim; pressed,
-/// it settles back and sinks a little. The card keeps its own surface (`glass()`); this only adds
-/// the response, so a tappable card and a static one look alike until the pointer says otherwise.
-struct TileButtonStyle: ButtonStyle {
-    var radius: CGFloat = DS.radius
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, radius: radius) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let radius: CGFloat
-        @Environment(\.isEnabled) private var enabled
-        @Environment(\.colorScheme) private var scheme
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            // Dark cards draw their corners 2 pt larger (`CardSurface`); the rim follows.
-            let shape = RoundedRectangle(cornerRadius: radius + (InterfaceTheme.matte(scheme) ? 2 : 0), style: .continuous)
-            let lifted = hovering && enabled && !configuration.isPressed
-            configuration.label
-                .contentShape(shape)
-                .overlay(shape.strokeBorder(DS.fieldHoverStroke.opacity(lifted ? 1 : 0), lineWidth: 1))
-                .background {
-                    // A deeper shadow cast by a shape behind the tile, never by its text.
-                    shape.fill(DS.surface)
-                        .shadow(color: .black.opacity(lifted ? (scheme == .dark ? 0.35 : 0.10) : 0), radius: 10, y: 5)
-                }
-                .offset(y: lifted && !reduceMotion ? -1 : 0)
-                .opacity(enabled ? 1 : 0.55)
-                .animation(DS.highlight, value: lifted)
-                .pressFeedback(configuration.isPressed, scale: 0.985)
-                .onHover { pointer = $0 }
-        }
-    }
-}
-
-/// A row inside a card that opens something: the row highlight under the pointer, and the
-/// faint chevron after it brightens. Pressed, it sinks slightly, as `PressableStyle`.
-struct RowButtonStyle: ButtonStyle {
-    var radius: CGFloat = DS.smallRadius
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, radius: radius) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let radius: CGFloat
-        @Environment(\.isEnabled) private var enabled
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { pointer || previewHover }
-        var body: some View {
-            configuration.label
-                .rowHighlight(selected: false, hovering: hovering && enabled, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .animation(DS.highlight, value: hovering)
-                .pressFeedback(configuration.isPressed, scale: 0.985, fade: 0.85)
-                .onHover { pointer = $0 }
-        }
-    }
-}
-
-/// `inlineLink()`: words that act. Under the pointer the words deepen (accent) or come up to
-/// ink (faint) and the pointer becomes a hand; pressed, they fade a little.
-struct InlineLinkStyle: ButtonStyle {
-    var faint = false
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, faint: faint) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let faint: Bool
-        @Environment(\.isEnabled) private var enabled
-        @State private var pushed = false
-        @State private var pointer = false
-        @Environment(\.previewHover) private var previewHover
-        private var hovering: Bool { (pointer || previewHover) && enabled }
-        var body: some View {
-            configuration.label
-                // Quiet, not hint grey: a link that works reads as one (design-system.md 6.2).
-                .foregroundStyle(faint ? (hovering ? DS.ink : DS.ink2) : DS.accent)
-                .brightness(!faint && hovering ? -0.12 : 0)
-                .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
-                .contentShape(Rectangle())
-                .animation(DS.highlight, value: hovering)
-                .onHover { inside in
-                    pointer = inside
-                    // Pop only the cursor this link pushed.
-                    if inside && enabled && !pushed { NSCursor.pointingHand.push(); pushed = true }
-                    else if !inside && pushed { NSCursor.pop(); pushed = false }
-                }
-                .onDisappear { if pushed { NSCursor.pop(); pushed = false } }
-        }
-    }
-}
 
 /// A short state word. The owner may supply an exception's colour; no coloured dot,
 /// capsule or wash turns a normal count or setting into a verdict.

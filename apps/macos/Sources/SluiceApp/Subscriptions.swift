@@ -191,12 +191,11 @@ struct SubscriptionsView: View {
                         SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
                             .transition(.reveal)
                     }
-                    ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
+                    ForEach(sources) { source in
                         SubscriptionCard(source: source,
                                          edit: { if source.inLibrary { libraryEdit = source } else { editing = source } },
                                          rename: { if source.inLibrary { libraryRename = .subscription(source.name) } else { renaming = source } },
                                          delete: { if source.inLibrary { removal = LibraryRemoval(item: .subscription(source.name), core: core) } else { deleting = source } })
-                            .modifier(Entrance(index: index))
                     }
                     if !sources.isEmpty {
                         PageFootnote(text: "订阅属于节点库，由所有配置共用，只提供节点。流量使用哪些节点由“策略”页的策略组决定",
@@ -271,7 +270,7 @@ private struct SubscriptionNoticeBanner: View {
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
-                Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+                Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if notice.newNodesLeftOut {
                 Text(L(SubscriptionNotice.leftOutHint)).font(DS.body).foregroundStyle(DS.ink2)

@@ -3652,19 +3652,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/TrafficStatsView.swift": {
-      "owner": "TrafficStatsView",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "system-write",
-          "file",
-          "action: core.isActive ? nil : (\"开启系统代理\", { core.setSystemProxy(true) }))",
-          1,
-          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/URLCommand.swift": {
       "owner": "URLCommand",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",

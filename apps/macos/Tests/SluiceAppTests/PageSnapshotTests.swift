@@ -466,7 +466,7 @@ final class PageSnapshotTests: XCTestCase {
                 HStack(spacing: 16) {
                     Button("查看规则") {}.inlineLink()
                     Button("全部清除") {}.inlineLink(faint: true)
-                    Button {} label: { Image(systemName: "ellipsis") }.buttonStyle(MoreIconStyle())
+                    Menu { Button("拷贝") {} } label: { Image(systemName: "ellipsis") }.roundMenu()
                 }
                 Button {} label: {
                     HStack(spacing: 10) {
@@ -480,7 +480,7 @@ final class PageSnapshotTests: XCTestCase {
                     }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
-                .buttonStyle(TileButtonStyle())
+                .buttonStyle(.plain)
                 VStack(spacing: 0) {
                     Button {} label: {
                         HStack(spacing: 12) {
@@ -494,7 +494,7 @@ final class PageSnapshotTests: XCTestCase {
                         }
                         .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
                     }
-                    .buttonStyle(RowButtonStyle())
+                    .buttonStyle(.plain)
                 }
                 .padding(8).glass()
             }

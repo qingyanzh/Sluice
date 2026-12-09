@@ -114,7 +114,7 @@ struct PanelView: View {
         case .recent, .active: DashboardRequestsView(active: kind == .active, view: selection)
         case .dns: DNSCacheView(view: selection)
         case .clients: RequestsClientsView(view: selection)
-        case .traffic: RequestsTrafficView(view: selection)
+        case .traffic: AppTrafficView(view: selection)
         case .logs: LogsView(view: selection)
         }
     }
@@ -129,7 +129,7 @@ struct RequestsViewChoice: CustomizableToolbarContent {
     let owner: RequestsViewKind
     let selection: Binding<RequestsViewKind>
     let expanded: Bool
-    private var help: String { "最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按策略的流量或内核日志" }
+    private var help: String { "最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按应用的流量或内核日志" }
     var body: some CustomizableToolbarContent {
         if expanded {
             ToolbarItem(id: "panel.\(owner.rawValue).view.segments", placement: .navigation) {
@@ -278,26 +278,6 @@ private struct RequestsClientsView: View {
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageSearch(id: "panel.clients", prompt: "来源地址", text: $query,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
-    }
-}
-
-/// Rates and totals by policy since the core started (the traffic view, no toolbar items of its own).
-private struct RequestsTrafficView: View {
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    let view: Binding<RequestsViewKind>
-    static let choiceFits = ToolbarFit(iconsOnly: 400, withText: 440)
-    var body: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
-            ScrollView { TrafficStatsView().padding(.horizontal, DS.gutter).padding(.vertical, 12) }.scrollBarRoom()
-        }
-    }
-
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
-        // No items of its own: only the switch and the notices.
-        ToolbarSpacer(.fixed, placement: .primaryAction)
     }
 }
 

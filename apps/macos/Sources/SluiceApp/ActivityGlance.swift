@@ -1,13 +1,11 @@
-import Charts
 import SluiceMenuKit
 import SwiftUI
 
 /// The activity page's third row (design-system.md 7.4, 2026-12-09): the facts behind the flow,
-/// three cards of one height: this Mac's network, the subscriptions' traffic, the last minute.
+/// three cards of one height: this Mac's network, the subscriptions' traffic, this run's traffic by source.
 struct ActivityGlanceRow: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
-    let history: [TrafficRatePoint]
     let stats: TrafficStats?
     @State private var local: [LocalIPAddress] = []
 
@@ -30,7 +28,7 @@ struct ActivityGlanceRow: View {
             .frame(minWidth: 200)
         GlanceCard(title: L("订阅"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) { subscriptions }
             .frame(minWidth: 240)
-        GlanceCard(title: L("流量"), action: (L("在面板中查看"), { core.showPanel(.traffic) })) { traffic }
+        GlanceCard(title: L("本次流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) { traffic }
             .frame(minWidth: 200)
     }
 
@@ -87,47 +85,70 @@ struct ActivityGlanceRow: View {
 
     // MARK: Traffic
 
+    /// This run's traffic by whose it was (design-system.md 7.4, 2026-12-09): the share of each
+    /// subscription, the hand-added nodes and direct, so it reads beside the subscriptions' quotas.
+    /// The total each way is the inspector's 本次运行, the rate the status bar's, per app the panel's.
     @ViewBuilder private var traffic: some View {
-        let recent = history.suffix(60)
-        if recent.count < 2 {
-            Text(L("内核运行后显示最近一分钟的速率")).font(DS.footnote).foregroundStyle(DS.ink3)
-                .frame(maxWidth: .infinity, minHeight: 64)
-        } else {
-        Chart(Array(recent)) { point in
-            AreaMark(x: .value(L("时间"), point.time), y: .value(L("下载"), point.down))
-                .foregroundStyle(DS.series[0].opacity(0.16)).interpolationMethod(.monotone)
-            LineMark(x: .value(L("时间"), point.time), y: .value(L("下载"), point.down), series: .value(L("方向"), L("下载")))
-                .foregroundStyle(DS.series[0]).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
-            LineMark(x: .value(L("时间"), point.time), y: .value(L("上传"), point.up), series: .value(L("方向"), L("上传")))
-                .foregroundStyle(DS.ink3).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
-        }
-        .chartXAxis(.hidden).chartYAxis(.hidden)
-        .frame(height: 64)
-        .accessibilityLabel(L("最近一分钟的下载和上传速率"))
-        HStack {
-            Text(L("60 秒前")); Spacer(); Text(L("现在"))
-        }
-        .font(DS.footnote).foregroundStyle(DS.ink3)
-        }
-        if let stats {
-            GlanceRow(L("本次下载")) { Text(verbatim: DisplayFormat.bytes(unsigned: stats.down)).monospacedDigit() }
-            GlanceRow(L("本次上传")) { Text(verbatim: DisplayFormat.bytes(unsigned: stats.up)).monospacedDigit() }
-            if let share = Self.directShare(stats) {
-                GlanceRow(L("经代理 / 直连")) {
-                    Text(verbatim: DisplayFormat.percent(1 - share, rounding: .down) + " / " + DisplayFormat.percent(share, rounding: .up)).monospacedDigit()
-                }
+        if let stats, stats.up > 0 || stats.down > 0 {
+            let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
+            let shares = TrafficSourceShare.make(stats, sources: sources)
+            let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
+            ForEach(shares.prefix(3)) { share in TrafficSourceRow(share: share, total: total) }
+            if shares.count > 3 {
+                let rest = shares.dropFirst(3).reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
+                TrafficSourceRow(share: TrafficSourceShare(name: String(format: L("其他 %lld 项"), shares.count - 3), kind: .other, bytes: rest), total: total)
             }
         } else {
-            GlanceRow(L("本次下载")) { Text(verbatim: DisplayFormat.none) }
+            Text(L(core.state == .running ? "还没有流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink3)
         }
     }
+}
 
-    /// The part of this run's download that went direct (the DIRECT policy's share).
-    static func directShare(_ stats: TrafficStats) -> Double? {
-        let total = stats.policies.reduce(UInt64(0)) { $0 &+ $1.down }
-        guard total > 0 else { return nil }
-        let direct = stats.policies.filter { $0.name == "DIRECT" }.reduce(UInt64(0)) { $0 &+ $1.down }
-        return Double(direct) / Double(total)
+/// Where this run's bytes went: one subscription, the hand-added nodes, or direct.
+struct TrafficSourceShare: Identifiable, Equatable {
+    enum Kind: Equatable { case subscription, manual, direct, other }
+    let name: String
+    let kind: Kind
+    let bytes: UInt64
+    var id: String { name }
+
+    /// Sums the core's per-node totals (both ways) by the subscription each node came from;
+    /// what no proxy node carried went direct. Largest first, direct last among equals.
+    static func make(_ stats: TrafficStats, sources: [String: String]) -> [TrafficSourceShare] {
+        var bySource: [String: UInt64] = [:]
+        var manual: UInt64 = 0
+        var proxied: UInt64 = 0
+        for node in stats.nodes where node.name != "DIRECT" && node.name != "REJECT" {
+            let bytes = ByteCount.adding(node.up, node.down)
+            proxied = ByteCount.adding(proxied, bytes)
+            if let source = sources[node.name] { bySource[source] = ByteCount.adding(bySource[source] ?? 0, bytes) }
+            else { manual = ByteCount.adding(manual, bytes) }
+        }
+        let all = ByteCount.adding(stats.up, stats.down)
+        var out = bySource.map { TrafficSourceShare(name: subscriptionShortLabel($0.key), kind: .subscription, bytes: $0.value) }
+        if manual > 0 { out.append(TrafficSourceShare(name: L("手动添加"), kind: .manual, bytes: manual)) }
+        if all > proxied { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: all - proxied)) }
+        return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
+    }
+}
+
+/// A share of this run's traffic: its name, the bytes and the percent, a small bar below.
+struct TrafficSourceRow: View {
+    let share: TrafficSourceShare
+    let total: UInt64
+    var body: some View {
+        let fraction = total > 0 ? Double(share.bytes) / Double(total) : 0
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: share.name).font(DS.body).foregroundStyle(share.kind == .subscription ? DS.ink : DS.ink2).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes)).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
+                Text(verbatim: DisplayFormat.percent(fraction, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                    .frame(minWidth: 32, alignment: .trailing)
+            }
+            ShareBar(fraction: fraction).accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

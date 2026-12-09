@@ -112,7 +112,7 @@ struct SheetPicker<Value: Hashable>: View {
                     }
                 }
             }
-            .pickerStyle(.menu).labelsHidden()
+            .pickerStyle(.menu).tint(nil).labelsHidden()
             .accessibilityLabel(L(label ?? placeholder))
             if let detail = choices.first(where: { $0.value == selection })?.detail {
                 Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2)

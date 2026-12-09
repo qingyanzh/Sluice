@@ -268,28 +268,45 @@ struct SavedResetCard {
 
 
 /// One quota: name and what is left, a bar in the quota's colour, and when it resets.
-/// The one quota bar: account quotas and subscription traffic alike. A 6 pt capsule on the
-/// light grey track (`DS.quotaTrack`), filled by what remains, in the quota scale (`DS.quotaTint`: blue from 40%
-/// left, red below), so the same share left looks the same everywhere.
-/// A quota used up is one plain light grey bar: nothing left to show, and no alarm colour.
+/// The one quota bar: account quotas and subscription traffic alike. The system's linear progress
+/// bar, tinted in the quota scale (`DS.quotaTint`: the theme blue from 40% left, the released
+/// 2.1.8's muted red below), so the same share left looks the same everywhere. A tint on a
+/// `ProgressView` holds on macOS 26 (checked in a front window, 2026-12-09) unless the application
+/// itself is given an appearance (`ThemeRoot` sets it per window for that reason) or the colour
+/// scheme changes after the bar is drawn (hence `.id(scheme)`).
+/// A quota used up is an empty bar: nothing left to show, and no alarm colour.
 struct QuotaBar: View {
     @Environment(\.onHero) private var onHero
+    @Environment(\.colorScheme) private var scheme
     /// Percent left, 0–100; nil draws an empty bar (not fetched yet).
     let remaining: Double?
     var label = ""
     /// Fill with what is used instead of what is left (subscription traffic); the colour still
-    /// follows what is left: the accent until 60% is used, then red.
+    /// follows what is left: the theme blue until 60% is used, then red.
     var fillsUsed = false
-    /// The system's linear progress bar, in the quota scale (`DS.quotaTint`).
     var body: some View {
         let left = remaining.map { min(100, max(0, $0)) }
-        let shown = left.map { fillsUsed ? 100 - $0 : $0 } ?? 0
+        let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 100 - $0 : $0 } ?? 0
         ProgressView(value: shown, total: 100)
             .progressViewStyle(.linear)
             .tint(onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
+            // Made again when the appearance changes: after a switch between light and dark at
+            // run time the system bar drops its tint for the system accent (checked 2026-12-09).
+            .id(scheme)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0 / 100, rounding: .down)) } ?? L("未获取"))
+    }
+}
+
+/// A share as the system's linear progress bar in the theme blue: the activity page's traffic by
+/// source, an app's exits.
+struct ShareBar: View {
+    let fraction: Double
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        // `.id(scheme)`: see `QuotaBar`.
+        ProgressView(value: min(1, max(0, fraction))).progressViewStyle(.linear).tint(DS.accent).id(scheme)
     }
 }
 

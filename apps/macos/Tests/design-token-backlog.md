@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 强调色 | `ActivityExitFlow.swift` | 3 | 活动页分流图里出口守护的线与“已核实”，以及选中应用或出口的边（6.4、7.4）。 |
 | 强调色 | `AppEvents.swift` | 2 | 通知的未读标记（6.4）。 |
-| 强调色 | `Components.swift` | 3 | 开关、分段与选中项的“开”（6.4）；普通图标与拖动手柄已改中性，搜索框使用系统输入。 |
+| 强调色 | `Components.swift` | 2 | 开关与选中项的“开”（6.4；自绘分段已删，用系统分段）；普通图标与拖动手柄已改中性，搜索框使用系统输入。 |
 | 强调色 | `DesignSystem.swift` | 1 | RowHighlight 的选中边（6.4）。 |
 | 强调色 | `DesktopCards.swift` | 1 | 图钉开关的“开”（6.4）。 |
 | 强调色 | `EgressGuardView.swift` | 6 | 行内展开与加入的文字链接，以及当前单选项的勾与选中边（6.4）；计数、普通图标、拦截历史与 IP 均为中性。 |
@@ -15,6 +15,7 @@
 | 强调色 | `ListReorder.swift` | 2 | 拖放插入位置标记（焦点，6.4）；拖动预览的图标与计数已改中性。 |
 | 强调色 | `NodePicker.swift` | 1 | 已选出口的勾（6.4）。 |
 | 强调色 | `PolicyGroupEditor.swift` | 1 | 候选节点已加入的勾（行内加入开关，6.4）。 |
+| 强调色 | `Views.swift` | 1 | 侧栏当前页的图标（`listItemTint`，选中，3.1、6.4）；系统在聚焦的蓝色选中上把它画成白色。 |
 | 强调色 | `SettingsViews.swift` | 1 | 当前外观选项的选中边（6.4）。 |
 | 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式：备份文件名和失败日志的 POSIX 时间戳，不给人看。 |
 | 格式 | `ProfileBundle.swift` | 1 | 机器格式：导出包建议文件名的 ISO 8601 日期。 |

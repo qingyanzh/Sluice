@@ -366,7 +366,7 @@ private struct FlowChips: View {
                 HStack(spacing: 4) {
                     Text(host).font(DS.code).lineLimit(1)
                     Button { remove(host) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                        .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                 }
                 .padding(.horizontal, 8).frame(height: 24)
                 .quietPanel(in: Capsule())

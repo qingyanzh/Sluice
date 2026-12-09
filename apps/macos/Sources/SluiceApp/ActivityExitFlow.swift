@@ -44,7 +44,7 @@ struct ActivityExitFlowSection: View {
                     Text(L("只看守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
                     Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
                 }
-                .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
+                .pickerStyle(.menu).tint(nil).labelsHidden().controlSize(.small).fixedSize()
                 .help(L("自动：守护的应用和流量最大的几个；只看守护：其余合成一行；全部：最多 12 个"))
                 if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
                     Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }.controlSize(.small)
@@ -576,6 +576,9 @@ struct ExitFlowCard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let flag = Self.flag(exit) { Text(verbatim: flag).font(DS.body).frame(width: 20, alignment: .leading) }
+                else if let symbol = Self.symbol(exit) {
+                    Image(systemName: symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20, alignment: .leading).accessibilityHidden(true)
+                }
                 Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 4)
                 if let tag { Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1) }
@@ -609,13 +612,24 @@ struct ExitFlowCard: View {
                              exit.blocked > 0 ? String(format: L("近 10 分钟拦截 %lld 次"), exit.blocked) : nil].compactMap { $0 }.joined(separator: "，"))
     }
 
-    /// A flag before the name, unless the node's own name already starts with one.
+    /// The region's flag before the name (content, design-system.md 6.5), unless the node's own
+    /// name already starts with one; nil where there is no region (direct, an unknown one).
     static func flag(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
-        case .direct: "🏠"
-        case .folded: nil
+        case .direct, .folded: nil
         default:
-            exit.node.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } == true ? nil : NodeRegion.flag(for: exit.node) ?? "🌐"
+            exit.node.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } == true ? nil : NodeRegion.flag(for: exit.node)
+        }
+    }
+
+    /// An SF Symbol where there is no flag (design-system.md 6.5: symbols only, no emoji): direct
+    /// is the app's direct symbol (`arrow.left.and.right`, as the outbound mode and the policy
+    /// flow), a node of no known region a globe. Nil when a flag is drawn or the name has one.
+    static func symbol(_ exit: ExitFlowModel.Exit) -> String? {
+        switch exit.kind {
+        case .direct: "arrow.left.and.right"
+        case .folded: nil
+        default: flag(exit) == nil && exit.node.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } != true ? "globe" : nil
         }
     }
 }

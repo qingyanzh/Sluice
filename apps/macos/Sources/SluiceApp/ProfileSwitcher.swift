@@ -110,7 +110,19 @@ struct ProfileStatus: Equatable {
 struct ProfileStatusLine: View {
     let status: ProfileStatus
     let kind: ProfileKind
+    /// On the sidebar's blue selection everything turns white, as the system's rows do.
+    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
+        if prominence == .increased {
+            HStack(spacing: 4) {
+                Circle().fill(Color.white).frame(width: 6, height: 6)
+                Text(status.text).foregroundStyle(Color.white).lineLimit(1).font(DS.footnote)
+            }
+        } else {
+            line
+        }
+    }
+    private var line: some View {
         HStack(spacing: 4) {
             Circle().fill(status.tone).frame(width: 6, height: 6)
             // The state with the profile's kind when both fit; the state alone in a narrow

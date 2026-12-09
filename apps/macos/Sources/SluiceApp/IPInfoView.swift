@@ -355,7 +355,7 @@ struct ExitRouteCard: View {
                     // An old reading while a new one is taken: the hint colour, not transparency (6.2).
                     Text(info.ip).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
                     Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                        .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: info.ip)
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: info.ip)
                 } else {
                     Text(verbatim: "—").font(DS.body).foregroundStyle(DS.ink2)
                 }

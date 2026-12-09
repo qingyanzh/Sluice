@@ -188,7 +188,7 @@ struct EgressGuardView: View {
             Text(revealReal ? (real.isEmpty ? L("未检测") : real.joined(separator: "  ")) : "••••••••")
                 .monospacedDigit().textSelection(.enabled)
             Button { revealReal.toggle() } label: { Image(systemName: revealReal ? "eye.slash" : "eye") }
-                .buttonStyle(InlineIconStyle())
+                .buttonStyle(.borderless).foregroundStyle(DS.ink2)
                 .actionHelp(revealReal ? "隐藏" : "显示", detail: "本机公网 IP，出口与之相同即为泄漏")
                 .accessibilityLabel(revealReal ? L("隐藏") : L("显示"))
         }
@@ -561,7 +561,7 @@ private struct AddGuardList: View, Equatable {
                 .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressableStyle())
+            .buttonStyle(.plain)
             .onHover { hovering = $0 }
         }
     }
@@ -884,7 +884,7 @@ struct EgressGuardEditor: View {
                                 Text(range).font(DS.code).textSelection(.enabled)
                                 Spacer()
                                 Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: "minus.circle.fill") }
-                                    .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                             }
                             .padding(.vertical, 8)
                             Divider().opacity(0.4)
@@ -1095,7 +1095,7 @@ struct EgressGuardEditor: View {
                         }
                         Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.actionHelp("移除", detail: "")
                     }
-                    .buttonStyle(InlineIconStyle()).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+                    .buttonStyle(.borderless).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
                 }
                 .padding(.vertical, 8)
             }
@@ -1216,7 +1216,7 @@ struct EgressGuardEditor: View {
                         }
                         Spacer()
                         Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: "minus.circle.fill") }
-                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
                     Divider().opacity(0.4)
@@ -1230,7 +1230,7 @@ struct EgressGuardEditor: View {
                         }
                         Spacer()
                         Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: "minus.circle.fill") }
-                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
                     Divider().opacity(0.4)
@@ -1256,7 +1256,7 @@ struct EgressGuardEditor: View {
                                 HStack(spacing: 4) {
                                     Text(id).font(DS.footnote).foregroundStyle(DS.ink3)
                                     Button { entry.apps.removeAll { $0 == id } } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                                        .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                                 }
                             }
                         }
@@ -1286,7 +1286,7 @@ struct EgressGuardEditor: View {
                             HStack(spacing: 4) {
                                 Text(domain).font(DS.code).lineLimit(1)
                                 Button { entry.domains.removeAll { $0 == domain } } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                                    .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                             }
                             .padding(.horizontal, 8).frame(height: 24).background(DS.surface, in: Capsule())
                             .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.5))

@@ -201,7 +201,7 @@ enum SystemWidgets {
     private func show(_ kind: DesktopCardKind, core: Core) {
         let panel = DesktopCardPanel()
         panel.setFloating(defaults.bool(forKey: kind.floatingKey))
-        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environment(core))
+        let controller = NSHostingController(rootView: DesktopCardRoot(kind: kind).environment(core).environment(\.glassControls, true))
         controller.sizingOptions = [.preferredContentSize]
         panel.contentViewController = controller
         panel.setContentSize(controller.view.fittingSize)

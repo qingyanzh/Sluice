@@ -201,7 +201,7 @@ struct RouteChain: View {
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     if let copy = step.copy {
                         Button { copyText(copy) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                            .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: copy)
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: copy)
                     }
                 }
                 if let detail = step.detail {
@@ -219,7 +219,7 @@ struct RouteChain: View {
         if step.choose != nil, !step.choices.isEmpty {
             RouteChoiceLink(step: step) { content }
         } else if let open = step.open {
-            Button(action: open) { content }.buttonStyle(RowButtonStyle())
+            Button(action: open) { content }.buttonStyle(.plain)
         } else {
             content
         }
@@ -235,7 +235,7 @@ private struct RouteChoiceLink<Label: View>: View {
 
     var body: some View {
         Button { shown = true } label: { label() }
-            .buttonStyle(RowButtonStyle())
+            .buttonStyle(.plain)
             .actionHelp(step.label, detail: L("点按选择"))
             .solidPopover(isPresented: $shown, arrowEdge: .leading) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -255,7 +255,7 @@ private struct RouteChoiceLink<Label: View>: View {
                                     }
                                     .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
                                 }
-                                .buttonStyle(RowButtonStyle()).focusEffectDisabled()
+                                .buttonStyle(.plain).focusEffectDisabled()
                             }
                         }.padding(8)
                     }
@@ -422,7 +422,7 @@ struct ActivityConclusion: View {
                     Spacer(minLength: 8)
                     Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small)
                     Button { setupHidden = true } label: { Image(systemName: "xmark") }
-                        .buttonStyle(InlineIconStyle())
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
                         .actionHelp("不再显示", detail: L("隐藏开始使用；引导仍可在帮助菜单打开"))
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)

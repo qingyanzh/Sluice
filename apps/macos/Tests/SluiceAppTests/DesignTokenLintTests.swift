@@ -90,9 +90,8 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "give the menu glassMenu / tintedMenu / roundMenu")
     }
 
-    /// An icon-only button is `InlineIconStyle` (or a round glass button), never `.plain`: a plain
-    /// one can be hit only on its glyph, below the 20 × 20 pt macOS asks of a control (the
-    /// guard editor's 13 pt "minus" was).
+    /// An icon-only button is the system's `.borderless` (or a round bordered button), never
+    /// `.plain`: a plain one draws no press and reads as a picture, not a control.
     func testIconButtonsHaveAHitArea() throws {
         var found: [String] = []
         for (name, text) in try sources() {
@@ -110,20 +109,22 @@ final class DesignTokenLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(found, [], "use InlineIconStyle for an icon-only button")
+        XCTAssertEqual(found, [], "use .buttonStyle(.borderless) for an icon-only button")
     }
 
-    /// Buttons use the app's styles (`glassButton`, `RoundIconStyle`, `inlineLink`, …); `.plain`
-    /// stays for whole-row taps.
-    func testNoSystemButtonStyles() throws {
-        let forbidden = [".buttonStyle(.bordered", ".buttonStyle(.borderless", ".buttonStyle(.link", ".buttonStyle(.borderedProminent"]
+    /// Buttons are the system's (design-system.md 6.1, 2026-12-09): bordered in content through
+    /// `glassButton`/`glassMenu`, `.borderless` for a bare symbol, `.link` for words, `.plain` for a
+    /// whole-row tap. Glass is chosen in one place (`SystemGlass.swift`: the toolbar and desktop
+    /// cards), so a view never asks for `.glass` itself.
+    func testButtonsAreSystemButtons() throws {
+        let forbidden = [".buttonStyle(.glass", "glassEffect(.regular.interactive"]
         var found: [String] = []
-        for (name, text) in try sources() {
+        for (name, text) in try sources() where name != "SystemGlass.swift" {
             for (number, line) in text.components(separatedBy: "\n").enumerated() where forbidden.contains(where: line.contains) {
                 found.append("\(name):\(number + 1)")
             }
         }
-        XCTAssertEqual(found, [], "use the app's button and field styles")
+        XCTAssertEqual(found, [], "use glassButton / glassMenu (bordered in content, glass on the control layer)")
     }
 
     /// Text uses `DS` type tokens; a point size of its own is only for a symbol or emoji
@@ -159,7 +160,7 @@ final class DesignTokenLintTests: XCTestCase {
                          "ignoresSafeArea(", "effect.isHidden", "scrollContentBackground(.hidden)",
                          "isEmphasized: Bool { get { true }",
                          // design-system.md 3.1: the sidebar table's own selection turned off.
-                         "selectionHighlightStyle = .none"]
+                         "selectionHighlightStyle = .none", "method_exchangeImplementations("]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
         let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/system-overrides.md"), encoding: .utf8)
         let row = try NSRegularExpression(pattern: #"^\| `([^`]+)` \| `([^`]+)` \| [^|]*\S[^|]* \|"#, options: .anchorsMatchLines)
@@ -524,7 +525,7 @@ final class DesignTokenLintTests: XCTestCase {
     func testAccentStaysOnSelectionSwitchesAndLinks() throws {
         try assertOnlyRegistered(
             check: "强调色", pattern: #"DS\.(accent|accentSolid|accentWash|accentGradient)\b|Color\.accentColor"#,
-            owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue"), ("DesignSystem.swift", "struct InlineLinkStyle")],
+            owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue")],
             exempt: #"\.tint\(DS\.accent\)"#,
             why: "the accent is for selection, switches and links only (design-system.md 6.4)")
     }

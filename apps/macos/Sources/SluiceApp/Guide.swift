@@ -107,7 +107,7 @@ struct GuideWindow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PressableStyle())
+            .buttonStyle(.plain)
             if open {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(step.how.enumerated()), id: \.offset) { index, line in
