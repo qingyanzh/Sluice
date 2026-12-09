@@ -1207,17 +1207,37 @@ struct WindowToolbarTail: CustomizableToolbarContent {
 struct SystemProxyToolbarSwitch: View {
     @Environment(Core.self) private var core
     var body: some View {
-        Toggle(isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) })) {
+        TakeoverToolbarButton(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn, warning: core.proxyWithoutCore) {
+            core.setSystemProxy(!core.displayedSystemProxyOn)
+        }
+        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
+        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+    }
+}
+
+/// A takeover switch in the activity page's toolbar, as the released 2.1.8 drew it
+/// (design-system.md 3.2, 2026-12-09): the toolbar's own capsule, never filled; on, its icon and
+/// name take the theme blue, the warning colour when it is on but not doing its job.
+struct TakeoverToolbarButton: View {
+    let title: String
+    let icon: String
+    let on: Bool
+    var warning = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
             // The name inside the capsule, not a `Label`: the toolbar would print a label's title
             // again under the item when it shows text.
-            HStack(spacing: 8) { Image(systemName: "network"); Text("系统代理") }
+            HStack(spacing: 8) { Image(systemName: icon); Text(LocalizedStringKey(title)) }
                 // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)
+                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink))
+                .animation(DS.highlight, value: on)
         }
         .tint(DS.accent)
-        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+        .accessibilityValue(on ? L("已开启") : L("已关闭"))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -1226,43 +1246,49 @@ struct SystemProxyToolbarSwitch: View {
 /// system proxy is on without a running core). They belong to the window, not to a page.
 struct SidebarTakeover: View {
     @Environment(Core.self) private var core
+    /// The system list dims its rows in a window that is not in front; these rows follow it.
+    @Environment(\.appearsActive) private var appearsActive
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            // The title sits where the list's group titles sit, a little left of the icons.
-            Text("接管").font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
-                .padding(.leading, 12).padding(.top, 8).padding(.bottom, 2)
+        // Lined up with the system list above, measured on macOS 27 (design-system.md 3.1): group
+        // titles from 14 pt, row icons centred on 29 pt, row text from 46 pt, rows 32 pt tall.
+        VStack(alignment: .leading, spacing: 0) {
+            Text("接管").font(DS.captionStrong).foregroundStyle(.tertiary).lineLimit(1)
+                .padding(.leading, 2).padding(.top, 8).padding(.bottom, 4)
                 .accessibilityAddTraits(.isHeader)
-            row("系统代理", icon: "network", on: core.displayedSystemProxyOn, warning: core.proxyWithoutCore,
+            row("系统代理", icon: "network", on: core.displayedSystemProxyOn,
                 enabled: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
                 detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice") {
                 core.setSystemProxy($0)
             }
             .guideAnchor(.systemProxy)
-            row("增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn, warning: false,
+            row("增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn,
                 enabled: core.canRequestTakeover,
                 detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）") {
                 core.requestEnhancedMode($0)
             }
         }
-        // The list's insets, so the icons line up with the rows above.
-        .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 12)
+        .padding(.horizontal, 12).padding(.bottom, 8)
     }
 
-    private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
+    private func row(_ title: String, icon: String, on: Bool, enabled: Bool, detail: String,
                      set: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 8) {
-            // Unavailable reads as unavailable, as the toolbar's switches do (docs/design-system.md 6.1):
-            // the names go to the hint colour, not only the mini switch.
+        HStack(spacing: 4) {
+            // The system's label levels, as the list's rows and titles use: a level lighter in a
+            // window that is not in front, and unavailable reads as unavailable, as the toolbar's
+            // switches do (docs/design-system.md 6.1). The icons are drawn as the list's above
+            // (13 pt, quiet ink); never blue: these are switches, not places.
             Image(systemName: icon).font(DS.body)
-                .foregroundStyle(enabled ? DS.ink.opacity(0.78) : DS.ink3).frame(width: 20, height: 20)
-            Text(LocalizedStringKey(title)).font(DS.navigation).foregroundStyle(enabled ? DS.ink : DS.ink3).lineLimit(1)
+                .foregroundStyle(enabled ? AnyShapeStyle(DS.ink.opacity(0.72)) : AnyShapeStyle(.tertiary)).frame(width: 26)
+            Text(LocalizedStringKey(title)).font(DS.body)
+                .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).lineLimit(1)
             Spacer(minLength: 0)
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                 .tint(DS.accent)
                 .disabled(!enabled)
         }
-        .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
+        .padding(.leading, 4).frame(height: DS.navigationRowHeight)
         .actionHelp(title, detail: detail)
     }
 }
@@ -1270,11 +1296,9 @@ struct SidebarTakeover: View {
 struct EnhancedModeToolbarSwitch: View {
     @Environment(Core.self) private var core
     var body: some View {
-        Toggle(isOn: Binding(get: { core.displayedEnhancedModeOn }, set: { core.requestEnhancedMode($0) })) {
-            HStack(spacing: 8) { Image(systemName: "shield.lefthalf.filled"); Text("增强模式") }
-                .font(DS.body)
+        TakeoverToolbarButton(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
+            core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
-        .tint(DS.accent)
         .disabled(!core.canRequestTakeover)
         .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
     }

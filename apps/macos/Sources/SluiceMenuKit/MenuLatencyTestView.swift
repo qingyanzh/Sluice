@@ -111,7 +111,9 @@ import AppKit
     /// AppKit drew in this menu window that is not ours gives both.
     public func alignWithSystemRows() {
         guard let window else { return }
-        guard let metrics = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuLatencyTestView || $0 is MenuColumnView }) else {
+        let menu = enclosingMenuItem?.menu
+        guard let metrics = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuLatencyTestView || $0 is MenuColumnView })
+                ?? (measuredTitleInset == nil ? MenuSystemRowMetrics.remembered(for: menu) : nil) else {
             unmeasuredTries += 1
             // A few refreshes (about a second) in, not the first frame, when rows may not be laid out yet.
             if !Self.reportedUnmeasured, unmeasuredTries >= 6 {
@@ -120,6 +122,7 @@ import AppKit
             }
             return
         }
+        MenuSystemRowMetrics.remember(metrics, for: menu)
         let inset = (metrics.titleX - convert(bounds, to: nil).minX).rounded()
         if measuredTitleInset != inset {
             measuredTitleInset = inset

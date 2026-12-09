@@ -491,18 +491,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         }
     }
 
-    /// C1: a latency as the system badge, uncoloured: "120 ms", "超时", "—" (DisplayFormat).
+    /// C1: a node's latency on a soft verdict tint (`MenuLatencyBadge`, 2026-12-09): "120 ms",
+    /// "超时", "—" (DisplayFormat); a running test reads "正在测试…" on the neutral tint.
     static func latencyBadge(_ milliseconds: Int?, testing: Bool) -> MenuRowBadge {
-        if testing { return .text(L("正在测试…")) }
-        if LatencyClassification(milliseconds: milliseconds) == .timeout { return .text(L("超时")) }
-        return .text(DisplayFormat.latency(milliseconds: milliseconds))
+        if testing { return .latency(L("正在测试…"), nil) }
+        if LatencyClassification(milliseconds: milliseconds) == .timeout { return .latency(L("超时"), milliseconds) }
+        return .latency(DisplayFormat.latency(milliseconds: milliseconds), milliseconds)
     }
 
-    /// The network reading at the right: the reading alone when it is normal, with its word
-    /// in the verdict's colour otherwise (`Verdict.latency`, 6.4: a verdict is text or a dot,
-    /// never a filled block); "—" before any reading.
+    /// The network reading at the right: the latency alone, as the released 2.1.8 wrote it
+    /// (2026-12-09), its colour giving the verdict when it is not normal; "超时" for a timeout,
+    /// "—" before any reading.
     static func qualityValue(_ milliseconds: Int?) -> (text: String, color: NSColor) {
-        let reading = LatencyReading(milliseconds: milliseconds)
+        let reading = LatencyReading(milliseconds: milliseconds, inTable: true)
         return (reading.text, reading.verdict.map { NSColor($0.color) } ?? .secondaryLabelColor)
     }
 

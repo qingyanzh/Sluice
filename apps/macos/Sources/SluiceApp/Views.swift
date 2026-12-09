@@ -35,18 +35,18 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "gearshape"
         case .policy: "signpost.right"
         case .subscriptions: "link"
-        case .nodes: "globe.asia.australia"
-        case .rule: "line.3.horizontal.decrease.circle"
-        case .ruleSets: "tray.2"
+        case .nodes: "point.3.connected.trianglepath.dotted"
+        case .rule: "list.number"
+        case .ruleSets: "list.bullet.rectangle"
         case .modules: "puzzlepiece.extension"
         case .scripts: "chevron.left.forwardslash.chevron.right"
-        case .rewrite: "arrow.triangle.swap"
-        case .dns: "network"
+        case .rewrite: "pencil.line"
+        case .dns: "globe"
         case .profile: "curlybraces.square"
         case .egressGuard: "lock.shield"
-        case .service: "point.3.filled.connected.trianglepath.dotted"
+        case .service: "dot.radiowaves.left.and.right"
         case .tokenUsage: "chart.bar.xaxis"
-        case .accounts: "person.2.circle"
+        case .accounts: "person.2"
         }
     }
 
@@ -135,12 +135,12 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 
 /// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
 /// 3.1): the system gives row metrics, selection, keyboard navigation, the collapsible 高级
-/// group and accessibility. The profile switcher above and takeover switches below stay put
-/// while the list scrolls.
+/// group and accessibility. The profile in use is its first row; the takeover switches stay
+/// pinned below while the list scrolls.
 struct Sidebar: View {
     @Environment(Core.self) private var core
     @Binding var pane: Pane?
-    /// The profile switcher's guard for unsaved text; nil hides the switcher.
+    /// The profile page's draft; nil leaves out the profile row (snapshots of the list alone).
     var draft: ConfigDraft?
     /// Open until the user closes it; then as the user left it (design-system.md 3.1). The system
     /// shows a group's disclosure button only while the pointer is over its title, so a group
@@ -149,41 +149,51 @@ struct Sidebar: View {
     static let advancedExpandedKey = "sidebar.advancedExpanded"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let draft {
-                // The profile row also carries whether Sluice is running; search is in the
-                // toolbar (⌘K), so the sidebar holds only where to go.
-                ProfileSwitcher(draft: draft, pane: $pane)
-                    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
+        SidebarList(selection: $pane) {
+            // The profile in use: the first row, a page entry like the rows under it (3.1).
+            if draft != nil {
+                Section { SidebarProfileRow().sidebarListRow(Pane.profile) }
             }
-            SidebarList(selection: $pane) {
-                ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable(core.preferences) }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
-                    if panes == Pane.advanced {
-                        Section(isExpanded: $advancedExpanded) { rows(panes) } header: { Text(L(title)) }
-                    } else if title.isEmpty {
-                        Section { rows(panes) }
-                    } else {
-                        Section { rows(panes) } header: { Text(L(title)) }
-                    }
+            ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable(core.preferences) }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
+                if panes == Pane.advanced {
+                    Section(isExpanded: $advancedExpanded) { rows(panes) } header: { Text(L(title)) }
+                } else if title.isEmpty {
+                    Section { rows(panes) }
+                } else {
+                    Section { rows(panes) } header: { Text(L(title)) }
                 }
             }
-            // A page in the collapsed group is never hidden: a jump there (⌘K, a link, another
-            // page) opens the group first, so the list can select and show its row.
-            .onChange(of: pane, initial: true) { _, new in
-                if let new, Pane.advanced.contains(new), !advancedExpanded { advancedExpanded = true }
-            }
-            // The takeover switches belong to the whole window: at the foot of the sidebar, the
-            // same place on every page. Settings are in the app menu (⌘,), not a row here
-            // (docs/design-system.md 3.1).
-            Divider().opacity(0.5).padding(.horizontal, 16)
-            SidebarTakeover()
         }
-        .padding(.top, 4)
+        // A page in the collapsed group is never hidden: a jump there (⌘K, a link, another
+        // page) opens the group first, so the list can select and show its row.
+        .onChange(of: pane, initial: true) { _, new in
+            if let new, Pane.advanced.contains(new), !advancedExpanded { advancedExpanded = true }
+            Self.handKeyboardOnAfterClick()
+        }
+        // The takeover switches belong to the whole window: pinned at the foot of the sidebar,
+        // the same place on every page, the list scrolling under them with the system's scroll
+        // edge (no divider of our own). Settings are in the app menu (⌘,), not a row here
+        // (docs/design-system.md 3.1).
+        .safeAreaBar(edge: .bottom) { SidebarTakeover() }
+        .modifier(NewProfileSheetHost())
+    }
+
+    /// A page chosen with the mouse takes the keyboard away from the list, as Finder does: the
+    /// list then draws the system's unfocused selection (grey) instead of the focused one (the
+    /// accent), which belongs to moving through the list with the arrow keys and stays for that
+    /// (docs/design-system.md 3.1, 2026-12-09). Only when the list holds the keyboard after a
+    /// click: a page that took it, or a field being typed in, keeps it.
+    static func handKeyboardOnAfterClick() {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
+              let window = event.window, window.firstResponder is NSTableView else { return }
+        // In the same event, before the window draws: a turn later the focused (accent) selection
+        // was drawn for a frame and flashed before turning grey.
+        window.makeFirstResponder(nil)
     }
 
     private func rows(_ panes: [Pane]) -> some View {
         ForEach(panes, id: \.self) { p in
-            SidebarRow(icon: p.icon, title: p.title)
+            SidebarRow(icon: p.icon, title: p.title, selected: pane == p)
                 .appHelp(Pane.numbered.firstIndex(of: p).map { L(p.title) + "  ⌘\($0 + 1)" } ?? p.title)   // the title alone has its English
                 .sidebarListRow(p)
         }
@@ -211,11 +221,25 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// A system sidebar label: the list owns its icon, text, hover and selected appearance.
+/// A system sidebar label: the list owns its text, hover and selection. The icon is the released
+/// 2.1.8's (design-system.md 3.1, 2026-12-09): a 13 pt symbol in quiet ink, the theme blue on the
+/// page shown (filled in dark mode), not the system's accent on every row.
 struct SidebarRow: View {
     let icon: String
     let title: String
-    var body: some View { Label(L(title), systemImage: icon) }
+    var selected = false
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Label {
+            Text(L(title))
+        } icon: {
+            Image(systemName: icon)
+                .symbolVariant(selected && scheme == .dark ? .fill : .none)
+                // The sidebar draws its icons a size up; as large as the title here (2.1.8's 13 pt).
+                .font(DS.body).imageScale(.medium)
+                .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink.opacity(0.72)))
+        }
+    }
 }
 
 extension View {

@@ -583,9 +583,9 @@
         [
           "system-write",
           "watch",
-          "Toggle(isOn: Binding(get: { core.displayedSystemProxyOn }, set: { core.setSystemProxy($0) })) {",
+          "core.setSystemProxy(!core.displayedSystemProxyOn)",
           1,
-          "317d6705af4c5b992451cc350765faab2ad87c4b585ac4a8e4445854c568d195"
+          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
         ],
         [
           "system-write",
@@ -2749,19 +2749,6 @@
           "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) } }",
           1,
           "ea713d88fb62d1dd0e956fdcb5ff89cbd55c312bfb2d94c94317939cc041caa9"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/ProfileSwitcher.swift": {
-      "owner": "ProfileSwitcher",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "switchTo",
-          "Task {",
-          1,
-          "c39817c83e7e02998cb58cc3bce108b00f451fb4f13c9137c6f0c713e74385de"
         ]
       ]
     },

@@ -19,14 +19,14 @@ final class LatencyReadingTests: XCTestCase {
         XCTAssertNil(LatencyReading(milliseconds: nil).verdict, "no reading has no verdict colour")
     }
 
-    /// The menu bar's quality row, now read through `LatencyReading`, is word for word and
-    /// colour for colour what it was (the 12-07 implementation, kept here as the reference).
-    @MainActor func testTheMenuBarReadsExactlyAsBefore() {
+    /// The menu bar's quality row writes the latency alone, as the released 2.1.8 did (2026-12-09):
+    /// no verdict word after the figure; the colour still gives the verdict, "超时" for a timeout.
+    @MainActor func testTheMenuBarWritesTheLatencyAlone() {
         func before(_ milliseconds: Int?) -> (text: String, color: NSColor) {
             guard let judged = Verdict.latency(milliseconds) else { return (DisplayFormat.none, .secondaryLabelColor) }
             if judged.verdict == .ok { return (DisplayFormat.latency(milliseconds: milliseconds), .secondaryLabelColor) }
             let text = LatencyClassification(milliseconds: milliseconds) == .timeout
-                ? judged.word : "\(DisplayFormat.latency(milliseconds: milliseconds)) · \(judged.word)"
+                ? judged.word : DisplayFormat.latency(milliseconds: milliseconds)
             return (text, NSColor(judged.verdict.color))
         }
         for ms in [nil, -5, -1, 0, 1, 162, 299, 300, 412, 499, 500, 501, 1_234, 12_345] as [Int?] {
