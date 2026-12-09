@@ -1,0 +1,207 @@
+import Charts
+import SluiceMenuKit
+import SwiftUI
+
+/// The activity page's third row (design-system.md 7.4, 2026-12-09): the facts behind the flow,
+/// three cards of one height: this Mac's network, the subscriptions' traffic, the last minute.
+struct ActivityGlanceRow: View {
+    @Environment(Core.self) private var core
+    @Environment(\.pageActive) private var pageActive
+    let history: [TrafficRatePoint]
+    let stats: TrafficStats?
+    @State private var local: [LocalIPAddress] = []
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 16) { cards }
+            VStack(spacing: 16) { cards }
+        }
+        // Local addresses change only with the network: read on appearing and every half minute.
+        .task(id: pageActive) {
+            while pageActive, !Task.isCancelled {
+                local = core.localAddresses()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    @ViewBuilder private var cards: some View {
+        GlanceCard(title: L("本机网络"), action: (L("网络设置…"), { openNetworkSettings() })) { network }
+            .frame(minWidth: 200)
+        GlanceCard(title: L("订阅"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) { subscriptions }
+            .frame(minWidth: 240)
+        GlanceCard(title: L("流量"), action: (L("在面板中查看"), { core.showPanel(.traffic) })) { traffic }
+            .frame(minWidth: 200)
+    }
+
+    // MARK: This Mac's network
+
+    @ViewBuilder private var network: some View {
+        let v4 = local.first { $0.family == .ipv4 }
+        let v6 = local.first { $0.family == .ipv6 }
+        GlanceRow(L("网络")) {
+            Text(verbatim: core.networkVerdict.title).foregroundStyle(Self.tone(core.networkVerdict.severity))
+        }
+        GlanceRow(L("接口")) { Text(verbatim: v4?.displayName ?? DisplayFormat.none) }
+        GlanceRow(L("本机 IPv4")) { Text(verbatim: v4?.address ?? DisplayFormat.none).font(DS.code).textSelection(.enabled) }
+        GlanceRow(L("本机 IPv6")) {
+            Text(verbatim: v6?.address ?? L("无")).font(v6 == nil ? DS.body : DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
+        if let ports = proxyPorts {
+            GlanceRow(L("代理端口")) { Text(verbatim: ports).font(DS.code) }
+        }
+    }
+
+    private var proxyPorts: String? { Self.ports(core.summary) }
+    /// "HTTP 6152 · SOCKS 6153": the listeners' ports, here and in the inspector.
+    static func ports(_ summary: ConfigSummary) -> String? {
+        let parts = [summary.httpListen.map { "HTTP " + port($0) }, summary.socksListen.map { "SOCKS " + port($0) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    /// The verdict's colour only when the network is not fine (6.4).
+    static func tone(_ severity: NetworkVerdictPresentation.Severity) -> Color {
+        switch severity {
+        case .normal, .confirming: DS.ink2
+        case .waiting: Verdict.attention.color
+        case .exitProblem: Verdict.problem.color
+        }
+    }
+    static func port(_ listen: String) -> String { listen.split(separator: ":").last.map(String.init) ?? listen }
+
+    private func openNetworkSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: Subscriptions
+
+    @ViewBuilder private var subscriptions: some View {
+        let list = core.subscriptions.sorted { ($0.usedFraction ?? 0) > ($1.usedFraction ?? 0) }
+        if list.isEmpty {
+            Text(L("没有订阅：节点都是手动添加的")).font(DS.footnote).foregroundStyle(DS.ink3)
+        }
+        ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
+        if list.count > 3 {
+            Text(String(format: L("另有 %lld 个订阅"), list.count - 3)).font(DS.footnote).foregroundStyle(DS.ink3)
+        }
+    }
+
+    // MARK: Traffic
+
+    @ViewBuilder private var traffic: some View {
+        let recent = history.suffix(60)
+        if recent.count < 2 {
+            Text(L("内核运行后显示最近一分钟的速率")).font(DS.footnote).foregroundStyle(DS.ink3)
+                .frame(maxWidth: .infinity, minHeight: 64)
+        } else {
+        Chart(Array(recent)) { point in
+            AreaMark(x: .value(L("时间"), point.time), y: .value(L("下载"), point.down))
+                .foregroundStyle(DS.series[0].opacity(0.16)).interpolationMethod(.monotone)
+            LineMark(x: .value(L("时间"), point.time), y: .value(L("下载"), point.down), series: .value(L("方向"), L("下载")))
+                .foregroundStyle(DS.series[0]).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
+            LineMark(x: .value(L("时间"), point.time), y: .value(L("上传"), point.up), series: .value(L("方向"), L("上传")))
+                .foregroundStyle(DS.ink3).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
+        }
+        .chartXAxis(.hidden).chartYAxis(.hidden)
+        .frame(height: 64)
+        .accessibilityLabel(L("最近一分钟的下载和上传速率"))
+        HStack {
+            Text(L("60 秒前")); Spacer(); Text(L("现在"))
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink3)
+        }
+        if let stats {
+            GlanceRow(L("本次下载")) { Text(verbatim: DisplayFormat.bytes(unsigned: stats.down)).monospacedDigit() }
+            GlanceRow(L("本次上传")) { Text(verbatim: DisplayFormat.bytes(unsigned: stats.up)).monospacedDigit() }
+            if let share = Self.directShare(stats) {
+                GlanceRow(L("经代理 / 直连")) {
+                    Text(verbatim: DisplayFormat.percent(1 - share, rounding: .down) + " / " + DisplayFormat.percent(share, rounding: .up)).monospacedDigit()
+                }
+            }
+        } else {
+            GlanceRow(L("本次下载")) { Text(verbatim: DisplayFormat.none) }
+        }
+    }
+
+    /// The part of this run's download that went direct (the DIRECT policy's share).
+    static func directShare(_ stats: TrafficStats) -> Double? {
+        let total = stats.policies.reduce(UInt64(0)) { $0 &+ $1.down }
+        guard total > 0 else { return nil }
+        let direct = stats.policies.filter { $0.name == "DIRECT" }.reduce(UInt64(0)) { $0 &+ $1.down }
+        return Double(direct) / Double(total)
+    }
+}
+
+/// One of the third row's cards: a title, a quiet action at its right, rows of facts.
+struct GlanceCard<Content: View>: View {
+    let title: String
+    var action: (String, () -> Void)?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: title).font(DS.heading)
+                Spacer(minLength: 8)
+                if let action {
+                    Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(.tint)
+                }
+            }
+            .padding(.bottom, 4)
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .activityCard()
+    }
+}
+
+/// A fact in a glance card: its name at the left, its value at the right.
+struct GlanceRow<Value: View>: View {
+    let name: String
+    @ViewBuilder var value: Value
+    init(_ name: String, @ViewBuilder value: () -> Value) { self.name = name; self.value = value() }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: name).font(DS.body).foregroundStyle(DS.ink3)
+            Spacer(minLength: 8)
+            value.font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
+        }
+    }
+}
+
+/// A subscription's traffic: used of total as a bar, what is left, when it ends.
+struct GlanceSubscription: View {
+    let status: SubscriptionStatus
+    /// The name first; off where the section's title already says it (the inspector).
+    var titled = true
+    var body: some View {
+        let health = SubscriptionHealth(status)
+        let remaining = status.usedFraction.map { max(0, 1 - $0) }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                if titled {
+                    Text(verbatim: subscriptionShortLabel(status.group)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
+                }
+                Text(String(format: L("%lld 个节点"), status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(titled ? DS.ink3 : DS.ink2)
+                Spacer(minLength: 8)
+                if health.verdict != .ok {
+                    Text(verbatim: health.word).font(DS.footnote).foregroundStyle(health.verdict.color)
+                } else if let date = status.expiryDate {
+                    Text(String(format: L("%@ 到期"), DisplayFormat.date(date))).font(DS.footnote).foregroundStyle(DS.ink3)
+                }
+            }
+            if let remaining {
+                QuotaBar(remaining: remaining * 100, label: subscriptionShortLabel(status.group), fillsUsed: true)
+                HStack {
+                    Text(verbatim: DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0))
+                    Spacer()
+                    Text(String(format: L("剩余 %@"), DisplayFormat.percent(remaining, rounding: .down)))
+                }
+                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+            } else {
+                Text(L("订阅没有提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink3)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

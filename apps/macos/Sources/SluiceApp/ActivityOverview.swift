@@ -331,9 +331,12 @@ struct ActivityConclusion: View {
     @Binding var nodesIntent: NodesIntent?
     /// The targets that keep failing, read from the live feed by the page.
     var failing: [ActivityFacts.FailingTarget] = []
-    /// Which groups to draw: two columns put the status and the setup steps side by side.
-    enum Part { case status, setup, both }
+    /// Which groups to draw: two columns put the status and the setup steps side by side;
+    /// `card` is the activity page's status band (7.4, 2026-12-09).
+    enum Part { case status, setup, both, card }
     var part: Part = .both
+    /// The band's readings at the right (`card` only).
+    var readings: ActivityReadings?
     @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
     @AppStorage(GettingStartedStep.customKey) private var customChosen = false
 
@@ -342,6 +345,97 @@ struct ActivityConclusion: View {
         let summary = ActivitySummary.make(core.activityFacts(problems: problems))
         let steps = GettingStartedStep.current(core, customChosen: customChosen)
         let setup = !setupHidden && steps.contains { !$0.done }
+        if part == .card {
+            card(summary: summary, problems: problems, steps: steps, setup: setup)
+        } else {
+            sections(summary: summary, problems: problems, steps: steps, setup: setup)
+        }
+    }
+
+    /// The activity page's status band (design-system.md 7.4): the verdict, its basis and the
+    /// next step at the left, the readings at the right; the problems, the failing targets and
+    /// the setup steps under them in the same card, each only when there is something to show.
+    private func card(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
+        // While the setup steps show, the next step is theirs: the conclusion's own next-step row
+        // (add a node, turn on the proxy) would say it twice.
+        let showsNext = !(setup && summary.action == .turnOnProxy)
+        let verdict = VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: ConclusionHeader<EmptyView>.symbol(summary.verdict))
+                    .font(DS.display).imageScale(.large).foregroundStyle(summary.verdict.color)
+                    .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
+                    .frame(width: Self.markWidth)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.title).font(DS.display)
+                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                    Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                        .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+                }
+            }
+            if showsNext, let next = summary.next {
+                HStack(spacing: 8) {
+                    Text(next).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    actions(summary.action)
+                }
+            }
+        }
+        .padding(20)
+        return VStack(alignment: .leading, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 0) {
+                    verdict.frame(minWidth: 320, alignment: .leading)
+                    Spacer(minLength: 16)
+                    if let readings { ActivityReadingsRow(readings: readings) }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    verdict
+                    if let readings { Divider().padding(.horizontal, 20); ActivityReadingsRow(readings: readings) }
+                }
+            }
+            if !problems.isEmpty || !failing.isEmpty {
+                Divider().padding(.horizontal, 20)
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(problems.prefix(3)) { problem in problemRow(problem) }
+                    if problems.count > 3 {
+                        Button { core.requestedEvents = true } label: {
+                            rowLink(String(format: L("另有 %lld 项"), problems.count - 3))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(failing, id: \.host) { target in failingRow(target) }
+                }
+                .padding(.horizontal, 20).padding(.vertical, 16)
+            }
+            if setup, let next = steps.firstIndex(where: { !$0.done }) {
+                // One line, not a list: the guide holds the steps; the page says where you are. When
+                // the conclusion above already gives this step with its buttons, only the progress.
+                let saidAbove = showsNext && summary.next != nil
+                Divider().padding(.horizontal, 20)
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "checklist").font(DS.body).imageScale(.large).foregroundStyle(DS.ink2)
+                        .frame(width: Self.markWidth).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(String(format: L("开始使用 · 第 %lld 步，共 %lld 步"), next + 1, steps.count))
+                            .font(saidAbove ? DS.body : DS.footnote).foregroundStyle(saidAbove ? DS.ink2 : DS.ink3)
+                        if !saidAbove { Text(L(steps[next].title)).font(DS.body).foregroundStyle(DS.ink) }
+                    }
+                    Spacer(minLength: 8)
+                    Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small)
+                    Button { setupHidden = true } label: { Image(systemName: "xmark") }
+                        .buttonStyle(InlineIconStyle())
+                        .actionHelp("不再显示", detail: L("隐藏开始使用；引导仍可在帮助菜单打开"))
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .activityCard()
+    }
+
+    /// The verdict's mark and the setup row's mark share one width, so their texts start together.
+    static let markWidth: CGFloat = 28
+
+    @ViewBuilder private func sections(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
         if part != .setup { statusSection(summary: summary, problems: problems, setup: setup) }
         // The setup steps right under the conclusion, in a group of their own so its title names
         // only them (a title over the status group would name the conclusion "开始使用").
@@ -370,7 +464,12 @@ struct ActivityConclusion: View {
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(failing, id: \.host) { target in
+            ForEach(failing, id: \.host) { target in failingRow(target) }
+        }
+    }
+
+    /// A host that keeps failing, with the one action that shows its requests.
+    private func failingRow(_ target: ActivityFacts.FailingTarget) -> some View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
                     Text(target.host).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
@@ -384,8 +483,6 @@ struct ActivityConclusion: View {
                     .glassButton()
                     .actionHelp("查看", detail: L("在面板里列出这个主机被拒绝或失败的请求"))
                 }
-            }
-        }
     }
 
     /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.
@@ -470,12 +567,57 @@ struct ConclusionHeader<Actions: View>: View {
         }
     }
 
-    private var symbol: String {
-        switch summary.verdict {
+    private var symbol: String { Self.symbol(summary.verdict) }
+
+    static func symbol(_ verdict: Verdict) -> String {
+        switch verdict {
         case .ok: "checkmark.circle.fill"
         case .attention: "exclamationmark.triangle.fill"
         case .problem: "xmark.octagon.fill"
         case .neutral, .checking: "circle.dashed"
         }
+    }
+}
+
+
+/// The status band's readings (7.4): what the whole Mac sends now, how many apps, and how
+/// Sluice takes the traffic over. Each fact is said once on the page.
+struct ActivityReadings: Equatable {
+    var down: Double
+    var up: Double
+    var apps: Int
+    var connections: Int
+    /// nil when nothing is taken over: the conclusion says that, and no reading repeats it.
+    var takeover: String?
+    var coverage: String
+}
+
+struct ActivityReadingsRow: View {
+    let readings: ActivityReadings
+    var body: some View {
+        HStack(spacing: 0) {
+            reading(L("总速率"), "↓ " + DisplayFormat.rate(readings.down), "↑ " + DisplayFormat.rate(readings.up),
+                    spoken: "\(L("下载")) \(DisplayFormat.rate(readings.down))，\(L("上传")) \(DisplayFormat.rate(readings.up))", first: true)
+            Divider().frame(height: 44)
+            reading(L("活跃应用"), DisplayFormat.count(readings.apps), String(format: L("%lld 个连接"), readings.connections))
+            if let takeover = readings.takeover {
+                Divider().frame(height: 44)
+                reading(L("接管"), takeover, readings.coverage)
+            }
+        }
+        .padding(.vertical, 16).padding(.trailing, 4)
+    }
+
+    /// The first reading starts where the conclusion starts (the card's 20 pt inset).
+    private func reading(_ label: String, _ value: String, _ detail: String, spoken: String? = nil, first: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(DS.ink).lineLimit(1)
+            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+        }
+        .frame(minWidth: 104, alignment: .leading)
+        .padding(.leading, first ? 20 : 16).padding(.trailing, 16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label)，\(spoken ?? value + "，" + detail)")
     }
 }

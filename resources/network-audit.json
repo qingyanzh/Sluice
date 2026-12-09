@@ -136,6 +136,94 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/ActivityExitFlow.swift": {
+      "owner": "ActivityExitFlow",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "exitMenu",
+          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "file",
+          ".task(id: pageActive) {",
+          1,
+          "76013f91fe90b9e9b340c4fb8ebdf0cf5f32955d5b007618c515e2fc0b633801"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/ActivityGlance.swift": {
+      "owner": "ActivityGlance",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: pageActive) {",
+          1,
+          "afd5debd4b5e74a24280af8b36189db631abdf62310ab6f74546377a7015433b"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/ActivityInspector.swift": {
+      "owner": "ActivityInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "addRule",
+          "Task {",
+          1,
+          "00bb7c8f977c6fb4b10e2afac616a2aaa13fca397bf08bd8cbff6d284df127c3"
+        ],
+        [
+          "async",
+          "bytes",
+          ".task { await core.refreshIPInfo() }",
+          1,
+          "5aead87a82d47484a6784cd5c2b379c67b46bf8115cb8767e62a7111bc0a2c72"
+        ],
+        [
+          "async",
+          "bytes",
+          "Task { await core.refreshIPInfo(force: true) }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "groupSection",
+          ".task(id: group.group) {",
+          1,
+          "780e1d1791be74b71fb579832cf0b984c6f6e4bc570323b7ed075b4581ec08ae"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
+          1,
+          "3955c1dc825a02f9b31680eab45aec1df33dbbc9d89071af18ff93a6583c1071"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          "Task { await core.refreshIPInfo(force: true) }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          "Task { await lookups.load(lookupPolicy, core: core, force: true) }",
+          1,
+          "b1b34b33aefc0228e7d9e87301cea728d2bc12d9c95a7eb21f8bb06d4a3c31f5"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/ActivityOverview.swift": {
       "owner": "ActivityOverview",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -146,19 +234,6 @@
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/ActivityView.swift": {
-      "owner": "ActivityView",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "column",
-          ".task(id: \"\\(pageActive)|\\(core.ipInfoRouteKey)|\\(services.map(\\.entry.name).joined(separator: \",\"))\") {",
-          1,
-          "cdc7db2cb99a0e6d5546ff708ac1f214f71ee80b05b862f1cca61f5887ff0f8b"
         ]
       ]
     },
