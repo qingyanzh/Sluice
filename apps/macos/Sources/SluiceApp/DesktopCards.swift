@@ -501,12 +501,14 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 8) {
             ForEach(shown) { entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
+                let (text, verdict) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
                 chip {
                     GuardIcon(entry: entry, size: 14)
                     Text(verbatim: L(entry.title)).font(DS.body).heroPrimary().lineLimit(1)
                     Spacer(minLength: 2)
-                    Circle().fill(tone).frame(width: 6, height: 6)
+                    if verdict == .attention || verdict == .problem {
+                        Circle().fill(verdict.color).frame(width: 6, height: 6)
+                    }
                 }
                 .appHelp(L(entry.title) + " · " + L(text))
             }
@@ -542,13 +544,15 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                let (text, tone) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
+                let (text, verdict) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
                 HStack(spacing: 8) {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.body).lineLimit(1)
                     Spacer(minLength: 4)
-                    Circle().fill(tone).frame(width: 6, height: 6)
-                    Text(L(text)).font(DS.footnote).heroSecondary(tone == DS.ink3 || tone == DS.ink2 ? DS.ink3 : tone).lineLimit(1)
+                    if verdict == .attention || verdict == .problem {
+                        Circle().fill(verdict.color).frame(width: 6, height: 6)
+                    }
+                    Text(L(text)).font(DS.footnote).heroSecondary(verdict == .attention || verdict == .problem ? verdict.color : DS.ink3).lineLimit(1)
                 }
                 .padding(.vertical, 8)
                 if index < shown.count - 1 { Divider().opacity(0.4) }
@@ -618,8 +622,9 @@ struct QuotaRing: View {
                         .animation(DS.spring, value: left)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(left.map { String(format: "%.0f", $0) } ?? "—").font(DS.figureSmall).liveFigure(left ?? -1)
-                    if left != nil { Text(verbatim: "%").font(DS.footnote).fontWeight(.semibold) }
+                    let figure = quota.leftFigure
+                    Text(verbatim: figure.digits).font(DS.figureSmall).liveFigure(left ?? -1)
+                    if let sign = figure.sign { Text(verbatim: sign).font(DS.footnote).fontWeight(.semibold) }
                 }
                 .foregroundStyle(onHero ? Color.white : (left == nil ? DS.ink3 : DS.ink))
             }
@@ -630,54 +635,18 @@ struct QuotaRing: View {
         .appHelp(quota.resetText(at: Date()) ?? quota.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quota.title)
-        .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+        .accessibilityValue(quota.leftDescription)
     }
 }
 
-/// A quota as one line: a dot in its colour, its name, a thin bar, what is left and when it resets.
-struct QuotaLine: View {
-    let quota: SavedAccountQuota
-    @Environment(\.onHero) private var onHero
-
+/// A quota's name as the cards write it, short: "5 小时", "本周".
+enum QuotaLine {
     static func shortTitle(_ quota: SavedAccountQuota) -> String {
         switch quota.windowMinutes {
         case 300: L("5 小时")
         case 10_080: L("本周")
         default: quota.title.replacingOccurrences(of: L("额度"), with: "").trimmingCharacters(in: .whitespaces)
         }
-    }
-
-    var body: some View {
-        let left = quota.remaining.map { min(100, max(0, $0)) }
-        let tint = onHero ? Color.white : quota.tint
-        HStack(spacing: 8) {
-            Circle().fill(left == nil ? DS.ink3 : tint).frame(width: 7, height: 7)
-            Text(verbatim: Self.shortTitle(quota)).font(DS.bodyStrong).heroPrimary().frame(width: 52, alignment: .leading)
-            GeometryReader { proxy in
-                Capsule().fill(onHero ? Color.white.opacity(0.22) : DS.quotaTrack).overlay(alignment: .leading) {
-                    if let left { Capsule().fill(tint).frame(width: max(3, proxy.size.width * left / 100)) }
-                }
-            }
-            .frame(height: 4)
-            Text(left.map { String(format: "%.0f%%", $0) } ?? "—").font(DS.bodyStrong.monospacedDigit())
-                .foregroundStyle(left == nil ? DS.ink3 : tint).frame(width: 40, alignment: .trailing)
-            TimelineView(.everyMinute) { _ in
-                Text(verbatim: QuotaLine.reset(quota, now: Date())).font(DS.footnote.monospacedDigit()).heroSecondary(DS.ink3)
-                    .frame(width: 64, alignment: .trailing).lineLimit(1)
-            }
-        }
-        .appHelp(quota.resetText(at: Date()) ?? quota.title)
-    }
-
-    /// "2 小时 5 分" for the five-hour window, "周三 00:54" for the week.
-    static func reset(_ quota: SavedAccountQuota, now: Date) -> String {
-        guard let at = quota.resetsAt, at > now else { return " " }
-        let minutes = Int(min(at.timeIntervalSince(now), 1e7) / 60)
-        if minutes < 24 * 60 { return minutes >= 60 ? String(format: L("%lld 时 %lld 分"), minutes / 60, minutes % 60) : String(format: L("%lld 分钟"), minutes) }
-        let formatter = DateFormatter()
-        formatter.locale = Localization.isEnglish ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
-        formatter.setLocalizedDateFormatFromTemplate("EEE HH:mm")
-        return formatter.string(from: at)
     }
 }
 
@@ -730,8 +699,30 @@ struct AccountSummary {
     let account: String
     let detail: String?
     let quotas: [SavedAccountQuota]
-    let status: (text: String, tone: Color)?
+    let status: Status?
     let busy: Bool
+
+    /// A line about the account: what is happening (switching), a quiet note (the app is not
+    /// running), a warning or a failure. Its kind, not a colour, decides where it shows: a
+    /// failure stands in for the quotas, the rest sit beside them. Warnings and failures take
+    /// their verdict's colour (design-system.md 6.4).
+    struct Status {
+        enum Kind { case progress, note, attention, problem }
+        let text: String
+        let kind: Kind
+
+        init(_ text: String, _ kind: Kind) { self.text = text; self.kind = kind }
+
+        var replacesQuotas: Bool { kind == .problem }
+        var tone: Color {
+            switch kind {
+            case .progress: DS.ink2
+            case .note: DS.ink3
+            case .attention: Verdict.attention.color
+            case .problem: Verdict.problem.color
+            }
+        }
+    }
     let choices: [Choice]
     let choose: (String) -> Void
 }
@@ -749,10 +740,11 @@ private struct QuotaGauge: View {
         VStack(alignment: .leading, spacing: large ? 4 : 4) {
             Text(verbatim: QuotaLine.shortTitle(quota)).font(DS.footnote).heroSecondary(DS.ink3).lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(quota.remaining.map { String(format: "%.0f", $0) } ?? "—")
+                let figure = quota.leftFigure
+                Text(verbatim: figure.digits)
                     .font(large ? DS.figure : DS.figureSmall)
                     .liveFigure(quota.remaining ?? -1)
-                if quota.remaining != nil { Text(verbatim: "%").font(DS.footnote).fontWeight(.semibold) }
+                if let sign = figure.sign { Text(verbatim: sign).font(DS.footnote).fontWeight(.semibold) }
             }
             .foregroundStyle(quota.remaining == nil ? (onHero ? Color.white.opacity(0.6) : DS.ink3) : tint)
             .animation(DS.spring, value: quota.remaining)
@@ -776,14 +768,16 @@ private struct QuotaGauge: View {
         .appHelp(quota.resetText(at: Date()) ?? quota.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quota.title)
-        .accessibilityValue(quota.remaining.map { String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+        .accessibilityValue(quota.leftDescription)
     }
 }
 
-/// A small label in a capsule: the plan (accent) or a quiet note such as "未运行".
+/// A small label in a capsule: the plan or a quiet note such as "未运行", in secondary ink; a
+/// status tag takes its status's tone. Not the accent: a label is no place for it
+/// (design-system.md 6.4).
 private struct CardTag: View {
     let text: String
-    var tone: Color = DS.accent
+    var tone: Color = DS.ink2
     @Environment(\.onHero) private var onHero
     var body: some View {
         // On a hero card every tag is white on a white wash: a tint would vanish into the gradient.
@@ -825,8 +819,8 @@ private struct AccountRowButton: View {
                             .font(DS.footnote).heroSecondary(DS.ink3).lineLimit(1).truncationMode(.tail)
                         if !compact, let plan = summary.detail, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                         // An informational note stays a quiet tag; a failure replaces the quotas.
-                        if !compact, let status = summary.status, status.tone != DS.fail, !summary.quotas.isEmpty {
-                            CardTag(text: status.tone == DS.ink3 ? L("未运行") : status.text, tone: status.tone == DS.ink3 ? DS.ink3 : status.tone)
+                        if !compact, let status = summary.status, !status.replacesQuotas, !summary.quotas.isEmpty {
+                            CardTag(text: status.kind == .note ? L("未运行") : status.text, tone: status.tone)
                                 .appHelp(status.text)
                         }
                     }
@@ -896,7 +890,8 @@ struct AccountList: View {
                     if let plan = choice.plan, !plan.isEmpty { CardTag(text: L(plan).capitalized) }
                     Spacer(minLength: 6)
                     if choice.current {
-                        Label("使用中", systemImage: "checkmark").font(DS.footnote.weight(.medium)).foregroundStyle(DS.accent)
+                        // The row's own selection marks it; the label is words, in secondary ink.
+                        Label("使用中", systemImage: "checkmark").font(DS.footnote.weight(.medium)).heroSecondary(DS.ink2)
                     } else if choice.enabled {
                         Text("切换").font(DS.footnote.weight(.medium)).heroSecondary(DS.ink3)
                     }
@@ -989,7 +984,7 @@ struct AccountsDesktopCard: View {
         VStack(alignment: .leading, spacing: size == .medium ? 12 : 16) {
             AccountRowButton(summary: summary, compact: false)
             if size == .large { Divider().opacity(0.5) }
-            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
+            if let status = summary.status, summary.quotas.isEmpty || status.replacesQuotas {
                 statusLine(summary)
             } else if size == .medium {
                 HStack(alignment: .top, spacing: 12) {
@@ -1029,7 +1024,7 @@ struct AccountsDesktopCard: View {
         VStack(alignment: .leading, spacing: 0) {
             AccountRowButton(summary: summary, compact: true)
             Spacer(minLength: 8)
-            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
+            if let status = summary.status, summary.quotas.isEmpty || status.replacesQuotas {
                 statusLine(summary)
                 Spacer(minLength: 0)
             } else {
@@ -1048,7 +1043,7 @@ struct AccountsDesktopCard: View {
         VStack(alignment: .leading, spacing: 0) {
             AccountRowButton(summary: summary, compact: false)
             Spacer(minLength: 0)
-            if let status = summary.status, summary.quotas.isEmpty || status.tone == DS.fail {
+            if let status = summary.status, summary.quotas.isEmpty || status.replacesQuotas {
                 statusLine(summary)
             } else {
                 HStack(alignment: .top, spacing: 12) {
@@ -1079,9 +1074,9 @@ struct AccountsDesktopCard: View {
         let others = (snapshot?.accounts ?? []).filter { $0.id != snapshot?.currentID }
         // A routine usage refresh shows only the spinner, as the Claude card does; words are for
         // what the person started (switching, installing).
-        let status: (text: String, tone: Color)? = codex.busy && !codex.isRefreshing ? (L(codex.progressMessage), DS.ink2)
-            : codex.error.map { (L($0), DS.fail) }
-            ?? snapshot?.credentialWarning.map { (L($0), DS.warn) }
+        let status: AccountSummary.Status? = codex.busy && !codex.isRefreshing ? .init(L(codex.progressMessage), .progress)
+            : codex.error.map { .init(L($0), .problem) }
+            ?? snapshot?.credentialWarning.map { .init(L($0), .attention) }
         return AccountSummary(
             tool: .chatGPT, name: "ChatGPT",
             account: current?.label ?? L(snapshot == nil ? "正在读取…" : "当前账号未保存"),
@@ -1139,9 +1134,9 @@ struct AccountsDesktopCard: View {
         }
         let shown = claudeCurrent ?? (lastOpened.isEmpty ? nil : lastOpened)
         let busy = claudeOpening || claude.blocksInput
-        let status: (text: String, tone: Color)? = claudeOpening ? (L("正在切换…"), DS.ink2)
-            : claudeError.map { (L($0), DS.fail) }
-            ?? (claudeCurrent == nil && shown != nil ? (L("Claude 未运行，显示上次打开的账号"), DS.ink3) : nil)
+        let status: AccountSummary.Status? = claudeOpening ? .init(L("正在切换…"), .progress)
+            : claudeError.map { .init(L($0), .problem) }
+            ?? (claudeCurrent == nil && shown != nil ? .init(L("Claude 未运行，显示上次打开的账号"), .note) : nil)
         return AccountSummary(
             tool: .claude, name: "Claude",
             account: shown.map(label) ?? L(keys.isEmpty ? "暂无已保存账号" : "Claude 未运行"),

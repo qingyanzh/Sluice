@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import SwiftUI
 
@@ -5,21 +6,20 @@ struct UpdateSettingsCard: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Rows of the settings form, each its own.
+        Group {
             SettingsRow(icon: updater.availableVersion == nil ? "arrow.down.circle" : "arrow.down.circle.fill", title: "软件更新",
-                        detail: "\(updater.info.version) · \(L(updater.info.channel))") {
+                        detail: updater.info.version) {
                 HStack(spacing: 12) {
                     if let version = updater.availableVersion {
-                        StatusBadge(text: updater.availableReady ? String(format: L("%@ 已下载"), version) : String(format: L("新版本 %@"), version), tone: DS.accent)
+                        StatusWords(text: updater.availableReady ? String(format: L("%@ 已下载"), version) : String(format: L("新版本 %@"), version), tone: DS.ink2)
                             .transition(.float)
                     }
                     checkButton
                 }
             }
-            if updater.lastCheck != nil || updater.sessionInProgress {
-                lastCheck.padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
-            }
-            Divider().padding(.leading, 32).opacity(0.6)
+            .appHelp(updater.info.build.map { String(format: L("构建号：%@"), $0) } ?? "")
+            if updater.lastCheck != nil || updater.sessionInProgress { lastCheck }
             SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
                         detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
                 Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
@@ -39,7 +39,7 @@ struct UpdateSettingsCard: View {
     private var lastCheck: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let date = updater.lastCheck {
-                Text("上次检查：\(date.formatted(date: .abbreviated, time: .shortened))").monospacedDigit()
+                Text("上次检查：\(DisplayFormat.moment(date))").monospacedDigit()
             } else {
                 Text("尚未检查更新")
             }
@@ -57,7 +57,7 @@ struct HelperSettingsCard: View {
         let blocked = helper.busy || core.takeoverBusy || core.isActive
         SettingsRow(icon: "lock.shield", title: "代理辅助程序",
                     detail: core.isActive ? "维护前请先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
-                    status: (helper.status.title, tone == DS.off ? DS.ink3 : tone)) {
+                    status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
                 // The one thing to do, prominent only while it is needed and possible.
                 Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
@@ -78,11 +78,11 @@ struct HelperSettingsCard: View {
 
     private var tone: Color {
         switch helper.status {
-        case .notInstalled: DS.off
-        case .needsApproval: DS.warn
-        case .needsUpdate: DS.warn
-        case .ready: DS.ok
-        case .failed: DS.fail
+        case .notInstalled: DS.ink3
+        case .needsApproval: Verdict.attention.color
+        case .needsUpdate: Verdict.attention.color
+        case .ready: DS.ink2
+        case .failed: Verdict.problem.color
         }
     }
 }
@@ -139,7 +139,7 @@ struct DiagnosticsSettingsCard: View {
                 } icon: {
                     Image(systemName: "exclamationmark.triangle")
                 }
-                .foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true)
             }
             }.padding(.horizontal, DS.cardPadding)
         }
@@ -161,7 +161,7 @@ struct DiagnosticsSettingsCard: View {
 
     private func fileLabel(_ file: URL) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok).frame(width: 30).padding(.top, 2)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color).frame(width: 30).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
                 Text("已导出 · \(file.lastPathComponent)").font(DS.body).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
@@ -195,7 +195,7 @@ struct CoreCapabilitiesCard: View {
                 let item = capabilities[name]!
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(L(CoreCapability.title(name))).font(DS.body).frame(width: 96, alignment: .leading)
-                    StatusBadge(text: L(item.stateText), tone: item.needsAttention ? DS.warn : DS.ok)
+                    StatusBadge(text: L(item.stateText), tone: item.needsAttention ? Verdict.attention.color : DS.ink2)
                     Text(item.detail ?? "").font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
                     Spacer(minLength: 0)
                 }

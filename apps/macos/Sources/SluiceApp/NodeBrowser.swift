@@ -927,7 +927,7 @@ struct NodeSourceCell: View {
         var parts = [L("\(DisplayFormat.count(section.rows.count)) 个节点")]
         if let status = section.status {
             if let used = status.used, let total = status.total, total > 0 {
-                parts.append(L("已用 \(DisplayFormat.bytes(Int64(clamping: used))) / \(DisplayFormat.bytes(Int64(clamping: total)))"))
+                parts.append(L("已用 \(DisplayFormat.bytes(unsigned: used)) / \(DisplayFormat.bytes(unsigned: total))"))
             }
             parts += planParts(status)
         }
@@ -1084,7 +1084,9 @@ struct NodeDetailSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: node.isSubscription ? "link" : node.external != nil ? "terminal" : "server.rack", title: node.displayName,
                         detail: node.isSubscription ? "订阅信息" : "节点连接信息")
-            VStack(spacing: 12) {
+            // Native grouping and labelled values; the sheet's material belongs to the system.
+            GroupBox {
+                VStack(spacing: 8) {
                 row("类型", node.kind)
                 if let program = node.external {
                     row("程序", program.exec)
@@ -1101,7 +1103,7 @@ struct NodeDetailSheet: View {
                     HStack {
                         Text("最近延迟").font(DS.body).foregroundStyle(DS.ink2)
                         Spacer(minLength: 16)
-                        LatencyBadge(latency: core.nodeLatencies[node.reference] ?? latency, testing: core.isTesting(node: node.reference))
+                        LatencyCell(milliseconds: core.nodeLatencies[node.reference] ?? latency, testing: core.isTesting(node: node.reference))
                     }
                     HStack {
                         Text("近 24 小时可用率").font(DS.body).foregroundStyle(DS.ink2)
@@ -1110,8 +1112,8 @@ struct NodeDetailSheet: View {
                     }
                 }
                 if let result = core.nodeTests[node.reference] {
-                    row("连接耗时", result.connectMs.map { "\($0) ms" } ?? "—")
-                    row("响应延迟", result.latencyMs.map { "\($0) ms" } ?? "—")
+                    row("连接耗时", DisplayFormat.elapsed(milliseconds: result.connectMs.map(Int64.init)))
+                    row("响应延迟", DisplayFormat.latency(milliseconds: result.latencyMs))
                     if let outbound = result.outbound {
                         HStack(alignment: .firstTextBaseline) {
                             Text("实际出站").font(DS.body).foregroundStyle(DS.ink2)
@@ -1125,12 +1127,13 @@ struct NodeDetailSheet: View {
                         ErrorText(raw: error)
                     }
                 }
+                }
+                .padding(4)
             }
-            .padding(DS.cardPadding).glass()
             if node.external != nil {
                 Text(core.networkExtensionUsed ? L("当前用系统扩展接管网络，系统扩展不能启动程序；外部程序节点需要辅助程序方式")
                      : L("用到这个节点时 Sluice 启动程序，删除节点或 Sluice 退出时结束它；程序的输出在日志里"))
-                    .font(DS.body).foregroundStyle(core.networkExtensionUsed ? DS.warn : DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(core.networkExtensionUsed ? Verdict.attention.color : DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Text(node.inLibrary ? L("节点库中的节点由所有配置共用，改名和删除会同步到每份配置") : node.canDelete ? L("这份配置自带的节点，升级迁移时会移进节点库") : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), node.transport))
                 .font(DS.body).foregroundStyle(DS.ink2)
@@ -1188,11 +1191,13 @@ struct NodeDetailSheet: View {
 
     private func row(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).foregroundStyle(DS.ink2)
+            Text(L(title)).foregroundStyle(.secondary)
             Spacer(minLength: 16)
             Text(value).monospacedDigit().multilineTextAlignment(.trailing).textSelection(.enabled)
-        }.font(DS.body)
+        }
+        .font(DS.body)
     }
+
 }
 
 func copyText(_ value: String) {
@@ -1316,8 +1321,8 @@ struct SubscriptionInspector: View {
                 Section("流量") {
                     VStack(alignment: .leading, spacing: DS.inline) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(verbatim: DisplayFormat.bytes(Int64(clamping: used))).font(DS.display).monospacedDigit().foregroundStyle(DS.ink)
-                            Text(verbatim: L("共 \(DisplayFormat.bytes(Int64(clamping: total)))")).font(DS.body).foregroundStyle(DS.ink2)
+                            Text(verbatim: DisplayFormat.bytes(unsigned: used)).font(DS.display).monospacedDigit().foregroundStyle(DS.ink)
+                            Text(verbatim: L("共 \(DisplayFormat.bytes(unsigned: total))")).font(DS.body).foregroundStyle(DS.ink2)
                             Spacer()
                             Text(verbatim: L("剩余 \(DisplayFormat.percent(1 - fraction, rounding: .down))")).font(DS.body).monospacedDigit()
                                 .foregroundStyle((1 - fraction) * 100 < DS.quotaLow ? Verdict.problem.color : DS.ink2)

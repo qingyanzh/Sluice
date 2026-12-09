@@ -360,8 +360,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             subscriptions.addItem(info("尚未添加订阅"))
         }
         for status in core.subscriptions {
-            let used = status.used.map { DisplayFormat.bytes(Int64(clamping: $0)) }
-            let total = status.total.flatMap { $0 > 0 ? DisplayFormat.bytes(Int64(clamping: $0)) : nil }
+            let used = status.used.map { DisplayFormat.bytes(unsigned: $0) }
+            let total = status.total.flatMap { $0 > 0 ? DisplayFormat.bytes(unsigned: $0) : nil }
             let traffic = used.map { u in total.map { "\(u) / \($0)" } ?? "已用 \(u)" } ?? "流量未提供"
             let expiry = status.expiryDate.map { "到期 " + DisplayFormat.date($0) }
             subscriptions.addItem(.sectionHeader(title: status.group))

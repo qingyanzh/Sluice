@@ -71,7 +71,7 @@ struct ConfigView: View {
                 PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
                     .modifier(PageToolbar(items: toolbarItems(narrow: geometry.size.width < 940)))
                 if draft.changedOnDisk {
-                    Notice(tone: DS.warn, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
+                    Notice(tone: Verdict.attention.color, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
                         Button("拷贝草稿") { copyText(draft.text) }.glassButton()
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
@@ -88,28 +88,26 @@ struct ConfigView: View {
                             .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
                             .glass()
                     } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: DS.sectionGap) {
-                                ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
-                                                    detach: { pendingDetach = core.activeProfileName })
-                                ProfilePartsList()
-                            }
-                            .padding(.bottom, DS.gutter)
+                        // The profile's overview as a grouped form; it does not list the other
+                        // pages (docs/design-system.md 3.2, 7.3): they are in the sidebar.
+                        Form {
+                            ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
+                                                detach: { pendingDetach = core.activeProfileName })
                         }
-                        .scrollIndicators(.automatic)
+                        .formStyle(.grouped)
                     }
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, textShown ? 16 : 0)
                 if textShown { HStack {
                     if let (msg, ok) = draft.message {
                         if ok {
-                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.bodyStrong).foregroundStyle(DS.ok)
+                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.bodyStrong).foregroundStyle(Verdict.ok.color)
                         } else {
                             ErrorText(raw: msg)
                         }
                     }
                     if draft.message == nil && draft.text != draft.saved {
-                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.bodyStrong).foregroundStyle(DS.warn)
+                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                             .labelStyle(DotLabelStyle())
                     }
                     Spacer()
@@ -305,7 +303,7 @@ final class LineNumberRuler: NSRulerView {
             let label = "\(marker.number)" as NSString
             var a = attrs
             if marker.number == errorLine {
-                a[.foregroundColor] = NSColor(DS.fail)
+                a[.foregroundColor] = NSColor(Verdict.problem.color)
                 a[.font] = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
             }
             let size = label.size(withAttributes: a)
@@ -315,7 +313,7 @@ final class LineNumberRuler: NSRulerView {
     }
 }
 
-/// Config text editor with quiet syntax colouring: section headers in the accent,
+/// Config text editor with quiet syntax emphasis: section headers in primary ink,
 /// keys and rule types in emphasis, values in secondary ink, comments faded.
 struct ConfigEditor: NSViewRepresentable {
     @Binding var text: String
@@ -379,7 +377,7 @@ struct ConfigEditor: NSViewRepresentable {
             }
             guard n == line, location <= s.length else { return }
             let range = s.lineRange(for: NSRange(location: location, length: 0))
-            lm.addTemporaryAttribute(.backgroundColor, value: NSColor(DS.fail).withAlphaComponent(0.16), forCharacterRange: range)
+            lm.addTemporaryAttribute(.backgroundColor, value: NSColor(Verdict.problem.color).withAlphaComponent(0.16), forCharacterRange: range)
             tv.setSelectedRange(NSRange(location: range.location, length: 0))
             tv.scrollRangeToVisible(range)
         }
@@ -409,7 +407,7 @@ struct ConfigEditor: NSViewRepresentable {
                 if t.hasPrefix("#") || t.hasPrefix(";") || t.hasPrefix("//") {
                     storage.addAttribute(.foregroundColor, value: NSColor(DS.ink3), range: range)
                 } else if t.hasPrefix("["), t.hasSuffix("]") {
-                    storage.addAttributes([.font: header, .foregroundColor: NSColor(DS.accent)], range: range)
+                    storage.addAttributes([.font: header, .foregroundColor: NSColor(DS.ink)], range: range)
                 } else if case let eq = l.range(of: "=").location, eq != NSNotFound {
                     storage.addAttributes([.font: strong], range: NSRange(location: range.location, length: eq))
                     storage.addAttribute(.foregroundColor, value: soft, range: NSRange(location: range.location + eq, length: range.length - eq))
@@ -435,41 +433,30 @@ private struct ConfigPageProfileList: View {
     var detach: (String) -> Void = { _ in }
     @State private var scoping: String?
 
+    /// Every profile in a system list, the one in use selected: choosing another switches to it.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("全部配置").font(DS.heading)
-                .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
-            ScrollView {
-                VStack(spacing: 4) {
-                    if core.profileNames.isEmpty {
-                        Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
-                            .font(DS.body).foregroundStyle(DS.ink2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(core.profileNames, id: \.self) { name in
+        List(selection: Binding(get: { core.activeProfileName }, set: { name in
+            if let name, name != core.activeProfileName, !busy, core.canChangeProfile { switchProfile(name) }
+        })) {
+            Section {
+                if core.profileNames.isEmpty {
+                    Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
+                        .font(DS.body).foregroundStyle(DS.ink2).selectionDisabled()
+                }
+                ForEach(core.profileNames, id: \.self) { name in
                         let active = name == core.activeProfileName
                         HStack(spacing: 8) {
-                            Button { switchProfile(name) } label: {
-                                HStack(spacing: 12) {
-                                    let kind = core.profileKinds[name] ?? .custom
-                                    ProfileBadge(kind: kind, size: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 8) {
-                                            Text(name).font((active ? DS.bodyStrong : DS.body)).lineLimit(1)
-                                            if active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.accent) }
-                                        }
-                                        Text(kind.caption)
-                                            .font(DS.footnote).foregroundStyle(DS.ink3)
-                                    }
-                                    Spacer(minLength: 0)
+                            HStack(spacing: 12) {
+                                let kind = core.profileKinds[name] ?? .custom
+                                ProfileBadge(kind: kind, size: 28)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name).font(active ? DS.bodyStrong : DS.body).lineLimit(1)
+                                    Text(kind.caption).font(DS.footnote).foregroundStyle(DS.ink2)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                                Spacer(minLength: 0)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(busy || !core.canChangeProfile)
                             .accessibilityLabel("\(name)\(active ? "，当前使用" : "，切换配置")")
-                            .appHelp(L("单击配置名称即可切换"))
+                            .appHelp(L("选择配置即可切换"))
                             Menu {
                                 Button("复制…") { edit(.duplicate(name)) }
                                 Button("重命名…") { edit(.rename(name)) }
@@ -483,73 +470,26 @@ private struct ConfigPageProfileList: View {
                                 Divider()
                                 Button("删除…", role: .destructive) { delete(name) }.disabled(active)
                             } label: {
-                                Image(systemName: "ellipsis")
+                                Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                             }
-                            .roundMenu()
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(DS.ink2)
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .rowHighlight(selected: active, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                    }
+                        .padding(.vertical, 4)
+                        .tag(name)
                 }
-            }.scrollBarRoom()
+            } header: {
+                Text("全部配置")
+                    .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
+            }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .card()
+        .listStyle(.inset)
+        .disabled(busy)
         .frame(maxWidth: .infinity)
         .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
             if let scoping { NodeScopeSheet(profile: scoping) }
-        }
-    }
-}
-
-
-/// Where each part of the profile is changed: one grouped list, every row opens its page.
-struct ProfilePartsList: View {
-    private let parts: [(Pane, String)] = [
-        (.policy, "出站模式、策略组与节点选择"), (.rule, "自上而下匹配，命中即停止"), (.nodes, "订阅、手动节点与链路"),
-        (.dns, "DNS 服务器、静态域名与 DNS 规则"), (.ruleSets, "规则引用的规则集"), (.modules, "叠加在这份配置前面的模块"),
-        (.scripts, "请求、响应与定时脚本"), (.rewrite, "URL 重写、改写请求与 HTTPS 解密"), (.service, "监听端口、局域网共享与网关模式"),
-    ]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("配置内容").font(DS.heading)
-            VStack(spacing: 0) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, 32) }
-                    PartRow(pane: part.0, detail: part.1)
-                }
-            }
-            .glass()
-        }
-    }
-
-    private struct PartRow: View {
-        let pane: Pane
-        let detail: String
-        @State private var hovering = false
-        var body: some View {
-            Button { AppWindows.showPane?(pane) } label: {
-                HStack(spacing: 12) {
-                    IconTile(symbol: pane.icon, size: 28)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L(pane.title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
-                        Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    if Pane.advanced.contains(pane) {
-                        Text("高级").font(DS.footnote).foregroundStyle(DS.ink3)
-                    }
-                    Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 12)
-                .contentShape(Rectangle())
-                .rowHighlight(selected: false, hovering: hovering, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
         }
     }
 }

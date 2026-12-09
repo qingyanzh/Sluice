@@ -122,7 +122,8 @@ final class PageSnapshotTests: XCTestCase {
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             // The 高级 group closed by the user (it starts open) and opened again by choosing one
-            // of its pages.
+            // of its pages. Drawn off screen, the system sidebar's selection comes out as a black
+            // pill (its material is not drawn); the real window draws it (`testNodesPageInTheRealWindow`).
             ("sidebar", AnyView(Sidebar(pane: .constant(.activity), draft: draft).frame(width: 240, height: 620)
                                     .defaultAppStorage(Self.sidebarDefaults(expanded: false)))),
             ("sidebar-advanced", AnyView(Sidebar(pane: .constant(.dns), draft: draft).frame(width: 240, height: 620)
@@ -197,7 +198,7 @@ final class PageSnapshotTests: XCTestCase {
             ("settings-network", AnyView(SettingsPaneContent(pane: .network).frame(width: 720, height: 620))),
             ("settings-appearance", AnyView(SettingsPaneContent(pane: .appearance).frame(width: 720, height: 620))),
             ("settings-places", AnyView(SettingsPaneContent(pane: .places).frame(width: 720, height: 620))),
-            ("group-types", AnyView(SheetChoiceList(choices: GroupConfigSheet.typeChoices, selection: "url-test") { _ in }.background(DS.sheet))),
+            ("group-types", AnyView(SheetPicker(label: "类型", selection: .constant("url-test"), choices: GroupConfigSheet.typeChoices).padding(20).frame(width: 380).background(DS.sheet))),
             ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
             ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("profile-history", AnyView(ProfileHistorySheet())),
@@ -213,6 +214,7 @@ final class PageSnapshotTests: XCTestCase {
             ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
+            ("node-detail", AnyView(NodeDetailSheet(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy"), latency: 128))),
             ("add-external-node", AnyView(ExternalNodeSheet(node: ExternalNode(name: "我的工具", exec: "/usr/local/bin/tool", args: "-c /Users/me/tool.json", port: 7890)))),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("group-editor-members", AnyView(GroupConfigSheet(group: { var group = StructuredConfig.Group(); group.name = "Proxy"; group.type = "select"
@@ -240,7 +242,7 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, sheet) in sheets where included(name) {
-            let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.sheet).transaction(SnapshotBaseline.still))
+            let host = NSHostingView(rootView: sheet.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.sheet).transaction(SnapshotBaseline.still))
             let window = SnapshotBaseline.window(width: 860, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
@@ -251,6 +253,9 @@ final class PageSnapshotTests: XCTestCase {
             try SnapshotBaseline.check(bitmap, name: "sheet-\(name)\(dark ? "-dark" : "")")
             SnapshotBaseline.liveCapture(window, name: "sheet-\(name)\(dark ? "-dark" : "")")
             window.contentView = nil
+            // A page with an inspector puts items in the window's toolbar; the next fixture's window
+            // would join its toolbar family (one identifier) and AppKit would duplicate them.
+            window.toolbar = nil
         }
         }
         for dark in [false, true] {
@@ -258,7 +263,9 @@ final class PageSnapshotTests: XCTestCase {
         // their matte look from it (`InterfaceTheme.current`), as they do in the running app.
         NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         for (name, page) in pages where included(name) {
-            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+            // Each fixture window its own toolbar identifier: windows sharing one form a toolbar
+            // family, which AppKit keeps in step (a page's inspector separator went in twice).
+            let host = NSHostingView(rootView: page.environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
             let window = SnapshotBaseline.window(width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
@@ -268,6 +275,9 @@ final class PageSnapshotTests: XCTestCase {
             try SnapshotBaseline.check(bitmap, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")", compare: name != "window")
             SnapshotBaseline.liveCapture(window, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")")
             window.contentView = nil
+            // A page with an inspector puts items in the window's toolbar; the next fixture's window
+            // would join its toolbar family (one identifier) and AppKit would duplicate them.
+            window.toolbar = nil
         }
         }
     }
@@ -500,13 +510,7 @@ final class PageSnapshotTests: XCTestCase {
     /// Thirty days of Codex usage up to `tokenNow`, four models a day.
     /// 设置 → 扩展 as the settings window lays it out: the extensions' switches.
     static func extensionsSettings() -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.sectionGap) {
-                ExtensionsSettings()
-            }
-            .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, DS.gutter)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        Form { ExtensionsSettings() }.formStyle(.grouped)
     }
 
     /// A sidebar's own remembered state, fresh for each render.

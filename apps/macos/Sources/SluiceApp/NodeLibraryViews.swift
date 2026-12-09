@@ -68,7 +68,7 @@ struct LibraryRemovalSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
-                            block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些链路经过它，请先修改链路"), lines: removal.chains)
+                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("这些链路经过它，请先修改链路"), lines: removal.chains)
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
@@ -76,12 +76,12 @@ struct LibraryRemovalSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.bodyStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
-                                    block(icon: "xmark.octagon.fill", tone: DS.fail, title: L("这些规则或网络策略直接使用它，请先修改"), lines: impact.rules + impact.networkPolicies)
+                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("这些规则或网络策略直接使用它，请先修改"), lines: impact.rules + impact.networkPolicies)
                                 }
                                 let changed = impact.groups.filter { !impact.emptied.contains($0) }
-                                if !changed.isEmpty { block(icon: "minus.circle", tone: DS.ink2, title: L("从这些策略组中移除"), lines: changed) }
+                                if !changed.isEmpty { block(icon: "minus.circle", verdict: nil, title: L("从这些策略组中移除"), lines: changed) }
                                 if !impact.emptied.isEmpty {
-                                    block(icon: "exclamationmark.triangle.fill", tone: DS.warn, title: L("这些策略组会变空，经过它们的流量会被拒绝"), lines: impact.emptied)
+                                    block(icon: "exclamationmark.triangle.fill", verdict: .attention, title: L("这些策略组会变空，经过它们的流量会被拒绝"), lines: impact.emptied)
                                 }
                                 if impact.scope { Text("从节点范围中移除").font(DS.body).foregroundStyle(DS.ink2) }
                             }
@@ -107,9 +107,12 @@ struct LibraryRemovalSheet: View {
         .fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
     }
 
-    private func block(icon: String, tone: Color, title: String, lines: [String]) -> some View {
+    /// One kind of change and what it reaches. What stops the removal is a problem, what it
+    /// leaves broken needs attention (their symbols in the verdict's colour); a plain change is
+    /// in secondary ink.
+    private func block(icon: String, verdict: Verdict?, title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label { Text(title).font(DS.body) } icon: { Image(systemName: icon).foregroundStyle(tone) }
+            Label { Text(title).font(DS.body) } icon: { Image(systemName: icon).foregroundStyle(verdict?.color ?? DS.ink2) }
             ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
             if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.body).foregroundStyle(DS.ink3).padding(.leading, 20) }
         }

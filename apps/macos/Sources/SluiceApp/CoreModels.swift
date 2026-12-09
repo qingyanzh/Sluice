@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import NetworkExtension
 import ServiceManagement
+import SluiceMenuKit
 import SwiftUI
 
 /// Byte-based incremental splitting: each incoming byte is visited once, UTF-8
@@ -136,11 +137,13 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
 
     var text: String {
         let node = node.map(subscriptionNodeLabel) ?? ""
+        // How long the step took, written as every duration in the inspector ("120 ms", "5.0秒").
+        let took = DisplayFormat.elapsed(milliseconds: ms.map(Int64.init))
         switch kind {
         case "rule": return L("命中规则 \(detail ?? "")，交给 \(node)")
-        case "connected": return L("经 \(node) 建立连接，用时 \(ms ?? 0) ms")
-        case "failed": return L("经 \(node) 连接失败（\(ms ?? 0) ms）：\(detail ?? "")")
-        case "timeout": return L("经 \(node) 连接超时（\(ms ?? 0) ms）")
+        case "connected": return L("经 \(node) 建立连接，用时 \(took)")
+        case "failed": return L("经 \(node) 连接失败（\(took)）：\(detail ?? "")")
+        case "timeout": return L("经 \(node) 连接超时（\(took)）")
         case "retry": return L("改用 \(node) 重试")
         case "rejected": return L("按策略拒绝，未建立连接")
         case "guard": return Self.guardText(detail ?? "")
@@ -225,9 +228,10 @@ struct Connection: Decodable, Identifiable, Equatable {
 
     var policyChain: String { policy == outbound ? subscriptionNodeLabel(policy) : "\(subscriptionNodeLabel(policy)) → \(subscriptionNodeLabel(outbound))" }
 
+    /// One connection's bytes each way, as a detail reads them ("2.3 KB"; nothing sent is "0").
     var byteCounts: [(String, String)] {
         [("↑ 上传", up), ("↓ 下载", down)].compactMap { label, bytes in
-            bytes.map { (label, formatBytes(Double($0))) }
+            bytes.map { (label, DisplayFormat.bytes(unsigned: $0, precision: .detail)) }
         }
     }
 
@@ -237,20 +241,14 @@ struct Connection: Decodable, Identifiable, Equatable {
 }
 
 extension Connection {
-    static let clock: DateFormatter = {
-        let clock = DateFormatter()
-        // A fixed 24-hour clock; the user's 12-hour preference would otherwise turn it into "凌晨 h:mm:ss".
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.dateFormat = "HH:mm:ss"
-        return clock
-    }()
-
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         id = try fields.decode(Int.self, forKey: .id)
         let timeMs = try fields.decode(Int64.self, forKey: .timeMs)
         startMs = timeMs
-        time = Self.clock.string(from: Date(timeIntervalSince1970: Double(timeMs) / 1000))
+        // The time stamp column: a fixed 24-hour clock ("14:58:03"); the user's 12-hour
+        // preference would otherwise turn it into "凌晨 h:mm:ss".
+        time = DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(timeMs) / 1000))
         proto = try fields.decode(String.self, forKey: .network).uppercased()
         target = try fields.decode(String.self, forKey: .target)
         src = try fields.decodeIfPresent(String.self, forKey: .src)

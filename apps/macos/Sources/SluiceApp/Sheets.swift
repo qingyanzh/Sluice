@@ -3,10 +3,8 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-// Every dialog is built from these parts, so they read as one family (docs/design-system.md 9.3,
-// "Dialogs"): `SheetHeader` on top, `SheetLabel` over each control, text on a `sheetWell()`
-// (`SheetField`, or any TextField with `.textFieldStyle(.sheet)`), choices in a `SheetPicker`
-// of the same height, and `SheetFooter` at the bottom. No native bordered fields or pop-ups.
+// Shared labels and controls for sheets (docs/design-system.md 9.3). Input backgrounds,
+// focus rings, menus, disabled states and keyboard traversal all come from the system.
 
 /// Header shared by every sheet: an accent tile, a title and one line on what to do; a
 /// count or state may sit at the trailing edge.
@@ -37,16 +35,9 @@ struct SheetLabel: View {
     var body: some View { Text(L(text)).font(DS.footnote).foregroundStyle(DS.ink2) }
 }
 
-/// Height of every single-line control in a sheet: fields and pickers line up.
-let sheetControlHeight: CGFloat = 30
-
 extension View {
-    /// Shared input surface; focus belongs to the actual field or menu, never this decoration.
-    func sheetWell(focused: Bool = false) -> some View {
-        modifier(SheetWell(focused: focused))
-    }
-
-    /// Set only when a validation message identifies this particular input.
+    /// Carries input validity to the shared system field style. The error itself stays beside
+    /// the input, as text, instead of replacing the system's focus ring with a coloured border.
     func sheetInvalid(_ invalid: Bool) -> some View {
         environment(\.sheetInputInvalid, invalid)
     }
@@ -63,44 +54,8 @@ private extension EnvironmentValues {
     }
 }
 
-private struct SheetWell: ViewModifier {
-    let focused: Bool
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.sheetInputInvalid) private var invalid
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-    @State private var hovered = false
-
-    private var emphasized: Bool { enabled && (focused || invalid) }
-    private var edge: Color {
-        guard enabled else { return DS.fieldStroke.opacity(0.6) }
-        if invalid { return DS.fail.opacity(0.85) }
-        if focused { return DS.accent.opacity(0.85) }
-        return hovered || contrast == .increased ? DS.fieldHoverStroke : DS.fieldStroke
-    }
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-        content
-            .opacity(enabled ? 1 : 0.55)
-            .wellSurface(DS.field.opacity(enabled ? 1 : 0.6), in: shape)
-            .overlay {
-                shape.strokeBorder(LinearGradient(colors: [DS.fieldHighlight, .clear],
-                                                  startPoint: .top, endPoint: .center), lineWidth: 1)
-                    .allowsHitTesting(false)
-                shape.strokeBorder(edge, lineWidth: emphasized || contrast == .increased ? 1.25 : 0.75)
-                    .allowsHitTesting(false)
-            }
-            .onHover { hovered = $0 }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: focused)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: invalid)
-    }
-}
-
-/// A text field drawn like `SheetField`, for fields laid out by hand (in rows, with a prompt).
+/// A system input, optionally monospaced for addresses and other machine values.
 struct SheetTextFieldStyle: TextFieldStyle {
-    /// Monospaced, for values that are code (rule values, options, addresses).
     var code = false
     func _body(configuration: TextField<Self._Label>) -> some View {
         configuration.modifier(SheetTextInput(code: code))
@@ -109,17 +64,12 @@ struct SheetTextFieldStyle: TextFieldStyle {
 
 private struct SheetTextInput: ViewModifier {
     let code: Bool
-    @FocusState private var focused: Bool
+    @Environment(\.sheetInputInvalid) private var invalid
 
     func body(content: Content) -> some View {
-        let font = code ? DS.code : DS.body
-        content.textFieldStyle(.plain).focused($focused)
-            .font(font)
-            .padding(.horizontal, 12).frame(minHeight: sheetControlHeight)
-            .sheetWell(focused: focused)
-            // A `QuietTextField` draws its resting prompt over the styled field: it takes the
-            // text's inset and font from here, so the prompt sits where typed text starts.
-            .preference(key: FieldPromptLayout.self, value: FieldPromptLayout.Layout(leading: 12, font: font))
+        content.textFieldStyle(.roundedBorder)
+            .font(code ? DS.code : DS.body)
+            .accessibilityHint(invalid ? L("输入有误") : "")
     }
 }
 
@@ -135,63 +85,25 @@ struct SheetChoice<Value: Hashable> {
     let title: String
     var icon: String? = nil
     var section: String? = nil
-    /// One line on what the choice does. Choices with details open a list instead of a menu,
-    /// so each option can say when to pick it.
+    /// One line on what the choice does, shown with the selected value and in menu help.
     var detail: String? = nil
 }
 
-/// The input surface owns disabled styling; the native plain style would dim it a second time.
-private struct SheetPickerButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { configuration.label }
-}
-
-/// A choice in a sheet, drawn like the fields beside it (the same well and height), opening
-/// a menu of the choices, grouped by section when they have one.
+/// The system popup owns selection, focus, keyboard traversal and the disabled appearance.
+/// A choice's explanation is available in help and under the current choice when it has one.
 struct SheetPicker<Value: Hashable>: View {
-    @FocusState private var focused: Bool
     var label: String? = nil
     @Binding var selection: Value
     let choices: [SheetChoice<Value>]
     var placeholder = "请选择"
 
-    @State private var listing = false
-
     var body: some View {
-        let current = choices.first { $0.value == selection }
         VStack(alignment: .leading, spacing: 8) {
             if let label { SheetLabel(label) }
-            if choices.contains(where: { $0.detail != nil }) {
-                Button { listing.toggle() } label: { well(current) }
-                    .buttonStyle(SheetPickerButtonStyle())
-                    .focused($focused)
-                    .solidPopover(isPresented: $listing, arrowEdge: .bottom) {
-                        SheetChoiceList(choices: choices, selection: selection) { selection = $0; listing = false }
-                    }
-                    .accessibilityLabel(L(label ?? placeholder))
-                    .accessibilityValue(current.map { L($0.title) } ?? "")
-            } else {
-                menu(current)
-            }
-        }
-    }
-
-    private func well(_ current: SheetChoice<Value>?) -> some View {
-        HStack(spacing: 8) {
-            if let icon = current?.icon { Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.accent) }
-            Text(current.map { L($0.title) } ?? L(placeholder)).font(DS.body)
-                .foregroundStyle(current == nil ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 6)
-            Image(systemName: "chevron.up.chevron.down").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
-        }
-        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: sheetControlHeight)
-        .sheetWell(focused: focused)
-        .contentShape(Rectangle())
-    }
-
-    private func menu(_ current: SheetChoice<Value>?) -> some View {
-        Group {
-            Menu {
-                let sections = choices.map(\.section).reduce(into: [String?]()) { if !$0.contains($1) { $0.append($1) } }
+            Picker(L(label ?? placeholder), selection: $selection) {
+                let sections = choices.map(\.section).reduce(into: [String?]()) {
+                    if !$0.contains($1) { $0.append($1) }
+                }
                 ForEach(sections.indices, id: \.self) { index in
                     if let title = sections[index] {
                         Section(L(title)) { items(in: sections[index]) }
@@ -199,31 +111,31 @@ struct SheetPicker<Value: Hashable>: View {
                         items(in: nil)
                     }
                 }
-            } label: {
-                well(current)
             }
-            .menuStyle(.button).buttonStyle(SheetPickerButtonStyle()).menuIndicator(.hidden)
-            .focused($focused)
+            .pickerStyle(.menu).labelsHidden()
             .accessibilityLabel(L(label ?? placeholder))
-            .accessibilityValue(current.map { L($0.title) } ?? "")
+            if let detail = choices.first(where: { $0.value == selection })?.detail {
+                Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     @ViewBuilder private func items(in section: String?) -> some View {
         ForEach(choices.indices.filter { choices[$0].section == section }, id: \.self) { index in
             let choice = choices[index]
-            Button { selection = choice.value } label: {
-                if choice.value == selection { Label(L(choice.title), systemImage: "checkmark") }
-                else if let icon = choice.icon { Label(L(choice.title), systemImage: icon) }
+            Group {
+                if let icon = choice.icon { Label(L(choice.title), systemImage: icon) }
                 else { Text(L(choice.title)) }
             }
+            .tag(choice.value)
+            .help(L(choice.detail ?? choice.title))
         }
     }
 }
 
-/// A labelled input on a soft well, used inside sheets.
+/// A labelled system input; multiline values grow with their text up to eight lines.
 struct SheetField: View {
-    @FocusState private var focused: Bool
     let label: String
     let prompt: String
     @Binding var text: String
@@ -231,23 +143,13 @@ struct SheetField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel(label)
-            Group {
-                if multiline {
-                    // The field's own prompt: an input method's composition hides it (a label drawn
-                    // over the field stayed under the pinyin being typed).
-                    QuietTextField(text: $text, prompt: Text(L(prompt)), axis: .vertical, focus: $focused).lineLimit(4...8)
-                        .accessibilityLabel(L(label))
-                        .font(DS.code)
-                } else {
-                    QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused)
-                        .accessibilityLabel(L(label))
-                        .frame(minHeight: sheetControlHeight - 18)
-                }
+            if multiline {
+                TextField(L(label), text: $text, prompt: Text(L(prompt)), axis: .vertical)
+                    .lineLimit(4...8).textFieldStyle(.sheetCode)
+            } else {
+                TextField(L(label), text: $text, prompt: Text(L(prompt)))
+                    .textFieldStyle(.sheet)
             }
-            .textFieldStyle(.plain)
-            .font(DS.body)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .sheetWell(focused: focused)
         }
     }
 }
@@ -315,11 +217,11 @@ struct AddNodeSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if !result.added.isEmpty {
                         Label { Text(String(format: L("已添加 %lld 个：%@"), result.added.count, result.added.prefix(8).joined(separator: L("、")))).font(DS.body) }
-                            icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
+                            icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color) }
                     }
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
                         Label { Text("\(node.name)：\(node.explanation)").font(DS.body).foregroundStyle(DS.ink2) }
-                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : DS.warn) }
+                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : Verdict.attention.color) }
                     }
                     if result.skipped.contains(where: { $0.key == SkippedNode.externalKey }) {
                         Button("改用“外部程序”添加") { way = .external }.inlineLink()
@@ -399,14 +301,14 @@ struct AddSubscriptionSheet: View {
             if let preview, checked {
                 let status = preview.status
                 VStack(alignment: .leading, spacing: 8) {
-                    Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.bodyStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok) }
+                    Label { Text(String(format: L("%lld 个节点"), status.nodeCount)).font(DS.bodyStrong) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color) }
                     if let used = status.used, let total = status.total {
                         Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.body).foregroundStyle(DS.ink2)
                     }
                     if let expiry = status.expiryDate { Text(SubscriptionFormat.expiry(expiry)).font(DS.body).foregroundStyle(DS.ink2) }
                     if !status.skipped.isEmpty {
                         Text(String(format: L("%lld 个节点无法使用：%@"), status.skipped.count, Array(Set(status.skipped.map(\.explanation))).sorted().joined(separator: L("；"))))
-                            .font(DS.body).foregroundStyle(DS.warn)
+                            .font(DS.body).foregroundStyle(Verdict.attention.color)
                     }
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -441,47 +343,5 @@ struct AddSubscriptionSheet: View {
         }
         .fittedSheet(width: 600)
         .interactiveDismissDisabled(saving)
-    }
-}
-
-// MARK: requests
-
-/// The choices of a `SheetPicker` whose options carry a detail: each row shows its icon, name
-/// and what it does, the current one checked.
-struct SheetChoiceList<Value: Hashable>: View {
-    let choices: [SheetChoice<Value>]
-    let selection: Value
-    let choose: (Value) -> Void
-    @State private var hovered: Int?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(choices.indices, id: \.self) { index in
-                let choice = choices[index]
-                let on = choice.value == selection
-                Button { choose(choice.value) } label: {
-                    HStack(alignment: .top, spacing: 12) {
-                        IconTile(symbol: choice.icon ?? "circle", on: on, size: 30).frame(width: 30, height: 30)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(L(choice.title)).font(DS.body.weight(.semibold)).foregroundStyle(DS.ink)
-                            if let detail = choice.detail {
-                                Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold)
-                            .foregroundStyle(DS.accent).opacity(on ? 1 : 0).padding(.top, 8)
-                    }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .rowHighlight(selected: on, hovering: hovered == index, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovered = $0 ? index : (hovered == index ? nil : hovered) }
-            }
-        }
-        .padding(8)
-        .frame(width: 380)
     }
 }

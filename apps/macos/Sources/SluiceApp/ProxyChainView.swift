@@ -145,7 +145,8 @@ struct ProxyChainEditor: View {
                                             _ = ProxyChainReorder.move(hop.id, onto: target, in: &hops)
                                         })
                                 VStack(spacing: 4) {
-                                    Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.accent)
+                                    // A hop's place is a label: secondary ink, not the accent (design-system.md 6.4).
+                                    Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.ink2)
                                     Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink3)
                                 }.frame(width: 40)
                                 SheetPicker(selection: $hop.node, choices:

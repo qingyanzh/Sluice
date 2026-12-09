@@ -49,6 +49,16 @@ final class RequestTableTests: XCTestCase {
         XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 0, width: 860), "unknown counts as stale")
     }
 
+    func testRequestsFitBesideTheInspectorAtTheMinimumPanelWidth() {
+        let width: CGFloat = 680 - DS.inspectorWidth
+        let fit = DashboardRequestsView.columns
+        let hidden = fit.hidden(width: width) { _ in .automatic }
+        let shown = fit.columns.filter { !hidden.contains($0.id) }
+        XCTAssertEqual(shown.map(\.id), ["time", "client", "url"])
+        XCTAssertLessThanOrEqual(shown.reduce(TableColumnFit.margins) { $0 + $1.ideal + TableColumnFit.spacing }, width,
+                                 "the required columns must leave room for an always-visible scroller")
+    }
+
     func testTheHeaderMenuKeepsWhatPeopleAskedFor() {
         var stored = TableColumnCustomization<DashboardRequest>()
         stored[visibility: "rule"] = .hidden

@@ -15,27 +15,28 @@ struct NativeLogTable: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
         let table = LogTableView()
-        // The system's header, as Finder's list: translucent, so rows scroll under it and the
-        // toolbar's scroll edge works (design-system.md 6.3).
+        // The system's table as the request tables draw it (docs/design-system.md 6.6, 6.8): its
+        // header, background, inset rows, alternating rows and selection, which turns grey when
+        // the window is not key. Rows scroll under the translucent header and the toolbar.
         table.headerView = NSTableHeaderView()
-        table.autosaveName = "SluiceLogs.Columns.v2"
+        // v3: the time column is sized to its text now; widths saved before cut it off.
+        table.autosaveName = "SluiceLogs.Columns.v3"
         table.autosaveTableColumns = true
-        table.rowHeight = 28
-        // Plain style: the inset style redraws the rows beside a new selection in pieces,
-        // which left their text half drawn over itself on the transparent table.
-        table.style = .plain
+        table.rowHeight = Self.rowHeight
+        table.style = .inset
+        table.usesAlternatingRowBackgroundColors = true
         table.intercellSpacing = NSSize(width: 10, height: 0)
-        table.backgroundColor = .clear
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
-        for (name, width) in [("time", CGFloat(84)), ("level", 64), ("message", 300)] {
+        // The time column fits a whole time with its milliseconds ("21:11:40.481"); it never cuts it.
+        let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + LogHeaderCell.inset + 8
+        for (name, width) in [("time", time), ("level", 64), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
             column.headerCell = LogHeaderCell(textCell: name == "time" ? "时间" : name == "level" ? "级别" : "内容")
             column.width = width
-            column.minWidth = name == "message" ? 120 : 54
+            column.minWidth = name == "message" ? 120 : name == "time" ? time : 54
             column.maxWidth = name == "message" ? .greatestFiniteMagnitude : 4000
             column.resizingMask = [.userResizingMask, .autoresizingMask]
             table.addTableColumn(column)
@@ -53,6 +54,9 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.scroll = scroll
         return scroll
     }
+    /// The request tables' row height (SwiftUI's `Table` at the body size), so the panel's tables match.
+    static let rowHeight: CGFloat = 24
+    static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular) // TODO(type): system text style
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.setWrap(wrap)
         context.coordinator.update(lines: lines, follow: follow)
@@ -87,14 +91,14 @@ struct NativeLogTable: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             guard wrap, lines.indices.contains(row),
-                  let column = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { return 28 }
+                  let column = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { return NativeLogTable.rowHeight }
             let width = max(40, column.width - LogHeaderCell.inset - 4)
             if width != measuredWidth { heights = [:]; measuredWidth = width }
             let line = lines[row]
             if let cached = heights[line.id] { return cached }
             let rect = messageText(line).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
                                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-            let height = max(28, ceil(rect.height) + 12)
+            let height = max(NativeLogTable.rowHeight, ceil(rect.height) + 8)
             heights[line.id] = height
             return height
         }
@@ -125,7 +129,7 @@ struct NativeLogTable: NSViewRepresentable {
             switch column.identifier.rawValue {
             case "time":
                 cell.setText(NSAttributedString(string: line.time, attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular), .foregroundColor: NSColor(DS.ink2)]))
+                    .font: NativeLogTable.timeFont, .foregroundColor: NSColor(DS.ink2)]))
                 cell.textField?.alignment = .left
             case "level":
                 // Every line names its level in quiet grey; only a warning or an error carries a
@@ -151,11 +155,6 @@ struct NativeLogTable: NSViewRepresentable {
             }
             cell.setHelp(readableNodeReferences(in: line.message))
             return cell
-        }
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let view = LogRowView()
-            view.shaded = row % 2 == 1
-            return view
         }
         private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
             let cell = LogCell()
@@ -266,8 +265,8 @@ enum LogSeverity {
     var tint: NSColor? {
         switch self {
         case .normal: nil
-        case .warning: DS.warningColor
-        case .error: .systemRed
+        case .warning: NSColor(Verdict.attention.color)
+        case .error: NSColor(Verdict.problem.color)
         }
     }
 }
@@ -283,15 +282,16 @@ final class LogCell: NSTableCellView {
         helpAnchor.update(title: "", detail: text)
     }
     var tone: NSColor? { didSet { if tone != oldValue { needsDisplay = true } } }
-    /// The line as coloured for an unselected row; a selected row shows it all in white.
+    /// The line as coloured for an unselected row; a row in the key window's (blue) selection
+    /// shows it all in white, a selection in a window that is not key keeps the colours.
     private var text = NSAttributedString()
     func setText(_ value: NSAttributedString) { text = value; apply() }
     override var backgroundStyle: NSView.BackgroundStyle { didSet { if backgroundStyle != oldValue { apply(); needsDisplay = true } } }
     private func apply() {
         guard backgroundStyle == .emphasized else { textField?.attributedStringValue = text; return }
-        let white = NSMutableAttributedString(attributedString: text)
-        white.addAttribute(.foregroundColor, value: NSColor.white, range: NSRange(location: 0, length: white.length))
-        textField?.attributedStringValue = white
+        let selected = NSMutableAttributedString(attributedString: text)
+        selected.addAttribute(.foregroundColor, value: NSColor.alternateSelectedControlTextColor, range: NSRange(location: 0, length: selected.length))
+        textField?.attributedStringValue = selected
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let tone, backgroundStyle != .emphasized, let field = textField else { return }
@@ -299,22 +299,5 @@ final class LogCell: NSTableCellView {
         let pill = NSRect(x: field.frame.minX - 6, y: bounds.midY - 9, width: width + 12, height: 18)
         tone.withAlphaComponent(0.13).setFill()
         NSBezierPath(roundedRect: pill, xRadius: 5, yRadius: 5).fill()
-    }
-}
-
-private final class LogRowView: NSTableRowView {
-    /// Every other row a shade darker, so long lines are easy to follow across.
-    var shaded = false
-    /// Always the strong selection, so the cells switch to white text (`LogCell`).
-    override var isEmphasized: Bool { get { true } set {} }
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
-        // The same blue selection as the requests table, with white text on it.
-        NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
-    }
-    override func drawBackground(in dirtyRect: NSRect) {
-        super.drawBackground(in: dirtyRect)
-        if shaded { NSColor(DS.zebra).setFill(); bounds.fill() }
     }
 }

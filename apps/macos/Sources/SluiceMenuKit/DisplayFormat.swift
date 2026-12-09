@@ -119,6 +119,12 @@ public enum DisplayFormat {
     /// used: on macOS 27 it writes "kB" and picks its own digits ("2 MB" for 2.1 MB).
     public static func bytes(_ count: Int64?, precision: BytePrecision = .list) -> String {
         guard let count, count >= 0 else { return none }
+        return bytes(unsigned: UInt64(count), precision: precision)
+    }
+
+    /// The core's byte counters span UInt64: values above Int64.max must retain their magnitude.
+    public static func bytes(unsigned count: UInt64?, precision: BytePrecision = .list) -> String {
+        guard let count else { return none }
         guard count > 0 else { return "0" }
         guard count >= 1024 else {
             return count.formatted(.number.grouping(.never).locale(locale)) + (english ? " bytes" : "字节")
@@ -128,6 +134,13 @@ public enum DisplayFormat {
         while value >= 1024 && unit < units.count - 1 { value /= 1024; unit += 1 }
         let digits = precision == .detail ? 1 : 0
         return value.formatted(.number.precision(.fractionLength(digits)).grouping(.never).locale(locale)) + " " + units[unit]
+    }
+
+    /// Integrating rate samples produces a floating-point byte count. Validate it here, before
+    /// converting to an integer, so a missing or non-finite reading never traps or reads as zero.
+    public static func bytes(approximating count: Double, precision: BytePrecision = .list) -> String {
+        guard count.isFinite, count >= 0 else { return none }
+        return bytes(unsigned: count >= Double(UInt64.max) ? UInt64.max : UInt64(count), precision: precision)
     }
 
     /// A rate, 1024 to the unit, KB at least: "3.1 MB/s", "86 KB/s"; zero is "0 KB/s" (a rate

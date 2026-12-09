@@ -121,7 +121,6 @@ enum DS {
     /// Verdict colours: the released 2.1.8's green, amber and red (design-system.md 6.4); views take
     /// them through `Verdict.color`.
     static let ok = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 91 / 255, green: 212 / 255, blue: 160 / 255, alpha: 1) : NSColor(srgbRed: 27 / 255, green: 122 / 255, blue: 78 / 255, alpha: 1) })
-    static let warningColor = NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 156 / 255, green: 94 / 255, blue: 7 / 255, alpha: 1) }
     /// Attention: amber.
     static let warn = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 156 / 255, green: 94 / 255, blue: 7 / 255, alpha: 1) })
     /// Attention as a fill: a brighter amber.
@@ -210,8 +209,6 @@ enum DS {
     /// The window's background: the system's (design-system.md 6.3).
     static let page = Color(nsColor: .windowBackgroundColor)
     static let pageDeep = page
-    /// No wash over the sidebar: the system draws it.
-    static let sidebarWash = Color.clear
     static let surface = Color(nsColor: .controlBackgroundColor)
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
@@ -318,7 +315,7 @@ struct CardSurface: ViewModifier {
                     // Depth by tone: a faint edge, lit along the top, never a shadow.
                     shape.strokeBorder(DS.hairline, lineWidth: 0.5)
                     shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.09), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)), lineWidth: 0.75)
-                    if highlighted { shape.strokeBorder(DS.accent.opacity(0.55), lineWidth: 1) }
+                    if highlighted { shape.strokeBorder(DS.fieldHoverStroke, lineWidth: 1) }
                 }
         } else {
             lit(content)
@@ -347,7 +344,7 @@ struct CardSurface: ViewModifier {
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.12 : 0.35), .clear],
                                                   startPoint: .top, endPoint: .center), lineWidth: 0.5)
                 if highlighted {
-                    shape.strokeBorder(DS.accent.opacity(0.55), lineWidth: 1)
+                    shape.strokeBorder(DS.fieldHoverStroke, lineWidth: 1)
                 }
             }
             // The card stands out by light, not by colour: a crisp contact shadow under the
@@ -449,7 +446,7 @@ struct ErrorText: View {
         let error = NoticeCatalog.explain(raw)
         VStack(alignment: .leading, spacing: 6) {
             Label(error.title, systemImage: "exclamationmark.triangle.fill")
-                .font(DS.bodyStrong).foregroundStyle(DS.fail)
+                .font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.reason {
                 Text(hint).font(DS.body).foregroundStyle(DS.ink2).padding(.leading, 18)
@@ -482,6 +479,8 @@ struct ErrorText: View {
 
 /// The one empty-state component: an illustration, what is missing and why, one primary
 /// action (and at most one secondary). Used by every empty pane and list.
+/// An empty, loading-free state: the system's own (`ContentUnavailableView`), its symbol, title,
+/// what to do, and at most two plain buttons (an empty state never carries a solid accent, 6.4).
 struct EmptyState: View {
     let icon: String
     let title: String
@@ -490,30 +489,14 @@ struct EmptyState: View {
     var action: (String, () -> Void)?
     var secondary: (String, () -> Void)?
     var body: some View {
-        VStack(spacing: 8) {
-            // The symbol on a disc of clear glass, the same lens as the state marks (`GlassLens`).
-            ZStack {
-                GlassLens(size: 44)
-                Image(systemName: icon).font(Font.title2.weight(.medium)).foregroundStyle(DS.iconRest)
-            }
-            .padding(.bottom, 8)
-            .accessibilityHidden(true)
-            Text(title).font(DS.heading).foregroundStyle(DS.ink)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            if !detail.isEmpty {
-                Text(detail).font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
-                    .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
-            }
-            if action != nil || secondary != nil {
-                HStack(spacing: 8) {
-                    // A secondary button: an empty state never carries a solid accent (docs/design-system.md 6.4).
-                    if let action { Button(action.0, action: action.1).glassButton() }
-                    if let secondary { Button(secondary.0, action: secondary.1).glassButton() }
-                }
-                .padding(.top, 8)
-            }
+        ContentUnavailableView {
+            Label { Text(title) } icon: { Image(systemName: icon) }
+        } description: {
+            if !detail.isEmpty { Text(detail) }
+        } actions: {
+            if let action { Button(action.0, action: action.1) }
+            if let secondary { Button(secondary.0, action: secondary.1) }
         }
-        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -608,7 +591,7 @@ struct TileButtonStyle: ButtonStyle {
             let lifted = hovering && enabled && !configuration.isPressed
             configuration.label
                 .contentShape(shape)
-                .overlay(shape.strokeBorder(DS.accent.opacity(lifted ? (scheme == .dark ? 0.40 : 0.28) : 0), lineWidth: 1))
+                .overlay(shape.strokeBorder(DS.fieldHoverStroke.opacity(lifted ? 1 : 0), lineWidth: 1))
                 .background {
                     // A deeper shadow cast by a shape behind the tile, never by its text.
                     shape.fill(DS.surface)
@@ -679,42 +662,19 @@ struct InlineLinkStyle: ButtonStyle {
     }
 }
 
-/// The one status chip used everywhere: a dot and a short label in a tinted capsule.
-/// Every state carries its colour in the words, a light wash and a faint rim of the same
-/// hue (green working, blue proxy or active, violet licence, orange attention, red failure),
-/// so it reads at a glance; neutral states stay in secondary ink on a neutral wash (see
-/// docs/design-system.md 6).
+/// A short state word. The owner may supply an exception's colour; no coloured dot,
+/// capsule or wash turns a normal count or setting into a verdict.
 struct StatusBadge: View {
     let text: String
     var tone: Color = .secondary
     @Environment(\.onHero) private var onHero
-    private var neutral: Bool { tone == .secondary }
     var body: some View {
-        if onHero {
-            // On a coloured card: white text and dot on a white wash.
-            HStack(spacing: 5) {
-                Circle().fill(Color.white).frame(width: 6, height: 6)
-                Text(text).font(DS.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 9).frame(height: 22)
-            .background(Color.white.opacity(0.2), in: Capsule())
-        } else {
-            plain
-        }
-    }
-
-    private var plain: some View {
-        HStack(spacing: 5) {
-            Circle().fill(neutral ? DS.ink3.opacity(0.7) : tone).frame(width: 6, height: 6)
-            Text(text).font(DS.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                .contentTransition(.opacity)
-        }
-        .foregroundStyle(neutral ? DS.ink2 : tone)
-        .padding(.horizontal, 9).frame(height: 22)
-        .background(neutral ? Color.clear : tone.opacity(0.10), in: Capsule())
-        .overlay(Capsule().strokeBorder(neutral ? DS.hairline : tone.opacity(0.20), lineWidth: neutral ? 0.75 : 0.5))
-        .animation(.easeOut(duration: 0.2), value: text)
+        Text(text)
+            .font(DS.footnote.weight(.medium))
+            .foregroundStyle(onHero ? Color.white : tone)
+            .lineLimit(1).truncationMode(.middle)
+            .contentTransition(.opacity)
+            .animation(.easeOut(duration: 0.2), value: text)
     }
 }
 

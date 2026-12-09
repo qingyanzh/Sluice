@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import CryptoKit
 import Foundation
@@ -465,7 +466,7 @@ struct AccountSettingsCard: View {
                 signedIn
             }
             if let message = actionError ?? license.syncError {
-                Text(message).font(DS.footnote).foregroundStyle(DS.warn)
+                Text(message).font(DS.footnote).foregroundStyle(Verdict.attention.color)
                     .padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
             }
         }
@@ -502,7 +503,7 @@ struct AccountSettingsCard: View {
         }
         SettingsRow(icon: "laptopcomputer", title: "此设备", detail: deviceLine) {
             Button("取消此设备的授权", role: .destructive) { confirmDeactivate = true }
-                .glassButton().foregroundStyle(DS.fail).disabled(working)
+                .glassButton().disabled(working)
         }
     }
 
@@ -513,17 +514,17 @@ struct AccountSettingsCard: View {
 
     private var badge: (String, Color) {
         switch license.status {
-        case .trial: (L("试用中"), DS.warn)
-        case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.violet)
-        case .expired: (L("已到期"), DS.fail)
-        case .stale: (L("需要同步"), DS.warn)
+        case .trial: (L("试用中"), DS.ink2)
+        case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.ink2)
+        case .expired: (L("已到期"), Verdict.problem.color)
+        case .stale: (L("需要同步"), Verdict.attention.color)
         default: ("", .secondary)
         }
     }
 
     private var statusLine: String {
         guard let c = license.claims else { return "" }
-        let date = Date(timeIntervalSince1970: TimeInterval(c.expires)).formatted(date: .abbreviated, time: .omitted)
+        let date = DisplayFormat.date(Date(timeIntervalSince1970: TimeInterval(c.expires)))
         let seats = license.used.map { String(format: L("已用 %lld / %lld 台设备"), $0, c.seats) } ?? String(format: L("%lld 台设备"), c.seats)
         switch license.status {
         case .trial: return String(format: L("免费试用至 %@"), date) + " · " + seats
@@ -535,7 +536,7 @@ struct AccountSettingsCard: View {
     }
 
     private var deviceLine: String {
-        let sync = license.lastSync.map { String(format: L("上次同步：%@"), $0.formatted(date: .abbreviated, time: .shortened)) } ?? L("尚未同步")
+        let sync = license.lastSync.map { String(format: L("上次同步：%@"), DisplayFormat.moment($0)) } ?? L("尚未同步")
         return LicenseManager.deviceName + " · " + sync
     }
 
@@ -586,13 +587,11 @@ struct AccountSignInView: View {
                 }
                 if let error {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(DS.fail)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.color)
                         Text(error).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.fail.opacity(0.1), in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.fail.opacity(0.35), lineWidth: 0.5))
                     .transition(.opacity)
                 }
                 Button { submit() } label: {
@@ -646,7 +645,7 @@ struct AccountSignInView: View {
 
     private func benefit(_ icon: String, _ title: String) -> some View {
         HStack(spacing: 4) {
-            Image(systemName: icon).foregroundStyle(DS.accent)
+            Image(systemName: icon).foregroundStyle(DS.ink2)
             Text(L(title)).foregroundStyle(DS.ink2)
         }.font(DS.footnote)
     }

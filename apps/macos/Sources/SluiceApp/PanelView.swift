@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import SwiftUI
 
@@ -43,6 +44,11 @@ struct PanelView: View {
     let pinned: RequestsViewKind?
     @AppStorage(RequestsViewKind.storageKey) private var stored = RequestsViewKind.recent.rawValue
     @State private var opened: [RequestsViewKind] = []
+    /// The panel's inspector column: the request views fill it with the selected request.
+    @State private var inspector = WindowInspector()
+    /// The width beside the inspector: the views fit their toolbar items to it, as the main
+    /// window's pages do.
+    @State private var contentWidth: CGFloat = .infinity
 
     init(pinned: RequestsViewKind? = nil) { self.pinned = pinned }
 
@@ -80,6 +86,12 @@ struct PanelView: View {
             }
             .transaction { $0.animation = nil }
         }
+        // The tables keep their own minimum (`DashboardRequestsView`); the panel's 680 pt holds
+        // them beside the inspector.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.pageWidth, contentWidth)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
+        .modifier(WindowInspectorColumn(inspector: inspector))
         .onChange(of: current, initial: true) { _, now in
             if !opened.contains(now) { opened.append(now) }
         }
@@ -238,10 +250,10 @@ private struct RequestsClientsView: View {
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder) {
                 TableColumn("来源", value: \.id)
                 TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
-                TableColumn("上传", value: \.up) { Text(formatBytes(Double($0.up))).monospacedDigit() }
-                TableColumn("下载", value: \.down) { Text(formatBytes(Double($0.down))).monospacedDigit() }
+                TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
+                TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
             }
-            .font(DS.body).scrollContentBackground(.hidden).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
+            .font(DS.body).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {

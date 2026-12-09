@@ -307,6 +307,7 @@ struct ClaudeCodeSessions {
         !text.isEmpty && text.count <= 128 && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
+    /// A backup folder's name: a machine format, fixed `en_US_POSIX` (design-system.md 6.7).
     private static func stamp(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -326,6 +327,7 @@ enum ClaudeSessionSaveLog {
 
     /// Lines reporting a failed save logged at or after `since` (local time, as Claude writes).
     static func failures(in text: String, since: Date) -> [String] {
+        // Reads Claude's log stamps: a machine format, fixed `en_US_POSIX` (design-system.md 6.7).
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"

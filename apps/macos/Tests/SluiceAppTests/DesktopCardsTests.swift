@@ -100,7 +100,7 @@ import XCTest
                 AccountSummary(tool: .claude, name: "Claude", account: "me@example.com", detail: "Max",
                                quotas: [SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: reset, windowMinutes: 300),
                                         SavedAccountQuota(title: "周额度", remaining: 90, resetsAt: weekReset, windowMinutes: 10_080)],
-                               status: ("Claude 未运行，显示上次打开的账号", DS.ink3), busy: false,
+                               status: .init("Claude 未运行，显示上次打开的账号", .note), busy: false,
                                choices: [.init(id: "default", label: "默认账号", enabled: true)], choose: { _ in }),
             ]
             for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
@@ -109,7 +109,7 @@ import XCTest
                                  ("accounts-claude", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[1]]))),
                                  ("accounts-failed", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [
                                     AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "someone@example.com", detail: "Plus", quotas: [],
-                                                   status: ("额度暂时无法读取，请稍后刷新", DS.fail), busy: false, choices: [], choose: { _ in })
+                                                   status: .init("额度暂时无法读取，请稍后刷新", .problem), busy: false, choices: [], choose: { _ in })
                                  ])))] {
                 let inner = size.content
                 let view = card.environment(core)

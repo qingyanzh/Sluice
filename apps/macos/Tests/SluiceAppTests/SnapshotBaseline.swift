@@ -43,7 +43,7 @@ enum SnapshotBaseline {
 
     /// AppKit and SwiftUI cache scroll metrics on first use. Render in a fresh XCTest
     /// process so unrelated layout tests cannot choose a different adaptive grid width.
-    @MainActor static func runIsolated(_ test: String, in testCase: AnyClass,
+    @MainActor static func runIsolated(_ test: String, in testCase: AnyClass, scrollbars: String = "WhenScrolling",
                                        file: StaticString = #filePath, line: UInt = #line) throws -> Bool {
         let marker = "SLUICE_SNAPSHOT_RENDER \(test)"
         if ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_CHILD"] == "1" {
@@ -56,7 +56,7 @@ enum SnapshotBaseline {
         defer { try? output.close() }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["xctest", "-AppleShowScrollBars", "WhenScrolling", "-XCTest", "SluiceAppTests.\(test)",
+        process.arguments = ["xctest", "-AppleShowScrollBars", scrollbars, "-XCTest", "SluiceAppTests.\(test)",
                              Bundle(for: testCase).bundleURL.path]
         var environment = ProcessInfo.processInfo.environment
         environment["SLUICE_SNAPSHOT_CHILD"] = "1"

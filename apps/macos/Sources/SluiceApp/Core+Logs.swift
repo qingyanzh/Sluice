@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import NetworkExtension
 import ServiceManagement
+import SluiceMenuKit
 import SwiftUI
 
 // The core's log output: parsing lines into the log and the request list.
@@ -74,16 +75,16 @@ extension Core {
         logs = next
     }
 
-    static let clock: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm:ss"
-        return f
-    }()
+    /// The log's time stamp column, written by `DisplayFormat.timestamp` ("14:58:03", 24-hour in
+    /// both languages). Kept as `clock.string(from:)` for the log events' reader.
+    struct LogClock: Sendable {
+        func string(from date: Date) -> String { DisplayFormat.timestamp(date) }
+    }
+    static let clock = LogClock()
 
     /// `2026-10-29T15:16:02Z` -> local `HH:mm:ss`.
     private static let isoClock = ISO8601DateFormatter()
     private static func shortTime(_ iso: String) -> String {
-        return isoClock.date(from: iso).map { clock.string(from: $0) } ?? iso
+        return isoClock.date(from: iso).map(DisplayFormat.timestamp) ?? iso
     }
 }

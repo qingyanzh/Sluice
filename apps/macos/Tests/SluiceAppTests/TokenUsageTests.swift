@@ -367,16 +367,17 @@ final class TokenUsageTests: XCTestCase {
     }
 
     func testMillionsAndSourceNames() {
-        XCTAssertEqual(TokenReport.tokens(0), "0.00M")
+        // DisplayFormat.large (design-system.md 6.7): three significant digits, K to T.
+        XCTAssertEqual(TokenReport.tokens(0), "0", "no tokens is 0, not a reading such as 0.00M")
+        XCTAssertEqual(TokenReport.tokens(-5), "0")
+        XCTAssertEqual(TokenReport.tokens(950), "950")
+        XCTAssertEqual(TokenReport.tokens(9_300), "9.30K")
         XCTAssertEqual(TokenReport.tokens(1_234_567), "1.23M")
-        XCTAssertEqual(TokenReport.tokens(123_456_789), "123.5M")
-        XCTAssertEqual(TokenReport.tokens(999_940_000), "999.9M")
+        XCTAssertEqual(TokenReport.tokens(123_456_789), "123M")
         XCTAssertEqual(TokenReport.tokens(999_960_000), "1.00B", "rounding up to 1000M moves to the next unit")
         XCTAssertEqual(TokenReport.tokens(1_234_000_000), "1.23B")
-        XCTAssertEqual(TokenReport.tokens(456_700_000_000), "456.7B")
+        XCTAssertEqual(TokenReport.tokens(456_700_000_000), "457B")
         XCTAssertEqual(TokenReport.tokens(2_500_000_000_000), "2.50T")
-        XCTAssertEqual(TokenReport.tokens(5_000_000_000_000_000), "5000.0T", "T is the largest unit")
-        XCTAssertEqual(TokenReport.amount(1_234_000_000).unit, "B")
         XCTAssertEqual(TokenReport.sourceName("claude-desktop", tool: .claude), "Claude 应用")
         XCTAssertEqual(TokenReport.sourceName("codex_exec", tool: .codex), "Codex 命令行（非交互）")
         XCTAssertEqual(TokenReport.sourceName("cli", tool: .claude), "Claude Code 命令行")

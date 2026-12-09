@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// How an app is named in Sluice. The core reports executable names ("WeChat",
 /// "Google Chrome Helper"); people know apps by their display name. In the Chinese
@@ -228,7 +229,7 @@ enum AppNames {
                 : standInIcon(process: key, path: path) ?? NSWorkspace.shared.icon(forFile: path))
         } else {
             icon = process.flatMap { application(for: $0)?.icon }
-                ?? NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil)!
+                ?? NSWorkspace.shared.icon(for: .applicationBundle)
         }
         icons[key] = icon
         return icon

@@ -226,43 +226,16 @@ struct ModulesView: View {
 
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
-    private var flat: Bool {
-        true
-    }
-
+    /// The modules as one system grouped list, earlier ones first (they win): each row its state,
+    /// switch and menu, dragged above or below another to reorder (docs/design-system.md 7.3).
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.gap) {
-                if let error { ErrorText(raw: error).padding(.horizontal, flat ? DS.gutter : 0) }
-                if entries.isEmpty {
-                    EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
-                               action: (L("添加模块"), { adding = true }))
-                        .frame(height: 220).modifier(ModuleSurface(card: !flat))
-                }
-                // Earlier modules win: a card is dragged above or below another (`reorderRow`).
-                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1, flat: flat,
-                               toggle: { set(index) { $0.enabled.toggle() } },
-                               edit: { editing = entry },
-                               move: { offset in move(index, by: offset) },
-                               remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
-                        .reorderRow(list: "modules", id: index, index: index, count: entries.count, state: $drag,
-                                    accepts: entries.count > 1 && core.canChangeProfile && !busy,
-                                    moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) != nil },
-                                    perform: { ids, gap in
-                                        guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
-                                        let current = entries
-                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
-                                        save(entries)
-                                        return true
-                                    },
-                                    preview: { _ in ReorderPreview(title: entry.name, count: 1) })
-                }
-                PageFootnote(text: "模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。")
-                    .padding(.horizontal, flat ? DS.gutter : 0)
+        Group {
+            if entries.isEmpty {
+                EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
+                           action: (L("添加模块…"), { adding = true }))
+            } else {
+                Form { moduleList }.formStyle(.grouped)
             }
-            .padding(.horizontal, flat ? 0 : DS.gutter).padding(.bottom, flat ? 0 : DS.gutter)
-            .pageScrollContent()
         }
         .disabled(busy)
         .paneHeader {
@@ -280,6 +253,33 @@ struct ModulesView: View {
             guard !core.reloading else { return }
             entries = ModuleConfig.entries(in: core.readConfig())
             await core.refreshModules()
+        }
+    }
+
+    @ViewBuilder private var moduleList: some View {
+        Section {
+                if let error { ErrorText(raw: error) }
+                // Earlier modules win: a row is dragged above or below another (`reorderRow`).
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1,
+                               toggle: { set(index) { $0.enabled.toggle() } },
+                               edit: { editing = entry },
+                               move: { offset in move(index, by: offset) },
+                               remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
+                        .reorderRow(list: "modules", id: index, index: index, count: entries.count, state: $drag,
+                                    accepts: entries.count > 1 && core.canChangeProfile && !busy,
+                                    moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) != nil },
+                                    perform: { ids, gap in
+                                        guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
+                                        let current = entries
+                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
+                                        save(entries)
+                                        return true
+                                    },
+                                    preview: { _ in ReorderPreview(title: entry.name, count: 1) })
+                }
+        } footer: {
+            Text(L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。"))
         }
     }
 
@@ -324,32 +324,29 @@ private struct ModuleCard: View {
     let status: ModuleStatus?
     let first: Bool
     let last: Bool
-    let flat: Bool
     let toggle: () -> Void
     let edit: () -> Void
     let move: (Int) -> Void
     let remove: () -> Void
-    @State private var hovering = false
     @State private var confirmingRemoval = false
     @State private var showingIgnored = false
 
     private var state: (String, Color) {
         if !entry.enabled { return (L("已停用"), DS.ink2) }
-        if let error = status?.error, !error.isEmpty { return (L("未应用"), DS.fail) }
-        if status?.skipped != nil { return (L("不适用于本机"), DS.warn) }
-        if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ok) }
-        return (L("已启用"), DS.accent)
+        if let error = status?.error, !error.isEmpty { return (L("未应用"), Verdict.problem.color) }
+        if status?.skipped != nil { return (L("不适用于本机"), DS.ink2) }
+        if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ink2) }
+        return (L("已启用"), DS.ink3)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconTile(symbol: "puzzlepiece.extension", on: entry.enabled, size: 32, tone: state.1 == DS.ok ? DS.accent : state.1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(entry.name).font(DS.heading).lineLimit(1)
+                        Text(entry.name).font(DS.bodyStrong).lineLimit(1)
                         if let title = status?.title, title != entry.name { Text(title).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1) }
-                        StatusBadge(text: state.0, tone: state.1)
+                        StatusWords(text: state.0, tone: state.1)
                     }
                     Text(entry.isRemote ? (URL(string: entry.location)?.host ?? entry.location) : entry.location)
                         .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
@@ -364,8 +361,8 @@ private struct ModuleCard: View {
                     Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
                     Divider()
                     Button("移除模块", role: .destructive) { confirmingRemoval = true }
-                } label: { Image(systemName: "ellipsis") }
-                    .roundMenu()
+                } label: { Label(L("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(DS.ink2)
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
             if let description = status?.description, !description.isEmpty {
@@ -378,7 +375,7 @@ private struct ModuleCard: View {
             }
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(DS.warn)
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Verdict.attention.color)
                     Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -400,16 +397,13 @@ private struct ModuleCard: View {
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? DS.fail : DS.ink3)
+                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink3)
                     Text(message).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(DS.cardPadding)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .modifier(ModuleSurface(card: !flat, highlighted: hovering))
-        .animation(DS.highlight, value: hovering)
-        .onHover { hovering = $0 }
         .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
             Button("取消", role: .cancel) {}
@@ -417,13 +411,6 @@ private struct ModuleCard: View {
     }
 }
 
-private struct ModuleSurface: ViewModifier {
-    let card: Bool
-    var highlighted = false
-    @ViewBuilder func body(content: Content) -> some View {
-        if card { content.glass(highlighted: highlighted) } else { content }
-    }
-}
 
 struct AddModuleSheet: View {
     @Environment(Core.self) var core

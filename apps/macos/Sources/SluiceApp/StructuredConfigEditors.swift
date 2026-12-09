@@ -29,7 +29,7 @@ struct StructuredConfigEditors: View {
             editorToolbar
             if document.unparsedCount(in: section) > 0 {
                 Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
-                    .font(DS.body).foregroundStyle(DS.warn)
+                    .font(DS.body).foregroundStyle(DS.ink2)
             }
             if let batchError { ErrorText(raw: batchError) }
             Group { if section == "Rule" { ruleTable } else { groupTable } }
@@ -578,7 +578,7 @@ struct RuleConfigSheet: View {
 
     @ViewBuilder private var problemLine: some View {
         if !rule.value.isEmpty || kind?.input == .logical, let problem {
-            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.footnote).foregroundStyle(DS.fail)
+            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.footnote).foregroundStyle(Verdict.problem.color)
         }
     }
 
@@ -603,7 +603,7 @@ struct RuleConfigSheet: View {
             if kind.id != "NOT" {
                 Divider().opacity(0.6)
                 Button { conditions.append(RuleKind.Condition()) } label: { Label("添加条件", systemImage: "plus") }
-                    .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent).padding(.vertical, 12)
+                    .inlineLink().font(DS.bodyStrong).padding(.vertical, 12)
             }
         }
         .padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).groupedCard()

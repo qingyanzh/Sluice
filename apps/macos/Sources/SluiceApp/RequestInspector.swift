@@ -263,15 +263,13 @@ struct RequestInspector: View {
         case .open: (L("进行中"), nil)
         case .done: (L("已完成"), nil)
         }
-        return HStack(spacing: 8) {
-            if let tone { Circle().fill(tone.color).frame(width: 7, height: 7) }
-            Text(verbatim: text).foregroundStyle(DS.ink)
-            Text(verbatim: "·").foregroundStyle(DS.ink3)
-            Text(verbatim: row.time).monospacedDigit()
-            Text(verbatim: "·").foregroundStyle(DS.ink3)
-            Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit()
+        // One text, so a narrow inspector wraps it after a whole part instead of cutting each part.
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let tone { Circle().fill(tone.color).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 } }
+            Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit())" as LocalizedStringKey)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
     }
 
     // MARK: The decision chain
@@ -561,7 +559,7 @@ struct RequestInspector: View {
                 Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码这种格式"), body.encoding ?? "") : L("不是文本内容，无法显示"))
                     .font(DS.body).foregroundStyle(DS.ink3)
             }
-            Text(String(format: L("正文共 %@"), formatBytes(Double(body.size))) + (body.truncated ? L("，只记录了开头 32 KB") : ""))
+            Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，只记录了开头 32 KB") : ""))
                 .font(DS.footnote).foregroundStyle(DS.ink3)
         } else {
             Text(L("没有正文")).font(DS.body).foregroundStyle(DS.ink3)

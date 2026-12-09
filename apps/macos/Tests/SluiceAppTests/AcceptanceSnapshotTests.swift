@@ -46,9 +46,10 @@ final class AcceptanceSnapshotTests: XCTestCase {
                 for dark in [false, true] {
                     NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                     for (name, view) in views {
-                        let host = NSHostingView(rootView: view.environment(core).defaultAppStorage(defaults)
-                            .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
-                            .foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+                        // Each fixture window its own toolbar identifier (a toolbar family duplicated inspector items).
+                        let host = NSHostingView(rootView: view.environment(\.windowToolbarID, "acceptance.\(UUID().uuidString)").environment(core).defaultAppStorage(defaults)
+                            .environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light)
+                            .tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
                         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 640),
                                               styleMask: [.titled], backing: .buffered, defer: false)
                         window.appearance = NSApplication.shared.appearance

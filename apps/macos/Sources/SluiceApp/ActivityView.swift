@@ -70,8 +70,10 @@ struct ActivityColumns: View {
                         }
                     }
                 }
-                // One surface under both columns, as the single grouped form has: columns of
-                // different heights then end on the same colour, not on the page backdrop.
+                // Each column is a grouped form on the system's own form surface, which ends with
+                // the column; under the shorter one the scroll view shows the same system colour,
+                // so columns of different heights end on one surface (checked 2026-12-08: the two
+                // match pixel for pixel, light and dark).
                 .background(Color(nsColor: .windowBackgroundColor))
             } else {
                 Form {
@@ -94,11 +96,11 @@ struct ActivityColumns: View {
         ActivityTrafficSection(pane: $pane, rates: rates, history: history, connections: connections, traffic: traffic)
     }
 
-    /// A system grouped form sized to its content, so columns scroll together in the page.
+    /// A system grouped form sized to its content, so columns scroll together in the page. It
+    /// keeps the form's own background (design-system.md 6.8).
     private func column<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         Form { content() }
             .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .scrollDisabled(true)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -265,7 +267,7 @@ struct ActivityTrafficSection: View {
                 ForEach(apps, id: \.app) { use in
                     LabeledContent {
                         HStack(spacing: 12) {
-                            Text("↓ " + formatBytes(use.rate) + "/s").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
+                            Text("↓ " + DisplayFormat.rate(use.rate)).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                             // A route is a policy action: words, not colours (6.4).
                             Text(Self.word(use.route)).font(DS.footnote).foregroundStyle(DS.ink2)
                                 .frame(minWidth: 28, alignment: .trailing)
@@ -349,7 +351,7 @@ struct ActivityTrafficSection: View {
         .chartYAxis {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 2)) { value in
                 AxisGridLine()
-                AxisValueLabel { if let rate = value.as(Double.self) { Text(formatBytes(rate) + "/s") } }
+                AxisValueLabel { if let rate = value.as(Double.self) { Text(DisplayFormat.rate(rate)) } }
             }
         }
         .frame(height: 80)

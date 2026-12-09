@@ -22,6 +22,7 @@ enum ProfileHistory {
             .appendingPathComponent(profile.lastPathComponent, isDirectory: true)
     }
 
+    /// Machine-readable history filenames, fixed to UTC/POSIX; never displayed as a date.
     private static let stamp: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
@@ -339,8 +340,8 @@ private struct ChangeCount: View {
                 if change.added == 0, change.removed == 0 {
                     Text("相同").foregroundStyle(DS.ink3)
                 } else {
-                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(DS.ok) }
-                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(DS.fail) }
+                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Color.green) }
+                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Color.red) }
                 }
             }
         }
@@ -353,14 +354,14 @@ private struct ChangeCount: View {
 private struct DiffLine: View {
     let line: ProfileHistory.Line
     var body: some View {
-        let tone: Color? = line.change == .added ? DS.ok : line.change == .removed ? DS.fail : nil
+        let tone: Color? = line.change == .added ? .green : line.change == .removed ? .red : nil
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(verbatim: line.change == .added ? "+" : line.change == .removed ? "−" : "")
                 .foregroundStyle(tone ?? DS.ink3)
                 .frame(width: 30)
             // Long lines wrap inside the card rather than scrolling sideways.
             Text(verbatim: line.text.isEmpty ? " " : line.text)
-                .foregroundStyle(tone == nil ? DS.ink2 : DS.ink)
+                .foregroundStyle(line.change == .same ? DS.ink2 : DS.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 12)

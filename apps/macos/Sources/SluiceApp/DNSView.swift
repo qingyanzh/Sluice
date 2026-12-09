@@ -79,7 +79,6 @@ struct DNSCacheView: View {
                 .width(min: 85, ideal: 100)
             }
             .frame(maxHeight: .infinity)
-            .scrollContentBackground(.hidden)
             .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
             .opacity(rows.isEmpty ? 0 : 1)
             .animation(DS.highlight, value: rows.isEmpty)
@@ -115,7 +114,7 @@ struct DNSCacheView: View {
             HStack(spacing: 8) {
                 if let feedback {
                     Label(feedback, systemImage: flushFailed ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundStyle(flushFailed ? DS.fail : DS.ok)
+                        .foregroundStyle((flushFailed ? Verdict.problem : .ok).color)
                 } else {
                     Text("显示 \(rows.count) / \(entries.count) 条缓存")
                 }

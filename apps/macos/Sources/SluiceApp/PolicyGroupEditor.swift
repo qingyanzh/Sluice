@@ -284,7 +284,7 @@ struct GroupConfigSheet: View {
             if loadingNodes { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
             if let nodesError {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(nodesError).font(DS.body).foregroundStyle(DS.warn).lineLimit(2)
+                    Text(nodesError).font(DS.body).foregroundStyle(Verdict.attention.color).lineLimit(2)
                     Spacer()
                     Button("重试") { Task { await refreshNodes() } }.inlineLink()
                 }
@@ -335,6 +335,8 @@ struct GroupConfigSheet: View {
                             Text(candidate.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                         }
                         Spacer(minLength: 6)
+                        // Whether the candidate is in the group: the "on" state of the row's
+                        // add/remove toggle, the accent's own use (6.4).
                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
                             .foregroundStyle(added ? DS.accent : DS.ink3)
                             .contentTransition(.symbolEffect(.replace))
@@ -344,7 +346,8 @@ struct GroupConfigSheet: View {
                 }
                 .listRowSeparator(.hidden)
             }.scrollBarRoom()
-            .listStyle(.plain).scrollContentBackground(.hidden)
+            // The list's own surface: the same system colour as the pane around it (6.8).
+            .listStyle(.plain)
             .overlay {
                 if visible.isEmpty && !loadingNodes {
                     Text(search.isEmpty ? "此来源没有可用节点" : "没有匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
@@ -472,7 +475,7 @@ struct GroupConfigSheet: View {
             }
             Spacer(minLength: 6)
             if missing {
-                StatusBadge(text: "已失效", tone: DS.warn).appHelp("订阅更新后找不到这个节点，运行时会跳过")
+                StatusBadge(text: "已失效", tone: Verdict.attention.color).appHelp("订阅更新后找不到这个节点，运行时会跳过")
             }
             Button { remove(member) } label: { Image(systemName: "minus") }
                 .buttonStyle(RoundIconStyle()).actionHelp("移除", detail: "从当前策略组中移除这个成员")
@@ -485,7 +488,7 @@ struct GroupConfigSheet: View {
     private var footer: some View {
         HStack(spacing: 12) {
             if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.body).foregroundStyle(DS.fail).lineLimit(2)
+                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
             }
             Spacer()
             Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
@@ -578,10 +581,11 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(DS.footnote)
                         Text("整个订阅 · \(item)").font(DS.footnote)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
+                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
-                    .foregroundStyle(DS.accent)
+                    // A chip names what is included: text colour, not the accent (6.4).
+                    .foregroundStyle(DS.ink)
                     .quietPanel(in: Capsule())
                 }
             }

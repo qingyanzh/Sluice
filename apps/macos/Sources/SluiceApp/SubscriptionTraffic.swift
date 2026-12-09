@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 
 /// Traffic carried by each subscription's nodes, per calendar day.
@@ -34,6 +35,8 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
 
     /// One formatter for every day key. Building a `DateFormatter` per call (the card's sort
     /// and its seven-day bars asked for dozens on every redraw) kept the main thread busy.
+    /// A key a machine reads (design-system.md 6.7, ISO date in `en_US_POSIX`), never shown:
+    /// a day people read is `DisplayFormat.date`.
     private static let dayFormatter: DateFormatter = {
         let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
         return f
@@ -143,17 +146,17 @@ struct SubscriptionTrafficLayout: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
                 ForEach(shown.indices, id: \.self) { tile(shown[$0]) }
                 if items.count > 4 {
+                    // It goes to the list: a link, in the shared link style.
                     Button(action: showAll) {
                         HStack(spacing: 8) {
                             Text(String(format: L("另有 %lld 个订阅"), items.count - 3)).font(DS.bodyStrong)
                             Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold)
                         }
-                        .foregroundStyle(DS.accent)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .inlineLink()
                 }
             }
             .frame(maxHeight: .infinity)
@@ -191,7 +194,7 @@ struct SubscriptionTrafficLayout: View {
             VStack(spacing: 2) {
                 Text(item.name).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle)
                 Text(plan(item)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
-                Text(L("今日 ") + formatBytes(Double(item.today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(L("今日 ") + DisplayFormat.bytes(unsigned: item.today)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
         }
         .frame(maxWidth: .infinity)
@@ -244,7 +247,7 @@ struct SubscriptionTrafficLayout: View {
                             Text("/ \(SubscriptionFormat.bytes(plan))").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                         }
                         Text(used >= plan ? L("已用完") : L("剩余 \(SubscriptionFormat.bytes(plan - used))"))
-                            .font(DS.footnote.monospacedDigit()).foregroundStyle(used >= plan ? DS.fail : DS.ink3)
+                            .font(DS.footnote.monospacedDigit()).foregroundStyle((used >= plan ? Verdict.problem : .neutral).color)
                     } else {
                         Text("服务商未提供套餐用量").font(DS.footnote).foregroundStyle(DS.ink3)
                     }
@@ -255,12 +258,12 @@ struct SubscriptionTrafficLayout: View {
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
                                 .fill(index == week.count - 1 ? tint : tint.opacity(0.28))
                                 .frame(width: 12, height: max(2, 30 * CGFloat(bytes) / CGFloat(peak)))
-                                .appHelp("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
+                                .appHelp("\(DisplayFormat.date(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(DisplayFormat.bytes(unsigned: bytes))")
                         }
                     }
                     .frame(height: 30, alignment: .bottom)
                     .accessibilityLabel(L("最近 7 天"))
-                    Text(L("近 7 天 · 今日 ") + formatBytes(Double(today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(L("近 7 天 · 今日 ") + DisplayFormat.bytes(unsigned: today)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }
             Spacer(minLength: 0)
@@ -306,12 +309,12 @@ struct SubscriptionTrafficLayout: View {
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(index == week.count - 1 ? tint : tint.opacity(0.3))
                             .frame(width: 5, height: max(2, 20 * CGFloat(bytes) / CGFloat(peak)))
-                            .appHelp("\(SubscriptionTrafficLedger.day(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(formatBytes(Double(bytes)))")
+                            .appHelp("\(DisplayFormat.date(Date().addingTimeInterval(-Double(week.count - 1 - index) * 86400))) · \(DisplayFormat.bytes(unsigned: bytes))")
                     }
                 }
                 .frame(height: 20, alignment: .bottom)
                 .accessibilityLabel(L("最近 7 天"))
-                Text(L("今日 ") + formatBytes(Double(today))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text(L("今日 ") + DisplayFormat.bytes(unsigned: today)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
             }
         }
     }

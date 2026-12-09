@@ -49,6 +49,19 @@ final class DashboardTests: XCTestCase {
     }
 
     @MainActor func testPanelStaysLiveWhenMainWindowClosesAndFitsResizing() async throws {
+        if try SnapshotBaseline.runIsolated("DashboardTests/testPanelStaysLiveWhenMainWindowClosesAndFitsResizing",
+                                            in: Self.self, scrollbars: "Always") { return }
+        try await checkPanelResizing(scrollerStyle: .legacy)
+    }
+
+    @MainActor func testPanelFitsResizingWithOverlayScrollers() async throws {
+        if try SnapshotBaseline.runIsolated("DashboardTests/testPanelFitsResizingWithOverlayScrollers", in: Self.self) { return }
+        try await checkPanelResizing(scrollerStyle: .overlay)
+    }
+
+    /// AppKit caches its first scroll metrics. Each policy runs in a fresh process with its
+    /// own argument-domain preference, independent of test order and the person's settings.
+    @MainActor private func checkPanelResizing(scrollerStyle: NSScroller.Style) async throws {
         let (core, cleanup) = try Self.core()
         defer { cleanup() }
         core.connections = try (1...240).map { id in
@@ -78,12 +91,13 @@ final class DashboardTests: XCTestCase {
             XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width)
             XCTAssertLessThanOrEqual(controller.view.fittingSize.height, 720)
             func table(in view: NSView) -> NSTableView? {
-                if let table = view as? NSTableView { return table }
+                if let table = view as? NSTableView, table.tableColumns.count == DashboardRequestsView.columns.columns.count { return table }
                 return view.subviews.lazy.compactMap { table(in: $0) }.first
             }
             let tableView = try XCTUnwrap(table(in: controller.view))
             XCTAssertEqual(tableView.numberOfRows, 240)
             let scroll = try XCTUnwrap(tableView.enclosingScrollView)
+            XCTAssertEqual(scroll.scrollerStyle, scrollerStyle)
             // The system inspector lies over the scroll view's trailing edge (its content inset).
             let visible = scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
             XCTAssertLessThanOrEqual(tableView.frame.width, visible + 1, "at \(width): " +

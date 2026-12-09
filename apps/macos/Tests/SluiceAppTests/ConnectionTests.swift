@@ -76,7 +76,9 @@ extension ConnectionTests {
         XCTAssertEqual(record.up, 0)
         XCTAssertEqual(record.down, UInt64.max)
         XCTAssertEqual(record.byteCounts.map(\.0), ["↑ 上传", "↓ 下载"])
-        XCTAssertEqual(record.byteCounts.first?.1, "0 KB")
+        // DisplayFormat.bytes in detail: nothing sent is "0", not a reading such as "0 KB".
+        XCTAssertEqual(record.byteCounts.first?.1, "0")
+        XCTAssertEqual(record.byteCounts.last?.1, "16777216.0 TB", "the core's UInt64 counter must not saturate at Int64.max")
         XCTAssertEqual(try decode(",\"down\":1024").byteCounts.map(\.1), ["1.0 KB"])
     }
 }

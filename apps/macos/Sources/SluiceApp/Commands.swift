@@ -116,6 +116,7 @@ extension AppCommand {
     static let pauseUpdates = AppCommand(id: "request.pause", title: "暂停更新", icon: "pause")
     static let clearRequests = AppCommand(id: "request.clear", title: "清除请求", icon: "trash")
     static let copyDomain = AppCommand(id: "dns.copyDomain", title: "拷贝域名", icon: "doc.on.doc")
+    static let copyRuleSetAddress = AppCommand(id: "ruleSets.copyAddress", title: "拷贝规则集地址", icon: "doc.on.doc")
     static let copyAnswers = AppCommand(id: "dns.copyAnswers", title: "拷贝解析结果", icon: "doc.on.doc")
 
     // 代理（续）、窗口：⌘K 也有的
@@ -150,7 +151,7 @@ extension AppCommand {
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
-        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers,
+        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
         showMainWindow, copyTerminalProxy,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)

@@ -84,18 +84,17 @@ struct ReorderPreview: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: count > 1 ? "square.stack.3d.up.fill" : "line.3.horizontal")
-                .font(DS.bodyStrong).foregroundStyle(DS.accent)
+                .font(DS.bodyStrong).foregroundStyle(DS.ink2)
             Text(verbatim: title).font(DS.code).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
             if count > 1 {
-                Text(String(format: L("%lld 条"), count)).font(DS.captionStrong.monospacedDigit()).foregroundStyle(.white)
-                    .padding(.horizontal, 8).frame(height: 18).background(Capsule().fill(DS.accent))
+                Text(String(format: L("%lld 条"), count)).font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink2)
             }
         }
         .padding(.horizontal, 12).frame(height: 32)
         .frame(maxWidth: 320, alignment: .leading)
         .fixedSize()
         .background(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).fill(DS.surface))
-        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.accent.opacity(0.35), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 1))
     }
 }
 

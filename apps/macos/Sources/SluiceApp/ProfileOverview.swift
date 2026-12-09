@@ -24,41 +24,35 @@ struct ProfileOverviewCard: View {
 
     var body: some View {
         let nodeScope = NodeScope.read(text)
-        HStack(alignment: .top, spacing: 16) {
-            ProfileBadge(kind: kind, size: 40)
-            VStack(alignment: .leading, spacing: 12) {
+        // A group of the page's form: the profile and what kind it is, where its rules come from,
+        // which nodes it draws on, and the actions those allow.
+        Section {
+            HStack(spacing: DS.inline) {
+                ProfileBadge(kind: kind, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).font(DS.heading).lineLimit(1)
-                    Text(headline).font(DS.body).heroSecondary().fixedSize(horizontal: false, vertical: true)
-                }
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 8) {
-                    GridRow {
-                        Text("规则").font(DS.captionStrong).heroSecondary()
-                        Text(rules).font(DS.body)
-                    }
-                    GridRow {
-                        Text("节点").font(DS.captionStrong).heroSecondary()
-                        Text(nodes(nodeScope)).font(DS.body)
-                    }
+                    Text(headline).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 12)
+            .padding(.vertical, 4)
+            LabeledContent("规则") { Text(rules).multilineTextAlignment(.trailing) }
+            LabeledContent("节点") { Text(nodes(nodeScope)).multilineTextAlignment(.trailing) }
             HStack(spacing: 8) {
-                Button("调整节点…", action: scope).glassButton().disabled(!core.canChangeProfile)
+                Spacer()
+                Button("调整节点…", action: scope).disabled(!core.canChangeProfile)
                 switch kind {
                 case .smart:
                     Button(core.updatingSubscriptions ? "正在检查…" : "检查模板更新") {
                         Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
                     }
-                    .glassButton().disabled(core.updatingSubscriptions)
+                    .disabled(core.updatingSubscriptions)
                     .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
-                    Button("取消托管…", action: detach).glassButton().disabled(!core.canChangeProfile)
+                    Button("取消托管…", action: detach).disabled(!core.canChangeProfile)
                         .appHelp("把 Sluice 维护的策略组和规则复制成这份配置自己的内容，之后自由修改，不再自动更新")
-                case .custom: Button("编辑规则") { core.requestedPane = .rule }.glassButton()
+                case .custom: Button("编辑规则") { core.requestedPane = .rule }
                 }
             }
         }
-        .heroCard(.violet)
     }
 
     private var headline: String {

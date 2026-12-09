@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import Foundation
 import SwiftUI
 
@@ -204,8 +205,8 @@ extension Core {
                 count += 1
                 if count >= 64 << 20 || Date().timeIntervalSince(started) > 60 { cut = true; break }
             }
-            let size = formatBytes(Double(count)) + (cut ? "+" : "")
-            return "已重放：\(status) · \(Int(Date().timeIntervalSince(started) * 1000)) ms · \(size)"
+            let size = DisplayFormat.bytes(Int64(count), precision: .detail) + (cut ? "+" : "")
+            return "已重放：\(status) · \(DisplayFormat.elapsed(milliseconds: Int64(Date().timeIntervalSince(started) * 1000))) · \(size)"
         } catch {
             return "重放失败：\(error.localizedDescription)"
         }
@@ -219,7 +220,7 @@ struct ScriptExecutionDetails: View {
         ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
             VStack(alignment: .leading, spacing: 4) {
                 Text(run.detailTitle).font(DS.codeSmall).foregroundStyle(DS.ink2)
-                if let error = run.error { Text(error).font(DS.body).foregroundStyle(DS.fail) }
+                if let error = run.error { Text(error).font(DS.body).foregroundStyle(Verdict.problem.color) }
                 ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in Text(note).font(DS.codeSmall).foregroundStyle(DS.ink3) }
             }.textSelection(.enabled)
                 .accessibilityElement(children: .ignore).accessibilityLabel(run.accessibilityDetails)

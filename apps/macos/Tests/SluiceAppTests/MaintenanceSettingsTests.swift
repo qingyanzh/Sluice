@@ -82,7 +82,10 @@ final class MaintenanceSettingsTests: XCTestCase {
     func testUpdateInfoUsesFeedRatherThanInstalledVersionForChannel() {
         let official = URL(string: "https://github.com/qingyanzh/Sluice/releases/latest/download/appcast.xml")!
         let info = ["CFBundleShortVersionString": "1.0-beta1", "CFBundleVersion": "42"]
-        XCTAssertEqual(UpdateInfo(info: info, feedURL: official).version, "1.0-beta1 (42)")
+        XCTAssertEqual(UpdateInfo(info: info, feedURL: official).version, "1.0-beta1")
+        XCTAssertEqual(UpdateInfo(info: info, feedURL: official).build, "42")
+        XCTAssertEqual(UpdateInfo(info: info, feedURL: official, isAppBundle: false).version, "开发版本")
+        XCTAssertNil(UpdateInfo(info: info, feedURL: official, isAppBundle: false).build)
         XCTAssertEqual(UpdateInfo(info: info, feedURL: official).channel, "稳定版")
         XCTAssertEqual(UpdateInfo(info: info, feedURL: URL(string: "https://updates.example.com/beta.xml")).channel, "自定义")
         XCTAssertEqual(UpdateInfo(info: info, feedURL: URL(string: "https://github.com/other/project/releases/latest/download/appcast.xml")).channel, "自定义")
@@ -228,11 +231,12 @@ extension MaintenanceSettingsTests {
         try Data("diagnostics".utf8).write(to: file)
         let exporter = DiagnosticsExporter(present: { $0 }, write: { _, _, _, _ in file })
         await exporter.export(api: nil, binary: nil, configPath: config.path)
-        let content = VStack(spacing: DS.sectionGap) {
+        // As the settings window lays them out: groups of a grouped form.
+        let content = Form {
             SettingsGroup(title: "网络接管") { HelperSettingsCard() }
             SettingsGroup(title: "通用") { UpdateSettingsCard() }
             SettingsGroup(title: "诊断") { DiagnosticsSettingsCard(exporter: exporter) }
-        }.environment(core).padding(DS.gutter).background(DS.page)
+        }.formStyle(.grouped).environment(core).padding(DS.gutter).background(DS.page)
         let controller = NSHostingController(rootView: content)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 740), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false

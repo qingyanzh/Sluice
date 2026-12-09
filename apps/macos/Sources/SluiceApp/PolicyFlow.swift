@@ -42,11 +42,13 @@ struct PolicyFlowWindow: View {
                         let match = layout.first(matching: text)
                         withAnimation(DS.spring) { focus = match }
                     }
+                // Category colours only: groups and nodes by their hue; DIRECT and REJECT are
+                // policy actions, which take no colour (design-system.md 6.4).
                 HStack(spacing: 12) {
-                    legend("signpost.right", DS.accent, "策略组")
+                    legend("signpost.right", PolicyGroupKind.tint("select"), "策略组")
                     legend("globe.asia.australia", DS.teal, "节点")
-                    legend("arrow.left.and.right", DS.ok, "直连")
-                    legend("nosign", DS.fail, "拒绝")
+                    legend("arrow.left.and.right", DS.ink2, "直连")
+                    legend("nosign", DS.ink2, "拒绝")
                     HStack(spacing: 4) {
                         Text("3").font(DS.captionStrong).foregroundStyle(DS.violet)
                             .padding(.horizontal, 8).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
@@ -66,9 +68,8 @@ struct PolicyFlowWindow: View {
             }
         }
         .frame(minWidth: 980, minHeight: 600)
-        .background(Backdrop().ignoresSafeArea())
         .hidingSystemToolbarTitle()
-        .background(WindowGlass(vivid: false))
+        // No backdrop of its own: the window keeps the system's background (design-system.md 6.3, 6.8).
         .task(id: core.configPath) {
             do { (rules, loadedGroups) = try await core.loadedRulesAndGroups(path: core.configPath) } catch { self.error = error.localizedDescription }
             loading = false
@@ -261,6 +262,7 @@ struct PolicyFlowCanvas: View {
     var body: some View {
         let shown = focus ?? hovered
         let lit = shown.map(layout.path(through:))
+        let kinds = Dictionary(layout.columns.joined().map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
         HStack(alignment: .top, spacing: 32) {
             ForEach(Array(layout.columns.enumerated()), id: \.offset) { index, column in
                 VStack(alignment: .leading, spacing: 12) {
@@ -287,7 +289,7 @@ struct PolicyFlowCanvas: View {
                             path.move(to: start)
                             path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
                         }
-                        .stroke(active ? color(for: link) : lit == nil ? DS.ink.opacity(0.16) : DS.ink.opacity(0.05),
+                        .stroke(active ? color(for: link, kinds: kinds) : lit == nil ? DS.ink.opacity(0.16) : DS.ink.opacity(0.05),
                                 style: StrokeStyle(lineWidth: active ? 1.8 : 1, lineCap: .round))
                     }
                 }
@@ -309,20 +311,21 @@ struct PolicyFlowCanvas: View {
         .padding(.leading, 4).padding(.bottom, 2)
     }
 
-    private func color(for link: PolicyFlowLayout.Link) -> Color {
-        if link.to == "exit:DIRECT" { return DS.ok.opacity(0.8) }
-        if link.to == "exit:REJECT" { return DS.fail.opacity(0.75) }
-        if link.to.hasPrefix("node") { return DS.teal.opacity(0.8) }
-        return DS.accent.opacity(0.75)
+    /// A lit link takes the colour of the box it leads into.
+    private func color(for link: PolicyFlowLayout.Link, kinds: [String: PolicyFlowLayout.Kind]) -> Color {
+        guard let kind = kinds[link.to] else { return DS.ink2.opacity(0.8) }
+        return style(kind).1.opacity(0.8)
     }
 
+    /// Each kind's symbol and colour: groups in their type's hue, nodes in teal; DIRECT and
+    /// REJECT are policy actions and take the secondary ink, no green or red (6.4).
     private func style(_ kind: PolicyFlowLayout.Kind) -> (String, Color) {
         switch kind {
         case .group(let type): (PolicyGroupKind.icon(type), PolicyGroupKind.tint(type))
         case .node: ("globe.asia.australia", DS.teal)
         case .nodes: ("square.stack.3d.up", DS.teal)
-        case .direct: ("arrow.left.and.right", DS.ok)
-        case .reject: ("nosign", DS.fail)
+        case .direct: ("arrow.left.and.right", DS.ink2)
+        case .reject: ("nosign", DS.ink2)
         }
     }
 

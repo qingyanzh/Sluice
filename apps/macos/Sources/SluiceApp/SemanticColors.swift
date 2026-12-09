@@ -4,38 +4,30 @@ import SwiftUI
 /// Category colours for logs, rules, requests and the dashboard. What each colour may mean is
 /// the one table in docs/design-system.md 6.4:
 ///
-/// - Rule types are categories: domain conditions sapphire, address and port conditions
-///   teal, app and user-agent conditions violet, rule sets and GEOSITE magenta; logical and
-///   catch-all rules (AND/OR/NOT, FINAL, the mode rules) stay neutral.
-/// - Outbounds (`outbound`) still colour a policy action in the log's routing lines (DIRECT teal,
-///   REJECT red, proxies sapphire). 6.4 gives a policy action no colour and no symbol, only its
-///   name in ink: `OutboundTag` (requests, rules) already draws it so; the log is on the backlog
-///   in apps/macos/Tests/design-token-backlog.md.
-/// - Log levels: errors and warnings are verdicts (red, amber); Sluice's own messages are
-///   still sapphire, which 6.4 makes neutral (same backlog).
+/// - Rule types are categories, in the four category hues (`DS.Hue`): domain conditions
+///   sapphire, address and port conditions teal, app and user-agent conditions violet, rule sets
+///   and GEOSITE magenta; logical and catch-all rules (AND/OR/NOT, FINAL, the mode rules) stay
+///   neutral.
+/// - Outbounds (`outbound`) are policy actions, written in primary ink without a verdict mark.
+/// - Log levels have no colour here: the log table colours a warning or an error by
+///   `LogSeverity`, and nothing else.
 ///
 /// Restraint is the rule: names and values stay in ink and a category shows only as a small
 /// dot. `network` is kept for charts; protocol badges themselves are neutral.
 enum Semantic {
-    static func outbound(_ name: String) -> Color {
-        switch name.uppercased() {
-        // Direct is a route, not a success: teal, apart from the green of checks.
-        case "DIRECT": DS.teal
-        case "REJECT", "REJECT-DROP", "REJECT-TINYGIF": DS.fail
-        default: DS.accent
-        }
-    }
+    /// An outbound is a policy action, never a verdict (including REJECT).
+    static func outbound(_ name: String) -> Color { DS.ink }
 
     static func ruleType(_ type: String) -> Color {
         switch type.uppercased() {
         case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-SET", "DOMAIN-REGEX", "URL-REGEX", "HOST", "HOST-SUFFIX", "HOST-KEYWORD":
-            DS.accent
+            DS.Hue.sapphire.color
         case "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "SRC-IP-CIDR", "DEST-PORT", "DST-PORT", "IN-PORT", "SRC-PORT", "PROTOCOL", "SUBNET":
-            DS.teal
+            DS.Hue.teal.color
         case "PROCESS-NAME", "PROCESS-BUNDLE", "PROCESS-PATH", "USER-AGENT", "SRC-PROCESS":
-            DS.violet
+            DS.Hue.violet.color
         case "RULE-SET", "GEOSITE", "DOMAIN-SET-REMOTE":
-            DS.magenta
+            DS.Hue.magenta.color
         default:
             DS.ink2
         }
@@ -50,7 +42,7 @@ enum Semantic {
     }
 }
 
-/// A log level as people read it, with its colour.
+/// A log level as people read it. Its colour, where it has one, is `LogSeverity`'s.
 enum LogLevel: Equatable {
     case error, warning, info, debug, app
 
@@ -71,16 +63,6 @@ enum LogLevel: Equatable {
         case .info: L("信息")
         case .debug: L("调试")
         case .app: L("应用")
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .error: DS.fail
-        case .warning: DS.warn
-        case .info: DS.ink2
-        case .debug: DS.ink3
-        case .app: DS.accent
         }
     }
 }
@@ -208,9 +190,7 @@ struct RoutingLog: Equatable {
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
         add("  →  ", DS.ink3)
         if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink3) }
-        // The outbound: a dot in the route's colour, then the name in regular ink (the log is
-        // still on the 6.4 backlog; `OutboundTag` elsewhere draws the name alone).
-        dot(Semantic.outbound(outbound).opacity(0.85))
+        // Policy actions are names, without a verdict dot, including REJECT.
         addName(subscriptionNodeLabel(outbound), DS.ink)
         return out
     }

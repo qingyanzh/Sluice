@@ -52,8 +52,9 @@ struct UndoToast: View {
                     Image(systemName: "trash").font(DS.body).foregroundStyle(DS.ink2)
                     Text(offer.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                     // ⌘Z is 编辑 → 撤销 (`UndoMenuBridge`), which also works after the toast leaves.
+                    // Undoing acts in place: a system push button, not accent words (design-system.md 6.1).
                     Button("撤销") { Task { await core.undo(offer) } }
-                        .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent)
+                        .glassButton()
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
                         .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
                 }

@@ -298,7 +298,7 @@ struct MitmPopover: View {
                 Toggle("", isOn: Binding(get: { settings.httpCapture }, set: { on in apply { $0.httpCapture = on } }))
                     .toggleStyle(.switch).labelsHidden().disabled(busy)
             }
-            if let error { Text(error).font(DS.footnote).foregroundStyle(DS.fail).fixedSize(horizontal: false, vertical: true) }
+            if let error { Text(error).font(DS.footnote).foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true) }
             if busy { ProgressView().controlSize(.small) }
         }
         .padding(16)
@@ -307,9 +307,9 @@ struct MitmPopover: View {
 
     @ViewBuilder private var certificateRow: some View {
         let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
-        case (true, _): ("checkmark.seal", DS.ok, L("使用配置中指定的证书"))
-        case (_, .trusted): ("checkmark.seal.fill", DS.ok, L("证书已生成并受信任"))
-        case (_, .untrusted): ("exclamationmark.triangle.fill", DS.warn, L("证书尚未受信任，HTTPS 应用会报证书错误"))
+        case (true, _): ("checkmark.seal", DS.ink2, L("使用配置中指定的证书"))
+        case (_, .trusted): ("checkmark.seal.fill", DS.ink2, L("证书已生成并受信任"))
+        case (_, .untrusted): ("exclamationmark.triangle.fill", Verdict.attention.color, L("证书尚未受信任，HTTPS 应用会报证书错误"))
         case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
         }
         HStack(spacing: 12) {

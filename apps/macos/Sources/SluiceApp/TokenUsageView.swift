@@ -320,20 +320,21 @@ struct TokenUsageSection: View {
         }
     }
 
+    /// A share of the period's tokens (`DisplayFormat.percent`): rounded down, so no part reads
+    /// 100% before it is all of it; above zero but under 1% is "<1%".
     private func percent(_ part: Int, of total: Int) -> String {
-        let value = Double(part) / Double(max(total, 1)) * 100
-        return value < 1 ? "<1%" : String(format: "%.0f%%", value)
+        DisplayFormat.percent(Double(part) / Double(max(total, 1)), rounding: .down)
     }
 }
 
-/// A token figure such as "227.0M": the number in the given weight, the unit (M, B, T) after it
-/// smaller and quieter, as in the period totals.
+/// A token figure such as "227M" (`TokenReport.tokens`): the number in the given weight, the
+/// unit (K, M, B, T) after it smaller and quieter, as in the period totals.
 struct TokenAmount: View {
     let text: String
     var font: Font = DS.bodyStrong
     @Environment(\.onHero) private var onHero
     var body: some View {
-        if let unit = text.last, "MBT".contains(unit) {
+        if let unit = text.last, "KMBT".contains(unit) {
             Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3))" as LocalizedStringKey)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
