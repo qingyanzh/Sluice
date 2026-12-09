@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 强调色 | `AppEvents.swift` | 2 | 通知的未读标记（6.4）。 |
 | 强调色 | `Components.swift` | 3 | 开关、分段与选中项的“开”（6.4）；普通图标与拖动手柄已改中性，搜索框使用系统输入。 |
-| 强调色 | `DesignSystem.swift` | 2 | RowHighlight 的选中边与图表系统色系列定义（6.4）。 |
+| 强调色 | `DesignSystem.swift` | 1 | RowHighlight 的选中边（6.4）。 |
 | 强调色 | `DesktopCards.swift` | 1 | 图钉开关的“开”（6.4）。 |
 | 强调色 | `EgressGuardView.swift` | 6 | 行内展开与加入的文字链接，以及当前单选项的勾与选中边（6.4）；计数、普通图标、拦截历史与 IP 均为中性。 |
 | 强调色 | `Guide.swift` | 3 | 展开步骤的选中态与指向控件的焦点圈（6.4）。 |

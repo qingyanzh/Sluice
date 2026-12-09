@@ -2204,7 +2204,7 @@
 "节点范围" = "Node Scope";
 "「%@」的节点范围" = "Node Scope of “%@”";
 "节点库" = "Node Library";
-"当前配置决定策略组和规则，节点由所有配置共用。点按可切换、新建或管理配置" = "The current profile decides policy groups and rules; nodes are shared by every profile. Click to switch, create or manage profiles";
+"当前配置决定策略组和规则，节点由所有配置共用。点按打开配置页" = "The current profile decides policy groups and rules; nodes are shared by every profile. Click to open the profile page";
 "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用" = "Paste share links, proxy lines, or Clash or sing-box node snippets, several at once; nodes go to the node library, shared by every profile";
 "从文件读取…" = "Read from File…";
 "已添加 %lld 个：%@" = "Added %1$lld: %2$@";

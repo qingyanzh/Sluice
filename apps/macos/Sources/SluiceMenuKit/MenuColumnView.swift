@@ -34,6 +34,13 @@ public struct MenuSystemRowMetrics: Equatable {
         return max(2, (cell.cellSize(forBounds: field.bounds).width - text) / 2)
     }
 
+    /// The metrics last read for each menu (by its title), so a menu opened again lays out its
+    /// rows where they belong from the first frame: rows placed from fallback values and moved
+    /// once the system rows were read jumped as the menu appeared (2026-12-09).
+    @MainActor private static var remembered: [String: Self] = [:]
+    @MainActor public static func remembered(for menu: NSMenu?) -> Self? { remembered[menu?.title ?? ""] }
+    @MainActor public static func remember(_ metrics: Self, for menu: NSMenu?) { remembered[menu?.title ?? ""] = metrics }
+
     /// Reads the menu window's system rows, skipping `ours` (rows drawn by the app).
     @MainActor public static func read(in window: NSWindow, skipping ours: (NSView) -> Bool) -> Self? {
         guard let root = window.contentView?.superview ?? window.contentView else { return nil }
@@ -156,6 +163,7 @@ public struct MenuSystemRowMetrics: Equatable {
         measureTimer?.invalidate(); measureTimer = nil
         guard window != nil else { return }
         tries = 0
+        if metrics == nil, let known = MenuSystemRowMetrics.remembered(for: item?.menu) { apply(known) }
         measure()
         // The system rows may be laid out after this one: read again for a moment.
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
@@ -177,7 +185,13 @@ public struct MenuSystemRowMetrics: Equatable {
             Self.reportedUnmeasured = true
             NSLog("Sluice: menu value rows fell back to fixed insets: no system row found in the menu window")
         }
-        guard let read, read != metrics else { return }
+        guard let read else { return }
+        MenuSystemRowMetrics.remember(read, for: item?.menu)
+        guard read != metrics else { return }
+        apply(read)
+    }
+
+    private func apply(_ read: MenuSystemRowMetrics) {
         metrics = read
         if abs(frame.height - read.rowHeight) > 0.5 { setFrameSize(NSSize(width: frame.width, height: read.rowHeight)) }
         needsLayout = true

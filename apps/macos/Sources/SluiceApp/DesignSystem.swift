@@ -91,14 +91,16 @@ enum DS {
     //
     // State colours colour text and dots, and fill a surface only for a real alert.
 
-    /// The system accent (the user's choice; Sluice's own only under Multicolor), design-system.md 6.4.
-    static let accent = Color.accentColor
+    /// Sluice's sapphire, the released 2.1.8's (design-system.md 6.4, 2026-12-09): the theme blue
+    /// whatever accent the system has, applied to every window with `.tint(DS.accent)`.
+    static let accent = tone(light: 0x3464C1, dark: 0x7DA2FF)
     /// Category hue: the system purple.
     static let violet = Color(nsColor: .systemPurple)
-    /// Filled primary controls: the system accent, flat.
-    static let accentGradient = LinearGradient(colors: [Color.accentColor, Color.accentColor], startPoint: .top, endPoint: .bottom)
-    /// The accent as a fill under white text: the system accent.
-    static let accentSolid = Color.accentColor
+    /// Filled primary controls: the theme blue, flat.
+    static let accentGradient = LinearGradient(colors: [accent, accent], startPoint: .top, endPoint: .bottom)
+    /// The theme blue as a fill under white text (2.1.8's): deeper in dark mode, where the text
+    /// blue is too light to carry white.
+    static let accentSolid = tone(light: 0x3262BF, dark: 0x4A72DE)
     /// A colour with its own light and dark tone (sRGB hex).
     private static func tone(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -160,12 +162,12 @@ enum DS {
     }
 
     /// Chart series in a fixed order: system colours (design-system.md 6.4).
-    static let series: [Color] = [Color.accentColor, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
+    static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Traffic is one thing in two directions: download in sapphire, upload in a lighter
     /// sapphire (labelled with its figure, so it may sit under 3:1).
     static let trafficDown = series[0]
     /// Upload beside download: the accent, lighter.
-    static let trafficUp = Color.accentColor.opacity(0.5)
+    static let trafficUp = accent.opacity(0.5)
 
     static let off = ink2
     /// A quiet inset fill: the system's.

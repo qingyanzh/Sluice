@@ -612,7 +612,7 @@ struct NodesView: View {
             .appHelp(failure)
         } else if total == 0 {
             ContentUnavailableView {
-                Label(L("暂无节点"), systemImage: "globe.asia.australia")
+                Label(L("暂无节点"), systemImage: "server.rack")
             } description: {
                 Text(L("添加订阅批量导入节点，或粘贴单个分享链接"))
             } actions: {
@@ -1237,7 +1237,7 @@ struct NodesPage: View {
 struct NodesPageSwitch: View {
     @AppStorage(NodesPage.sourcesKey) private var sources = false
     var body: some View {
-        GlassSegmented(options: [(false, "节点", "globe.asia.australia"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
+        GlassSegmented(options: [(false, "节点", "server.rack"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
     }
 }
 

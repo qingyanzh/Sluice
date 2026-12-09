@@ -177,16 +177,21 @@ public struct MenuBarImageCache {
     }
 }
 
-/// The system badge at a row's right edge, next to its submenu arrow (design-system.md 9.5:
-/// every current value and reading in the status menu): AppKit draws it, uncoloured.
+/// The value at a row's right edge (design-system.md 9.5). `text` and `newItems` are the system
+/// badge, uncoloured; `latency` is a node's reading on a soft verdict tint (`MenuLatencyBadge`,
+/// 2026-12-09), set in the row's title at a right tab stop so the row stays the system's own.
 public enum MenuRowBadge: Codable, Equatable, Sendable {
     case text(String)
     case newItems(Int)
+    /// The reading as written ("120 ms", "超时", "—", "正在测试…") and the milliseconds it is
+    /// coloured by (nil: no reading, or a test running).
+    case latency(String, Int?)
 
-    @MainActor var badge: NSMenuItemBadge {
+    @MainActor var badge: NSMenuItemBadge? {
         switch self {
         case .text(let text): NSMenuItemBadge(string: text)
         case .newItems(let count): .newItems(count: count)
+        case .latency: nil
         }
     }
 }
@@ -214,10 +219,20 @@ public class MenuRowItem: NSMenuItem {
         didSet { image = symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } }
     }
 
+    /// Where a latency badge ends, measured from the title's start (`MenuLatencyBadge.title`).
+    public static let latencyRightEdge: CGFloat = 212
+
     public var rowBadge: MenuRowBadge? {
         didSet {
             guard rowBadge != oldValue else { return }
             badge = rowBadge?.badge
+            if case .latency(let text, let milliseconds)? = rowBadge {
+                attributedTitle = MenuLatencyBadge.title(name, text: text, milliseconds: milliseconds, rightEdge: Self.latencyRightEdge)
+                setAccessibilityLabel(name + "，" + text)
+            } else if oldValue.map({ if case .latency = $0 { true } else { false } }) == true {
+                attributedTitle = nil
+                setAccessibilityLabel(nil)
+            }
             // An open submenu keeps each badge at the width it opened with and clips a longer one
             // ("—" to "正在测试…"); neither `itemChanged` nor a title change lays it out again.
             // Hiding and showing the row does, and keeps its highlight (VM, macOS 27).
@@ -270,6 +285,16 @@ public enum MenuPalette {
     public static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
     // Badge size and spacing, measured for two-digit and three-digit values (287 ms / 303 ms).
     // Keep these opaque badge fills stable across menu appearances.
+    // Soft verdict tints for node latencies (`MenuLatencyBadge`): a pale fill and a deep ink of
+    // one hue, opaque so the menu's glass does not muddy them; each pair reads above 4.5:1.
+    public static let softGood = dynamic(0xDDF2E3, 0x1F3B2A)
+    public static let softGoodInk = dynamic(0x1E6E39, 0x86D9A2)
+    public static let softMedium = dynamic(0xFCEBD2, 0x3D2F18)
+    public static let softMediumInk = dynamic(0x8F4E06, 0xF3B865)
+    public static let softPoor = dynamic(0xF9E0DE, 0x402424)
+    public static let softPoorInk = dynamic(0xA8281F, 0xF2918B)
+    public static let softNeutral = dynamic(0xE8E9EC, 0x3A3D42)
+    public static let softNeutralInk = dynamic(0x50545C, 0xC9CDD4)
     public static let latencyGood = dynamic(0x5DD600, 0x5DD600)
     public static let latencyMedium = dynamic(0xFFA100, 0xFFA100)
     public static let latencyPoor = dynamic(0xED5954, 0xD74F4B)
