@@ -1,9 +1,10 @@
 import SwiftUI
 
-// Buttons follow Apple's Liquid Glass (Human Interface Guidelines → Materials, Buttons): on
-// macOS 26 every push button is the system's own glass button, so its height, font, capsule
-// shape, glass, hover and press come from AppKit exactly as in Finder. Sluice sets only the
-// role (prominent, tinted words, icon) and the size class; it never redraws the glass.
+// Buttons follow Apple's Liquid Glass (Human Interface Guidelines → Materials, Buttons): glass
+// belongs to the control layer, so a toolbar item or a desktop card's button is the system's
+// glass button, and a button in content, rows and dialogs is the system's bordered push button
+// (2026-12-09). Either way height, font, shape, hover and press come from AppKit exactly as in
+// Finder. Sluice sets only the role (prominent, tinted words, icon) and the size class.
 //
 // Sizes are the system's control sizes (measured from AppKit on macOS 26): small 20 pt,
 // regular 24 pt, large 28 pt, extra large 36 pt (toolbar items, as Finder's); the title is
@@ -52,17 +53,46 @@ private struct SystemGlassButton: View {
     @Environment(\.onHero) private var onHero
     @Environment(\.isEnabled) private var enabled
 
+    @Environment(\.glassControls) private var glassControls
+
     var body: some View {
-        let button = Button(role: configuration.role) { configuration.trigger() } label: {
-            HStack(spacing: 4) {
-                configuration.label
-                if chevron {
-                    // A pull-down says it opens a menu, as the system's own pull-downs do.
-                    Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
+        // Glass only on the control layer (docs/design-system.md 0.3, 6.1, 2026-12-09): the window
+        // toolbar and what floats over content (desktop cards). In content, rows and dialogs a
+        // button is the system's bordered push button, so its look, press and inactive-window
+        // state are the system's own, as in System Settings and Finder.
+        if size == .toolbar || glassControls { glass } else { bordered }
+    }
+
+    private var label: some View {
+        HStack(spacing: 4) {
+            configuration.label
+            if chevron {
+                // A pull-down says it opens a menu, as the system's own pull-downs do.
+                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .modifier(TintedWords(on: role == .tinted && enabled))
+        }
+        .modifier(TintedWords(on: role == .tinted && enabled))
+    }
+
+    @ViewBuilder private var bordered: some View {
+        let button = Button(role: configuration.role) { configuration.trigger() } label: {
+            label.frame(maxWidth: fill ? .infinity : nil)
+        }
+        .controlSize(size.control)
+        .buttonBorderShape(circle ? .circle : .automatic)
+        if role == .prominent && !onHero {
+            button.buttonStyle(.borderedProminent).tint(DS.accentSolid)
+        } else {
+            // The windows' `.tint(DS.accent)` is for switches and selection; a bordered button
+            // keeps the system's neutral bezel.
+            button.buttonStyle(.bordered).tint(nil)
+        }
+    }
+
+    @ViewBuilder private var glass: some View {
+        let button = Button(role: configuration.role) { configuration.trigger() } label: {
+            label
             // The system's content box (16 pt, measured on macOS 26): the style adds its own
             // margins per size, so a title set in a smaller font or a 12 pt symbol still gives
             // a button of the system's height, and an icon-only one a true circle.
@@ -83,6 +113,16 @@ private struct SystemGlassButton: View {
             // this every secondary button would turn into an accent lens.
             button.buttonStyle(.glass).tint(nil)
         }
+    }
+}
+
+private struct GlassControlsKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Controls on the glass layer (desktop cards floating over other windows): buttons and
+    /// menus stay the system's Liquid Glass. Everywhere else in content they are bordered.
+    var glassControls: Bool {
+        get { self[GlassControlsKey.self] }
+        set { self[GlassControlsKey.self] = newValue }
     }
 }
 
@@ -138,20 +178,28 @@ private struct SystemGlassMenu: ViewModifier {
     let role: GlassButtonRole
     var toolbar = false
     @Environment(\.isEnabled) private var enabled
-    func body(content: Content) -> some View {
-        let glass: Glass = role == .prominent ? .regular.tint(DS.accentSolid).interactive() : .regular.interactive()
-        content
-            .menuStyle(.borderlessButton).menuIndicator(.visible)
-            .font(.body)
-            .foregroundStyle(role == .prominent ? AnyShapeStyle(Color.white) : role == .tinted && enabled ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
-            // A borderless menu draws its title in the inherited tint (the windows' accent): the
-            // title takes the role's colour instead, as the glass buttons beside it.
-            .tint(role == .prominent ? Color.white : role == .tinted ? DS.accent : DS.ink)
-            .frame(minHeight: GlassButtonSize.content)
-            .padding(.horizontal, 12).padding(.vertical, toolbar ? (DS.toolbarControlHeight - GlassButtonSize.content) / 2 : 4)
-            .glassEffect(enabled ? glass : .regular, in: Capsule())
-            .opacity(enabled ? 1 : 0.5)
-            .fixedSize()
+    @Environment(\.glassControls) private var glassControls
+    @ViewBuilder func body(content: Content) -> some View {
+        if toolbar || glassControls {
+            let glass: Glass = role == .prominent ? .regular.tint(DS.accentSolid).interactive() : .regular.interactive()
+            content
+                .menuStyle(.borderlessButton).menuIndicator(.visible)
+                .font(.body)
+                .foregroundStyle(role == .prominent ? AnyShapeStyle(Color.white) : role == .tinted && enabled ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
+                // A borderless menu draws its title in the inherited tint (the windows' accent): the
+                // title takes the role's colour instead, as the glass buttons beside it.
+                .tint(role == .prominent ? Color.white : role == .tinted ? DS.accent : DS.ink)
+                .frame(minHeight: GlassButtonSize.content)
+                .padding(.horizontal, 12).padding(.vertical, toolbar ? (DS.toolbarControlHeight - GlassButtonSize.content) / 2 : 4)
+                .glassEffect(enabled ? glass : .regular, in: Capsule())
+                .opacity(enabled ? 1 : 0.5)
+                .fixedSize()
+        } else if role == .prominent {
+            // In content: the system's pull-down button, bordered like the buttons beside it.
+            content.menuStyle(.button).buttonStyle(.borderedProminent).tint(DS.accentSolid).menuIndicator(.visible).fixedSize()
+        } else {
+            content.menuStyle(.button).buttonStyle(.bordered).tint(nil).menuIndicator(.visible).fixedSize()
+        }
     }
 }
 
@@ -182,4 +230,17 @@ struct ControlShape: InsettableShape {
         Capsule(style: .continuous).inset(by: inset).path(in: rect)
     }
     func inset(by amount: CGFloat) -> ControlShape { ControlShape(inset: inset + amount) }
+}
+
+/// The default for every button that names no style of its own (set on each window's root,
+/// `themeRoot`): the system's automatic button, as it would be, with the system's neutral bezel and
+/// words. The windows tint everything with the theme blue for switches and selection (6.4), and
+/// macOS 26 tints a plain button and a pop-up with it too: blue words on a blue-washed bezel
+/// (seen on 重新检测 and 打开引导, 2026-12-09).
+struct NeutralButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(role: configuration.role) { configuration.trigger() } label: { configuration.label }
+            .buttonStyle(.automatic)
+            .tint(nil)
+    }
 }

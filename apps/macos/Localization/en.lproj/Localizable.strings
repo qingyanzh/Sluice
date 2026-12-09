@@ -3678,7 +3678,7 @@
 "在面板里列出这个主机被拒绝或失败的请求" = "List this host's refused or failed requests in the dashboard";
 "只看被拒绝或失败的请求" = "Only refused or failed requests";
 "在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R" = "Requests, DNS, clients, traffic and the log in a window of their own  ⌥⌘R";
-"最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按策略的流量或内核日志" = "Recent requests, open connections, the DNS cache, clients by source, traffic by policy, or the core's log";
+"最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按应用的流量或内核日志" = "Recent requests, open connections, the DNS cache, clients by source, traffic by app, or the core's log";
 "查看命中的请求" = "Show Matching Requests";
 "请求、DNS、客户端、流量与日志，单独的窗口" = "Requests, DNS, clients, traffic and the log, in a window of their own";
 
@@ -4031,3 +4031,16 @@
 "默认线路" = "Default Route";
 "%lld 个未安装" = "%lld not installed";
 "%lld 个 · 未测速" = "%lld · not tested";
+"其他 %lld 项" = "%lld others";
+"内核运行后按应用统计流量：用了多少、经哪个出口、来自哪个订阅" = "Once the core runs, traffic is counted by app: how much, through which exit, from which subscription";
+"内核运行后显示本次运行的流量与去向" = "Once the core runs, this session's traffic and where it went appear here";
+"应用、出口或订阅" = "App, exit or subscription";
+"应用联网后会按应用显示在这里" = "Apps appear here once they go online";
+"当前速率" = "Current Rate";
+"换个应用、出口或订阅，或清除筛选查看全部" = "Try another app, exit or subscription, or clear the filter to see all";
+"没有匹配的应用" = "No Matching Apps";
+"流量来源" = "Traffic From";
+"还没有流量" = "No Traffic Yet";
+"按最近 %lld 条请求统计" = "Counted from the last %lld requests";
+"本次流量" = "This Session's Traffic";
+"按应用查看" = "By App";

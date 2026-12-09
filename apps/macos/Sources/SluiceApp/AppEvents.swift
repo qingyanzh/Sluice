@@ -466,7 +466,7 @@ struct NoticeStrip: View {
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                    .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
+                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
             }
         }
         .padding(.horizontal, 12).frame(height: DS.toolbarControlHeight)

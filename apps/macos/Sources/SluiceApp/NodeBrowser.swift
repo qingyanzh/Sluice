@@ -1327,7 +1327,7 @@ struct SubscriptionInspector: View {
                             Text(verbatim: L("剩余 \(DisplayFormat.percent(1 - fraction, rounding: .down))")).font(DS.body).monospacedDigit()
                                 .foregroundStyle((1 - fraction) * 100 < DS.quotaLow ? Verdict.problem.color : DS.ink2)
                         }
-                        ProgressView(value: fraction).tint(DS.quotaTint(remaining: (1 - fraction) * 100))
+                        QuotaBar(remaining: (1 - fraction) * 100, fillsUsed: true)
                     }
                     .padding(.vertical, 4)
                 }

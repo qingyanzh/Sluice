@@ -212,7 +212,7 @@ struct PolicyView: View {
             Picker("出站模式", selection: Binding(get: { mode }, set: { core.setMode($0.rawValue) })) {
                 ForEach(OutboundMode.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
             }
-            .pickerStyle(.menu).labelsHidden().fixedSize()
+            .pickerStyle(.menu).tint(nil).labelsHidden().fixedSize()
             // Neutral like every control (6.1 2): the window's accent would tint the pop-up.
             .tint(Color(nsColor: .labelColor))
             .disabled(!running || !core.canChangeRouting)

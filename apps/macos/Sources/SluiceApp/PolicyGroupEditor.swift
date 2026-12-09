@@ -581,7 +581,7 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(DS.footnote)
                         Text("整个订阅 · \(item)").font(DS.footnote)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                            .buttonStyle(InlineIconStyle()).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     // A chip names what is included: text colour, not the accent (6.4).

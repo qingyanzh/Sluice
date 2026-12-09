@@ -218,7 +218,7 @@ struct PublicExitSection: View {
                 HStack(spacing: 4) {
                     Text(verbatim: ip).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Button { copyText(ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote) }
-                        .buttonStyle(InlineIconStyle()).actionHelp("拷贝", detail: ip)
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: ip)
                 }
             } else {
                 Text(verbatim: error != nil ? L("无") : loading ? L("检测中") : DisplayFormat.none).foregroundStyle(DS.ink3)
@@ -270,7 +270,7 @@ struct ExitInspector: View {
         // "AI › 美国 02 · Hysteria2": the group and the node as the card names it (no second flag).
         let route = [exit.group.map { "\($0) › \(Self.withoutFlag(ExitFlowCard.title(exit)))" }, node?.kind].compactMap { $0 }.joined(separator: " · ")
         Section {
-            InspectorHeader(flag: ExitFlowCard.flag(exit), title: ExitFlowCard.title(exit), detail: route, tag: ExitFlowCard.tag(exit))
+            InspectorHeader(flag: ExitFlowCard.flag(exit), symbol: ExitFlowCard.symbol(exit), title: ExitFlowCard.title(exit), detail: route, tag: ExitFlowCard.tag(exit))
             HStack(spacing: 8) {
                 InspectorFigure(label: L("延迟"), value: latency.map { $0 >= 0 ? DisplayFormat.latency(milliseconds: $0) : L("超时") } ?? DisplayFormat.none,
                                 verdict: Verdict.latency(latency)?.verdict)
@@ -647,7 +647,7 @@ struct AppExitShareRow: View {
                 Text(verbatim: total > 0 ? DisplayFormat.percent(fraction, rounding: .down) : DisplayFormat.none)
                     .monospacedDigit().foregroundStyle(DS.ink2)
             }
-            ProgressView(value: fraction).controlSize(.small)
+            ShareBar(fraction: fraction).accessibilityHidden(true)
         }
     }
 }

@@ -205,6 +205,10 @@ final class RichPageSnapshotTests: XCTestCase {
     @MainActor func testNodesPageInTheRealWindow() throws {
         guard let folder = ProcessInfo.processInfo.environment["SLUICE_REVIEW_WINDOW"].map({ URL(fileURLWithPath: $0) }) else { return }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // The app's own scroll bars (`applicationWillFinishLaunching`): thin overlay ones, whatever
+        // the system setting; the test host would otherwise draw the thick column a mouse brings.
+        UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        defer { UserDefaults.standard.removeObject(forKey: "AppleShowScrollBars") }
         let (core, defaults, cleanup) = try Self.fixture()
         defer { cleanup() }
         let appearance = NSApplication.shared.appearance
@@ -235,6 +239,19 @@ final class RichPageSnapshotTests: XCTestCase {
                         conn(5, "YouTube", "媒体", "🇯🇵 日本 03", 820_000), conn(6, "WeChat", "DIRECT", "DIRECT", 240_000),
                         conn(7, "Slack", "Proxy", "🇭🇰 香港 01", 90_000), conn(8, "Mail", "Proxy", "🇭🇰 香港 01", 40_000)]
             core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(("[" + list.joined(separator: ",") + "]").utf8))
+            // The requests the core keeps, for the panel's traffic table: the open ones above plus
+            // some that ended, with their bytes.
+            func request(_ id: Int, _ app: String, _ policy: String, _ out: String, _ down: Int, open: Bool = false) -> String {
+                let end = open ? "" : #","end_ms":1800000060000"#
+                let rate = open ? #","rate_up":\#(down / 4000),"rate_down":\#(down / 100)"# : ""
+                return #"{"id":\#(id),"time_ms":1800000000000\#(end),"network":"tcp","target":"example.com:443","policy":"\#(policy)","rule":"MATCH","outbound":"\#(out)","process":"\#(app)","up":\#(down / 30),"down":\#(down)\#(rate)}"#
+            }
+            let requests = [request(11, "Google Chrome", "Proxy", "🇭🇰 香港 01", 1_840_000_000, open: true), request(12, "Google Chrome", "AI", "🇺🇸 美国 02", 96_000_000, open: true),
+                            request(13, "ChatGPT", "AI", "🇺🇸 美国 02", 420_000_000, open: true), request(14, "Claude", "AI", "🇺🇸 美国 02", 233_000_000),
+                            request(15, "YouTube", "媒体", "🇯🇵 日本 03", 3_100_000_000, open: true), request(16, "WeChat", "DIRECT", "DIRECT", 512_000_000),
+                            request(17, "Slack", "Proxy", "🇭🇰 香港 01", 38_000_000), request(18, "Mail", "Proxy", "🇭🇰 香港 01", 12_400_000),
+                            request(19, "Google Chrome", "DIRECT", "DIRECT", 310_000_000), request(20, "Gemini", "AI", "REJECT", 0)]
+            core.connections = try JSONDecoder().decode([Connection].self, from: Data(("[" + requests.joined(separator: ",") + "]").utf8))
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             let guardJSON = #"{"strict":false,"recheck":300,"real":[],"guards":[{"name":"chatgpt","policy":"AI","expect":["198.51.100.0/24"],"blocked":1,"nodes":[{"node":"🇺🇸 美国 02","state":"ok","allowed":true,"ips":["198.51.100.24"],"checked_ms":\#(now)}],"recent":[{"time_ms":\#(now - 60_000),"target":"gemini.google.com:443","node":"🇺🇸 美国 02","ips":[],"reason":"the exit of 🇺🇸 美国 02 is not checked yet","process":"Gemini"}]}]}"#
             // Fixed answers for everything the inspector reads, never this Mac's network.
@@ -280,7 +297,12 @@ final class RichPageSnapshotTests: XCTestCase {
         // One window for every shot, its size and appearance changed between them: a second window
         // would join the first one's toolbar family (one identifier), which AppKit keeps in step
         // and which throws when their items differ.
-        let controller = NSHostingController(rootView: MainView().themeRoot().defaultAppStorage(defaults).environment(core)
+        // SLUICE_REVIEW_PANEL=<view>: the panel window on that view (`recent`, `active`, `dns`,
+        // `clients`, `traffic`, `logs`) instead of the main window.
+        let panelView = ProcessInfo.processInfo.environment["SLUICE_REVIEW_PANEL"].flatMap(RequestsViewKind.init(rawValue:))
+        if let panelView { defaults.set(panelView.rawValue, forKey: RequestsViewKind.storageKey) }
+        let root = panelView == nil ? AnyView(MainView().themeRoot()) : AnyView(PanelWindow().foregroundStyle(DS.ink))
+        let controller = NSHostingController(rootView: root.defaultAppStorage(defaults).environment(core)
             .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
@@ -304,6 +326,36 @@ final class RichPageSnapshotTests: XCTestCase {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        // SLUICE_REVIEW_SIDEBAR_FOCUS: keyboard focus in the sidebar, for its emphasised (blue) selection.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SIDEBAR_FOCUS"] != nil {
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            if let sidebar = (window.contentView.map(views) ?? []).compactMap({ $0 as? NSTableView })
+                .min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }) {
+                window.makeFirstResponder(sidebar)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            }
+        }
+        // SLUICE_REVIEW_SWITCH: switch between the ⌘1–⌘5 pages twice and print how long each switch
+        // takes to lay out and draw (a debug build: compare runs, not absolute numbers).
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH"] != nil {
+            let order: [Pane] = [.policy, .nodes, .rule, .egressGuard, .activity]
+            for round in 1...(ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH"].flatMap(Int.init) ?? 2) {
+                for pane in order {
+                    let start = CACurrentMediaTime()
+                    core.requestedPane = pane
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+                    let update = CACurrentMediaTime()
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    let layout = CACurrentMediaTime()
+                    window.displayIfNeeded()
+                    let end = CACurrentMediaTime()
+                    print("SWITCH", round, pane.rawValue, Int((end - start) * 1000), "ms: update", Int((update - start) * 1000),
+                          "layout", Int((layout - update) * 1000), "draw", Int((end - layout) * 1000))
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+                }
+            }
+            return
+        }
         // SLUICE_REVIEW_SELECT=<row>: select that row, as a click would, to show what follows
         // (a subscription's inspector).
         if let index = ProcessInfo.processInfo.environment["SLUICE_REVIEW_SELECT"].flatMap(Int.init) {
@@ -396,7 +448,7 @@ final class RichPageSnapshotTests: XCTestCase {
             }
         }
         for dark in [false, true] {
-            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            NSApplication.shared.appearance = nil  // as the app: on the window only (ThemeRoot)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             defaults.set(dark ? "dark" : "light", forKey: "appearance")
             for width in [1300.0, 900.0] {
@@ -429,9 +481,11 @@ final class RichPageSnapshotTests: XCTestCase {
         }
         // SLUICE_REVIEW_HOLD=<seconds>: leave the window on screen, light and wide, to be used by hand.
         if let hold = ProcessInfo.processInfo.environment["SLUICE_REVIEW_HOLD"].flatMap(Double.init) {
-            NSApplication.shared.appearance = NSAppearance(named: .aqua)
-            window.appearance = NSAppearance(named: .aqua)
-            defaults.set("light", forKey: "appearance")
+            NSApplication.shared.appearance = nil
+            // SLUICE_REVIEW_APPEARANCE=system: the appearance left to the system, as 跟随系统.
+            let system = ProcessInfo.processInfo.environment["SLUICE_REVIEW_APPEARANCE"] == "system"
+            window.appearance = system ? nil : NSAppearance(named: .aqua)
+            defaults.set(system ? "system" : "light", forKey: "appearance")
             place(width: 1300)
             // A test process runs no application event loop: hand the mouse and keyboard events to
             // the window ourselves, so its controls work.
@@ -446,3 +500,4 @@ final class RichPageSnapshotTests: XCTestCase {
         }
     }
 }
+

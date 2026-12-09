@@ -209,7 +209,7 @@ struct MenuBarSettingsCard: View {
                 Picker("菜单栏显示", selection: $displayMode) {
                     ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.menu).labelsHidden().fixedSize()
+                .pickerStyle(.menu).tint(nil).labelsHidden().fixedSize()
             }
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
                 Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
@@ -529,7 +529,7 @@ struct AppearancePicker: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(PressableStyle())
+                .buttonStyle(.plain)
                 .accessibilityLabel(L(item.title))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }

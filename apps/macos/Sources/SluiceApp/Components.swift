@@ -368,7 +368,7 @@ struct SearchField: View {
                 .onExitCommand { text = ""; focused = false }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                    .buttonStyle(InlineIconStyle()).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
+                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
             }
         }
         .background {
@@ -395,19 +395,14 @@ struct QuietTextField: View {
     }
 }
 
-/// Segmented control: the system's segmented control on macOS 26; before that a glass track
-/// whose selected segment is a thumb that slides between options.
+/// Segmented control: the system's segmented control, its own track, thumb and motion.
 struct GlassSegmented<T: Hashable>: View {
     let options: [(T, String, String?)]
     @Binding var selection: T
-    @Environment(\.onCard) private var onCard
-    @Environment(\.onHero) private var onHero
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovered: T?
     var body: some View {
         // The system's segmented control (HIG → Segmented controls): its own glass track,
         // grey selection, height and 13 pt title, as Finder's view switcher.
-        Picker("", selection: $selection.animation(DS.slide)) {
+        Picker("", selection: $selection) {
             ForEach(options, id: \.0) { value, title, icon in
                 if let icon { Label(title, systemImage: icon).tag(value) } else { Text(title).tag(value) }
             }
@@ -417,55 +412,6 @@ struct GlassSegmented<T: Hashable>: View {
         // fills it with the accent (the window's tint, or the system's; `.tint(nil)` keeps
         // it), which the design rules out (docs/design-system.md 6.4). Checked on macOS 27.
         .tint(Color(nsColor: .controlColor))
-    }
-
-    private var legacy: some View {
-        let index = options.firstIndex { $0.0 == selection } ?? 0
-        let thumbShape = RoundedRectangle(cornerRadius: DS.controlRadius - 2, style: .continuous)
-        return HStack(spacing: 2) {
-            ForEach(options, id: \.0) { value, title, icon in
-                let on = value == selection
-                // An unchosen segment answers the pointer with a faint well, so it reads as one
-                // that can be picked; the chosen one already sits on the thumb.
-                let pointed = enabled && !on && hovered == value
-                Button { withAnimation(DS.slide) { selection = value } } label: {
-                    HStack(spacing: 4) {
-                        if let icon { Image(systemName: icon).font(DS.footnote).fontWeight(.semibold) }
-                        Text(title)
-                    }
-                    .font((on ? DS.bodyStrong : DS.body))
-                    // On a hero card: white words, the chosen one dark on a white thumb.
-                    .foregroundStyle(onHero ? (on ? Color(red: 0.30, green: 0.20, blue: 0.75) : Color.white) : (on ? DS.accent : DS.ink))
-                    .frame(maxWidth: .infinity).frame(height: DS.legacyControlHeight - 4)
-                    .background(Color.primary.opacity(pointed ? 0.05 : 0), in: thumbShape)
-                    .contentShape(thumbShape)
-                }
-                .buttonStyle(PressableStyle())
-                .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovered = inside ? value : (hovered == value ? nil : hovered) } }
-            }
-        }
-        // Disabled reads as disabled: the words fade and the chosen one loses its accent, so a
-        // control that cannot be used right now never looks like one that ignores the click.
-        .saturation(enabled ? 1 : 0)
-        .opacity(enabled ? 1 : 0.5)
-        // One thumb under every segment, moved by its offset: it slides the same way in both
-        // directions, at the same pace, whichever segment is picked (or set from outside).
-        .background(alignment: .leading) {
-            GeometryReader { geo in
-                let count = CGFloat(max(options.count, 1))
-                let width = (geo.size.width - 2 * (count - 1)) / count
-                // The selection lifts out of the track: white with a soft shadow.
-                Color.clear.wellSurface(onHero ? Color.white.opacity(0.95) : DS.selectionFill(onCard: onCard), in: thumbShape)
-                    .shadow(color: .black.opacity(0.10), radius: 2, y: 0.5)
-                    .glassSurface(thumbShape, clear: true)
-                    .frame(width: width, height: geo.size.height)
-                    .offset(x: CGFloat(index) * (width + 2))
-                    .animation(DS.slide, value: index)
-            }
-        }
-        .padding(2)
-        // The track is the context's glass control surface; the white thumb lifts out of it.
-        .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
     }
 }
 
@@ -537,11 +483,12 @@ extension View {
 
     /// An inline text action (Expand, Copy body): plain caption text in the accent colour, or in
     /// faint ink for a destructive or dismissive one (Clear all, Skip this version).
+    @ViewBuilder
     func inlineLink(faint: Bool = false) -> some View {
-        buttonStyle(InlineLinkStyle(faint: faint)).font(DS.footnote)
+        // The system's link button (accent words, hand pointer) or, faint, its borderless button.
+        if faint { buttonStyle(.borderless).foregroundStyle(DS.ink2).font(DS.footnote) } else { buttonStyle(.link).font(DS.footnote) }
     }
 
-    /// A row's icon-only pull-down (the "…" menu): a bare symbol with glass on hover (`MoreIconStyle`).
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
     /// says it opens a choice (hidden for an actions menu such as 更多).
     func toolbarMenu(indicator: Bool = true) -> some View {
@@ -549,7 +496,8 @@ extension View {
     }
 
     func roundMenu() -> some View {
-        menuStyle(.button).buttonStyle(MoreIconStyle()).menuIndicator(.hidden).fixedSize()
+        // The system's borderless pull-down: a bare symbol, as a row's "…" menu in Finder.
+        menuStyle(.button).buttonStyle(.borderless).foregroundStyle(DS.ink2).tint(DS.ink2).menuIndicator(.hidden).fixedSize()
     }
 
     /// A popover on the sheet surface instead of the system's frosted material, so lists and
@@ -728,36 +676,6 @@ extension View {
 extension View {
     func card() -> some View { modifier(CardModifier()) }
 }
-
-/// A page fades and rises a few points into place when it opens.
-struct PaneAppear: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-    func body(content: Content) -> some View {
-        // A page fades in; its cards add the only movement (Entrance).
-        content
-            .opacity(shown || reduceMotion ? 1 : 0)
-            .onAppear { withAnimation(.easeOut(duration: 0.18)) { shown = true } }
-    }
-}
-
-/// Content rises into place when a pane opens, each piece a beat after the last.
-struct Entrance: ViewModifier {
-    let index: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shown = false
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown || reduceMotion ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 6)
-            .onAppear { withAnimation(DS.entrance.delay(Double(min(index, 6)) * 0.035)) { shown = true } }
-    }
-}
-
-extension View {
-    func entrance(_ index: Int) -> some View { modifier(Entrance(index: index)) }
-}
-
 
 /// Card caption with a tinted symbol, e.g. "↑ 上传".
 struct CardTitle: View {
@@ -951,10 +869,13 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var active
     @Environment(\.windowToolbarID) private var toolbarID
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content
-                .toolbar(id: toolbarID) {
+    func body(content: Content) -> some View {
+        // One branch whatever `active` is: an if/else here gave the page a new identity each time
+        // it was shown or hidden, so a page kept alive (`MainView.keptAlive`, the panel's views)
+        // was rebuilt from scratch on every switch anyway. A hidden page adds no items.
+        content
+            .toolbar(id: toolbarID) {
+                if active {
                     ToolbarSpacer(.flexible)
                     // Each `PageItem` brings the gap after it.
                     items
@@ -963,10 +884,8 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
                     // AppKit exception.
                     WindowToolbarTail(core: core, owner: "page", takeover: false)
                 }
-                .preference(key: PageOwnsToolbar.self, value: true)
-        } else {
-            content
-        }
+            }
+            .preference(key: PageOwnsToolbar.self, value: active)
     }
 }
 
@@ -1216,8 +1135,9 @@ struct SystemProxyToolbarSwitch: View {
 }
 
 /// A takeover switch in the activity page's toolbar, as the released 2.1.8 drew it
-/// (design-system.md 3.2, 2026-12-09): the toolbar's own capsule, never filled; on, its icon and
-/// name take the theme blue, the warning colour when it is on but not doing its job.
+/// (design-system.md 3.2, 2026-12-09): the toolbar's own capsule, never filled; on, its icon,
+/// name and the state dot after it take the theme blue, the warning colour when it is on but not
+/// doing its job; off, the dot is grey.
 struct TakeoverToolbarButton: View {
     let title: String
     let icon: String
@@ -1228,7 +1148,14 @@ struct TakeoverToolbarButton: View {
         Button(action: action) {
             // The name inside the capsule, not a `Label`: the toolbar would print a label's title
             // again under the item when it shows text.
-            HStack(spacing: 8) { Image(systemName: icon); Text(LocalizedStringKey(title)) }
+            HStack(spacing: 8) {
+                Image(systemName: icon); Text(LocalizedStringKey(title))
+                // 2.1.8's state dot after the name (user, 2026-12-09): blue on, grey off, the
+                // warning colour when on but not doing its job; the words alone read too faint.
+                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink3.opacity(0.5)))
+                    .frame(width: 6, height: 6).frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+            }
                 // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)

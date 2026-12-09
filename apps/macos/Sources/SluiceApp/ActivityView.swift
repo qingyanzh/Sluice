@@ -37,7 +37,7 @@ struct ActivityView: View {
         let running = core.state == .running
         ActivityColumns(events: core.events, pane: $pane, nodesIntent: $nodesIntent,
                         failing: running ? ActivityFacts.failingTargets(core.connections, now: Date()) : [],
-                        connections: core.activeConnections, history: core.rateHistory, stats: core.stats,
+                        connections: core.activeConnections, stats: core.stats,
                         selection: $selection, inspection: inspection)
         .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }
         // The exit flow reads live per-connection speeds: without this the core was never asked
@@ -47,7 +47,7 @@ struct ActivityView: View {
 }
 
 /// The page's layout (`design-system.md` 7.4, 2026-12-09): the status band, the exit flow, and a
-/// row of three facts (this Mac's network, the subscriptions, the last minute), cards on the
+/// row of three facts (this Mac's network, the subscriptions, this run's traffic), cards on the
 /// window's background; details are in the window's inspector.
 struct ActivityColumns: View {
     @Environment(Core.self) private var core
@@ -56,8 +56,6 @@ struct ActivityColumns: View {
     @Binding var nodesIntent: NodesIntent?
     let failing: [ActivityFacts.FailingTarget]
     let connections: [ActiveConnection]
-
-    let history: [TrafficRatePoint]
     let stats: TrafficStats?
     @Binding var selection: ActivitySelection?
     let inspection: ActivityInspection
@@ -71,7 +69,7 @@ struct ActivityColumns: View {
                 ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: failing, part: .card,
                                    readings: readings)
                 ActivityExitFlowSection(connections: connections, selection: $selection, inspection: inspection)
-                ActivityGlanceRow(history: history, stats: stats)
+                ActivityGlanceRow(stats: stats)
             }
             .padding(20)
             .frame(maxWidth: 1320)

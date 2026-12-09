@@ -221,9 +221,12 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// A system sidebar label: the list owns its text, hover and selection. The icon is the released
-/// 2.1.8's (design-system.md 3.1, 2026-12-09): a 13 pt symbol in quiet ink, the theme blue on the
-/// page shown (filled in dark mode), not the system's accent on every row.
+/// A system sidebar label: the list owns its text, hover, selection and the icon's colour. The
+/// icon is the released 2.1.8's (design-system.md 3.1, 2026-12-09): a 13 pt symbol, grey on other
+/// rows, the theme blue on the page shown (filled in dark mode), not the system's accent on every
+/// row. The colour is the list's own item tint, never a foreground style of ours: the system then
+/// turns the icon white with the title on its focused (blue) selection. An explicit foreground
+/// style, and `backgroundProminence`, which the macOS sidebar does not set, left it blue on blue.
 struct SidebarRow: View {
     let icon: String
     let title: String
@@ -237,8 +240,8 @@ struct SidebarRow: View {
                 .symbolVariant(selected && scheme == .dark ? .fill : .none)
                 // The sidebar draws its icons a size up; as large as the title here (2.1.8's 13 pt).
                 .font(DS.body).imageScale(.medium)
-                .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink.opacity(0.72)))
         }
+        .listItemTint(selected ? .fixed(DS.accent) : .monochrome)
     }
 }
 
@@ -377,9 +380,10 @@ struct MainView: View {
                         page(current)
                             .id(current)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            // No transition: SwiftUI keeps a removed page on screen for the whole
-                            // animation, so two pages would overlap. The new page fades itself in.
-                            .modifier(PaneAppear())
+                            // No transition and no fade: the page is swapped at once, as the
+                            // system's split views (System Settings, Finder) do and as the page
+                            // kept alive above already was; one page fading and another not read
+                            // as two kinds of switch (user, 2026-12-09).
                     }
                 }
                 .onChange(of: current, initial: true) {
