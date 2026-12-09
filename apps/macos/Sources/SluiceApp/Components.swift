@@ -22,10 +22,10 @@ extension Core.State {
     /// The state colour grammar applied to the core: green running, orange starting, grey stopped, red failed.
     var tone: Color {
         switch self {
-        case .running: DS.ok
-        case .starting: DS.warn
+        case .running: Verdict.ok.color
+        case .starting: Verdict.checking.color
         case .stopped: DS.off
-        case .failed: DS.fail
+        case .failed: Verdict.problem.color
         }
     }
 }
@@ -53,7 +53,7 @@ struct StateOrb: View {
     private var lit: Bool { tone != DS.off && tone != DS.ink3 }
     /// The lens colour. Amber text is deepened for contrast and goes muddy as a fill; the fill
     /// takes its brighter step.
-    private var lens: Color { tone == DS.warn ? DS.warnFill : tone }
+    private var lens: Color { tone }
 
     var body: some View {
         ZStack {
@@ -146,7 +146,7 @@ struct IconTile: View {
     var on = false
     var size: CGFloat = 30
     /// Fill when on; the accent unless the tile marks a warning or an error.
-    var tone: Color = DS.accentSolid
+    var tone: Color = DS.ink2
     /// A category hue for the resting tile: a light wash behind a symbol in that hue.
     var tint: Color?
     var body: some View {
@@ -189,7 +189,7 @@ struct TogglePill: View {
 
     var body: some View {
         // On is the accent, like every switch; green is kept for checks that passed.
-        let tone: Color = warning ? DS.warn : on ? DS.accent : DS.ink2
+        let tone: Color = warning ? Verdict.attention.color : on ? DS.accent : DS.ink2
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
@@ -221,17 +221,6 @@ private struct PillStyle: ViewModifier {
     }
 }
 
-struct EnhancedModePill: View {
-    @Environment(Core.self) var core
-    var body: some View {
-        TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn, toolbar: true) {
-            core.requestEnhancedMode(!core.displayedEnhancedModeOn)
-        }
-        .disabled(!core.canRequestTakeover)
-        .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
-    }
-}
-
 struct AnyButtonStyle: ButtonStyle {
     private let make: (Configuration) -> AnyView
     init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
@@ -244,9 +233,9 @@ func latencyStyle(_ latency: Int?) -> (String, Color) {
     let color: Color
     switch LatencyClassification(milliseconds: latency) {
     case .untested: color = DS.ink3
-    case .good: color = DS.ok
-    case .ok: color = DS.warn
-    case .slow, .timeout: color = DS.fail
+    case .good: color = Verdict.ok.color
+    case .ok: color = Verdict.attention.color
+    case .slow, .timeout: color = Verdict.problem.color
     }
     return (latencyText(latency), color)
 }
@@ -267,7 +256,7 @@ struct LatencyBadge: View {
                 // The dot carries the state; the figure stays in text colour so a long list of
                 // ordinary latencies reads calm. Only a failure turns the words red.
                 Text(untested ? "—" : text).font(DS.footnote.monospacedDigit())
-                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? DS.fail : DS.ink2)
+                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? Verdict.problem.color : DS.ink2)
                     .liveFigure(Double(latency ?? -1))
             }
         }
@@ -319,56 +308,11 @@ struct TestAllLatencyButton: View {
 }
 
 
-/// Solid page colour: a quiet off-white in light mode, deep graphite in dark mode.
-/// The window background: the page colour lit by two very soft glows, so glass surfaces
-/// have something to refract and the layers read apart. Static, so it costs nothing to draw.
+/// A system background for standalone previews and surfaces without a system container.
+/// Main windows, sheets and their safe areas keep the backgrounds supplied by AppKit.
 struct Backdrop: View {
-    /// The window's background, the system's own colour (`windowBackgroundColor`): opaque, so
-    /// nothing of the desktop shows through the transparent window, and no tint or glow of our own.
-    var body: some View {
-        Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
-    }
+    var body: some View { Color(nsColor: .windowBackgroundColor) }
 }
-
-/// Configures its window's glass (opacity, background) the moment it joins it. Scroll views keep
-/// the scroller style the system gives them (System Settings → Appearance → Show scroll bars, and
-/// whether a mouse is attached): forcing overlay scrollers fought AppKit, which sets the system's
-/// style back on every update, so tables changed width by a scroller on each click and the
-/// selection's right end jumped (measured in the real window, 2026-12-08).
-final class WindowGlassHost: NSView {
-    var vivid = true
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        // Before the window is first drawn, so it never flashes the system's opaque background.
-        if let window { Self.configure(window, vivid: vivid) }
-    }
-    static func configure(_ window: NSWindow, vivid: Bool) {
-        // A sheet's frame draws the system's opaque sheet frost under its content; hide it so
-        // the sheet's own glass (see SheetSurface) is what shows.
-        if vivid, window.isSheet, let frame = window.contentView?.superview {
-            for case let effect as NSVisualEffectView in frame.subviews { effect.isHidden = true }
-        }
-        if window.isOpaque == vivid { window.isOpaque = !vivid }
-        let background: NSColor = vivid ? .clear : .windowBackgroundColor
-        if window.backgroundColor != background { window.backgroundColor = background }
-    }
-}
-
-/// Makes the hosting window transparent for the vivid glass style, opaque otherwise.
-struct WindowGlass: NSViewRepresentable {
-    var vivid: Bool
-    func makeNSView(context: Context) -> WindowGlassHost {
-        let host = WindowGlassHost(); host.vivid = vivid; return host
-    }
-    func updateNSView(_ view: WindowGlassHost, context: Context) {
-        view.vivid = vivid
-        if let window = view.window { WindowGlassHost.configure(window, vivid: vivid) }
-    }
-}
-
-
-
-
 
 /// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
 /// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
@@ -419,7 +363,7 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
             // The field's own prompt, not a label drawn over it: an input method composing text
             // (pinyin) has not committed any yet, and a drawn label stayed under the composition.
-            QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused).textFieldStyle(.plain)
+            QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused).textFieldStyle(.roundedBorder)
                 .lineLimit(1).accessibilityLabel(L(prompt))
                 .onExitCommand { text = ""; focused = false }
             if !text.isEmpty {
@@ -431,65 +375,24 @@ struct SearchField: View {
             Button("") { focused = true }.keyboardShortcut("f").hidden().accessibilityHidden(true)
         }
         .font(.body) // the system field font, 13 pt
-        .padding(.horizontal, 12)
         .frame(width: width, height: height)
         .frame(maxWidth: width == nil ? .infinity : nil)
-        // The glass sits behind the field, not around it: text rendered inside a glass effect
-        // takes on its vibrancy and reads soft; drawn on top it stays sharp.
-        .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
-        // While it filters, a ring says the list is narrowed.
-        .overlay(ControlShape()
-            .strokeBorder(!text.isEmpty ? DS.accent.opacity(0.7) : focused ? DS.accent.opacity(0.45) : Color.clear, lineWidth: 1.5))
-        .animation(DS.spring, value: text.isEmpty)
-        .animation(DS.highlight, value: focused)
     }
 }
 
-/// A text field whose placeholder is always the faintest grey. macOS honours the prompt's colour
-/// only while the field is being edited, and draws an unfocused prompt nearly as bright as text,
-/// so the field draws the placeholder itself when it is not focused. While focused it keeps the
-/// native prompt: an input method composing text (pinyin) has committed nothing yet, and a drawn
-/// label would stay under the composition. Typed text is ink.
+/// A system text field with optional caller-owned focus. Prompts and input-method
+/// composition are drawn by the field, including its inactive and accessibility states.
 struct QuietTextField: View {
     @Binding var text: String
     let prompt: Text
     var axis: Axis = .horizontal
-    /// The caller's focus, when it moves focus itself (⌘F, sheets); otherwise the field's own.
     var focus: FocusState<Bool>.Binding?
     @FocusState private var ownFocus: Bool
 
     var body: some View {
-        let focused = focus?.wrappedValue ?? ownFocus
-        let field = TextField("", text: $text, prompt: focused ? prompt.foregroundColor(DS.ink3) : nil, axis: axis)
-            .foregroundStyle(DS.ink)
-            // The resting prompt is drawn over the field as a whole, outside any inset its text
-            // field style adds; a style that pads the text reports its inset and font
-            // (`FieldPromptLayout`), so the prompt starts where typed text does.
-            .overlayPreferenceValue(FieldPromptLayout.self, alignment: axis == .vertical ? .topLeading : .leading) { layout in
-                if !focused && text.isEmpty {
-                    // Its natural width, as the native prompt draws: the field's text inset would
-                    // otherwise cut a prompt that fits by a few points.
-                    restingPrompt(layout)
-                        .lineLimit(1).fixedSize(horizontal: axis == .horizontal, vertical: false)
-                        .padding(.leading, layout?.leading ?? 0)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
+        let field = TextField("", text: $text, prompt: prompt, axis: axis)
         if let focus { field.focused(focus) } else { field.focused($ownFocus) }
     }
-
-    @ViewBuilder private func restingPrompt(_ layout: FieldPromptLayout.Layout?) -> some View {
-        if let font = layout?.font { prompt.foregroundColor(DS.ink3).font(font) }
-        else { prompt.foregroundColor(DS.ink3) }
-    }
-}
-
-/// How a text field style lays out its text (leading inset and font), reported to a
-/// `QuietTextField` drawn through it so its resting prompt lines up with typed text.
-enum FieldPromptLayout: PreferenceKey {
-    struct Layout: Equatable { var leading: CGFloat; var font: Font? }
-    static let defaultValue: Layout? = nil
-    static func reduce(value: inout Layout?, nextValue: () -> Layout?) { value = value ?? nextValue() }
 }
 
 /// Segmented control: the system's segmented control on macOS 26; before that a glass track
@@ -681,16 +584,7 @@ extension View {
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.6))
     }
 
-    /// Scrolling content fades out under a sheet's fixed header and footer instead of being
-    /// cut by a line.
-    /// A glass container for tables, lists and editors, inset by the gutter.
-    func glassPanel() -> some View {
-        scrollContentBackground(.hidden)
-            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .glass(material: false)
-            .entrance(0)
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-    }
+
 }
 
 
@@ -1010,7 +904,7 @@ struct ResizablePane<Content: View>: View {
                 Color.clear.frame(width: 10)
                     .contentShape(Rectangle())
                     .overlay {
-                        Capsule().fill(DS.accent.opacity(hovering || resize.isDragging ? 0.55 : 0))
+                        Capsule().fill(DS.ink2.opacity(hovering || resize.isDragging ? 0.55 : 0))
                             .frame(width: 3).padding(.vertical, 20)
                     }
                     // Centred in the gap between this pane and its neighbour.
@@ -1092,8 +986,6 @@ struct MainWindowToolbar: ViewModifier {
     /// has them only in the sidebar.
     var takeover = false
     let openCommands: () -> Void
-    /// Before macOS 26.1 (the toolbar visibility priority): the switches in one item, as before.
-    let legacy: AnyView
     @Environment(Core.self) private var core
     @ViewBuilder func body(content: Content) -> some View {
         content.toolbar(id: Self.id) {
@@ -1323,7 +1215,7 @@ struct SystemProxyToolbarSwitch: View {
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)
         }
-        .tint(core.proxyWithoutCore ? DS.warn : DS.accent)
+        .tint(DS.accent)
         .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
         .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
     }
@@ -1352,8 +1244,8 @@ struct SidebarTakeover: View {
                 core.requestEnhancedMode($0)
             }
         }
-        // The same insets as the settings row below, so the icons line up.
-        .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 4)
+        // The list's insets, so the icons line up with the rows above.
+        .padding(.leading, 16).padding(.trailing, 12).padding(.bottom, 12)
     }
 
     private func row(_ title: String, icon: String, on: Bool, warning: Bool, enabled: Bool, detail: String,
@@ -1367,7 +1259,7 @@ struct SidebarTakeover: View {
             Spacer(minLength: 0)
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                .tint(warning ? DS.warn : DS.accent)
+                .tint(DS.accent)
                 .disabled(!enabled)
         }
         .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
@@ -1421,9 +1313,44 @@ struct EnhancedModeToolbarSwitch: View {
     func set(_ shown: Bool) { isPresented = shown; remember?(shown) }
 }
 
+/// A window's inspector column (`.inspector` on the window's root, so the system gives it a
+/// section of the toolbar of its own, its switch right above it), filled by the page on screen
+/// (`WindowInspector`). The main window and the panel use the same one.
+struct WindowInspectorColumn: ViewModifier {
+    let inspector: WindowInspector
+    func body(content: Content) -> some View {
+        content
+            .environment(\.windowInspector, inspector)
+            .inspector(isPresented: Binding(get: { inspector.owner != nil && inspector.isPresented },
+                                            set: { inspector.set($0) })) {
+                Group {
+                    if let content = inspector.content { content } else { Color.clear }
+                }
+                // The column's width is the column's, never its content's: content that sized it
+                // would resize the page beside it as the selection changes.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .inspectorColumnWidth(min: 260, ideal: DS.inspectorWidth, max: 420)
+                .toolbar {
+                    // Only on a page that has an inspector. While it shows, the space before the
+                    // switch keeps the page's items over the content and the switch over the column;
+                    // while it is hidden the switch follows the page's items at the window's end.
+                    if inspector.owner != nil {
+                        if inspector.isPresented { ToolbarSpacer(.flexible) }
+                        ToolbarItem {
+                            Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
+                                Label(L("检查器"), systemImage: "sidebar.right")
+                            }
+                            .actionHelp(inspector.isPresented ? "隐藏检查器" : "显示检查器", detail: inspector.help)
+                        }
+                    }
+                }
+            }
+    }
+}
+
 private struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
 extension EnvironmentValues {
-    /// The main window's inspector; nil in other windows.
+    /// The window's inspector (main window, panel); nil in windows without one.
     var windowInspector: WindowInspector? {
         get { self[WindowInspectorKey.self] }
         set { self[WindowInspectorKey.self] = newValue }
@@ -1469,93 +1396,31 @@ private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
     }
 }
 
-/// A slider in the app's own look, for a whole-number setting: the quota track (`DS.quotaTrack`),
-/// the chosen part in the accent, and a white knob with a contact shadow that takes an accent
-/// ring under the pointer, while dragging and when focused. `alertTail` tints the part past the
-/// knob amber (the range that triggers an alert). The value follows the drag; `commit` is called
-/// once it is set (drag end, arrow keys, VoiceOver), so work that follows a change runs once.
-struct AccentSlider: View {
+/// A whole-number setting using the system slider. Dragging previews the value, then
+/// commits once on release; keyboard and accessibility changes commit as they arrive.
+struct IntegerSlider: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     let label: String
-    /// Values marked on the track (the common choices), as small dots.
-    var marks: [Int] = []
-    var alertTail = false
     let commit: (Int) -> Void
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.previewHover) private var previewHover
-    @State private var hovering = false
-    @State private var dragging = false
-    @FocusState private var focused: Bool
-    private let knob: CGFloat = 18
-    private let track: CGFloat = 6
+    @State private var editing = false
 
     private func clamp(_ value: Int) -> Int { min(range.upperBound, max(range.lowerBound, value)) }
 
     var body: some View {
-        GeometryReader { geometry in
-            let span = max(1, geometry.size.width - knob)
-            let fraction = CGFloat(clamp(value) - range.lowerBound) / CGFloat(max(1, range.upperBound - range.lowerBound))
-            let centre = knob / 2 + span * fraction
-            let place = { (mark: Int) in knob / 2 + span * CGFloat(mark - range.lowerBound) / CGFloat(max(1, range.upperBound - range.lowerBound)) }
-            let lifted = enabled && (hovering || previewHover || dragging || focused)
-            ZStack(alignment: .leading) {
-                Capsule().fill(DS.quotaTrack).frame(height: track)
-                if alertTail {
-                    Capsule().fill(DS.warn.opacity(enabled ? 0.22 : 0.12))
-                        .frame(width: max(track, geometry.size.width - centre + track / 2), height: track)
-                        .offset(x: centre - track / 2)
-                }
-                Capsule().fill(enabled ? DS.accent : DS.ink3.opacity(0.5)).frame(width: max(track, centre), height: track)
-                ForEach(marks.filter(range.contains), id: \.self) { mark in
-                    Circle().fill(mark <= value ? Color.white.opacity(0.75) : DS.ink3.opacity(0.55))
-                        .frame(width: 3, height: 3).offset(x: place(mark) - 1.5)
-                }
-                Circle()
-                    .fill(Color.white)
-                    .overlay(Circle().strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(dragging ? 0.26 : 0.18), radius: dragging ? 4 : 2, y: 1)
-                    .background(Circle().fill(DS.accent.opacity(focused ? 0.35 : 0.22)).padding(lifted ? -4 : 0))
-                    .frame(width: knob, height: knob)
-                    .scaleEffect(dragging ? 1.08 : 1)
-                    .offset(x: centre - knob / 2)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag in
-                    if !dragging { withAnimation(DS.spring) { dragging = true } }
-                    value = step(drag.location.x, span: span)
-                }
-                .onEnded { drag in
-                    withAnimation(DS.spring) { dragging = false }
-                    commit(step(drag.location.x, span: span))
-                })
-            .animation(dragging ? nil : DS.spring, value: value)
-            .animation(DS.spring, value: lifted)
+        Slider(value: Binding(get: { Double(clamp(value)) }, set: { next in
+            let next = clamp(Int(next.rounded()))
+            value = next
+            if !editing { commit(next) }
+        }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1) {
+            Text(label)
+        } onEditingChanged: { isEditing in
+            editing = isEditing
+            if !isEditing { commit(clamp(value)) }
         }
-        .frame(height: 24)
-        .onHover { hovering = $0 }
-        .focusable(enabled)
-        .focused($focused)
-        .focusEffectDisabled()
-        .onKeyPress(.leftArrow) { commit(clamp(value - 1)); return .handled }
-        .onKeyPress(.rightArrow) { commit(clamp(value + 1)); return .handled }
-        .accessibilityElement()
+        .labelsHidden()
         .accessibilityLabel(label)
-        .accessibilityValue("\(clamp(value))%")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: commit(clamp(value + 1))
-            case .decrement: commit(clamp(value - 1))
-            @unknown default: break
-            }
-        }
-    }
-
-    private func step(_ x: CGFloat, span: CGFloat) -> Int {
-        let fraction = min(1, max(0, (x - knob / 2) / span))
-        return clamp(range.lowerBound + Int((fraction * CGFloat(range.upperBound - range.lowerBound)).rounded()))
+        .accessibilityValue(String(format: L("%lld%%"), clamp(value)))
     }
 }
 

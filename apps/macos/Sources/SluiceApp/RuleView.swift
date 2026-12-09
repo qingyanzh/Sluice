@@ -339,6 +339,8 @@ struct RuleView: View {
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 530, withText: 630)
 
+    /// Mail's grouping (docs/design-system.md 7.1): testing on its own; editing, adding and the
+    /// occasional restore in one capsule; then the search.
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         let disabled = skipped.values.map(\.count).reduce(0, +)
         PageItem("rules.test") {
@@ -348,12 +350,12 @@ struct RuleView: View {
                     routeTestBody.padding(16).frame(width: 440)
                 }
         }
-        PageItem("rules.batch") {
+        PageItem("rules.batch", gap: false) {
             Button { editingRules = true } label: { CommandLabel(.batchEditRules) }
                 .disabled(!core.canChangeProfile)
                 .actionHelp(AppCommand.batchEditRules.shortTitle, detail: "在表格中多选、批量修改和排序本地规则")
         }
-        PageItem("rules.add") {
+        PageItem("rules.add", gap: disabled == 0) {
             Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }
                 .disabled(!core.canChangeProfile)
                 .actionHelp(AppCommand.addRule.shortTitle, detail: "添加一条本地规则，放在最终规则之前")

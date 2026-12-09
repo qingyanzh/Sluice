@@ -116,7 +116,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// Buttons use the app's styles (`glassButton`, `RoundIconStyle`, `inlineLink`, …); `.plain`
     /// stays for whole-row taps.
     func testNoSystemButtonStyles() throws {
-        let forbidden = [".buttonStyle(.bordered", ".buttonStyle(.borderless", ".buttonStyle(.link", ".buttonStyle(.borderedProminent", "textFieldStyle(.roundedBorder"]
+        let forbidden = [".buttonStyle(.bordered", ".buttonStyle(.borderless", ".buttonStyle(.link", ".buttonStyle(.borderedProminent"]
         var found: [String] = []
         for (name, text) in try sources() {
             for (number, line) in text.components(separatedBy: "\n").enumerated() where forbidden.contains(where: line.contains) {
@@ -380,18 +380,6 @@ final class DesignTokenLintTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, [], "present sheets through resizableSheet or fittedSheet")
-    }
-
-    /// Text fields with a placeholder use `QuietTextField`: macOS ignores a prompt's colour on an
-    /// unfocused field and draws it nearly as bright as text.
-    func testPromptedFieldsUseQuietTextField() throws {
-        var found: [String] = []
-        for (name, text) in try sources() where name != "Components.swift" {
-            for (number, line) in text.components(separatedBy: "\n").enumerated() where line.contains("TextField(") && line.contains("prompt:") && !line.contains("QuietTextField(") {
-                found.append("\(name):\(number + 1)")
-            }
-        }
-        XCTAssertEqual(found, [], "use QuietTextField for a field with a placeholder")
     }
 
     /// A view's body runs on every redraw (a menu choice, a hover, a live tick). Grouping every

@@ -1,4 +1,5 @@
 import AppKit
+import SluiceMenuKit
 import Sparkle
 import SwiftUI
 
@@ -89,7 +90,7 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
         let downloaded = state.stage == .downloaded || state.stage == .installing
         MainActor.assumeIsolated {
             choice = reply
-            let found = Phase.found(version: version, notes: notes, size: length > 0 ? ByteCountFormatter.string(fromByteCount: Int64(clamping: length), countStyle: .file) : nil)
+            let found = Phase.found(version: version, notes: notes, size: length > 0 ? DisplayFormat.bytes(unsigned: length, precision: .detail) : nil)
             Updater.shared.availableVersion = version
             Updater.shared.availableReady = downloaded
             if background && window == nil {
@@ -271,7 +272,8 @@ struct UpdateView: View {
 
     private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 
-    /// Icon over a soft wash, the title, and what is changing.
+    /// Icon over a soft wash of the outcome's colour (none while nothing has been decided), the
+    /// title, and what is changing.
     private var header: some View {
         VStack(spacing: 12) {
             ZStack {
@@ -298,21 +300,22 @@ struct UpdateView: View {
         .background(LinearGradient(colors: [tint.opacity(0.10), DS.page], startPoint: .top, endPoint: .bottom))
     }
 
-    private var tint: Color {
+    /// How the check came out, once it has: up to date or installed is fine, an update that
+    /// could not finish needs attention. Checking, an update found and its download are no
+    /// verdict, so they carry no colour (design-system.md 6.4).
+    private var verdict: Verdict? {
         switch driver.phase {
-        case .failed: DS.warn
-        case .upToDate, .installed: DS.ok
-        default: DS.accent
+        case .failed: .attention
+        case .upToDate, .installed: .ok
+        default: nil
         }
     }
 
+    private var tint: Color { verdict?.color ?? .clear }
+
+    /// The verdict's symbol on the app icon.
     private var badge: (String, Color)? {
-        switch driver.phase {
-        case .found, .ready: ("arrow.down", DS.accent)
-        case .upToDate, .installed: ("checkmark", DS.ok)
-        case .failed: ("exclamationmark", DS.warn)
-        default: nil
-        }
+        verdict.map { ($0 == .ok ? "checkmark" : "exclamationmark", $0.color) }
     }
 
     /// "1.4.0 → 1.5.0" for a found update, with the download size.
@@ -327,12 +330,13 @@ struct UpdateView: View {
         }
     }
 
+    /// A version: the new one in primary ink and a heavier weight, not in the accent (a capsule
+    /// is no place for it, design-system.md 6.4).
     private func chip(_ text: String, strong: Bool) -> some View {
         Text(text).font(strong ? DS.captionStrong : DS.footnote).monospacedDigit()
-            .foregroundStyle(strong ? DS.accent : DS.ink2)
+            .foregroundStyle(strong ? DS.ink : DS.ink2)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(strong ? DS.accent.opacity(0.10) : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(strong ? DS.accent.opacity(0.22) : DS.hairline, lineWidth: 0.75))
+            .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 
     private var title: String {
@@ -384,7 +388,7 @@ struct UpdateView: View {
                                 Text(line.text).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 4)
                             } else {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(DS.accent).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                                    Circle().fill(DS.ink3).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
                                     Text(line.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                                 }
                             }

@@ -122,7 +122,7 @@ final class DashboardRequest: Identifiable, Equatable {
     /// "2.1 MB/s" while open, "—" once it ended; an idle open connection reads "0".
     static func rateText(_ bytesPerSecond: UInt64, open: Bool, precision: DisplayFormat.BytePrecision = .list) -> String {
         guard open else { return DisplayFormat.none }
-        return bytesPerSecond == 0 ? "0" : DisplayFormat.bytes(Int64(clamping: bytesPerSecond), precision: precision) + "/s"
+        return bytesPerSecond == 0 ? "0" : DisplayFormat.bytes(unsigned: bytesPerSecond, precision: precision) + "/s"
     }
 
     /// Bytes as a reading: "—" when the request never carried any (refused, or failed before
@@ -135,7 +135,7 @@ final class DashboardRequest: Identifiable, Equatable {
             default: break
             }
         }
-        return DisplayFormat.bytes(Int64(clamping: bytes), precision: precision)
+        return DisplayFormat.bytes(unsigned: bytes, precision: precision)
     }
 
     /// How long it took (`DisplayFormat.elapsed`); "—" while it has no start.

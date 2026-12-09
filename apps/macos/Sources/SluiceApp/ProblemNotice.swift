@@ -36,7 +36,7 @@ struct ProblemNoticeView: View {
     /// wrong before a word is read.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: DS.warn)
+            IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: Verdict.attention.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(notice.notice.title).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
@@ -49,7 +49,9 @@ struct ProblemNoticeView: View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel("排查与解决")
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.warn)
+                // An ordinary symbol, in the text's ink: the header's symbol already says how
+                // serious it is (design-system.md 6.5).
+                Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
                     .font(DS.body).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -74,7 +76,7 @@ struct ProblemNoticeView: View {
                         .font(DS.footnote)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .buttonStyle(.plain).foregroundStyle(copied ? DS.ok : DS.accent)
+                .inlineLink()
                 .actionHelp("拷贝详情", detail: "把完整的错误文字复制到剪贴板")
             }
             ScrollView {

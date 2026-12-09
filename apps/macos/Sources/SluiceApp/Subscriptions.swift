@@ -1,4 +1,5 @@
 import AppKit
+import SluiceMenuKit
 import SwiftUI
 
 // MARK: - Model
@@ -36,12 +37,21 @@ struct SubscriptionHealth: Equatable {
 
     init(_ status: SubscriptionStatus?, now: Date = Date()) {
         guard let status else { word = L("等待更新"); verdict = .neutral; return }
+        let expiry = Self.expiry(status.expiryDate, now: now)
         if status.lastError != nil { word = L("更新失败"); verdict = .problem }
-        else if let date = status.expiryDate, date < now { word = L("已过期"); verdict = .problem }
+        else if expiry == .problem { word = L("已过期"); verdict = .problem }
         else if let fraction = status.usedFraction, fraction >= 1 { word = L("流量已用完"); verdict = .problem }
-        else if let date = status.expiryDate, date.timeIntervalSince(now) < 7 * 86400 { word = L("即将到期"); verdict = .attention }
+        else if expiry == .attention { word = L("即将到期"); verdict = .attention }
         else if let fraction = status.usedFraction, fraction > 0.9 { word = L("流量即将用完"); verdict = .attention }
         else { word = L("正常"); verdict = .ok }
+    }
+
+    /// The expiry date alone, judged by the same lines: past is a problem, within 7 days needs
+    /// attention, nil when it is fine or not given. The card's expiry figure reads this.
+    static func expiry(_ date: Date?, now: Date = Date()) -> Verdict? {
+        guard let date else { return nil }
+        if date < now { return .problem }
+        return date.timeIntervalSince(now) < 7 * 86400 ? .attention : nil
     }
 }
 
@@ -91,25 +101,25 @@ struct SubscriptionSource: Identifiable {
     }
 }
 
+/// A subscription's figures, written by `DisplayFormat` (design-system.md 6.7).
 enum SubscriptionFormat {
+    /// Bytes, 1024 to the unit, as lists write them: a 100 GB plan reads "100 GB".
     static func bytes(_ value: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .binary)
+        DisplayFormat.bytes(unsigned: value)
     }
 
-    /// "2026-12-01 · 剩余 31 天", "已过期".
+    /// "12月1日 · 剩余 31 天", "已过期".
     static func expiry(_ date: Date, now: Date = Date()) -> String {
-        let day = date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits))
+        let day = DisplayFormat.date(date, now: now)
         let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: now), to: Calendar.current.startOfDay(for: date)).day ?? 0
         if days < 0 { return "\(day) · 已过期" }
         return days == 0 ? "\(day) · 今天到期" : "\(day) · 剩余 \(days) 天"
     }
 
+    /// A moment in the past (last updated): "14:58" today, "昨天 14:58", then the day and time.
+    /// Never a ticking "3 分钟前" (design-system.md 6.7).
     static func relative(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: Localization.isEnglish ? "en_US" : "zh_CN")
-        formatter.dateTimeStyle = .named
-        formatter.unitsStyle = Localization.isEnglish ? .abbreviated : .full
-        return formatter.localizedString(for: date, relativeTo: Date())
+        DisplayFormat.moment(date)
     }
 }
 
@@ -254,7 +264,7 @@ private struct SubscriptionNoticeBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: "bell.badge").foregroundStyle(DS.accent)
+                Image(systemName: "bell.badge").foregroundStyle(DS.ink2)
                 Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.bodyStrong)
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
                     .font(DS.footnote).foregroundStyle(DS.ink3)
@@ -268,20 +278,21 @@ private struct SubscriptionNoticeBanner: View {
             }
             if expanded {
                 HStack(alignment: .top, spacing: 20) {
-                    changeList("新增", notice.change.added, tone: DS.ok)
-                    changeList("移除", notice.change.removed, tone: DS.fail)
+                    changeList("新增", notice.change.added)
+                    changeList("移除", notice.change.removed)
                 }.transition(.opacity)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.accent.opacity(0.25), lineWidth: 0.5))
     }
 
-    @ViewBuilder private func changeList(_ title: String, _ names: [String], tone: Color) -> some View {
+    /// Added and removed nodes are a change, not a verdict, and their counts no reading to
+    /// judge: secondary ink (design-system.md 6.4).
+    @ViewBuilder private func changeList(_ title: String, _ names: [String]) -> some View {
         if !names.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(title) \(names.count)").font(DS.footnote).foregroundStyle(tone)
+                Text("\(title) \(names.count)").font(DS.footnote).foregroundStyle(DS.ink2)
                 ForEach(names.prefix(8), id: \.self) { Text($0).font(DS.body).lineLimit(1) }
                 if names.count > 8 { Text("等 \(names.count) 个").font(DS.body).foregroundStyle(DS.ink3) }
             }
@@ -307,7 +318,8 @@ private struct SubscriptionCard: View {
         let status = source.status
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconTile(symbol: "link", on: true, size: 32, tone: SubscriptionHealth(source.status).verdict == .ok ? DS.accent : health.1)
+                // A healthy subscription's symbol rests; one that needs a look takes its verdict.
+                IconTile(symbol: "link", on: SubscriptionHealth(source.status).verdict != .ok, size: 32, tone: health.1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(source.name).font(DS.heading).lineLimit(1)
@@ -338,7 +350,7 @@ private struct SubscriptionCard: View {
             if let raw = status?.lastError {
                 let notice = core.problem(forSubscription: source.name) ?? NoticeCatalog.explain(raw)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level == .warning ? DS.warn : DS.fail)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.color)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(notice.title).font(DS.bodyStrong)
                         if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }
@@ -347,7 +359,8 @@ private struct SubscriptionCard: View {
                     Button("拷贝详情") { copyText(raw) }.inlineLink()
                 }
                 .padding(12)
-                .background(DS.fail.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                // A failed update is the subscription's problem (`SubscriptionHealth`).
+                .background(SubscriptionHealth(status).verdict.color.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
         }
         .padding(DS.cardPadding)
@@ -383,17 +396,12 @@ private struct SubscriptionCard: View {
 
     @ViewBuilder private func detailTiles(_ status: SubscriptionStatus?) -> some View {
         Divider().frame(height: 36)
-        tile("到期时间", value: status?.expiryDate.map { $0.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits)) } ?? "未提供",
-             note: status?.expiryDate.map(daysLeft) ?? "", tone: expiryTone(status?.expiryDate))
+        tile("到期时间", value: status?.expiryDate.map { DisplayFormat.date($0) } ?? "未提供",
+             note: status?.expiryDate.map(daysLeft) ?? "", tone: SubscriptionHealth.expiry(status?.expiryDate)?.color ?? .primary)
         Divider().frame(height: 36)
         tile("节点", value: status.map { "\($0.nodeCount) 个" } ?? "—", note: source.filter.isEmpty ? "未设置过滤" : "按「\(source.filter)」过滤")
         Divider().frame(height: 36)
         tile("自动更新", value: "每 \(humanInterval(source.intervalSeconds))", note: status?.lastFetchDate.map { "上次 \(SubscriptionFormat.relative($0))" } ?? "尚未下载")
-    }
-
-    private func expiryTone(_ date: Date?) -> Color {
-        guard let date else { return .primary }
-        return date < Date() ? DS.fail : date.timeIntervalSinceNow < 7 * 86400 ? DS.warn : .primary
     }
 
     private func trafficTile(_ status: SubscriptionStatus?) -> some View {
@@ -406,7 +414,7 @@ private struct SubscriptionCard: View {
                 Spacer(minLength: 8)
                 if let total = status?.total, total > 0, let used = status?.used {
                     Text(used >= total ? "已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
-                        .font(DS.footnote.monospacedDigit()).foregroundStyle(used >= total ? DS.fail : DS.ink3).lineLimit(1)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle((used >= total ? Verdict.problem : .neutral).color).lineLimit(1)
                 }
                 if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
             }
@@ -649,11 +657,14 @@ private struct SkippedNodesRow: View {
         return order.map { String(format: L("%@（%lld 个）"), $0, counts[$0]!) }.joined(separator: L("；"))
     }
 
+    /// Nodes left out need a look; options ignored on nodes still in use are only a note.
+    private var verdict: Verdict { leftOut.isEmpty ? .neutral : .attention }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: leftOut.isEmpty ? "info.circle.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(leftOut.isEmpty ? DS.ink3 : DS.warn)
+                    .foregroundStyle(verdict.color)
                 VStack(alignment: .leading, spacing: 2) {
                     if !leftOut.isEmpty {
                         Text(String(format: L("%lld 个节点无法使用，已跳过"), leftOut.count)).font(DS.bodyStrong)
@@ -682,7 +693,9 @@ private struct SkippedNodesRow: View {
             }
         }
         .padding(12)
-        .background((leftOut.isEmpty ? DS.ink3 : DS.warn).opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        // A neutral wash whatever the verdict: attention colours a symbol, never a row
+        // (design-system.md 6.4).
+        .background(DS.ink3.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .appHelp("Sluice 没有完整识别这些节点：mihomo 也不会使用的参数和只影响性能的参数已忽略，节点照常使用；协议或参数暂不支持的节点不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
     }
 }

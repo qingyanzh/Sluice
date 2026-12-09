@@ -148,11 +148,9 @@ private struct HeroSecondary: ViewModifier {
 
 // MARK: Glyphs
 
-/// A symbol beside a title or option. Clear: the bare symbol in its hue. Aurora: an iOS-style
-/// rounded square in a gradient of that hue with the symbol in white, so every section carries
-/// a spot of colour. Without a hue, Aurora picks one from the symbol, so each icon keeps its colour.
+/// A bare SF Symbol beside a title or option, with the same treatment in either appearance.
+/// A supplied tint has semantic meaning; an ordinary symbol follows the surrounding text.
 struct ThemedGlyph: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.onHero) private var onHero
     let symbol: String
     var tint: Color? = nil
@@ -160,32 +158,13 @@ struct ThemedGlyph: View {
     var filled = false
 
     var body: some View {
-        if onHero {
-            let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            Image(systemName: symbol).symbolVariant(.fill)
-                .font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background(Color.white.opacity(0.2), in: shape)
-        } else if (colorScheme == .dark) {
-            // Aurora keeps to one hue: a soft wash of the accent (or of a state colour, when the
-            // icon stands for a state) behind the symbol in that colour. Colour says something;
-            // it is not decoration.
-            // Only a state colour (ok, attention, failure) survives; category hues fold into the accent.
-            let color = tint.flatMap { [DS.ok, DS.warn, DS.warnFill, DS.fail].contains($0) ? $0 : nil } ?? DS.accent
-            let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            Image(systemName: symbol)
-                .symbolVariant(filled ? .fill : .none)
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(color)
-                .frame(width: size, height: size)
-                .background(color.opacity(0.13), in: shape)
-        } else {
-            Image(systemName: symbol)
-                .symbolVariant(filled ? .fill : .none)
-                .font(.system(size: max(13, size * 0.56), weight: .semibold))
-                .foregroundStyle(tint ?? DS.iconRest)
-                .frame(width: size, height: size)
-        }
+        // A content symbol follows its text. A caller may supply a verdict's tint, but a
+        // category or an ordinary icon never becomes a decorative accent tile in dark mode.
+        Image(systemName: symbol)
+            .symbolVariant(filled ? .fill : .none)
+            .font(.system(size: max(13, size * 0.56), weight: .semibold))
+            .foregroundStyle(onHero ? Color.white : (tint ?? DS.iconRest))
+            .frame(width: size, height: size)
     }
 }
 

@@ -30,7 +30,9 @@ enum AccountTool: Hashable {
             if let url = applicationURL {
                 Image(nsImage: AppLookup.icon(url.path)).resizable().scaledToFit()
             } else {
-                Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).foregroundStyle(DS.accent)
+                // An ordinary icon in secondary ink (white on a hero card): the accent is for
+                // selection, switches and links (design-system.md 6.4).
+                Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).heroSecondary()
             }
         }
         .frame(width: size, height: size)
@@ -260,6 +262,5 @@ struct ExtensionsView: View {
 struct ExtensionsSettings: View {
     var body: some View {
         OptionalFeatureSettings()
-        Text("打开的扩展出现在主窗口侧栏的“扩展”里").font(DS.footnote).foregroundStyle(DS.ink2)
     }
 }

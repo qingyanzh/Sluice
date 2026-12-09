@@ -1,5 +1,6 @@
 import Foundation
 import SluiceHelperShared
+import SluiceMenuKit
 
 /// Every kind of notice. The core's codes (`resources/problem-codes.txt`) come first; the
 /// rest are the app's own. Each has exactly one place in `NoticeCatalog` that words it.
@@ -173,16 +174,19 @@ enum NoticeCatalog {
         }
     }
 
-    /// What stands in for a failed download.
-    static func cachePhrase(_ at: Int?) -> String {
+    /// What stands in for a failed download: today's copy by its time, an older one by its day,
+    /// both as `DisplayFormat` writes them in the interface language.
+    static func cachePhrase(_ at: Int?, now: Date = Date()) -> String {
         guard let at else { return L("暂无可用副本") }
         let date = Date(timeIntervalSince1970: TimeInterval(at))
-        if Calendar.current.isDateInToday(date) { return L("已沿用今天 \(date.formatted(.dateTime.hour().minute())) 的缓存") }
-        return L("已沿用\(date.formatted(.dateTime.month().day()))的缓存")
+        let day = DisplayFormat.date(date, now: now)
+        // The same day as now, on DisplayFormat's own calendar: a moment today is its time alone.
+        if day == DisplayFormat.date(now, now: now) { return L("已沿用今天 \(DisplayFormat.moment(date, now: now)) 的缓存") }
+        return L("已沿用\(day)的缓存")
     }
 
     private static func dateText(_ at: Int) -> String {
-        Date(timeIntervalSince1970: TimeInterval(at)).formatted(.dateTime.year().month().day().hour().minute())
+        DisplayFormat.dateTime(Date(timeIntervalSince1970: TimeInterval(at)))
     }
 
     private static func folderName(_ folder: String) -> String {

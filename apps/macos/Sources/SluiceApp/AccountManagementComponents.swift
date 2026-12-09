@@ -1,5 +1,6 @@
 import SwiftUI
 import SluiceClaudeShared
+import SluiceMenuKit
 
 /// The saved accounts' commands, a row at the top of their group: adding and saving on the left,
 /// the alert line, refreshing and opening the app on the right (design-system.md 7.3, 扩展页).
@@ -45,6 +46,10 @@ private struct AccountRefreshButton: View {
     @State private var result: String?
     @State private var error: String?
 
+    /// How the refresh went: done is fine; one that failed or only partly worked needs a look,
+    /// its reason in the tooltip.
+    private var outcome: Verdict { error == nil ? .ok : .attention }
+
     var body: some View {
         Button {
             refreshing = true
@@ -69,7 +74,7 @@ private struct AccountRefreshButton: View {
                 // Progress in place, at the button's resting size (design-language: loading feedback
                 // stays where the action is and never widens it; a longer title wrapped the header).
                 if refreshing { ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…")) }
-                else if let result { Text(L(result)).foregroundStyle(error == nil ? DS.ok : DS.warn) }
+                else if let result { Text(L(result)).foregroundStyle(outcome.color) }
                 else { Text(title) }
             }
             .fixedSize()
@@ -119,10 +124,26 @@ struct SavedAccountQuota {
         return String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
     }
 
+    /// The quota scale's colour (`DS.quotaTint`, its one definition); a quota not read yet
+    /// takes the scale's resting colour.
     var tint: Color {
-        guard let remaining, remaining.isFinite else { return DS.accent }
-        return DS.quotaTint(remaining: remaining)
+        DS.quotaTint(remaining: remaining.flatMap { $0.isFinite ? $0 : nil } ?? 100)
     }
+
+    /// What is left as a percentage (`DisplayFormat`, design-system.md 6.7): rounded down, so it
+    /// never reads 0% or 100% before it is; "—" before it is read.
+    var leftText: String { DisplayFormat.percent(remaining.map { $0 / 100 }, rounding: .down) }
+
+    /// `leftText` as the cards' figure: the digits, and the percent sign apart so it can be set
+    /// smaller; no sign before it is read.
+    var leftFigure: (digits: String, sign: String?) {
+        let text = leftText
+        guard remaining != nil, text.hasSuffix("%") else { return (text, nil) }
+        return (String(text.dropLast()), "%")
+    }
+
+    /// The spoken value: "剩余 26%", or that it has not been read.
+    var leftDescription: String { remaining == nil ? L("未获取") : String(format: L("剩余 %@"), leftText) }
 }
 
 /// One saved account as a group of the accounts page (design-system.md 7.3, 扩展页): its name,
@@ -195,8 +216,8 @@ struct SavedAccountCard: View {
             HStack(spacing: DS.inline) {
                 if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
                 else if let checkedAt {
-                    Text(L("更新于：") + Self.compactDate(checkedAt)).foregroundStyle(DS.ink2)
-                        .appHelp(checkedAt.formatted(date: .complete, time: .shortened))
+                    Text(L("更新于：") + DisplayFormat.moment(checkedAt)).foregroundStyle(DS.ink2)
+                        .appHelp(DisplayFormat.dateTime(checkedAt))
                 } else { Text("用量尚未获取").foregroundStyle(DS.ink2) }
                 if let usageError {
                     Label(L(usageError), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
@@ -224,8 +245,7 @@ struct SavedAccountCard: View {
                 } label: {
                     Text(L(card.type))
                     if let expiry = card.expiresAt {
-                        Text(L("到期：") + expiry.formatted(date: .numeric, time: .shortened))
-                            .appHelp(expiry.formatted(date: .complete, time: .complete))
+                        Text(L("到期：") + DisplayFormat.dateTime(expiry))
                     } else { Text(L(card.noExpiry ? "无到期限制" : "到期时间未提供")) }
                 }
             }
@@ -235,9 +255,8 @@ struct SavedAccountCard: View {
         }
     }
 
-    static func compactDate(_ date: Date) -> String {
-        date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute())
-    }
+    /// A day and its time ("11月20日 14:58"), as `DisplayFormat` writes it.
+    static func compactDate(_ date: Date) -> String { DisplayFormat.dateTime(date) }
 }
 
 struct SavedResetCard {
@@ -270,7 +289,7 @@ struct QuotaBar: View {
             .tint(onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %.0f%%"), $0) } ?? L("未获取"))
+            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0 / 100, rounding: .down)) } ?? L("未获取"))
     }
 }
 
@@ -283,8 +302,8 @@ struct SavedAccountQuotaRow: View {
             HStack {
                 Text(quota.title)
                 Spacer(minLength: 4)
-                if let remaining = quota.remaining {
-                    Text(String(format: L("剩余 %.0f%%"), remaining)).monospacedDigit()
+                if quota.remaining != nil {
+                    Text(quota.leftDescription).monospacedDigit()
                 } else {
                     Text("未获取").foregroundStyle(DS.ink3)
                 }
@@ -297,7 +316,7 @@ struct SavedAccountQuotaRow: View {
                     Text(quota.resetText(at: Date()) ?? "")
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(1, reservesSpace: true)
-                        .appHelp(quota.resetsAt?.formatted(date: .complete, time: .shortened) ?? "")
+                        .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
                         .accessibilityHidden(quota.resetsAt == nil)
                 }
             }

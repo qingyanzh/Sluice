@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import Charts
 import SwiftUI
 
@@ -66,7 +67,7 @@ struct TrafficStatsView: View {
                     }
                     if let error = core.statsError {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(NoticeCatalog.explain(error).title).foregroundStyle(DS.fail).appHelp(error)
+                            Text(NoticeCatalog.explain(error).title).foregroundStyle(Verdict.problem.color).appHelp(error)
                             Text("每 5 秒自动重试，已有数据保留至下次刷新成功")
                                 .foregroundStyle(DS.ink2)
                         }.font(DS.body)
@@ -132,10 +133,10 @@ struct TrafficStatsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         return HStack(spacing: 12) {
-            item("10 分钟下载", formatBytes(down))
-            item("10 分钟上传", formatBytes(up))
-            item("下载峰值", "\(formatBytes(peakDown))/s")
-            item("上传峰值", "\(formatBytes(peakUp))/s")
+            item("10 分钟下载", DisplayFormat.bytes(approximating: down))
+            item("10 分钟上传", DisplayFormat.bytes(approximating: up))
+            item("下载峰值", DisplayFormat.rate(peakDown))
+            item("上传峰值", DisplayFormat.rate(peakUp))
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -149,16 +150,16 @@ struct TrafficStatsView: View {
         return Chart(samples) { sample in
             AreaMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
                      series: .value("方向", "下载"))
-                .foregroundStyle(DS.accentWash).interpolationMethod(.monotone)
+                .foregroundStyle(DS.series[0].opacity(0.14)).interpolationMethod(.monotone)
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down),
                      series: .value("方向", "下载"))
-                .foregroundStyle(DS.accent).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
+                .foregroundStyle(DS.series[0]).lineStyle(StrokeStyle(lineWidth: 1.5)).interpolationMethod(.monotone)
             LineMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up),
                      series: .value("方向", "上传"))
                 .foregroundStyle(DS.ink2.opacity(0.8)).lineStyle(StrokeStyle(lineWidth: 1)).interpolationMethod(.monotone)
             if single {
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.down))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.series[0])
                 PointMark(x: .value("时间", sample.time), y: .value("字节/秒", sample.up))
                     .foregroundStyle(DS.ink2)
             }
@@ -180,7 +181,7 @@ struct TrafficStatsView: View {
                 AxisGridLine()
                 AxisValueLabel {
                     if let bytes = value.as(Double.self) {
-                        Text("\(formatBytes(bytes))/s").font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink)
+                        Text(DisplayFormat.rate(bytes)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink)
                     }
                 }
             }
@@ -203,14 +204,14 @@ struct TrafficStatsView: View {
                 Text(row.name.map(subscriptionNodeLabel) ?? "全部流量").font(DS.body).lineLimit(1).appHelp(row.name.map(subscriptionNodeLabel) ?? "全部流量")
             }.width(min: 90, ideal: 170)
             TableColumn("上传") { row in
-                Text(formatBytes(Double(row.up))).font(DS.body.monospacedDigit())
+                Text(DisplayFormat.bytes(unsigned: row.up)).font(DS.body.monospacedDigit())
             }.width(min: 76, ideal: 100)
             TableColumn("下载") { row in
-                Text(formatBytes(Double(row.down))).font(DS.body.monospacedDigit())
+                Text(DisplayFormat.bytes(unsigned: row.down)).font(DS.body.monospacedDigit())
                     .foregroundStyle(DS.ink)
             }.width(min: 76, ideal: 100)
             TableColumn("合计") { row in
-                Text(formatBytes((Double(row.up) + Double(row.down)))).font(DS.body.monospacedDigit())
+                Text(DisplayFormat.bytes(approximating: Double(row.up) + Double(row.down))).font(DS.body.monospacedDigit())
             }.width(min: 76, ideal: 100)
             TableColumn("占比") { row in
                 // Each policy's share of everything since the core started.
@@ -221,13 +222,12 @@ struct TrafficStatsView: View {
                         Capsule().fill(DS.quotaTrack)
                             .overlay(alignment: .leading) { Capsule().fill(DS.series[0]).frame(width: proxy.size.width * min(1, share)) }
                     }.frame(height: 4)
-                    Text(share.formatted(.percent.precision(.fractionLength(0)))).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Text(DisplayFormat.percent(share, rounding: .down)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                         .frame(width: 38, alignment: .trailing)
                 } }
             }.width(min: 120, ideal: 140, max: 180)
         }
         .frame(height: CGFloat(min(totals.count, 8)) * 30 + 32)
-        .scrollContentBackground(.hidden)
         .accessibilityLabel("每个策略的累计上传与下载流量")
     }
 }

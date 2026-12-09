@@ -52,7 +52,7 @@ struct FeatureCard: View {
         SettingsRow(icon: icon, title: title, detail: detail) {
             HStack(spacing: 12) {
                 if !status.isEmpty {
-                    StatusBadge(text: status, tone: statusTone ?? (statusOn ? DS.accent : .secondary))
+                    StatusWords(text: status, tone: statusTone ?? DS.ink2)
                         // Shrinks (and truncates) before the buttons beside it do, so narrow windows
                         // never push the row's controls off the card.
                         .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).appHelp(status)
@@ -64,75 +64,61 @@ struct FeatureCard: View {
     }
 }
 
-/// A single alignment system for every settings group. Descriptions wrap on the
-/// left; switches, pickers and actions keep their trailing edge on the right.
+/// One setting as a row of a grouped form (System Settings): the name, under it what it does
+/// (or its state in words, then why), and the switch, picker or action at the trailing end. The
+/// form draws the row, its separators and its group.
 struct SettingsRow<Controls: View>: View {
     let icon: String
     let title: String
     let detail: String
-    /// A state shown as coloured words with a dot before the description, instead of a badge.
+    /// A state shown as coloured words before the description, instead of a badge.
     var status: (text: String, tone: Color)?
     var controls: Controls
-    @State private var hovering = false
 
     init(icon: String, title: String, detail: String, status: (text: String, tone: Color)? = nil, @ViewBuilder controls: () -> Controls) {
         self.icon = icon; self.title = title; self.detail = detail; self.status = status; self.controls = controls()
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            IconTile(symbol: icon, size: 26)
-                .scaleEffect(hovering ? 1.06 : 1)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(DS.bodyStrong)
-                if let status {
-                    // The state, then why or what to do, wrapping to a second line rather than
-                    // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Circle().fill(status.tone).frame(width: 6, height: 6)
-                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                        Text("\(Text(L(status.text)).foregroundColor(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)).foregroundColor(DS.ink2))" as LocalizedStringKey)
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(DS.body)
-                } else if !detail.isEmpty {
-                    Text(detail).font(DS.body).foregroundStyle(DS.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }.frame(minWidth: 130, idealWidth: 130, maxWidth: .infinity, alignment: .leading)
+        LabeledContent {
             controls
+        } label: {
+            Text(title)
+            if let status {
+                // The state, then why or what to do, wrapping to a second line rather than
+                // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
+                Text("\(Text(L(status.text)).foregroundColor(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)))" as LocalizedStringKey)
+            } else if !detail.isEmpty {
+                Text(detail)
+            }
         }
-        .padding(.horizontal, DS.cardPadding).padding(.vertical, 12)
-        .frame(minHeight: 50)
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        // No hover box: inside a card it read as a second card. The hairlines between rows
-        // already tie each control to its explanation.
-        .onHover { inside in withAnimation(.easeOut(duration: 0.16)) { hovering = inside } }
     }
 }
 
-/// A titled card of settings rows with hairlines between them.
+/// A state at the end of a settings row: a dot in its colour, then its words in the secondary
+/// ink (the form row's value, not a badge).
+struct StatusWords: View {
+    let text: String
+    let tone: Color
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(tone).frame(width: 7, height: 7)
+            Text(L(text)).foregroundStyle(DS.ink2).lineLimit(1)
+        }
+        .fixedSize()
+    }
+}
+
+/// A titled group of settings rows: a section of the grouped form the pane is (the form draws
+/// the group and the separators).
 struct SettingsGroup<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !title.isEmpty { Text(L(title)).font(DS.heading).foregroundStyle(DS.ink2).padding(.leading, 4) }
-            VStack(spacing: 0) {
-                _VariadicView.Tree(DividedRows()) { content }
-            }
-            .glass()
-        }
-    }
-}
-
-
-private struct DividedRows: _VariadicView_MultiViewRoot {
-    func body(children: _VariadicView.Children) -> some View {
-        let last = children.last?.id
-        ForEach(children) { child in
-            child
-            if child.id != last { Divider().padding(.leading, DS.cardPadding + 40).opacity(0.6) }
+        Section {
+            content
+        } header: {
+            if !title.isEmpty { Text(L(title)) }
         }
     }
 }
@@ -171,16 +157,15 @@ struct LanguageCard: View {
 struct DesktopCardsSettingsCard: View {
     @AppStorage(OptionalFeature.accounts.key) private var accounts = OptionalFeature.onByDefault
     var body: some View {
-        VStack(spacing: 0) {
+        // Rows of the settings form, each its own.
+        Group {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
             if accounts {
-                Divider().padding(.leading, 32)
                 row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
             }
             Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
-                .font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.bottom, 12)
-        }.tint(DS.accent)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
+        }
     }
 
     private func row(_ kind: DesktopCardKind, icon: String, detail: String) -> some View {
@@ -203,8 +188,10 @@ private struct DesktopCardSettingsRow: View {
 
     var body: some View {
         SettingsRow(icon: icon, title: L(kind.title), detail: L(detail)) {
-            GlassSegmented(options: DesktopCardSize.allCases.map { ($0, L($0.title), nil) }, selection: $size)
-                .frame(width: 96).disabled(!on).opacity(on ? 1 : 0.5)
+            Picker(L("大小"), selection: $size) {
+                ForEach(DesktopCardSize.allCases, id: \.self) { Text(L($0.title)).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 96).disabled(!on)
             Toggle(L(kind.title), isOn: $on).labelsHidden().toggleStyle(.switch)
         }
     }
@@ -216,26 +203,22 @@ struct MenuBarSettingsCard: View {
     @AppStorage("menuBarDimWhenNotProxying") private var dimWhenNotProxying = true
 
     var body: some View {
-        VStack(spacing: 0) {
+        // Rows of the settings form, each its own.
+        Group {
             SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
-                Menu {
-                    Picker("菜单栏显示", selection: $displayMode) {
-                        ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
-                    }.pickerStyle(.inline).labelsHidden()
-                } label: { Text(displayMode.title) }
-                .glassMenu()
-                .accessibilityLabel("菜单栏显示")
+                Picker("菜单栏显示", selection: $displayMode) {
+                    ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
             }
-            Divider().padding(.leading, 32)
             SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
                 Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
             }
-            Divider().padding(.leading, 32)
             SettingsRow(icon: "circle.lefthalf.filled", title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
                 Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
                     .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
             }
-        }.tint(DS.accent)
+        }
     }
 }
 
@@ -251,7 +234,7 @@ struct LoginItemCard: View {
                         ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
                     isOn: Binding(get: { enabled }, set: set),
                     status: error ?? "", statusOn: enabled,
-                    statusTone: error == nil ? nil : DS.fail)
+                    statusTone: error == nil ? nil : Verdict.problem.color)
             .onAppear(perform: readStatus)
     }
     @State private var needsApproval = false
@@ -284,8 +267,8 @@ struct SettingsSectionContent: View {
     /// proxy points at a core that is not running, grey when off.
     private var takeoverStatus: (text: String, tone: Color) {
         let takeover = core.takeoverDescription
-        if let problem = takeover.problem { return (takeover.title + " · " + problem, DS.warn) }
-        return (takeover.title, takeover.on ? DS.accent : .secondary)
+        if let problem = takeover.problem { return (takeover.title + " · " + problem, Verdict.attention.color) }
+        return (takeover.title, DS.ink2)
     }
 
     var body: some View {
@@ -298,8 +281,8 @@ struct SettingsSectionContent: View {
             SettingsGroup(title: titled ? "网络接管" : "") {
                         // Switched in one place (the window toolbar and the menu bar); here, what is on.
                         SettingsRow(icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network", title: L("当前接管"),
-                                    detail: L("在主窗口工具栏或菜单栏切换系统代理与增强模式")) {
-                            StatusBadge(text: takeoverStatus.text, tone: takeoverStatus.tone)
+                                    detail: L("在主窗口侧栏或菜单栏切换系统代理与增强模式")) {
+                            StatusWords(text: takeoverStatus.text, tone: takeoverStatus.tone)
                         }
                         FeatureCard(icon: "power", title: "打开应用时开启代理",
                                     detail: "自动开启上次使用的系统代理或增强模式",
@@ -362,7 +345,7 @@ private struct LinkControlCard: View {
 
 /// The settings window (⌘,), as macOS draws its own: the system sidebar with its search field,
 /// the subject's name in the toolbar, and the subject's settings as light grouped rows. Only the
-/// rows are Sluice's own; everything around them is the platform's, so it looks like a Mac window.
+/// controls and their selected appearance are supplied by the platform.
 struct SettingsWindow: View {
     @Environment(Core.self) var core
     @AppStorage(SettingsWindowPane.storageKey) private var stored = SettingsWindowPane.general.rawValue
@@ -378,8 +361,8 @@ struct SettingsWindow: View {
     }
 
     var body: some View {
-        // The main window's split view: the same system sidebar, the same wash over it
-        // (`DS.sidebarWash`), so the two windows' sidebars are one colour; a fixed column width.
+        // The main window's split view: the same system sidebar, as the system draws it; a
+        // fixed column width.
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
@@ -403,38 +386,29 @@ struct SettingsWindow: View {
                 .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
-                // any Mac sidebar, Sluice's own rows and selection (docs/design-system.md 3.1).
+                // any Mac sidebar, with system rows and selection (docs/design-system.md 3.1).
                 SidebarList(selection: Binding(get: { pane }, set: { if let new = $0 { stored = new.rawValue } })) {
                     ForEach(listed, id: \.self) { item in
-                        SidebarRow(icon: item.icon, title: item.title, on: item == pane)
-                            // The rows as wide as the search field above, as before the list
-                            // (the system list insets its rows more than the plain column did).
-                            .sidebarListRow(item, insets: EdgeInsets(top: 2, leading: -3, bottom: 2, trailing: -4))
+                        SidebarRow(icon: item.icon, title: item.title)
+                            .sidebarListRow(item)
                     }
                     if listed.isEmpty {
                         Text("没有匹配的设置").font(DS.body).foregroundStyle(DS.ink3)
-                            .padding(.leading, 12).selectionDisabled()
-                            .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                            .selectionDisabled()
                     }
                 }
-                // Rows start right under the search field, as they did.
-                .contentMargins(.top, 0, for: .scrollContent)
             }
             .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
-            .background(DS.sidebarWash.ignoresSafeArea())
         } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .background(Backdrop().ignoresSafeArea())
-        }
+            }
         .navigationSplitViewStyle(.balanced)
-        .background(WindowGlass(vivid: false))
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
-        .foregroundStyle(DS.ink)
     }
 }
 
@@ -517,21 +491,21 @@ enum SettingsWindowPane: String, CaseIterable {
 struct SettingsPaneContent: View {
     let pane: SettingsWindowPane
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.sectionGap) {
+        Form {
+            // The pane's name heads the form, on the form's own background.
+            Section {} header: {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(L(pane.title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
                     Text(L(pane.detail)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                 }
-                if pane == .appearance {
-                    AppearancePicker()
-                }
-                ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0, titled: pane.sections.count > 1) }
+                .textCase(nil)
             }
-            .padding(.horizontal, DS.gutter).padding(.top, 4).padding(.bottom, DS.gutter)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if pane == .appearance {
+                Section { AppearancePicker().frame(maxWidth: .infinity) }
+            }
+            ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0, titled: pane.sections.count > 1) }
         }
-        .scrollIndicators(.automatic)
+        .formStyle(.grouped)
     }
 }
 
@@ -561,8 +535,7 @@ struct AppearancePicker: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
-        .glass()
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private func thumbnail(_ item: Appearance) -> some View {
@@ -586,7 +559,7 @@ struct AppearancePicker: View {
                 HStack(spacing: 4) { ForEach([Color.red, .yellow, .green], id: \.self) { Circle().fill($0.opacity(0.85)).frame(width: 5, height: 5) } }
                     .padding(.bottom, 4)
                 ForEach(0..<4, id: \.self) { i in
-                    Capsule().fill(i == 0 ? DS.accent.opacity(0.85) : line).frame(width: i == 0 ? 22 : 26, height: 4)
+                    Capsule().fill(line).frame(width: i == 0 ? 22 : 26, height: 4)
                 }
                 Spacer()
             }

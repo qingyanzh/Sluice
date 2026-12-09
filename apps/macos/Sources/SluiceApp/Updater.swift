@@ -65,14 +65,12 @@ final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
 
 struct UpdateInfo: Equatable {
     let version: String
+    let build: String?
     let channel: String
 
-    init(info: [String: Any], feedURL: URL?) {
-        let release = info["CFBundleShortVersionString"] as? String
-        let build = info["CFBundleVersion"] as? String
-        version = release.map { version in
-            build.map { "\(version) (\($0))" } ?? version
-        } ?? "开发版本"
+    init(info: [String: Any], feedURL: URL?, isAppBundle: Bool = true) {
+        version = isAppBundle ? info["CFBundleShortVersionString"] as? String ?? "开发版本" : "开发版本"
+        build = isAppBundle ? info["CFBundleVersion"] as? String : nil
         if let feedURL {
             // The official feed on sluice.top (or the older GitHub releases feed).
             let official = feedURL.scheme == "https" && feedURL.query == nil
@@ -116,7 +114,8 @@ final class Updater: ObservableObject {
 
     var isAvailable: Bool { updater != nil }
     var info: UpdateInfo {
-        UpdateInfo(info: Bundle.main.infoDictionary ?? [:], feedURL: updater?.feedURL)
+        UpdateInfo(info: Bundle.main.infoDictionary ?? [:], feedURL: updater?.feedURL,
+                   isAppBundle: Bundle.main.bundleURL.pathExtension == "app")
     }
 
     private init() {

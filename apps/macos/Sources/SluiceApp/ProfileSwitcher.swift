@@ -27,7 +27,9 @@ extension ProfileKind {
     }
 }
 
-/// A profile's badge: its kind's symbol, white on the accent, like an app's own icon.
+/// A profile's badge: its kind's symbol, white on a fixed system colour, like an app's own icon
+/// or a System Settings icon (`SettingsIconTile`). Not the accent: that marks selection,
+/// switches and links only, and follows the person's choice (design-system.md 6.4).
 struct ProfileBadge: View {
     let kind: ProfileKind
     var size: CGFloat = 28
@@ -45,14 +47,14 @@ struct ProfileBadge: View {
     }
 
     private func badge(_ shape: RoundedRectangle) -> some View {
-        Image(systemName: kind.symbol)
+        let blue = Color(nsColor: .systemBlue)
+        return Image(systemName: kind.symbol)
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(kind == .custom ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(LinearGradient(
-                colors: [DS.violet, DS.accent], startPoint: .topLeading, endPoint: .bottomTrailing)), in: shape)
+            .background(kind == .custom ? AnyShapeStyle(blue) : AnyShapeStyle(LinearGradient(
+                colors: [DS.violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)), in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
-            .shadow(color: DS.accent.opacity(0.22), radius: 3, y: 1)
     }
 }
 
@@ -162,7 +164,7 @@ struct ProfileSwitcher: View {
             .padding(.leading, 12).padding(.trailing, 12).frame(height: 40)
             .background {
                 // The switcher is also the entry to the profile page: selected while it is open.
-                if pane == .profile { SidebarSelection() }
+                if pane == .profile { Color.clear.rowHighlight(selected: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)) }
                 else if hovered || open {
                     Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 }
@@ -210,7 +212,8 @@ struct ProfileSwitcher: View {
                             }
                             Spacer(minLength: 8)
                             if core.switchingProfile == name { ProgressView().controlSize(.small) }
-                            else if name == active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent) }
+                            // The profile in use: a selection mark, the accent through the system tint (6.4).
+                            else if name == active { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.semibold).foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -218,7 +221,8 @@ struct ProfileSwitcher: View {
             .frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
             Divider().padding(.vertical, 8)
             PopoverRow(enabled: true, action: { open = false; creating = .smart }) {
-                Image(systemName: "plus").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.accent).frame(width: 24)
+                // An ordinary icon, as 管理配置's below: secondary ink, not the accent (6.4).
+                Image(systemName: "plus").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2).frame(width: 24)
                 Text("新建配置…").font(DS.body).foregroundStyle(DS.ink)
                 Spacer()
             }

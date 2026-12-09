@@ -55,7 +55,7 @@ struct GuideWindow: View {
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {
                         ForEach(required) { step in
-                            Capsule().fill(step.done ? DS.ok : DS.quotaTrack).frame(width: 22, height: 4)
+                            Capsule().fill(step.done ? Verdict.ok.color : DS.quotaTrack).frame(width: 22, height: 4)
                         }
                     }
                     .animation(DS.spring, value: required.map(\.done))
@@ -88,9 +88,11 @@ struct GuideWindow: View {
         VStack(alignment: .leading, spacing: 12) {
             Button { withAnimation(DS.spring) { selected = step.id } } label: {
                 HStack(spacing: 12) {
+                    // A done step is confirmed in the verdict's green; the open one is the
+                    // selection, in the accent (design-system.md 6.4).
                     ZStack {
-                        Circle().fill(step.done ? DS.ok.opacity(0.16) : open ? DS.accent.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
-                        if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ok) }
+                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : open ? DS.accent.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
+                        if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(Verdict.ok.color) }
                         else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? DS.accent : DS.ink2) }
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -101,7 +103,7 @@ struct GuideWindow: View {
                         if open || !step.done { Text(L(step.why)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                     }
                     Spacer(minLength: 0)
-                    if step.done { Text("已完成").font(DS.footnote).foregroundStyle(DS.ok) }
+                    if step.done { Text("已完成").font(DS.footnote).foregroundStyle(Verdict.ok.color) }
                 }
                 .contentShape(Rectangle())
             }
@@ -180,6 +182,8 @@ private struct GuideAnchorRing: ViewModifier {
 }
 
 /// The ring itself: it settles in from a little larger once when it appears, then holds still.
+/// A focus ring in the accent (design-system.md 6.4), with no glow: the system's own focus ring
+/// has none.
 private struct GuideRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
@@ -187,7 +191,6 @@ private struct GuideRing: View {
         RoundedRectangle(cornerRadius: DS.controlRadius + 4, style: .continuous)
             .strokeBorder(DS.accent, lineWidth: 2)
             .padding(-4)
-            .shadow(color: DS.accent.opacity(0.45), radius: 6)
             .scaleEffect(settled || reduceMotion ? 1 : 1.25)
             .opacity(settled || reduceMotion ? 1 : 0)
             .allowsHitTesting(false)

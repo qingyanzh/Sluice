@@ -25,9 +25,10 @@ enum SmartTemplate: String, CaseIterable, Hashable {
     }
 }
 
-/// "新建配置": two kinds side by side, then the same three questions for both — a name,
-/// where the rules come from, and which nodes the profile draws on. Both kinds lay out the
-/// same rows, so switching kind changes words, never the sheet's height.
+/// "新建配置": the kind (the system's segmented control, what it means beside it), then the
+/// same three questions for both — a name, where the rules come from, and which nodes the
+/// profile draws on. Both kinds lay out the same rows, so switching kind changes words, never
+/// the sheet's height.
 struct NewProfileSheet: View {
     @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
@@ -51,62 +52,76 @@ struct NewProfileSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                SheetHeader(icon: "doc.badge.plus", title: "新建配置",
-                            detail: "配置决定流量如何分流，节点由所有配置共用")
-                HStack(spacing: 12) {
-                    ProfileKindCard(symbol: "sparkles", title: "智能配置", badge: "托管",
-                                    detail: "规则由 Sluice 托管，随模板自动更新",
-                                    selected: mode == .smart) { withAnimation(DS.spring) { mode = .smart } }
-                    ProfileKindCard(symbol: "slider.horizontal.3", title: "自定义配置", badge: nil,
-                                    detail: "策略组、规则与 DNS 完全自定义",
-                                    selected: mode == .custom) { withAnimation(DS.spring) { mode = .custom } }
-                }
-                FormSection("名称") {
-                    QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
-                        .textFieldStyle(.plain).font(DS.body)
-                        .padding(.horizontal, 12).frame(height: 36)
-                        .accessibilityLabel(L("配置名称"))
-                }
-                FormSection(mode == .smart ? "分流方式" : "规则起点", note: rulesNote) {
-                    if mode == .smart {
+        VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(icon: "doc.badge.plus", title: "新建配置",
+                        detail: "配置决定流量如何分流，节点由所有配置共用")
+            // One choice of two: the system's segmented control, as "添加节点" switches its ways,
+            // with one line on what the chosen kind means (design-system.md 6.1, 6.8: no
+            // hand-drawn choice cards).
+            VStack(alignment: .leading, spacing: 8) {
+                // Its own width, at the leading edge (in a fixed frame it sits centred).
+                GlassSegmented(options: [(NewProfileMode.smart, L("智能配置"), nil), (.custom, L("自定义配置"), nil)], selection: $mode)
+                    .fixedSize().frame(maxWidth: 240, alignment: .leading).accessibilityLabel(L("类型"))
+                Text(L(mode == .smart ? "规则由 Sluice 托管，随模板自动更新" : "策略组、规则与 DNS 完全自定义"))
+                    .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
+                    .contentTransition(.opacity)
+            }
+            FormSection("名称") {
+                QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
+                    .textFieldStyle(.plain).font(DS.body)
+                    .padding(.horizontal, 12).frame(height: 36)
+                    .accessibilityLabel(L("配置名称"))
+            }
+            FormSection(mode == .smart ? "分流方式" : "规则起点", note: rulesNote) {
+                if mode == .smart {
+                    Picker(L("分流方式"), selection: $template) {
                         ForEach(SmartTemplate.allCases, id: \.self) { item in
-                            RadioRow(symbol: item.symbol, title: item.title, detail: item.detail, selected: template == item) { template = item }
-                            if item != SmartTemplate.allCases.last { FormDivider() }
-                        }
-                    } else {
-                        RadioRow(symbol: "square.dashed", title: "空白", detail: "仅含使用全部节点的“默认出口”，规则自行添加",
-                                 selected: !copyRules) { copyRules = false }
-                        FormDivider()
-                        RadioRow(symbol: "doc.on.doc", title: "复制 Sluice 规则", detail: "复制为本地规则，不再随模板更新",
-                                 selected: copyRules) { copyRules = true } trailing: {
-                            CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
-                                .disabled(!copyRules).opacity(copyRules ? 1 : 0.45)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label(L(item.title), systemImage: item.symbol)
+                                Text(L(item.detail)).font(DS.footnote).foregroundStyle(DS.ink2)
+                            }
+                            .tag(item)
                         }
                     }
-                }
-                if libraryEmpty {
-                    FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
-                        QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
-                            .textFieldStyle(.plain).font(DS.code)
-                            .padding(.horizontal, 12).frame(height: 36)
-                            .accessibilityLabel(L("订阅地址"))
-                    }
+                    .pickerStyle(.radioGroup).labelsHidden().padding(12)
                 } else {
-                    ProfileNodeScopeSection(choice: $scope)
+                    Picker(L("规则起点"), selection: $copyRules) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("空白"))
+                            Text(L("仅含使用全部节点的“默认出口”，规则自行添加"))
+                                .font(DS.footnote).foregroundStyle(DS.ink2)
+                        }.tag(false)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("复制 Sluice 规则"))
+                            Text(L("复制为本地规则，不再随模板更新"))
+                                .font(DS.footnote).foregroundStyle(DS.ink2)
+                        }.tag(true)
+                    }
+                    .pickerStyle(.radioGroup).labelsHidden().padding(12)
+                    HStack {
+                        Text(L("分流方式"))
+                        CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
+                            .disabled(!copyRules)
+                    }
+                    .padding(.horizontal, 12).padding(.bottom, 12)
                 }
             }
-            .padding(DS.sheetInset)
-            Spacer(minLength: 0)
+
+            if libraryEmpty {
+                FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
+                    QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
+                        .textFieldStyle(.plain).font(DS.code)
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .accessibilityLabel(L("订阅地址"))
+                }
+            } else {
+                ProfileNodeScopeSection(choice: $scope)
+            }
             SheetFooter(error: error, primary: busy ? "正在创建…" : "创建并使用", enabled: canCreate, cancel: { dismiss() }, action: submit)
-                .padding(.horizontal, DS.sheetInset).padding(.bottom, DS.sheetInset)
         }
-        .frame(width: 620)
-        .fixedSize(horizontal: false, vertical: true)
-        // The app's sheet tone, not the system's neutral sheet grey (which shows in dark mode).
-        .background(DS.sheet.ignoresSafeArea())
-        .environment(\.onCard, true)
+        // The shared sheet shell: the system's sheet surface and margin, and a window that follows
+        // the content's height (a long subscription list scrolls instead of leaving the screen).
+        .fittedSheet(width: 620)
         .disabled(busy).interactiveDismissDisabled(busy)
         .animation(DS.spring, value: mode)
         .onAppear { mode = initialMode }
@@ -205,17 +220,28 @@ struct ProfileNodeScopeSection: View {
         FormSection("使用节点", note: choice.everything
                     ? "以后添加的订阅和节点会自动加入"
                     : "所选订阅日后新增的节点会自动加入，单独挑选的节点则不会") {
-            RadioRow(symbol: "square.grid.3x3", title: "全部节点",
-                     detail: String(format: L("%lld 个订阅 · %lld 个节点"), sources.count, choice.count(catalog: catalog, library: library) as Int),
-                     selected: choice.everything) { choice.everything = true }
-            FormDivider()
-            RadioRow(symbol: "checklist", title: "指定订阅或节点",
-                     detail: choice.everything ? L("只让这份配置用其中一部分")
-                        : String(format: L("已选 %lld 个节点"), choice.count(catalog: catalog, library: library) as Int),
-                     selected: !choice.everything) { choice.everything = false } trailing: {
-                Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("挑选单个节点…")) { choice.everything = false; picking = true }
-                    .buttonStyle(.plain).font(DS.captionStrong).foregroundStyle(DS.accent)
+            Picker(L("使用节点"), selection: $choice.everything) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("全部节点"))
+                    Text(String(format: L("%lld 个订阅 · %lld 个节点"), sources.count,
+                                catalog.count + library.nodes.count + library.chains.count))
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
+                }.tag(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("指定订阅或节点"))
+                    Text(choice.everything ? L("只让这份配置用其中一部分")
+                         : String(format: L("已选 %lld 个节点"), choice.count(catalog: catalog, library: library)))
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
+                }.tag(false)
             }
+            .pickerStyle(.radioGroup).labelsHidden().padding(12)
+            HStack {
+                Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("挑选单个节点…")) {
+                    choice.everything = false; picking = true
+                }
+                .glassButton()
+                Spacer()
+            }.padding(.horizontal, 12).padding(.bottom, 12)
             ForEach(sources, id: \.self) { source in
                 FormDivider(inset: 52)
                 let count = catalog.filter { $0.source == source }.count
@@ -226,18 +252,13 @@ struct ProfileNodeScopeSection: View {
             }
             FormDivider()
             // A subscription added here goes to the shared node library and, when this profile
-            // uses a selection, is ticked for it.
-            Button { known = Set(sources); adding = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "plus.circle.fill").font(DS.toolbarTitle).foregroundStyle(DS.accent).frame(width: 26)
-                    Text("添加订阅…").font(DS.body).foregroundStyle(DS.accent)
-                    Spacer(minLength: 8)
-                    Text("节点由所有配置共用").font(DS.footnote).foregroundStyle(DS.ink3)
-                }
-                .padding(.horizontal, 12).frame(height: 34)
-                .contentShape(Rectangle())
+            // uses a selection, is ticked for it. A push button, as System Settings' add rows.
+            HStack(spacing: 12) {
+                Button(L("添加订阅…")) { known = Set(sources); adding = true }.glassButton()
+                Spacer(minLength: 8)
+                Text("节点由所有配置共用").font(DS.footnote).foregroundStyle(DS.ink3)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12).padding(.vertical, 4)
         }
         .sheet(isPresented: $picking) { SingleNodePicker(choice: $choice, library: library) }
         .sheet(isPresented: $adding, onDismiss: adopt) { AddSubscriptionSheet() }
@@ -318,55 +339,8 @@ struct FormDivider: View {
     var body: some View { Rectangle().fill(DS.hairline).frame(height: 0.5).padding(.leading, inset) }
 }
 
-/// A choice in a form: a coloured symbol, a title and a line of detail; a check on the
-/// trailing edge when it is the one chosen.
-struct RadioRow<Trailing: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let symbol: String
-    let title: String
-    let detail: String
-    let selected: Bool
-    let action: () -> Void
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button(action: { withAnimation(DS.spring) { action() } }) {
-                HStack(spacing: 12) {
-                    if (colorScheme == .dark) {
-                        ThemedGlyph(symbol: symbol, size: 28)
-                    } else {
-                        Image(systemName: symbol).font(DS.body).fontWeight(.medium)
-                            .foregroundStyle(selected ? DS.accent : DS.ink3).frame(width: 24)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
-                        Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
-                    }
-                    Spacer(minLength: 8)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            trailing
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(DS.toolbarTitle).foregroundStyle(selected ? DS.accent : DS.ink3.opacity(0.6))
-                .contentTransition(.symbolEffect(.replace))
-                .onTapGesture { withAnimation(DS.spring) { action() } }
-        }
-        .padding(.horizontal, 12).frame(height: 46)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-extension RadioRow where Trailing == EmptyView {
-    init(symbol: String, title: String, detail: String, selected: Bool, action: @escaping () -> Void) {
-        self.init(symbol: symbol, title: title, detail: detail, selected: selected, action: action) { EmptyView() }
-    }
-}
-
-/// A tickable row nested under a choice (a subscription in "指定订阅").
+/// A tickable row nested under a choice (a subscription in "指定订阅"): the system's checkbox,
+/// so focus, the keyboard, the disabled look and the inactive window are the system's (6.8).
 struct CheckRow: View {
     let title: String
     let detail: String
@@ -375,66 +349,16 @@ struct CheckRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .font(DS.body).foregroundStyle(checked && enabled ? DS.accent : DS.ink3)
-                Text(subscriptionNodeLabel(title)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(detail).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+        HStack(spacing: 12) {
+            Toggle(isOn: Binding(get: { checked }, set: { if $0 != checked { action() } })) {
+                Text(subscriptionNodeLabel(title)).font(DS.body).lineLimit(1)
             }
-            .padding(.leading, 32).padding(.trailing, 12).frame(height: 32)
-            .contentShape(Rectangle())
+            .toggleStyle(.checkbox)
+            Spacer(minLength: 8)
+            Text(detail).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
         }
-        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.45)
-    }
-}
-
-/// One of the two profile kinds: symbol, name, a badge and one line on what it is for.
-struct ProfileKindCard: View {
-    @Environment(\.colorScheme) private var colorScheme
-    let symbol: String
-    let title: String
-    let badge: String?
-    let detail: String
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovered = false
-    /// Chosen, in Aurora: drawn on its gradient.
-    private var lit: Bool { false }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.smallRadius + 2, style: .continuous)
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: symbol).font(DS.toolbarTitle)
-                        .foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink2)
-                    Text(L(title)).font(DS.heading).foregroundStyle(lit ? Color.white : DS.ink)
-                    if let badge {
-                        Text(L(badge)).font(DS.micro).foregroundStyle(lit ? Color.white : DS.accent)
-                            .padding(.horizontal, 8).padding(.vertical, 2)
-                            .background((lit ? Color.white.opacity(0.2) : DS.accent.opacity(0.10)), in: Capsule())
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(DS.body).foregroundStyle(lit ? Color.white : selected ? DS.accent : DS.ink3.opacity(0.5))
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                Text(L(detail)).font(DS.footnote).foregroundStyle(lit ? Color.white.opacity(0.8) : DS.ink2).lineLimit(1)
-            }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(KindCardFill(selected: selected, tone: symbol == "sparkles" ? .violet : .blue, shape: shape))
-            .overlay(shape.strokeBorder(selected ? DS.accent.opacity(0.85) : (hovered ? DS.fieldHoverStroke : DS.hairline),
-                                        lineWidth: selected ? 1.5 : 0.75))
-            .shadow(color: .black.opacity(selected ? 0.06 : 0.02), radius: selected ? 6 : 2, y: selected ? 2 : 1)
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .animation(DS.highlight, value: hovered)
-        .animation(DS.highlight, value: selected)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .padding(.leading, 32).padding(.trailing, 12).frame(height: 32)
+        .disabled(!enabled)
     }
 }
 
@@ -449,46 +373,5 @@ struct CompactSegmented<T: Hashable>: View {
             ForEach(options, id: \.0) { value, title in Text(title).tag(value) }
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
-    }
-
-    private var legacy: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.0) { value, title in
-                let on = value == selection
-                Button { withAnimation(DS.spring) { selection = value } } label: {
-                    Text(title).font(on ? DS.captionStrong : DS.footnote)
-                        .foregroundStyle(on ? DS.ink : DS.ink2)
-                        .padding(.horizontal, 12).frame(height: 24)
-                        .background {
-                            if on {
-                                RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(DS.selectionOnCard)
-                                    .overlay(RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.5))
-                                    .shadow(color: .black.opacity(0.10), radius: 1.5, y: 0.5)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
-    }
-}
-
-/// The kind card's fill: the control white (Clear), or, in Aurora, the kind's gradient once chosen.
-private struct KindCardFill: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let selected: Bool
-    let tone: HeroTone
-    let shape: RoundedRectangle
-    func body(content: Content) -> some View {
-        if (colorScheme == .dark) && selected {
-            content
-                .background(DS.selectionOnCard, in: shape)
-                .overlay(shape.strokeBorder(DS.accent.opacity(0.6), lineWidth: 1))
-        } else {
-            content.background(DS.controlOnCard, in: shape)
-        }
     }
 }

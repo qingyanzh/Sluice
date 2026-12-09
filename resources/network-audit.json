@@ -1199,7 +1199,7 @@
       "sites": [
         [
           "async",
-          "reset",
+          "shortTitle",
           ".task { if store.updatedAt == nil { await store.refresh() } }",
           1,
           "e94c2a9a8f41607d9d6d3c873e28e2af01903c21ce2b22f07b8bfb7020108fa2"
@@ -1447,10 +1447,10 @@
         ],
         [
           "async",
-          "card",
-          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }.glassButton()",
+          "conclusion",
+          "Button(\"重试\") { Task { await core.refreshGuardStatus() } }",
           1,
-          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
+          "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
         ],
         [
           "async",
@@ -1476,37 +1476,30 @@
         [
           "async",
           "file",
-          "Button(\"加入守护\") { Task { error = await core.confirmSuspect(suspect) } }.glassButton(prominent: true)",
+          "Button(\"加入守护\") { Task { error = await core.confirmSuspect(suspect) } }",
           1,
           "57141e8d30e1f5e65af00d1f53d629ec23fefe44ea3b10a43c7c3d10cf80e0b0"
         ],
         [
           "async",
           "file",
-          "Button(\"开启增强模式\") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }.glassButton(prominent: true)",
+          "Button(\"开启增强模式\") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }",
           2,
           "5ff556b0ecedc5d4c3507192980fa8dd3a3aee4808f4f0727748bc20d28a5efb"
         ],
         [
           "async",
           "file",
-          "Button(\"忽略\") { Task { await core.dismissSuspect(suspect) } }.glassButton()",
+          "Button(\"忽略\") { Task { await core.dismissSuspect(suspect) } }",
           1,
           "2a570e690c05270e4f873d24b5bebe00083d8e6952c7ec343d11e19a26739a5d"
         ],
         [
           "async",
           "file",
-          "Button(\"重试\") { Task { await core.refreshGuardStatus() } }.glassButton()",
-          1,
-          "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
-        ],
-        [
-          "async",
-          "file",
           "Task {",
           1,
-          "4da2300cb99d77634a7cbd82a28db8a1696e07bd313a343f1be5e3d2f481729a"
+          "ea06d7ec9d23d76ba08e186e2a8ca2e8aa11a0de87aae3ad1a7deecc015c8941"
         ],
         [
           "async",
@@ -1517,17 +1510,17 @@
         ],
         [
           "async",
-          "hero",
-          "Task { await core.refreshGuardFully() }",
+          "guardSection",
+          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }",
           1,
-          "9e8ab2c3ad724cecff253b8ac3b1a32cef4534a396a89275ddb5eb49cdd8fdd9"
+          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
         ],
         [
           "async",
-          "tile",
+          "option",
           "Task {",
           1,
-          "93b6f81968fedbff6948627bdb988e1b2b2ab4f665369ace2ce33a1ce00d50fd"
+          "3482f9d2259c584c4bf0b6672c848525dbe5e380503e9fa410e053b604bb7926"
         ],
         [
           "async",
@@ -1535,13 +1528,6 @@
           "Button { Task { await core.refreshGuardFully() } } label: {",
           1,
           "9e8ab2c3ad724cecff253b8ac3b1a32cef4534a396a89275ddb5eb49cdd8fdd9"
-        ],
-        [
-          "callback",
-          "addMenu",
-          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
-          1,
-          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
         ],
         [
           "callback",
@@ -2986,13 +2972,6 @@
       "sites": [
         [
           "async",
-          "fact",
-          "Task {",
-          1,
-          "0a868816ffcaa45f6f6519c3821380c6ec5554863596b71e29f50e5d8feb8d4d"
-        ],
-        [
-          "async",
           "file",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
           1,
@@ -3004,6 +2983,13 @@
           ".task(id: core.configPath) { certificate = certificateState() }",
           1,
           "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
+        ],
+        [
+          "async",
+          "reload",
+          "Task {",
+          1,
+          "0a868816ffcaa45f6f6519c3821380c6ec5554863596b71e29f50e5d8feb8d4d"
         ],
         [
           "async",
@@ -3055,9 +3041,30 @@
         [
           "async",
           "matches",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
+          "table",
           "Task {",
           1,
           "a57582d0e49234ea139e723bb01b20000c684fc7efc607afddd40fb79bc30a08"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
+          "callback",
+          "refit",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3689,13 +3696,6 @@
           "fe458b3a7524e834914f7c3c4d3796922394ac73d8418f1d9fbc41ee15ccb4cd"
         ],
         [
-          "callback",
-          "viewDidMoveToWindow",
-          "DispatchQueue.main.async { [weak self] in self?.apply() }",
-          1,
-          "8ec6cd2bf6a9dbc0c55b41c69c7011280828c8af742692a3ed63244c37e78e8a"
-        ],
-        [
           "system-write",
           "page",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton()",
@@ -3708,13 +3708,6 @@
           "Button(\"重新开启系统代理\") { core.setSystemProxy(true) }.glassButton(prominent: true)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
-        ],
-        [
-          "system-write",
-          "walk",
-          "warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }",
-          1,
-          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
         ]
       ]
     },

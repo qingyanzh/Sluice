@@ -57,8 +57,6 @@ struct LogsView: View {
                                    action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; kind = .all }))
                     }
                 }
-                // Edge to edge on the page, no card around it (design-system.md 6.3).
-                .scrollContentBackground(.hidden)
             // A status line under the list, as Finder's: it only counts.
             Divider()
             HStack {

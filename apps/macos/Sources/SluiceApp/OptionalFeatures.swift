@@ -63,13 +63,16 @@ struct OptionalFeatureSettings: View {
     @AppStorage(OptionalFeature.tokenUsage.key) private var tokenUsage = OptionalFeature.onByDefault
 
     var body: some View {
-        SettingsGroup(title: "") {
+        // One group of the settings form, a row per extension (the form draws the separators),
+        // where turned-on extensions appear said under it.
+        Section {
             ForEach(OptionalFeature.allCases) { feature in
-                if feature != OptionalFeature.allCases.first { Divider().padding(.leading, 32) }
                 SettingsRow(icon: feature.icon, title: feature.title, detail: feature.detail) {
                     Toggle(L(feature.title), isOn: binding(feature)).labelsHidden().toggleStyle(.switch)
                 }
             }
+        } footer: {
+            Text("打开的扩展出现在主窗口侧栏的“扩展”里")
         }
         .onChange(of: accounts) { OptionalFeatures.apply() }
         .onChange(of: tokenUsage) { OptionalFeatures.apply() }

@@ -108,7 +108,7 @@ final class RulesLogsPageTests: XCTestCase {
         let levelText = try XCTUnwrap(level.textField?.attributedStringValue)
         var coloured = false
         levelText.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: levelText.length)) { value, _, _ in
-            if let colour = value as? NSColor, colour == DS.warningColor { coloured = true }
+            if let colour = value as? NSColor, colour == NSColor(Verdict.attention.color) { coloured = true }
         }
         XCTAssertTrue(coloured, "Warnings are marked even in the unfiltered table")
         XCTAssertEqual(message.textField?.textColor, NSColor.labelColor, "Long message text stays neutral")

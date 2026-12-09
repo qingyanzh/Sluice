@@ -1,5 +1,6 @@
 import Foundation
 import SluiceHelperShared
+import SluiceMenuKit
 
 enum TakeoverMode: String { case off, system, enhanced }
 
@@ -182,7 +183,7 @@ struct TakeoverSnapshot {
     }
 }
 
-/// How long each step of a switch took, for the log: "4.2 秒（启动内核 3.6 秒、开启系统代理 0.4 秒…）".
+/// How long each step of a switch took, for the log: "4.2秒（启动内核 3.6秒、开启系统代理 400 ms…）".
 @MainActor
 final class SwitchTiming {
     private var steps: [(name: String, began: ContinuousClock.Instant)]
@@ -205,13 +206,16 @@ final class SwitchTiming {
             parts.append((step.name, Self.seconds(end - step.began)))
         }
         let detail = parts.filter { $0.1 >= 0.05 }.sorted { $0.1 > $1.1 }
-            .map { "\($0.0.trimmingCharacters(in: CharacterSet(charactersIn: "…"))) \(Self.format($0.1)) 秒" }
-        return "\(Self.format(total)) 秒" + (detail.isEmpty ? "" : "（" + detail.joined(separator: "、") + "）")
+            .map { "\($0.0.trimmingCharacters(in: CharacterSet(charactersIn: "…"))) \(Self.format($0.1))" }
+        return Self.format(total) + (detail.isEmpty ? "" : "（" + detail.joined(separator: "、") + "）")
     }
 
     nonisolated static func seconds(_ duration: Duration) -> Double {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
-    nonisolated static func format(_ seconds: Double) -> String { String(format: "%.1f", seconds) }
+    /// A step's time as every duration reads (`DisplayFormat.elapsed`): "400 ms", "3.6秒".
+    nonisolated static func format(_ seconds: Double) -> String {
+        DisplayFormat.elapsed(milliseconds: Int64((seconds * 1000).rounded()))
+    }
 }

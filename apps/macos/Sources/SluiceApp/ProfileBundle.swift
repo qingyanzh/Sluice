@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SluiceMenuKit
 
 /// A profile bundle: every profile, the node library, the core's selection files and the local
 /// files that library subscriptions read, in one `.zip`, for a backup or a new Mac. The MITM CA
@@ -299,6 +300,7 @@ extension ProfileBundle {
     @MainActor static func exportInteractively(core: Core) async -> String? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
+        // A file name is a machine format (ISO 8601, design-system.md 6.7), not DisplayFormat's.
         let day = Date().formatted(.iso8601.year().month().day())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
         panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。")
@@ -326,7 +328,7 @@ extension ProfileBundle {
             alert.messageText = L("用配置包替换全部配置")
             alert.informativeText = String(format: L("配置包有 %lld 份配置（%@），创建于 %@。现在的全部配置和节点库会先备份到配置文件夹的 .backup 文件夹，再被替换。"),
                                            bundle.manifest.profiles.count, bundle.manifest.profiles.joined(separator: L("，")),
-                                           bundle.manifest.created.formatted(date: .abbreviated, time: .shortened))
+                                           DisplayFormat.dateTime(bundle.manifest.created))
             alert.addButton(withTitle: L("替换"))
             alert.addButton(withTitle: L("取消"))
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }

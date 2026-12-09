@@ -3859,9 +3859,9 @@
 "出口 IP：%@" = "Exit IP: %@";
 "原因：%@" = "Reason: %@";
 "命中规则 %@，交给 %@" = "Matched rule %@, sent to %@";
-"经 %@ 建立连接，用时 %@ ms" = "Connected via %@ in %@ ms";
-"经 %@ 连接失败（%@ ms）：%@" = "Connection via %@ failed (%@ ms): %@";
-"经 %@ 连接超时（%@ ms）" = "Connection via %@ timed out (%@ ms)";
+"经 %@ 建立连接，用时 %@" = "Connected via %@ in %@";
+"经 %@ 连接失败（%@）：%@" = "Connection via %@ failed (%@): %@";
+"经 %@ 连接超时（%@）" = "Connection via %@ timed out (%@)";
 "改用 %@ 重试" = "Retrying with %@";
 "信息" = "Info";
 "状态" = "Status";
@@ -3892,3 +3892,29 @@
 "权限" = "Permissions";
 "登录文件、钥匙串、官方账号服务" = "Login files, Keychain, the official account service";
 "统计周期" = "Period";
+
+/* Pages redone as system forms and tables (2026-12-08) */
+" 等 %lld 条" = " and %lld more";
+"%lld 个脚本" = "%lld scripts";
+"%lld 个规则集" = "%lld rule sets";
+"关闭下方“断网保护”开关可撤销拦截" = "Turn off Kill Switch below to lift the block";
+"在主窗口侧栏或菜单栏切换系统代理与增强模式" = "Switch System Proxy and Enhanced Mode in the main window's sidebar or the menu bar";
+"应用列表、HTTPS 解密、清除请求与重载配置" = "App list, HTTPS decryption, clearing requests and reloading the config";
+"文件" = "File";
+"断网保护正在阻断本机流量" = "Kill Switch is blocking this Mac's traffic";
+"条件" = "Condition";
+"没有匹配的脚本" = "No Matching Scripts";
+"添加…" = "Add…";
+"添加守护…" = "Add Guard…";
+"添加模块…" = "Add Module…";
+"移除…" = "Remove…";
+"第 %lld 条 → %@" = "Rule %lld → %@";
+"请求和响应脚本只执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退" = "Request and response scripts run for the first match only and keep the original request on error; rule and DNS scripts fall back on error";
+"选择配置即可切换" = "Select a config to switch to it";
+"显示其余 %@ 个出口" = "Show %@ More Exits";
+"输入有误" = "Invalid input";
+
+"今日 " = "Today ";
+"近 7 天 · 今日 " = "Last 7 days · Today ";
+
+"构建号：%@" = "Build: %@";

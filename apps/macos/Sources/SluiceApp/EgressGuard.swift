@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -472,8 +473,7 @@ struct GuardStatus: Decodable, Equatable {
         }
         var date: Date { Date(timeIntervalSince1970: Double(timeMs) / 1000) }
 
-        private static let clock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f }()
-        var time: String { Self.clock.string(from: Date(timeIntervalSince1970: Double(timeMs) / 1000)) }
+        var time: String { DisplayFormat.timestamp(date) }
         var host: String { RequestFacts.split(target).host }
         /// The app bundle around the process, for its name and icon.
         var appURL: URL? {

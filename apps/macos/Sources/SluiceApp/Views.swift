@@ -100,7 +100,7 @@ enum Pane: String, CaseIterable, Identifiable {
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
     /// The pages with ⌘1…⌘5: everything above 高级, in sidebar order.
     static let numbered: [Pane] = sections.filter { $0.0 != "高级" && $0.0 != "扩展" }.flatMap(\.1)
-    /// 设置 sits apart at the bottom of the sidebar, above the status footer.
+    /// 设置: its own window from the app menu (⌘,), not a row of the sidebar.
     static let pinned: Pane = .overview
     /// Sidebar order; then the profile page (from the switcher) and settings.
     static let ordered: [Pane] = sections.flatMap(\.1) + [.profile, pinned]
@@ -134,11 +134,11 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 }
 
 /// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
-/// 3.1): the system gives keyboard navigation, the collapsible 高级 group and accessibility; the
-/// rows and the selection keep their own look (design-system.md 3.1). The profile
-/// switcher above and the takeover switches and settings below stay put while the list scrolls.
+/// 3.1): the system gives row metrics, selection, keyboard navigation, the collapsible 高级
+/// group and accessibility. The profile switcher above and takeover switches below stay put
+/// while the list scrolls.
 struct Sidebar: View {
-    @Environment(\.openWindow) private var openWindow
+    @Environment(Core.self) private var core
     @Binding var pane: Pane?
     /// The profile switcher's guard for unsaved text; nil hides the switcher.
     var draft: ConfigDraft?
@@ -147,7 +147,6 @@ struct Sidebar: View {
     /// that started closed read as an empty 高级 title.
     @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = true
     static let advancedExpandedKey = "sidebar.advancedExpanded"
-    @State private var settingsHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -158,13 +157,13 @@ struct Sidebar: View {
                     .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 8)
             }
             SidebarList(selection: $pane) {
-                ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable() }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
+                ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable(core.preferences) }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
                     if panes == Pane.advanced {
-                        Section(isExpanded: $advancedExpanded) { rows(panes) } header: { SidebarHeader(title: title) }
+                        Section(isExpanded: $advancedExpanded) { rows(panes) } header: { Text(L(title)) }
                     } else if title.isEmpty {
                         Section { rows(panes) }
                     } else {
-                        Section { rows(panes) } header: { SidebarHeader(title: title) }
+                        Section { rows(panes) } header: { Text(L(title)) }
                     }
                 }
             }
@@ -174,56 +173,25 @@ struct Sidebar: View {
                 if let new, Pane.advanced.contains(new), !advancedExpanded { advancedExpanded = true }
             }
             // The takeover switches belong to the whole window: at the foot of the sidebar, the
-            // same place on every page (docs/design-system.md 3).
+            // same place on every page. Settings are in the app menu (⌘,), not a row here
+            // (docs/design-system.md 3.1).
             Divider().opacity(0.5).padding(.horizontal, 16)
             SidebarTakeover()
-            // The pages scroll above; settings below stay put, set off by a hairline.
-            Divider().opacity(0.5).padding(.horizontal, 16)
-            VStack(spacing: 2) {
-                // Settings open in their own window, as in every Mac app (⌘,).
-                Button { openWindow(id: "settings") } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: Pane.pinned.icon).font(DS.body)
-                            .foregroundStyle(DS.ink.opacity(0.78)).frame(width: 20, height: 20)
-                        Text(Pane.pinned.title).font(DS.navigation).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text("⌘,").font(DS.footnote).foregroundStyle(DS.ink3)
-                    }
-                    .foregroundStyle(DS.ink)
-                    .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
-                    .background {
-                        if settingsHovered {
-                            Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressableStyle())
-                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { settingsHovered = inside } }
-                .accessibilityLabel("设置")
-            }
-            // Icons line up with the list rows above (the list insets its rows a little more).
-            .padding(.leading, 16).padding(.trailing, 12).padding(.top, 8).padding(.bottom, 12)
         }
         .padding(.top, 4)
-        // The page tone washed thinly over the system's glass sidebar, so the two read as one window.
-        .background(DS.sidebarWash.ignoresSafeArea())
     }
 
     private func rows(_ panes: [Pane]) -> some View {
         ForEach(panes, id: \.self) { p in
-            SidebarRow(icon: p.icon, title: p.title, on: pane == p)
+            SidebarRow(icon: p.icon, title: p.title)
                 .appHelp(Pane.numbered.firstIndex(of: p).map { L(p.title) + "  ⌘\($0 + 1)" } ?? p.title)   // the title alone has its English
                 .sidebarListRow(p)
         }
     }
 }
 
-/// The system sidebar list both windows' sidebars sit on (docs/design-system.md 3.1, "实验结论").
-/// Rows and the selection are Sluice's own (`SidebarRow`); the list behind them is the system's,
-/// so arrows, Tab, collapsing, the window's focus and VoiceOver work as in any Mac sidebar. The
-/// table's own selection highlight is turned off (`SidebarTableHighlight`), or it would draw the
-/// system's grey bar around Sluice's.
+/// The shared system sidebar. Its row metrics, backgrounds and selection are untouched;
+/// only selection coming from another entry point needs to be brought into view.
 struct SidebarList<Selection: Hashable, Content: View>: View {
     @Binding var selection: Selection?
     @ViewBuilder var content: Content
@@ -232,17 +200,8 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
         ScrollViewReader { proxy in
             List(selection: $selection) { content }
                 .listStyle(.sidebar)
-                .environment(\.defaultMinListHeaderHeight, 0)
-                // Header rows are only as tall as their text; navigation rows set their own height.
-                .environment(\.defaultMinListRowHeight, 0)
-                .scrollContentBackground(.hidden)
-                // A short window scrolls the list; the indicator shows there is more below.
-                .scrollIndicators(.automatic)
-                .background(SidebarTableHighlight())
-                .animation(DS.spring, value: selection)
-                // A page chosen from a menu, ⌘K or a link may be out of view (or in a group that
-                // only now opens): the table takes the selection only for a row it has made, so
-                // bring the row into view, again once the group has opened.
+                // A page chosen from a menu, ⌘K or a link may be out of view or in a group
+                // that is only now opening. Scroll again once the list has made that row.
                 .onChange(of: selection, initial: true) { _, new in
                     guard let new else { return }
                     proxy.scrollTo(new)
@@ -252,132 +211,17 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// A sidebar group's title: the main window's 概览, 代理, 高级.
-struct SidebarHeader: View {
-    let title: String
-    var body: some View {
-        Text(title).font(DS.captionStrong).foregroundStyle(DS.ink3).lineLimit(1)
-            // Near where 2f16c95 put the titles, over the rows' icons (2 pt left of it, on the
-            // spacing grid): the system's section header starts 18 pt further left than its rows.
-            .padding(.leading, 16)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// One sidebar row: a bare symbol, the name and, when selected, the lifted selection.
+/// A system sidebar label: the list owns its icon, text, hover and selected appearance.
 struct SidebarRow: View {
-    @Environment(\.colorScheme) private var scheme
     let icon: String
     let title: String
-    let on: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // Both styles draw bare symbols: the sidebar is for finding a page, and a column of
-            // coloured tiles would compete with the content. The current page takes the accent.
-            Image(systemName: icon)
-                .symbolVariant(on && scheme == .dark ? .fill : .none)
-                .font(DS.body)
-                .foregroundStyle(on ? DS.accent : DS.ink.opacity(0.72))
-                .frame(width: 20, height: 20)
-                // VoiceOver would read the symbol's own name ("Gauge With A Needle") first.
-                .accessibilityHidden(true)
-            Text(title).font(on ? DS.navigationSelected : DS.navigation).lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(DS.ink)
-        .padding(.leading, 12).padding(.trailing, 8).frame(height: DS.navigationRowHeight)
-        .background {
-            if on { SidebarSelection() }
-            else if hovering {
-                Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            }
-        }
-        .contentShape(Rectangle())
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
-    }
+    var body: some View { Label(L(title), systemImage: icon) }
 }
 
 extension View {
-    /// A row of `SidebarList`: selectable as `value`, with the sidebar's insets.
-    func sidebarListRow<Value: Hashable>(_ value: Value, insets: EdgeInsets = EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4)) -> some View {
-        tag(value)
-            .id(value)
-            .listRowInsets(insets)
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-    }
-}
-
-/// Turns off the selection highlight of the table behind a sidebar `List`, so only Sluice's own
-/// selection shows (registered in docs/design-system.md 6.3). AppKit's public
-/// `NSTableView.selectionHighlightStyle`, but which table backs the list is SwiftUI's own
-/// structure (macOS 27.2: `SwiftUIOutlineListView`); `SidebarTableTests` fails when it is gone.
-/// Exit: a public SwiftUI way to not draw a list's selection, or the user accepting the system's.
-struct SidebarTableHighlight: NSViewRepresentable {
-    func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ view: Marker, context: Context) { view.apply() }
-
-    final class Marker: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            DispatchQueue.main.async { [weak self] in self?.apply() }
-        }
-        override func layout() {
-            super.layout()
-            apply()
-        }
-        func apply() {
-            guard let table = SidebarTableHighlight.table(behind: self), table.selectionHighlightStyle != .none else { return }
-            table.selectionHighlightStyle = .none
-        }
-    }
-
-    /// The table whose scroll view lies under `marker` (the list's background): the window has
-    /// other tables (rules, logs, requests), so the first one found is not enough. Since macOS 26
-    /// the detail column runs on under the floating sidebar, so a page's table also covers the
-    /// sidebar's centre; of the tables there the sidebar's own is the smallest. Taking the first
-    /// one found switched off the rules table's selection (seen in the test VM, 2026-12-07).
-    static func table(behind marker: NSView) -> NSTableView? {
-        guard let window = marker.window, let root = window.contentView?.superview ?? window.contentView else { return nil }
-        let center = marker.convert(NSPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: nil)
-        var found: (table: NSTableView, area: CGFloat)?
-        func walk(_ view: NSView) {
-            if let table = view as? NSTableView, let scroll = table.enclosingScrollView {
-                let frame = scroll.convert(scroll.bounds, to: nil)
-                if frame.contains(center), found.map({ frame.width * frame.height < $0.area }) ?? true {
-                    found = (table, frame.width * frame.height)
-                }
-            }
-            view.subviews.forEach(walk)
-        }
-        walk(root)
-        return found?.table
-    }
-}
-
-/// The selected row of a sidebar, in the main window and the settings window alike: a soft lift
-/// (frosted in dark mode) with a short accent marker on its leading edge. The marker turns grey
-/// while the window is in the background, as the system's own selection loses its colour; the
-/// lift stays (design-system.md 3.1).
-struct SidebarSelection: View {
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.appearsActive) private var active
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-        let marker = active ? AnyShapeStyle(DS.accentGradient) : AnyShapeStyle(Color.secondary)
-        if scheme == .dark {
-            shape.fill(Color.white.opacity(0.10))
-                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.18), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
-                .overlay(alignment: .leading) { Capsule().fill(marker).frame(width: 3, height: 16).padding(.leading, 4) }
-        } else {
-            Color.clear
-                .wellSurface(DS.selectionOnPage, in: shape)
-                .overlay(shape.strokeBorder(DS.rimTop, lineWidth: 0.5))
-                .overlay(alignment: .leading) { Capsule().fill(marker).frame(width: 3, height: 16).padding(.leading, 4) }
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-        }
+    /// The list's selection identity is also its scroll target; appearance stays with the list.
+    func sidebarListRow<Value: Hashable>(_ value: Value) -> some View {
+        tag(value).id(value)
     }
 }
 
@@ -431,39 +275,6 @@ struct MainView: View {
     @State private var keptPanes: [Pane] = []
     @AppStorage("appearance") private var appearance = Appearance.system
 
-    /// System Proxy and Enhanced Mode, each with its own control surface.
-    private var topPills: some View {
-        HStack(spacing: 12) {
-            // Notices sit beside the modes, off the pages, so every page keeps one control row.
-            // Below this width the words would push the modes into the overflow menu.
-            if !pageHasSearch {
-                Button { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .buttonStyle(SecondaryCapsuleStyle(compact: true))
-                .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
-                .accessibilityLabel("搜索与命令")
-            }
-            NoticeStrip(events: core.events, compact: pageWidth < 1000)
-                .frame(maxWidth: pageWidth < 1000 ? nil : 280, alignment: .trailing)
-            modePills
-        }
-        // Ends where the page content ends (the gutter), as the title starts where it starts.
-        .padding(.trailing, DS.gutter - 13)
-    }
-
-    private var modePills: some View {
-        HStack(spacing: 8) {
-            TogglePill(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn,
-                       warning: core.proxyWithoutCore, toolbar: true) { core.setSystemProxy(!core.displayedSystemProxyOn) }
-                .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-                .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
-                .guideAnchor(.systemProxy)
-            EnhancedModePill()
-        }
-        .fixedSize()
-    }
-
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
     /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
     /// pages rebuild in 50–110 ms and are not worth the memory.
@@ -516,7 +327,7 @@ struct MainView: View {
                     // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
                     // Not on the activity page, whose hero already says so with the same actions:
                     // one warning, said once.
-                    Notice(tone: DS.warn, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
+                    Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
                            detail: "代理服务未就绪，重新开启系统代理，或关闭代理恢复直接上网") {
                         Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                         Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
@@ -560,14 +371,11 @@ struct MainView: View {
             .frame(minWidth: DS.pageMinWidth, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             // No clip: a page's scroll view passes under the toolbar, where the system draws its
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
-            .background(Backdrop().ignoresSafeArea())
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
             .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar, commandSearch: !pageHasSearch,
                                         takeover: (pane ?? .activity) == .activity,
-                                        openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } },
-                                        legacy: AnyView(topPills)))
-            .environment(\.windowInspector, windowInspector)
+                                        openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }))
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
             .onPreferenceChange(PageHasToolbarSearch.self) { if pageHasSearch != $0 { pageHasSearch = $0 } }
             .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
@@ -579,30 +387,7 @@ struct MainView: View {
         // The inspector on the split view itself: a trailing column the full height of the window,
         // its own section of the toolbar above it, where its switch sits (Apple's inspector
         // guidance). On the detail column instead, the toolbar over it stayed the page's.
-        .inspector(isPresented: Binding(get: { windowInspector.owner != nil && windowInspector.isPresented },
-                                        set: { windowInspector.set($0) })) {
-            Group {
-                if let content = windowInspector.content { content } else { Color.clear }
-            }
-            // The column's width is the column's, never its content's: content that sized it
-            // would resize the page beside it as the selection changes.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .inspectorColumnWidth(min: 260, ideal: DS.inspectorWidth, max: 420)
-            .toolbar {
-                // Only on a page that has an inspector. While it shows, the space before the
-                // switch keeps the page's items over the content and the switch over the column;
-                // while it is hidden the switch follows the page's items at the window's end.
-                if windowInspector.owner != nil {
-                    if windowInspector.isPresented { ToolbarSpacer(.flexible) }
-                    ToolbarItem {
-                        Button { withAnimation(DS.spring) { windowInspector.toggle() } } label: {
-                            Label(L("检查器"), systemImage: "sidebar.right")
-                        }
-                        .actionHelp(windowInspector.isPresented ? "隐藏检查器" : "显示检查器", detail: windowInspector.help)
-                    }
-                }
-            }
-        }
+        .modifier(WindowInspectorColumn(inspector: windowInspector))
         .overlay { UndoToast() }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
         .focusedSceneValue(\.windowCommands, windowCommands)
@@ -626,7 +411,6 @@ struct MainView: View {
                 pane = old ?? .activity
             }
         }
-        .background(WindowGlass(vivid: false))
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openWindow(id: "settings") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
         .onAppear {

@@ -363,12 +363,12 @@ struct ReportsSettingsCard: View {
     @State private var composing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        // Rows of the settings form, each its own.
+        Group {
             FeatureCard(icon: "arrow.up.doc", title: "自动发送崩溃报告",
                         detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者，关闭时每次都会先询问，报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
                         status: "", statusOn: reports.autoSendCrashes)
-            Divider().padding(.horizontal, DS.cardPadding)
             SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
                         detail: "将已脱敏的日志和配置摘要连同问题描述一并发送，便于排查") {
                 Button(reports.diagnostics == .sending ? "正在发送…" : "描述问题并发送…", systemImage: "paperplane") {
@@ -377,20 +377,18 @@ struct ReportsSettingsCard: View {
                 }
                 .glassButton().disabled(reports.diagnostics == .sending)
             }
+            .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
             switch reports.diagnostics {
             case .sent(let id):
                 Label("已发送，编号 \(id)，如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
-                    .font(DS.body).foregroundStyle(DS.ok).textSelection(.enabled)
-                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
+                    .font(DS.body).foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             case .failed(let message):
                 Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
-                    .font(DS.body).foregroundStyle(DS.fail).textSelection(.enabled)
-                    .padding(.horizontal, DS.cardPadding).padding(.bottom, 12)
+                    .font(DS.body).foregroundStyle(Verdict.problem.color).textSelection(.enabled)
             case .idle, .sending:
                 EmptyView()
             }
         }
-        .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
     }
 }
 
@@ -424,8 +422,6 @@ struct SendDiagnosticsSheet: View {
                 TextEditor(text: $text)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
                     .font(DS.body).frame(minHeight: 110)
-                    .scrollContentBackground(.hidden).padding(8)
-                    .sheetWell(focused: descriptionFocused)
                     .disabled(sending)
                 Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.body).foregroundStyle(DS.ink3)
             }
@@ -433,7 +429,7 @@ struct SendDiagnosticsSheet: View {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
                     .sheetInvalid(!contactValid).disabled(sending)
                 Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.body)
-                    .foregroundStyle(contactValid ? DS.ink3 : DS.fail)
+                    .foregroundStyle(contactValid ? DS.ink3 : Verdict.problem.color)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }

@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import Combine
 import Foundation
 import SwiftUI
@@ -53,6 +54,11 @@ struct NodeQualityLedger: Codable, Equatable {
         var failures = 0
         var averageMs: Int?
         var availability: Double? { samples == 0 ? nil : Double(samples - failures) / Double(samples) }
+        /// Presentation of the measured availability; the same thresholds in the badge and history.
+        var verdict: Verdict {
+            guard let availability else { return .neutral }
+            return availability >= 0.95 ? .neutral : availability >= 0.8 ? .attention : .problem
+        }
     }
 
     /// The node over the last `hours` hours.
@@ -137,9 +143,9 @@ struct NodeQualityBadge: View {
     var body: some View {
         let day = history.ledger.summary(node, hours: 24, now: Date())
         if let availability = day.availability {
-            Text(String(format: L("24 小时 %lld%%"), Int((availability * 100).rounded())))
+            Text(L("24 小时") + " " + DisplayFormat.percent(availability, rounding: .down))
                 .font(DS.body.monospacedDigit())
-                .foregroundStyle(availability >= 0.95 ? DS.ink3 : availability >= 0.8 ? DS.warn : DS.fail)
+                .foregroundStyle(day.verdict.color)
                 .onHover { showing = $0 }
                 .solidPopover(isPresented: $showing, arrowEdge: .bottom) { NodeQualityDetail(node: node, ledger: history.ledger) }
         }
@@ -155,23 +161,27 @@ struct NodeQualityDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(node).font(DS.body)
             Text("近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）").font(DS.body).foregroundStyle(DS.ink2)
-            ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
-                HStack(spacing: 8) {
-                    Text(entry.day.formatted(.dateTime.month().day())).font(DS.body.monospacedDigit()).frame(width: 52, alignment: .leading)
-                    if let availability = entry.summary.availability {
-                        GeometryReader { geometry in
-                            Capsule().fill(availability >= 0.95 ? DS.ok : availability >= 0.8 ? DS.warn : DS.fail)
-                                .frame(width: max(2, geometry.size.width * availability))
-                        }.frame(width: 120, height: 6)
-                        Text("\(Int((availability * 100).rounded()))%").font(DS.body.monospacedDigit()).frame(width: 40, alignment: .trailing)
-                        Text(entry.summary.averageMs.map { "\($0) ms" } ?? "—").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
-                    } else {
-                        Text("没有测速").font(DS.body).foregroundStyle(DS.ink3)
+            // Date columns size to the interface language, including the year at New Year.
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
+                    GridRow {
+                        Text(DisplayFormat.date(entry.day)).font(DS.body.monospacedDigit()).fixedSize()
+                        if let availability = entry.summary.availability {
+                            ProgressView(value: availability).frame(width: 96)
+                            Text(DisplayFormat.percent(availability, rounding: .down))
+                                .font(DS.body.monospacedDigit()).foregroundStyle(entry.summary.verdict.color)
+                                .gridColumnAlignment(.trailing)
+                            Text(DisplayFormat.latency(milliseconds: entry.summary.averageMs))
+                                .font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).fixedSize()
+                        } else {
+                            Text("没有测速").font(DS.body).foregroundStyle(DS.ink3).gridCellColumns(3)
+                        }
                     }
                 }
             }
         }
         .padding(12)
-        .frame(width: 320)
+        .frame(minWidth: 320)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }

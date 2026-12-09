@@ -21,10 +21,12 @@ struct ProxyServicePage: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.sectionGap) {
-                hero
-                if let error { ErrorText(raw: error) }
+        // A grouped form, as System Settings lays out a pane.
+        Form {
+                Section {
+                    hero
+                    if let error { ErrorText(raw: error) }
+                }
                 SettingsGroup(title: L("本机代理")) {
                     listenRow(title: "HTTP 代理", icon: "globe", scheme: "http", listen: core.summary.httpListen,
                               detail: "浏览器、命令行和系统代理使用，支持 HTTPS 隧道", port: $httpPort)
@@ -79,19 +81,21 @@ struct ProxyServicePage: View {
                     }
                 }
                 if lan.allowLan { LANDevicesSection() }
-                PageFootnote(text: String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
-                if dirty {
-                    HStack {
-                        Spacer()
-                        Button(L("还原")) { load() }.glassButton().disabled(busy)
-                        Button(busy ? L("正在保存…") : L("保存")) { save() }.glassButton(prominent: true)
-                            .disabled(busy || lan.problem != nil || portProblem != nil)
+                Section {
+                    if dirty {
+                        HStack {
+                            Spacer()
+                            Button(L("还原")) { load() }.disabled(busy)
+                            Button(busy ? L("正在保存…") : L("保存")) { save() }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(busy || lan.problem != nil || portProblem != nil)
+                        }
                     }
+                } footer: {
+                    Text(String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
                 }
-            }
-            .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
-            .pageScrollContent()
         }
+        .formStyle(.grouped)
         .paneHeader {
             PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
@@ -113,21 +117,23 @@ struct ProxyServicePage: View {
 
     // MARK: parts
 
+    /// Who can connect, in one row: the state, then the ports and the address to use.
     private var hero: some View {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        return HStack(alignment: .center, spacing: 16) {
-            IconTile(symbol: lan.allowLan ? "wifi" : "laptopcomputer", on: on, size: 44)
-            VStack(alignment: .leading, spacing: 8) {
+        return HStack(alignment: .center, spacing: DS.inline) {
+            Image(systemName: lan.allowLan ? "wifi" : "laptopcomputer").font(DS.heading)
+                .foregroundStyle(on ? Verdict.ok.color : DS.ink3).frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(on ? (lan.allowLan ? L("本机与局域网设备可以连接") : L("只接受本机连接")) : L("代理服务未运行"))
-                    .font(DS.display).heroPrimary()
+                    .font(DS.heading)
                 Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))
-                    .font(DS.body).heroSecondary()
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
-            Spacer(minLength: 12)
-            if lan.allowLan, lan.gatewayMode { StatusBadge(text: L("网关模式"), tone: DS.accent) }
-            if lan.allowLan, !lan.user.isEmpty { StatusBadge(text: L("需要认证"), tone: DS.ok) }
+            Spacer(minLength: DS.inline)
+            if lan.allowLan, lan.gatewayMode { Text(L("网关模式")).foregroundStyle(DS.ink2) }
+            if lan.allowLan, !lan.user.isEmpty { Text(L("需要认证")).foregroundStyle(DS.ink2) }
         }
-        .heroCard(on ? .blue : .graphite)
+        .padding(.vertical, 4)
     }
 
     private var summaryLine: String {

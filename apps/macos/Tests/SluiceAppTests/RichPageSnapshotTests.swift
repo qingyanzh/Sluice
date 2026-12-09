@@ -24,7 +24,7 @@ final class RichPageSnapshotTests: XCTestCase {
         for dark in [false, true] {
             NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for (name, page) in pages where filter.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
-                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN")).foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+                let host = NSHostingView(rootView: page.defaultAppStorage(defaults).environment(core).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 760),
                                       styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -57,6 +57,39 @@ final class RichPageSnapshotTests: XCTestCase {
         GEOIP,CN,境内
         FINAL,默认
         """.write(to: config, atomically: true, encoding: .utf8)
+        // SLUICE_REVIEW_ADVANCED: rule sets, two modules and three scripts, for the Advanced pages
+        // (run with SLUICE_CORE pointing nowhere, so no catalog is loaded over them).
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_ADVANCED"] != nil {
+            var text = try String(contentsOf: config, encoding: .utf8)
+            text = text.replacingOccurrences(of: "FINAL,默认", with: """
+            RULE-SET,https://rules.example.net/surge/Apple.list,境内
+            DOMAIN-SET,https://rules.example.net/surge/reject.list,境外
+            FINAL,默认
+
+            [Module]
+            BoxJs = https://modules.example.net/boxjs.sgmodule, enabled=true
+            Block Ads = /Users/example/Modules/ads.sgmodule, enabled=false
+
+            [Script]
+            sub-info = type=http-response, pattern=^https://example\\.com/api, script-path=https://scripts.example.net/sub-info.js
+            daily-check = type=cron, cronexp="0 9 * * *", script-path=~/Scripts/daily-check.js
+            dns-fix = type=dns, script-path=~/Scripts/dns-fix.js, enabled=false
+            """)
+            try text.write(to: config, atomically: true, encoding: .utf8)
+        }
+        // SLUICE_REVIEW_GUARD: two guarded services, for the egress guard page.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_GUARD"] != nil {
+            let handle = try FileHandle(forWritingTo: config)
+            handle.seekToEndOfFile()
+            handle.write(Data("""
+
+            [Egress Guard]
+            strict = true
+            chatgpt = apps="com.openai.chat", domains="chatgpt.com,openai.com", policy=出口, expect-ip="203.0.113.7/32,198.51.100.0/28"
+            claude = domains="claude.ai,anthropic.com", policy=出口, expect-ip="203.0.113.7/32"
+            """.utf8))
+            try handle.close()
+        }
         try """
         [Subscription]
         RESIP = policy-path="https://example.com/a", update-interval=86400
@@ -94,8 +127,13 @@ final class RichPageSnapshotTests: XCTestCase {
         for (index, node) in nodes.enumerated() where index % 4 != 3 {
             core.nodeLatencies[node.id] = index % 11 == 5 ? -1 : 40 + (index * 37) % 400
         }
-        // Nothing from this Mac: no system proxy reading, no node is really measured.
+        // Nothing from this Mac: no system proxy reading, no node is really measured, and a
+        // takeover asked for by mistake fails before it reaches the Helper or the proxy settings.
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
+        core.takeoverSystemOverride = TakeoverSystem(prepare: { throw CancellationError() },
+                                                     set: { _, _, _ in throw CancellationError() },
+                                                     status: { _, _, _ in SystemProxy.Status() },
+                                                     checkEnhanced: { _ in throw CancellationError() })
         let known = core.nodeLatencies
         core.nodeProbe = { _, _, node, _ in
             let ms = known[node]
@@ -118,6 +156,49 @@ final class RichPageSnapshotTests: XCTestCase {
         return (core, defaults, { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) })
     }
 
+    /// The real settings window on this Mac, for review: each pane named in
+    /// `SLUICE_REVIEW_SETTINGS=general,network,…` (all by default) as `settings-<pane>[-dark].png` in
+    /// `SLUICE_REVIEW_SETTINGS_WINDOW=<folder>`, with the fixture's core (nothing started or read).
+    @MainActor func testSettingsInTheRealWindow() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["SLUICE_REVIEW_SETTINGS_WINDOW"].map({ URL(fileURLWithPath: $0) }) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (core, defaults, cleanup) = try Self.fixture()
+        defer { cleanup() }
+        let appearance = NSApplication.shared.appearance
+        defer { NSApplication.shared.appearance = appearance }
+        NSApp.setActivationPolicy(.regular)
+        let controller = NSHostingController(rootView: SettingsWindow().defaultAppStorage(defaults).environment(core)
+            .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 1000, height: 720))
+        if let screen = NSScreen.screens.first {
+            window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 40))
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        let panes = env["SLUICE_REVIEW_SETTINGS"].map { $0.split(separator: ",").map(String.init) } ?? SettingsWindowPane.allCases.map(\.rawValue)
+        for pane in panes {
+            defaults.set(pane, forKey: SettingsWindowPane.storageKey)
+            for dark in [false, true] {
+                NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                RunLoop.main.run(until: Date().addingTimeInterval(1.2))
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                process.arguments = ["-x", "-o", "-l\(window.windowNumber)", folder.appendingPathComponent("settings-\(pane)\(dark ? "-dark" : "").png").path]
+                try process.run()
+                process.waitUntilExit()
+            }
+        }
+    }
+
     /// The real main window on this Mac with the nodes page open, for review: a titled, resizable
     /// window with the system toolbar and sidebar, the fixture's data, no core started. Runs only
     /// when SLUICE_REVIEW_WINDOW names a folder; writes nodes-<width>[-dark].png there.
@@ -135,6 +216,9 @@ final class RichPageSnapshotTests: XCTestCase {
         case "rules": core.requestedPane = .rule
         case "tokens": core.requestedPane = .tokenUsage
         case "accounts": core.requestedPane = .accounts
+        // Any other page by its name (`egressGuard`, `ruleSets`, `modules`, `scripts`, `rewrite`,
+        // `dns`, `service`, `profile`).
+        case let name?: core.requestedPane = Pane(rawValue: name) ?? .nodes
         default: core.requestedPane = .nodes
         }
         // SLUICE_REVIEW_COLLAPSED: every source folded, to check the source rows alone.
@@ -146,7 +230,7 @@ final class RichPageSnapshotTests: XCTestCase {
         // One window for every shot, its size and appearance changed between them: a second window
         // would join the first one's toolbar family (one identifier), which AppKit keeps in step
         // and which throws when their items differ.
-        let controller = NSHostingController(rootView: MainView().defaultAppStorage(defaults).environment(core)
+        let controller = NSHostingController(rootView: MainView().themeRoot().defaultAppStorage(defaults).environment(core)
             .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)

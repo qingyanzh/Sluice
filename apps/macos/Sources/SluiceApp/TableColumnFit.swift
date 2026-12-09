@@ -108,7 +108,8 @@ struct FittedColumns<Row: Identifiable> {
 extension View {
     /// Reports the width a table has, for `TableColumnFit`.
     func onTableWidthChange(_ action: @escaping (CGFloat) -> Void) -> some View {
-        onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { action($0) }
+        // Down, never up: a table built half a point wider than its space scrolls sideways.
+        onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { action($0) }
     }
 }
 

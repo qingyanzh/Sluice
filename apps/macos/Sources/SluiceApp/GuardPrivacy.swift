@@ -69,9 +69,9 @@ extension GuardStatus.Node {
     var udpTone: Color {
         guard udpCapability == "supported" else { return DS.ink3 }
         switch udpExit?.state {
-        case "verified": return DS.ok
-        case "mismatch", "unstable", "leak": return DS.fail
-        case "failed", "expired": return DS.warn
+        case "verified": return DS.ink2
+        case "mismatch", "unstable", "leak": return Verdict.problem.color
+        case "failed", "expired": return Verdict.attention.color
         default: return DS.ink3
         }
     }
@@ -94,8 +94,10 @@ struct GuardProtocolSummary: View {
     let mode: GuardUDPMode
     let nodes: [GuardStatus.Node]
     let ech: String
+    /// Leading on its own; trailing as the value of a form row.
+    var alignment: HorizontalAlignment = .leading
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: alignment, spacing: 4) {
             Text(mode.title).font(DS.bodyStrong).foregroundStyle(DS.ink2)
             ForEach(Array(nodes.prefix(4))) { node in
                 Text(subscriptionShortLabel(node.node) + " · " + node.udpText)
@@ -104,7 +106,9 @@ struct GuardProtocolSummary: View {
             }
             if nodes.count > 4 { Text("另有 \(nodes.count - 4) 个节点").font(DS.footnote).foregroundStyle(DS.ink3) }
             Text(ech).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
+        .frame(maxWidth: alignment == .leading ? .infinity : nil, alignment: alignment == .leading ? .leading : .trailing)
     }
 }
 

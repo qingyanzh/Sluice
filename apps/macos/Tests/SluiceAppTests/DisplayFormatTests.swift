@@ -73,6 +73,16 @@ final class DisplayFormatTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.latency(milliseconds: -1), "—")
     }
 
+    func testIntegratedByteCountsValidateBeforeConvertingToAnInteger() {
+        chinese()
+        XCTAssertEqual(DisplayFormat.bytes(approximating: 0), "0")
+        XCTAssertEqual(DisplayFormat.bytes(approximating: 1536, precision: .detail), "1.5 KB")
+        for invalid in [Double.nan, .infinity, -.infinity, -1] {
+            XCTAssertEqual(DisplayFormat.bytes(approximating: invalid), DisplayFormat.none)
+        }
+        XCTAssertEqual(DisplayFormat.bytes(approximating: Double.greatestFiniteMagnitude), DisplayFormat.bytes(unsigned: UInt64.max))
+    }
+
     func testBytesAreBinaryAndZeroIsZero() {
         chinese()
         XCTAssertEqual(DisplayFormat.bytes(0), "0")
@@ -86,6 +96,20 @@ final class DisplayFormatTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.bytes(300), "300字节")
         english()
         XCTAssertEqual(DisplayFormat.bytes(300), "300 bytes")
+    }
+
+    func testUnsignedByteCountersKeepTheirFullRangeInBothLanguages() {
+        for language in [chinese, english] {
+            language()
+            XCTAssertEqual(DisplayFormat.bytes(unsigned: nil), DisplayFormat.none)
+            XCTAssertEqual(DisplayFormat.bytes(unsigned: 0), "0")
+            XCTAssertEqual(DisplayFormat.bytes(unsigned: UInt64.max), "16777216 TB")
+            XCTAssertEqual(DisplayFormat.bytes(unsigned: UInt64.max, precision: .detail), "16777216.0 TB")
+            XCTAssertEqual(DisplayFormat.bytes(approximating: Double(UInt64.max)), "16777216 TB")
+            XCTAssertEqual(DisplayFormat.bytes(approximating: Double(UInt64.max).nextDown), "16777216 TB")
+            XCTAssertEqual(DisplayFormat.bytes(unsigned: UInt64(Int64.max)), DisplayFormat.bytes(Int64.max))
+            XCTAssertEqual(DisplayFormat.bytes(-1), DisplayFormat.none)
+        }
     }
 
     func testPercentagesRoundTowardsWhatIsTrue() {

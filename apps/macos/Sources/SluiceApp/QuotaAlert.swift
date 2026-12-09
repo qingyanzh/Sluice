@@ -18,6 +18,8 @@ struct QuotaAdvice: Equatable {
     /// The smallest of the target's windows, percent left.
     let targetRemaining: Double?
     var exhausted: Bool { used >= 100 }
+    /// The alert as a judgement: used up is a problem, near the line needs attention.
+    var verdict: Verdict { exhausted ? .problem : .attention }
     /// The window as the account cards show it (what is left, when it resets).
     var quota: SavedAccountQuota {
         SavedAccountQuota(title: title, remaining: max(0, 100 - used), resetsAt: resetsAt, windowMinutes: windowMinutes)
@@ -103,7 +105,7 @@ struct QuotaAlertNotice: View {
     var now = Date()
 
     var body: some View {
-        let tone = advice.exhausted ? DS.fail : DS.warn
+        let tone = advice.verdict.color
         let quota = advice.quota
         let left = quota.remaining ?? 0
         HStack(alignment: .center, spacing: 12) {
@@ -165,7 +167,7 @@ struct QuotaAlertMenu: View {
 
 /// The alert line, set by sliding: whether alerts are on, the line as a large figure with what
 /// it means in remaining terms (the cards count what is left), the slider, and the common lines
-/// one click away. The part of the track past the line is tinted amber: that is where it alerts.
+/// one click away. The system slider supplies its track, focus ring and interaction.
 struct QuotaAlertEditor: View {
     @Binding var threshold: Int
     let storageKey: String
@@ -202,18 +204,21 @@ struct QuotaAlertEditor: View {
                         .liveFigure(Double(line))
                     Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
+                    // A setting, not a reading: no verdict colour (design-system.md 6.4).
                     Text(String(format: L("剩余不足 %lld%%"), 100 - line))
-                        .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.warn : DS.ink3)
+                        .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.ink2 : DS.ink3)
                 }
-                AccentSlider(value: Binding(get: { line }, set: { draft = $0 }), range: QuotaAlertLine.range,
-                             label: L("额度提醒线"), marks: QuotaAlertLine.choices, alertTail: true) { value in commit(value) }
-                // The common lines are one click away; their places are the marks on the track.
+                IntegerSlider(value: Binding(get: { line }, set: { draft = $0 }), range: QuotaAlertLine.range,
+                             label: L("额度提醒线")) { value in commit(value) }
+                // Common values remain one click away, independently of the system slider.
                 HStack(spacing: 4) {
                     Text("常用").font(DS.footnote).foregroundStyle(DS.ink3).padding(.trailing, 2)
-                    ForEach(QuotaAlertLine.choices, id: \.self) { choice in
-                        Button(String(format: L("%lld%%"), choice)) { commit(choice) }
-                            .buttonStyle(QuotaChoiceStyle(selected: choice == line))
+                    Picker(L("常用"), selection: Binding(get: { line }, set: { commit($0) })) {
+                        ForEach(QuotaAlertLine.choices, id: \.self) { choice in
+                            Text(String(format: L("%lld%%"), choice)).tag(choice)
+                        }
                     }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
                     Spacer(minLength: 8)
                     Text(String(format: L("可设 %lld%%–%lld%%"), QuotaAlertLine.range.lowerBound, QuotaAlertLine.range.upperBound))
                         .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
@@ -247,31 +252,4 @@ struct QuotaAlertEditor: View {
 
 private extension Int {
     var nonZero: Int? { self == 0 ? nil : self }
-}
-
-/// The common lines under the slider: plain caption figures, the chosen one in the accent on
-/// its soft wash, a faint well under the pointer.
-private struct QuotaChoiceStyle: ButtonStyle {
-    let selected: Bool
-    func makeBody(configuration: Configuration) -> some View { Look(configuration: configuration, selected: selected) }
-
-    private struct Look: View {
-        let configuration: ButtonStyleConfiguration
-        let selected: Bool
-        @State private var hovering = false
-        @Environment(\.previewHover) private var previewHover
-        var body: some View {
-            configuration.label
-                .font((selected ? DS.captionStrong : DS.footnote).monospacedDigit())
-                .foregroundStyle(selected ? DS.accent : DS.ink2)
-                .padding(.horizontal, 8).frame(height: 22)
-                .background(Capsule().fill(selected ? DS.accent.opacity(0.12) : (hovering || previewHover ? DS.quotaTrack : .clear)))
-                .overlay(Capsule().strokeBorder(selected ? DS.accent.opacity(0.25) : .clear, lineWidth: 0.6))
-                .pressFeedback(configuration.isPressed)
-                .contentShape(Capsule())
-                .onHover { hovering = $0 }
-                .animation(DS.highlight, value: selected)
-                .animation(DS.highlight, value: hovering)
-        }
-    }
 }

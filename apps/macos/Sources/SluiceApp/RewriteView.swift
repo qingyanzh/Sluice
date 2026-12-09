@@ -6,15 +6,15 @@ struct RewriteView: View {
     @Environment(Core.self) private var core
     @State private var text = ""
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.gap) {
-                RewriteMitmSection(text: text, reloaded: reload, certificateState: certificateState)
-                ForEach(RewriteEntry.Kind.allCases) { kind in
-                    ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
-                }
-                PageFootnote(text: "HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书")
-            }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
+        // A grouped form, as System Settings lays out a pane: decryption first, then each kind of
+        // rewrite as its own group.
+        Form {
+            RewriteMitmSection(text: text, reloaded: reload, certificateState: certificateState)
+            ForEach(RewriteEntry.Kind.allCases) { kind in
+                ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
+            }
         }
+        .formStyle(.grouped)
         .paneHeader {
             // ToolbarContentBuilder cannot build an empty set of page items.
             PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
@@ -36,29 +36,20 @@ private struct RewriteMitmSection: View {
     @State private var error: String?
     private var settings: MitmSettings { RewriteMitmConfig.settings(in: text) }
 
+    /// Decryption as a group of the form: the two switches' states, the hosts, the certificate and
+    /// its fix, then the editor.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(L("HTTPS 解密（MITM）")).font(DS.heading)
-                Spacer()
-                Button(L("编辑")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
-                    .glassButton().disabled(busy || !core.canChangeProfile)
+        let trusted = certificate == .trusted || settings.customCA
+        Section {
+            LabeledContent(L("HTTPS 解密")) { Text(L(settings.enabled ? "开启" : "关闭")) }
+            LabeledContent(L("HTTP 抓包")) { Text(L(settings.httpCapture ? "开启" : "关闭")) }
+            LabeledContent(L("解密的主机")) {
+                Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
+                    .font(settings.hostnames.isEmpty ? DS.body : DS.code).lineLimit(2).truncationMode(.middle)
             }
-            HStack(alignment: .top, spacing: 24) {
-                fact(L("HTTPS 解密"), on: settings.enabled)
-                fact(L("HTTP 抓包"), on: settings.httpCapture)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("解密的主机").font(DS.footnote).foregroundStyle(DS.ink3)
-                    Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
-                        .font(settings.hostnames.isEmpty ? DS.body : DS.code)
-                        .foregroundStyle(settings.hostnames.isEmpty ? DS.ink3 : DS.ink).lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Divider()
-            HStack(spacing: 12) {
-                Image(systemName: certificate == .trusted || settings.customCA ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(certificate == .trusted || settings.customCA ? DS.ok : DS.warn)
+            HStack(spacing: 8) {
+                Image(systemName: trusted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle((trusted ? Verdict.ok : Verdict.attention).color)
                 Text(certificateText).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if !settings.customCA {
@@ -66,24 +57,27 @@ private struct RewriteMitmSection: View {
                         Button(L("生成证书")) {
                             busy = true
                             Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }
-                        }.glassButton().disabled(busy)
+                        }.disabled(busy)
                     } else if certificate == .untrusted {
-                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }.glassButton()
+                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
                             .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
                     }
-                    Button(L("重新检查")) { certificate = certificateState() }.glassButton().disabled(busy)
+                    Button(L("重新检查")) { certificate = certificateState() }.disabled(busy)
                 }
             }
             if let error { ErrorText(raw: error) }
-        }.font(DS.body).foregroundStyle(DS.ink2).padding(DS.cardPadding).glass()
+            HStack {
+                Spacer()
+                Button(L("编辑…")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
+                    .disabled(busy || !core.canChangeProfile)
+            }
+        } header: {
+            Text(L("HTTPS 解密（MITM）"))
+        } footer: {
+            Text(L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书"))
+        }
         .task(id: core.configPath) { certificate = certificateState() }
         .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
-    }
-    private func fact(_ title: String, on: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(DS.footnote).foregroundStyle(DS.ink3)
-            StatusBadge(text: L(on ? "开启" : "关闭"), tone: on ? DS.ok : DS.ink3)
-        }
     }
 
     private var certificateText: String {

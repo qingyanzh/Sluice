@@ -29,43 +29,29 @@ struct ProfileConfigSection: View {
             return nil
         }
     }
-    private var headers: [String] { section == "Host" ? [L("域名"), L("地址")] : section == "DNS Rule" ? [L("匹配"), L("服务器"), L("出站")] : [L("URL 匹配"), L("操作与内容")] }
 
+    /// A group of the page's form: one row per entry (it opens the entry's editor, right-click
+    /// edits or deletes, a deletion takes effect at once with an undo offer), and the add button
+    /// on the last row, as System Settings lists its items.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title).font(DS.heading)
-                Text(rows.isEmpty ? L("暂无条目") : "\(rows.count)").font(DS.footnote).foregroundStyle(DS.ink3)
-                Spacer()
-                Button { editing = request(nil) } label: { Label(L("添加"), systemImage: "plus") }
-                    .glassButton().disabled(!core.canChangeProfile || busy)
-            }
+        Section {
             if let error { ErrorText(raw: error) }
             if entries.count > rows.count {
                 Text(L("部分行无法显示为表格，已保留原文，请在配置文件中编辑"))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
             }
-            if !rows.isEmpty {
-                // A list like the rules page: the row opens its editor, right-click edits or
-                // deletes, and a deletion takes effect at once with an undo offer instead of a
-                // confirmation, so there is no column of buttons on every row.
-                VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        ForEach(headers, id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
-                        Color.clear.frame(width: 12)
-                    }.font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.horizontal, 12).padding(.vertical, 12)
-                    Divider()
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                EntryRow(columns: row.columns, zebra: index % 2 == 1, enabled: core.canChangeProfile && !busy,
-                                         edit: { editing = request(row.id) }, delete: { delete(row) })
-                            }
-                        }
-                    }.frame(height: min(300, CGFloat(rows.count) * 44)).nestedScroll()
-                }
+            ForEach(rows) { row in
+                EntryRow(columns: row.columns, enabled: core.canChangeProfile && !busy,
+                         edit: { editing = request(row.id) }, delete: { delete(row) })
             }
-        }.padding(DS.cardPadding).glass()
+            HStack {
+                if rows.isEmpty { Text(L("暂无条目")).foregroundStyle(DS.ink2) }
+                Spacer()
+                Button(L("添加…")) { editing = request(nil) }.disabled(!core.canChangeProfile || busy)
+            }
+        } header: {
+            Text(title)
+        }
         .sheet(item: $editing) { request in
             ProfileConfigEntrySheet(request: request, title: title) { line in await save(line, request: request) }
         }
@@ -93,7 +79,6 @@ struct ProfileConfigSection: View {
 /// right-click. Return or a click edits; ⌫ deletes the focused row.
 private struct EntryRow: View {
     let columns: [String]
-    let zebra: Bool
     let enabled: Bool
     let edit: () -> Void
     let delete: () -> Void
@@ -104,25 +89,20 @@ private struct EntryRow: View {
         set.set(.delete, enabled: enabled, destructive: true, delete)
         return set
     }
-    @State private var hovering = false
     var body: some View {
         Button(action: edit) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 ForEach(columns.indices, id: \.self) { column in
-                    Text(columns[column]).font(DS.code).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
+                    Text(columns[column]).font(DS.code).foregroundStyle(column == 0 ? DS.ink : DS.ink2).lineLimit(2).truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .appHelp(columns[column])
                 }
                 Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 12)
             }
-            .padding(.horizontal, 12).padding(.vertical, 12)
-            .background(zebra ? DS.zebra : .clear)
-            .rowHighlight(selected: false, hovering: hovering, in: Rectangle())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .onHover { hovering = $0 }
         .contextMenu { ContextCommands([.command(.edit), .separator, .command(.delete)], commands) }
         .onDeleteCommand(perform: enabled ? delete : nil)
         .accessibilityElement(children: .combine)

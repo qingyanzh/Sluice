@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import SluiceMenuKit
 
 /// Tokens the coding tools used, read from their own session logs on this Mac:
 /// Codex (`~/.codex/sessions`, the ChatGPT app and the `codex` command) and Claude Code
@@ -737,22 +738,11 @@ struct TokenReport: Equatable, Sendable {
         }
     }
 
-    /// Tokens in millions, or a larger unit once millions get long: "12.34M", "123.5M",
-    /// "1.23B" (billions), "1.23T" (trillions). Past 100 of a unit one decimal is enough; the
-    /// unit is chosen after rounding, so 999.96M reads "1.00B", never "1000.0M".
-    static func amount(_ tokens: Int) -> (value: String, unit: String) {
-        var value = Double(max(0, tokens)) / 1_000_000
-        for unit in ["M", "B", "T"] {
-            let text = String(format: value >= 100 ? "%.1f" : "%.2f", value)
-            if (Double(text) ?? value) < 1000 || unit == "T" { return (text, unit) }
-            value /= 1000
-        }
-        return ("0.00", "M")
-    }
-
+    /// Tokens as every large count reads (`DisplayFormat.large`, design-system.md 6.7): three
+    /// significant digits and K, M, B or T, "9.30K", "227M", "1.23B"; none at all is "0", not
+    /// a reading such as "0.00M". The unit is chosen after rounding, so 999,960 reads "1.00M".
     static func tokens(_ tokens: Int) -> String {
-        let (value, unit) = amount(tokens)
-        return value + unit
+        DisplayFormat.large(max(0, tokens))
     }
 }
 

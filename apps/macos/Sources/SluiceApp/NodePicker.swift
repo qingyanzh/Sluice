@@ -118,7 +118,7 @@ struct NodeChecklist: View {
         let toggleAll = Button(all ? L("取消全选") : L("全选")) {
             if all { selected.subtract(free) } else { selected.formUnion(free) }
         }
-        .buttonStyle(.plain).font(DS.footnote).foregroundStyle(DS.accent).disabled(free.isEmpty)
+        .inlineLink().disabled(free.isEmpty)
         return PickerSection(title: detail.map { "\(title) · \(L($0))" } ?? title, trailing: AnyView(toggleAll)) {
             ForEach(nodes, id: \.self) { node in
                 PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
@@ -234,7 +234,7 @@ struct ExitFinder: View {
                 let exits = Set(run.results.flatMap { [$0.ipv4, $0.ipv6].compactMap { $0 } }).count
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("\(ok) 个节点 · \(exits) 个出口"))
-                    if failed > 0 { Text(L("\(failed) 个失败")).foregroundStyle(DS.fail) }
+                    if failed > 0 { Text(L("\(failed) 个失败")).foregroundStyle(Verdict.problem.color) }
                 }
                 .font(DS.footnote).foregroundStyle(DS.ink3)
                 Spacer()
@@ -311,7 +311,7 @@ struct ExitFinderResults: View {
             HStack(spacing: 12) {
                 Group {
                     if result.running { ProgressView().controlSize(.small) }
-                    else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(DS.fail) }
+                    else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(Verdict.problem.color) }
                     else { Image(systemName: "server.rack").foregroundStyle(DS.ink2) }
                 }
                 .font(DS.footnote).fontWeight(.medium).frame(width: 28)
@@ -320,12 +320,13 @@ struct ExitFinderResults: View {
                     if result.running {
                         Text("检测中").font(DS.footnote).foregroundStyle(DS.ink3)
                     } else if !result.reached {
-                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(DS.fail).lineLimit(1).appHelp(result.error ?? "")
+                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1).appHelp(result.error ?? "")
                     }
                 }
                 Spacer(minLength: 8)
                 if result.v4 != nil && result.v6 != nil {
-                    Text("双栈").font(DS.footnote).foregroundStyle(DS.warn)
+                    // Either family may carry the traffic: worth a look before allowing only one.
+                    Text("双栈").font(DS.footnote).foregroundStyle(Verdict.attention.color)
                         .appHelp(L("该节点同时具备 IPv4 与 IPv6 出口，未指定 IP 版本时可能以任一版本出站"))
                 }
             }

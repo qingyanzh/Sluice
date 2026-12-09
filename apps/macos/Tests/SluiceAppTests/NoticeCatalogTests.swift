@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import XCTest
 @testable import SluiceApp
 
@@ -66,6 +67,21 @@ final class NoticeCatalogTests: XCTestCase {
         let none = NoticeCatalog.notice(for: CoreProblem(code: "fetch.timeout", subject: .init(kind: "subscription", name: "新"), raw: "x"))
         XCTAssertEqual(none.reason, "暂无可用副本，服务器未及时响应")
         XCTAssertEqual(none.level, .error, "nothing to fall back on")
+    }
+
+    /// The copy in use is dated by `DisplayFormat`, in the interface language and not the
+    /// system region: today by its time, an earlier day by the day, another year with it.
+    func testTheCopyInUseIsDatedInTheInterfaceLanguage() {
+        let saved = (DisplayFormat.locale, DisplayFormat.timeZone)
+        DisplayFormat.locale = Locale(identifier: "zh-Hans")
+        DisplayFormat.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        defer { (DisplayFormat.locale, DisplayFormat.timeZone) = saved }
+        let cached = 1_795_679_602   // 2026-11-26 15:53 in Shanghai
+        let sameDay = Date(timeIntervalSince1970: 1_795_694_400), later = Date(timeIntervalSince1970: 1_796_695_200)
+        XCTAssertEqual(NoticeCatalog.cachePhrase(cached, now: sameDay), "已沿用今天 15:53 的缓存")
+        XCTAssertEqual(NoticeCatalog.cachePhrase(cached, now: later), "已沿用11月26日的缓存")
+        XCTAssertEqual(NoticeCatalog.cachePhrase(cached, now: Date(timeIntervalSince1970: 1_799_373_600)), "已沿用2026年11月26日的缓存")
+        XCTAssertEqual(NoticeCatalog.cachePhrase(nil, now: later), "暂无可用副本")
     }
 
     func testAFailedActionTakesItsReasonFromTheCoresProblem() {

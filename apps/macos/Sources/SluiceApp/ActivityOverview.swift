@@ -246,8 +246,10 @@ private struct RouteChoiceLink<Label: View>: View {
                                     step.choose?(choice); shown = false
                                 } label: {
                                     HStack(spacing: 8) {
+                                        // The choice in use: a selection mark, in the accent through the
+                                        // system tint (design-system.md 6.4), as the policy page's.
                                         Image(systemName: "checkmark").font(DS.footnote.weight(.semibold))
-                                            .foregroundStyle(DS.accent).opacity(step.chosen == choice ? 1 : 0)
+                                            .foregroundStyle(.tint).opacity(step.chosen == choice ? 1 : 0)
                                         Text(step.choiceLabel(choice)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                                         Spacer(minLength: 0)
                                     }

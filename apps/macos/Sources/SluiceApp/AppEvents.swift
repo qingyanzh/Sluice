@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 
 enum AppEventLevel: String {
@@ -12,14 +13,16 @@ enum AppEventLevel: String {
         case .critical: "紧急"
         }
     }
-    var color: Color {
+    /// The level as a judgement (design-system.md 6.4): a warning needs attention, an error is a
+    /// problem; information and status are neutral, so they carry no colour of their own.
+    var verdict: Verdict {
         switch self {
-        case .info: DS.accent
-        case .status: DS.ink3
-        case .warning: DS.warn
-        case .error, .critical: DS.fail
+        case .info, .status: .neutral
+        case .warning: .attention
+        case .error, .critical: .problem
         }
     }
+    var color: Color { verdict.color }
 }
 
 struct AppEventAction {
@@ -188,8 +191,9 @@ struct AppEventsView: View {
             HStack {
                 Text("事件").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 Spacer()
-                Button("全部清除") { events.clear() }.buttonStyle(.plain)
-                    .font(DS.bodyStrong).foregroundStyle(DS.ink3).disabled(events.items.isEmpty)
+                // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
+                Button("全部清除") { events.clear() }
+                    .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
             }
             ForEach(standing) { item in
                 VStack(alignment: .leading, spacing: 8) {
@@ -222,15 +226,16 @@ struct AppEventsView: View {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
                                     Text(L(event.level.title)).foregroundStyle(event.level.color)
                                     Text("·").foregroundStyle(DS.ink3)
-                                    // To the minute, and today's without the date: seconds are noise in a list
-                                    // of what happened.
-                                    Text(event.date, format: Calendar.current.isDateInToday(event.date)
-                                         ? .dateTime.hour().minute() : .dateTime.month().day().hour().minute())
+                                    // A past moment (design-system.md 6.7): to the minute, today's without
+                                    // the date; seconds are noise in a list of what happened.
+                                    Text(verbatim: DisplayFormat.moment(event.date))
                                         .foregroundStyle(DS.ink3)
+                                        .appHelp(DisplayFormat.dateTime(event.date))
                                     if event.count > 1 { Text("×\(event.count)").foregroundStyle(DS.ink3) }
                                     if let resolved = event.resolvedAt {
                                         Text("·").foregroundStyle(DS.ink3)
-                                        Text(String(format: L("已恢复 %@"), resolved.formatted(.dateTime.hour().minute()))).foregroundStyle(DS.ok)
+                                        // The condition is over: a confirmation that it is fine again.
+                                        Text(String(format: L("已恢复 %@"), DisplayFormat.moment(resolved))).foregroundStyle(Verdict.ok.color)
                                     }
                                 }.font(DS.footnote)
                                 Text(event.title).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
@@ -258,7 +263,7 @@ struct AppEventsView: View {
                 }.frame(height: min(contentHeight, 340))
                 .nestedScroll()
             }
-            Button("查看日志", action: showLogs).font(DS.body).buttonStyle(.plain).foregroundStyle(DS.ink3)
+            Button("查看日志", action: showLogs).font(DS.body).inlineLink(faint: true)
         }
         .padding(16).frame(width: 480)
         .onAppear { events.markRead() }
@@ -412,15 +417,24 @@ struct NoticeStrip: View {
 
     @ViewBuilder private func toolbarLabel(unread: Bool) -> some View {
         if unread {
-            // The badge says how serious; the bell itself stays the text colour.
-            let worst = items.contains { [.error, .critical].contains($0.level) } ? DS.fail
-                : items.contains { $0.level == .warning || $0.standing } ? DS.warn : DS.accent
+            // The badge says how serious (the worst item's verdict); with nothing to judge it is
+            // the plain unread mark, in the accent (design-system.md 6.4). The bell itself stays
+            // the text colour.
+            let badge = Self.worst(items)?.color ?? DS.accent
             Label("通知", systemImage: "bell.badge")
-                .symbolRenderingMode(.palette).foregroundStyle(worst, .primary)
+                .symbolRenderingMode(.palette).foregroundStyle(badge, .primary)
                 .accessibilityValue(L("有未读"))
         } else {
             Label("通知", systemImage: "bell").accessibilityValue(L("没有新通知"))
         }
+    }
+
+    /// The most serious of `items` as a verdict: a failure is a problem, a warning or a standing
+    /// condition needs attention; nil when nothing needs either.
+    static func worst(_ items: [Item]) -> Verdict? {
+        if items.contains(where: { $0.level.verdict == .problem }) { return .problem }
+        if items.contains(where: { $0.level.verdict == .attention || $0.standing }) { return .attention }
+        return nil
     }
 
     /// The bell alone, the size of the search button beside it; a dot when something is unread.
@@ -444,7 +458,7 @@ struct NoticeStrip: View {
                 .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
             if let action = top.action {
                 Button(L(action.title)) { action.perform(); if let id = top.eventID { events.markRead(id) } }
-                    .buttonStyle(.plain).font(DS.bodyStrong).foregroundStyle(DS.accent)
+                    .font(DS.bodyStrong).inlineLink()
             }
             if let position {
                 Text(verbatim: position).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()

@@ -33,18 +33,19 @@ final class RequestPresentationTests: XCTestCase {
         XCTAssertEqual(AppNames.containingApplicationURL(URL(fileURLWithPath: "/Applications/Mail.app")).path, "/Applications/Mail.app")
     }
 
-    func testWarningsUseSystemYellowAndCriticalLevelsUseSystemRed() {
+    func testLogLevelsUseTheSharedVerdictColors() {
         for level in ["warn", "WARNING"] {
-            XCTAssertEqual(LogSeverity(level: level).tint, DS.warningColor)
+            XCTAssertEqual(LogSeverity(level: level).tint, NSColor(Verdict.attention.color))
         }
         for level in ["ERROR", "FATAL", "CRITICAL", "ALERT", "EMERG", "PANIC"] {
-            XCTAssertEqual(LogSeverity(level: level).tint, NSColor.systemRed)
+            XCTAssertEqual(LogSeverity(level: level).tint, NSColor(Verdict.problem.color))
         }
         XCTAssertNil(LogSeverity(level: "INFO").tint)
     }
 
     @MainActor func testSettingsContentFitsNarrowAndWidePanes() throws {
-        let content = VStack(spacing: 24) {
+        // As the settings window lays them out: groups of a grouped form.
+        let content = Form {
             SettingsGroup(title: "网络接管") {
                 FeatureCard(icon: "network", title: "系统代理", detail: "接管遵循系统代理设置的应用，适合日常使用",
                             isOn: .constant(true), status: "系统代理正在接管", statusOn: true)
@@ -52,7 +53,7 @@ final class RequestPresentationTests: XCTestCase {
                             isOn: .constant(false), status: "未启用", statusOn: false)
             }
 
-        }.padding(28).background(DS.page)
+        }.formStyle(.grouped).padding(28).background(DS.page)
         let controller = NSHostingController(rootView: content)
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 660), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false

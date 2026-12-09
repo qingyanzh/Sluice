@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import Network
 import SwiftUI
@@ -31,7 +32,7 @@ struct RequestFacts: Equatable {
     init(_ c: ActiveConnection) {
         target = c.target; network = c.network; rule = c.rule; policyChain = c.policyChain; outbound = c.outbound
         process = c.process; processPath = c.processPath; source = c.src
-        time = Date(timeIntervalSince1970: Double(c.startMs) / 1000).formatted(date: .omitted, time: .standard)
+        time = DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(c.startMs) / 1000))
         up = c.up; down = c.down; activeID = c.id
     }
     init(_ r: DashboardRequest, active: Bool) {
@@ -91,8 +92,8 @@ struct RequestFacts: Equatable {
         if let process { lines.append("进程：\(process)") }
         if let source { lines.append("来源：\(source)") }
         lines.append("时间：\(time)")
-        if let up { lines.append("上传：\(formatBytes(Double(up)))") }
-        if let down { lines.append("下载：\(formatBytes(Double(down)))") }
+        if let up { lines.append("上传：\(DisplayFormat.bytes(unsigned: up, precision: .detail))") }
+        if let down { lines.append("下载：\(DisplayFormat.bytes(unsigned: down, precision: .detail))") }
         return lines.joined(separator: "\n")
     }
 }

@@ -12,14 +12,13 @@ struct DNSSettingsView: View {
         ("fake-ip-range", "Fake IP 地址段", "默认 198.18.0.0/15")
     ]
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.gap) {
-                general
-                ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
-                ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
-                PageFootnote(text: "DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS”视图里查看")
-            }.padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter).pageScrollContent()
+        // A grouped form, as System Settings lays out a pane.
+        Form {
+            general
+            ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
+            ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
         }
+        .formStyle(.grouped)
         .paneHeader {
             PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
@@ -47,29 +46,26 @@ struct DNSSettingsView: View {
             (L("加密 DNS 跟随出站规则"), flag("encrypted-dns-follow-outbound-mode"), false),
             (L("DNS IPv6 查询"), settings["dns-ipv6"].isEmpty ? L("继承 IPv6 设置") : flag("dns-ipv6"), settings["dns-ipv6"].isEmpty),
         ]
-        // A grouped list: the setting on the left, its value on the right (defaults in grey).
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(L("DNS 设置")).font(DS.heading)
-                Spacer()
-                Button(L("编辑")) { editing = .init(section: "General", line: nil, snapshot: text, path: core.configPath) }
-                    .glassButton().disabled(!core.canChangeProfile)
-            }
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1) }
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(row.0).font(DS.body).foregroundStyle(DS.ink)
-                        Spacer(minLength: 16)
-                        // Addresses read as code; words (开启, 关闭, defaults) as text.
-                        let address = row.1.contains(where: \.isNumber) || row.1.contains(".") || row.1.contains("://")
-                        Text(row.1).font(address && !row.2 ? DS.code : DS.body).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
-                            .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                    }
-                    .padding(.vertical, 12)
+        // The setting on the left, its value on the right (defaults in the quieter ink).
+        return Section {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                LabeledContent(row.0) {
+                    // Addresses read as code; words (开启, 关闭, defaults) as text.
+                    let address = row.1.contains(where: \.isNumber) || row.1.contains(".") || row.1.contains("://")
+                    Text(row.1).font(address && !row.2 ? DS.code : DS.body).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
+                        .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 }
             }
-        }.padding(DS.cardPadding).glass()
+            HStack {
+                Spacer()
+                Button(L("编辑…")) { editing = .init(section: "General", line: nil, snapshot: text, path: core.configPath) }
+                    .disabled(!core.canChangeProfile)
+            }
+        } header: {
+            Text(L("DNS 设置"))
+        } footer: {
+            Text(L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS”视图里查看"))
+        }
     }
     private func reload() { text = core.readConfig() }
 }

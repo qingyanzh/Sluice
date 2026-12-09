@@ -68,7 +68,10 @@ struct DashboardRequestsView: View {
     @State private var showApplications: Bool?
     @State private var roomForApplications = true
     @State private var mitmShown = false
-    @State private var hoveredSource: String?
+    /// The window's inspector column, and what it shows for this view (`RequestInspection`).
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageActive) private var pageActive
+    @State private var inspection = RequestInspection()
 
     init(active: Bool, view: Binding<RequestsViewKind>) {
         self.active = active; self.view = view
@@ -125,13 +128,21 @@ struct DashboardRequestsView: View {
             }
             // Edge to edge under Finder's toolbar; a card before macOS 26.1.
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
-            // The selected request in the system's inspector (`docs/design-system.md` 5, template
-            // B): it draws the divider, the resizing and the full-height column. The page's own
-            // pane was used while the system one pushed the table header under the toolbar; a
-            // minimal reproduction on macOS 27.2 no longer does (6.3).
-            .inspector(isPresented: $showDetails) {
-                inspector(source: source).inspectorColumnWidth(min: 260, ideal: 280, max: 520)
+        }
+        // The selected request in the window's inspector (`WindowInspector`, on the panel's root
+        // so its switch sits above it, as in the main window): one pane while this view shows,
+        // its content from `inspection`, so the column never changes width as the selection does.
+        .onChange(of: RequestInspectorKey(active: pageActive, row: source.first { $0.id == selection }), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            let owner = "panel.\(kind.rawValue)"
+            guard key.active else { inspector.detach(owner); return }
+            if inspector.owner != owner {
+                inspector.attach(owner, shown: showDetails, help: L("在右侧显示选中请求的决定链与详情")) { showDetails = $0 }
+                inspection.active = active
+                inspection.filter = applyFilter
+                inspector.show(owner, RequestInspectorPane(model: inspection))
             }
+            inspection.row = key.row
         }
         .onAppear { applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
@@ -157,22 +168,20 @@ struct DashboardRequestsView: View {
     }
     @Environment(\.pageWidth) private var pageWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// As the page narrows the search field shortens first, then the five views fold into a menu
-    /// (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 790, withText: 940)
-    static let viewFits = ToolbarFit(iconsOnly: 900, withText: 1050)
+    /// The width beside the inspector, as the page narrows: the search field shortens first, then
+    /// the six views fold into a menu (the switch, the app list, pause and more, the search and the
+    /// notices in the content's section of the toolbar, measured in the real window, macOS 27).
+    static let searchFits = ToolbarFit(iconsOnly: 840, withText: 960)
+    static let viewFits = ToolbarFit(iconsOnly: 700, withText: 820)
     /// Below this the two pane switches join the “更多” menu (Finder keeps view options there).
     static let panesFit = ToolbarFit(iconsOnly: 450, withText: 570)
 
+    /// Mail's grouping (docs/design-system.md 7.1): the app list's switch on its own; pausing and
+    /// the occasional commands of the feed in one capsule; then the search. The inspector's switch
+    /// is the window's, above the inspector.
     @ToolbarContentBuilder private func toolbarItems(source: [DashboardRequest]) -> some CustomizableToolbarContent {
         let listShown = showApplications ?? roomForApplications
         let prefix = "panel.\(kind.rawValue)"
-        PageItem("\(prefix).pause") {
-            PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
-                            help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
-                togglePause(source)
-            }
-        }
         let panes = Self.panesFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
         if panes {
             PageItem("\(prefix).applications") {
@@ -180,11 +189,14 @@ struct DashboardRequestsView: View {
                     withAnimation(DS.spring) { showApplications = !listShown }
                 }
             }
-            PageItem("\(prefix).details") {
-                PageStateButton(title: "检查器", symbol: "sidebar.right", on: showDetails, help: "在右侧显示选中请求的决定链与详情") {
-                    withAnimation(DS.spring) { showDetails.toggle() }
-                }
+        }
+        PageItem("\(prefix).pause", gap: false) {
+            PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
+                            help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
+                togglePause(source)
             }
+        }
+        if panes {
             PageItem("\(prefix).more") { moreMenu(source: source, panes: false).menuIndicator(.hidden) }
         } else {
             PageItem("\(prefix).more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
@@ -199,7 +211,6 @@ struct DashboardRequestsView: View {
             if panes {
                 let listShown = showApplications ?? roomForApplications
                 Toggle("应用列表", systemImage: "sidebar.left", isOn: Binding(get: { listShown }, set: { on in withAnimation(DS.spring) { showApplications = on } }))
-                Toggle("检查器", systemImage: "sidebar.right", isOn: Binding(get: { showDetails }, set: { on in withAnimation(DS.spring) { showDetails = on } }))
                 Divider()
             }
             Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
@@ -213,53 +224,10 @@ struct DashboardRequestsView: View {
                 .disabled(core.state != .running || core.reloading)
         } label: { Label("更多", systemImage: "ellipsis") }
             .toolbarMenu(indicator: false)
-            .actionHelp("更多", detail: panes ? "应用列表、检查器、HTTPS 解密、清除请求与重载配置" : "HTTPS 解密、清除请求与重载配置")
+            .actionHelp("更多", detail: panes ? "应用列表、HTTPS 解密、清除请求与重载配置" : "HTTPS 解密、清除请求与重载配置")
             .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                 MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
             }
-    }
-
-    @ViewBuilder private func actions(source: [DashboardRequest]) -> some View {
-                Button {
-                    if !paused { frozen = source }
-                    paused.toggle()
-                } label: { Label(paused ? "继续更新" : "暂停更新", systemImage: paused ? "play.fill" : "pause") }
-                    .adaptiveAction(paused ? "继续更新" : "暂停更新", help: "仅暂停列表更新，网络流量继续运行")
-                // View toggles are drawn as icons that are tinted while their pane shows (as Mail
-                // and Finder do), their names in the tooltip: the app list on the left, the
-                // details panel at the bottom.
-                let listShown = showApplications ?? roomForApplications
-                Button { withAnimation(DS.spring) { showApplications = !listShown } } label: {
-                    Image(systemName: "sidebar.left")
-                        .foregroundStyle(listShown ? DS.accent : DS.ink2)
-                }
-                .buttonStyle(RoundIconStyle())
-                .actionHelp(listShown ? "隐藏应用列表" : "显示应用列表", detail: "按应用或主机筛选请求的侧栏")
-                .accessibilityAddTraits(listShown ? .isSelected : [])
-                Button { withAnimation(DS.spring) { showDetails.toggle() } } label: {
-                    Image(systemName: "sidebar.right")
-                        .foregroundStyle(showDetails ? DS.accent : DS.ink2)
-                }
-                .buttonStyle(RoundIconStyle())
-                .actionHelp(showDetails ? "隐藏检查器" : "显示检查器", detail: "在右侧显示选中请求的决定链与详情")
-                .accessibilityAddTraits(showDetails ? .isSelected : [])
-                // The everyday action keeps its words; the occasional ones share one menu.
-                Menu {
-                    Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
-                    if !active {
-                        Divider()
-                        Button("清除请求", systemImage: "trash", role: .destructive) { core.clearConnections(); frozen = []; selection = nil }
-                            .disabled(source.isEmpty)
-                    }
-                    Divider()
-                    Button("重载配置", systemImage: "arrow.triangle.2.circlepath") { core.reload() }
-                        .disabled(core.state != .running || core.reloading)
-                } label: { Image(systemName: "ellipsis") }
-                    .roundMenu()
-                    .actionHelp("更多", detail: "HTTPS 解密、清除请求与重载配置")
-                    .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
-                        MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
-                    }
     }
 
     /// The app or host list beside the table (`docs/design-system.md` 7.3, the user's plan C): its
@@ -276,22 +244,26 @@ struct DashboardRequestsView: View {
                 .controlSize(.small).fixedSize()
                 .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
                 .overlay(alignment: .bottom) { Divider() }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    sourceRow(active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: total, exception: false,
-                              selected: filters.selectedGroup == nil) { filters.selectedGroup = nil; selection = nil }
-                    ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
-                        let rows = groups[key] ?? []
-                        sourceRow(key == "未识别应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
-                                  count: rows.count, exception: rows.contains(where: Self.isFailure),
-                                  selected: filters.selectedGroup == key, cut: byApp ? .tail : .head) {
-                            filters.selectedGroup = key; selection = nil
-                        }
-                    }
+            List(selection: Binding<SourceSelection?>(get: {
+                filters.selectedGroup.map(SourceSelection.group) ?? .all
+            }, set: { choice in
+                guard let choice else { return }
+                switch choice {
+                case .all: filters.selectedGroup = nil
+                case .group(let key): filters.selectedGroup = key
                 }
-                .padding(.horizontal, 8).padding(.vertical, 8)
+                selection = nil
+            })) {
+                sourceRow(active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: total, exception: false)
+                    .tag(SourceSelection.all)
+                ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
+                    let rows = groups[key] ?? []
+                    sourceRow(key == "未识别应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
+                              count: rows.count, exception: rows.contains(where: Self.isFailure), cut: byApp ? .tail : .head)
+                        .tag(SourceSelection.group(key))
+                }
             }
-            .scrollBarRoom()
+            .listStyle(.sidebar)
             GlassSegmented(options: [(PanelView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
                            selection: $filters.kind)
                 .controlSize(.small).fixedSize()
@@ -317,49 +289,25 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// A row like the main sidebar's: icon, name, count; the selection is the sidebar's own.
-    private func sourceRow(_ title: String, icon: String? = nil, process: String? = nil, count: Int, exception: Bool, selected: Bool,
-                           cut: Text.TruncationMode = .tail, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                if let process {
-                    Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16).frame(width: 20)
-                } else if let icon {
-                    Image(systemName: icon).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20)
-                }
-                Text(verbatim: title).font(selected ? DS.navigationSelected : DS.navigation).foregroundStyle(DS.ink)
-                    .lineLimit(1).truncationMode(cut)
-                Spacer(minLength: 4)
-                if exception {
-                    Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
-                }
-                Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
-            }
-            .padding(.leading, 12).padding(.trailing, 12).frame(height: DS.navigationRowHeight)
-            .background {
-                if selected { SidebarSelection() }
-                else if hoveredSource == title {
-                    Color.clear.rowHighlight(selected: false, hovering: true, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .appHelp(exception ? title + L("：有连接失败的请求") : title)
-        .onHover { inside in hoveredSource = inside ? title : (hoveredSource == title ? nil : hoveredSource) }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
+    private enum SourceSelection: Hashable { case all, group(String) }
 
-    @ViewBuilder private func inspector(source: [DashboardRequest]) -> some View {
-        if let row = source.first(where: { $0.id == selection }) {
-            RequestInspector(row: row, active: active, filter: applyFilter).id(row.id)
-        } else {
-            ContentUnavailableView {
-                Label(active ? L("未选择连接") : L("未选择请求"), systemImage: "sidebar.right")
-            } description: {
-                Text(L("选中一行，查看它经过的规则、策略组和节点"))
+    /// A system list row: selection, focus, row height and keyboard navigation belong to List.
+    private func sourceRow(_ title: String, icon: String? = nil, process: String? = nil, count: Int, exception: Bool,
+                           cut: Text.TruncationMode = .tail) -> some View {
+        HStack(spacing: 8) {
+            if let process {
+                Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16)
+            } else if let icon {
+                Image(systemName: icon)
             }
+            Text(verbatim: title).lineLimit(1).truncationMode(cut)
+            Spacer(minLength: 4)
+            if exception {
+                Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
+            }
+            Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(.secondary)
         }
+        .appHelp(exception ? title + L("：有连接失败的请求") : title)
     }
 
     /// Selects the request another page asked for (a refused request in the egress guard),
@@ -400,7 +348,9 @@ struct DashboardRequestsView: View {
         // The three that never hide fit the narrowest table (the panel at 680 pt with the
         // inspector open leaves it about 380 pt): a table first laid out wider keeps scrolling.
         .init(id: "client", ideal: 90),
-        .init(id: "url", ideal: 148),
+        // Leave space for a legacy scroller beside the inspector at the panel's 680 pt minimum.
+        // `filling` grows this column when there is room; its base must fit the narrow case.
+        .init(id: "url", ideal: 120),
         .init(id: "rule", ideal: 136, hide: 7),
         .init(id: "policy", ideal: 90, hide: 8),
         .init(id: "protocol", ideal: 56, hide: 4),
@@ -584,5 +534,36 @@ private struct RequestsSurface: ViewModifier {
     let card: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if card { content.glass(radius: DS.smallRadius) } else { content }
+    }
+}
+
+/// The request view's part of the window's inspector: which row, and from which view.
+private struct RequestInspectorKey: Equatable {
+    let active: Bool
+    let row: DashboardRequest?
+}
+
+/// What the panel's inspector shows for the request view on screen: the selected row, from the
+/// recent or the open connections, and how a jump from the inspector filters the table.
+@Observable @MainActor final class RequestInspection {
+    var row: DashboardRequest?
+    var active = false
+    @ObservationIgnored var filter: ((RequestIntent) -> Void)?
+}
+
+/// The inspector column's content for the request views: always this one view (the system resets
+/// the column to its ideal width when the view is swapped), the request in it.
+struct RequestInspectorPane: View {
+    let model: RequestInspection
+    var body: some View {
+        if let row = model.row {
+            RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
+        } else {
+            ContentUnavailableView {
+                Label(model.active ? L("未选择连接") : L("未选择请求"), systemImage: "sidebar.right")
+            } description: {
+                Text(L("选中一行，查看它经过的规则、策略组和节点"))
+            }
+        }
     }
 }
