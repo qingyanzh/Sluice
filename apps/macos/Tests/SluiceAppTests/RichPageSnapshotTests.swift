@@ -221,6 +221,56 @@ final class RichPageSnapshotTests: XCTestCase {
         case let name?: core.requestedPane = Pane(rawValue: name) ?? .nodes
         default: core.requestedPane = .nodes
         }
+        // SLUICE_REVIEW_FLOW: live connections and a guard for the activity page's exit flow
+        // (Chrome split between two exits, guarded AI apps, one refusal).
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_FLOW"] != nil {
+            func conn(_ id: Int, _ app: String, _ policy: String, _ out: String, _ down: Int) -> String {
+                let rule = ["AI": "RULE-SET,ai", "DIRECT": "GEOIP,CN", "媒体": "RULE-SET,streaming"][policy] ?? "MATCH"
+                let target = ["Google Chrome": policy == "AI" ? "gemini.google.com:443" : "www.youtube.com:443", "ChatGPT": "chatgpt.com:443",
+                              "Claude": "claude.ai:443", "YouTube": "rr3.googlevideo.com:443", "WeChat": "weixin.qq.com:443"][app] ?? "example.com:443"
+                return #"{"id":\#(id),"start_ms":0,"network":"tcp","target":"\#(target)","rule":"\#(rule)","policy":"\#(policy)","chain":["\#(policy)","\#(out)"],"outbound":"\#(out)","process":"\#(app)","up":0,"down":0,"rate_up":\#(down / 40),"rate_down":\#(down)}"#
+            }
+            let list = [conn(1, "Google Chrome", "Proxy", "🇭🇰 香港 01", 2_900_000), conn(2, "Google Chrome", "AI", "🇺🇸 美国 02", 200_000),
+                        conn(3, "ChatGPT", "AI", "🇺🇸 美国 02", 860_000), conn(4, "Claude", "AI", "🇺🇸 美国 02", 310_000),
+                        conn(5, "YouTube", "媒体", "🇯🇵 日本 03", 820_000), conn(6, "WeChat", "DIRECT", "DIRECT", 240_000),
+                        conn(7, "Slack", "Proxy", "🇭🇰 香港 01", 90_000), conn(8, "Mail", "Proxy", "🇭🇰 香港 01", 40_000)]
+            core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(("[" + list.joined(separator: ",") + "]").utf8))
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            let guardJSON = #"{"strict":false,"recheck":300,"real":[],"guards":[{"name":"chatgpt","policy":"AI","expect":["198.51.100.0/24"],"blocked":1,"nodes":[{"node":"🇺🇸 美国 02","state":"ok","allowed":true,"ips":["198.51.100.24"],"checked_ms":\#(now)}],"recent":[{"time_ms":\#(now - 60_000),"target":"gemini.google.com:443","node":"🇺🇸 美国 02","ips":[],"reason":"the exit of 🇺🇸 美国 02 is not checked yet","process":"Gemini"}]}]}"#
+            // Fixed answers for everything the inspector reads, never this Mac's network.
+            core.ipLookup = { family in
+                if family == .ipv6 { return PublicIPInfo(ip: "2001:db8::24", country: "中国香港", countryCode: "HK", region: nil, regionCode: nil, city: nil, isp: "AS64500 示例数据中心", policy: "DIRECT", provider: "test") }
+                return PublicIPInfo(ip: "203.0.113.8", country: "中国香港", countryCode: "HK", region: nil, regionCode: nil, city: nil, isp: "AS64500 示例数据中心", policy: "DIRECT", provider: "test")
+            }
+            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+            core.groups = try JSONDecoder().decode([PolicyGroup].self, from: Data(#"[{"group":"AI","type":"select","selected":"🇺🇸 美国 02","options":[{"name":"🇺🇸 美国 02","latency_ms":168},{"name":"🇺🇸 美国 05","latency_ms":201},{"name":"🇯🇵 日本 01","latency_ms":-1}]}]"#.utf8))
+            try (String(contentsOfFile: core.configPath, encoding: .utf8)
+                .replacingOccurrences(of: "FINAL,默认", with: "DOMAIN-SUFFIX,openai.com,AI\nDOMAIN-SUFFIX,claude.ai,AI\nFINAL,默认") + """
+
+            [Egress Guard]
+            kill-switch = true
+            chatgpt = apps="com.openai.chat,com.anthropic.claudefordesktop", policy=AI, expect-ip=198.51.100.0/24, udp=quic
+            """).write(toFile: core.configPath, atomically: true, encoding: .utf8)
+            core.catalogNodes = [SubscriptionNode(id: "us02", name: "🇺🇸 美国 02", source: "魔戒", kind: "Hysteria2", server: "us02.example.net", port: 443)]
+            core.nodeTests["🇺🇸 美国 02"] = try JSONDecoder().decode(NodeTestResult.self, from: Data(#"{"node":"🇺🇸 美国 02","ok":true,"connect_ms":92,"latency_ms":168}"#.utf8))
+            // SLUICE_REVIEW_PICK=exit:<id> or app:<id>: open the page with that selected.
+            if let pick = ProcessInfo.processInfo.environment["SLUICE_REVIEW_PICK"] {
+                let parts = pick.split(separator: ":", maxSplits: 1).map(String.init)
+                ActivityView.startingSelection = parts.first == "app" ? .app(parts[1]) : .exit(parts[1])
+            }
+            EgressGuardState.shared.status = try JSONDecoder().decode(GuardStatus.self, from: Data(guardJSON.utf8))
+            let expire = Int(Date().timeIntervalSince1970) + 19 * 86_400, soon = Int(Date().timeIntervalSince1970) + 3 * 86_400
+            core.subscriptions = try JSONDecoder().decode([SubscriptionStatus].self, from: Data(#"[{"group":"魔戒","url":"https://sub.example.net/a","upload":8000000000,"download":200000000000,"total":352000000000,"expire":\#(expire),"node_count":28},{"group":"RESIP","url":"https://sub.example.net/b","upload":1000000000,"download":45000000000,"total":50000000000,"expire":\#(soon),"node_count":6}]"#.utf8))
+            var history: [TrafficRatePoint] = []
+            for i in 0..<60 {
+                let wave: Double = sin(Double(i) / 6) * 1_400_000
+                let down: Double = 2_400_000 + wave + Double(i) * 30_000
+                let up: Double = 120_000 + Double(i % 7) * 15_000
+                history.append(TrafficRatePoint(time: Date().addingTimeInterval(Double(i - 60)), up: up, down: down))
+            }
+            core.rateHistory = history
+            core.stats = try JSONDecoder().decode(TrafficStats.self, from: Data(#"{"up":860000000,"down":12400000000,"active":23,"policies":[{"name":"Proxy","up":500000000,"down":8800000000},{"name":"AI","up":300000000,"down":1900000000},{"name":"DIRECT","up":60000000,"down":1700000000}],"nodes":[{"name":"🇺🇸 美国 02","up":210000000,"down":3800000000}],"history":[]}"#.utf8))
+        }
         // SLUICE_REVIEW_COLLAPSED: every source folded, to check the source rows alone.
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_COLLAPSED"] != nil {
             defaults.set(["sub:RESIP", "sub:魔戒", "manual", "chains", "own"].joined(separator: "\n"), forKey: "nodes.collapsed")
@@ -241,8 +291,10 @@ final class RichPageSnapshotTests: XCTestCase {
         func place(width: Double) {
             // Never under the window's minimum, as a real window: SwiftUI's (the sidebar, the
             // page's minimum and the inspector).
-            let minimum = controller.sizeThatFits(in: CGSize(width: 1, height: 760)).width
-            window.setContentSize(NSSize(width: max(width, minimum), height: 760))
+            // SLUICE_REVIEW_HEIGHT: a taller window, to see a page's lower rows.
+            let height = ProcessInfo.processInfo.environment["SLUICE_REVIEW_HEIGHT"].flatMap(Double.init) ?? 760
+            let minimum = controller.sizeThatFits(in: CGSize(width: 1, height: height)).width
+            window.setContentSize(NSSize(width: max(width, minimum), height: height))
             // The screen with the menu bar, where people look; `main` can be another display.
             if let screen = NSScreen.screens.first {
                 window.setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.minX + 40, y: screen.visibleFrame.maxY - 40))
