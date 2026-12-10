@@ -92,13 +92,15 @@ final class MenuPresentationTests: XCTestCase {
     }
 
     func testApplicationFilterCountsAndUnknownApplication() {
-        let names: [String?] = ["WeChat", " WeChat ", "Safari", nil, "  "]
+        // Names no Mac has installed: an installed app would be shown by its bundle's name
+        // (WeChat as 微信 on a Mac that has it), which made this depend on the machine.
+        let names: [String?] = ["SluiceFixtureClient", " SluiceFixtureClient ", "SluiceOtherFixture", nil, "  "]
         let counts = ApplicationRequestFilter.counts(names)
-        let weChat = Localization.isEnglish ? "WeChat" : "微信"
-        XCTAssertEqual(counts.first { $0.id == weChat }?.count, 2)
+        let client = "SluiceFixtureClient"
+        XCTAssertEqual(counts.first { $0.id == client }?.count, 2)
         XCTAssertEqual(counts.first { $0.id == "未识别应用" }?.count, 2)
-        XCTAssertTrue(ApplicationRequestFilter.admits(" WeChat ", selected: weChat))
-        XCTAssertFalse(ApplicationRequestFilter.admits("Safari", selected: weChat))
+        XCTAssertTrue(ApplicationRequestFilter.admits(" SluiceFixtureClient ", selected: client))
+        XCTAssertFalse(ApplicationRequestFilter.admits("SluiceOtherFixture", selected: client))
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: "未识别应用"))
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: nil))
     }

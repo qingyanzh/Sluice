@@ -46,10 +46,10 @@
 | 13 | netops 通道的 EBADF 来源 | 后果已修；诊断、守卫默认打开、只开增强模式时的自动重启已提交；起因未复现 | 随下一版发布安装。再次发生时看内核日志里的 `descriptor guard`（带调用栈，用 `atos -o <镜像> -l <基址>` 还原）、`egress socket for … : <步骤>`、`read the reply to`。发布前在虚拟机或专用机走一次应用加 Helper 的端到端自动重启 |
 | 14 | 服务端名额已满的报错用了“反激活” | 待做 | `server/src/account.rs` 的 `seats_full` 文案改为“取消授权”，与应用按钮和文案词汇表一致；改服务端需部署 |
 | 15 | 依赖安全公告与被撤回的 crate | 已修，下次部署要带上服务端锁文件 | 内核与服务端 `pin-project-lite` 升到 0.2.19，内核 `sha2` 升到 0.11.3；12-09 两边 `serde_json` 升到 1.0.157（RUSTSEC-2026-0649/0650/0659）、`serde` 升到 1.0.230；`cargo deny`、测试、clippy 通过 |
-| 18 | Swift 测试依赖所在机器 | 部分已修 | `ActionControlsTests` 改为注入定时、测试手动触发；桌面卡片按界面语言排版。`NodeLibraryCoreTests` 需公网、`MenuPresentationTests` 依赖本机应用未处理 |
+| 18 | Swift 测试依赖所在机器 | 已修，待虚拟机复核 | `NodeLibraryCoreTests` 用自带缓存目录与覆盖模板全部分类的 GeoSite 夹具、拒绝下载；菜单筛选测试改用不存在的应用名 |
 | 20 | `SubscriptionRenameTests.testStoppedRenamePreservesSelectionsAndSourceSettings` 失败 | 现已通过，原因未查 | 再失败时查停止状态下改名时选择的迁移，几次 CI 通过后删除 |
 | 21 | 面板已开在后面时，第一次 ⌥⌘R 不把它提到最前 | 待查 | 12-06 虚拟机附着模式里改动前后都如此：从规则页开面板后主窗口仍是主窗口，点回主窗口再按一次才到最前；查 `AppWindows.showPanel` 的激活时机 |
-| 19 | `MainFlowTests` 系统代理端口不符 | 待做 | 虚拟机里两次都报 `testProxyOnSubscriptionRulesSwitchAndOff` 端口差 2；这组在日常电脑上排除，只能在虚拟机查 |
+| 19 | `MainFlowTests` 系统代理端口不符 | 已修，待虚拟机复核 | 接管后的刷新读了本机真实设置，切配置时以为代理已关；测试同时注入读取 |
 | 23 | 节点测速口径与“延迟”展示不一致 | 已定位（另一会话），待改 | `src/router/health.rs` 把建连到 HTTP 状态码的总耗时记作 `latency_ms`（HTTPS 时 `connect_ms` 还含目标 TLS），同值进自动选路与历史。改为区分复用连接的请求往返、代理建连与首次响应总耗时，统一手动/后台/CLI/API 口径，处理不能复用、失败、超时与旧历史迁移；用可注入计时与 loopback 夹具验证 |
 | 24 | 切页慢 | 侧栏行约 20 ms 先画，页面 160–330 ms 后到；工具栏每项约 18 ms 是系统开销，换写法实测无改善 | 用户实点确认；再快须减项或减轻建页 |
 

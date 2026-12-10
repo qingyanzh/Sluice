@@ -55,6 +55,10 @@ final class MainFlowTests: XCTestCase {
         }, status: { _, _, _ in .init(isSluice: proxyOn) })
         // Every path that writes the system proxy, the profile switch included, uses this.
         core.takeoverSystemOverride = system
+        // And every path that reads it: the refresh after a takeover read this machine's real
+        // settings, found no Sluice proxy (the VM has none), so the switch below left the
+        // proxy on the old port.
+        core.systemProxyStatus = system.status
 
         // 1. The system proxy: the core starts and the proxy points at its HTTP port.
         let startError = await core.changeTakeover(to: .system, system: system)
