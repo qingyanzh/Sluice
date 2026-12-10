@@ -7,6 +7,8 @@ struct TrafficStats: Decodable {
     let active: Int
     let policies: [TrafficTotal]
     let nodes: [TrafficTotal]
+    /// Per client process, exit and policy since the core started; nil from a core before it.
+    var apps: [AppTrafficTotal]? = nil
     let history: [TrafficStatsSample]
 
     var policyNames: [String] {
@@ -23,6 +25,16 @@ struct TrafficStats: Decodable {
             )
         }
     }
+}
+
+/// One app through one exit by one policy, since the core started (`/v1/stats` `apps`).
+struct AppTrafficTotal: Decodable, Equatable {
+    /// The client process's name; nil when the core never identified it.
+    let process: String?
+    let outbound: String
+    let policy: String
+    let up: UInt64
+    let down: UInt64
 }
 
 struct TrafficTotal: Decodable, Identifiable {

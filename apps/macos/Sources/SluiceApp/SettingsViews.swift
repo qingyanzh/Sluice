@@ -353,7 +353,8 @@ struct SettingsWindow: View {
 
     private var pane: SettingsWindowPane { SettingsWindowPane(rawValue: stored) ?? .general }
 
-    @FocusState private var searching: Bool
+    @State private var focusRequest = 0
+    @State private var blurRequest = 0
 
     private var listed: [SettingsWindowPane] {
         let words = query.trimmingCharacters(in: .whitespaces)
@@ -365,25 +366,17 @@ struct SettingsWindow: View {
         // fixed column width.
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
-                    QuietTextField(text: $query, prompt: Text(L("搜索设置")), focus: $searching)
-                        .textFieldStyle(.plain).font(DS.body)
-                        .onSubmit { if let first = listed.first { stored = first.rawValue } }
-                        .task {
-                            // The window opens on its settings, not in a field with a blinking caret.
-                            try? await Task.sleep(for: .milliseconds(80))
-                            if query.isEmpty { searching = false; NSApp.keyWindow?.makeFirstResponder(nil) }
-                        }
-                        // 编辑 → 查找 (⌘F) in this window searches the settings.
-                        .focusedSceneValue(\.pageCommands, CommandSet.one(.find) { searching = true })
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                            .buttonStyle(.plain).accessibilityLabel(L("清除搜索"))
+                // The system's search field (2026-12-09: no longer a drawn glass capsule).
+                SystemSearchField(prompt: "搜索设置", text: $query,
+                                  onSubmit: { if let first = listed.first { stored = first.rawValue } },
+                                  focusRequest: focusRequest, blurRequest: blurRequest)
+                    .task {
+                        // The window opens on its settings, not in a field with a blinking caret.
+                        try? await Task.sleep(for: .milliseconds(80))
+                        if query.isEmpty { blurRequest += 1 }
                     }
-                }
-                .padding(.horizontal, 12).frame(height: DS.largeControlHeight)
-                .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+                    // 编辑 → 查找 (⌘F) in this window searches the settings.
+                    .focusedSceneValue(\.pageCommands, CommandSet.one(.find) { focusRequest += 1 })
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
                 // any Mac sidebar, with system rows and selection (docs/design-system.md 3.1).

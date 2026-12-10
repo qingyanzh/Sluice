@@ -390,11 +390,10 @@ struct RuleView: View {
                 Image(systemName: "scope").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
+                // The system's text field (2026-12-09: no longer a plain field on drawn glass).
                 QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
-                    .textFieldStyle(.plain).font(.body).onSubmit(check)
+                    .textFieldStyle(.roundedBorder).onSubmit(check)
                     .accessibilityLabel("测试主机")
-                    .padding(.horizontal, 12).frame(height: DS.controlHeight)
-                    .controlSurface(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous), interactive: false)
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")

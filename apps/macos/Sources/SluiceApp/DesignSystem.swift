@@ -384,13 +384,6 @@ struct PlainFill: ViewModifier {
     func body(content: Content) -> some View { content.background(color) }
 }
 
-/// L2: wells, tiles and selections inside a card.
-struct WellSurface<S: Shape>: ViewModifier {
-    let fill: Color
-    let shape: S
-    func body(content: Content) -> some View { content.background(fill, in: shape) }
-}
-
 /// An inline call-out: what is wrong or missing, why it matters, and the fix.
 /// The one alert surface: a light wash of the state colour, a matching hairline, a 4 pt
 /// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
@@ -546,33 +539,6 @@ extension View {
     }
 }
 
-extension View {
-    /// The surface of every glass control (segmented tracks, pills, round and toolbar buttons,
-    /// search fields): its context's fill (`DS.controlFill`, white on a card, near-white on the
-    /// page) under Liquid Glass, with the same edge as the secondary buttons.
-    func controlSurface<S: InsettableShape>(_ shape: S, interactive: Bool = true, lifted: Bool = false) -> some View {
-        modifier(ControlSurface(shape: shape, interactive: interactive, lifted: lifted))
-    }
-}
-
-private struct ControlSurface<S: InsettableShape>: ViewModifier {
-    let shape: S
-    let interactive: Bool
-    let lifted: Bool
-    @Environment(\.onCard) private var onCard
-    @Environment(\.onHero) private var onHero
-    @Environment(\.colorScheme) private var scheme
-    func body(content: Content) -> some View {
-        // The system's own Liquid Glass, as Finder's toolbar groups and search field: a
-        // capsule (a circle when square) with no fill or stroke of ours, in light and dark.
-        // Hover lifts the glass a little, as the system's glass buttons do.
-        content.background {
-            Color.clear.glassEffect(interactive ? Glass.regular.interactive() : Glass.regular, in: Capsule())
-                .brightness(lifted ? 0.03 : 0)
-        }
-    }
-}
-
 /// See `rowHighlight`: the context's control fill (`DS.controlFill`) under a hovered or
 /// selected row, the same as the buttons beside it.
 /// The one selection and hover look of rows, tiles and list choices. Both fade with
@@ -617,12 +583,3 @@ extension AnyTransition {
     }
 }
 
-extension View {
-    /// The one press feedback of every button style: it sinks to `scale` and fades to `fade`
-    /// while pressed, on a spring. Only these two animate: a change the press causes (a new
-    /// selection, a title) is not swept into the press's spring, so it follows its own rule
-    /// (`rowHighlight` fades it) instead of springing in one list and snapping in the next.
-    func pressFeedback(_ pressed: Bool, scale: CGFloat = 0.97, fade: Double = 1) -> some View {
-        animation(DS.spring) { $0.scaleEffect(pressed ? scale : 1).opacity(pressed ? fade : 1) }
-    }
-}

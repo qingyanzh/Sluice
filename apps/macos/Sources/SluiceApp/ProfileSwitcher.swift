@@ -67,8 +67,6 @@ struct ProfileBadge: View {
 struct ProfileStatus: Equatable {
     let text: String
     let tone: Color
-    /// The words' colour: the line stays quiet unless the exit is broken.
-    let textTone: Color
     /// The network conclusion's basis, in the one wording of `NetworkVerdictPresentation`
     /// (help, VoiceOver); nil when the line is Sluice's own state.
     let note: String?
@@ -76,14 +74,13 @@ struct ProfileStatus: Equatable {
     /// network is down: "已停止 · 等待联网" must fit, and the kind is the part to give up.
     let showsKind: Bool
 
-    init(text: String, tone: Color, textTone: Color = DS.ink3, note: String? = nil, showsKind: Bool = true) {
-        self.text = text; self.tone = tone; self.textTone = textTone; self.note = note; self.showsKind = showsKind
+    init(text: String, tone: Color, note: String? = nil, showsKind: Bool = true) {
+        self.text = text; self.tone = tone; self.note = note; self.showsKind = showsKind
     }
 
     init(verdict: NetworkVerdictPresentation, coreState: Core.State) {
         if let waiting = verdict.waitingLine(coreState: L(coreState.label)) {
             tone = Verdict.attention.color
-            textTone = DS.ink3
             text = waiting
             // The basis (one wording, `NetworkVerdictPresentation`) goes to the help. From the
             // system's report Sluice's state leads the line (user 2026-12-06) and the profile's
@@ -93,13 +90,11 @@ struct ProfileStatus: Equatable {
         } else if verdict.severity == .exitProblem {
             text = verdict.title
             tone = Verdict.problem.color
-            textTone = Verdict.problem.color
             note = verdict.basis
             showsKind = true
         } else {
             text = L(coreState.label)
             tone = coreState.tone
-            textTone = DS.ink3
             note = nil
             showsKind = true
         }
@@ -107,35 +102,25 @@ struct ProfileStatus: Equatable {
 }
 
 /// The line under the profile name: a dot, the state, then the profile's kind when it fits.
+/// The words are the system's secondary label colour, never an ink of ours: in the system sidebar
+/// only the system's colours turn white on the focused (blue) selection, as the title above does.
+/// The verdict is the dot's alone, which keeps its colour there as Finder's tags do (2026-12-09).
 struct ProfileStatusLine: View {
     let status: ProfileStatus
     let kind: ProfileKind
-    /// On the sidebar's blue selection everything turns white, as the system's rows do.
-    @Environment(\.backgroundProminence) private var prominence
     var body: some View {
-        if prominence == .increased {
-            HStack(spacing: 4) {
-                Circle().fill(Color.white).frame(width: 6, height: 6)
-                Text(status.text).foregroundStyle(Color.white).lineLimit(1).font(DS.footnote)
-            }
-        } else {
-            line
-        }
-    }
-    private var line: some View {
         HStack(spacing: 4) {
             Circle().fill(status.tone).frame(width: 6, height: 6)
             // The state with the profile's kind when both fit; the state alone in a narrow
             // sidebar (the badge already shows the kind), never a cut word.
-            // Only the state takes a verdict colour; the profile's kind stays quiet.
             ViewThatFits(in: .horizontal) {
                 if status.showsKind {
-                    Text("\(Text(status.text).foregroundColor(status.textTone))\(Text(" · " + kind.shortTitle).foregroundColor(DS.ink3))" as LocalizedStringKey)
-                        .lineLimit(1).fixedSize()
+                    Text(verbatim: status.text + " · " + kind.shortTitle).lineLimit(1).fixedSize()
                 }
-                Text(status.text).foregroundColor(status.textTone).lineLimit(1)
+                Text(verbatim: status.text).lineLimit(1)
             }
             .font(DS.footnote)
+            .foregroundStyle(.secondary)
         }
     }
 }

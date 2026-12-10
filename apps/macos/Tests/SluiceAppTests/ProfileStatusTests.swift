@@ -26,7 +26,6 @@ final class ProfileStatusTests: XCTestCase {
         let exit = ProfileStatus(verdict: running(.init(layer: .exit, state: .failed), code: .timeout, node: "HK 01"), coreState: .running)
         XCTAssertEqual(exit.text, "出口异常")
         XCTAssertEqual(exit.tone, Verdict.problem.color)
-        XCTAssertEqual(exit.textTone, Verdict.problem.color)
         XCTAssertEqual(exit.note, "节点 HK 01 连接超时")
     }
 

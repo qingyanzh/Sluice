@@ -87,6 +87,8 @@
 //! `rate_down` (bytes/s over the last second). Routed UDP flows are listed too.
 //!
 //! `/v1/stats` is `{"up","down","active","policies":[{name,up,down}],"nodes":[{name,up,down}],
+//! "apps":[{process,outbound,policy,up,down}] (per client process, exit and policy; process null
+//! when unknown),
 //! "history":[{time_ms,up,down,policies:[{policy,up,down}]}]}`: totals in bytes since start,
 //! history one sample per second (bytes/s, oldest first, at most 600), with only the policies
 //! that moved data in that second.
@@ -194,6 +196,19 @@ fn totals_json(kind: crate::stats::Kind) -> String {
     let items: Vec<String> = crate::stats::totals(kind)
         .iter()
         .map(|(n, u, d)| format!("{{\"name\":{},\"up\":{u},\"down\":{d}}}", json_str(n)))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+/// `[{process, outbound, policy, up, down}]`: bytes per client process, exit and policy since the
+/// core started; `process` is null when the client was never identified.
+fn app_totals_json() -> String {
+    let items: Vec<String> = crate::stats::app_totals()
+        .iter()
+        .map(|(process, outbound, policy, u, d)| {
+            let process = if process.is_empty() { "null".to_string() } else { json_str(process) };
+            format!("{{\"process\":{process},\"outbound\":{},\"policy\":{},\"up\":{u},\"down\":{d}}}", json_str(outbound), json_str(policy))
+        })
         .collect();
     format!("[{}]", items.join(","))
 }
@@ -805,9 +820,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             (
                 "200 OK",
                 format!(
-                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"history\":[{}],\"quality\":{}}}",
+                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"apps\":{},\"history\":[{}],\"quality\":{}}}",
                     totals_json(crate::stats::Kind::Policy),
                     totals_json(crate::stats::Kind::Node),
+                    app_totals_json(),
                     history.join(","),
                     router.connection_quality_json()
                 ),

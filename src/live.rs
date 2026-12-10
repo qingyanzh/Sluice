@@ -53,6 +53,9 @@ pub struct LiveConn {
     /// recent-requests record).
     pub(crate) seen: Mutex<(u64, u64)>,
     pub(crate) buckets: [Arc<Bucket>; 2],
+    /// The app's counter (`stats::Kind::App`), taken once the client's process is known: at
+    /// the first bytes, or when a late lookup finds it, or at the end (then under no name).
+    app_bucket: OnceLock<Arc<Bucket>>,
     closed: AtomicBool,
     wakers: Mutex<Vec<Waker>>,
     /// The client's process, found after the connection opened (`identify_open`).
@@ -100,6 +103,30 @@ impl LiveConn {
             self.down.fetch_add(down as u64, Ordering::Relaxed);
             self.buckets.iter().for_each(|b| b.add(0, down));
         }
+        self.add_to_app(up, down, false);
+    }
+
+    /// Adds to the app's counter. Until the client's process is known (a late lookup still
+    /// pending) nothing is added; the first time it is, the connection's bytes so far go in at
+    /// once. `last`: the connection is ending, so an unknown process is counted under no name.
+    fn add_to_app(&self, up: usize, down: usize, last: bool) {
+        if let Some(bucket) = self.app_bucket.get() {
+            bucket.add(up, down);
+            return;
+        }
+        if !last && self.meta.lookup.is_some() && self.late_owner.get().is_none() {
+            return;
+        }
+        let bucket = crate::stats::bucket(crate::stats::Kind::App,
+                                          &crate::stats::app_key(self.process().unwrap_or(""), &self.meta.outbound, &self.meta.policy));
+        match self.app_bucket.set(bucket.clone()) {
+            Ok(()) => {
+                let (total_up, total_down) = (self.up.load(Ordering::Relaxed), self.down.load(Ordering::Relaxed));
+                bucket.up.fetch_add(total_up, Ordering::Relaxed);
+                bucket.down.fetch_add(total_down, Ordering::Relaxed);
+            }
+            Err(_) => { if let Some(won) = self.app_bucket.get() { won.add(up, down) } }
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -123,6 +150,7 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         meta,
         seen: Mutex::new((0, 0)),
         buckets,
+        app_bucket: OnceLock::new(),
         closed: AtomicBool::new(false),
         wakers: Mutex::new(Vec::new()),
         late_owner: OnceLock::new(),
@@ -193,6 +221,7 @@ pub fn carried_ports() -> std::collections::HashSet<(bool, u16)> {
 
 pub fn unregister(id: u64) {
     if let Some(c) = ACTIVE.lock().remove(&id) {
+        c.add_to_app(0, 0, true);
         c.meta.traffic.end();
         publish("conn_close", &conn_json(&c));
     }
@@ -434,6 +463,44 @@ mod tests {
         crate::conns::identify(&traffic, &crate::process::Owner { pid: 1, name: "other".into(), path: None });
         assert_eq!(crate::conns::recent().into_iter().find(|r| r.id == id).unwrap().process.as_deref(), Some("Google Chrome Helper"));
         unregister(conn.id);
+    }
+
+    fn app_bytes(process: &str, outbound: &str, policy: &str) -> Option<(u64, u64)> {
+        crate::stats::app_totals().into_iter()
+            .find(|(p, o, pol, _, _)| p == process && o == outbound && pol == policy)
+            .map(|(_, _, _, u, d)| (u, d))
+    }
+
+    #[test]
+    fn bytes_count_per_app_exit_and_policy() {
+        let conn = register(ConnMeta { network: "tcp", target: "app-total.example:443".into(), policy: "AppTotalP".into(),
+            outbound: "AppTotalN".into(), process: Some("AppTotalChrome".into()), ..Default::default() });
+        conn.add(10, 100);
+        conn.add(5, 0);
+        assert_eq!(app_bytes("AppTotalChrome", "AppTotalN", "AppTotalP"), Some((15, 100)));
+        unregister(conn.id);
+        assert_eq!(app_bytes("AppTotalChrome", "AppTotalN", "AppTotalP"), Some((15, 100)), "ending adds nothing twice");
+    }
+
+    #[test]
+    fn an_app_found_later_gets_the_bytes_moved_before() {
+        let conn = register(ConnMeta { network: "udp", target: "app-late.example:443".into(), policy: "AppLateP".into(),
+            outbound: "AppLateN".into(), lookup: Some((true, "127.0.0.1:61299".parse().unwrap(), 6152)), ..Default::default() });
+        conn.add(7, 70);
+        assert_eq!(app_bytes("AppLateApp", "AppLateN", "AppLateP"), None, "not counted while the lookup is pending");
+        conn.late_owner.set(crate::process::Owner { pid: 4243, name: "AppLateApp".into(), path: None }).unwrap();
+        conn.add(3, 30);
+        assert_eq!(app_bytes("AppLateApp", "AppLateN", "AppLateP"), Some((10, 100)), "the bytes before the owner was found count too");
+        unregister(conn.id);
+    }
+
+    #[test]
+    fn an_app_never_found_is_counted_without_a_name_at_the_end() {
+        let conn = register(ConnMeta { network: "udp", target: "app-none.example:443".into(), policy: "AppNoneP".into(),
+            outbound: "AppNoneN".into(), lookup: Some((true, "127.0.0.1:61298".parse().unwrap(), 6152)), ..Default::default() });
+        conn.add(4, 40);
+        unregister(conn.id);
+        assert_eq!(app_bytes("", "AppNoneN", "AppNoneP"), Some((4, 40)));
     }
 
     /// Tests run at once on their own threads and share the table: what closes connections

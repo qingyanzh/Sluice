@@ -1,5 +1,6 @@
 //! Process-wide traffic counters. They survive config reloads. Totals are also kept per
-//! policy and per node, and a 1s sampler keeps the last ten minutes of rates.
+//! policy, per node and per app (process, exit and policy), and a 1s sampler keeps the last ten
+//! minutes of rates.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -53,6 +54,25 @@ impl Bucket {
 pub enum Kind {
     Policy,
     Node,
+    /// One client process through one exit by one policy: the key is [`app_key`].
+    App,
+}
+
+/// The [`Kind::App`] key: the process name ("" when unknown), the node it left through and the
+/// policy that chose it, joined by a unit separator (no name contains one).
+pub fn app_key(process: &str, outbound: &str, policy: &str) -> String {
+    format!("{process}\u{1F}{outbound}\u{1F}{policy}")
+}
+
+/// (process, node, policy, up, down) for every app seen so far, since the core started.
+pub fn app_totals() -> Vec<(String, String, String, u64, u64)> {
+    totals(Kind::App)
+        .into_iter()
+        .filter_map(|(key, up, down)| {
+            let mut parts = key.splitn(3, '\u{1F}');
+            Some((parts.next()?.to_string(), parts.next()?.to_string(), parts.next()?.to_string(), up, down))
+        })
+        .collect()
 }
 
 type Buckets = BTreeMap<(Kind, String), Arc<Bucket>>;

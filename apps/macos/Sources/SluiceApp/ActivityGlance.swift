@@ -8,12 +8,15 @@ struct ActivityGlanceRow: View {
     @Environment(\.pageActive) private var pageActive
     let stats: TrafficStats?
     @State private var local: [LocalIPAddress] = []
+    /// The library's chain names, for 链路 in this run's traffic by source.
+    @State private var chains: Set<String> = []
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 16) { cards }
             VStack(spacing: 16) { cards }
         }
+        .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
         // Local addresses change only with the network: read on appearing and every half minute.
         .task(id: pageActive) {
             while pageActive, !Task.isCancelled {
@@ -91,7 +94,7 @@ struct ActivityGlanceRow: View {
     @ViewBuilder private var traffic: some View {
         if let stats, stats.up > 0 || stats.down > 0 {
             let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
-            let shares = TrafficSourceShare.make(stats, sources: sources)
+            let shares = TrafficSourceShare.make(stats, sources: sources, chains: chains)
             let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
             ForEach(shares.prefix(3)) { share in TrafficSourceRow(share: share, total: total) }
             if shares.count > 3 {
@@ -114,19 +117,22 @@ struct TrafficSourceShare: Identifiable, Equatable {
 
     /// Sums the core's per-node totals (both ways) by the subscription each node came from;
     /// what no proxy node carried went direct. Largest first, direct last among equals.
-    static func make(_ stats: TrafficStats, sources: [String: String]) -> [TrafficSourceShare] {
+    static func make(_ stats: TrafficStats, sources: [String: String], chains: Set<String> = []) -> [TrafficSourceShare] {
         var bySource: [String: UInt64] = [:]
         var manual: UInt64 = 0
+        var chained: UInt64 = 0
         var proxied: UInt64 = 0
         for node in stats.nodes where node.name != "DIRECT" && node.name != "REJECT" {
             let bytes = ByteCount.adding(node.up, node.down)
             proxied = ByteCount.adding(proxied, bytes)
             if let source = sources[node.name] { bySource[source] = ByteCount.adding(bySource[source] ?? 0, bytes) }
+            else if chains.contains(node.name) { chained = ByteCount.adding(chained, bytes) }
             else { manual = ByteCount.adding(manual, bytes) }
         }
         let all = ByteCount.adding(stats.up, stats.down)
         var out = bySource.map { TrafficSourceShare(name: subscriptionShortLabel($0.key), kind: .subscription, bytes: $0.value) }
         if manual > 0 { out.append(TrafficSourceShare(name: L("手动添加"), kind: .manual, bytes: manual)) }
+        if chained > 0 { out.append(TrafficSourceShare(name: L("链路"), kind: .manual, bytes: chained)) }
         if all > proxied { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: all - proxied)) }
         return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
     }

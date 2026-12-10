@@ -31,7 +31,7 @@ async fn k1_stats_exposes_empty_quality_without_changing_old_fields() {
     for field in ["up", "down", "active"] {
         assert!(body[field].is_number(), "{field}: {body}");
     }
-    for field in ["policies", "nodes", "history"] {
+    for field in ["policies", "nodes", "apps", "history"] {
         assert!(body[field].is_array(), "{field}: {body}");
     }
 }
@@ -181,7 +181,7 @@ async fn k1_node_failures_are_counted_and_group_follows_current_leaf() {
     assert_eq!(switched["quality"]["Outer"]["outbound"], "B");
     assert_eq!(switched["quality"]["Outer"]["total"], 0);
     assert!(switched["quality"]["Outer"].get("verdict").is_none());
-    for field in ["up", "down", "active", "policies", "nodes", "history"] {
+    for field in ["up", "down", "active", "policies", "nodes", "apps", "history"] {
         assert!(body.get(field).is_some());
     }
 }

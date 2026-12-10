@@ -11,7 +11,7 @@ struct AppTraffic: Identifiable, Equatable {
     let exit: String?
     /// The policy group that chose the exit; nil on a parent row that used several.
     let policy: String?
-    /// Whose traffic it was: a subscription's name, `nil` for a hand-added node or a direct one.
+    /// Whose traffic it was, written out (`source(exit:sources:chains:)`); nil on a parent row.
     let source: String?
     let exits: Int
     let connections: Int
@@ -29,26 +29,46 @@ struct AppTraffic: Identifiable, Equatable {
     var exitKey: String { exit.map(subscriptionShortLabel) ?? "" }
     var sourceKey: String { source ?? "" }
 
-    /// Sums the requests the core keeps by app, then by exit. Refused requests (REJECT) moved
-    /// nothing and are a policy action, not traffic (6.4): left out. `sources` maps a node's name
-    /// to the subscription it came from.
-    static func make(_ requests: [Connection], sources: [String: String]) -> [AppTraffic] {
-        var byApp: [String?: [String: [Connection]]] = [:]
+    /// Whose traffic it was, as the table writes it: the subscription the node came from,
+    /// 链路 for a chain, 直连 for DIRECT, 手动添加 for a node of no subscription.
+    static func source(exit: String, sources: [String: String], chains: Set<String>) -> String {
+        if exit == "DIRECT" { return L("直连") }
+        if let source = sources[exit] { return subscriptionShortLabel(source) }
+        return chains.contains(exit) ? L("链路") : L("手动添加")
+    }
+
+    /// The rows: since the core started when it keeps per-app totals (`totals`), otherwise summed
+    /// from the requests it keeps. Connection counts and rates are always the requests'. Refused
+    /// traffic (REJECT) moved nothing and is a policy action, not traffic (6.4): left out.
+    static func make(totals: [AppTrafficTotal]?, requests: [Connection], sources: [String: String], chains: Set<String> = []) -> [AppTraffic] {
+        struct Sum { var policy: [String: Int] = [:]; var up: UInt64 = 0; var down: UInt64 = 0; var connections = 0; var rateUp: UInt64 = 0; var rateDown: UInt64 = 0 }
+        var byApp: [String?: [String: Sum]] = [:]
         for request in requests where request.outbound != "REJECT" {
-            byApp[request.process, default: [:]][request.outbound, default: []].append(request)
+            var sum = byApp[request.process, default: [:]][request.outbound, default: Sum()]
+            sum.connections += 1
+            sum.policy[request.policy, default: 0] += 1
+            if request.endMs == nil { sum.rateUp += request.rateUp ?? 0; sum.rateDown += request.rateDown ?? 0 }
+            if totals == nil { sum.up = ByteCount.adding(sum.up, request.up ?? 0); sum.down = ByteCount.adding(sum.down, request.down ?? 0) }
+            byApp[request.process, default: [:]][request.outbound] = sum
         }
-        return byApp.map { app, byExit in
-            let rows = byExit.map { exit, list in
+        for total in totals ?? [] where total.outbound != "REJECT" && (total.up > 0 || total.down > 0) {
+            let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }
+            var sum = byApp[app, default: [:]][total.outbound, default: Sum()]
+            sum.up = ByteCount.adding(sum.up, total.up)
+            sum.down = ByteCount.adding(sum.down, total.down)
+            sum.policy[total.policy, default: 0] += 1
+            byApp[app, default: [:]][total.outbound] = sum
+        }
+        return byApp.compactMap { app, byExit in
+            let rows = byExit.compactMap { exit, sum -> AppTraffic? in
+                if sum.up == 0 && sum.down == 0 && sum.connections == 0 { return nil }
                 // The group named most often: one exit is reached through one group almost always.
-                let policy = Dictionary(grouping: list, by: \.policy).max { $0.value.count < $1.value.count }?.key
-                let open = list.filter { $0.endMs == nil }
-                return AppTraffic(app: app, exit: exit, policy: policy, source: exit == "DIRECT" ? nil : sources[exit],
-                                  exits: 1, connections: list.count,
-                                  up: list.reduce(0) { ByteCount.adding($0, $1.up ?? 0) },
-                                  down: list.reduce(0) { ByteCount.adding($0, $1.down ?? 0) },
-                                  rateDown: open.reduce(0) { $0 + ($1.rateDown ?? 0) },
-                                  rateUp: open.reduce(0) { $0 + ($1.rateUp ?? 0) })
+                let policy = sum.policy.max { $0.value < $1.value }?.key
+                return AppTraffic(app: app, exit: exit, policy: policy, source: source(exit: exit, sources: sources, chains: chains),
+                                  exits: 1, connections: sum.connections, up: sum.up, down: sum.down,
+                                  rateDown: sum.rateDown, rateUp: sum.rateUp)
             }.sorted { ($0.down, $0.exitKey) > ($1.down, $1.exitKey) }
+            if rows.isEmpty { return nil }
             if rows.count == 1 { return rows[0] }
             return AppTraffic(app: app, exit: nil, policy: nil, source: nil, exits: rows.count,
                               connections: rows.reduce(0) { $0 + $1.connections },
@@ -87,6 +107,8 @@ struct AppTrafficView: View {
     @State private var query = ""
     @State private var sortOrder = [KeyPathComparator(\AppTraffic.down, order: .reverse)]
     @State private var selection: AppTraffic.ID?
+    /// The library's chain names (read when the view shows), for 链路 in 流量来源.
+    @State private var chains: Set<String> = []
     static let choiceFits = ToolbarFit(iconsOnly: 720, withText: 720)
     static let searchFits = ToolbarFit(iconsOnly: 640, withText: 680)
 
@@ -102,7 +124,7 @@ struct AppTrafficView: View {
 
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
-        let all = AppTraffic.make(core.connections, sources: sources)
+        let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
         let rows = sorted(AppTraffic.filter(all, query.trimmingCharacters(in: .whitespacesAndNewlines)))
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
@@ -120,7 +142,7 @@ struct AppTrafficView: View {
                 TableColumn("策略组") { row in Text(verbatim: row.policy.map(subscriptionShortLabel) ?? "").lineLimit(1).cellForeground(DS.ink2) }
                     .width(min: 70, ideal: 110)
                 TableColumn("流量来源", value: \.sourceKey) { row in
-                    Text(verbatim: Self.source(row)).lineLimit(1).cellForeground(row.source == nil ? DS.ink3 : DS.ink2)
+                    Text(verbatim: row.source ?? "").lineLimit(1).cellForeground(DS.ink2)
                 }
                 .width(min: 70, ideal: 110)
                 TableColumn("连接", value: \.connections) { Text("\($0.connections)").monospacedDigit() }
@@ -153,22 +175,16 @@ struct AppTrafficView: View {
             statusBar(all)
         }
         .onPageVisibility { visible in core.observeRecentRates(visible, source: RequestsViewKind.traffic.observer) }
+        .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
     }
 
-    /// "魔戒" for a subscription's node, "直连" for DIRECT, "手动添加" for a node of no subscription.
-    static func source(_ row: AppTraffic) -> String {
-        if let source = row.source { return subscriptionShortLabel(source) }
-        guard let exit = row.exit else { return "" }
-        return exit == "DIRECT" ? L("直连") : L("手动添加")
-    }
-
-    /// The count and the sum of what the table holds, and what it is counted from: the requests the
-    /// core keeps, not everything since it started (that total is in the activity page's 本次运行).
+    /// The count and the sum of what the table holds, and what it is counted from: since the core
+    /// started when it keeps per-app totals, else the requests it keeps.
     private func statusBar(_ all: [AppTraffic]) -> some View {
         let up = all.reduce(0) { ByteCount.adding($0, $1.up) }
         let down = all.reduce(0) { ByteCount.adding($0, $1.down) }
         return HStack(spacing: 12) {
-            Text(L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink3)
+            Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink3)
             Spacer()
             Text(L("\(all.count) 个应用")).monospacedDigit()
             Text(verbatim: "↓ " + DisplayFormat.bytes(unsigned: down) + "  ↑ " + DisplayFormat.bytes(unsigned: up)).monospacedDigit()
