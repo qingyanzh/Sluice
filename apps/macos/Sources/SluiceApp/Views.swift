@@ -281,9 +281,51 @@ enum Appearance: String, CaseIterable {
 /// A sheet another pane asks the nodes pane to open.
 enum NodesIntent: Equatable { case node, subscription, chain }
 
+/// Shows the chosen page once the frame with the chosen row is on screen (`MainView.selection`).
+/// A modifier of its own so that the window's body reads neither the selection nor the request:
+/// the first frame redraws the sidebar alone.
+private struct PageFollowsSelection: ViewModifier {
+    @Binding var selection: Pane?
+    @Binding var pane: Pane?
+    @Environment(Core.self) private var core
+    @Environment(\.openWindow) private var openWindow
+    func body(content: Content) -> some View {
+        content
+        // A page asked for by the menu bar, ⌘K or another window: here too, not in the window's
+        // body, which would otherwise rebuild the page being left in the first frame.
+        .onChange(of: core.requestedPane) { _, requested in
+            if let requested {
+                selection = NodesPage.open(requested)
+                core.requestedPane = nil
+            }
+        }
+        .onChange(of: selection) { old, new in
+            // Settings are a window of their own: asking for the settings page opens it and
+            // leaves the page shown where it was (E2E screenshots still show the page).
+            if let new, new == .overview, E2ELaunch.current == nil {
+                openWindow(id: "settings")
+                selection = old ?? .activity
+                return
+            }
+            guard new != pane else { return }
+            // After the run loop has committed this frame (it does so before it waits, and a
+            // timer not yet due makes it wait): the row turns blue under the pointer at once.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {
+                if selection == new { pane = new }
+            }
+        }
+    }
+}
+
 struct MainView: View {
     @Environment(Core.self) var core
     @Environment(\.openWindow) private var openWindow
+    /// The row chosen in the sidebar (or by ⌘1…⌘5, ⌘K, a request): drawn at once.
+    @State private var selection: Pane? = .activity
+    /// The page on screen. It follows `selection` once the frame with the new row has been drawn:
+    /// building a page and its toolbar items takes 150–350 ms (the toolbar's share is the
+    /// system's, about 18 ms an item, whether the items are new, reused or hidden; measured
+    /// 2026-12-09), and in one update the click showed nothing until all of it was done.
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -309,7 +351,7 @@ struct MainView: View {
 
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {
-                case .activity: ActivityView(pane: $pane, nodesIntent: $nodesIntent)
+                case .activity: ActivityView(pane: $selection, nodesIntent: $nodesIntent)
                 // Only E2E screenshots stay on this pane; everyone else gets the settings window.
                 case .overview: SettingsWindow()
                 case .policy: PolicyView(draft: configDraft)
@@ -331,7 +373,7 @@ struct MainView: View {
     private var windowCommands: CommandSet {
         var set = CommandSet()
         for target in Pane.numbered + Pane.extensions + Pane.advanced where target.isAvailable() {
-            set.set(.page(target)) { withAnimation(DS.spring) { pane = target } }
+            set.set(.page(target)) { selection = target }
         }
         set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
         return set
@@ -339,7 +381,7 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(pane: $pane, draft: configDraft)
+            Sidebar(pane: $selection, draft: configDraft)
                 .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
         } detail: {
             VStack(spacing: 0) {
@@ -420,7 +462,7 @@ struct MainView: View {
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())
-        .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $pane) } }
+        .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $selection) } }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
         .themeRoot()
@@ -432,18 +474,13 @@ struct MainView: View {
                ? max(900, DS.sidebarWidth + DS.pageMinWidth + DS.inspectorWidth) : 900, minHeight: 640)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
-        .onChange(of: pane) { old, new in
-            guard let new, E2ELaunch.current == nil else { return }
-            if new == .overview {
-                openWindow(id: "settings")
-                pane = old ?? .activity
-            }
-        }
+        .modifier(PageFollowsSelection(selection: $selection, pane: $pane))
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openWindow(id: "settings") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
         .onAppear {
             if let requested = core.requestedPane {
-                pane = NodesPage.open(requested)
+                // The first page as asked, without the activity page shown for a frame before it.
+                selection = NodesPage.open(requested); pane = selection
                 core.requestedPane = nil
             }
             core.refreshSystemProxy()
@@ -465,13 +502,7 @@ struct MainView: View {
             guard let intent else { return }
             core.requestedPageAction = nil
             nodesIntent = intent
-            pane = NodesPage.open(.nodes)
-        }
-        .onChange(of: core.requestedPane) { _, requested in
-            if let requested {
-                pane = NodesPage.open(requested)
-                core.requestedPane = nil
-            }
+            selection = NodesPage.open(.nodes)
         }
         .sheet(item: Binding(get: { core.problemNotice }, set: { core.problemNotice = $0 })) { notice in
             ProblemNoticeView(notice: notice, dismiss: { core.problemNotice = nil }, showLogs: {

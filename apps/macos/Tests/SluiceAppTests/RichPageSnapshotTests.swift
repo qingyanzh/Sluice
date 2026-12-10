@@ -335,22 +335,29 @@ final class RichPageSnapshotTests: XCTestCase {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.8))
             }
         }
-        // SLUICE_REVIEW_SWITCH: switch between the ⌘1–⌘5 pages twice and print how long each switch
-        // takes to lay out and draw (a debug build: compare runs, not absolute numbers).
+        // SLUICE_REVIEW_SWITCH=<rounds>: switch between the ⌘1–⌘5 pages (or SLUICE_REVIEW_SWITCH_ORDER,
+        // raw values joined by commas) and print how long each switch takes to draw the sidebar's
+        // row and then the page (a debug build: compare runs, not absolute numbers).
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH"] != nil {
-            let order: [Pane] = [.policy, .nodes, .rule, .egressGuard, .activity]
+            let order: [Pane] = ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH_ORDER"].map { $0.split(separator: ",").compactMap { Pane(rawValue: String($0)) } } ?? [.policy, .nodes, .rule, .egressGuard, .activity]
             for round in 1...(ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH"].flatMap(Int.init) ?? 2) {
                 for pane in order {
+                    // The page's toolbar items arrive with the page.
+                    var adds = 0
+                    let added = NotificationCenter.default.addObserver(forName: NSToolbar.willAddItemNotification, object: nil, queue: nil) { _ in adds += 1 }
+                    defer { NotificationCenter.default.removeObserver(added) }
                     let start = CACurrentMediaTime()
                     core.requestedPane = pane
+                    // The frame that answers the click (the sidebar's row), then the page itself:
+                    // the main window builds it after that frame (`MainView.selection`).
                     RunLoop.main.run(until: Date().addingTimeInterval(0.001))
-                    let update = CACurrentMediaTime()
+                    window.displayIfNeeded()
+                    let feedback = CACurrentMediaTime()
+                    while adds == 0, CACurrentMediaTime() - start < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
                     window.contentView?.layoutSubtreeIfNeeded()
-                    let layout = CACurrentMediaTime()
                     window.displayIfNeeded()
                     let end = CACurrentMediaTime()
-                    print("SWITCH", round, pane.rawValue, Int((end - start) * 1000), "ms: update", Int((update - start) * 1000),
-                          "layout", Int((layout - update) * 1000), "draw", Int((end - layout) * 1000))
+                    print("SWITCH", round, pane.rawValue, Int((end - start) * 1000), "ms: row drawn after", Int((feedback - start) * 1000))
                     RunLoop.main.run(until: Date().addingTimeInterval(0.6))
                 }
             }
