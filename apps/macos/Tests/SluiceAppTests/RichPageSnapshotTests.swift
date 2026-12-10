@@ -482,10 +482,10 @@ final class RichPageSnapshotTests: XCTestCase {
         // SLUICE_REVIEW_HOLD=<seconds>: leave the window on screen, light and wide, to be used by hand.
         if let hold = ProcessInfo.processInfo.environment["SLUICE_REVIEW_HOLD"].flatMap(Double.init) {
             NSApplication.shared.appearance = nil
-            // SLUICE_REVIEW_APPEARANCE=system: the appearance left to the system, as 跟随系统.
-            let system = ProcessInfo.processInfo.environment["SLUICE_REVIEW_APPEARANCE"] == "system"
-            window.appearance = system ? nil : NSAppearance(named: .aqua)
-            defaults.set(system ? "system" : "light", forKey: "appearance")
+            // SLUICE_REVIEW_APPEARANCE=system|dark: left to the system (跟随系统), or dark; light by default.
+            let chosen = ProcessInfo.processInfo.environment["SLUICE_REVIEW_APPEARANCE"] ?? "light"
+            window.appearance = chosen == "system" ? nil : NSAppearance(named: chosen == "dark" ? .darkAqua : .aqua)
+            defaults.set(chosen == "system" ? "system" : chosen == "dark" ? "dark" : "light", forKey: "appearance")
             place(width: 1300)
             // A test process runs no application event loop: hand the mouse and keyboard events to
             // the window ourselves, so its controls work.

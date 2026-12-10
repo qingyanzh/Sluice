@@ -14,7 +14,7 @@ final class AppTrafficTests: XCTestCase {
     }
 
     func testOneRowPerAppAndChildrenPerExit() throws {
-        let rows = AppTraffic.make(try requests([
+        let rows = AppTraffic.make(totals: nil, requests: try requests([
             request(1, "Chrome", "Proxy", "香港 01", down: 1000, up: 10, open: true),
             request(2, "Chrome", "Proxy", "香港 01", down: 500),
             request(3, "Chrome", "AI", "美国 02", down: 300),
@@ -29,17 +29,16 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(chrome.down, 1800)
         XCTAssertEqual(chrome.rateDown, 50, "only open requests have a rate")
         XCTAssertEqual(chrome.children?.map(\.exit), ["香港 01", "美国 02"], "largest first")
-        XCTAssertEqual(chrome.children?.map(\.source), [nil, "魔戒"])
+        XCTAssertEqual(chrome.children?.map(\.source), [L("手动添加"), "魔戒"])
         XCTAssertEqual(chrome.children?.first?.down, 1500)
         let wechat = try XCTUnwrap(rows.first { $0.app == "WeChat" })
         XCTAssertEqual(wechat.exit, "DIRECT", "one exit: one row, no children")
         XCTAssertNil(wechat.children)
-        XCTAssertEqual(AppTrafficView.source(wechat), L("直连"))
-        XCTAssertEqual(AppTrafficView.source(chrome.children![0]), L("手动添加"))
+        XCTAssertEqual(wechat.source, L("直连"))
     }
 
     func testFilterKeepsMatchingChildrenUnderTheirApp() throws {
-        let rows = AppTraffic.make(try requests([
+        let rows = AppTraffic.make(totals: nil, requests: try requests([
             request(1, "Chrome", "Proxy", "香港 01", down: 1000),
             request(2, "Chrome", "AI", "美国 02", down: 300),
             request(3, "Mail", "Proxy", "香港 01", down: 30),
@@ -49,6 +48,22 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(kept.first?.children?.map(\.exit), ["美国 02"])
         XCTAssertEqual(AppTraffic.filter(rows, "mail").map(\.app), ["Mail"])
         XCTAssertEqual(AppTraffic.filter(rows, "").count, 2)
+    }
+
+    func testCoreTotalsCountSinceStartAndRequestsGiveConnections() throws {
+        let totals = [AppTrafficTotal(process: "Chrome", outbound: "香港 01", policy: "Proxy", up: 900, down: 9_000),
+                      AppTrafficTotal(process: "Chrome", outbound: "家里出口", policy: "Proxy", up: 10, down: 100),
+                      AppTrafficTotal(process: nil, outbound: "DIRECT", policy: "DIRECT", up: 1, down: 5),
+                      AppTrafficTotal(process: "Gemini", outbound: "REJECT", policy: "AI", up: 0, down: 0)]
+        let rows = AppTraffic.make(totals: totals, requests: try requests([request(1, "Chrome", "Proxy", "香港 01", down: 20, open: true)]),
+                                   sources: [:], chains: ["家里出口"])
+        let chrome = try XCTUnwrap(rows.first { $0.app == "Chrome" })
+        XCTAssertEqual(chrome.down, 9_100, "bytes since the core started, not the kept request's 20")
+        XCTAssertEqual(chrome.connections, 1)
+        XCTAssertEqual(chrome.rateDown, 50)
+        XCTAssertEqual(chrome.children?.map(\.source), [L("手动添加"), L("链路")])
+        XCTAssertEqual(rows.first { $0.app == nil }?.down, 5, "traffic of no known process still counts")
+        XCTAssertNil(rows.first { $0.app == "Gemini" }, "a refused app moved nothing")
     }
 
     func testTrafficBySourceSumsNodesAndLeavesTheRestDirect() throws {

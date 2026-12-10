@@ -351,32 +351,22 @@ extension View {
 
 /// A search field shaped like the other glass controls.
 struct SearchField: View {
-    @FocusState private var focused: Bool
     let prompt: String
     @Binding var text: String
     /// Fixed width; nil fills the available width.
     var width: CGFloat? = 240
-    /// `DS.toolbarControlHeight` in the window toolbar.
-    var height: CGFloat = DS.controlHeight
+    var onSubmit: (() -> Void)?
+    @State private var focusRequest = 0
+    /// The system's search field (2026-12-09: no longer a drawn magnifier beside a plain field):
+    /// its clear button and Escape are the system's; ⌘F puts the caret in it.
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(DS.ink2)
-            // The field's own prompt, not a label drawn over it: an input method composing text
-            // (pinyin) has not committed any yet, and a drawn label stayed under the composition.
-            QuietTextField(text: $text, prompt: Text(L(prompt)), focus: $focused).textFieldStyle(.roundedBorder)
-                .lineLimit(1).accessibilityLabel(L(prompt))
-                .onExitCommand { text = ""; focused = false }
-            if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DS.ink3) }
-                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("清除搜索", detail: "清空搜索内容，显示全部结果")
+        SystemSearchField(prompt: prompt, text: $text, onSubmit: onSubmit, focusRequest: focusRequest)
+            .accessibilityLabel(L(prompt))
+            .background {
+                Button("") { focusRequest += 1 }.keyboardShortcut("f").hidden().accessibilityHidden(true)
             }
-        }
-        .background {
-            Button("") { focused = true }.keyboardShortcut("f").hidden().accessibilityHidden(true)
-        }
-        .font(.body) // the system field font, 13 pt
-        .frame(width: width, height: height)
-        .frame(maxWidth: width == nil ? .infinity : nil)
+            .frame(width: width)
+            .frame(maxWidth: width == nil ? .infinity : nil)
     }
 }
 
@@ -429,26 +419,6 @@ extension View {
     }
 
 
-    /// Liquid Glass behind a control that already draws its own fill (macOS 26); nothing before.
-    /// The fill stays underneath, so the control keeps its colour and contrast while the glass
-    /// adds the refraction, highlight and press response.
-    @ViewBuilder
-    func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false, enabled: Bool = true, clear: Bool = false) -> some View {
-        modifier(GlassSurfaceModifier(shape: shape, tint: tint, interactive: interactive, enabled: enabled, clear: clear))
-    }
-
-    @ViewBuilder
-    fileprivate func rawGlass<S: Shape>(_ shape: S, tint: Color?, interactive: Bool, enabled: Bool, clear: Bool) -> some View {
-        if enabled {
-            // `clear` is the see-through variant, for surfaces on the glass window itself.
-            let kind = clear ? Glass.clear : Glass.regular
-            let base = tint.map { kind.tint($0) } ?? kind
-            glassEffect(interactive ? base.interactive() : base, in: shape)
-        } else {
-            self
-        }
-    }
-
     /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
     func surfaceFill<S: Shape>(_ color: Color, in shape: S) -> some View {
         modifier(SurfaceFill(color: color, shape: shape))
@@ -458,11 +428,6 @@ extension View {
     /// poke square corners out of the card it sits in.
     func surfaceFill(_ color: Color) -> some View {
         modifier(PlainFill(color: color))
-    }
-
-    /// A well, tile or selection fill that follows the glass slider.
-    func wellSurface<S: Shape>(_ fill: Color, in shape: S) -> some View {
-        modifier(WellSurface(fill: fill, shape: shape))
     }
 
     /// Glass push button; `prominent` tints it with the accent colour.
@@ -993,28 +958,55 @@ struct PageChoice<Value: Hashable>: CustomizableToolbarContent {
     }
 }
 
-/// The system's search field (`NSSearchField`) for a toolbar item: drawn by the system, placed
-/// where the page puts it (SwiftUI's `.searchable` always sits at the far right).
+/// The system's search field (`NSSearchField`): its magnifier, clear button, Escape and focus ring
+/// are the system's. In a toolbar item (placed where the page puts it; SwiftUI's `.searchable`
+/// always sits at the far right) and in content (`SearchField`).
 struct SystemSearchField: NSViewRepresentable {
     let prompt: String
     @Binding var text: String
+    /// Return in the field.
+    var onSubmit: (() -> Void)?
+    /// A change makes the field the window's first responder (⌘F).
+    var focusRequest = 0
+    /// A change gives the focus up, leaving the field.
+    var blurRequest = 0
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = L(prompt)
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
+        context.coordinator.focus = focusRequest
+        context.coordinator.blur = blurRequest
         return field
     }
     func updateNSView(_ field: NSSearchField, context: Context) {
-        context.coordinator.text = $text
+        let coordinator = context.coordinator
+        coordinator.text = $text
+        coordinator.onSubmit = onSubmit
         if field.stringValue != text { field.stringValue = text }
+        if coordinator.focus != focusRequest {
+            coordinator.focus = focusRequest
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+        if coordinator.blur != blurRequest {
+            coordinator.blur = blurRequest
+            DispatchQueue.main.async { if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) } }
+        }
     }
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
+        var onSubmit: (() -> Void)?
+        var focus = 0
+        var blur = 0
         init(text: Binding<String>) { self.text = text }
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSSearchField { text.wrappedValue = field.stringValue }
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit else { return false }
+            onSubmit()
+            return true
         }
     }
 }
@@ -1267,6 +1259,19 @@ struct EnhancedModeToolbarSwitch: View {
 /// A window's inspector column (`.inspector` on the window's root, so the system gives it a
 /// section of the toolbar of its own, its switch right above it), filled by the page on screen
 /// (`WindowInspector`). The main window and the panel use the same one.
+/// A form row in the inspector: the name in body ink, the value in secondary ink at the trailing
+/// edge, as the system's row lays them out; the system's own style draws both in vibrant label
+/// colours (see `WindowInspectorColumn`).
+struct InkLabeledContent: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            configuration.label.foregroundStyle(DS.ink)
+            Spacer(minLength: 8)
+            configuration.content.foregroundStyle(DS.ink2).multilineTextAlignment(.trailing)
+        }
+    }
+}
+
 struct WindowInspectorColumn: ViewModifier {
     let inspector: WindowInspector
     func body(content: Content) -> some View {
@@ -1277,6 +1282,12 @@ struct WindowInspectorColumn: ViewModifier {
                 Group {
                     if let content = inspector.content { content } else { Color.clear }
                 }
+                // The inks of the page beside it (design-system.md 6.2): the column is the system's
+                // material, where text in the system's label colours is drawn vibrant and reads a
+                // weight heavier than the same 13 pt beside it (checked 2026-12-09); the opaque inks
+                // draw it as the page does.
+                .foregroundStyle(DS.ink)
+                .labeledContentStyle(InkLabeledContent())
                 // The column's width is the column's, never its content's: content that sized it
                 // would resize the page beside it as the selection changes.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1330,20 +1341,6 @@ private struct WindowTitle<Item: View>: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// Liquid Glass, except in Aurora dark, where surfaces are matte (glass reads as a bright
-/// smear on near-black).
-private struct GlassSurfaceModifier<S: Shape>: ViewModifier {
-    let shape: S
-    let tint: Color?
-    let interactive: Bool
-    let enabled: Bool
-    let clear: Bool
-    @Environment(\.colorScheme) private var scheme
-    func body(content: Content) -> some View {
-        content.rawGlass(shape, tint: tint, interactive: interactive, enabled: enabled && !InterfaceTheme.matte(scheme), clear: clear)
     }
 }
 

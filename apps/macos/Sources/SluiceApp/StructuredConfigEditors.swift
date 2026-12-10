@@ -370,21 +370,23 @@ struct RuleConfigSheet: View {
     private var categoryList: some View {
         VStack(alignment: .leading, spacing: 12) {
             SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(RuleKind.Category.allCases) { category in
-                        let count = kinds(in: category).count
-                        if count > 0 { categoryRow(category, count: count) }
-                    }
-                    if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
-                        Text("没有匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 20)
-                    }
+            // The system's list and selection (2026-12-09: no longer drawn rows): arrows, focus and
+            // the selected row's look are the system's.
+            List(selection: Binding(get: { shownCategory }, set: { category in
+                // A category always shows one of its types: keep the current one if it belongs here.
+                if let category, kind?.category != category, let first = kinds(in: category).first { choose(first) }
+            })) {
+                ForEach(RuleKind.Category.allCases) { category in
+                    let count = kinds(in: category).count
+                    if count > 0 { categoryRow(category, count: count).tag(category) }
                 }
-                .padding(8)
-            }.scrollBarRoom()
-            .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .groupedCard()
+            }
+            .listStyle(.sidebar)
+            .overlay {
+                if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
+                    Text("没有匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
+                }
+            }
         }
     }
 
@@ -395,53 +397,38 @@ struct RuleConfigSheet: View {
     private var shownCategory: RuleKind.Category { kind?.category ?? .domain }
 
     private func categoryRow(_ category: RuleKind.Category, count: Int) -> some View {
-        let on = shownCategory == category
-        return Button {
-            // A category always shows one of its types: keep the current one if it belongs here.
-            if kind?.category != category, let first = kinds(in: category).first { choose(first) }
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                IconTile(symbol: category.icon, on: on, size: 26).frame(width: 26, height: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text(L(category.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(DS.ink)
-                        Spacer(minLength: 4)
-                        if !typeQuery.isEmpty || count > 1 {
-                            Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
-                        }
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(L(category.title)).font(DS.body)
+                    Spacer(minLength: 4)
+                    if !typeQuery.isEmpty || count > 1 {
+                        Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    Text(L(category.detail)).font(DS.footnote).foregroundStyle(DS.ink3)
-                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
+                Text(L(category.detail)).font(DS.footnote).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .padding(.vertical, 4)
+        } icon: {
+            Image(systemName: category.icon)
         }
-        .buttonStyle(RuleChoiceStyle(selected: on))
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    /// The second level: the types of the chosen category, as tiles above the form.
+    /// The second level: the types of the chosen category, as the system's radio group above the
+    /// form (2026-12-09: no longer drawn tiles).
     @ViewBuilder private var typeTiles: some View {
         let items = kinds(in: shownCategory)
         if items.count > 1 {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 8)], alignment: .leading, spacing: 8) {
+            Picker(L("类型"), selection: Binding(get: { kind?.id ?? "" }, set: { id in
+                if let item = items.first(where: { $0.id == id }) { choose(item) }
+            })) {
                 ForEach(items) { item in
-                    let on = kind?.id == item.id
-                    Button { choose(item) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L(item.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(DS.ink).lineLimit(1)
-                            Text(verbatim: item.id).font(DS.codeSmall).foregroundStyle(DS.ink3).lineLimit(1)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RuleChoiceStyle(selected: on, outlined: true))
-                    .accessibilityAddTraits(on ? .isSelected : [])
+                    Text(verbatim: L(item.title) + "  " + item.id).tag(item.id)
                 }
             }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
         }
     }
 
@@ -640,29 +627,6 @@ struct RuleConfigSheet: View {
 
 /// A choice in the rule editor's two levels: at rest plain (a category) or a hairline tile (a
 /// type), under the pointer and when chosen the shared row highlight.
-private struct RuleChoiceStyle: ButtonStyle {
-    let selected: Bool
-    var outlined = false
-    func makeBody(configuration: Configuration) -> some View {
-        RuleChoiceBody(configuration: configuration, selected: selected, outlined: outlined)
-    }
-}
-
-private struct RuleChoiceBody: View {
-    let configuration: ButtonStyle.Configuration
-    let selected: Bool
-    let outlined: Bool
-    @State private var hovering = false
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-        configuration.label
-            .background { if outlined && !selected && !hovering { shape.strokeBorder(DS.hairline, lineWidth: 0.75) } }
-            .rowHighlight(selected: selected, hovering: hovering, in: shape)
-            .pressFeedback(configuration.isPressed, scale: 0.985)
-            .onHover { hovering = $0 }
-    }
-}
-
 /// Example values as small chips; picking one fills the field.
 struct ExampleChips: View {
     let examples: [String]

@@ -4044,3 +4044,4 @@
 "按最近 %lld 条请求统计" = "Counted from the last %lld requests";
 "本次流量" = "This Session's Traffic";
 "按应用查看" = "By App";
+"本次运行以来" = "Since the core started";
