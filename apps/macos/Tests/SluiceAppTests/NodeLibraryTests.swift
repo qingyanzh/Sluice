@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import SluiceApp
 
@@ -174,8 +175,16 @@ final class NodeScopeTests: XCTestCase {
 
 /// Library edits across real profile files, with the core stopped and its checks run.
 final class NodeLibraryCoreTests: XCTestCase {
+    private var sandbox: OfflineCoreResources?
+
     override func setUpWithError() throws {
         try XCTSkipIf(Core.developmentCore == nil, "needs a built core (cargo build, or SLUICE_CORE)")
+        sandbox = try OfflineCoreResources()
+    }
+
+    override func tearDown() {
+        sandbox?.restore()
+        sandbox = nil
     }
 
     @MainActor private func core(_ profiles: [String: String], library: String) throws -> (Core, URL, () -> Void) {
@@ -432,5 +441,68 @@ final class ProfileFileEditsTests: XCTestCase {
         try files.rename { $0 == "Old" ? "New" : $0 }
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.selections)), ["Main": "New"])
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: files.nodes)), ["New": "trojan|host|443"])
+    }
+}
+
+/// The core run by these tests reads its rule databases from a folder of its own, never this
+/// Mac's `~/Library/Caches/Sluice` or the network: the smart templates' check needs a GeoSite
+/// database, which an offline machine (the VM CI) cannot download, and a cached copy on this
+/// Mac made the tests depend on it. The folder holds a small database with every category the
+/// templates name; the template site points at an empty folder, so the built-in templates
+/// are used and the signed database falls back to that cached one; downloads are refused.
+struct OfflineCoreResources {
+    let root: URL
+    private let saved: [String: String?]
+    private static let names = ["SLUICE_CACHE_DIR", "SLUICE_TEMPLATE_BASE", "SLUICE_DOWNLOAD_PROXY"]
+    /// `crate::geosite::DEFAULT_DATABASE`, cached under the first 24 hex digits of its SHA-256.
+    static let defaultDatabase = "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-offline-\(UUID().uuidString)")
+        let cache = root.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let digest = SHA256.hash(data: Data(Self.defaultDatabase.utf8)).map { String(format: "%02x", $0) }.joined()
+        try Self.database(Self.templateCategories()).write(to: cache.appendingPathComponent("\(digest.prefix(24)).dat"))
+        saved = Dictionary(uniqueKeysWithValues: Self.names.map { ($0, ProcessInfo.processInfo.environment[$0]) })
+        setenv("SLUICE_CACHE_DIR", cache.path, 1)
+        setenv("SLUICE_TEMPLATE_BASE", root.appendingPathComponent("no-templates").path, 1)
+        // Any download left goes through a loopback port nobody listens on and fails at once,
+        // on a connected Mac as in the offline VM.
+        setenv("SLUICE_DOWNLOAD_PROXY", "127.0.0.1:9", 1)
+    }
+
+    func restore() {
+        for (name, value) in saved { if let value { setenv(name, value, 1) } else { unsetenv(name) } }
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// Every `GEOSITE,<category>[@attribute]` in the repository's smart templates.
+    static func templateCategories() throws -> Set<String> {
+        let templates = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../resources/templates").standardizedFileURL
+        var categories = Set<String>()
+        for file in try FileManager.default.contentsOfDirectory(at: templates, includingPropertiesForKeys: nil) where file.pathExtension == "yaml" {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for match in text.matches(of: try Regex(#"GEOSITE,([^,)@\s]+)"#)) { if let name = match.output[1].substring { categories.insert(String(name)) } }
+        }
+        return categories
+    }
+
+    /// A V2Ray `geosite.dat` (protobuf `GeoSiteList`): each category holds one domain, marked
+    /// `cn` so that `category@cn` matches too.
+    static func database(_ categories: Set<String>) -> Data {
+        func varint(_ value: Int) -> [UInt8] {
+            var value = value, bytes: [UInt8] = []
+            repeat { var byte = UInt8(value & 0x7f); value >>= 7; if value > 0 { byte |= 0x80 }; bytes.append(byte) } while value > 0
+            return bytes
+        }
+        func field(_ number: Int, _ bytes: [UInt8]) -> [UInt8] { varint(number << 3 | 2) + varint(bytes.count) + bytes }
+        var list: [UInt8] = []
+        for category in categories.sorted() {
+            // type 2: the domain and its subdomains.
+            let domain = [0x08, 2] + field(2, Array("\(category.lowercased()).fixture.example".utf8)) + field(3, field(1, Array("cn".utf8)))
+            list += field(1, field(1, Array(category.uppercased().utf8)) + field(2, domain))
+        }
+        return Data(list)
     }
 }
