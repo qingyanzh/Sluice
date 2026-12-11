@@ -41,7 +41,7 @@ struct StructuredConfigEditors: View {
             case .rule(let request):
                 RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
                                 groups: document.groups.map(\.value.name)) { rule, atTop in
-                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    guard text == request.snapshot else { return Self.draftChanged }
                     mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
                     return nil
                 }
@@ -51,7 +51,7 @@ struct StructuredConfigEditors: View {
                                  chainNames: Set(StructuredConfig(request.snapshot).chainNodes.map { $0.value.name }),
                                  loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) },
                                  failureText: core.catalogFailureText) { group in
-                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    guard text == request.snapshot else { return Self.draftChanged }
                     guard !document.groups.contains(where: { $0.id != request.line && $0.value.name == group.name }),
                           !document.policies.filter({ !document.groups.map { $0.value.name }.contains($0) }).contains(group.name),
                           !ConfigText.lines(of: "Subscription", in: text).contains(where: { $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == group.name })
@@ -61,7 +61,7 @@ struct StructuredConfigEditors: View {
                 }
             case .batch(let request):
                 ConfigBatchEditSheet(section: request.section, count: request.ids.count, policies: document.policies) { patch in
-                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    guard text == request.snapshot else { return Self.draftChanged }
                     do {
                         var updated = document
                         try updated.applyBatch(patch, to: request.ids, in: request.section)
@@ -271,6 +271,10 @@ struct StructuredConfigEditors: View {
         anchor = moved.sorted().first
         batchError = nil
     }
+    /// The draft changed behind an open editor (another edit, an undo): saving it would write
+    /// over that change. Neutral voice, no 请 (design-system.md 8).
+    private static var draftChanged: String { L("草稿已在别处更改，关闭后重新编辑") }
+
     private enum Editing: Identifiable {
         case rule(RuleEdit), group(GroupEdit), batch(BatchEdit)
         var id: UUID {

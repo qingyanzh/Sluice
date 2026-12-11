@@ -36,6 +36,14 @@ enum SpecLint {
     static func assertRegistered(check: String, found: [String: [String]], why: String,
                                  file: StaticString = #filePath, line: UInt = #line) throws {
         let registered = try registered(check)
+        // `SPEC_LINT_DUMP=<file>`: writes what was found as register rows (XCTest cuts long
+        // failure messages), for registering a new check's existing uses.
+        if let dump = ProcessInfo.processInfo.environment["SPEC_LINT_DUMP"], !dump.isEmpty {
+            let rows = found.sorted { $0.key < $1.key }.map { "| \(check) | `\($0.key)` | \($0.value.count) | |" }.joined(separator: "\n")
+            if let handle = FileHandle(forWritingAtPath: dump) ?? (FileManager.default.createFile(atPath: dump, contents: nil) ? FileHandle(forWritingAtPath: dump) : nil) {
+                handle.seekToEndOfFile(); handle.write(Data((rows + "\n").utf8)); handle.closeFile()
+            }
+        }
         var problems: [String] = []
         for (name, uses) in found.sorted(by: { $0.key < $1.key }) where uses.count > registered[name, default: 0] {
             problems.append("\(name): \(uses.count) uses, \(registered[name, default: 0]) registered — new: \(uses.joined(separator: ", "))")
