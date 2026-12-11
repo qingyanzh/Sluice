@@ -1165,17 +1165,8 @@ private struct PolicyMemberInspector: View {
                 .padding(.vertical, 4)
             }
             Section("延迟") {
-                LabeledContent("延迟") {
-                    HStack(spacing: DS.inline) {
-                        if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                            Circle().fill(verdict.color).frame(width: 8, height: 8)
-                        }
-                        Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
-                    }
-                    // Testing again: the last reading stays, dimmed, as in the table (6.4).
-                    .latencyRefreshing(reading)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
-                }
+                // The nodes page's own row (“最近一次”), so the two inspectors read alike.
+                LatencyReadingRow(reading: reading)
                 // A timeout says why, in the test's own terms (the nodes page's wording); the
                 // rest of the test is on the nodes page.
                 if let error = core.nodeTests[node.reference]?.error {
