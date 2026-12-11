@@ -1571,7 +1571,7 @@ struct NodeInspector: View {
                 .padding(.vertical, 4)
             }
             Section("延迟") {
-                LabeledContent("延迟") {
+                LabeledContent("最近一次") {
                     HStack(spacing: DS.inline) {
                         if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
                             Circle().fill(verdict.color).frame(width: 8, height: 8)
@@ -1591,9 +1591,10 @@ struct NodeInspector: View {
                 }
                 if let availability = day.availability {
                     VStack(alignment: .leading, spacing: DS.inline) {
+                        // With how many tests it rests on: one test reads "100% · 1 次", not a bare 100%.
                         LabeledContent("24 小时可用率") {
-                            Text(verbatim: DisplayFormat.percent(availability, rounding: .down)).monospacedDigit()
-                                .foregroundStyle(day.verdict.color)
+                            Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + Self.tests(day.samples))
+                                .monospacedDigit().foregroundStyle(day.verdict.color)
                         }
                         NodeHourlyBars(hours: history.ledger.hourly(node.reference, hours: 24, now: now))
                     }
@@ -1668,6 +1669,11 @@ struct NodeInspector: View {
         .formStyle(.grouped)
     }
 
+    /// "12 次": how many tests a figure rests on.
+    static func tests(_ count: Int) -> String {
+        count == 1 ? L("1 次") : L("\(DisplayFormat.count(count)) 次")
+    }
+
     /// Where the node comes from: its subscription, the node library, a profile's own text.
     static func source(of node: NodeRecord) -> String {
         if let source = node.source { return subscriptionNodeLabel(source) }
@@ -1700,9 +1706,14 @@ struct NodePolicyGroupsSection: View {
                 LabeledContent {
                     if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
                 } label: {
-                    Button(subscriptionShortLabel(use.group)) { core.reveal(policyGroup: use.group) }
-                        .buttonStyle(.link)
-                        .appHelp(L("在策略页查看"))
+                    // A link in the theme blue (6.4 links): a grouped form's label styling would
+                    // otherwise draw the system link button in the text colour (VM, 2026-12-11).
+                    Button { core.reveal(policyGroup: use.group) } label: {
+                        Text(verbatim: subscriptionShortLabel(use.group)).foregroundStyle(DS.accent)
+                    }
+                    .buttonStyle(.link)
+                    .pointerStyle(.link)
+                    .appHelp(L("在策略页查看"))
                 }
             }
         }
@@ -1720,9 +1731,10 @@ enum NodeUses {
 }
 
 /// A day of a node's tests, an hour a cell, oldest at the left (the quality ledger's hourly
-/// record), every cell the same height: an hour whose tests answered is grey, an hour whose tests
-/// mostly failed the verdict red, an hour without tests a faint grey. Only pass or fail is drawn,
-/// never a value by height; system greys and the one verdict colour only (6.4).
+/// record), every cell the same height: an hour whose tests answered is filled in the secondary
+/// colour, an hour whose tests mostly failed in the verdict red, an hour without tests is an
+/// outline only, so untested and answered never look alike. Only pass or fail is drawn, never a
+/// value by height; system colours and the one verdict colour only (6.4).
 struct NodeHourlyBars: View {
     let hours: [NodeQualityLedger.Summary]
 
@@ -1730,9 +1742,12 @@ struct NodeHourlyBars: View {
         VStack(spacing: 4) {
             HStack(spacing: 2) {
                 ForEach(Array(hours.enumerated()), id: \.offset) { _, hour in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Self.color(hour))
-                        .frame(maxWidth: .infinity)
+                    let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    if hour.samples == 0 {
+                        shape.strokeBorder(Color(nsColor: .tertiaryLabelColor), lineWidth: 1).frame(maxWidth: .infinity)
+                    } else {
+                        shape.fill(Self.failed(hour) ? Verdict.problem.color : Color(nsColor: .secondaryLabelColor)).frame(maxWidth: .infinity)
+                    }
                 }
             }
             .frame(height: 12)
@@ -1749,7 +1764,4 @@ struct NodeHourlyBars: View {
 
     static func failed(_ hour: NodeQualityLedger.Summary) -> Bool { hour.verdict == .problem }
 
-    static func color(_ hour: NodeQualityLedger.Summary) -> Color {
-        hour.samples == 0 ? Color(nsColor: .quaternaryLabelColor) : failed(hour) ? Verdict.problem.color : Color(nsColor: .tertiaryLabelColor)
-    }
 }
