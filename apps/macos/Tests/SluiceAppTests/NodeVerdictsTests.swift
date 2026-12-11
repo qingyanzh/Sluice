@@ -3,30 +3,27 @@ import XCTest
 
 /// The nodes page's status line reads the one latency judgement every page uses (`Verdict.latency`).
 final class NodeVerdictsTests: XCTestCase {
-    func testCountsEachVerdictOnce() {
+    /// Counts say only whether nodes answer (2026-12-11): a slow node is available; its speed
+    /// is the reading's colour, never a counted word.
+    func testCountsSayOnlyWhetherNodesAnswer() {
         let counts = NodeVerdicts([120, 299, 300, 499, 500, 720, -1, nil, nil])
-        XCTAssertEqual(counts.normal, 2)
-        XCTAssertEqual(counts.slow, 2)
-        XCTAssertEqual(counts.verySlow, 2, "500 ms and over is 过慢 here as on every other page")
+        XCTAssertEqual(counts.available, 6)
         XCTAssertEqual(counts.failed, 1)
         XCTAssertEqual(counts.untested, 2)
     }
 
-    /// The page's counts and the colour of its readings come from the same judgement: every
-    /// latency counted as slow reads in the attention colour, every very slow one in the problem's
-    /// (the reading carries no word, 2026-12-11).
-    func testCountsAgreeWithTheReadingsColour() {
-        for ms in stride(from: 0, through: 900, by: 25) {
-            let counts = NodeVerdicts([ms])
-            let reading = LatencyReading(milliseconds: ms)
-            XCTAssertEqual(counts.slow == 1, reading.verdict == .attention, "\(ms) ms")
-            XCTAssertEqual(counts.verySlow == 1, reading.verdict == .problem, "\(ms) ms")
+    /// The only latency word left is 超时; a timeout is counted where its reading says it.
+    func testOnlyATimeoutHasAWord() {
+        for ms in stride(from: -1, through: 900, by: 25) {
+            let judged = Verdict.latency(ms)
+            XCTAssertEqual(judged?.word != nil, ms < 0, "\(ms) ms")
+            XCTAssertEqual(NodeVerdicts([ms]).failed == 1, LatencyReading(milliseconds: ms).text == L("超时"), "\(ms) ms")
         }
     }
 
     func testNothingTestedHasNoVerdicts() {
         let counts = NodeVerdicts([nil, nil])
-        XCTAssertEqual(counts.normal + counts.slow + counts.verySlow + counts.failed, 0)
+        XCTAssertEqual(counts.available + counts.failed, 0)
         XCTAssertEqual(counts.untested, 2)
     }
 

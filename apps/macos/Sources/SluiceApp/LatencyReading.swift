@@ -33,7 +33,7 @@ struct LatencyReading: Equatable {
         guard let judged = Verdict.latency(milliseconds) else { text = DisplayFormat.none; state = .none; return }
         if judged.verdict == .ok { text = DisplayFormat.latency(milliseconds: milliseconds); state = .normal; return }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
-        text = timeout ? judged.word : DisplayFormat.latency(milliseconds: milliseconds)
+        text = timeout ? (judged.word ?? L("超时")) : DisplayFormat.latency(milliseconds: milliseconds)
         state = .judged(judged.verdict)
     }
 

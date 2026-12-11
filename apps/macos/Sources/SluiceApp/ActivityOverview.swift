@@ -17,14 +17,16 @@ enum Verdict: Equatable {
 }
 
 extension Verdict {
-    /// A latency as a judgement, by the shared classes (`LatencyClassification`): the word and its
-    /// verdict, or nil when it was never measured.
-    static func latency(_ milliseconds: Int?) -> (word: String, verdict: Verdict)? {
+    /// A latency as a judgement, by the shared classes (`LatencyClassification`): its verdict
+    /// (the colour a reading is drawn in) and a word only for a timeout, the one latency word the
+    /// interface shows (2026-12-11: speed is said by the colour alone, never "偏慢"/"过慢", not even
+    /// in counts); nil when it was never measured.
+    static func latency(_ milliseconds: Int?) -> (word: String?, verdict: Verdict)? {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: nil
-        case .good: (L("正常"), .ok)
-        case .ok: (L("偏慢"), .attention)
-        case .slow: (L("过慢"), .problem)
+        case .good: (nil, .ok)
+        case .ok: (nil, .attention)
+        case .slow: (nil, .problem)
         case .timeout: (L("超时"), .problem)
         }
     }

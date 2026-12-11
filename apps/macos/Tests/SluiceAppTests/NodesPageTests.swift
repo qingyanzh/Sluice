@@ -2,8 +2,8 @@ import XCTest
 import SluiceMenuKit
 @testable import SluiceApp
 
-/// The nodes page (design-system.md 7.3): one reading per node everywhere, the conclusion above
-/// the table, rows held while a test runs, the inspector's hours and groups.
+/// The nodes page (design-system.md 7.3): one reading per node everywhere, rows held while a test
+/// runs, the inspector's hours and groups.
 final class NodesPageTests: XCTestCase {
     private func group(_ name: String, _ type: String = "select", selected: String, _ options: [(String, Int?)]) -> PolicyGroup {
         PolicyGroup(group: name, type: type, selected: selected, options: options.map { GroupOption(name: $0.0, latencyMs: $0.1) })
@@ -48,56 +48,13 @@ final class NodesPageTests: XCTestCase {
         var offenders: [String] = []
         // The policy page's group cell and the activity inspector's group section still count their
         // group's own option readings (left to those pages' owners; development.md).
-        for name in ["NodeBrowser.swift", "MenuBar.swift", "NodesConclusion.swift"] {
+        for name in ["NodeBrowser.swift", "MenuBar.swift"] {
             let lines = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains("nodeLatencies[") || line.contains("latencyMs ??") || line.contains("latencyMs != nil }") {
                 offenders.append("\(name):\(i + 1)")
             }
         }
         XCTAssertEqual(offenders, [], "a latency read beside `PolicyLatencyLookup.latency`")
-    }
-
-    // MARK: conclusion
-
-    func testTheConclusionCountsAvailableNodesAndSaysHowItKnows() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let conclusion = NodesConclusion.make(latencies: [40, 320, -1, nil], subscriptions: [], lastTested: now.addingTimeInterval(-60),
-                                              automatic: Core.automaticRetestInterval, now: now)
-        XCTAssertEqual(conclusion.headline, L("2 个节点可用"), "a slow node answers; a timeout and an untested one do not count")
-        XCTAssertTrue(conclusion.basis.hasPrefix(L("共 4 个")))
-        XCTAssertTrue(conclusion.basis.contains(L("每 5 分钟自动测试")))
-        XCTAssertTrue(conclusion.basis.contains(DisplayFormat.moment(now.addingTimeInterval(-60), now: now)))
-        XCTAssertEqual(conclusion.exceptions, [], "normal: one line")
-        XCTAssertEqual(NodesConclusion.make(latencies: [nil], subscriptions: [], lastTested: nil, automatic: nil, now: now).headline, L("尚未测试延迟"))
-        XCTAssertTrue(NodesConclusion.make(latencies: [], subscriptions: [], lastTested: nil, automatic: nil, now: now).empty)
-    }
-
-    /// Only what needs a hand, each with its button: a failed update says why and what is still
-    /// in use; one left with no node after its filter and one about to expire need attention.
-    func testTheConclusionListsOnlyTheExceptions() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let failed = try status(#"{"group":"机场 B","url":"https://b.example.org/s","last_error":"HTTP 403","last_fetch":1799900000,"node_count":12}"#)
-        let empty = try status(#"{"group":"机场 C","url":"https://c.example","last_fetch":1799990000,"node_count":0}"#)
-        let expiring = try status(#"{"group":"机场 A","url":"https://a.example","last_fetch":1799990000,"expire":1800300000,"node_count":8}"#)
-        let healthy = try status(#"{"group":"机场 D","url":"https://d.example","last_fetch":1799990000,"expire":1900000000,"node_count":8}"#)
-        let conclusion = NodesConclusion.make(latencies: [40], subscriptions: [
-            .init(name: "机场 B", status: failed, nodes: 12, failure: "订阅服务器拒绝访问（403）"),
-            .init(name: "机场 C", status: empty, nodes: 0),
-            .init(name: "机场 A", status: expiring, nodes: 8),
-            .init(name: "机场 D", status: healthy, nodes: 8),
-        ], lastTested: nil, automatic: nil, scopeMissing: 2, profile: "base", now: now)
-        XCTAssertEqual(conclusion.exceptions.map(\.id), ["sub:机场 B", "sub:机场 C", "sub:机场 A", "scope"])
-        let failure = conclusion.exceptions[0]
-        XCTAssertEqual(failure.verdict, .problem)
-        XCTAssertEqual(failure.action, .update)
-        XCTAssertTrue(failure.text.contains("订阅服务器拒绝访问（403）"), "the catalog's sentence, not the raw error")
-        XCTAssertTrue(failure.text.contains(L("12 个节点")), "what is still in use")
-        XCTAssertEqual(failure.help, "HTTP 403", "the core's own words on hover")
-        XCTAssertEqual(conclusion.exceptions[1].verdict, .attention)
-        XCTAssertEqual(conclusion.exceptions[1].action, .edit("机场 C"))
-        XCTAssertEqual(conclusion.exceptions[2].verdict, .attention)
-        XCTAssertNil(conclusion.exceptions[2].action, "nothing to press for a date")
-        XCTAssertEqual(conclusion.exceptions[3].action, .scope)
     }
 
     // MARK: table
@@ -136,5 +93,14 @@ final class NodesPageTests: XCTestCase {
                       group("AI", selected: "US", [("US", nil)])]
         XCTAssertEqual(NodeUses.of("HK", in: groups), [.init(group: "香港自动", current: true), .init(group: "Proxy", current: false)])
         XCTAssertEqual(NodeUses.of("SG", in: groups), [])
+    }
+
+    /// Several nodes sum up by source, most first.
+    func testASelectionSumsUpBySource() {
+        let nodes = [NodeRecord(subscription: SubscriptionNode(id: "@A/1", name: "1", source: "A", kind: "ss", server: "h", port: 1)),
+                     NodeRecord(subscription: SubscriptionNode(id: "@B/2", name: "2", source: "B", kind: "ss", server: "h", port: 1)),
+                     NodeRecord(subscription: SubscriptionNode(id: "@B/3", name: "3", source: "B", kind: "ss", server: "h", port: 1))]
+        XCTAssertEqual(NodesSelectionInspector.sources(nodes).map(\.0), ["B", "A"])
+        XCTAssertEqual(NodesSelectionInspector.sources(nodes).map(\.1), [2, 1])
     }
 }

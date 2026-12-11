@@ -464,7 +464,9 @@ final class DesignTokenLintTests: XCTestCase {
     /// are not interface text. A new exception means the glossary or the text is wrong.
     func testCopyFollowsTheGlossary() throws {
         let banned = ["走代理", "走默认出口", "兜底", "最前面", "最后面", "精确域名", "域名及子域名", "网址正则", "反激活",
-                      "知道了", "推荐新手", "开箱即用", "试试", "帮你", "我们", "您", "你"]
+                      "知道了", "推荐新手", "开箱即用", "试试", "帮你", "我们", "您", "你",
+                      // Speed is said by a reading's colour alone (2026-12-11): no speed words, not even in counts.
+                      "偏慢", "过慢", "测速", "机场"]
         // "保存中…" is "正在保存…".
         let progressive = try NSRegularExpression(pattern: #"\p{Han}中…"#)
         let literal = try NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
@@ -476,7 +478,8 @@ final class DesignTokenLintTests: XCTestCase {
                 let text = try String(contentsOf: file, encoding: .utf8)
                 for (number, line) in text.components(separatedBy: "\n").enumerated() {
                     let code = line.trimmingCharacters(in: .whitespaces)
-                    if code.hasPrefix("//") { continue }
+                    // Search synonyms are what people type, not what the interface says.
+                    if code.hasPrefix("//") || code.contains("keywords:") { continue }
                     for match in literal.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
                         guard let range = Range(match.range(at: 1), in: line) else { continue }
                         let words = String(line[range])
