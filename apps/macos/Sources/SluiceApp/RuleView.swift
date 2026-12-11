@@ -244,7 +244,7 @@ struct RuleView: View {
                 .width(min: 90, ideal: Self.ideal("policy"), max: 200).customizationID("policy").disabledCustomizationBehavior(.visibility)
             // Not offered for a profile written here, whose every rule is this Mac's.
             TableColumn("来源") { (rule: RuleRow) in
-                Text(verbatim: rule.source ?? L("本机")).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: rule.source ?? L("本地")).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
                     .appHelp(rule.source.map { L("来自「\($0)」") } ?? L("写入此配置的规则"))
             }
             .width(min: 64, ideal: Self.ideal("source"), max: 160).customizationID("source")

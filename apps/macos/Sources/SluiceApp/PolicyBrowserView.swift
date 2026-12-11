@@ -179,7 +179,7 @@ struct PolicyView: View {
             inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
             inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
             inspection.memberGroup = inspection.member == nil ? nil : row?.group.group
-            inspection.usage = inspection.group.map { organization.usageText(of: $0) } ?? ""
+            inspection.usage = inspection.group.map { organization.referenceList(of: $0) } ?? ""
             inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
             inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
         }
@@ -1134,8 +1134,9 @@ private struct PolicyGroupInspector: View {
                 if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
             }
             Section("用途") {
-                LabeledContent("引用", value: L(usage))
-                LabeledContent("来源", value: PolicyOrganization.importedSource(of: group.group) ?? L("本机"))
+                LabeledContent("被引用", value: usage.isEmpty ? DisplayFormat.none : usage)
+                // The user's own group is 本地 (8: 本机 is this Mac's network or host only).
+                LabeledContent("来源", value: PolicyOrganization.importedSource(of: group.group) ?? L("本地"))
             }
             Section {
                 HStack {

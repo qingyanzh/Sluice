@@ -465,6 +465,8 @@ final class DesignTokenLintTests: XCTestCase {
     func testCopyFollowsTheGlossary() throws {
         let banned = ["走代理", "走默认出口", "兜底", "最前面", "最后面", "精确域名", "域名及子域名", "网址正则", "反激活",
                       "知道了", "推荐新手", "开箱即用", "试试", "帮你", "我们", "您", "你",
+                      // The user's own rules, groups, nodes and files are 本地; 本机 is this Mac only (8).
+                      "本机规则", "在本机修改", "本机策略组", "本机节点", "本机配置",
                       // Speed is said by a reading's colour alone (2026-12-11): no speed words, not even in counts.
                       "偏慢", "过慢", "测速", "机场"]
         // "保存中…" is "正在保存…".

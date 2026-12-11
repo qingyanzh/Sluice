@@ -270,7 +270,8 @@ struct NodesView: View {
                 if !subscriptions.isEmpty {
                     Section("订阅") { ForEach(subscriptions, id: \.self) { Text(verbatim: $0).tag("sub:" + $0) } }
                 }
-                Section("本机") {
+                // The user's own nodes and chains: 本地 (8: 本机 is this Mac only).
+                Section("本地") {
                     Text("手动添加").tag("manual")
                     Text("链路").tag("chains")
                 }
