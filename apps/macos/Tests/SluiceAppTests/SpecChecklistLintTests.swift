@@ -31,17 +31,59 @@ final class SpecChecklistLintTests: XCTestCase {
     /// Table rows a `Table` inserts (expanding a group, searching) and menu items are built
     /// outside the window's environment, so a view among them that reads `Core` from it crashes
     /// ("No Observable object of type Core found", policy page 12-11). Followed from every table
-    /// column, context menu and `Menu` through the views they build (`TableCellEnvironmentTests`
-    /// covers the `…Cell` types by name).
+    /// column, context menu (its trailing closures and the `menu:` / `menuItems:` arguments) and
+    /// `Menu`, through the view types they build and the `func …-> some View` / `var …: some View`
+    /// members of the same file they call (`TableCellEnvironmentTests` covers `…Cell` by name).
+    ///
+    /// Not followed (a person checks these on the page): a member defined in another file (an
+    /// extension elsewhere), a view handed in as a value (`AnyView`, a closure parameter), and
+    /// `@Environment` reads of other observable types.
     func testColumnAndMenuContentTakesCoreFromOutside() throws {
         let files = try texts()
         let types = try viewTypes(files)
-        let built = try NSRegularExpression(pattern: #"(?<![\w.])([A-Z]\w*)\s*\("#)
-        func views(in text: Substring) -> [String] {
+        // View-building members per file: `func name(…) -> some View {` and `var name: some View {`.
+        let member = try NSRegularExpression(pattern: #"(?:func (\w+)\b[^{\n]*->\s*some View|var (\w+)\s*:\s*some View)\s*\{"#)
+        var members: [String: [String: Substring]] = [:]
+        for (name, text) in files {
+            for match in member.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(match.range, in: text),
+                      let symbol = Range(match.range(at: match.range(at: 1).location != NSNotFound ? 1 : 2), in: text) else { continue }
+                members[name, default: [:]][String(text[symbol])] = SpecLint.braced(text, from: text.index(before: range.upperBound))
+            }
+        }
+        let typeUse = try NSRegularExpression(pattern: #"(?<![\w.])([A-Z]\w*)\s*\("#)
+        let memberUse = try NSRegularExpression(pattern: #"(?<![\w.])(?:self\.)?([a-z]\w*)\b"#)
+        /// What a piece of code builds: view types anywhere, members of its own file.
+        func built(in text: Substring, file: String) -> [(key: String, file: String, body: Substring, reads: Bool)] {
             let string = String(text)
-            return built.matches(in: string, range: NSRange(string.startIndex..., in: string)).compactMap {
-                Range($0.range(at: 1), in: string).map { String(string[$0]) }
-            }.filter { types[$0] != nil }
+            let range = NSRange(string.startIndex..., in: string)
+            var out: [(String, String, Substring, Bool)] = []
+            for match in typeUse.matches(in: string, range: range) {
+                guard let r = Range(match.range(at: 1), in: string), let view = types[String(string[r])] else { continue }
+                out.append((String(string[r]), view.file, view.body, view.head.contains("@Environment(Core.self)")))
+            }
+            for match in memberUse.matches(in: string, range: range) {
+                guard let r = Range(match.range(at: 1), in: string), let body = members[file]?[String(string[r])] else { continue }
+                out.append(("\(file).\(string[r])", file, body, false))
+            }
+            return out
+        }
+        /// A call's argument list and the closures written after it (`{ … } menu: { … }`).
+        func call(_ text: String, paren: String.Index) -> Substring? {
+            var depth = 0, index = paren
+            while index < text.endIndex {
+                if text[index] == "(" { depth += 1 } else if text[index] == ")" { depth -= 1; if depth == 0 { break } }
+                index = text.index(after: index)
+            }
+            guard index < text.endIndex else { return nil }
+            var end = text.index(after: index)
+            // Trailing closures, the first bare, later ones labelled.
+            while let open = text[end...].firstIndex(where: { !$0.isWhitespace }), text[open] == "{"
+                    || text[open...].range(of: #"^\w+:\s*\{"#, options: .regularExpression) != nil {
+                let brace = text[open...].firstIndex(of: "{")!
+                end = SpecLint.braced(text, from: brace).endIndex
+            }
+            return text[paren..<end]
         }
         var found: Set<String> = []
         for (name, text) in files {
@@ -50,7 +92,7 @@ final class SpecChecklistLintTests: XCTestCase {
                 var search = text.startIndex
                 while let hit = text.range(of: marker, options: .regularExpression, range: search..<text.endIndex) {
                     search = hit.upperBound
-                    if let closure = SpecLint.trailingClosure(text, afterParenAt: text.index(before: hit.upperBound)) { roots.append(closure) }
+                    if let whole = call(text, paren: text.index(before: hit.upperBound)) { roots.append(whole) }
                 }
             }
             for marker in [#"\.contextMenu\s*\{"#, #"(?<![\w.])Menu\s*\{"#] {
@@ -61,11 +103,11 @@ final class SpecChecklistLintTests: XCTestCase {
                 }
             }
             for root in roots {
-                var queue = views(in: root), seen: Set<String> = []
-                while let type = queue.popLast() {
-                    guard seen.insert(type).inserted, let view = types[type] else { continue }
-                    if view.head.contains("@Environment(Core.self)") { found.insert("\(name): \(type) (\(view.file))") }
-                    queue += views(in: view.body)
+                var queue = built(in: root, file: name), seen: Set<String> = []
+                while let next = queue.popLast() {
+                    guard seen.insert(next.key).inserted else { continue }
+                    if next.reads { found.insert("\(name): \(next.key) (\(next.file))") }
+                    queue += built(in: next.body, file: next.file)
                 }
             }
         }
@@ -107,21 +149,29 @@ final class SpecChecklistLintTests: XCTestCase {
     ]
 
     /// Every other window opens only when asked: the system restored the policy flow window at
-    /// every launch (12-11). Each `Window` scene other than the listed ones says
-    /// `.restorationBehavior(.disabled)`.
+    /// every launch (12-11). Each `Window`, `WindowGroup` or `UtilityWindow` scene in the app,
+    /// other than the listed ones, says `.restorationBehavior(.disabled)`; a scene without an id
+    /// is keyed by its title. (`Settings` scenes are not restored by the system.)
     func testAuxiliaryWindowsAreNotRestored() throws {
-        let text = try XCTUnwrap(texts().first { $0.name == "SluiceApp.swift" }?.text)
-        let scene = try NSRegularExpression(pattern: #"(?<![\w.])Window\([^,]+, id: ([^)]+)\)"#)
-        let matches = scene.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        XCTAssertGreaterThanOrEqual(matches.count, 4, "the app's Window scenes were not found")
+        let scene = try NSRegularExpression(pattern: #"(?<![\w.])(?:Window|WindowGroup|UtilityWindow)\((?:[^()\n]|\([^()\n]*\))*\)\s*\{"#)
+        let idPattern = try NSRegularExpression(pattern: #"id: ([^,)]+(?:\.\w+)?)"#)
+        var scenes = 0
         var found: [String] = []
-        for (index, match) in matches.enumerated() {
-            let id = (text as NSString).substring(with: match.range(at: 1))
-            let end = index + 1 < matches.count ? matches[index + 1].range.location : (text as NSString).length
-            let declaration = (text as NSString).substring(with: NSRange(location: match.range.location, length: end - match.range.location))
-            let restores = !declaration.contains(".restorationBehavior(.disabled)")
-            if restores != (Self.restored[id] != nil) { found.append(id) }
+        for (name, text) in try texts() where text.contains("some Scene") {
+            let ns = text as NSString
+            let matches = scene.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            for (index, match) in matches.enumerated() {
+                scenes += 1
+                let head = ns.substring(with: match.range)
+                let id = idPattern.firstMatch(in: head, range: NSRange(location: 0, length: (head as NSString).length))
+                    .map { (head as NSString).substring(with: $0.range(at: 1)) } ?? head
+                let end = index + 1 < matches.count ? matches[index + 1].range.location : ns.length
+                let declaration = ns.substring(with: NSRange(location: match.range.location, length: end - match.range.location))
+                let restores = !declaration.contains(".restorationBehavior(.disabled)")
+                if restores != (Self.restored[id] != nil) { found.append("\(name): \(id)") }
+            }
         }
+        XCTAssertGreaterThanOrEqual(scenes, 5, "the app's window scenes were not found")
         XCTAssertEqual(found, [], "auxiliary windows say .restorationBehavior(.disabled); a window that is restored is listed in `restored` (design-system.md 6.9 窗口)")
     }
 
@@ -154,10 +204,12 @@ final class SpecChecklistLintTests: XCTestCase {
 
     /// Percentages go through `DisplayFormat.percent`: it floors what remains and rounds up what
     /// is used, says "<1%" and never 0% or 100% too early, and removes the float error that made
-    /// 1 − 0.92 read 7% (nodes page). A `%d%%` or an interpolated `Int(x * 100)` does none of it.
+    /// 1 − 0.92 read 7% (nodes page). Caught: a `%d%%` / `%.1f%%` / `%@%%` format and any scaling
+    /// by 100 (`x * 100`, `100 * x`, interpolated or not). A value scaled for a control that takes
+    /// 0–100 (`QuotaBar`) is registered with that reason.
     func testPercentagesGoThroughDisplayFormat() throws {
         try SpecLint.assertOnlyRegistered(
-            check: "百分比", pattern: #"%(?:d|ld|lld|\.0f)%%|\\\(Int\([^"]*\* *100"#,
+            check: "百分比", pattern: #"%(?:d|ld|lld|@|\.\d+f|f)%%|\* *100(?![\d.])|(?<![\w.])100(?:\.0)? *\*"#,
             owners: [], folders: ["SluiceApp", "SluiceMenuBar"],
             why: "write percentages with DisplayFormat.percent (design-system.md 6.7, 6.9 数字)")
     }
@@ -165,18 +217,42 @@ final class SpecChecklistLintTests: XCTestCase {
     // MARK: 7.2 表格页第 2 条
 
     /// Every column of a `Table` has a `customizationID`, so people choose columns from the
-    /// header's menu and the table keeps their choice (7.2 table pages, item 2). Counted per file:
-    /// columns without an id are registered until that page is reworked.
+    /// header's menu and the table keeps their choice (7.2 table pages, item 2). Checked column by
+    /// column: each `TableColumn(…)` with its closure and the modifiers chained after it, up to
+    /// the next column. Columns still without one are registered per file until the page is
+    /// reworked.
     func testTableColumnsCanBeChosen() throws {
-        let column = try NSRegularExpression(pattern: #"(?<![\w.])TableColumn\("#)
         var found: [String: [String]] = [:]
         for (name, lines) in try SpecLint.sources() {
-            let code = lines.filter { !SpecLint.isComment($0) }.joined(separator: "\n")
-            let columns = column.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
-            let ids = code.components(separatedBy: ".customizationID(").count - 1
-            if columns > ids { found[name] = Array(repeating: name, count: columns - ids) }
+            let code = lines.map { SpecLint.isComment($0) ? "" : $0 }
+            for (number, line) in code.enumerated() where line.range(of: #"(?<![\w.])TableColumn\("#, options: .regularExpression) != nil {
+                // The column's statement: until the next column, the rows, or a closing brace
+                // indented less than the column (the end of the builder).
+                let indent = line.prefix { $0 == " " }.count
+                var end = number + 1
+                while end < code.count {
+                    let next = code[end], trimmed = next.trimmingCharacters(in: .whitespaces)
+                    if next.range(of: #"(?<![\w.])TableColumn\("#, options: .regularExpression) != nil || next.contains("} rows:")
+                        || (trimmed.hasPrefix("}") && next.prefix { $0 == " " }.count < indent) { break }
+                    end += 1
+                }
+                let statement = code[number..<min(end, code.count)].joined(separator: "\n")
+                if !statement.contains(".customizationID(") { found[name, default: []].append("\(name):\(number + 1)") }
+            }
         }
         try SpecLint.assertRegistered(check: "列可选", found: found,
                                       why: "give each TableColumn a customizationID (design-system.md 7.2)")
+    }
+
+    // MARK: 6.9 文案
+
+    /// A tool's neutral voice (design-system.md 8): no "请" in what the interface says ("草稿已更新，
+    /// 请关闭后重新编辑" was such a line). Existing ones are registered per file and come down as
+    /// each page is reworked; a new one fails.
+    func testTextDoesNotSayPlease() throws {
+        try SpecLint.assertOnlyRegistered(
+            check: "请", pattern: #""(?:[^"\\\n]|\\.)*请(?!求)(?:[^"\\\n]|\\.)*""#,
+            owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
+            why: "state what happened and what to do without 请 (design-system.md 8)")
     }
 }

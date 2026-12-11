@@ -4132,3 +4132,4 @@
 "%@ 的成员" = "Member of %@";
 "选用它的组" = "Used by";
 "所在策略组" = "In Groups";
+"草稿已在别处更改，关闭后重新编辑" = "The draft changed elsewhere. Close this and edit again.";

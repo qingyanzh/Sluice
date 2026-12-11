@@ -427,42 +427,42 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 
 逐页整改时，每一页先按本表查一遍再上虚拟机实测；实测发现新的一类问题，整改完在本表加一行，写清查法。出处只写首次发现的页，细节在 git。
 
-“怎么查”里写了 **检查** 的由测试守住（`SpecChecklistLintTests` 等，每次 `swift test` 都跑；例外逐文件登记在 `apps/macos/Tests/design-token-backlog.md`，写明退出条件），逐页时不用再人工搜；其余的要人看或上虚拟机。能从源码判断的新问题，加行时一并加测试。
+“怎么查”一列：写了 **检查** 的行由测试守住（每次 `swift test` 都跑；存量例外逐文件登记在 `apps/macos/Tests/design-token-backlog.md`，写明退出条件），正文只留判断要点；写了 **人看** 的行说明为什么不能从源码判断，逐页时照做。能从源码判断的新问题，加行时一并加测试。
 
 | 类 | 问题 | 怎么查 | 出处 |
 | --- | --- | --- | --- |
-| 崩溃 | 表格单元格、菜单项读 `@Environment(Core.self)`：展开、搜索插入的行和菜单项不在窗口环境里，运行时崩溃 | 查本页 `Table` 行视图和菜单内容里的 `@Environment`；值或 `core` 由外面传入；`TableCellEnvironmentTests` 加上本页单元 | 策略 |
-| 同源 | 同一事实在表格、检查器、菜单、状态栏各算一遍，数字对不上 | 延迟读数只经 `PolicyLatencyLookup.latency`（`core.latencyLookup`；`PolicyRows.latency` 与 `core.nodeLatency` 都调用它），节点只从 `Core.nodeRecords` 查，计数与表格同一份行数据；搜本页有没有另写的查找或计数 | 策略 |
-| 状态 | 后台自动任务占用户操作的“测试中”，工具栏和状态栏跟着变灰 | 用户发起与后台发起分开（`userStarted`）；只有用户发起的才显示进行中 | 策略 |
-| 状态 | 刷新中的表示各处不同 | 所有读数处用 `LatencyReading.refreshing` / `latencyRefreshing`：旧读数变淡，不换成转圈或“—” | 策略 |
-| 失败 | 失败被显示成正常：订阅失败、筛选后为空、配置读不了 | 断开订阅服务器、写坏配置，看行、检查器、空状态是否写原因（`catalogFailureText`），原始错误只在悬停或详情 | 策略 |
-| 归属 | 应用写死内核的默认值（容差、测试地址等） | 搜本页的数字和地址常量，与 `src/config.rs` 对照；能不写就写“留空使用内核默认” | 策略 |
-| 弹框 | 一个视图挂多个 `.sheet(item:)`，偶发打不开 | 合成一个枚举的 `.sheet(item:)`（样板 `StructuredConfigEditors.Editing`）。**检查**：`SpecChecklistLintTests.testOneSheetItemPerView`（节点页两处待整改，名单在测试里） | 策略 |
-| 选中 | 搜索或筛选把选中项滤掉后检查器还显示它 | 选中后搜索一个不匹配的词 | 策略 |
-| 窗口 | 辅助窗口在启动时被系统恢复出来 | 辅助窗口 `.restorationBehavior(.disabled)`；只有主窗口和面板会恢复。**检查**：`SpecChecklistLintTests.testAuxiliaryWindowsAreNotRestored` | 策略 |
-| 数据 | 拿显示用的文字当数据比较 | 判断用事实字段（如 `isDefault`、`AppNotice.code`），句子只拼给人看。**检查**：`SpecChecklistLintTests.testDecisionsDoNotCompareDisplayText` 拦与中文字面量或 `L(…)` 的比较；变量之间的比较仍要人看 | 策略 |
-| 实时 | 读数按自己的时钟算、离开再回来拿旧数据当基线，数字跳变；结构跟着瞬时值排序，行来回换 | 读数按数据的测量时间（`measuredAt`）；页面隐藏时暂停、回来平移时间；结构慢变、读数实时（7.4） | 活动 |
-| 列宽 | 名称列被最长名称撑满，挤掉“当前”等要紧列；窄窗口把例外信息挤掉 | 宽、默认、最窄三档看；理想宽度设上限，节点名不截，先收次要列，名称先截、例外保留 | 策略 |
-| 截断 | 长行截掉半个字或半句说明 | 放不下时整段去掉说明（`ViewThatFits`）；数字和单位、“8 个”用不换行空格 | 策略、活动 |
-| 稳定 | 检查器宽度随内容变，表格跟着伸缩；警告行出现把页面往下推 | 检查器不用 `fixedSize`，换选中只换数据；出现与消失的行看是否位移 | 活动 |
-| 编辑 | 字段标签不顶对齐；切换类型时弹框高度跳；校验提示位置不固定 | 每种类型都切一遍；校验写在字段下并预留一行 | 策略 |
-| 文案 | 同一概念两种词（如自动测速 / 最低延迟、测速 / 测试延迟）；提示写“请”；空状态写法不一 | 对照第 8 节词表；空状态“暂无…” | 策略 |
-| 英文 | 复数、句首大写、窄宽度下占位符放不下、日期按系统区域 | 英文界面最窄宽度看一遍；量词走本地化模板；日期按 6.7 | 策略、活动 |
-| 命令 | 右键、检查器按钮、主菜单的命令不一致 | 对照 3.4，逐个对象右键。**检查**：`CommandSourceLintTests`（命令名称与快捷键只来自 `AppCommand`） | 策略 |
-| 键盘 | Esc 不清选中、不关窗；命令面板打开时抢键 | 选中后按 Esc；打开 ⌘K 再按 Esc | 活动 |
-| 出站 | DIRECT、REJECT 当普通节点：REJECT 被算进延迟和超时 | REJECT 不测不计（`PolicyRows.isMeasurable`），DIRECT 照实写 | 策略 |
-| 选中 | 选中行文字仍是黑色；侧栏、表格选中用了主题蓝 | 每页选中一行看浅深色；行内不用 `.foregroundColor` 和层级样式，颜色交给 `SelectionInk`（6.4）；选中底不改系统色 | 全应用 |
-| 删除 | 删除没有确认；右键里不能用的命令被省掉，看不出为什么没有 | 危险命令用 `confirm:` 登记；右键列出全部命令、禁用的写原因；对照 3.4 表 | 策略、节点 |
-| 读数 | 读数后跟“偏慢”“过慢”等判定词；计数里写速度判定词 | 只写读数，颜色给判定；计数只写可用、超时、未测试（第 4 节第 2 条）；`testCopyFollowsTheGlossary` 禁用“偏慢”“过慢” | 全应用 |
-| 实时 | 菜单或弹出内容打开后读数被后台结果改写，文字跳动 | 打开期间只显示用户自己发起的测试结果（9.5） | 菜单栏 |
-| 文案 | 口语化、第二人称、同一概念多种说法 | 对照第 8 节词表与语气要求。**检查**：`DesignTokenLintTests.testCopyFollowsTheGlossary`（禁用词）；语气要人看 | 全应用 |
-| 事实 | 没有的信息硬写一个：链路的“服务器”写成经过的节点、直连写“TCP”、拷贝服务器拷出“默认网络” | 逐类对象看检查器和详情，每一行问“这是真的吗”；没有就不写或写“—” | 节点 |
-| 数字 | 浮点误差让取整差一（1 − 0.92 取整成 7%） | 百分比、配额类数字看边界值；取整前先消误差（`DisplayFormat.percent`）。**检查**：`SpecChecklistLintTests.testPercentagesGoThroughDisplayFormat` 拦 `%d%%` 与手写 `Int(x * 100)` | 节点 |
-| 键盘 | ⌫ 直接删除，绕过菜单命令的确认 | `onDeleteCommand` 只调用删除命令（`CommandSourceLintTests.testDeleteKeyRunsTheConfirmedCommand`） | 节点、规则 |
-| 英文 | 模型里拼给人看的字没经 `L()`，或 `Text(String)` 原样显示中文 | 英文界面逐页看；给人看的字符串经 `L()`，`Text(verbatim: L(...))` | 节点、⌘K |
-| 列宽 | 搜索时列忽隐忽现；可用数、地区列截断；一个超长名称把协议、地区、服务器全挤掉 | 列的理想宽度按全部行的内容量，不按当前可见行；按内容量出的列（地区、可用数）最小宽度就是理想宽度，表格不会把它压到截断，放不下就收列；名称列理想宽度上限 320 pt（英文窗口，2026-12-11 虚拟机） | 节点 |
-| 验收 | 改完自认为修好，截图其实更难看 | `scripts/ui/review.py` 的裁剪图逐张看过再 `--accept` | 策略 |
-
+| 崩溃 | 表格单元格、菜单项读 `@Environment(Core.self)`：展开、搜索插入的行和菜单项不在窗口环境里，运行时崩溃 | 值或 `core` 由外面传入。**检查**：`TableCellEnvironmentTests`、`SpecChecklistLintTests.testColumnAndMenuContentTakesCoreFromOutside`（跟不到的写在测试注释里） | 策略 |
+| 同源 | 同一事实在表格、检查器、菜单、状态栏各算一遍，数字对不上；别页的事实在本页再列一遍 | 延迟只经 `PolicyLatencyLookup.latency`（`core.latencyLookup`），节点只从 `Core.nodeRecords` 查，计数与表格同一份行数据；对象的详细属性只在所有者页，别页放“在节点页查看”“在策略页查看”跳转（第 5 节）。**人看**：“同一个事实”要读懂两处代码算的是不是一回事，源码里只看得到各自的写法 | 策略 |
+| 状态 | 后台自动任务占用户操作的“测试中”，工具栏和状态栏跟着变灰 | 用户发起与后台发起分开（`userStarted`）。**人看**：哪个任务算用户发起取决于调用路径，要在运行中看 | 策略 |
+| 状态 | 刷新中的表示各处不同 | 旧读数变淡（`LatencyReading.refreshing` / `latencyRefreshing`），不换成转圈或“—”。**人看**：读数可能经任何视图显示，“是不是读数”源码里分不出 | 策略 |
+| 失败 | 失败被显示成正常：订阅失败、筛选后为空、配置读不了 | 断开订阅服务器、写坏配置，看行、检查器、空状态是否写原因（`catalogFailureText`）。**人看**：要造出失败状态再看界面 | 策略 |
+| 归属 | 应用写死内核的默认值（容差、测试地址等） | 与 `src/config.rs` 对照，能不写就写“留空使用内核默认”。**人看**：数字和地址常量很多是应用自己的，是不是内核的值要逐个对照 | 策略 |
+| 弹框 | 一个视图挂多个 `.sheet(item:)`，偶发打不开 | 合成一个枚举（样板 `StructuredConfigEditors.Editing`）。**检查**：`SpecChecklistLintTests.testOneSheetItemPerView` | 策略 |
+| 选中 | 搜索或筛选把选中项滤掉后检查器还显示它 | 选中后搜索一个不匹配的词。**人看**：是运行时的状态变化 | 策略 |
+| 窗口 | 辅助窗口在启动时被系统恢复出来 | 只有主窗口和面板恢复。**检查**：`SpecChecklistLintTests.testAuxiliaryWindowsAreNotRestored` | 策略 |
+| 数据 | 拿显示用的文字当数据比较 | 判断用事实字段（如 `isDefault`、`AppNotice.code`）。**检查**：`SpecChecklistLintTests.testDecisionsDoNotCompareDisplayText`（与中文字面量或 `L(…)` 比较）；两个变量之间的比较要人看，变量里是不是显示文字源码里分不出 | 策略 |
+| 实时 | 读数按自己的时钟算、离开再回来拿旧数据当基线，数字跳变；结构跟着瞬时值排序，行来回换 | 读数按测量时间（`measuredAt`）；页面隐藏时暂停；结构慢变、读数实时（7.4）。**人看**：要页面来回切换、看数字是否跳 | 活动 |
+| 列宽 | 名称列被最长名称撑满，挤掉“当前”等要紧列；窄窗口把例外信息挤掉 | 理想宽度设上限，先收次要列，名称先截、例外保留。**人看**：宽、默认、最窄三档看快照或窗口，列宽是排版结果 | 策略 |
+| 截断 | 长行截掉半个字或半句说明 | 放不下时整段去掉说明（`ViewThatFits`）；数字和单位、“8 个”用不换行空格。**人看**：截不截取决于实际宽度和字形 | 策略、活动 |
+| 稳定 | 检查器宽度随内容变，表格跟着伸缩；警告行出现把页面往下推 | 换选中只换数据；出现与消失的行看是否位移。**人看**：位移是排版结果，`fixedSize` 本身也有合法用途 | 活动 |
+| 编辑 | 字段标签不顶对齐；切换类型时弹框高度跳；校验提示位置不固定 | 每种类型都切一遍；校验写在字段下并预留一行。**人看**：排版结果 | 策略 |
+| 文案 | 同一概念两种词；提示写“请”；空状态写法不一 | 对照第 8 节词表；空状态“暂无…”。**检查**：`DesignTokenLintTests.testCopyFollowsTheGlossary`（禁用词）、`SpecChecklistLintTests.testTextDoesNotSayPlease`（“请”）；同义词与语气要人看，词表列不尽 | 策略 |
+| 英文 | 复数、句首大写、窄宽度下占位符放不下、日期按系统区域 | 量词走本地化模板；日期按 6.7（`DesignTokenLintTests.testNumbersAndDatesAreFormattedInOnePlace` 守格式）。**人看**：英文长度与大小写要在英文界面最窄宽度下看 | 策略、活动 |
+| 命令 | 右键、检查器按钮、主菜单的命令不一致 | **检查**：`CommandSourceLintTests`（名称、快捷键只来自 `AppCommand`，各对象右键按 3.4 表） | 策略 |
+| 键盘 | Esc 不清选中、不关窗；命令面板打开时抢键 | 选中后按 Esc；打开 ⌘K 再按 Esc。**人看**：按键由响应链决定，要在窗口里按 | 活动 |
+| 出站 | DIRECT、REJECT 当普通节点：REJECT 被算进延迟和超时 | REJECT 不测不计（`PolicyRows.isMeasurable`），DIRECT 照实写。**人看**：计数逻辑由单元测试覆盖，各处是否都经它要读代码 | 策略 |
+| 选中 | 选中行文字仍是黑色；侧栏、表格选中用了主题蓝 | 颜色交给 `SelectionInk`；选中底不改系统色。**检查**：`DesignTokenLintTests.testTextColoursGoThroughTheSelectionAwareStyle`、`testSelectedRowsKeepTheSystemColour`、`testAccentStaysOnSelectionSwitchesAndLinks`；行内层级样式要每页选中一行看浅深色 | 全应用 |
+| 删除 | 删除没有确认；右键里不能用的命令被省掉 | 危险命令用 `confirm:`；不能用的禁用并写原因。**检查**：`CommandSourceLintTests.testDestructiveCommandsRunOnlyOnceConfirmed`、`testContextMenusOfferTheSpecCommands` | 策略、节点 |
+| 读数 | 读数后跟“偏慢”“过慢”等判定词；计数里写速度判定词 | 只写读数和“超时”，快慢只靠颜色；计数只写可用、超时、未测试（第 4 节第 2 条）。**检查**：`DesignTokenLintTests.testCopyFollowsTheGlossary` 禁用“偏慢”“过慢” | 全应用 |
+| 实时 | 菜单或弹出内容打开后读数被后台结果改写，文字跳动 | 打开期间只显示用户自己发起的测试结果（9.5）。**人看**：要打开菜单时触发后台测试 | 菜单栏 |
+| 文案 | 口语化、第二人称、同一概念多种说法 | **检查**：`DesignTokenLintTests.testCopyFollowsTheGlossary`；语气要人看 | 全应用 |
+| 事实 | 没有的信息硬写一个：链路的“服务器”写成经过的节点、直连写“TCP” | 逐类对象看检查器，每一行问“这是真的吗”，没有就写“—”。**人看**：真假取决于数据含义 | 节点 |
+| 数字 | 浮点误差让取整差一（1 − 0.92 取整成 7%） | 百分比经 `DisplayFormat.percent`。**检查**：`SpecChecklistLintTests.testPercentagesGoThroughDisplayFormat`（`%d%%`、`%.1f%%`、任何乘 100） | 节点 |
+| 键盘 | ⌫ 直接删除，绕过菜单命令的确认 | `onDeleteCommand` 只调用删除命令。**检查**：`CommandSourceLintTests.testDeleteKeyRunsTheConfirmedCommand` | 节点、规则 |
+| 英文 | 拼给人看的字没经 `L()`，或 `Text(String)` 原样显示中文 | 给人看的字符串经 `L()`。**检查**：`SpecChecklistLintTests.testAppKitAndVerbatimTextGoThroughL`（AppKit 标题与提示、`Text(verbatim:)` 里的中文字面量）；经变量传出的字要英文界面看，变量里是什么源码里分不出 | 节点、⌘K |
+| 列宽 | 搜索时列忽隐忽现；可用数、地区列截断；一个超长名称把其他列全挤掉 | 列的理想宽度按全部行，不按当前可见行；按内容量出的列最小宽度就是理想宽度，放不下就收列；名称列理想宽度上限 320 pt。**人看**：宽度是排版结果，搜索时和英文窗口里各看一遍 | 节点 |
+| 列 | 表格列不能在表头右键里选、不记住 | 每列一个 `customizationID`（7.2 第 2 条）。**检查**：`SpecChecklistLintTests.testTableColumnsCanBeChosen`（逐列） | 节点 |
+| 验收 | 改完自认为修好，截图其实更难看 | `scripts/ui/review.py` 的裁剪图逐张看过再 `--accept`。**人看**：好不好看要人判断 | 策略 |
 
 ## 7. 逐页方案
 
