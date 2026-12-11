@@ -244,11 +244,11 @@ struct ExitRouteCard: View {
         } else if network.severity == .exitProblem {
             // The conclusion names the exit's failure; the node's link says only its reason.
             detail = network.exitReason ?? network.title; judged = .problem
-        } else if let word = Verdict.latency(latency)?.word {
+        } else if let judged = Verdict.latency(latency) {
             // "测速 120 ms", the colour saying the verdict (no word after it, 6.4); a timeout has
             // no figure, only its word: "测速超时".
             if let latency, latency >= 0 { detail = String(format: L("延迟 %lld ms"), latency) }
-            else { detail = String(format: L("延迟测试%@"), word) }
+            else { detail = String(format: L("延迟测试%@"), judged.word ?? L("超时")) }
         }
         steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
                                icon: "server.rack", open: { pane = .policy }, verdict: judged))

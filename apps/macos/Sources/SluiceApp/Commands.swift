@@ -79,7 +79,7 @@ extension AppCommand {
     static let moveToBottom = AppCommand(id: "object.moveToBottom", title: "移到最终规则之前", icon: "arrow.down.to.line")
     static let insertAbove = AppCommand(id: "rules.insertAbove", title: "在上方插入规则…", icon: "text.insert")
     static let showHitRequests = AppCommand(id: "rules.hits", title: "查看命中的请求", icon: "arrow.up.arrow.down.circle")
-    static let rename = AppCommand(id: "object.rename", title: "修改名称…", icon: "character.cursor.ibeam")
+    static let rename = AppCommand(id: "object.rename", title: "重命名…", icon: "character.cursor.ibeam")
     static let showDetails = AppCommand(id: "object.details", title: "查看详情", icon: "info.circle")
     static let delete = AppCommand(id: "object.delete", title: "删除", icon: "trash")
     static let copyName = AppCommand(id: "object.copyName", title: "拷贝名称", icon: "doc.on.doc")

@@ -2503,13 +2503,6 @@
         ],
         [
           "async",
-          "perform",
-          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) }; refresh() }",
-          1,
-          "1aeeb1ac919de1813e46fd7124af4c6b72cc7fae5ab488bd560d41fec8f193b1"
-        ],
-        [
-          "async",
           "refresh",
           "Task { await core.loadNodeCatalog() }",
           1,

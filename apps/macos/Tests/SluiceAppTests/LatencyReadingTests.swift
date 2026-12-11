@@ -29,7 +29,7 @@ final class LatencyReadingTests: XCTestCase {
         func before(_ milliseconds: Int?) -> (text: String, color: NSColor) {
             guard let judged = Verdict.latency(milliseconds) else { return (DisplayFormat.none, .secondaryLabelColor) }
             let text = LatencyClassification(milliseconds: milliseconds) == .timeout
-                ? judged.word : DisplayFormat.latency(milliseconds: milliseconds)
+                ? (judged.word ?? "") : DisplayFormat.latency(milliseconds: milliseconds)
             return (text, MenuPalette.latency(milliseconds))
         }
         for ms in [nil, -5, -1, 0, 1, 162, 299, 300, 412, 499, 500, 501, 1_234, 12_345] as [Int?] {

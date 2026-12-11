@@ -1102,11 +1102,9 @@ private struct PolicyGroupInspector: View {
             }
             Section("成员") {
                 LabeledContent("总数", value: L("\(DisplayFormat.count(group.options.count)) 个"))
-                if verdicts.normal > 0 { verdictRow("正常", verdicts.normal, .ok) }
-                if verdicts.slow > 0 { verdictRow("偏慢", verdicts.slow, .attention) }
-                if verdicts.verySlow > 0 { verdictRow("过慢", verdicts.verySlow, .problem) }
-                if verdicts.failed > 0 { verdictRow("超时", verdicts.failed, .problem) }
-                if verdicts.untested > 0 { LabeledContent("未测试", value: L("\(DisplayFormat.count(verdicts.untested)) 个")) }
+                if verdicts.available > 0 { NodeCountRow(title: "可用", count: verdicts.available, verdict: nil) }
+                if verdicts.failed > 0 { NodeCountRow(title: "超时", count: verdicts.failed, verdict: .problem) }
+                if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
             }
             Section("用途") {
                 LabeledContent("引用", value: L(usage))
@@ -1125,16 +1123,5 @@ private struct PolicyGroupInspector: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func verdictRow(_ title: String, _ count: Int, _ verdict: Verdict) -> some View {
-        LabeledContent {
-            Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
-        } label: {
-            HStack(spacing: DS.inline) {
-                Circle().fill(verdict.color).frame(width: 8, height: 8)
-                Text(LocalizedStringKey(title))
-            }
-        }
     }
 }
