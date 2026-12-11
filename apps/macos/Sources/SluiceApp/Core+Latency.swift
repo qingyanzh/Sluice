@@ -52,7 +52,7 @@ extension Core {
 
     func test(group: String) {
         guard canTestNodes else {
-            appendLog(level: "INFO", message: "配置正在更新，暂不开始策略组测速")
+            appendLog(level: "INFO", message: "配置正在更新，暂不测试策略组延迟")
             return
         }
         guard !testingGroups.contains(group) else { return }
@@ -193,12 +193,21 @@ extension Core {
                 } else {
                     entry = NodeResultEntry(node: node, token: token, path: path,
                         result: NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
-                                               status: (error as? APIError)?.status, error: error.localizedDescription),
-                        warning: "测试 \(subscriptionNodeLabel(node)) 未完成：\(error.localizedDescription)", date: Date())
+                                               status: (error as? APIError)?.status, error: Self.testFailure(error)),
+                        warning: "测试 \(subscriptionNodeLabel(node)) 未完成：\(Self.testFailure(error))", date: Date())
                 }
                 await InteractiveMainActor.run { self.queueNodeResult(entry) }
             }
         }
+    }
+
+    /// Why a latency test did not finish, said plainly (nodes page, 2026-12-11): a timeout is
+    /// "连接超时", not the system's generic "操作未完成"; other errors keep their own text.
+    nonisolated static func testFailure(_ error: Error) -> String {
+        if let url = error as? URLError, url.code == .timedOut { return L("连接超时") }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorTimedOut { return L("连接超时") }
+        return error.localizedDescription
     }
 
     var canTestNodes: Bool { state != .starting && !reloading && !restarting && (state == .running || coreBinary != nil) }
@@ -215,6 +224,12 @@ extension Core {
         }
     }
     var networkLatency: Int? { latencyLookup.latency(currentPolicyReference) }
+    /// A node's latency, the one reading the nodes table, its inspector and its details show
+    /// (design-system.md 6.9 同源): the app's last test, else the core's group reading; REJECT
+    /// has none (`PolicyRows.isMeasurable`). Pass one `latencyLookup` for a whole table.
+    static func nodeLatency(_ reference: String, lookup: PolicyLatencyLookup) -> Int? {
+        PolicyRows.isMeasurable(reference) ? lookup.latency(reference) : nil
+    }
     var currentOutboundReference: String { latencyLookup.leaf(currentPolicyReference) ?? currentPolicyReference }
 
     func savePresentation() {

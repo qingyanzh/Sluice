@@ -65,7 +65,7 @@ final class MitmSettingsTests: XCTestCase {
         XCTAssertEqual([c.peakUp, c.peakDown], [2048, 900000]); XCTAssertEqual(c.ruleMs, 3); XCTAssertEqual(c.connectMs, 120)
         XCTAssertEqual(c.notes.map(\.tone), ["ok", "fail", "warn", "ok"])
         XCTAssertEqual(c.notes[1].text, L("经 HK 连接失败（40 ms）：refused"))
-        XCTAssertEqual(c.notes[3].text, L("经 JP 建立连接，用时 120 ms"))
+        XCTAssertEqual(c.notes[3].text, L("经 JP 建立连接，耗时 120 ms"))
         let row = DashboardRequest(c)
         XCTAssertEqual(row.notes.count, 4)
         XCTAssertEqual(row.peakDown, 900000)

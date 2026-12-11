@@ -160,7 +160,7 @@ struct NodeQualityDetail: View {
         let days = ledger.daily(node, days: 14, now: Date())
         VStack(alignment: .leading, spacing: 8) {
             Text(node).font(DS.body)
-            Text("近 14 天每天的可用率和平均延迟（按 Sluice 收到的测速结果）").font(DS.body).foregroundStyle(DS.ink2)
+            Text("近 14 天每天的可用率和平均延迟（基于 Sluice 收到的延迟测试结果）").font(DS.body).foregroundStyle(DS.ink2)
             // Date columns size to the interface language, including the year at New Year.
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(Array(days.enumerated()), id: \.offset) { _, entry in
@@ -174,7 +174,7 @@ struct NodeQualityDetail: View {
                             Text(DisplayFormat.latency(milliseconds: entry.summary.averageMs))
                                 .font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).fixedSize()
                         } else {
-                            Text("没有测速").font(DS.body).foregroundStyle(DS.ink3).gridCellColumns(3)
+                            Text("未测试").font(DS.body).foregroundStyle(DS.ink3).gridCellColumns(3)
                         }
                     }
                 }

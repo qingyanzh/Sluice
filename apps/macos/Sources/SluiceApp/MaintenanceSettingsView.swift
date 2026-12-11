@@ -172,7 +172,7 @@ struct DiagnosticsSettingsCard: View {
     }
 
     private func revealButton(_ file: URL) -> some View {
-        Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
             .glassButton()
     }
 }
@@ -187,7 +187,7 @@ struct CoreCapabilitiesCard: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(icon: "checklist", title: L("内核实际状态"),
                         detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密、上游 DNS 和虚拟地址表的实际情况")
-                                                     : L("内核报告的实际情况，诊断信息里也有一份")) {
+                                                     : L("内核报告的实际状态，诊断信息中亦包含")) {
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .glassButton().actionHelp("刷新", detail: "").disabled(core.state != .running)
             }

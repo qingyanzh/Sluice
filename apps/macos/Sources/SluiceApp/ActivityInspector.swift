@@ -245,7 +245,7 @@ struct PublicExitSection: View {
                 if let isp = info.isp, !isp.isEmpty { LabeledContent(L("运营商"), value: isp) }
             }
             LabeledContent(L("检测于")) {
-                Text(verbatim: loading ? L("检测中") : at.map { DisplayFormat.moment($0) } ?? DisplayFormat.none).monospacedDigit()
+                Text(verbatim: loading ? L("正在检测") : at.map { DisplayFormat.moment($0) } ?? DisplayFormat.none).monospacedDigit()
             }
         } header: {
             HStack {
@@ -266,7 +266,7 @@ struct PublicExitSection: View {
                 }
             } else {
                 // A failed check is no reading ("—"), its reason under the name, not "无".
-                Text(verbatim: loading ? L("检测中") : DisplayFormat.none).foregroundStyle(DS.ink3).help(error ?? "")
+                Text(verbatim: loading ? L("正在检测") : DisplayFormat.none).foregroundStyle(DS.ink3).help(error ?? "")
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -397,7 +397,7 @@ struct ExitInspector: View {
                     Text(verbatim: exit.checkError.map { String(format: L("检测失败：%@"), CoreErrorSummary.text($0)) } ?? L("检测失败"))
                         .foregroundStyle(Verdict.attention.color).help(exit.checkError ?? "")
                 } else {
-                    Text(verified == true ? L("已核实，出口在允许范围内") : verified == false ? L("出口不符，守护的请求被拦截") : L("检测中"))
+                    Text(verified == true ? L("已核实，出口在允许范围内") : verified == false ? L("出口不符，守护的请求被拦截") : L("正在检测"))
                         .foregroundStyle(verified == false ? Verdict.problem.color : DS.ink2)
                 }
             }
@@ -439,7 +439,7 @@ struct ExitInspector: View {
             }
             if let availability = day.availability {
                 LabeledContent(L("近 24 小时可用")) {
-                    Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + String(format: L("测 %lld 次"), day.samples))
+                    Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + String(format: L("测试 %lld 次"), day.samples))
                         .foregroundStyle(day.verdict == .neutral ? DS.ink2 : day.verdict.color).monospacedDigit()
                 }
             }
@@ -474,7 +474,7 @@ struct ExitInspector: View {
             }
             // Usable only once measured: before any test the count is not a verdict.
             LabeledContent(L("可选节点"), value: tested ? String(format: L("%lld 个 · %lld 个可用"), group.options.count, usable)
-                                                     : String(format: L("%lld 个 · 未测速"), group.options.count))
+                                                     : String(format: L("%lld 个 · 未测试"), group.options.count))
             if let first = hits.first {
                 LabeledContent(L("命中的规则")) {
                     let title = RuleReading(rule: first.matchKey, position: nil).title
@@ -511,7 +511,7 @@ struct ExitInspector: View {
         let uses = model.uses[exit.id] ?? []
         let refused = model.flows.filter { $0.exit == exit.id && $0.blocked }.map(\.app).filter { app in !uses.contains { $0.app == app } }
         let sum = uses.reduce(UInt64(0)) { $0 &+ $1.rate }
-        Section(L("经这个出口的应用")) {
+        Section(L("经此出口的应用")) {
             if uses.isEmpty && refused.isEmpty { Text(L("暂无")).foregroundStyle(DS.ink3) }
             // In the tracker's steady order (by rate, with hysteresis).
             ForEach(uses, id: \.app) { use in
@@ -646,7 +646,7 @@ struct AppInspector: View {
             if id != ExitFlowModel.unknownApp {
                 Picker(L("在分流图中"), selection: display) {
                     Text(L("自动")).tag(0)
-                    Text(L("总是显示")).tag(1)
+                    Text(L("始终显示")).tag(1)
                     Text(L("不再显示")).tag(2)
                 }
             }
@@ -657,9 +657,9 @@ struct AppInspector: View {
         let executable = mine.lazy.compactMap { RequestFacts($0).executableName }.first
         Section {
             InspectorButtons {
-                Button(L("在面板中查看它的连接")) { core.showPanel(.active) }
+                Button(L("在面板中查看其连接")) { core.showPanel(.active) }
                 if let executable {
-                    Menu(L("为它新建规则…")) {
+                    Menu(L("为此项新建规则…")) {
                         ForEach(core.policyGroups.map(\.group), id: \.self) { policy in
                             Button(subscriptionNodeLabel(policy)) { addRule(executable, policy) }
                         }
@@ -669,7 +669,7 @@ struct AppInspector: View {
                     }
                     .menuStyle(.button).fixedSize()
                     .disabled(!core.canChangeProfile)
-                    .help(String(format: L("新建 PROCESS-NAME,%@ 规则，排在规则开头"), executable))
+                    .help(String(format: L("新建 PROCESS-NAME,%@ 规则，添加到规则开头"), executable))
                 }
             }
             .controlSize(.small)

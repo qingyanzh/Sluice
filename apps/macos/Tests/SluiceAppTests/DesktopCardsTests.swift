@@ -143,7 +143,7 @@ import XCTest
             NetworkVerdictPresentation(conclusion: c, origin: .core, evidence: [], exitNode: "HK 01", exitReason: nil)
         }
         let paused = L("未验证的连接继续暂停")
-        for (c, title) in [(NetworkVerdictPresentation.Conclusion.disconnected, "等待联网"), (.captive, "需要网页认证"), (.internetDown, "外网不通")] {
+        for (c, title) in [(NetworkVerdictPresentation.Conclusion.disconnected, "等待联网"), (.captive, "需要网页认证"), (.internetDown, "外网不可达")] {
             let line = GuardDesktopCard.quietLine(verdict(c), held: 3)
             XCTAssertTrue(line.hasPrefix(L(title)) && line.hasSuffix(paused), "\(c): \(line)")
             XCTAssertTrue(verdict(c).networkDown, "\(c) holds the guard's unverified connections")
@@ -151,7 +151,7 @@ import XCTest
         }
         for c in [NetworkVerdictPresentation.Conclusion.exitFailed, .confirming(nil), .confirming(.exit), .normal] {
             XCTAssertFalse(verdict(c).networkDown, "\(c) is not a network outage")
-            XCTAssertEqual(GuardDesktopCard.quietLine(verdict(c), held: 0), L("最近没有拦截"), "\(c)")
+            XCTAssertEqual(GuardDesktopCard.quietLine(verdict(c), held: 0), L("近期无拦截"), "\(c)")
             XCTAssertEqual(GuardDesktopCard.quietLine(verdict(c), held: 2), String(format: L("%lld 次因无法验证出口暂停，未放行"), 2), "\(c)")
             XCTAssertNotEqual(EgressGuardPresentation.badge(nil, running: true, network: verdict(c)).0, L("等待联网"), "\(c)")
         }

@@ -47,7 +47,7 @@ enum CodexAccountLogin {
             // Before launch, restore the backed-up login if preparation or opening fails.
             if prepared, !opened, let id = originalID {
                 do { try await restore(id) }
-                catch { throw CodexFailure("原账号已保存，请在账号卡片中切换恢复") }
+                catch { throw CodexFailure("原账号已保存，可在账号卡片中切换回原账号") }
             }
             if wasRunning && !desktop.isRunning { try? await desktop.open() }
             throw error
@@ -61,11 +61,11 @@ enum CodexAccountLogin {
             guard !cancelled() else { throw CancellationError() }
             if let id = updated.currentID {
                 let saved = try await capture(id)
-                guard saved.currentID == id else { throw CodexFailure("登录信息刚刚发生变化，请刷新后重试") }
+                guard saved.currentID == id else { throw CodexFailure("登录信息已变化，请刷新后重试") }
                 return saved
             }
             try await pause()
         }
-        throw CodexFailure("登录尚未完成，完成后点击保存当前账号")
+        throw CodexFailure("登录尚未完成，完成后点按保存当前账号")
     }
 }

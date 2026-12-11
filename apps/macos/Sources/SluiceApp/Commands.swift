@@ -75,8 +75,8 @@ extension AppCommand {
     static let toggleEnabled = AppCommand(id: "object.toggle", title: "启用或停用", icon: "nosign")
     static let moveUp = AppCommand(id: "object.moveUp", title: "上移", icon: "arrow.up", shortcut: KeyboardShortcut(.upArrow, modifiers: [.command, .option]))
     static let moveDown = AppCommand(id: "object.moveDown", title: "下移", icon: "arrow.down", shortcut: KeyboardShortcut(.downArrow, modifiers: [.command, .option]))
-    static let moveToTop = AppCommand(id: "object.moveToTop", title: "移到最前", icon: "arrow.up.to.line")
-    static let moveToBottom = AppCommand(id: "object.moveToBottom", title: "移到最后", icon: "arrow.down.to.line")
+    static let moveToTop = AppCommand(id: "object.moveToTop", title: "移到规则开头", icon: "arrow.up.to.line")
+    static let moveToBottom = AppCommand(id: "object.moveToBottom", title: "移到最终规则之前", icon: "arrow.down.to.line")
     static let insertAbove = AppCommand(id: "rules.insertAbove", title: "在上方插入规则…", icon: "text.insert")
     static let showHitRequests = AppCommand(id: "rules.hits", title: "查看命中的请求", icon: "arrow.up.arrow.down.circle")
     static let rename = AppCommand(id: "object.rename", title: "修改名称…", icon: "character.cursor.ibeam")
@@ -87,12 +87,12 @@ extension AppCommand {
     /// A submenu of the manual groups that list the node: choosing one selects the node there.
     static let useInGroup = AppCommand(id: "nodes.useInGroup", title: "用于策略组", icon: "checkmark.circle")
     static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
-    static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "只看此订阅的节点", icon: "line.3.horizontal.decrease")
+    static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "仅显示此订阅的节点", icon: "line.3.horizontal.decrease")
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
     static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
-    static let overrideGroup = AppCommand(id: "groups.override", title: "在本机修改此组…", icon: "pencil")
+    static let overrideGroup = AppCommand(id: "groups.override", title: "在本地修改此组…", icon: "pencil")
     static let setDefaultExit = AppCommand(id: "groups.defaultExit", title: "设为默认出口", icon: "flag")
     static let relatedRule = AppCommand(id: "groups.rule", title: "关联专用规则…", icon: "line.3.horizontal.decrease.circle")
     static let groupReferences = AppCommand(id: "groups.references", title: "查看引用与执行链", icon: "point.3.connected.trianglepath.dotted")
@@ -101,8 +101,8 @@ extension AppCommand {
     // 请求
     static let newRuleFromRequest = AppCommand(id: "request.newRule", title: "新建规则", icon: "plus")
     static let copyRequest = AppCommand(id: "request.copy", title: "拷贝", icon: "doc.on.doc")
-    static let filterHost = AppCommand(id: "request.filterHost", title: "只看此主机的请求", icon: "line.3.horizontal.decrease")
-    static let filterApplication = AppCommand(id: "request.filterApp", title: "只看此应用的请求", icon: "line.3.horizontal.decrease")
+    static let filterHost = AppCommand(id: "request.filterHost", title: "仅显示此主机的请求", icon: "line.3.horizontal.decrease")
+    static let filterApplication = AppCommand(id: "request.filterApp", title: "仅显示此应用的请求", icon: "line.3.horizontal.decrease")
     static let showRule = AppCommand(id: "request.showRule", title: "在规则页查看", icon: "arrow.right.circle")
     static let trace = AppCommand(id: "request.trace", title: "路由追踪…", icon: "point.topleft.down.to.point.bottomright.curvepath")
     static let decrypt = AppCommand(id: "request.decrypt", title: "解密此主机的 HTTPS（MITM）", icon: "lock.open")
@@ -167,10 +167,43 @@ struct CommandAction {
     var title: String?
     /// Checked in the main menu (a mode in use, a switch that is on).
     var checked: Bool?
-    var destructive = false
+    /// How a destructive command is confirmed; nil for any other. Set, never skipped: every way
+    /// in (context menu, main menu, ⌫, inspector button) runs the same confirmed `perform`.
+    var confirm: Confirmation? = nil
+    var destructive: Bool { confirm != nil }
     /// A submenu's choices (用于策略组 ▸); nil for a plain command. One level only (HIG).
     var choices: [CommandChoice]? = nil
     let perform: () -> Void
+}
+
+/// How a destructive command asks before it runs.
+enum Confirmation {
+    /// The system alert: the title states the action and its object (“删除策略组「香港」”), the
+    /// message the consequence, the button repeats the verb (design-system.md 8).
+    case alert(Question)
+    /// The command opens its own confirmation sheet (a removal that lists what it reaches).
+    case sheet
+
+    struct Question: Equatable {
+        let title: String
+        let message: String
+        let button: String
+    }
+
+    /// Asks; runs `perform` only on the destructive button. Replaceable in tests.
+    @MainActor static var ask: (Question, @escaping () -> Void) -> Void = { question, perform in
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = question.title
+        alert.informativeText = question.message
+        alert.addButton(withTitle: question.button).hasDestructiveAction = true
+        alert.addButton(withTitle: L("取消")).keyEquivalent = "\u{1b}"
+        if let window = NSApp.keyWindow, window.attachedSheet == nil {
+            alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { perform() } }
+        } else if alert.runModal() == .alertFirstButtonReturn {
+            perform()
+        }
+    }
 }
 
 /// One item of a command's submenu: a title, whether it is the current one, what it does.
@@ -187,9 +220,20 @@ struct CommandSet {
         get { actions[command.id] }
         set { actions[command.id] = newValue }
     }
-    mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, checked: Bool? = nil, destructive: Bool = false,
+    mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, checked: Bool? = nil,
                       _ perform: @escaping () -> Void) {
-        actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, destructive: destructive, perform: perform)
+        actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, perform: perform)
+    }
+    /// A destructive command (删除, 清除): it runs only once confirmed (design-system.md 3.4, 9.3).
+    /// An `.alert` asks here; `.sheet` names a command whose own sheet is the confirmation.
+    mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, confirm: Confirmation,
+                      _ perform: @escaping () -> Void) {
+        let confirmed: () -> Void
+        switch confirm {
+        case .alert(let question): confirmed = { MainActor.assumeIsolated { Confirmation.ask(question, perform) } }
+        case .sheet: confirmed = perform
+        }
+        actions[command.id] = CommandAction(enabled: enabled, title: title, confirm: confirm, perform: confirmed)
     }
     /// A command that opens a submenu of `choices`; it cannot run when there are none.
     mutating func set(_ command: AppCommand, enabled: Bool = true, choices: [CommandChoice]) {
@@ -293,8 +337,10 @@ struct MenuCommandButton: View {
     }
 }
 
-/// A context menu's commands: those that cannot run now are left out, no shortcuts, and no
-/// separator at either end or twice in a row (HIG, Context menus).
+/// A context menu's commands: what the object offers, those that cannot run now disabled with the
+/// reason in their title (“删除策略组（仍被规则使用）”), never left out, so the menu of an object is
+/// always the same (2026-12-11, user decision); no shortcuts, and no separator at either end or
+/// twice in a row.
 struct ContextCommands: View {
     let entries: [CommandEntry]
     let actions: CommandSet
@@ -311,19 +357,20 @@ struct ContextCommands: View {
                         Menu(L(action.title ?? command.title)) { CommandChoices(choices: choices) } // submenu
                     } else {
                         Button(L(action.title ?? command.title), role: action.destructive ? .destructive : nil, action: action.perform)
+                            .disabled(!action.enabled)
                     }
                 }
             }
         }
     }
 
-    /// The entries a context menu shows: runnable commands, separators only between groups.
+    /// The entries a context menu shows: the object's commands, separators only between groups.
     static func shown(_ entries: [CommandEntry], _ actions: CommandSet) -> [CommandEntry] {
         var out: [CommandEntry] = []
         for entry in entries {
             switch entry {
             case .command(let command):
-                if actions[command]?.enabled == true { out.append(entry) }
+                if actions[command] != nil { out.append(entry) }
             case .separator:
                 if let last = out.last, case .command = last { out.append(.separator) }
             }
@@ -386,7 +433,7 @@ extension RowContextMenu.Menu {
             switch entry {
             case .separator: addItem(.separator())
             case .command(let command):
-                if let action = actions[command] { addAction(action.title ?? command.title, perform: action.perform) }
+                if let action = actions[command] { addAction(action.title ?? command.title, isEnabled: action.enabled, perform: action.perform) }
             }
         }
     }

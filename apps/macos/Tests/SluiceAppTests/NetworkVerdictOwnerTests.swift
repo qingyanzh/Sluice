@@ -36,7 +36,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         let allowed = [
             ("SluiceApp/PolicyPresentation.swift", #"static let directProbeURL = "http://captive.apple.com/hotspot-detect.html""#),
             ("SluiceApp/EgressGuardView.swift", #"if group.url.isEmpty { group.url = "http://www.gstatic.com/generate_204" }"#),
-            ("SluiceApp/PolicyGroupEditor.swift", #"SheetField(label: "测速地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)"#),
+            ("SluiceApp/PolicyGroupEditor.swift", #"SheetField(label: "延迟测试地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)"#),
         ]
         let names = try NSRegularExpression(pattern:
             #"\b\w*(Network|Health|Connectivity|Internet|Online|Reachab)\w*Probe\w*\b|\bProbe\w*(Network|Health|Connectivity|Internet|Online)\w*\b|SCNetworkReachability|\bReachability\b"#)
@@ -87,7 +87,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         let ownWords: [String: Set<String>] = ["SluiceApp/EgressGuardPresentation.swift": ["出口异常"]]
         let old = try NSRegularExpression(pattern:
             #"\blinkUp\b|\bnetworkWasDown\b|\bneedsAttention\b|\bphysicalConnected\b|\bnetworkChecking\b"#)
-        let words = ["网络已断开", "等待联网", "需要网页认证", "外网不通", "出口异常", "无法联网", "暂时无法联网",
+        let words = ["网络已断开", "等待联网", "需要网页认证", "外网不可达", "出口异常", "无法联网", "暂时无法联网",
                      "已联网", "正在确认联网", "网络可用", "网络已连接"]
         var offenders: [String] = []
         let found = try files()

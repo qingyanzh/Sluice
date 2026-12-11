@@ -30,14 +30,14 @@ struct ActivityExitFlowSection: View {
                 Spacer()
                 Picker(L("显示"), selection: $modeRaw) {
                     Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
-                    Text(L("只看守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
+                    Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
                     Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
                 }
                 .pickerStyle(.menu).tint(nil).labelsHidden().controlSize(.small).fixedSize()
-                .help(L("自动：守护的、总是显示的和另外几个应用；只看守护：其余合成一行；全部：另外最多 12 个"))
+                .help(L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
                 if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
                     Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }.controlSize(.small)
-                        .help(L("清除“总是显示”和“不再显示”的选择"))
+                        .help(L("清除“始终显示”和“不再显示”设置"))
                 }
             }
             Group {
@@ -122,7 +122,7 @@ struct ActivityExitFlowSection: View {
     }
 
     private var emptyText: String {
-        core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用和它们的出口")
+        core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用及其出口")
     }
 
     /// Exits and guarded apps: the app count is the status band's reading, said once (7.4).
@@ -294,7 +294,7 @@ struct ExitFlowDiagram: View {
                 .joined(separator: L("、")) + "\n" + L("点按在面板中查看全部连接")
         }
         let name = app.id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(app.id)
-        return blockedOnly ? name + "\n" + L("出口守护拦下了它的请求：出口未通过核实。详情在检查器") : name
+        return blockedOnly ? name + "\n" + L("出口守护已拦截其请求：出口未通过核实。详情见检查器") : name
     }
 
     @ViewBuilder private func appMenu(_ app: ExitFlowModel.App) -> some View {
@@ -303,7 +303,7 @@ struct ExitFlowDiagram: View {
             Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
         } else if app.id != ExitFlowModel.unknownApp {
             Divider()
-            Button(isPinned(app.id) ? L("取消总是显示") : L("总是显示")) { pin(app.id) }
+            Button(isPinned(app.id) ? L("取消始终显示") : L("始终显示")) { pin(app.id) }
             Button(L("不再显示")) { hide(app.id) }
         }
     }
@@ -680,10 +680,10 @@ struct ExitFlowCard: View {
             lines.append(exit.foldedIDs.prefix(8).map { subscriptionShortLabel($0) }.joined(separator: L("、")))
         }
         if case .guarded(_, let verified) = exit.kind {
-            lines.append(exit.checkFailed ? L("出口守护没能检测这个出口：守护的请求暂不放行")
-                         : verified == true ? L("出口已通过出口守护核实") : verified == false ? L("出口不在允许范围内：经它的守护请求会被拦截") : L("出口守护正在检测这个出口"))
+            lines.append(exit.checkFailed ? L("出口守护未能检测此出口，守护的请求暂不放行")
+                         : verified == true ? L("出口已通过出口守护核实") : verified == false ? L("出口不在允许范围内：经此出口的守护请求将被拦截") : L("出口守护正在检测此出口"))
         }
-        if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录在检查器"), Int(clamping: exit.blockedTotal))) }
+        if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录见检查器"), Int(clamping: exit.blockedTotal))) }
         lines.append(L("点按在检查器中查看详情"))
         return lines.joined(separator: "\n")
     }
@@ -849,4 +849,22 @@ struct EscapeKey: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Monitor { Monitor() }
     func updateNSView(_ view: Monitor, context: Context) { view.active = active; view.action = action }
+}
+
+/// Esc clears a page's table selection (design-system.md 6.9 键盘): one rule for every table page,
+/// through `EscapeKey`, so it works wherever the focus is in the window.
+private struct EscapeClearsSelection: ViewModifier {
+    let selected: Bool
+    let clear: () -> Void
+    @Environment(\.pageActive) private var pageActive
+    @Environment(\.overlayShown) private var overlayShown
+    func body(content: Content) -> some View {
+        content.background(EscapeKey(active: selected && pageActive && !overlayShown, action: clear))
+    }
+}
+
+extension View {
+    func escapeClearsSelection(_ selected: Bool, clear: @escaping () -> Void) -> some View {
+        modifier(EscapeClearsSelection(selected: selected, clear: clear))
+    }
 }

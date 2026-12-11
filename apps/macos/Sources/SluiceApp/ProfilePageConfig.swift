@@ -101,7 +101,7 @@ struct DNSHostEntry: Equatable {
     var problem: String? {
         guard !domain.isEmpty, !address.isEmpty, !domain.contains(where: { $0.isWhitespace || "=[]".contains($0) }),
               !["#", ";", "//"].contains(where: domain.hasPrefix), ProfilePageConfig.singleLine(address) else {
-            return L("请填写域名和地址，域名不能包含空白、等号或节标题")
+            return L("域名和地址不能为空，域名不能包含空白、等号或节标题")
         }
         return nil
     }
@@ -137,7 +137,7 @@ struct DNSRuleEntry: Equatable {
     }
     var problem: String? {
         guard kind == "FINAL" || !StructuredConfig.trim(value).isEmpty, !serverList.isEmpty,
-              [value, servers, outbound].allSatisfy(ProfilePageConfig.singleLine) else { return L("请填写匹配条件和 DNS 服务器，每个字段只能填写一行") }
+              [value, servers, outbound].allSatisfy(ProfilePageConfig.singleLine) else { return L("匹配条件和 DNS 服务器不能为空，每个字段仅限一行") }
         if !outbound.isEmpty && outbound != "DIRECT" && !serverList.allSatisfy({ $0.hasPrefix("https://") || $0.hasPrefix("tls://") }) {
             return L("指定代理出站时，DNS 服务器只支持 DoH 或 DoT")
         }
@@ -276,13 +276,13 @@ struct RewriteEntry: Equatable {
         }
     }
     var problem: String? {
-        guard !pattern.isEmpty, RewriteTokens.representable(pattern) else { return L("请填写可保存为单行的 URL 正则") }
+        guard !pattern.isEmpty, RewriteTokens.representable(pattern) else { return L("URL 正则须为单行") }
         let fields: [String]
         switch kind {
         case .url: fields = [replacement]
         case .header:
             guard !headerName.isEmpty, headerName.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || Array("!#$%&'*+-.^_`|~".utf8).contains($0) }),
-                  !headerValue.contains(where: { $0.asciiValue.map { $0 < 32 && $0 != 9 || $0 == 127 } ?? false }) else { return L("请填写有效的 HTTP 头名称和值") }
+                  !headerValue.contains(where: { $0.asciiValue.map { $0 < 32 && $0 != 9 || $0 == 127 } ?? false }) else { return L("HTTP 头名称或值无效") }
             fields = [headerName, headerValue]
         case .body:
             guard !pairs.isEmpty, pairs.allSatisfy({ !$0.pattern.isEmpty }) else { return L("至少需要一对正文匹配和替换内容") }
@@ -290,8 +290,8 @@ struct RewriteEntry: Equatable {
         case .local:
             guard !pattern.contains(where: \.isWhitespace), !["\"", "#", ";", "//"].contains(where: pattern.hasPrefix), [data, headers].allSatisfy({ ProfilePageConfig.singleLine($0) && !$0.contains("\"") }),
                   let code = Int(status), (200...999).contains(code) else { return L("本地映射需要 200–999 状态码，内容和响应头不能包含双引号或换行") }
-            if dataType == "base64", Data(base64Encoded: data) == nil { return L("请输入有效的 Base64 数据") }
-            if dataType == "file" && data.isEmpty { return L("请填写文件路径或地址") }
+            if dataType == "base64", Data(base64Encoded: data) == nil { return L("Base64 数据无效") }
+            if dataType == "file" && data.isEmpty { return L("文件路径或地址不能为空") }
             return nil
         }
         return fields.allSatisfy(RewriteTokens.representable) ? nil : L("内容包含无法保存的换行或引号组合，请调整后重试")

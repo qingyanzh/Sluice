@@ -146,7 +146,7 @@ enum URLCommand: Equatable {
             let alert = NSAlert()
             alert.messageText = L(risky ? "允许链接关闭保护" : "允许链接控制 Sluice")
             alert.informativeText = String(format: L("一个链接（可能来自快捷指令、脚本或网页）请求：%@"), command.summary)
-                + (risky ? "\n\n" + L("这会让流量不再经过 Sluice，出口守护和断网保护可能失效。这类操作每次都会询问。") : "")
+                + (risky ? "\n\n" + L("此操作将使流量不再经过 Sluice，出口守护和断网保护可能失效。此类操作每次均需确认") : "")
             if risky { alert.alertStyle = .critical }
             alert.addButton(withTitle: L("允许"))
             alert.addButton(withTitle: L("取消"))

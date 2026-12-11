@@ -29,7 +29,7 @@ struct ConfigView: View {
     @ToolbarContentBuilder private func toolbarItems(narrow: Bool) -> some CustomizableToolbarContent {
         PageChoice(id: "profile.view", title: "显示", options: [(false, "概况"), (true, "配置文本")],
                    selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
-                   help: draft.text != draft.saved || draft.changedOnDisk ? "有未保存的修改时只显示配置文本" : "配置的概况，或配置文本",
+                   help: draft.text != draft.saved || draft.changedOnDisk ? "有未保存的修改时仅显示配置文本" : "配置的概况，或配置文本",
                    symbol: "doc.text", enabled: draft.text == draft.saved && !draft.changedOnDisk)
         if narrow {
             PageItem("profile.list") {
@@ -50,7 +50,7 @@ struct ConfigView: View {
         }
         PageItem("profile.more") {
             Menu {
-                Button("在 Finder 中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
+                Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                 Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 Divider()
                 Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }
@@ -59,7 +59,7 @@ struct ConfigView: View {
                 Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
             } label: { Label("更多", systemImage: "ellipsis") }
             .toolbarMenu(indicator: false).disabled(draft.busy)
-            .actionHelp("更多", detail: "在 Finder 中显示、历史版本、配置包与刷新配置列表")
+            .actionHelp("更多", detail: "在访达中显示、历史版本、配置包与刷新配置列表")
         }
     }
 
@@ -71,7 +71,7 @@ struct ConfigView: View {
                 PaneHeader(title: "配置", inToolbar: true) {} trailing: {}
                     .modifier(PageToolbar(items: toolbarItems(narrow: geometry.size.width < 940)))
                 if draft.changedOnDisk {
-                    Notice(tone: Verdict.attention.color, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前，可以复制草稿保留修改") {
+                    Notice(tone: Verdict.attention.color, icon: "doc.badge.ellipsis", title: "磁盘上的配置已更新", detail: "当前草稿已保留，载入磁盘版本前可复制草稿以保留修改") {
                         Button("拷贝草稿") { copyText(draft.text) }.glassButton()
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
@@ -111,10 +111,10 @@ struct ConfigView: View {
                             .labelStyle(DotLabelStyle())
                     }
                     Spacer()
-                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "没有修改可还原" : "放弃修改，恢复到磁盘上的版本")
+                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "无可还原的修改" : "放弃修改，恢复到磁盘上的版本")
                     Button(draft.busy ? "正在检查…" : "检查") { run(save: false) }.disabled(draft.busy)
                     Button(draft.busy ? "正在处理…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
-                        .appHelp(draft.text == draft.saved ? "没有修改需要保存" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
+                        .appHelp(draft.text == draft.saved ? "无需保存的修改" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
                         .glassButton(prominent: true)
                 }
                 .glassButton()
@@ -156,7 +156,7 @@ struct ConfigView: View {
             Button("取消", role: .cancel) { pendingDetach = nil }
         } message: {
             Text(pendingDetachIsSmart
-                 ? L("策略组和规则将写入这份配置，转为自定义配置后可自由修改，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
+                 ? L("策略组和规则将写入此配置，转为自定义配置后可自由编辑，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
                  : L("策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销"))
         }
         .confirmationDialog("删除「\(pendingDelete ?? "")」", isPresented: Binding(
@@ -214,7 +214,7 @@ struct ConfigView: View {
                 if disk == submitted { draft.saved = submitted }
                 draft.changedOnDisk = disk != draft.saved
                 draft.message = error.map { ($0, false) } ?? (draft.text == submitted
-                    ? (core.state == .running ? "已保存并应用" : "已保存") : "已保存提交的版本，仍有新的修改", true)
+                    ? (core.state == .running ? "已保存并应用" : "已保存") : "已保存提交时的版本，之后的修改尚未保存", true)
             } else {
                 let error = await core.validate(submitted)
                 if draft.text == submitted { draft.message = error.map { ($0, false) } ?? ("配置有效", true) }
@@ -440,7 +440,7 @@ private struct ConfigPageProfileList: View {
         })) {
             Section {
                 if core.profileNames.isEmpty {
-                    Text("没有可用的本地配置，请检查配置文件夹后刷新列表")
+                    Text("暂无可用的本地配置，请检查配置文件夹后刷新列表")
                         .font(DS.body).foregroundStyle(DS.ink2).selectionDisabled()
                 }
                 ForEach(core.profileNames, id: \.self) { name in
@@ -456,7 +456,7 @@ private struct ConfigPageProfileList: View {
                                 Spacer(minLength: 0)
                             }
                             .accessibilityLabel("\(name)\(active ? "，当前使用" : "，切换配置")")
-                            .appHelp(L("选择配置即可切换"))
+                            .appHelp(L("选择配置以切换"))
                             Menu {
                                 Button("复制…") { edit(.duplicate(name)) }
                                 Button("重命名…") { edit(.rename(name)) }
@@ -482,7 +482,7 @@ private struct ConfigPageProfileList: View {
                 }
             } header: {
                 Text("全部配置")
-                    .appHelp(L("文件夹中的 .conf 配置会自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时会重启内核"))
+                    .appHelp(L("文件夹中的 .conf 配置将自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时将重启内核"))
             }
         }
         .listStyle(.inset)

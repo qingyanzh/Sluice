@@ -135,7 +135,7 @@ struct LANDevicesSection: View {
         return SettingsGroup(title: L("局域网设备")) {
             if devices.isEmpty {
                 SettingsRow(icon: "iphone.and.arrow.forward", title: L("暂无其他设备的请求"),
-                            detail: L("其他设备经本机代理或网关上网后，会按地址列在这里")) { EmptyView() }
+                            detail: L("其他设备经本机代理或网关联网后，将按地址列于此处")) { EmptyView() }
             }
             if let error { ErrorText(raw: error).padding(.leading, 32) }
             ForEach(devices) { device in
@@ -144,7 +144,7 @@ struct LANDevicesSection: View {
                         if device.open > 0 { StatusBadge(text: String(format: L("%lld 条连接"), device.open), tone: DS.ink2) }
                         Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.body).monospacedDigit().foregroundStyle(DS.ink2)
                         Menu {
-                            Section(L("这台设备的连接使用")) {
+                            Section(L("此设备的连接使用")) {
                                 ForEach(core.policyGroups.map(\.group), id: \.self) { group in
                                     Button(group) { route(device.address, to: group) }
                                 }
@@ -155,7 +155,7 @@ struct LANDevicesSection: View {
                             Button(L("拷贝地址")) { copy(device.address) }
                         } label: { Image(systemName: "arrow.triangle.branch") }
                             .glassMenu().disabled(busy || !core.canChangeProfile)
-                            .actionHelp("设备分流", detail: "为这台设备单独分流：在规则开头添加一条 SRC-IP 规则")
+                            .actionHelp("设备分流", detail: "为此设备单独分流：在规则开头添加一条 SRC-IP 规则")
                     }
                 }
             }

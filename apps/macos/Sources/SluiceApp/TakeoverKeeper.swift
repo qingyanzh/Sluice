@@ -151,11 +151,11 @@ struct RouteTakeoverEvent: Decodable, Equatable {
         let names = items.compactMap { name($0.processPath) ?? $0.interface }
         let who = names.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.joined(separator: L("、"))
         if items.allSatisfy(\.restored) {
-            return (L("\(who) 抢占了增强模式的路由，已改回"), L("流量继续经过 Sluice"), false)
+            return (L("\(who) 占用了增强模式的路由，已恢复"), L("流量继续经过 Sluice"), false)
         }
-        let hint = killSwitchOn ? L("断网保护阻止这部分流量直连；退出 \(who) 后恢复")
-            : L("这部分流量会经 \(who) 出去；退出 \(who) 后恢复，或开启断网保护")
-        return (L("\(who) 的路由比 Sluice 更具体，无法改回"), hint, true)
+        let hint = killSwitchOn ? L("断网保护已阻止这部分流量直连；退出 \(who) 后恢复")
+            : L("这部分流量将经 \(who) 发出；退出 \(who) 后恢复，或开启断网保护")
+        return (L("\(who) 的路由比 Sluice 更具体，无法恢复"), hint, true)
     }
 }
 

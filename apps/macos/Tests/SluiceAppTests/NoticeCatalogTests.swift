@@ -123,7 +123,7 @@ final class NoticeCatalogTests: XCTestCase {
             C.actionFailed("切换配置", raw: "配置文件已被移动"), C.apiListenMissing, C.coreMissing, C.coreStartTimeout(raw: nil),
             C.coreStopTimeout, C.coreStarted, C.coreStopped, C.coreExited(status: 9), C.coreAttached,
             C.proxyListening(http: "127.0.0.1:6252", socks: "127.0.0.1:6253"), C.networkChanged(.otherInterface), C.systemBusy,
-            C.tunnelDisconnected, C.recoveryRetrying(after: 30, raw: "x"), C.helperNeeded(title: "需要安装代理辅助程序", reason: "切换系统代理和增强模式需要它，安装时授权一次", raw: nil),
+            C.tunnelDisconnected, C.recoveryRetrying(after: 30, raw: "x"), C.helperNeeded(title: "需要安装代理辅助程序", reason: "切换系统代理和增强模式需要辅助程序，安装时需授权一次", raw: nil),
             C.helperRepairFailed(raw: "x"), C.proxyReclaimed(by: "微信", repeated: true), C.proxyReclaimFailed(by: "微信", raw: "x"),
             C.routesTaken(title: "增强模式的路由被占用", reason: nil, critical: false), C.networkOffline(.make(running: false, path: nil, connectivity: nil, link: false)), C.networkRestored(rechecking: true),
             C.subscriptionUpdated("测试", summary: "+3", leftOut: true), C.fileCopied("测试", subscription: "测试"),

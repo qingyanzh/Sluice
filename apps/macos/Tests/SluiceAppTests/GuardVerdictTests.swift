@@ -26,7 +26,7 @@ import XCTest
         }
         XCTAssertEqual(badge(.disconnected), "等待联网")
         XCTAssertEqual(badge(.captive), "需要网页认证")
-        XCTAssertEqual(badge(.internetDown), "外网不通")
+        XCTAssertEqual(badge(.internetDown), "外网不可达")
         // Not a network problem: the failed exit check is the guard's own result.
         XCTAssertEqual(badge(.exitFailed), "正在拦截")
         XCTAssertEqual(badge(.confirming(nil)), "正在拦截", "a verdict being confirmed is no network conclusion")
@@ -51,7 +51,7 @@ import XCTest
         func overall(_ c: NetworkVerdictPresentation.Conclusion) -> EgressGuardPresentation.Overall {
             EgressGuardPresentation.overall(settings, core: core, state: state, network: verdict(c))
         }
-        for (c, title) in [(NetworkVerdictPresentation.Conclusion.disconnected, "等待联网"), (.captive, "需要网页认证"), (.internetDown, "外网不通")] {
+        for (c, title) in [(NetworkVerdictPresentation.Conclusion.disconnected, "等待联网"), (.captive, "需要网页认证"), (.internetDown, "外网不可达")] {
             XCTAssertEqual(overall(c).title, title)
             XCTAssertEqual(overall(c).tone, DS.warn)
             XCTAssertTrue(overall(c).subline.hasPrefix("未验证的连接继续暂停"), overall(c).subline)

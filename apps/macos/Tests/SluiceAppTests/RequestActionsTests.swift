@@ -35,7 +35,7 @@ final class RequestActionsTests: XCTestCase {
         guard case .submenu("拷贝", let copies) = entries[0] else { return XCTFail("copy submenu first") }
         XCTAssertTrue(copies.contains(.action("主机名", enabled: true, .copy("api.example.com"))))
         XCTAssertTrue(copies.contains(.action("进程路径", enabled: true, .copy("/Applications/Safari.app/Contents/MacOS/Safari"))))
-        XCTAssertTrue(entries.contains(.action("只看此主机的请求", enabled: true, .filterHost("api.example.com"))))
+        XCTAssertTrue(entries.contains(.action("仅显示此主机的请求", enabled: true, .filterHost("api.example.com"))))
         guard let ruleMenu = entries.first(where: { if case .submenu("新建规则", _) = $0 { true } else { false } }),
               case .submenu(_, let children) = ruleMenu else { return XCTFail("one 新建规则 submenu") }
         let rules = children.compactMap { entry -> (String, [RequestMenuEntry])? in
@@ -178,7 +178,7 @@ final class HTTPExchangeTests: XCTestCase {
         var long = HTTPExchange(method: "PUT", url: "https://e.test/", requestHeaders: [], status: 200)
         long.requestBody = cut
         XCTAssertFalse(long.canReplay)
-        XCTAssertEqual(long.replayObstacle, "请求正文超过 32 KB，只记录了开头，无法原样重放")
+        XCTAssertEqual(long.replayObstacle, "请求正文超过 32 KB，仅记录前 32 KB，无法原样重放")
         XCTAssertTrue(long.curlCommand.contains("只记录了开头"))
         var empty = HTTPExchange(method: "DELETE", url: "https://e.test/1", requestHeaders: [], status: 204)
         empty.requestBody = HTTPExchange.Body(size: 0, data: Data())
@@ -188,7 +188,7 @@ final class HTTPExchangeTests: XCTestCase {
         var pending = HTTPExchange(method: "POST", url: "https://e.test/up", requestHeaders: [])
         pending.requestBody = HTTPExchange.Body(size: 0, data: Data())
         XCTAssertFalse(pending.canReplay)
-        XCTAssertEqual(pending.replayObstacle, "请求还没有完成，正文可能尚未全部上传")
+        XCTAssertEqual(pending.replayObstacle, "请求尚未完成，正文可能未完整上传")
     }
 
     func testRecentRequestsCarryTheirURLAndWhetherHTTPDetailsExist() throws {

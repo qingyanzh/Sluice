@@ -68,7 +68,7 @@ struct GroupConfigSheet: View {
     static func typeExplanation(_ type: String) -> String {
         switch type {
         case "select": "在策略页手动指定使用的成员"
-        case "url-test": "定时测速并使用延迟最低的成员，差距在容差内时不切换"
+        case "url-test": "定时测试延迟并使用延迟最低的成员，差值在容差内时不切换"
         case "fallback": "按顺序使用第一个可用的成员，适合主备线路"
         case "load-balance": "将连接分散到各成员，适合带宽相近的多条线路"
         case "smart": "综合延迟、失败记录与站点历史自动选择，可设优先级"
@@ -82,7 +82,7 @@ struct GroupConfigSheet: View {
     }
 
     private static let kinds: [(String, String, String)] = [
-        ("select", "手动选择", "checklist"), ("url-test", "自动测速", "speedometer"),
+        ("select", "手动选择", "checklist"), ("url-test", "最低延迟", "speedometer"),
         ("fallback", "故障转移", "list.number"), ("load-balance", "负载均衡", "scale.3d"),
         ("smart", "智能策略", "cpu"), ("subnet", "网络环境", "network"),
     ]
@@ -147,7 +147,7 @@ struct GroupConfigSheet: View {
     private var automaticParameters: some View {
         HStack(alignment: .top, spacing: 12) {
             // The hints are what the core uses when the field is left empty.
-            SheetField(label: "测速地址", prompt: "留空使用内核默认地址", text: $group.url)
+            SheetField(label: "延迟测试地址", prompt: "留空使用内核默认地址", text: $group.url)
             SheetField(label: "间隔（秒）", prompt: String(StructuredConfig.Group.defaultInterval), text: $group.interval).frame(width: 120)
             SheetField(label: "容差（毫秒）", prompt: String(StructuredConfig.Group.defaultTolerance), text: Binding(get: { group.parameter("tolerance") ?? "" },
                                                                                       set: { group.setTolerance($0) })).frame(width: 120)
@@ -160,7 +160,7 @@ struct GroupConfigSheet: View {
             SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
                 get: { group.parameter("policy-priority") ?? "" },
                 set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
-            Text("优先级用正数，较小的更优，可用正则匹配节点名").font(DS.footnote).foregroundStyle(DS.ink2)
+            Text("优先级为正数，数值越小越优先，可用正则匹配节点名称").font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 
@@ -221,7 +221,7 @@ struct GroupConfigSheet: View {
                     group.networkMappings = conditions
                 }.glassButton()
             }
-            Text("从上到下使用第一个命中的出口，没有匹配项或无法读取网络信息时使用默认出口，SSID/BSSID 支持 * 和 ?，TYPE 为 WIFI、WIRED 或 CELLULAR")
+            Text("自上而下使用第一个命中的出口，无匹配项或无法读取网络信息时使用默认出口，SSID/BSSID 支持 * 和 ?，TYPE 为 WIFI、WIRED 或 CELLULAR")
                 .font(DS.body).foregroundStyle(DS.ink2)
             // Ordered: the first that matches wins. Dragged like every reorderable list (`reorderRow`).
             ScrollView {
@@ -241,7 +241,7 @@ struct GroupConfigSheet: View {
                     }
                 }
             }.scrollBarRoom()
-            Text("系统可能要求定位权限才能提供 Wi-Fi 名称，读取不到的条件不会匹配，可用路由器地址或本地 IP 网段作为替代条件")
+            Text("系统可能要求定位权限以提供 Wi-Fi 名称，无法读取的条件不会匹配，可改用路由器地址或本地 IP 网段作为条件")
                 .font(DS.footnote).foregroundStyle(DS.ink3)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -277,7 +277,7 @@ struct GroupConfigSheet: View {
                 var conditions = group.networkMappings
                 conditions.remove(at: index)
                 group.networkMappings = conditions
-            } label: { Image(systemName: "minus") }.buttonStyle(RoundIconStyle()).actionHelp("移除条件", detail: "从当前策略组中移除这条筛选条件")
+            } label: { Image(systemName: "minus") }.buttonStyle(RoundIconStyle()).actionHelp("移除条件", detail: "从当前策略组中移除此筛选条件")
         }.padding(.vertical, 4)
     }
 
@@ -385,7 +385,7 @@ struct GroupConfigSheet: View {
             .overlay {
                 if visible.isEmpty && !loadingNodes {
                     // The glossary's empty-list form (第 8 节: “暂无…”).
-                    Text(search.isEmpty ? "这个来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
+                    Text(search.isEmpty ? "此来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -416,7 +416,7 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("成员").font(DS.heading)
-                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按顺序优先，可拖动排序") : L(PolicyGroupKind.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
+                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按列表顺序决定优先级，可拖动排序") : L(PolicyGroupKind.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
                     .inlineLink().disabled(group.members.isEmpty)
@@ -510,10 +510,10 @@ struct GroupConfigSheet: View {
             }
             Spacer(minLength: 6)
             if missing {
-                StatusBadge(text: "已失效", tone: Verdict.attention.color).appHelp("订阅更新后找不到这个节点，运行时会跳过")
+                StatusBadge(text: "已失效", tone: Verdict.attention.color).appHelp("订阅更新后此节点已不存在，运行时将跳过")
             }
             Button { remove(member) } label: { Image(systemName: "minus") }
-                .buttonStyle(RoundIconStyle()).actionHelp("移除", detail: "从当前策略组中移除这个成员")
+                .buttonStyle(RoundIconStyle()).actionHelp("移除", detail: "从当前策略组中移除此成员")
         }
         .padding(.vertical, 2)
     }
@@ -576,7 +576,7 @@ struct GroupConfigSheet: View {
             error = L("名称不能为空，也不能包含逗号或等号"); return
         }
         guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else {
-            error = L("这个类型不能用于策略组；链路节点在节点页管理"); return
+            error = L("此类型不能用于策略组；链路节点需在节点页管理"); return
         }
         guard group.isSubnet || !group.members.isEmpty || !group.sources.isEmpty else {
             error = "至少添加一个成员或订阅"; return
@@ -585,11 +585,11 @@ struct GroupConfigSheet: View {
               !group.members.contains(group.name), StructuredConfig.Group(line: group.serialised) == group else {
             error = "成员或参数包含无法保存的字符"; return
         }
-        if !group.interval.isEmpty, UInt64(group.interval) == nil { error = "间隔需要填写非负整数秒"; return }
-        if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差需要填写非负整数毫秒"; return }
+        if !group.interval.isEmpty, UInt64(group.interval) == nil { error = "间隔须为非负整数（秒）"; return }
+        if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差须为非负整数（毫秒）"; return }
         if let failure = group.strategyValidationError { error = failure; return }
         if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
-            error = L("智能策略只能包含代理节点，策略组和链路节点要移除"); return
+            error = L("智能策略仅能包含代理节点，请移除策略组和链路节点"); return
         }
         if !group.nodeFilter.isEmpty, (try? NSRegularExpression(pattern: group.nodeFilter)) == nil {
             error = "节点过滤不是有效的正则表达式"; return
@@ -617,7 +617,7 @@ private struct FlowChips: View {
                         Image(systemName: "link").font(DS.footnote)
                         Text("整个订阅 · \(item)").font(DS.footnote)
                         Button { remove(item) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除这个订阅来源")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除此订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
                     // A chip names what is included: text colour, not the accent (6.4).

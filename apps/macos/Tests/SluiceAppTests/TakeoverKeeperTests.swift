@@ -32,14 +32,14 @@ final class TakeoverKeeperTests: XCTestCase {
         let event = try JSONDecoder().decode(RouteTakeoverEvent.self, from: Data(json.utf8))
         let name = { (path: String?) in ProxyIntruder.name(path: path, running: []) }
         let restored = event.notice(name: name, killSwitchOn: true)
-        XCTAssertEqual(restored.title, "Surge 抢占了增强模式的路由，已改回")
+        XCTAssertEqual(restored.title, "Surge 占用了增强模式的路由，已恢复")
         XCTAssertFalse(restored.critical)
         let stuck = RouteTakeoverEvent(kind: "routes", items: [.init(net: "0.0.0.0/1", interface: "utun9", restored: false, pid: nil, processPath: nil)])
         let held = stuck.notice(name: name, killSwitchOn: true)
         XCTAssertTrue(held.critical)
-        XCTAssertEqual(held.title, "utun9 的路由比 Sluice 更具体，无法改回", "an unknown owner is named by its interface")
-        XCTAssertTrue(held.hint.contains("断网保护阻止"))
-        XCTAssertTrue(stuck.notice(name: name, killSwitchOn: false).hint.contains("会经 utun9 出去"), "without the kill switch it says traffic leaves there")
+        XCTAssertEqual(held.title, "utun9 的路由比 Sluice 更具体，无法恢复", "an unknown owner is named by its interface")
+        XCTAssertTrue(held.hint.contains("断网保护已阻止"))
+        XCTAssertTrue(stuck.notice(name: name, killSwitchOn: false).hint.contains("将经 utun9 发出"), "without the kill switch it says traffic leaves there")
     }
 
     /// 2026-11-25: easygpt-locale-helper had a PAC file enabled on top of the manual proxies.

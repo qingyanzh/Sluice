@@ -247,9 +247,16 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// reload; quit. Takeover state is represented by the two proxy switches.
     func menuWillOpen(_ menu: NSMenu) {
         menuIsTracking = true
+        // An open menu holds still (design-system.md 9.5, 2026-12-11): readings from background
+        // tests (started on opening, or on their own schedule) wait for the next opening, so text
+        // does not change under the pointer. Only a test started here, from the menu, updates it,
+        // through to its last result.
+        var userTesting = false
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if !self.core.testingNodes.isEmpty || !self.core.testingGroups.isEmpty { userTesting = true }
+                guard userTesting else { return }
                 let lookup = self.core.latencyLookup
                 self.measurementRefreshers.forEach { $0(lookup) }
                 self.sendMenuUpdate()
@@ -349,7 +356,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             tester.refreshResults = { [core] in refreshGlobal(core.latencyLookup) }
             measurementRefreshers.append(refreshGlobal)
         } else if state.mode == .rule {
-            menu.addItem(info("配置中没有策略组 · 可在「策略」页新建"))
+            menu.addItem(info("暂无策略组 · 可在「策略」页新建"))
         }
 
         menu.addItem(.separator())
@@ -357,7 +364,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let subscriptions = submenu(in: menu, title: "订阅")
         if !core.subscriptionNotices.isEmpty { (menu.items.last as? MenuRowItem)?.rowBadge = .newItems(core.subscriptionNotices.count) }
         if core.subscriptions.isEmpty {
-            subscriptions.addItem(info("尚未添加订阅"))
+            subscriptions.addItem(info("暂无订阅"))
         }
         for status in core.subscriptions {
             let used = status.used.map { DisplayFormat.bytes(unsigned: $0) }
@@ -503,8 +510,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// (2026-12-09), its colour giving the verdict when it is not normal; "超时" for a timeout,
     /// "—" before any reading.
     static func qualityValue(_ milliseconds: Int?) -> (text: String, color: NSColor) {
+        // The released 2.1.8's colours (2026-12-11): green, orange, red by the reading; grey before one.
         let reading = LatencyReading(milliseconds: milliseconds, inTable: true)
-        return (reading.text, reading.verdict.map { NSColor($0.color) } ?? .secondaryLabelColor)
+        return (reading.text, MenuPalette.latency(milliseconds))
     }
 
     /// Up to five processes with the highest current rate (both directions), keyed like every

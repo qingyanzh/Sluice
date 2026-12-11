@@ -32,14 +32,14 @@ struct ProxyServicePage: View {
                               detail: "浏览器、命令行和系统代理使用，支持 HTTPS 隧道", port: $httpPort)
                     listenRow(title: "SOCKS5 代理", icon: "arrow.left.arrow.right", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
-                    SettingsRow(icon: "terminal", title: L("控制 API"), detail: L("Sluice 应用经它切换策略、读取流量，只监听本机")) {
+                    SettingsRow(icon: "terminal", title: L("控制 API"), detail: L("Sluice 应用通过此接口切换策略、读取流量，仅监听本机")) {
                         Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeStrong).foregroundStyle(DS.ink2)
                             .textSelection(.enabled)
                     }
                 }
                 SettingsGroup(title: L("局域网共享")) {
                     SettingsRow(icon: "wifi", title: L("允许局域网设备连接"),
-                                detail: L("同一网络的手机、电脑、电视可以把本机设为代理")) {
+                                detail: L("同一网络中的手机、电脑、电视可将本机设为代理")) {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
@@ -47,10 +47,10 @@ struct ProxyServicePage: View {
                         })).labelsHidden().toggleStyle(.switch).tint(DS.accent)
                     }
                     if lan.allowLan {
-                        SettingsRow(icon: "network", title: L("连接地址"), detail: L("在其他设备的代理设置里填写")) {
+                        SettingsRow(icon: "network", title: L("连接地址"), detail: L("在其他设备的代理设置中填写")) {
                             VStack(alignment: .trailing, spacing: 8) {
                                 if addresses.isEmpty {
-                                    Text("没有局域网地址").font(DS.body).foregroundStyle(DS.ink3)
+                                    Text("无局域网地址").font(DS.body).foregroundStyle(DS.ink3)
                                 }
                                 ForEach(addresses, id: \.self) { address in
                                     HStack(spacing: 8) {
@@ -63,18 +63,18 @@ struct ProxyServicePage: View {
                                 }
                             }
                         }
-                        SettingsRow(icon: "key", title: L("认证"), detail: L("留空则不需要认证，本机连接始终无需认证")) {
+                        SettingsRow(icon: "key", title: L("认证"), detail: L("留空则无需认证，本机连接始终无需认证")) {
                             HStack(spacing: 8) {
                                 TextField(L("用户名"), text: $lan.user).textFieldStyle(.sheet).frame(width: 130)
                                 SecureField(L("密码"), text: $lan.password).textFieldStyle(.sheet).frame(width: 130)
                             }
                         }
                         SettingsRow(icon: "checklist", title: L("允许的地址"),
-                                    detail: L("留空时只接受私有地址（10/8、172.16/12、192.168/16、100.64/10），拒绝公网")) {
+                                    detail: L("留空时仅接受私有地址（10/8、172.16/12、192.168/16、100.64/10），拒绝公网地址")) {
                             TextField("192.168.1.0/24, 10.0.0.0/8", text: $lan.allowedIPs).textFieldStyle(.sheet).frame(width: 268)
                         }
                         SettingsRow(icon: "point.3.connected.trianglepath.dotted", title: L("网关模式"),
-                                    detail: L("其他设备把路由器和 DNS 设为本机地址即可，需要由辅助程序接管的增强模式")) {
+                                    detail: L("其他设备将路由器和 DNS 设为本机地址，需开启增强模式")) {
                             Toggle(L("网关模式"), isOn: Binding(get: { lan.gatewayMode }, set: { lan.gatewayMode = $0; save() }))
                                 .labelsHidden().toggleStyle(.switch).tint(DS.accent)
                         }
@@ -92,7 +92,7 @@ struct ProxyServicePage: View {
                         }
                     }
                 } footer: {
-                    Text(String(format: L("这些设置属于配置「%@」，切换配置时一起切换"), profileName))
+                    Text(String(format: L("这些设置属于配置「%@」，切换配置时随之切换"), profileName))
                 }
         }
         .formStyle(.grouped)
@@ -124,7 +124,7 @@ struct ProxyServicePage: View {
             Image(systemName: lan.allowLan ? "wifi" : "laptopcomputer").font(DS.heading)
                 .foregroundStyle(on ? Verdict.ok.color : DS.ink3).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(on ? (lan.allowLan ? L("本机与局域网设备可以连接") : L("只接受本机连接")) : L("代理服务未运行"))
+                Text(on ? (lan.allowLan ? L("允许本机与局域网设备连接") : L("仅允许本机连接")) : L("代理服务未运行"))
                     .font(DS.heading)
                 Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
@@ -176,7 +176,7 @@ struct ProxyServicePage: View {
 
     private var portProblem: String? {
         for (text, listen) in [(httpPort, core.summary.httpListen), (socksPort, core.summary.socksListen)] where listen != nil {
-            guard let value = Int(text), (1...65535).contains(value) else { return L("端口应为 1–65535 的数字") }
+            guard let value = Int(text), (1...65535).contains(value) else { return L("端口须为 1–65535 的数字") }
         }
         if !httpPort.isEmpty, httpPort == socksPort { return L("HTTP 与 SOCKS5 不能使用同一个端口") }
         return nil
@@ -208,12 +208,12 @@ struct ProxyServicePage: View {
 extension Core {
     /// Writes the LAN keys and any changed listen addresses in one save of the current profile.
     func saveProxyService(_ settings: LanSettings, listens: [(String, String)]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         if let problem = settings.problem { return problem }
         let text = readConfig()
         var updated = settings.writing(into: text)
         for (key, value) in listens { updated = ConfigText.setGeneral(key, value, in: updated) }
         guard updated != text else { return nil }
-        return Core.explain(await saveConfig(updated, expected: text), as: "代理服务设置没有保存，配置没有改动")
+        return Core.explain(await saveConfig(updated, expected: text), as: "代理服务设置未保存，配置未修改")
     }
 }

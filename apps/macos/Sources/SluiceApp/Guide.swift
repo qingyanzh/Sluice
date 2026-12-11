@@ -24,17 +24,17 @@ struct GuideStep: Identifiable, Equatable {
         let basics = GettingStartedStep.current(core, customChosen: customChosen)
         func done(_ id: GettingStartedStep.ID) -> Bool { basics.first { $0.id == id }?.done ?? false }
         return [
-            .init(id: .nodes, title: "添加节点", why: "节点是流量出去的地方：机场的订阅一次导入一批，也可以粘贴单个节点",
-                  how: ["在节点页点右上角的“添加”", "选“添加订阅…”，粘贴机场提供的订阅地址", "或选“添加节点…”，粘贴单个节点的分享链接"],
+            .init(id: .nodes, title: "添加节点", why: "节点是流量的出口：可通过订阅批量导入，或粘贴单个节点",
+                  how: ["在节点页点按右上角的“添加”", "选择“添加订阅…”，粘贴服务商提供的订阅地址", "或选择“添加节点…”，粘贴单个节点的分享链接"],
                   done: done(.nodes)),
-            .init(id: .routing, title: "选择分流方式", why: "决定哪些流量走节点、哪些直连",
-                  how: ["智能配置：规则由 Sluice 按模板维护，适合大多数人", "自己写规则：在规则页逐条添加，适合已有规则的用户"],
+            .init(id: .routing, title: "选择分流方式", why: "决定哪些流量经代理、哪些直连",
+                  how: ["智能配置：规则由 Sluice 按模板维护，适合大多数用户", "自定义规则：在规则页逐条添加，适合已有规则的用户"],
                   done: done(.routing)),
-            .init(id: .proxy, title: "开启系统代理", why: "让浏览器和大多数应用经过 Sluice",
-                  how: ["点主窗口右上角的“系统代理”", "第一次开启时，在系统设置中批准 Sluice 的辅助程序"],
+            .init(id: .proxy, title: "开启系统代理", why: "使浏览器和大多数应用经过 Sluice",
+                  how: ["点按主窗口右上角的“系统代理”", "首次开启时，在系统设置中批准 Sluice 的辅助程序"],
                   done: done(.proxy)),
-            .init(id: .guarding, title: "设置出口守护", why: "让指定服务（如 ChatGPT）只从允许的出口 IP 访问，出口不符时拦截",
-                  how: ["在出口守护页点“添加守护”，选择要保护的服务", "填写允许的出口 IP", "同时开启增强模式，不读取系统代理的程序也会受守护"],
+            .init(id: .guarding, title: "设置出口守护", why: "使指定服务（如 ChatGPT）仅经允许的出口 IP 访问，出口不符时拦截",
+                  how: ["在出口守护页点按“添加守护”，选择要守护的服务", "填写允许的出口 IP", "同时开启增强模式后，不读取系统代理的程序也将受守护"],
                   done: !core.guardSettings.entries.isEmpty, optional: true),
         ]
     }
@@ -132,15 +132,15 @@ struct GuideWindow: View {
     @ViewBuilder private func actions(_ step: GuideStep) -> some View {
         switch step.id {
         case .nodes:
-            Button("带我去") { go(.nodes, focus: .addNodes) }.glassButton(prominent: !step.done)
+            Button("前往") { go(.nodes, focus: .addNodes) }.glassButton(prominent: !step.done)
         case .routing:
-            Button("自己写规则") { customChosen = true; go(.rule, focus: .addRule) }.glassButton()
+            Button("自定义规则") { customChosen = true; go(.rule, focus: .addRule) }.glassButton()
             Button("新建智能配置") { go(.activity, focus: nil); core.requestedProfileSheet = .create }.glassButton(prominent: !step.done)
                 .disabled(!core.canChangeProfile)
         case .proxy:
-            Button("带我去") { go(.activity, focus: .systemProxy) }.glassButton(prominent: !step.done)
+            Button("前往") { go(.activity, focus: .systemProxy) }.glassButton(prominent: !step.done)
         case .guarding:
-            Button("带我去") { go(.egressGuard, focus: .addGuard) }.glassButton(prominent: !step.done)
+            Button("前往") { go(.egressGuard, focus: .addGuard) }.glassButton(prominent: !step.done)
         }
     }
 

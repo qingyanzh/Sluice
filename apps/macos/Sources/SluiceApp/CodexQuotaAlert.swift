@@ -93,7 +93,7 @@ enum CodexQuotaAdvisor {
         guard manager.installed, manager.enabled, !manager.busy, let snapshot = manager.snapshot,
               CodexAccountSwitching.canSwitch(to: id, in: snapshot) else { return }
         guard confirmDesktopSwitch(to: CodexQuotaAdvisor.label(id, in: snapshot),
-                                   message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件") else { return }
+                                   message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
         Task { await manager.perform(CodexExtensionRequest(.activate, accountID: id)) }
     }
 }

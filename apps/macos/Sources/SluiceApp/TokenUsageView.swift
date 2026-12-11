@@ -231,7 +231,7 @@ struct TokenUsageSection: View {
                 Text(verbatim: percent(counts.cacheRead, of: prompt)).monospacedDigit()
             } label: {
                 Text("缓存命中")
-                Text("读缓存占全部输入的比例，越高越省")
+                Text("读缓存占全部输入的比例，比例越高成本越低")
             }
         }
     }

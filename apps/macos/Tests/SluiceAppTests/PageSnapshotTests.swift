@@ -178,7 +178,7 @@ final class PageSnapshotTests: XCTestCase {
             // The other pages' notice card (出口守护 and the rest), still their own surface.
             ("notice-cards", AnyView(VStack(alignment: .leading, spacing: 12) {
                 Notice(tone: DS.warn, icon: "exclamationmark.shield", title: "出口守护部分生效",
-                       detail: "未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现") {
+                       detail: "未开启增强模式：不读取系统代理的程序将绕过守护，仅能事后检测") {
                     Button("开启增强模式") {}.glassButton(prominent: true)
                 }
             }.padding(24).frame(width: 860, alignment: .leading))),
@@ -214,7 +214,7 @@ final class PageSnapshotTests: XCTestCase {
             ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("add-node", AnyView(AddNodeSheet())),
-            ("node-detail", AnyView(NodeDetailSheet(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy"), latency: 128))),
+            ("node-detail", AnyView(NodeDetailSheet(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy")).onAppear { core.nodeLatencies["香港 01"] = 128 })),
             ("add-external-node", AnyView(ExternalNodeSheet(node: ExternalNode(name: "我的工具", exec: "/usr/local/bin/tool", args: "-c /Users/me/tool.json", port: 7890)))),
             ("group-new", AnyView(GroupConfigSheet(group: StructuredConfig.Group(), isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("group-editor-members", AnyView(GroupConfigSheet(group: { var group = StructuredConfig.Group(); group.name = "Proxy"; group.type = "select"
@@ -232,7 +232,7 @@ final class PageSnapshotTests: XCTestCase {
             ("guard-protocols-narrow", AnyView(Self.guardProtocols(width: 300))),
             ("guard-protocols-legacy", AnyView(GuardProtocolSummary(mode: .block,
                 nodes: [GuardStatus.Node(node: "旧版内核", state: "verified", allowed: true, ips: ["203.0.113.9"], checkedMs: nil, error: nil)],
-                ech: L("运行后显示内核的 ECH 策略")).frame(width: 380).padding(20))),
+                ech: L("内核运行后显示 ECH 策略")).frame(width: 380).padding(20))),
             ("guard-quic", AnyView(EgressGuardEditor(entry: Self.quicEntry(), isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
@@ -443,7 +443,7 @@ final class PageSnapshotTests: XCTestCase {
                 }
             }
             Section {
-                FormNotice(verdict: .neutral, icon: "person.crop.circle", title: "请在 Claude 完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
+                FormNotice(verdict: .neutral, icon: "person.crop.circle", title: "请在 Claude 中完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
                     Button("取消等待") {}
                 }
             }

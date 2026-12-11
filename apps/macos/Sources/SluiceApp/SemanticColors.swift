@@ -83,18 +83,29 @@ struct OnSelection {
     }
 }
 
-extension View {
-    /// `foregroundStyle` that gives way to the system's selected-row colour.
-    func cellForeground(_ color: Color, soft: Bool = false) -> some View { modifier(CellForeground(color: color, soft: soft)) }
+/// A colour that gives way to the system's selected-row text colour (design-system.md 6.4,
+/// 2026-12-11). Resolved where it is drawn, so a row's text turns with the selection wherever it
+/// sits: nothing in a cell has to remember to ask.
+struct SelectionInk: ShapeStyle {
+    let base: Color
+    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+        (environment.backgroundProminence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : base).resolve(in: environment)
+    }
 }
 
-private struct CellForeground: ViewModifier {
-    let color: Color
-    let soft: Bool
-    @Environment(\.backgroundProminence) private var prominence
-    func body(content: Content) -> some View {
-        content.foregroundStyle(soft ? OnSelection.soft(color, prominence) : OnSelection.ink(color, prominence))
-    }
+// Every colour this app gives text or a symbol goes through `SelectionInk`: these overloads take a
+// plain `Color` before SwiftUI's generic `foregroundStyle`, so the selected-row colour is the
+// default and no page can miss it (the opt-in `cellForeground` was missed page after page).
+// Hierarchical styles (`.secondary`) are not touched; they stay dark inside a `Table` cell, so
+// views use the `DS.ink` tokens (6.2).
+extension View {
+    func foregroundStyle(_ color: Color) -> some View { foregroundStyle(SelectionInk(base: color)) }
+    /// The same, kept for the call sites that named it.
+    func cellForeground(_ color: Color, soft: Bool = false) -> some View { foregroundStyle(SelectionInk(base: color)) }
+}
+
+extension Text {
+    func foregroundStyle(_ color: Color) -> Text { foregroundStyle(SelectionInk(base: color)) }
 }
 
 extension View {

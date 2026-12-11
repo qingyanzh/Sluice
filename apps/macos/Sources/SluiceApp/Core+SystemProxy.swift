@@ -179,7 +179,7 @@ extension Core {
             return
         }
         if isActive, state == .running, pendingTakeover == nil {
-            appendLog(level: "APP", message: "系统已唤醒，代理一直保持接管")
+            appendLog(level: "APP", message: "系统已唤醒，代理持续接管")
             resumeAfterWake = nil
             // Bound to this recovery: a user action meanwhile (turning the proxy off, a mode
             // switch) starts a new one, and this check must then change nothing.
@@ -221,7 +221,7 @@ extension Core {
                 // Something replaced the system proxy while asleep. The core came through sleep
                 // and is fine: point macOS at it again instead of restarting it (a restart drops
                 // every connection, lifts and re-applies the kill switch and resets the guard).
-                appendLog(level: "APP", message: "唤醒后系统代理已不是 Sluice，重新设置系统代理，内核继续运行")
+                appendLog(level: "APP", message: "唤醒后系统代理已不指向 Sluice，已重新设置，内核继续运行")
                 do {
                     try await HelperClient.ensureReady()
                     guard networkRecoveryID == recovery, !systemSleeping else { return }

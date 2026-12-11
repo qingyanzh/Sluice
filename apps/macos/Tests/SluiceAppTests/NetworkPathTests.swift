@@ -99,7 +99,7 @@ final class NetworkPathTests: XCTestCase {
             (.init(layer: nil, state: .ok), "网络正常", .normal, false, nil),
             (.init(layer: .link, state: .failed), "网络已断开", .waiting, true, "等待联网"),
             (.init(layer: .captive, state: .failed), "需要网页认证", .waiting, true, "需要网页认证"),
-            (.init(layer: .internet, state: .failed), "外网不通", .waiting, true, "外网不通"),
+            (.init(layer: .internet, state: .failed), "外网不可达", .waiting, true, "外网不可达"),
             (.init(layer: .exit, state: .failed), "出口异常", .exitProblem, false, nil),
             (.init(layer: .internet, state: .unknown), "正在确认联网", .confirming, false, nil),
         ]
@@ -112,14 +112,14 @@ final class NetworkPathTests: XCTestCase {
             XCTAssertEqual(shown.origin, .core)
             XCTAssertEqual(shown.evidence.count, 4, "every layer is shown as evidence")
         }
-        XCTAssertEqual(show(.init(layer: nil, state: .ok)).basis, "已联网，没有待处理的问题")
+        XCTAssertEqual(show(.init(layer: nil, state: .ok)).basis, "已联网，无待处理的问题")
         let exit = show(.init(layer: .exit, state: .failed), code: .timeout, node: "HK 01")
         XCTAssertEqual(exit.basis, "节点 HK 01 连接超时")
         XCTAssertEqual(exit.basisHelp, "出口层 · 经出口的连接")
         let internet = show(.init(layer: .internet, state: .failed), code: .internetSilent)
         XCTAssertEqual(internet.basis, "公网探测无响应")
         XCTAssertEqual(internet.basisHelp, "外网层 · Sluice 的连接")
-        XCTAssertNotEqual(internet.basis, "已联网，没有待处理的问题", "“已联网” only when every layer is fine")
+        XCTAssertNotEqual(internet.basis, "已联网，无待处理的问题", "“已联网” only when every layer is fine")
     }
 
     /// 9.4 “依据用语”: every code the core sends (resources/network-path.txt) has its sentence for
@@ -173,7 +173,7 @@ final class NetworkPathTests: XCTestCase {
                                                      connectivity: .init(state: "online", generation: 2, settled: true), link: false)
         XCTAssertEqual(legacy.conclusion, .linkConnected, "an old core's online is the link only, never “网络正常”")
         XCTAssertEqual(legacy.origin, .legacyCore)
-        XCTAssertEqual(legacy.basis, "内核版本较旧，只报告链路")
+        XCTAssertEqual(legacy.basis, "内核版本较旧，仅报告链路层")
         XCTAssertEqual(NetworkVerdictPresentation.make(running: true, path: nil, connectivity: .init(state: "offline", generation: 2, settled: false),
                                                        link: true).conclusion, .disconnected)
         let silent = NetworkVerdictPresentation.make(running: true, path: nil, connectivity: nil, link: true)
@@ -228,7 +228,7 @@ final class NetworkPathTests: XCTestCase {
         let down: [(Path.Verdict, Path.Code?, String, String)] = [
             (.init(layer: .link, state: .failed), .noRouter, "网络已断开", "未连接到路由器（无默认网关）"),
             (.init(layer: .captive, state: .failed), .captiveRedirect, "需要网页认证", "联网检测被重定向至登录页"),
-            (.init(layer: .internet, state: .failed), .internetSilent, "外网不通", "公网探测无响应"),
+            (.init(layer: .internet, state: .failed), .internetSilent, "外网不可达", "公网探测无响应"),
         ]
         for (verdict, code, title, basis) in down {
             try await withCore { core, _ in
@@ -276,7 +276,7 @@ final class NetworkPathTests: XCTestCase {
             }
             XCTAssertEqual(core.networkVerdict.conclusion, .internetDown)
             let lost = await notices(core)
-            XCTAssertEqual(lost, [L("外网不通")])
+            XCTAssertEqual(lost, [L("外网不可达")])
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(5, verdict: .init(layer: nil, state: .ok)))
             let back = await notices(core)
             XCTAssertEqual(back, [L("网络已恢复")])
@@ -349,7 +349,7 @@ final class NetworkPathTests: XCTestCase {
             core.previewState(.running)
             core.receiveCoreNetwork(connectivity: nil, path: Self.path(2, verdict: .init(layer: .internet, state: .failed), code: .internetSilent))
             let lost = await notices(core)
-            XCTAssertEqual(lost, [L("外网不通")])
+            XCTAssertEqual(lost, [L("外网不可达")])
             core.previewState(.stopped)
             core.coreLeftRunning()
             XCTAssertNil(core.corePath)

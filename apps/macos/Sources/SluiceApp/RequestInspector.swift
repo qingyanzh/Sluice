@@ -106,7 +106,7 @@ struct RuleReading: Equatable {
         }
         switch type {
         case "FINAL", "MATCH":
-            title = L("最终规则"); detail = joined(L("没有其他规则命中"), place)
+            title = L("最终规则"); detail = joined(L("无其他规则命中"), place)
         case "GEOIP-DAT":
             // "<source>|<country>": the database is a rule set; the country is what matched.
             let (source, tag) = Self.splitOption(value)
@@ -215,7 +215,7 @@ struct RequestInspector: View {
             guard let id = row.httpID else { return }
             await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
                                           keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
-                                          failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留这个请求的 HTTP 详情") : $0.localizedDescription })
+                                          failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留此请求的 HTTP 详情") : $0.localizedDescription })
         }
         .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {
             guard !core.reloading else { return }
@@ -260,7 +260,7 @@ struct RequestInspector: View {
         case .refused: (L("已拒绝"), nil)
         case .failed: (L("连接失败"), .problem)
         case .httpError(let status): ("HTTP \(status)", .attention)
-        case .open: (L("进行中"), nil)
+        case .open: (L("正在进行"), nil)
         case .done: (L("已完成"), nil)
         }
         // One text, so a narrow inspector wraps it after a whole part instead of cutting each part.
@@ -293,7 +293,7 @@ struct RequestInspector: View {
         for group in decision.groups {
             let gone = group.type.isEmpty
             let kind = gone ? L("已不在当前配置中") : L(PolicyGroupKind.label(group.type))
-            let detail = group.nowSelected.map { String(format: L("%@ · 现在选 %@"), kind, subscriptionShortLabel($0)) } ?? kind
+            let detail = group.nowSelected.map { String(format: L("%@ · 当前选择 %@"), kind, subscriptionShortLabel($0)) } ?? kind
             var step = RouteStep(label: L("策略组"), value: subscriptionNodeLabel(group.name), detail: detail,
                                  icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention, 6.4).
@@ -312,12 +312,12 @@ struct RequestInspector: View {
         case .direct:
             steps.append(RouteStep(label: L("出站"), value: L("直接连接"), icon: "arrow.right"))
         case .reject:
-            steps.append(RouteStep(label: L("出站"), value: L("拒绝"), detail: L("没有建立连接"), icon: "nosign"))
+            steps.append(RouteStep(label: L("出站"), value: L("拒绝"), detail: L("未建立连接"), icon: "nosign"))
         }
         if decision.ending != .reject {
             steps.append(RouteStep(label: decision.ending == .direct ? L("目标服务器") : L("节点服务器"),
                                    value: decision.server ?? "—",
-                                   detail: decision.server == nil ? (row.id.hasPrefix("active:") ? L("在“最近”里可看到") : nil) : decision.place,
+                                   detail: decision.server == nil ? (row.id.hasPrefix("active:") ? L("可在“最近”中查看") : nil) : decision.place,
                                    icon: "mappin.and.ellipse"))
         }
         return VStack(alignment: .leading, spacing: 8) {
@@ -345,13 +345,13 @@ struct RequestInspector: View {
                 if !rules.isEmpty {
                     Menu { RequestMenuItems(entries: rules) { core.perform($0) } } label: { Text(L(AppCommand.newRuleFromRequest.title)) }
                         .glassMenu().fixedSize()
-                        .appHelp(L("用这个请求的域名、IP、端口或应用新建规则，排在规则开头"))
+                        .appHelp(L("以此请求的域名、IP、端口或应用新建规则，添加到规则开头"))
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
                     ContextCommands([.separator, .command(.copyCurl), .command(.replay)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
-                    .roundMenu().actionHelp("更多", detail: "复制、筛选、路由追踪、解密与出口守护")
+                    .roundMenu().actionHelp("更多", detail: "拷贝、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)
             }
             if let replayNote { Text(replayNote).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2) }
@@ -477,7 +477,7 @@ struct RequestInspector: View {
             Divider()
             section("备注") {
                 if row.notes.isEmpty {
-                    Text(L(row.id.hasPrefix("active:") ? "活动连接只显示流量，切到“最近请求”可看到这条连接的处理过程" : "这个内核没有记录处理过程"))
+                    Text(L(row.id.hasPrefix("active:") ? "活动连接仅显示流量，切换到“最近请求”可查看此连接的处理过程" : "此内核未记录处理过程"))
                         .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(row.notes.indices, id: \.self) { i in
@@ -514,7 +514,7 @@ struct RequestInspector: View {
 
     @ViewBuilder private var http: some View {
         if row.httpID == nil {
-            Text(L("只有明文 HTTP 或经 MITM 解密的请求才有 HTTP 详情"))
+            Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情"))
                 .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
         } else if let exchange {
             VStack(alignment: .leading, spacing: 16) {
@@ -556,13 +556,13 @@ struct RequestInspector: View {
                     if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.glassButton() }
                 }.controlSize(.small).padding(.top, 4)
             } else {
-                Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码这种格式"), body.encoding ?? "") : L("不是文本内容，无法显示"))
+                Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码此格式"), body.encoding ?? "") : L("非文本内容，无法显示"))
                     .font(DS.body).foregroundStyle(DS.ink3)
             }
-            Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，只记录了开头 32 KB") : ""))
+            Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，仅记录前 32 KB") : ""))
                 .font(DS.footnote).foregroundStyle(DS.ink3)
         } else {
-            Text(L("没有正文")).font(DS.body).foregroundStyle(DS.ink3)
+            Text(L("无正文")).font(DS.body).foregroundStyle(DS.ink3)
         }
     }
 

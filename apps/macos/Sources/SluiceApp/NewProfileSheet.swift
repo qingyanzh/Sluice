@@ -88,7 +88,7 @@ struct NewProfileSheet: View {
                     Picker(L("规则起点"), selection: $copyRules) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("空白"))
-                            Text(L("仅含使用全部节点的“默认出口”，规则自行添加"))
+                            Text(L("仅含使用全部节点的“默认出口”，规则需自行添加"))
                                 .font(DS.footnote).foregroundStyle(DS.ink2)
                         }.tag(false)
                         VStack(alignment: .leading, spacing: 2) {
@@ -130,7 +130,7 @@ struct NewProfileSheet: View {
 
     private var rulesNote: String {
         mode == .smart ? "AI、流媒体、Telegram 等服务各有独立的策略组。可随时在配置菜单中取消托管，转为自定义配置"
-            : "空白和复制的规则都属于这份配置，在“规则”和“策略”页编辑"
+            : "空白规则和复制的规则均属于此配置，可在“规则”和“策略”页编辑"
     }
 
     private func submit() {
@@ -218,8 +218,8 @@ struct ProfileNodeScopeSection: View {
         let sources = ProfileNodeChoice.sources(catalog: catalog)
         let extras = choice.nodes.filter { id in !catalog.contains { $0.id == id && choice.subscriptions.contains($0.source) } }.count
         FormSection("使用节点", note: choice.everything
-                    ? "以后添加的订阅和节点会自动加入"
-                    : "所选订阅日后新增的节点会自动加入，单独挑选的节点则不会") {
+                    ? "之后添加的订阅和节点将自动加入"
+                    : "所选订阅之后新增的节点将自动加入；单独选择的节点保持固定") {
             Picker(L("使用节点"), selection: $choice.everything) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("全部节点"))
@@ -229,14 +229,14 @@ struct ProfileNodeScopeSection: View {
                 }.tag(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("指定订阅或节点"))
-                    Text(choice.everything ? L("只让这份配置用其中一部分")
+                    Text(choice.everything ? L("此配置仅使用其中部分节点")
                          : String(format: L("已选 %lld 个节点"), choice.count(catalog: catalog, library: library)))
                         .font(DS.footnote).foregroundStyle(DS.ink2)
                 }.tag(false)
             }
             .pickerStyle(.radioGroup).labelsHidden().padding(12)
             HStack {
-                Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("挑选单个节点…")) {
+                Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("选择单个节点…")) {
                     choice.everything = false; picking = true
                 }
                 .glassButton()
@@ -284,7 +284,7 @@ private struct SingleNodePicker: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(icon: "checklist", title: "挑选节点", detail: "勾选的节点固定按服务器识别，节点改名后仍然有效")
+            SheetHeader(icon: "checklist", title: "选择节点", detail: "勾选的节点固定按服务器识别，节点改名后仍然有效")
                 .frame(maxWidth: .infinity, alignment: .leading).padding(DS.sheetInset)
             NodeChecklist(catalog: catalog, selected: $picked, prompt: "搜索节点")
             SheetFooter(error: nil, primary: "完成", enabled: true, cancel: { dismiss() }) {

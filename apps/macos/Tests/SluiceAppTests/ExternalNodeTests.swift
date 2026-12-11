@@ -33,6 +33,6 @@ final class ExternalNodeTests: XCTestCase {
     }
 
     func testPastingOnePointsToItsForm() {
-        XCTAssertEqual(SkippedNode.explain(SkippedNode.externalKey), "外部程序节点只能在“添加节点 → 外部程序”里添加")
+        XCTAssertEqual(SkippedNode.explain(SkippedNode.externalKey), "外部程序节点仅能在“添加节点 → 外部程序”中添加")
     }
 }

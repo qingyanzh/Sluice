@@ -103,7 +103,7 @@ struct ActivityColumns: View {
         let takeover = core.takeoverDescription
         // Not taken over: the conclusion already says so; no takeover reading.
         let shown = takeover.on || takeover.problem != nil
-        let coverage: String = takeover.problem ?? (core.displayedEnhancedModeOn ? L("全部流量经 Sluice") : L("只接管读取系统代理的应用"))
+        let coverage: String = takeover.problem ?? (core.displayedEnhancedModeOn ? L("全部流量经 Sluice") : L("仅接管读取系统代理的应用"))
         // REJECT is a policy action, not traffic that leaves: counted as the exit flow counts.
         let leaving = connections.filter { $0.outbound != "REJECT" }
         let rates = inspection.model.rates.values

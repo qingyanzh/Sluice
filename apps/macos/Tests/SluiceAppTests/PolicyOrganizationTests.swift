@@ -46,7 +46,7 @@ final class PolicyOrganizationTests: XCTestCase {
         XCTAssertEqual(model.sections(filter: "A / Main").first?.id, "source:A")
         XCTAssertEqual(model.usageText(of: "Proxy"), "默认出口")
         XCTAssertEqual(model.usageText(of: "Auto"), "1 条规则、1 个策略组使用")
-        XCTAssertEqual(model.usageText(of: "Unused"), "没有规则或策略组使用")
+        XCTAssertEqual(model.usageText(of: "Unused"), "未被规则或策略组使用")
         XCTAssertTrue(model.isDefault("Proxy"))
         XCTAssertTrue(model.isUnused("Unused"))
         XCTAssertFalse(model.isUnused("Auto"))

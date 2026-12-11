@@ -45,7 +45,7 @@ extension ClaudeUsage {
         switch response.statusCode {
         case 200: break
         case 401: throw Failure.expired
-        case 403: throw Failure(message: "Claude 拒绝查询额度，请在 Claude Code 重新登录")
+        case 403: throw Failure(message: "Claude 拒绝查询额度，请在 Claude Code 中重新登录")
         case 429: throw Failure(message: "查询过于频繁，请稍后重试")
         default: throw Failure.invalidResponse
         }

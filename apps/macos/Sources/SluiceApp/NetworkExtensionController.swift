@@ -63,7 +63,7 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
             catch { continuation.resume(throwing: error) }
         }
         guard reply.map({ String(decoding: $0, as: UTF8.self) }) == "ok" else {
-            throw APIError(message: "Network Extension 没有确认新的配置路径")
+            throw APIError(message: "Network Extension 未确认新的配置路径")
         }
     }
 

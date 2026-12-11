@@ -107,14 +107,14 @@ struct PolicyOrganization {
     }
 
     /// Who uses the group, as a sentence: "默认出口，另有 2 条规则、1 个策略组使用",
-    /// "1 条规则、1 个策略组使用", "没有规则或策略组使用".
+    /// "1 条规则、1 个策略组使用", "未被规则或策略组使用".
     func usageText(of name: String) -> String {
         let rules = ruleReferences(to: name).filter { !$0.isFinal }.count
         let parents = parentReferences(to: name).count
         let users = [rules > 0 ? Localization.count("%lld 条规则", rules) : nil,
                      parents > 0 ? Localization.count("%lld 个策略组", parents) : nil].compactMap { $0 }.joined(separator: L("、"))
         if isDefault(name) { return users.isEmpty ? L("默认出口") : String(format: L("默认出口，另有 %@使用"), users) }
-        return users.isEmpty ? L("没有规则或策略组使用") : String(format: L("%@使用"), users)
+        return users.isEmpty ? L("未被规则或策略组使用") : String(format: L("%@使用"), users)
     }
 
     // MARK: Chain
@@ -205,10 +205,10 @@ enum PolicyChanges {
     static func associate(_ name: String, usage: PolicyGroupUse, in text: String) throws -> String {
         let value = usage.value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !value.contains(where: { $0.isNewline || ",\r\n".contains($0) }), ruleTypes.contains(usage.ruleType) else {
-            throw APIError(message: "请填写有效的规则值")
+            throw APIError(message: "规则值无效")
         }
         if usage.ruleType != "PROCESS-NAME", value.contains(where: { "/: #".contains($0) }) {
-            throw APIError(message: "请填写域名，如 example.com")
+            throw APIError(message: "填写域名，如 example.com")
         }
         var rule = StructuredConfig.Rule()
         rule.type = usage.ruleType; rule.value = value; rule.policy = name
@@ -255,12 +255,12 @@ enum PolicyChanges {
     static func removalBlocker(_ name: String, in text: String) -> String? {
         let document = StructuredConfig(text)
         let rules = document.rules.filter { $0.value.policy == name }.count
-        if rules > 0 { return String(format: L("%lld 条规则使用它"), rules) }
+        if rules > 0 { return String(format: L("%lld 条规则使用此项"), rules) }
         let parents = document.groups.filter { $0.value.name != name && $0.value.members.contains(name) }.map(\.value.name)
-        if !parents.isEmpty { return String(format: L("策略组「%@」包含它"), parents.joined(separator: L("、"))) }
+        if !parents.isEmpty { return String(format: L("策略组「%@」包含此项"), parents.joined(separator: L("、"))) }
         let guards = EgressGuardSettings(text).entries.filter { $0.policy == name || $0.nodes.contains(name) }.map(\.name)
-        if !guards.isEmpty { return String(format: L("出口守护「%@」使用它"), guards.joined(separator: L("、"))) }
-        if dnsRuleOutbounds(in: text).contains(name) { return L("DNS 规则使用它") }
+        if !guards.isEmpty { return String(format: L("出口守护「%@」使用此项"), guards.joined(separator: L("、"))) }
+        if dnsRuleOutbounds(in: text).contains(name) { return L("DNS 规则使用此项") }
         return nil
     }
 
@@ -288,7 +288,7 @@ enum PolicyChanges {
     static func removing(_ name: String, in text: String) throws -> String {
         var document = StructuredConfig(text)
         guard let entry = document.groups.first(where: { $0.value.name == name }) else { throw APIError(message: L("策略组已被删除，请刷新后重试")) }
-        if let blocker = removalBlocker(name, in: text) { throw APIError(message: String(format: L("「%@」没有删除：%@"), name, blocker)) }
+        if let blocker = removalBlocker(name, in: text) { throw APIError(message: String(format: L("「%@」未删除：%@"), name, blocker)) }
         document.delete(entry.id, in: "Proxy Group")
         return document.serialise()
     }
@@ -303,7 +303,7 @@ enum PolicyChanges {
         let original = originalName.flatMap { name in document.groups.first { $0.value.name == name } }
         if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试") }
         let renamed = originalName.flatMap { $0 != group.name ? $0 : nil }
-        // A local version of a source group ("在本机修改此组") takes that group's own reference
+        // A local version of a source group ("在本地修改此组") takes that group's own reference
         // on purpose: the name is "used" by the imported group, which it is meant to override.
         let overridesImported = originalName == nil && PolicyOrganization.isGroupReference(group.name)
             && !ConfigText.names(in: text).contains(group.name)

@@ -117,7 +117,7 @@ enum RequestRules {
         let commasAllowed = type == "AND" && value.hasPrefix("((") && value.hasSuffix("))")
         guard requestTypes.contains(type), !value.isEmpty, !value.contains(where: { $0.isNewline || "\r\n".contains($0) }),
               commasAllowed || !value.contains(","), !policy.isEmpty, !policy.contains(where: { $0.isNewline || ",\r\n".contains($0) }) else {
-            throw APIError(message: "无法用这个请求生成规则")
+            throw APIError(message: "无法以此请求生成规则")
         }
         var document = StructuredConfig(text)
         // The same condition again would only shadow the older line; replace its policy instead.

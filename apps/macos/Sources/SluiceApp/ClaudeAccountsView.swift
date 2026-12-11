@@ -128,7 +128,7 @@ struct ClaudeAccountsView: View {
                 switching = nil
                 Task { await openDesktop(destination, replacingCurrent: true) }
             }
-        } message: { Text("请先保存工作，Sluice 会退出并重开 Claude") }
+        } message: { Text("请先保存工作，Sluice 将退出并重新打开 Claude") }
         .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { destination in
             Button("取消", role: .cancel) {}
@@ -169,7 +169,7 @@ struct ClaudeAccountsView: View {
             }
             if pendingLogin != nil {
                 Section {
-                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 Claude 完成登录"),
+                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 Claude 中完成登录"),
                                detail: L("登录后自动读取邮箱、套餐和额度")) {
                         Button("取消等待") { pendingLogin = nil }
                     }
@@ -177,7 +177,7 @@ struct ClaudeAccountsView: View {
             }
             if enabled && extensionManager.installed {
                 Section {
-                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号会重开 Claude，请先保存工作"),
+                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，请先保存工作"),
                                         refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
                                         capture: { Task { await captureAccount() } },
                                         add: { Task { await addAccount() } },
@@ -237,11 +237,11 @@ struct ClaudeAccountsView: View {
 
     private func displayLabel(_ destination: Destination) -> String {
         let entry = usage[destination.storageKey]
-        if entry?.usesCodeLogin == true { return L("待获取邮箱") }
+        if entry?.usesCodeLogin == true { return L("未获取邮箱") }
         if let email = entry?.email, !email.isEmpty { return email }
         if entry?.authentication == "apiKey" { return "API Key" }
         if entry?.authentication == "console" { return "Claude API" }
-        return L("待获取邮箱")
+        return L("未获取邮箱")
     }
 
     private var claudeTokens: TokenReport {
@@ -266,8 +266,8 @@ struct ClaudeAccountsView: View {
         let email = displayLabel(destination)
         let remark = profile?.label ?? defaultLabel
         let detail = remark == "默认账号" || remark == "Default Account" || remark == email ? "" : remark
-        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("套餐未获取"),
-                                currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "本地登录" : nil,
+        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("未获取套餐"),
+                                currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
                                     quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),
                                     quota(title: L("周额度"), window: snapshot?.week, windowMinutes: 10_080),
@@ -334,7 +334,7 @@ struct ClaudeAccountsView: View {
 
     @MainActor private func refreshUsage(_ destination: Destination) async throws {
         guard enabled && extensionManager.installed && !opening && !extensionManager.busy else {
-            throw ClaudeUsage.Failure(message: "操作进行中，稍后重试")
+            throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试")
         }
         try await refresher.refreshClaude(destination.storageKey)
     }
@@ -369,7 +369,7 @@ struct ClaudeAccountsView: View {
         } catch is CancellationError {
         } catch {
             guard pendingLogin == id else { return }
-            launchError = (error as? ClaudeUsage.Failure)?.message ?? "未能读取登录信息，请点击刷新状态"
+            launchError = (error as? ClaudeUsage.Failure)?.message ?? "未能读取登录信息，请点按刷新状态"
         }
     }
 

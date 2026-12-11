@@ -74,11 +74,11 @@ struct RouteTrace: Decodable, Equatable {
     var steps: [(String, String, String)] {
         var out: [(String, String, String)] = []
         out.append((L("出站模式"), L(mode == "rule" ? "规则" : mode == "global" ? "全局代理" : "直接连接"),
-                    decidedBy == "outbound-mode" ? L("由出站模式决定，没有使用规则") : ""))
+                    decidedBy == "outbound-mode" ? L("由出站模式决定，未使用规则") : ""))
         let position = rule.index.map { String(format: L("第 %lld 条，共 %lld 条"), $0, rule.of) } ?? ""
         out.append((L("规则"), decidedBy == "rule" ? rule.text : rule.listPicks,
-                    decidedBy == "rule" ? position : String(format: L("规则列表会选 %@（策略 %@），但没有使用"), rule.listPicks, rule.listPolicy)))
-        if let guardName { out.append((L("出口守护"), guardName, L("这个请求由出口守护决定或复核"))) }
+                    decidedBy == "rule" ? position : String(format: L("规则列表匹配 %@（策略 %@），但未使用"), rule.listPicks, rule.listPolicy)))
+        if let guardName { out.append((L("出口守护"), guardName, L("此请求由出口守护判定或复核"))) }
         out.append((L("策略链"), path.joined(separator: " → "), ""))
         out.append((L("出口"), outbound, server.map { L("服务器 ") + $0 } ?? ""))
         if let transport {
@@ -87,7 +87,7 @@ struct RouteTrace: Decodable, Equatable {
             out.append((L("ECH"), GuardPrivacyText.ech(transport.ech), ""))
             out.append((L("TCP 特征"), L(transport.tcpFingerprint == "outbound_managed" ? "由出口决定" : "本机网络栈"), ""))
         }
-        out.append((L("HTTPS 解密"), L(decrypt ? "会解密" : "不解密"), ""))
+        out.append((L("HTTPS 解密"), L(decrypt ? "解密" : "不解密"), ""))
         if let http {
             let rewrite = http.urlRewrite.map { r in r.kind == "reject" ? String(format: L("拒绝（%@）"), r.answer ?? "") : "\(r.kind) → \(r.to ?? "")" } ?? L("无")
             out.append((L("URL 重写"), rewrite, http.url))
@@ -141,9 +141,9 @@ struct RouteTraceView: View {
             HStack {
                 Text(query.target).font(DS.heading).textSelection(.enabled)
                 Spacer()
-                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.glassButton().actionHelp("按现在的配置重新追踪", detail: "")
+                Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.glassButton().actionHelp("按当前配置重新追踪", detail: "")
             }
-            Text(L("按现在的配置和选择重新判断这个请求，不会改动任何设置")).font(DS.body).foregroundStyle(DS.ink2)
+            Text(L("按当前配置和选择重新判定此请求，不修改任何设置")).font(DS.body).foregroundStyle(DS.ink2)
             if let error { ErrorText(raw: error) }
             if let trace {
                 ScrollView {
@@ -170,7 +170,7 @@ struct RouteTraceView: View {
     }
 
     private func load() async {
-        guard core.state == .running, let api = core.api else { error = L("内核运行时才能追踪"); return }
+        guard core.state == .running, let api = core.api else { error = L("仅在内核运行时可追踪"); return }
         do { trace = try await api.trace(query); error = nil } catch { self.error = error.localizedDescription }
     }
 }

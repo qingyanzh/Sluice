@@ -74,14 +74,14 @@ enum CommandPaletteModel {
         }
         var out: [PaletteCommand] = []
         if s.canTakeOver {
-            out.append(command(.systemProxy, .systemProxy(!s.systemProxyOn), subtitle: s.systemProxyOn ? "关闭，恢复直接上网" : "开启，自动启动代理服务",
+            out.append(command(.systemProxy, .systemProxy(!s.systemProxyOn), subtitle: s.systemProxyOn ? "关闭，恢复直连" : "开启，自动启动代理服务",
                                keywords: "system proxy 代理 开关 开启 关闭"))
         }
         if s.running, !s.busy {
             out.append(command(.reload, .reload, subtitle: "重新读取配置并应用", keywords: "reload 重新载入"))
         }
         if s.canTest {
-            out.append(command(.testLatency, .testAll, subtitle: "测量每个节点的延迟", keywords: "test latency 测速 延迟 全部节点"))
+            out.append(command(.testLatency, .testAll, subtitle: "测试每个节点的延迟", keywords: "test latency 测速 延迟 全部节点"))
         }
         if s.running, s.hasSubscriptions, !s.busy {
             out.append(command(.updateSubscriptions, .updateSubscriptions, subtitle: "立即下载订阅并应用", keywords: "update subscription 订阅 更新"))
@@ -105,7 +105,7 @@ enum CommandPaletteModel {
         out.append(command(.gettingStarted, .gettingStarted, subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
                            keywords: "getting started onboarding guide 新手 引导 开始使用"))
         // The panel's views are destinations too: requests and the log live only there.
-        out.append(command(.openPanel, .panel(nil), subtitle: "请求、DNS、客户端、流量与日志，单独的窗口",
+        out.append(command(.openPanel, .panel(nil), subtitle: "在单独的窗口中查看请求、DNS、客户端、流量与日志",
                            keywords: "panel dashboard window requests 面板 窗口 请求", section: .page))
         for view in RequestsViewKind.allCases {
             out.append(command(.panelView(view), .panel(view), subtitle: "在面板中打开",
@@ -121,7 +121,7 @@ enum CommandPaletteModel {
             out.append(command(.addRule, .page(.addRule), subtitle: "放在最终规则之前", keywords: "add rule 添加 规则"))
             out.append(command(.newGroup, .page(.newGroup), subtitle: "选择节点与出站方式", keywords: "new policy group 新建 策略组"))
         }
-        out.append(command(.testRule, .page(.testRule), subtitle: "查看主机会匹配哪条规则", keywords: "test rule route match 测试 规则"))
+        out.append(command(.testRule, .page(.testRule), subtitle: "查看主机匹配的规则", keywords: "test rule route match 测试 规则"))
         // The subscriptions view lives on the nodes page but is still worth finding by name.
         for pane in Pane.ordered + [.subscriptions] where pane.isAvailable() {
             out.append(PaletteCommand(id: "pane." + pane.rawValue, section: .page, title: pane.title, subtitle: pane.subtitle,
@@ -134,7 +134,7 @@ enum CommandPaletteModel {
         }
         if !s.busy {
             for name in s.profiles where name != s.activeProfile {
-                out.append(PaletteCommand(id: "profile." + name, section: .profile, title: name, subtitle: "切换到这套配置",
+                out.append(PaletteCommand(id: "profile." + name, section: .profile, title: name, subtitle: "切换到此配置",
                                           icon: AppCommand.switchProfile.icon, keywords: "profile 配置", action: .profile(name)))
             }
         }
@@ -220,7 +220,7 @@ struct CommandPalette: View {
                 .padding(.horizontal, 16).frame(height: 44)
                 Divider().opacity(0.6)
                 if results.isEmpty {
-                    Text("没有匹配的结果").font(DS.body).foregroundStyle(DS.ink3)
+                    Text("无匹配的结果").font(DS.body).foregroundStyle(DS.ink3)
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                 } else {
                     ScrollViewReader { proxy in
@@ -228,7 +228,7 @@ struct CommandPalette: View {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
                                     if index == 0 || results[index - 1].section != command.section {
-                                        Text(command.sectionTitle).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink3)
+                                        Text(verbatim: L(command.sectionTitle)).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink3)
                                             .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 12).padding(.bottom, 2)
                                     }
                                     row(command, on: index == highlighted)
@@ -294,9 +294,9 @@ struct CommandPalette: View {
             Image(systemName: command.icon).font(DS.iconGlyph)
                 .foregroundStyle(DS.iconRest).frame(width: 24, height: 26)
             VStack(alignment: .leading, spacing: 2) {
-                Text(command.title).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
+                Text(verbatim: L(command.title)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if !command.subtitle.isEmpty {
-                    Text(command.subtitle).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    Text(verbatim: L(command.subtitle)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -314,7 +314,7 @@ struct CommandPalette: View {
             Text(key).font(DS.footnote).foregroundStyle(DS.ink2)
                 .padding(.horizontal, 4).frame(height: 18)
                 .quietPanel(in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            Text(label).font(DS.footnote).foregroundStyle(DS.ink2)
+            Text(verbatim: L(label)).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 

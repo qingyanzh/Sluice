@@ -108,7 +108,7 @@ final class MenuColumnLayoutTests: XCTestCase {
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(nil, testing: false), .latency("—", nil), "no reading is a dash, not 未测试 or 0 ms")
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: true), .latency("正在测试…", nil))
         XCTAssertEqual(MenuBarStatusItem.qualityValue(162).text, "162 ms")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(162).color, .secondaryLabelColor, "a normal reading is not coloured")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(162).color, MenuPalette.latencyGood, "2.1.8's green for a normal reading")
         XCTAssertEqual(MenuBarStatusItem.qualityValue(412).text, "412 ms", "the figure alone, as 2.1.8 wrote it")
         XCTAssertNotEqual(MenuBarStatusItem.qualityValue(412).color, .secondaryLabelColor, "a slow reading takes its verdict's colour")
         XCTAssertEqual(MenuBarStatusItem.qualityValue(-1).text, "超时")

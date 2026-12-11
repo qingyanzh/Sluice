@@ -123,13 +123,69 @@ final class CommandSourceLintTests: XCTestCase {
         XCTAssertEqual(clashes, [], "a command takes a standard shortcut")
     }
 
-    /// A context menu leaves out what cannot run and keeps separators only between groups.
-    func testContextMenusHideWhatCannotRun() {
+    /// A context menu shows every command the object offers, the ones that cannot run disabled
+    /// (2026-12-11), and keeps separators only between groups.
+    func testContextMenusShowWhatCannotRunDisabled() {
         var set = CommandSet()
         set.set(.edit) {}
         set.set(.moveUp, enabled: false) {}
-        set.set(.delete) {}
-        let shown = ContextCommands.shown([.separator, .command(.edit), .separator, .command(.moveUp), .separator, .command(.delete), .separator], set)
-        XCTAssertEqual(shown.map { if case .command(let c) = $0 { c.id } else { "|" } }, ["object.edit", "|", "object.delete"])
+        set.set(.delete, enabled: false, title: "删除（仍被使用）") {}
+        let shown = ContextCommands.shown([.separator, .command(.edit), .separator, .command(.moveUp), .command(.moveDown), .separator, .command(.delete), .separator], set)
+        XCTAssertEqual(shown.map { if case .command(let c) = $0 { c.id } else { "|" } }, ["object.edit", "|", "object.moveUp", "|", "object.delete"])
+    }
+
+    /// A destructive command runs only after its confirmation, by every way in (design-system.md 3.4).
+    @MainActor func testDestructiveCommandsRunOnlyOnceConfirmed() {
+        let saved = Confirmation.ask
+        defer { Confirmation.ask = saved }
+        var asked: [Confirmation.Question] = []
+        var answer = false
+        Confirmation.ask = { question, perform in asked.append(question); if answer { perform() } }
+        var deleted = 0
+        var set = CommandSet()
+        let question = Confirmation.Question(title: "删除策略组「香港」", message: "将从当前配置中移除此策略组。", button: "删除")
+        set.set(.delete, confirm: .alert(question)) { deleted += 1 }
+        XCTAssertTrue(set[.delete]?.destructive == true)
+        set[.delete]?.perform()
+        XCTAssertEqual(deleted, 0, "cancelled: nothing deleted")
+        answer = true
+        set[.delete]?.perform()
+        XCTAssertEqual(deleted, 1)
+        XCTAssertEqual(asked, [question, question])
+    }
+
+    /// Each object's context menu lists the commands design-system.md 3.4 gives it; one that
+    /// cannot run is disabled there, never missing (`ContextCommands`).
+    func testContextMenusOfferTheSpecCommands() {
+        func ids(_ entries: [CommandEntry]) -> Set<String> {
+            Set(entries.compactMap { if case .command(let c) = $0 { c.id } else { nil } })
+        }
+        let spec: [(String, [CommandEntry], [AppCommand])] = [
+            ("规则", RuleView.rowMenu, [.edit, .toggleEnabled, .moveUp, .moveDown, .delete, .showHitRequests]),
+            ("节点", NodesView.rowMenu, [.useInGroup, .setGlobalExit, .showDetails, .edit, .copyName, .copyServer, .delete]),
+            ("订阅", NodesView.sourceMenu, [.edit, .rename, .copyAddress, .delete, .showSourceOnly, .testLatency]),
+            ("策略组", PolicyView.groupMenu, [.selectNode, .testLatency, .edit, .duplicateGroup, .overrideGroup, .delete,
+                                                  .setDefaultExit, .relatedRule, .groupReferences]),
+            ("策略组成员", PolicyView.memberMenu, [.useInGroup, .testLatency, .copyName]),
+        ]
+        for (object, menu, wanted) in spec {
+            let missing = wanted.map(\.id).filter { !ids(menu).contains($0) }
+            XCTAssertEqual(missing, [], "\(object)的右键菜单缺少 3.4 规定的命令")
+        }
+    }
+
+    /// ⌫ runs the object's delete command, never the deletion itself: the command carries the
+    /// confirmation (design-system.md 3.4), and a handler that deletes directly skips it.
+    func testDeleteKeyRunsTheConfirmedCommand() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
+        var offenders: [String] = []
+        for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+            for (i, line) in lines.enumerated() where line.contains(".onDeleteCommand") {
+                let window = lines[i..<min(lines.count, i + 5)].joined(separator: "\n")
+                if !window.contains("[.delete]") { offenders.append("\(file.lastPathComponent):\(i + 1)") }
+            }
+        }
+        XCTAssertEqual(offenders, [], "an onDeleteCommand that does not run the delete command")
     }
 }

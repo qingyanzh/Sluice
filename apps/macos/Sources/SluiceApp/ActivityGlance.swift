@@ -81,7 +81,7 @@ struct ActivityGlanceRow: View {
     @ViewBuilder private var subscriptions: some View {
         let list = core.subscriptions.sorted { ($0.usedFraction ?? 0) > ($1.usedFraction ?? 0) }
         if list.isEmpty {
-            Text(core.hasNodes ? L("暂无订阅，节点都是手动添加的") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
         }
         ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
         if list.count > 3 {
@@ -231,7 +231,7 @@ struct GlanceSubscription: View {
                 }
                 .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
             } else {
-                Text(L("订阅没有提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(L("订阅未提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink3)
             }
         }
         .accessibilityElement(children: .combine)

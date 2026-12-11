@@ -15,7 +15,6 @@
 | 强调色 | `ListReorder.swift` | 2 | 拖放插入位置标记（焦点，6.4）；拖动预览的图标与计数已改中性。 |
 | 强调色 | `NodePicker.swift` | 1 | 已选出口的勾（6.4）。 |
 | 强调色 | `PolicyGroupEditor.swift` | 1 | 候选节点已加入的勾（行内加入开关，6.4）。 |
-| 强调色 | `Views.swift` | 1 | 侧栏当前页的图标（`listItemTint`，选中，3.1、6.4）；系统在聚焦的蓝色选中上把它画成白色。 |
 | 强调色 | `SettingsViews.swift` | 1 | 当前外观选项的选中边（6.4）。 |
 | 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式：备份文件名和失败日志的 POSIX 时间戳，不给人看。 |
 | 格式 | `ProfileBundle.swift` | 1 | 机器格式：导出包建议文件名的 ISO 8601 日期。 |

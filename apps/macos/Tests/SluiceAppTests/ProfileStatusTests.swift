@@ -15,7 +15,7 @@ final class ProfileStatusTests: XCTestCase {
         let rows: [(Path.Verdict, String)] = [
             (.init(layer: .link, state: .failed), "等待联网"),
             (.init(layer: .captive, state: .failed), "需要网页认证"),
-            (.init(layer: .internet, state: .failed), "外网不通"),
+            (.init(layer: .internet, state: .failed), "外网不可达"),
         ]
         for (verdict, text) in rows {
             let status = ProfileStatus(verdict: running(verdict), coreState: .running)

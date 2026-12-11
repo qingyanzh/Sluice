@@ -205,7 +205,7 @@ final class LicenseManager: ObservableObject {
         let reply = try await request("POST", "/v1/auth/session", body: body, token: nil)
         try Task.checkCancellation()
         guard authenticationGeneration == generation else { throw CancellationError() }
-        guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后再试")) }
+        guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后重试")) }
         try credentials.write(token)
         await refresh()
         try Task.checkCancellation()
@@ -239,7 +239,7 @@ final class LicenseManager: ObservableObject {
             let reply = try await request("GET", "/v1/license", body: nil, token: token)
             guard isCurrent() else { return }
             guard let signed = reply["token"] as? String, verify(signed) != nil else {
-                throw LicenseError.message(L("授权信息无法验证，请稍后再试"))
+                throw LicenseError.message(L("授权信息无法验证，请稍后重试"))
             }
             defaults.set(signed, forKey: "license.token")
             used = reply["used"] as? Int
@@ -258,7 +258,7 @@ final class LicenseManager: ObservableObject {
                 clear()
                 syncError = message
             default:
-                syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，将在稍后重试")
+                syncError = (error as? LicenseError)?.text ?? L("无法连接授权服务器，稍后将自动重试")
             }
         }
         recompute()
@@ -356,10 +356,10 @@ final class LicenseManager: ObservableObject {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if status == 401, token != nil { throw LicenseError.unauthorized }
         if status == 403, json["error"] as? String == "account_disabled" {
-            throw LicenseError.disabled(json["message"] as? String ?? L("这个账户已被停用，请联系支持"))
+            throw LicenseError.disabled(json["message"] as? String ?? L("此账户已停用，请联系技术支持"))
         }
         guard (200..<300).contains(status) else {
-            throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，请稍后再试"))
+            throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，请稍后重试"))
         }
         return json
     }
@@ -455,7 +455,7 @@ struct AccountSettingsCard: View {
                 SettingsRow(icon: "person.crop.circle", title: "授权验证", detail: "此构建未启用") { EmptyView() }
             case .signedOut:
                 SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
-                            detail: "注册即可免费试用 14 天，每台登录的 Mac 占用一个授权名额") {
+                            detail: "注册后可免费试用 14 天，每台已登录的 Mac 占用一个授权名额") {
                     HStack(spacing: 12) {
                         Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
                             .glassButton()
@@ -476,7 +476,7 @@ struct AccountSettingsCard: View {
             Button("取消授权", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("这台 Mac 会退出账户并释放一个授权名额，之后可以在另一台 Mac 上登录，系统代理和增强模式会关闭")
+            Text("这台 Mac 将退出账户并释放一个授权名额，系统代理和增强模式将关闭，之后可在其他 Mac 上登录")
         }
     }
 
@@ -501,8 +501,8 @@ struct AccountSettingsCard: View {
                     .glassButton(prominent: isLapsed)
             }
         }
-        SettingsRow(icon: "laptopcomputer", title: "此设备", detail: deviceLine) {
-            Button("取消此设备的授权", role: .destructive) { confirmDeactivate = true }
+        SettingsRow(icon: "laptopcomputer", title: "这台 Mac", detail: deviceLine) {
+            Button("取消这台 Mac 的授权", role: .destructive) { confirmDeactivate = true }
                 .glassButton().disabled(working)
         }
     }
@@ -570,7 +570,7 @@ struct AccountSignInView: View {
             VStack(spacing: 12) {
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!).resizable().frame(width: 64, height: 64)
                 Text("登录 Sluice 账户").font(DS.display).foregroundStyle(DS.ink)
-                Text("使用注册时获得的账户密钥登录，这台 Mac 会占用一个授权名额")
+                Text("使用注册时获得的账户密钥登录，这台 Mac 将占用一个授权名额")
                     .font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -610,7 +610,7 @@ struct AccountSignInView: View {
                     benefit("wifi.slash", "离线可用 7 天")
                 }
                 HStack(spacing: 8) {
-                    Text("没有账户").foregroundStyle(DS.ink3)
+                    Text("尚无账户").foregroundStyle(DS.ink3)
                     Button("注册账户") { NSWorkspace.shared.open(website.appendingPathComponent("signup.html")) }
                     Text("·").foregroundStyle(DS.ink3)
                     Button("找回密钥") { NSWorkspace.shared.open(website.appendingPathComponent("recover.html")) }

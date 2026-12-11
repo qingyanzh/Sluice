@@ -356,13 +356,13 @@ struct UpdateView: View {
     private var subtitle: String {
         switch driver.phase {
         case .checking: L("正在连接 sluice.top")
-        case .found: L("安装时 Sluice 会自动重新打开，代理只会短暂断开")
+        case .found: L("安装时 Sluice 将自动重新打开，代理将短暂中断")
         case .downloading, .extracting: L("可继续使用 Sluice，下载完成后提示安装")
-        case .ready: L("安装时 Sluice 会退出并自动重新打开，代理会短暂断开")
-        case .installing: L("Sluice 会在安装后重新打开")
-        case .upToDate: String(format: L("Sluice %@ 是目前的最新版本"), current)
+        case .ready: L("安装时 Sluice 将退出并自动重新打开，代理将短暂中断")
+        case .installing: L("Sluice 将在安装后重新打开")
+        case .upToDate: String(format: L("Sluice %@ 已是最新版本"), current)
         case .failed(let message): message
-        case .installed: String(format: L("现在运行的是 Sluice %@"), current)
+        case .installed: String(format: L("当前版本：Sluice %@"), current)
         }
     }
 

@@ -229,7 +229,7 @@ struct ExitRouteCard: View {
         }
         let latency = core.networkLatency
         var judged = Verdict.latency(latency)?.verdict
-        var detail: String? = L("未测速")
+        var detail: String? = L("未测试")
         if core.defaultRouteEndsDirect {
             // DIRECT is a policy action, not a node (6.4): no latency judged, no colour.
             detail = nil; judged = nil
@@ -238,16 +238,17 @@ struct ExitRouteCard: View {
             detail = nil; judged = nil
         } else if network.severity == .confirming {
             // 9.4 确认中: the last reading stays, unjudged, marked 检测中.
-            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, L("检测中")) }
-            else { detail = L("检测中") }
+            if let latency, latency >= 0 { detail = String(format: L("延迟 %lld ms · %@"), latency, L("正在检测")) }
+            else { detail = L("正在检测") }
             judged = nil
         } else if network.severity == .exitProblem {
             // The conclusion names the exit's failure; the node's link says only its reason.
             detail = network.exitReason ?? network.title; judged = .problem
         } else if let word = Verdict.latency(latency)?.word {
-            // "测速 120 ms · 正常"; a timeout has no figure, only its word: "测速超时".
-            if let latency, latency >= 0 { detail = String(format: L("测速 %lld ms · %@"), latency, word) }
-            else { detail = String(format: L("测速%@"), word) }
+            // "测速 120 ms", the colour saying the verdict (no word after it, 6.4); a timeout has
+            // no figure, only its word: "测速超时".
+            if let latency, latency >= 0 { detail = String(format: L("延迟 %lld ms"), latency) }
+            else { detail = String(format: L("延迟测试%@"), word) }
         }
         steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
                                icon: "server.rack", open: { pane = .policy }, verdict: judged))
@@ -284,7 +285,7 @@ struct ExitRouteCard: View {
                     }
                 } label: {
                     Text("接管范围")
-                    Text(core.displayedEnhancedModeOn ? L("接管全部流量") : L("只接管读取系统代理的应用，UDP 不经 Sluice"))
+                    Text(core.displayedEnhancedModeOn ? L("接管全部流量") : L("仅接管读取系统代理的应用，UDP 不经 Sluice"))
                 }
             }
         } header: {
@@ -381,7 +382,7 @@ struct ExitRouteCard: View {
                 }
                 // 检测中 in one place and one style, with or without an old reading.
                 if checking {
-                    Text("检测中").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink3)
                 } else if info != nil, let at = core.ipInfoLoadedAt[family] {
                     // A past moment as a time, never a ticking “3 分钟前” (6.7).
                     Text(DisplayFormat.moment(at)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
@@ -425,7 +426,7 @@ struct ExitRouteCard: View {
 /// Runs an IP lookup with an upper bound, so a route that never answers (no IPv6 behind the
 /// node) ends as an error the card can show instead of an endless 正在检测.
 enum IPLookupDeadline {
-    struct TimedOut: LocalizedError { var errorDescription: String? { L("检测超时：当前出口可能不支持这个地址类型") } }
+    struct TimedOut: LocalizedError { var errorDescription: String? { L("检测超时：当前出口可能不支持此地址类型") } }
     static func run<T: Sendable>(seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await work() }

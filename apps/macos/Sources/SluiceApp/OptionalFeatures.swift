@@ -72,7 +72,7 @@ struct OptionalFeatureSettings: View {
                 }
             }
         } footer: {
-            Text("打开的扩展出现在主窗口侧栏的“扩展”里")
+            Text("已开启的扩展显示在主窗口侧栏的“扩展”中")
         }
         .onChange(of: accounts) { OptionalFeatures.apply() }
         .onChange(of: tokenUsage) { OptionalFeatures.apply() }

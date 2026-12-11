@@ -16,7 +16,7 @@ enum ProxyChainChanges {
     static func validate(_ group: StructuredConfig.Group) throws {
         guard group.isRelay, (2...16).contains(group.members.count), group.sources.isEmpty,
               !group.members.contains(where: { $0.isEmpty || ["DIRECT", "REJECT"].contains($0) }),
-              Set(group.members).count == group.members.count else { throw APIError(message: "请选择 2–16 个不同的代理节点") }
+              Set(group.members).count == group.members.count else { throw APIError(message: "需选择 2–16 个不同的代理节点") }
     }
     static func uniqueName(in text: String) -> String {
         let names = Set(StructuredConfig(text).policies)
@@ -157,7 +157,7 @@ struct ProxyChainEditor: View {
                                     placeholder: "选择节点")
                                     .accessibilityLabel(L("第 \(index + 1) 跳"))
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
-                                    .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除这个中转节点")
+                                    .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除此中转节点")
                             }.padding(.vertical, 12).padding(.horizontal, 12)
                                 .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)

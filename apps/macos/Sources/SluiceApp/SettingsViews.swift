@@ -87,7 +87,7 @@ struct SettingsRow<Controls: View>: View {
             if let status {
                 // The state, then why or what to do, wrapping to a second line rather than
                 // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
-                Text("\(Text(L(status.text)).foregroundColor(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)))" as LocalizedStringKey)
+                Text("\(Text(L(status.text)).foregroundStyle(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)))" as LocalizedStringKey)
             } else if !detail.isEmpty {
                 Text(detail)
             }
@@ -149,7 +149,7 @@ struct LanguageCard: View {
                             titleVisibility: .visible) {
             Button("立即重新打开") { pending?.apply() }
             Button("取消", role: .cancel) { pending = nil }
-        } message: { Text("代理会短暂断开，重新打开后，按「打开应用时开启代理」的设置恢复") }
+        } message: { Text("代理将短暂中断，重新打开后按「打开应用时开启代理」设置恢复") }
     }
 }
 
@@ -161,9 +161,9 @@ struct DesktopCardsSettingsCard: View {
         Group {
             row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
             if accounts {
-                row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，可以直接切换")
+                row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，并可切换账号")
             }
-            Text("卡片在桌面图标之上、所有窗口之下，回到桌面即可看到，拖动卡片空白处移动位置，右键可改大小或隐藏")
+            Text("卡片位于桌面图标之上、所有窗口之下，显示桌面时可见；拖动卡片空白处可移动，右键可调整大小或隐藏")
                 .font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
@@ -231,7 +231,7 @@ struct LoginItemCard: View {
     var body: some View {
         FeatureCard(icon: "person.crop.circle", title: "登录时打开",
                     detail: needsApproval
-                        ? "请在 系统设置 › 通用 › 登录项 中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
+                        ? "在“系统设置 › 通用 › 登录项”中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
                     isOn: Binding(get: { enabled }, set: set),
                     status: error ?? "", statusOn: enabled,
                     statusTone: error == nil ? nil : Verdict.problem.color)
@@ -386,7 +386,7 @@ struct SettingsWindow: View {
                             .sidebarListRow(item)
                     }
                     if listed.isEmpty {
-                        Text("没有匹配的设置").font(DS.body).foregroundStyle(DS.ink3)
+                        Text("无匹配的设置").font(DS.body).foregroundStyle(DS.ink3)
                             .selectionDisabled()
                     }
                 }
@@ -436,7 +436,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
-        case .features: "Token 用量与账号切换：打开后出现在主窗口侧栏"
+        case .features: "Token 用量与账号切换：开启后显示在主窗口侧栏"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }

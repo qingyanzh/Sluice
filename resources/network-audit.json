@@ -741,7 +741,7 @@
           "run",
           "Task {",
           1,
-          "c4a77437e2b725cb51e4defb85d06b920ff1685c5816d75fa0b45bda3c668326"
+          "a35344b534033257831280c24e233affbecc2d0cf9d375ca999c2c74e0e423a1"
         ],
         [
           "async",
@@ -824,7 +824,7 @@
           "test",
           "Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "e3be4919e969942a7017b03289ed199cdd12d31d013216822bb7fcbc3ce93f64"
+          "7c6ac1cad466697f40e10769236015c454d7c32c11a545cf43f715260a32913e"
         ],
         [
           "async",
@@ -1203,7 +1203,7 @@
           "systemDidWake",
           "Task { [self] in",
           1,
-          "39d2792001e2e45874e180fba95c945f1948c99ec2efa3a316d55503cab8aa66"
+          "f6b19519f980a347fa9f36c1a70376ba279e0dab36f628a6fe31da300e0550e9"
         ],
         [
           "process",
@@ -1462,7 +1462,7 @@
           "handToGuard",
           "Task {",
           1,
-          "ce31b795865cb1a137229530c45f35d3a1251c024b7038ed6e15deb65351298a"
+          "885d6aa44742836b0578b4414a29ccef742bbc2c502d5d710b5634306eb0f2d2"
         ],
         [
           "async",
@@ -1622,7 +1622,7 @@
           "file",
           "Task {",
           1,
-          "ea06d7ec9d23d76ba08e186e2a8ca2e8aa11a0de87aae3ad1a7deecc015c8941"
+          "bdc20bcd94c7c6a83652ad73701d1386fff088c7ef25d08a09308ceab6c18bcd"
         ],
         [
           "async",
@@ -1738,7 +1738,7 @@
           "payload",
           "try await Task.detached(priority: .utility) {",
           1,
-          "ab2d8ee6ab448ca20b10ee6546ff2e2575365e2af953a3d8394e159831a63cb8"
+          "0a9606ed0becd9105272b679031b00fd82348b9b56dbd69e9944990ca50a2ce3"
         ],
         [
           "process",
@@ -2574,9 +2574,9 @@
         [
           "callback",
           "toolbarItems",
-          "DispatchQueue.main.async { nameWidth = width; refit() }",
+          "DispatchQueue.main.async { nameWidth = widths.name; latencyWidth = widths.latency; regionWidth = widths.region; refit() }",
           1,
-          "6ae5da255bf25ec728d1ae915f89e36a666d62f25524e15565ab4929b57d1df1"
+          "ec3c730838884b2e1f1d7cebea4d8076c16fdb04bf6e7bad23413174d36288ec"
         ]
       ]
     },
@@ -2631,13 +2631,6 @@
           "Task {",
           1,
           "8ae18fb39fb021c47e8072178ee44a00ba2434692febcb03bbcded447d1e455d"
-        ],
-        [
-          "async",
-          "body",
-          "Task {",
-          1,
-          "e43854c1cd8f45ac25595ac80deda9ecb826e1ffc3fc15830b88ee299cdaf828"
         ]
       ]
     },
@@ -2952,7 +2945,7 @@
           "save",
           "Task {",
           1,
-          "46280c9804a5ba41a2beb643351c519b75e694234b656cdb7831e0759e5203e0"
+          "86ae18c92a2d8656ff638f5aa8272bca0956b3abc114f692eb009a8cc944c695"
         ]
       ]
     },
@@ -3025,7 +3018,7 @@
           "position",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
-          "659c632cb741a8d860a96a7bf7bdbfe4b41bd3eeb5105682d6d250bf0b7c5a6a"
+          "cc9e2571adcb216174ecb6f4df1726185f50d1711232a00d27a39da1caf42fb0"
         ],
         [
           "async",
@@ -3152,7 +3145,7 @@
         [
           "async",
           "show",
-          "Button { Task { await load() } } label: { Image(systemName: \"arrow.clockwise\") }.glassButton().actionHelp(\"按现在的配置重新追踪\", detail: \"\")",
+          "Button { Task { await load() } } label: { Image(systemName: \"arrow.clockwise\") }.glassButton().actionHelp(\"按当前配置重新追踪\", detail: \"\")",
           1,
           "be8d686f84639733da0bafb714d7dc95870e884be3a0bd40f447b112f1939cd3"
         ],
@@ -3215,7 +3208,7 @@
           "check",
           "Task {",
           1,
-          "1698aec39218686917c77e75dd40280513fda1871dc7c12fc06f2a3dc3f98852"
+          "37b6827b3ec768d9ae54f9405a52b67008dcc2b4b47bb1c651d0e354efe567d2"
         ],
         [
           "async",
@@ -3340,7 +3333,7 @@
           "deliverUpdate",
           "Task {",
           1,
-          "abae955ecbe7f0b76d03400f5aa1746d7b799c6be731e6b23025dfe41d5e9b11"
+          "57c875756e27e7667b19a7493ee2ed6f5830983535fb37b48a44f145e1c0aca2"
         ],
         [
           "async",
@@ -3442,14 +3435,14 @@
           "chooseFile",
           "Task {",
           1,
-          "0a35fd90b0fab1a1d27b19facd4806e3398938968ccf2e243d03655b1c272c95"
+          "3d62950a815a557c3fe9b618bf226257e260bf45385069e246a41c02ccc3c396"
         ],
         [
           "async",
           "chooseFile",
           "Task {",
           1,
-          "3d62950a815a557c3fe9b618bf226257e260bf45385069e246a41c02ccc3c396"
+          "eceb195d34667361a10e518f056dc12f5e97fdfecc213ec83cb77a599eac877f"
         ],
         [
           "async",
@@ -3635,7 +3628,7 @@
           "runTool",
           "let worker = Task.detached(priority: .utility) { () -> (Int32, String) in",
           1,
-          "d6866e2951a17fb0f834ad95264922e16fe974a37c3199d31724165bba2a7f0d"
+          "68ca8cefbfc52aa8910347b9def77d734ca4284b4bab918d2ea0c85d676e86d5"
         ],
         [
           "network-read",

@@ -463,7 +463,7 @@ struct ErrorText: View {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(example, forType: .string)
                     } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(RoundIconStyle()).actionHelp("复制示例", detail: "复制示例内容到剪贴板")
+                        .buttonStyle(RoundIconStyle()).actionHelp("拷贝示例", detail: "将示例内容拷贝到剪贴板")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .quietPanel(in: RoundedRectangle(cornerRadius: 8, style: .continuous))

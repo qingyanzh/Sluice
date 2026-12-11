@@ -472,7 +472,7 @@ struct GuardDesktopCard: View {
         if verdict.networkDown, let waiting = verdict.waitingTitle {
             return EgressGuardPresentation.pausedLine(waiting)
         }
-        return held > 0 ? String(format: L("%lld 次因无法验证出口暂停，未放行"), held) : L("最近没有拦截")
+        return held > 0 ? String(format: L("%lld 次因无法验证出口暂停，未放行"), held) : L("近期无拦截")
     }
 
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
@@ -534,7 +534,7 @@ struct GuardDesktopCard: View {
             }
         } else if !core.networkVerdict.networkDown, held > 0 {
             Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
-                .appHelp("节点或网络暂时无法完成出口检测时，受守护的请求会等待而不放行；这不是出口不符的拦截")
+                .appHelp("节点或网络无法完成出口检测时，受守护的请求将等待且不放行，此情况不属于出口不符的拦截")
         } else {
             Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
         }
@@ -897,7 +897,7 @@ struct AccountList: View {
                     }
                 }
                 if choice.quotas.isEmpty {
-                    Text("没有额度信息").font(DS.footnote).heroSecondary(DS.ink3)
+                    Text("暂无额度信息").font(DS.footnote).heroSecondary(DS.ink3)
                 } else {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(Array(choice.quotas.prefix(2).enumerated()), id: \.offset) { _, quota in QuotaGauge(quota: quota) }
@@ -1009,7 +1009,7 @@ struct AccountsDesktopCard: View {
                 IconTile(symbol: "person.crop.rectangle.stack", size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("账号").font(DS.footnote).heroSecondary(DS.ink3)
-                    Text("尚未启用账号管理").font(DS.heading)
+                    Text("未启用账号管理").font(DS.heading)
                 }
             }
             Text("在扩展中启用账号管理后显示")
@@ -1100,7 +1100,7 @@ struct AccountsDesktopCard: View {
     }
 
     private func switchCodex(to account: CodexAccount) {
-        guard confirmDesktopSwitch(to: account.label, message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 会重开 ChatGPT 并保留本地对话文件") else { return }
+        guard confirmDesktopSwitch(to: account.label, message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
         Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }
     }
 
@@ -1122,7 +1122,7 @@ struct AccountsDesktopCard: View {
             if entry?.authentication == "apiKey" { return "API Key" }
             if entry?.authentication == "console" { return "Claude API" }
             if key == "default" { return defaultLabel.isEmpty ? L("默认账号") : L(defaultLabel) }
-            return profiles.first { $0.id.uuidString == key }?.label ?? L("待获取邮箱")
+            return profiles.first { $0.id.uuidString == key }?.label ?? L("未获取邮箱")
         }
         func quotas(_ key: String) -> [SavedAccountQuota] {
             guard let entry = usage[key], entry.usesCodeLogin != true, !entry.usesAPIBilling else { return [] }
@@ -1159,7 +1159,7 @@ struct AccountsDesktopCard: View {
 
     private func switchClaude(to key: String, label: String) {
         let running = claudeCurrent != nil
-        if running { guard confirmDesktopSwitch(to: label, message: "请先保存工作，Sluice 会退出并重开 Claude") else { return } }
+        if running { guard confirmDesktopSwitch(to: label, message: "请先保存工作，Sluice 将退出并重新打开 Claude") else { return } }
         claudeError = nil
         claudeOpening = true
         claudeGeneration &+= 1

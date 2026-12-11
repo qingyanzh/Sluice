@@ -23,8 +23,8 @@ struct PolicyFlowWindow: View {
         VStack(spacing: 0) {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.bottom, 12) }
             if !loading && layout.columns.isEmpty {
-                EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("没有可显示的引用"),
-                           detail: L("这份配置暂无规则和策略组"), action: nil)
+                EmptyState(icon: "point.3.connected.trianglepath.dotted", title: L("暂无引用"),
+                           detail: L("此配置暂无规则和策略组"), action: nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.horizontal, .vertical]) {
@@ -370,11 +370,11 @@ struct PolicyFlowCanvas: View {
         var lines = [box.names.count > 1 ? box.title : (box.names.first.map(subscriptionNodeLabel) ?? box.title), box.detail]
         if box.rules > 0 {
             let types = box.ruleTypes.prefix(4).joined(separator: L("、")) + (box.ruleTypes.count > 4 ? L(" 等") : "")
-            lines.append(String(format: L("%lld 条规则选中它"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含最终规则") : ""))
+            lines.append(String(format: L("%lld 条规则选择此组"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含最终规则") : ""))
         }
         if box.names.count > 1 { lines.append(box.names.prefix(8).map(subscriptionShortLabel).joined(separator: L("、")) + (box.names.count > 8 ? L(" 等") : "")) }
         // How to use the graph, on hover (it was a line always on the screen, 4.6).
-        lines.append(L("点按固定经过它的路径，再点一次取消"))
+        lines.append(L("点按以固定经过此项的路径，再次点按取消"))
         return lines.joined(separator: "\n")
     }
 }

@@ -152,38 +152,38 @@ enum ProfileBundle {
                     let fileValues = try file.resourceValues(forKeys: Set(keys))
                     guard fileValues.isRegularFile == true, fileValues.isSymbolicLink != true, !file.lastPathComponent.hasPrefix("."),
                           (fileValues.fileSize ?? 0) <= localFileLimit else {
-                        throw Failure(errorDescription: L("配置包里有不认识的内容：") + localFilesFolder + "/" + file.lastPathComponent)
+                        throw Failure(errorDescription: L("配置包包含无法识别的内容：") + localFilesFolder + "/" + file.lastPathComponent)
                     }
                     bundledFiles.append(file.lastPathComponent)
                 }
                 continue
             }
             guard values.isRegularFile == true, values.isSymbolicLink != true, admits(item.lastPathComponent) else {
-                throw Failure(errorDescription: L("配置包里有不认识的内容：") + item.lastPathComponent)
+                throw Failure(errorDescription: L("配置包包含无法识别的内容：") + item.lastPathComponent)
             }
         }
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(manifestName)),
               let manifest = try? decoder.decode(Manifest.self, from: data) else {
-            throw Failure(errorDescription: L("这不是 Sluice 配置包"))
+            throw Failure(errorDescription: L("此文件不是 Sluice 配置包"))
         }
         guard manifest.format == 1 || manifest.format == 2 else { throw Failure(errorDescription: L("配置包来自更新版本的 Sluice，请先更新")) }
         // Every bundled file is one the manifest names, and every named file is there.
         guard Set(bundledFiles) == Set((manifest.localFiles ?? [:]).values), Set(bundledFiles).count == bundledFiles.count else {
-            throw Failure(errorDescription: L("配置包里的订阅文件与清单不符"))
+            throw Failure(errorDescription: L("配置包中的订阅文件与清单不符"))
         }
-        guard !manifest.profiles.isEmpty else { throw Failure(errorDescription: L("配置包里没有配置")) }
+        guard !manifest.profiles.isEmpty else { throw Failure(errorDescription: L("配置包中无配置")) }
         let expectedProfiles = Set(manifest.profiles.map { $0 + ".conf" })
         let actualProfiles = Set(items.filter { $0.pathExtension.lowercased() == "conf" }.map(\.lastPathComponent))
         guard expectedProfiles == actualProfiles,
               Set(manifest.profiles.map { $0.lowercased() }).count == manifest.profiles.count,
               Set(items.map { $0.lastPathComponent.lowercased() }).count == items.count,
               manifest.active.map({ manifest.profiles.contains($0) }) ?? true else {
-            throw Failure(errorDescription: L("配置包里的配置与清单不符或名称冲突"))
+            throw Failure(errorDescription: L("配置包中的配置与清单不符或名称冲突"))
         }
         let allowed = expectedProfiles.union([libraryName, manifestName]).union(expectedProfiles.flatMap { [$0 + ".selections.json", $0 + ".selection-nodes.json", $0 + ".node-regions.json"] })
         guard items.allSatisfy({ $0.lastPathComponent == localFilesFolder || allowed.contains($0.lastPathComponent) }) else {
-            throw Failure(errorDescription: L("配置包里的状态文件不属于清单中的配置"))
+            throw Failure(errorDescription: L("配置包中的状态文件不属于清单中的配置"))
         }
         for name in manifest.profiles {
             try ProfileStore.validateName(name)
@@ -215,20 +215,20 @@ enum ProfileBundle {
         })
         for name in bundle.manifest.profiles {
             if let problem = await check(bundle.folder.appendingPathComponent(name + ".conf")) {
-                throw Failure(errorDescription: String(format: L("配置「%@」没有通过检查，什么都没有改动：%@"), name, problem))
+                throw Failure(errorDescription: String(format: L("配置「%@」未通过检查，未作任何修改：%@"), name, problem))
             }
         }
         let checkedEntries = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
         guard Set(try currentFiles(store)) == Set(current), Set(checkedEntries) == Set(entries),
-              try read(bundle.folder).manifest == bundle.manifest else { throw Failure(errorDescription: L("检查期间配置集合已改变，没有覆盖")) }
+              try read(bundle.folder).manifest == bundle.manifest else { throw Failure(errorDescription: L("检查期间配置集合已改变，未覆盖")) }
         for (url, bytes) in original where try ProfileFileEdits.read(url) != bytes {
-            throw Failure(errorDescription: L("检查期间配置已改变，没有覆盖：") + url.lastPathComponent)
+            throw Failure(errorDescription: L("检查期间配置已改变，未覆盖：") + url.lastPathComponent)
         }
         for (name, bytes) in incoming where try Data(contentsOf: bundle.folder.appendingPathComponent(name)) != bytes {
-            throw Failure(errorDescription: L("检查期间配置包已改变，没有覆盖：") + name)
+            throw Failure(errorDescription: L("检查期间配置包已改变，未覆盖：") + name)
         }
         for (name, bytes) in localData where try Data(contentsOf: bundle.folder.appendingPathComponent(localFilesFolder).appendingPathComponent(name)) != bytes {
-            throw Failure(errorDescription: L("检查期间订阅文件已改变，没有覆盖：") + name)
+            throw Failure(errorDescription: L("检查期间订阅文件已改变，未覆盖：") + name)
         }
         let localFolder = store.baseDirectory.appendingPathComponent(localFilesFolder, isDirectory: true)
         if FileManager.default.fileExists(atPath: localFolder.path) {
@@ -262,13 +262,13 @@ enum ProfileBundle {
         }
         let targets = Set(current.map(\.lastPathComponent)).union(incoming.keys)
         guard Set(targets.map { $0.lowercased() }).count == targets.count else {
-            throw Failure(errorDescription: L("配置包与当前配置的文件名大小写冲突，没有覆盖"))
+            throw Failure(errorDescription: L("配置包与当前配置的文件名大小写冲突，未覆盖"))
         }
         for name in targets.sorted() {
             let url = store.baseDirectory.appendingPathComponent(name)
             let previous = try ProfileFileEdits.read(url)
             guard previous == nil || original.keys.contains(url) else {
-                throw Failure(errorDescription: L("目标状态文件已存在且不属于当前配置，没有覆盖：") + name)
+                throw Failure(errorDescription: L("目标状态文件已存在且不属于当前配置，未覆盖：") + name)
             }
             changes.append(.init(url: url, original: previous, updated: incoming[name]))
         }
@@ -303,7 +303,7 @@ extension ProfileBundle {
         // A file name is a machine format (ISO 8601, design-system.md 6.7), not DisplayFormat's.
         let day = Date().formatted(.iso8601.year().month().day())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
-        panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。节点密码在里面，请妥善保管。")
+        panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。文件包含节点密码，请妥善保管")
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         do {
             try await export(try core.profiles(), active: core.activeProfileName, to: url)
@@ -320,13 +320,13 @@ extension ProfileBundle {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let binary = core.coreBinary else { return L("找不到 Sluice 内核") }
-        guard core.canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard core.canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         do {
             let bundle = try await open(url)
             defer { try? FileManager.default.removeItem(at: bundle.folder) }
             let alert = NSAlert()
             alert.messageText = L("用配置包替换全部配置")
-            alert.informativeText = String(format: L("配置包有 %lld 份配置（%@），创建于 %@。现在的全部配置和节点库会先备份到配置文件夹的 .backup 文件夹，再被替换。"),
+            alert.informativeText = String(format: L("配置包含 %lld 份配置（%@），创建于 %@。当前全部配置和节点库将先备份到配置文件夹的 .backup 文件夹，再被替换"),
                                            bundle.manifest.profiles.count, bundle.manifest.profiles.joined(separator: L("，")),
                                            DisplayFormat.dateTime(bundle.manifest.created))
             alert.addButton(withTitle: L("替换"))
@@ -337,7 +337,7 @@ extension ProfileBundle {
                 let (status, output) = await runTool(binary.path, ["check", "--structure", profile.path], timeout: 30)
                 return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            _ = core.appendLog(level: "INFO", message: "已从配置包恢复配置，原来的配置备份在 \(backup.path)")
+            _ = core.appendLog(level: "INFO", message: "已从配置包恢复配置，原配置已备份至 \(backup.path)")
             let target = bundle.manifest.active.flatMap { bundle.manifest.profiles.contains($0) ? $0 : nil } ?? bundle.manifest.profiles[0]
             if target == store.activeName { core.reload() } else { try await core.switchProfile(to: target) }
             return nil

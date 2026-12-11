@@ -60,7 +60,7 @@ private struct RewriteMitmSection: View {
                         }.disabled(busy)
                     } else if certificate == .untrusted {
                         Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
-                            .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+                            .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
                     }
                     Button(L("重新检查")) { certificate = certificateState() }.disabled(busy)
                 }
@@ -84,7 +84,7 @@ private struct RewriteMitmSection: View {
         if settings.customCA { return L("使用配置中指定的证书") }
         switch certificate {
         case .missing: return L("暂无证书")
-        case .untrusted: return L("证书尚未受信任，HTTPS 应用会报证书错误")
+        case .untrusted: return L("证书未受信任，HTTPS 请求将出现证书错误")
         case .trusted: return L("证书已生成并受信任")
         }
     }
@@ -107,10 +107,10 @@ struct RewriteMitmSheet: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "只解密列表中的主机，客户端需要信任证书")
+            SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "仅解密列表中的主机，客户端须信任证书")
             SheetRowGroup {
-                SheetSwitchRow(title: "HTTPS 解密", detail: "只解密下面列出的主机", isOn: $settings.enabled)
-                SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，不需要证书", isOn: $settings.httpCapture)
+                SheetSwitchRow(title: "HTTPS 解密", detail: "仅解密以下列出的主机", isOn: $settings.enabled)
+                SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，无需证书", isOn: $settings.httpCapture)
             }
             .disabled(busy)
             VStack(alignment: .leading, spacing: 8) {

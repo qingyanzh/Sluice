@@ -28,7 +28,7 @@ struct StructuredConfigEditors: View {
         VStack(alignment: .leading, spacing: 12) {
             editorToolbar
             if document.unparsedCount(in: section) > 0 {
-                Label("部分行无法显示为表格，已保留原文，请在文本中编辑", systemImage: "info.circle")
+                Label("部分行无法以表格显示，已保留原文，需在文本中编辑", systemImage: "info.circle")
                     .font(DS.body).foregroundStyle(DS.ink2)
             }
             if let batchError { ErrorText(raw: batchError) }
@@ -119,7 +119,7 @@ struct StructuredConfigEditors: View {
     }
 
     private var groupTable: some View {
-        editorTable(headers: ["名称", "类型", "成员 / 自动测速"], weights: [0.18, 0.22, 0.60],
+        editorTable(headers: ["名称", "类型", "成员 / 最低延迟"], weights: [0.18, 0.22, 0.60],
                     rows: document.strategyGroups.map { item in
                         let group = item.value
                         var detail = group.isSubnet ? "默认：\(group.defaultPolicy) · \(group.networkMappings.count) 个有序条件" : Self.memberPreview(group.members)
@@ -328,12 +328,12 @@ struct RuleConfigSheet: View {
     }
     private var problem: String? {
         if let kind { return kind.problem(with: rule.value) }
-        return rule.value.isEmpty ? "请填写匹配内容" : nil
+        return rule.value.isEmpty ? "匹配内容不能为空" : nil
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中即停止")
+            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中第一条即停止")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
             HStack(alignment: .top, spacing: 0) {
@@ -385,7 +385,7 @@ struct RuleConfigSheet: View {
             .listStyle(.sidebar)
             .overlay {
                 if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
-                    Text("没有匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
+                    Text("无匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -480,8 +480,8 @@ struct RuleConfigSheet: View {
                     section("域名请求") {
                         SheetRowGroup {
                             SheetSwitchRow(title: "不解析域名（no-resolve）",
-                                           detail: noResolve.wrappedValue ? "访问域名时直接跳过这条规则，只判断直接访问 IP 的请求，更快且不会提前发出 DNS 查询"
-                                                                          : "访问域名时先解析出 IP 再判断，放在域名规则之后可以减少解析",
+                                           detail: noResolve.wrappedValue ? "目标为域名时跳过此规则，仅判定直接访问 IP 的请求，速度更快且不会提前发起 DNS 查询"
+                                                                          : "目标为域名时先解析 IP 再判定，置于域名规则之后可减少解析",
                                            isOn: noResolve)
                         }
                     }
@@ -496,14 +496,14 @@ struct RuleConfigSheet: View {
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
                     TextField("", text: otherOptions).textFieldStyle(.sheetCode)
-                    Text("配置里已有的附加参数，原样保留").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("配置中已有的附加参数，保持不变").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             if isNew && kind?.id != "FINAL" {
                 section("位置") {
                     GlassSegmented(options: [(false, L("最终规则之前"), nil), (true, L("规则开头"), nil)], selection: $atTop)
                         .frame(width: 300)
-                    Text(atTop ? "排在第一条，先于所有已有规则" : "排在已有规则之后、最终规则之前")
+                    Text(atTop ? "位于规则开头，先于所有已有规则" : "位于已有规则之后、最终规则之前")
                         .font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
@@ -534,7 +534,7 @@ struct RuleConfigSheet: View {
     @ViewBuilder private func valueEditor(_ kind: RuleKind) -> some View {
         switch kind.input {
         case .none:
-            Text("不需要填写：匹配前面所有规则都没有命中的请求").font(DS.body).foregroundStyle(DS.ink2)
+            Text("无需填写：匹配之前所有规则均未命中的请求").font(DS.body).foregroundStyle(DS.ink2)
         case .app:
             appRow.padding(12).groupedCard()
             problemLine
@@ -611,7 +611,7 @@ struct RuleConfigSheet: View {
                 placeholder: "选择策略")
             .frame(width: 320, alignment: .leading)
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
-                   : groups.contains(rule.policy) ? "交给策略组，由它选择节点" : "固定使用这个节点"))
+                   : groups.contains(rule.policy) ? "由策略组选择节点" : "固定使用此节点"))
                 .font(DS.footnote).foregroundStyle(DS.ink3)
         }
     }
@@ -621,7 +621,7 @@ struct RuleConfigSheet: View {
         rule.normalise()
         guard problem == nil, !rule.policy.isEmpty, !rule.serialised.contains("\n"), !rule.serialised.contains("\r"),
               let parsed = StructuredConfig.Rule(line: rule.serialised), parsed == rule
-        else { error = L("请填写有效的值和策略，字段不能包含换行或多余的逗号"); return }
+        else { error = L("值或策略无效，字段不能包含换行或多余的逗号"); return }
         if let failure = apply(rule, atTop && isNew) { error = failure } else { dismiss() }
     }
 }

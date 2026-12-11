@@ -47,7 +47,7 @@ enum HelperStatus: Equatable {
         switch self {
         case .notInstalled: "系统代理与增强模式共用辅助程序，首次批准后，切换模式无需重复输入管理员密码"
         case .needsApproval: "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处"
-        case .needsUpdate: "本次更新需要重新授权一次辅助程序，之后切换模式无需重复输入密码"
+        case .needsUpdate: "本次更新需重新授权辅助程序，之后切换模式无需输入密码"
         case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码"
         case .failed(let message): message
         }
@@ -197,7 +197,7 @@ enum HelperClient {
         }.value
         if compatibility.needed || compatibility.installed {
             guard compatibility.installed else {
-                throw HelperUnavailable(state: .notInstalled, underlying: "尚未安装代理辅助程序")
+                throw HelperUnavailable(state: .notInstalled, underlying: "未安装代理辅助程序")
             }
             guard CompatibilityHelper.clientHashMatches else {
                 throw HelperUnavailable(state: .needsUpdate, underlying: "辅助程序属于旧版 Sluice，需要更新")
@@ -542,7 +542,7 @@ enum HelperPrompt {
         switch requested {
         case .needsApproval:
             title = L("Sluice 需要在后台运行")
-            hint = L("在「登录项与扩展」中打开 Sluice 的开关后重试")
+            hint = L("在「登录项与扩展」中允许 Sluice 后重试")
             action = L("打开系统设置")
         case .needsUpdate:
             title = L("代理辅助程序需要更新")
@@ -550,11 +550,11 @@ enum HelperPrompt {
             action = L("更新")
         case .failed:
             title = L("代理辅助程序需要修复")
-            hint = L("已安装但无法响应，通常是旧版仍在运行，修复时授权一次")
+            hint = L("已安装但无响应，通常因旧版仍在运行，修复时需授权一次")
             action = L("修复")
         default:
             title = L("需要安装代理辅助程序")
-            hint = L("切换系统代理和增强模式需要它，安装时授权一次")
+            hint = L("切换系统代理和增强模式需要辅助程序，安装时需授权一次")
             action = L("安装")
         }
         let failureDetail: String?

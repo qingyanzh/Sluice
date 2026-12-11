@@ -36,8 +36,8 @@ struct RuleKind: Identifiable, Equatable {
             case .port: "按目标端口、入站端口或协议判断"
             case .source: "按发起请求的应用、进程或设备判断"
             case .set: "引用一份外部规则或域名列表"
-            case .logic: "把多个条件组合成一条规则"
-            case .fallback: "没有命中任何规则时使用"
+            case .logic: "将多个条件组合为一条规则"
+            case .fallback: "未命中任何规则时使用"
             }
         }
     }
@@ -80,16 +80,16 @@ struct RuleKind: Identifiable, Equatable {
 
     static let all: [RuleKind] = [
         .init(id: "DOMAIN-SUFFIX", category: .domain, title: "域名后缀",
-              summary: "这个域名及它的所有子域名",
-              detail: "google.com 同时匹配 google.com、www.google.com 和 mail.google.com，不匹配 notgoogle.com。按网站分流时首选这一种",
+              summary: "该域名及其所有子域名",
+              detail: "google.com 同时匹配 google.com、www.google.com 和 mail.google.com，不匹配 notgoogle.com。按网站分流时首选此类型",
               placeholder: "google.com", examples: ["google.com", "openai.com", "apple.com"]),
         .init(id: "DOMAIN", category: .domain, title: "完整域名",
-              summary: "只匹配完全相同的域名",
-              detail: "www.google.com 不会匹配 google.com 或 mail.google.com。只想处理某一个主机时使用",
+              summary: "仅匹配完全相同的域名",
+              detail: "www.google.com 不匹配 google.com 或 mail.google.com。用于处理单个主机",
               placeholder: "www.google.com", examples: ["www.google.com", "api.openai.com"]),
         .init(id: "DOMAIN-KEYWORD", category: .domain, title: "域名关键词",
-              summary: "域名中包含这段文字",
-              detail: "google 会匹配 google.com、googleapis.com，也可能误伤其他含有这段文字的域名，范围最宽，谨慎使用",
+              summary: "域名包含此文本",
+              detail: "google 匹配 google.com、googleapis.com，也可能误匹配其他包含该文本的域名，范围最宽，请谨慎使用",
               placeholder: "google", examples: ["google", "github", "ads"]),
         .init(id: "DOMAIN-REGEX", category: .domain, title: "域名正则",
               summary: "按正则表达式匹配域名", detail: "表达式匹配域名，可用 ^ 和 $ 限制开头和结尾",
@@ -99,39 +99,39 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "*.example.com", examples: ["*.example.com", "api?.example.com"]),
         .init(id: "GEOSITE", category: .domain, title: "域名分类",
               summary: "内置域名库中的一类网站",
-              detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可以写 分类@属性，如 google@cn，前面加 ! 表示取反",
+              detail: "如 cn 是中国大陆常见网站，category-ads-all 是广告域名，openai 是 OpenAI 的全部域名。可填写 分类@属性，如 google@cn，前缀 ! 表示取反",
               placeholder: "category-ads-all",
               examples: ["cn", "geolocation-!cn", "category-ads-all", "openai", "google", "apple", "telegram", "netflix"]),
         .init(id: "URL-REGEX", category: .domain, title: "URL 正则",
-              summary: "完整网址符合这个正则表达式",
-              detail: "只对能看到完整网址的请求生效：明文 HTTP，或开启 MITM 解密的 HTTPS。普通 HTTPS 只看得到域名，用域名类规则",
+              summary: "完整 URL 符合此正则表达式",
+              detail: "仅对可获取完整 URL 的请求生效：明文 HTTP，或已启用 MITM 解密的 HTTPS。普通 HTTPS 仅能获取域名，请使用域名类规则",
               placeholder: "^https?://ads\\.example\\.com/", examples: ["^http://ad\\.", "\\.(jpg|png)$"]),
         .init(id: "SCRIPT", category: .logic, title: "脚本",
-              summary: "由 [Script] 里的 rule 脚本判断是否命中",
+              summary: "由 [Script] 中的 rule 脚本判断是否命中",
               detail: "填写 type=rule 脚本的名称。脚本接收目标域名、端口、来源和进程等信息，返回 matched 为真即命中。超时或出错视为未命中，继续匹配下一条规则",
               placeholder: "脚本名称", examples: [], nestable: false),
         .init(id: "IP-CIDR", category: .address, title: "IPv4 网段",
-              summary: "目标 IPv4 地址在这个网段内",
-              detail: "单个地址写成 /32，如 1.1.1.1/32。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12",
+              summary: "目标 IPv4 地址在该网段内",
+              detail: "单个地址写作 /32，如 1.1.1.1/32。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12",
               placeholder: "192.168.0.0/16", examples: ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"], resolves: true),
         .init(id: "IP-CIDR6", category: .address, title: "IPv6 网段",
-              summary: "目标 IPv6 地址在这个网段内",
-              detail: "单个地址写成 /128。fe80::/10 是本地链路，fc00::/7 是私有地址",
+              summary: "目标 IPv6 地址在该网段内",
+              detail: "单个地址写作 /128。fe80::/10 是本地链路，fc00::/7 是私有地址",
               placeholder: "fc00::/7", examples: ["fc00::/7", "fe80::/10", "::1/128"], resolves: true),
         .init(id: "GEOIP", category: .address, title: "国家或地区",
-              summary: "目标 IP 属于这个国家或地区",
-              detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家，请用 IPv4 网段",
+              summary: "目标 IP 属于该国家或地区",
+              detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家或地区，请使用 IPv4 网段",
               placeholder: "CN", examples: ["CN", "HK", "TW", "JP", "SG", "US", "KR", "GB", "DE"], resolves: true),
         .init(id: "GEOIP-DAT", category: .address, title: "外部 IP 地区库",
               summary: "按外部 geoip.dat 匹配目标地区", detail: "填写数据库地址、竖线和地区代码",
               placeholder: "https://example.com/geoip.dat|CN", examples: [], resolves: true),
         .init(id: "IP-ASN", category: .address, title: "自治系统号",
-              summary: "目标 IP 属于这个网络运营商（ASN）",
-              detail: "适合按云服务商或运营商整体分流，如 13335 是 Cloudflare，15169 是 Google。需要在配置里设置 asn-db",
+              summary: "目标 IP 属于该网络运营商（ASN）",
+              detail: "适合按云服务商或运营商整体分流，如 13335 是 Cloudflare，15169 是 Google。需在配置中设置 asn-db",
               placeholder: "13335", examples: ["13335", "15169", "16509"], resolves: true),
         .init(id: "DST-PORT", category: .port, title: "目标端口",
               summary: "连接的目标端口",
-              detail: "可写单个端口 443、范围 8000-9000，或 >1024、<=1023。邮件端口 25、465、587、993 常设为直连",
+              detail: "可填写单个端口 443、范围 8000-9000，或 >1024、<=1023。邮件端口 25、465、587、993 通常设为直连",
               placeholder: "443", examples: ["443", "80", "8000-9000", ">1024"]),
         .init(id: "IN-PORT", category: .port, title: "入站端口",
               summary: "请求进入 Sluice 时使用的本机端口",
@@ -139,10 +139,10 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "7890", examples: ["7890", "7891"]),
         .init(id: "PROTOCOL", category: .port, title: "协议",
               summary: "连接的协议",
-              detail: "QUIC 是 HTTP/3 使用的 UDP 协议，常设为拒绝，让浏览器改用 TCP，便于代理",
+              detail: "QUIC 是 HTTP/3 使用的 UDP 协议，通常设为拒绝，使浏览器改用 TCP 以便代理",
               placeholder: "", examples: [], input: .choice(["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"])),
         .init(id: "OUTBOUND-MODE", category: .port, title: "出站模式",
-              summary: "匹配当前的出站模式", detail: "完整配置的分流规则可以按直连模式或全局模式选择策略",
+              summary: "匹配当前的出站模式", detail: "完整配置的分流规则可按直接连接或全局代理模式选择策略",
               placeholder: "", examples: [], input: .choice(["direct", "global", "rule"])),
         .init(id: "CIDR-SET", category: .set, title: "IP 网段规则集",
               summary: "按外部列表的 IP 网段匹配", detail: "每行填写一个 IPv4 或 IPv6 网段",
@@ -151,55 +151,55 @@ struct RuleKind: Identifiable, Equatable {
               summary: "从 .srs 文件匹配域名或 IP", detail: "可在地址后加竖线和已有的策略名指定下载出口",
               placeholder: "https://example.com/rules.srs", examples: [], resolves: true),
         .init(id: "MRS-SET", category: .set, title: "mihomo 二进制规则集",
-              summary: "从 .mrs 文件匹配域名或 IP", detail: "mihomo 的 .mrs 规则集，按文件里记录的域名或 IP 网段匹配",
+              summary: "从 .mrs 文件匹配域名或 IP", detail: "mihomo 的 .mrs 规则集，按文件中记录的域名或 IP 网段匹配",
               placeholder: "https://example.com/rules.mrs", examples: [], resolves: true, nestable: false),
         .init(id: "PROCESS-BUNDLE", category: .source, title: "应用",
-              summary: "这个应用发起的请求，包括它的辅助进程",
+              summary: "该应用发起的请求，包括其辅助进程",
               detail: "按应用的包标识符匹配，包括同一应用的辅助进程和命令行工具。需开启增强模式或应用使用系统代理才能识别来源",
               placeholder: "com.openai.chat", examples: [], input: .app),
         .init(id: "PROCESS-NAME", category: .source, title: "进程名",
               summary: "可执行文件名相同的进程",
-              detail: "不区分大小写，如 curl、Telegram。只匹配这个进程本身，要包括应用的全部进程，请用“应用”",
+              detail: "不区分大小写，如 curl、Telegram。仅匹配该进程本身，如需包括应用的全部进程，请使用“应用”",
               placeholder: "curl", examples: ["curl", "git", "ssh"]),
         .init(id: "PROCESS-NAME-REGEX", category: .source, title: "进程名正则",
-              summary: "可执行文件名符合这个正则表达式", detail: "区分大小写，例如 ^(curl|wget)$",
+              summary: "可执行文件名符合此正则表达式", detail: "区分大小写，例如 ^(curl|wget)$",
               placeholder: "^curl$", examples: []),
         .init(id: "PROCESS-PATH", category: .source, title: "进程路径",
               summary: "可执行文件的完整路径相同", detail: "如 /usr/bin/curl。需开启增强模式或应用使用系统代理才能识别来源",
               placeholder: "/usr/bin/curl", examples: ["/usr/bin/curl"]),
         .init(id: "PROCESS-PATH-REGEX", category: .source, title: "进程路径正则",
-              summary: "可执行文件的完整路径符合这个正则表达式", detail: "如 ^/Applications/ 匹配“应用程序”文件夹里的全部程序",
+              summary: "可执行文件的完整路径符合此正则表达式", detail: "如 ^/Applications/ 匹配“应用程序”文件夹中的全部程序",
               placeholder: "^/Applications/", examples: []),
         .init(id: "SRC-PORT", category: .source, title: "来源端口",
-              summary: "发起请求的一端使用的端口", detail: "可写单个端口或范围，如 50000-60000",
+              summary: "发起请求的一端使用的端口", detail: "可填写单个端口或范围，如 50000-60000",
               placeholder: "50000-60000", examples: []),
         .init(id: "SRC-IP", category: .source, title: "来源地址",
               summary: "发起请求的设备地址",
-              detail: "局域网其他设备经 Sluice 联网时，按它们的 IP 分流。可写单个地址或网段",
+              detail: "局域网其他设备经 Sluice 联网时，按其 IP 分流。可填写单个地址或网段",
               placeholder: "192.168.1.20", examples: ["192.168.1.20", "192.168.1.0/24"]),
         .init(id: "RULE-SET", category: .set, title: "规则集",
-              summary: "一份规则列表中的任一条命中",
-              detail: "填 https 地址或本机文件路径。文件每行一条规则（不写策略），定期自动更新",
+              summary: "规则列表中任一规则命中",
+              detail: "填写 https 地址或本机文件路径。文件每行一条规则（不含策略），定期自动更新",
               placeholder: "https://example.com/rules.list", examples: [], resolves: true, nestable: false),
         .init(id: "DOMAIN-SET", category: .set, title: "域名列表",
-              summary: "一份域名列表中的任一个",
-              detail: "每行一个域名，以 . 开头表示包括子域名。比规则集更快，适合大量域名",
+              summary: "域名列表中的任一域名",
+              detail: "每行一个域名，以 . 开头表示包括子域名。匹配速度快于规则集，适合大量域名",
               placeholder: "https://example.com/domains.txt", examples: [], nestable: false),
         .init(id: "AND", category: .logic, title: "同时满足",
-              summary: "下面所有条件都满足时命中",
+              summary: "以下所有条件均满足时命中",
               detail: "例如“域名后缀 example.com”且“目标端口 443”",
               placeholder: "", examples: [], input: .logical, nestable: false),
         .init(id: "OR", category: .logic, title: "任一满足",
-              summary: "下面任一条件满足时命中",
-              detail: "把几条去向相同的规则合成一条",
+              summary: "以下任一条件满足时命中",
+              detail: "将策略相同的多条规则合并为一条",
               placeholder: "", examples: [], input: .logical, nestable: false),
         .init(id: "NOT", category: .logic, title: "不满足",
-              summary: "下面的条件不满足时命中",
+              summary: "以下条件不满足时命中",
               detail: "只能有一个条件，例如“不是 GEOIP CN”",
               placeholder: "", examples: [], input: .logical, nestable: false),
         .init(id: "FINAL", category: .fallback, title: "最终规则",
-              summary: "前面的规则都没有命中时使用",
-              detail: "每份配置只需要一条，放在最后",
+              summary: "之前的规则均未命中时使用",
+              detail: "每份配置仅需一条，位于规则末尾",
               placeholder: "", examples: [], input: .none, nestable: false),
     ]
 
@@ -221,12 +221,12 @@ struct RuleKind: Identifiable, Equatable {
         case .logical: return Self.logicalProblem(id, value)
         default: break
         }
-        if value.isEmpty { return input == .app ? "请选择应用" : "请填写匹配内容" }
+        if value.isEmpty { return input == .app ? "未选择应用" : "匹配内容不能为空" }
         if value.contains(",") && input != .logical { return "不能包含逗号" }
         switch id {
         case "DOMAIN", "DOMAIN-SUFFIX":
             if value.contains("://") || value.contains("/") { return "仅填写域名，不含 https:// 或路径" }
-            if value.contains(" ") || !value.contains(".") { return "不是有效的域名，如 google.com" }
+            if value.contains(" ") || !value.contains(".") { return "域名无效，示例：google.com" }
         case "DOMAIN-KEYWORD":
             if value.contains(" ") { return "关键词不能包含空格" }
         case "GEOSITE":
@@ -234,8 +234,8 @@ struct RuleKind: Identifiable, Equatable {
             if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
         case "URL-REGEX", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
             if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
-        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16，单个地址写 /32" }
-        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7，单个地址写 /128" }
+        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16，单个地址写作 /32" }
+        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7，单个地址写作 /128" }
         case "GEOIP":
             if value.count != 2 || !value.allSatisfy(\.isLetter) { return "需要两位国家或地区代码，如 CN、US" }
         case "IP-ASN":
@@ -250,7 +250,7 @@ struct RuleKind: Identifiable, Equatable {
             if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
         case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT":
             if !(value.hasPrefix("https://") || value.hasPrefix("http://") || value.hasPrefix("/") || value.hasPrefix("~/")) {
-                return "填 https 地址或本机文件的完整路径"
+                return "填写 https 地址或本机文件的完整路径"
             }
         default: break
         }
@@ -291,7 +291,7 @@ struct RuleKind: Identifiable, Equatable {
         if parts.isEmpty { return "至少添加一个条件" }
         if kind == "NOT" && parts.count != 1 { return "“不满足”只能有一个条件" }
         for (index, part) in parts.enumerated() {
-            guard let sub = RuleKind.kind(part.type), sub.nestable else { return "第 \(index + 1) 个条件的类型不能用在组合条件里" }
+            guard let sub = RuleKind.kind(part.type), sub.nestable else { return "第 \(index + 1) 个条件的类型不能用于组合条件" }
             if !part.options.allSatisfy({ $0.lowercased() == "no-resolve" && sub.resolves }) { return "第 \(index + 1) 个条件的选项无法识别" }
             if let problem = sub.problem(with: part.value) { return "第 \(index + 1) 个条件：\(problem)" }
         }

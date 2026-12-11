@@ -87,7 +87,7 @@ final class DashboardRequestTests: XCTestCase {
             if case .submenu(let title, _) = $0 { return title.contains("应用") } else { return false }
         })
         let older = try connection("", process: nil)
-        XCTAssertEqual(AppNames.display(older.process), L("未识别应用"), "an older core without the flag")
+        XCTAssertEqual(AppNames.display(older.process), L("未识别的应用"), "an older core without the flag")
     }
 
     /// SLUICE_PAGE_SNAPSHOTS also writes what the panel looks like.

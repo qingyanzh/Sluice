@@ -164,7 +164,7 @@ struct AppPicker: View {
                         HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在读取已安装的应用").font(DS.body).foregroundStyle(DS.ink3) }
                             .padding(.horizontal, 4)
                     } else if runningShown.isEmpty && installedShown.isEmpty {
-                        Text(L("没有找到“\(query)”")).font(DS.body).foregroundStyle(DS.ink3)
+                        Text(L("未找到“\(query)”")).font(DS.body).foregroundStyle(DS.ink3)
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 32)
                     }
                 }

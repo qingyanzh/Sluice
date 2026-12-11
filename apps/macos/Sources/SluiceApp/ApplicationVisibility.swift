@@ -44,7 +44,7 @@ struct ApplicationVisibilitySettingsCard: View {
                     ApplicationVisibility(defaults: core.preferences).settingDock($0).save(to: core.preferences)
                 })).labelsHidden().toggleStyle(.switch)
             }
-            Text("至少保留一个入口，关闭最后一个时会自动显示另一个").font(DS.footnote).foregroundStyle(DS.ink2)
+            Text("至少保留一个入口，关闭最后一个时将自动显示另一个").font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 }

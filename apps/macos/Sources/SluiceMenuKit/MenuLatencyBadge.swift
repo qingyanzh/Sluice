@@ -1,19 +1,19 @@
 import AppKit
 
-/// A node's latency in the status menu: the reading on a soft tint of its verdict, the figure in
-/// a deep shade of the same hue (2026-12-09: the released 2.1.8's saturated fills under white
-/// text read as loud on the menu's glass). Drawn at draw time, so it follows light and dark.
+/// A node's latency in the status menu, as the released 2.1.8 drew it (2026-12-11, user decision):
+/// a saturated fill of its verdict (green, orange, red) under a white figure, grey with dark text
+/// before any reading. Drawn at draw time, so it follows light and dark.
 public enum MenuLatencyBadge {
-    public static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-    static let height: CGFloat = 16
+    public static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    static let height: CGFloat = 17
 
     /// The tint and the ink for a reading.
     public static func colors(_ milliseconds: Int?) -> (fill: NSColor, ink: NSColor) {
         switch LatencyClassification(milliseconds: milliseconds) {
-        case .untested: (MenuPalette.softNeutral, MenuPalette.softNeutralInk)
-        case .good: (MenuPalette.softGood, MenuPalette.softGoodInk)
-        case .ok: (MenuPalette.softMedium, MenuPalette.softMediumInk)
-        case .slow, .timeout: (MenuPalette.softPoor, MenuPalette.softPoorInk)
+        case .untested: (MenuPalette.latencyBackground, MenuPalette.latencyForeground)
+        case .good: (MenuPalette.latencyGood, .white)
+        case .ok: (MenuPalette.latencyMedium, .white)
+        case .slow, .timeout: (MenuPalette.latencyPoor, .white)
         }
     }
 

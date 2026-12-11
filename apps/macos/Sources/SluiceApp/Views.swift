@@ -57,16 +57,16 @@ enum Pane: String, CaseIterable, Identifiable {
         case .overview: "接管方式、启动、外观与入口"
         case .policy: "出站模式与策略组"
         case .subscriptions: "节点来源、流量与到期（在「节点」页）"
-        case .nodes: "全部可用节点与它们的订阅"
-        case .rule: "自上而下匹配，命中即停止"
+        case .nodes: "全部可用节点及其订阅"
+        case .rule: "自上而下匹配，命中第一条即停止"
         case .ruleSets: "规则引用的规则集：条目、命中与更新"
-        case .modules: "按配置启用，叠加在配置自己的规则前面"
+        case .modules: "按配置启用，位于配置自身规则之前"
         case .scripts: "脚本的来源、触发条件与执行结果"
         case .rewrite: "HTTPS 解密、请求与响应重写、本地响应"
         case .dns: "DNS 服务器、静态域名与 DNS 规则"
         case .profile: ""
         case .egressGuard: "按出口 IP 校验节点，防止真实 IP 暴露"
-        case .service: "本机与局域网设备怎样连到 Sluice"
+        case .service: "本机与局域网设备连接 Sluice 的方式"
         case .tokenUsage: "Codex 与 Claude Code 按日、周、月的 Token 用量"
         case .accounts: "ChatGPT 与 Claude 桌面端的账号、额度与切换"
         }
@@ -126,9 +126,9 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
     var explanation: String {
         switch self {
-        case .direct: "所有请求直接连接，不经过任何代理"
-        case .global: "所有请求都交给 FINAL 规则的策略处理"
-        case .rule: "根据规则系统判定处理方式"
+        case .direct: "所有请求直连，不经过代理"
+        case .global: "所有请求由最终规则的策略处理"
+        case .rule: "按规则判定每个请求的处理方式"
         }
     }
 }
@@ -221,12 +221,10 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// A system sidebar label: the list owns its text, hover, selection and the icon's colour. The
-/// icon is the released 2.1.8's (design-system.md 3.1, 2026-12-09): a 13 pt symbol, grey on other
-/// rows, the theme blue on the page shown (filled in dark mode), not the system's accent on every
-/// row. The colour is the list's own item tint, never a foreground style of ours: the system then
-/// turns the icon white with the title on its focused (blue) selection. An explicit foreground
-/// style, and `backgroundProminence`, which the macOS sidebar does not set, left it blue on blue.
+/// A system sidebar label: the list owns its text, hover, selection and the icon's colour
+/// (design-system.md 3.1, 6.4; 2026-12-11): the selection is the system's, in the system accent,
+/// and the icons are the system's monochrome grey, white on the focused selection. No colour of
+/// ours: an explicit foreground or a fixed item tint stays blue on blue when selected.
 struct SidebarRow: View {
     let icon: String
     let title: String
@@ -241,7 +239,7 @@ struct SidebarRow: View {
                 // The sidebar draws its icons a size up; as large as the title here (2.1.8's 13 pt).
                 .font(DS.body).imageScale(.medium)
         }
-        .listItemTint(selected ? .fixed(DS.accent) : .monochrome)
+        .listItemTint(.monochrome)
     }
 }
 
@@ -397,7 +395,7 @@ struct MainView: View {
                     // Not on the activity page, whose hero already says so with the same actions:
                     // one warning, said once.
                     Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
-                           detail: "代理服务未就绪，重新开启系统代理，或关闭代理恢复直接上网") {
+                           detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
                         Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                         Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
                     }

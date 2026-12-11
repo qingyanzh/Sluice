@@ -39,7 +39,7 @@ struct ProblemNoticeView: View {
             IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: Verdict.attention.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(notice.notice.title).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
-                Text("Sluice 没能完成这一步，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
+                Text("Sluice 未能完成此步骤，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -77,7 +77,7 @@ struct ProblemNoticeView: View {
                         .contentTransition(.symbolEffect(.replace))
                 }
                 .inlineLink()
-                .actionHelp("拷贝详情", detail: "把完整的错误文字复制到剪贴板")
+                .actionHelp("拷贝详情", detail: "将完整的错误信息复制到剪贴板")
             }
             ScrollView {
                 Text(verbatim: detail)

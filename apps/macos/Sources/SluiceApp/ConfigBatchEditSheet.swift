@@ -29,26 +29,26 @@ struct ConfigBatchEditSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "square.and.pencil", title: section == "Rule" ? "批量编辑规则" : "批量编辑策略组",
-                        detail: "已选 \(count) 项，只改打开的项，其他内容保持原样")
+                        detail: "已选 \(count) 项，仅修改已开启的项，其他内容保持不变")
             VStack(alignment: .leading, spacing: 12) {
                 if section == "Rule" {
                     field("修改策略", enabled: $changePolicy) {
                         SheetPicker(selection: $policy, choices: policies.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0)) })
                     }
                     field("修改选项", enabled: $changeOptions) {
-                        TextField("留空会清除所选规则的选项", text: $options).textFieldStyle(.sheetCode)
+                        TextField("留空将清除所选规则的选项", text: $options).textFieldStyle(.sheetCode)
                     }
                 } else {
                     field("修改类型", enabled: $changeType) {
                         SheetPicker(selection: $groupType, choices: [
                             SheetChoice(value: "select", title: "手动选择", icon: "checklist"),
-                            SheetChoice(value: "url-test", title: "自动测速", icon: "speedometer"),
+                            SheetChoice(value: "url-test", title: "最低延迟", icon: "speedometer"),
                             SheetChoice(value: "fallback", title: "故障转移", icon: "list.number"),
                             SheetChoice(value: "load-balance", title: "负载均衡", icon: "scale.3d"),
                             SheetChoice(value: "smart", title: "智能策略", icon: "cpu"),
                         ])
                     }
-                    field("修改测速地址", enabled: $changeURL) {
+                    field("修改延迟测试地址", enabled: $changeURL) {
                         TextField("留空使用默认地址", text: $url).textFieldStyle(.sheet)
                     }
                     field("修改测试间隔（秒）", enabled: $changeInterval) {

@@ -63,6 +63,6 @@ struct PublicRuleSetMenu: View {
         }
         .glassMenu()
         .fixedSize()
-        .actionHelp("常用规则集", detail: "填入一份常用服务的公开规则集地址（来自 blackmatrix7/ios_rule_script）")
+        .actionHelp("常用规则集", detail: "填入常用服务的公开规则集地址（来自 blackmatrix7/ios_rule_script）")
     }
 }

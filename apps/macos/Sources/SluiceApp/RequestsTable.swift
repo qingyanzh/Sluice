@@ -192,7 +192,7 @@ struct DashboardRequestsView: View {
         }
         PageItem("\(prefix).pause", gap: false) {
             PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
-                            help: paused ? "列表已暂停；点按继续更新" : "只暂停列表更新，网络流量继续运行") {
+                            help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") {
                 togglePause(source)
             }
         }
@@ -216,7 +216,7 @@ struct DashboardRequestsView: View {
             Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
             if !active {
                 Divider()
-                Button(role: .destructive) { clear() } label: { CommandLabel(.clearRequests) }
+                Button(role: .destructive) { Confirmation.ask(Self.clearQuestion) { clear() } } label: { CommandLabel(.clearRequests) }
                     .disabled(source.isEmpty)
             }
             Divider()
@@ -258,7 +258,7 @@ struct DashboardRequestsView: View {
                     .tag(SourceSelection.all)
                 ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
                     let rows = groups[key] ?? []
-                    sourceRow(key == "未识别应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
+                    sourceRow(key == "未识别的应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
                               count: rows.count, exception: rows.contains(where: Self.isFailure), cut: byApp ? .tail : .head)
                         .tag(SourceSelection.group(key))
                 }
@@ -269,7 +269,7 @@ struct DashboardRequestsView: View {
                 .controlSize(.small).fixedSize()
                 .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
                 .overlay(alignment: .top) { Divider() }
-                .actionHelp("按处理结果筛选", detail: "全部、经代理、直接连接或被拒绝的请求")
+                .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
         }
     }
 
@@ -459,7 +459,7 @@ struct DashboardRequestsView: View {
             ContentUnavailableView {
                 Label(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), systemImage: "power")
             } description: {
-                Text(active ? L("内核运行后，经过 Sluice 的连接会显示在这里") : L("内核运行后，经过 Sluice 的请求会显示在这里"))
+                Text(active ? L("内核运行后，经过 Sluice 的连接将显示在此处") : L("内核运行后，经过 Sluice 的请求将显示在此处"))
             }
         } else if !active && !core.connectionsLoaded && !paused {
             ContentUnavailableView {
@@ -467,10 +467,10 @@ struct DashboardRequestsView: View {
             }
         } else if active {
             ContentUnavailableView(L("暂无活动连接"), systemImage: "point.3.connected.trianglepath.dotted",
-                                   description: Text(L("经过 Sluice 的连接会显示在这里")))
+                                   description: Text(L("经过 Sluice 的连接将显示在此处")))
         } else {
             ContentUnavailableView(L("暂无请求"), systemImage: "network",
-                                   description: Text(L("经过 Sluice 的请求会显示在这里，可按应用或主机筛选")))
+                                   description: Text(L("经过 Sluice 的请求将显示在此处，可按应用或主机筛选")))
         }
     }
     /// The row's menu, the inspector's and the main menu's 请求: one list.
@@ -479,10 +479,12 @@ struct DashboardRequestsView: View {
                             canEditRules: core.canChangeProfile, canClose: core.state == .running, guards: core.guardMenuTargets)
     }
 
+    static let clearQuestion = Confirmation.Question(title: L("清除请求记录"), message: L("将清除面板中的全部请求记录，此操作无法撤销"), button: L("清除"))
+
     private func menuContext(rows: [DashboardRequest], source: [DashboardRequest]) -> RequestMenuContext {
         var commands = CommandSet()
         commands.set(.pauseUpdates, checked: paused) { togglePause(source) }
-        if !active { commands.set(.clearRequests, enabled: !source.isEmpty, destructive: true) { clear() } }
+        if !active { commands.set(.clearRequests, enabled: !source.isEmpty, confirm: .alert(Self.clearQuestion)) { clear() } }
         let row = selection.flatMap { id in rows.first { $0.id == id } }
         return RequestMenuContext(entries: row.map(entries(for:)) ?? [], perform: { core.perform($0, filter: applyFilter) }, commands: commands)
     }
@@ -515,14 +517,14 @@ struct DashboardRequestsView: View {
                 Circle().fill(Verdict.attention.color).frame(width: 6, height: 6)
                 Text(L("实时更新已中断，正在重连"))
             } else if paused {
-                Text(L("列表已暂停 · 网络流量继续运行"))
+                Text(L("列表已暂停 · 流量照常转发"))
             } else if filters.failedOnly {
-                Text(L("只看被拒绝或失败的请求"))
+                Text(L("仅显示被拒绝或失败的请求"))
                 Button(L("显示全部")) { filters.failedOnly = false }.glassButton().controlSize(.small)
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit()
-                .appHelp(active ? L("现在仍打开的连接") : L("仅记录最近 2000 条连接事件"))
+                .appHelp(active ? L("当前打开的连接") : L("仅记录最近 2000 条连接事件"))
         }
         .font(DS.footnote).foregroundStyle(DS.ink2)
         .padding(.horizontal, flat ? DS.gutter : 12).frame(height: Self.edgeHeight)
@@ -562,7 +564,7 @@ struct RequestInspectorPane: View {
             ContentUnavailableView {
                 Label(model.active ? L("未选择连接") : L("未选择请求"), systemImage: "sidebar.right")
             } description: {
-                Text(L("选中一行，查看它经过的规则、策略组和节点"))
+                Text(L("选择一行，查看其经过的规则、策略组和节点"))
             }
         }
     }

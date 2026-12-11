@@ -75,11 +75,11 @@ public enum DisplayFormat {
     // MARK: Durations
 
     /// How long until something happens (a reset, an expiry): "1小时30分钟" / "1 hr, 30 min",
-    /// at most two units; under a minute "不到1分钟" / "under 1 min". The caller's template adds
+    /// at most two units; under a minute "不足 1 分钟" / "under 1 min". The caller's template adds
     /// "后重置".
     public static func remaining(_ seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite else { return none }
-        guard seconds >= 60 else { return english ? "under 1 min" : "不到1分钟" }
+        guard seconds >= 60 else { return english ? "under 1 min" : "不足 1 分钟" }
         // Rounded up to the minute: the text never promises the moment sooner than it comes.
         return Duration.seconds((seconds / 60).rounded(.up) * 60).formatted(
             .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2).locale(locale))
@@ -159,7 +159,10 @@ public enum DisplayFormat {
         let share = min(1, max(0, fraction))
         if share == 0 { return 0.0.formatted(.percent.locale(locale)) }
         if share < 0.01 { return "<" + 0.01.formatted(.percent.locale(locale)) }
-        var whole = (share * 100).rounded(rounding == .down ? .down : .up)
+        // Rounded to a millionth first: a share computed as 1 - 0.92 is 0.0799…, which must floor to
+        // 8%, not 7% (nodes page, 2026-12-11).
+        let percent = (share * 100 * 1_000_000).rounded() / 1_000_000
+        var whole = percent.rounded(rounding == .down ? .down : .up)
         if share < 1 { whole = min(whole, 99) }
         return (whole / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }

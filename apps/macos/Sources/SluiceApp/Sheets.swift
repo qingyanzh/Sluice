@@ -69,7 +69,7 @@ private struct SheetTextInput: ViewModifier {
     func body(content: Content) -> some View {
         content.textFieldStyle(.roundedBorder)
             .font(code ? DS.code : DS.body)
-            .accessibilityHint(invalid ? L("输入有误") : "")
+            .accessibilityHint(invalid ? L("输入无效") : "")
     }
 }
 
@@ -194,7 +194,7 @@ struct AddNodeSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "server.rack", title: "添加节点",
                         detail: way == .paste ? "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用"
-                                              : "运行自己的代理程序作为节点。节点存入节点库，由所有配置共用")
+                                              : "运行自定义代理程序作为节点。节点存入节点库，由所有配置共用")
             GlassSegmented(options: [(Way.paste, "粘贴节点", nil), (.external, "外部程序", nil)], selection: $way)
                 .frame(width: 240).accessibilityLabel("添加方式").disabled(busy)
             if way == .external {
@@ -287,7 +287,7 @@ struct AddSubscriptionSheet: View {
             SheetHeader(icon: "link", title: "添加订阅", detail: "支持节点列表和 Clash、Surge、sing-box 完整配置，仅导入节点及流量和到期信息。订阅存入节点库，由所有配置共用")
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
-                Text("本地文件会复制到 Sluice 的配置文件夹，之后使用这份副本；修改原文件不会生效")
+                Text("本地文件将复制到 Sluice 的配置文件夹并使用该副本；修改原文件不会生效")
                     .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .top, spacing: 12) {
@@ -331,7 +331,7 @@ struct AddSubscriptionSheet: View {
                             let status = try await core.previewSubscription(url: submittedURL, userAgent: submittedAgent)
                             preview = (submittedURL, submittedAgent, status)
                             if let failure = status.lastError { error = failure; preview = nil }
-                            else if status.nodeCount == 0 { error = L("这个订阅里没有可用的节点") }
+                            else if status.nodeCount == 0 { error = L("此订阅中无可用节点") }
                         } catch { self.error = error.localizedDescription }
                         return
                     }

@@ -4,6 +4,20 @@ import XCTest
 @testable import SluiceApp
 
 final class SemanticColorsTests: XCTestCase {
+    /// Text on a selected row takes the system's selected text colour by default
+    /// (design-system.md 6.4): any colour handed to `foregroundStyle` gives way to it.
+    @MainActor func testColoursGiveWayToTheSelectedRowColour() {
+        var plain = EnvironmentValues()
+        plain.backgroundProminence = .standard
+        var selected = EnvironmentValues()
+        selected.backgroundProminence = .increased
+        let ink = SelectionInk(base: DS.ink2)
+        XCTAssertEqual(ink.resolve(in: plain), DS.ink2.resolve(in: plain))
+        XCTAssertEqual(ink.resolve(in: selected), Color(nsColor: .alternateSelectedControlTextColor).resolve(in: selected))
+        XCTAssertEqual(SelectionInk(base: Verdict.problem.color).resolve(in: selected),
+                       Color(nsColor: .alternateSelectedControlTextColor).resolve(in: selected), "verdict text too")
+    }
+
     func testRoutingLinesAreTakenApartInEveryFormTheCoreWrites() throws {
         let full = try XCTUnwrap(RoutingLog("HTTPS api.example.com:443 (Safari) -> Proxy [DOMAIN-SUFFIX,example.com] via HK 01"))
         XCTAssertEqual(full.network, "HTTPS"); XCTAssertEqual(full.target, "api.example.com:443"); XCTAssertEqual(full.process, "Safari")

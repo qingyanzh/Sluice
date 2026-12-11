@@ -52,15 +52,15 @@ struct LogsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {
-                        EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "暂无日志" : "没有匹配的日志",
-                                   detail: core.logs.isEmpty ? "内核输出和应用操作会显示在这里" : "调整搜索或关闭问题筛选查看其他日志",
+                        EmptyState(icon: "doc.text.magnifyingglass", title: core.logs.isEmpty ? "暂无日志" : "无匹配的日志",
+                                   detail: core.logs.isEmpty ? "内核输出和应用操作将显示在此处" : "调整搜索条件或关闭问题筛选以查看其他日志",
                                    action: core.logs.isEmpty ? nil : ("清除筛选", { filter = ""; kind = .all }))
                     }
                 }
             // A status line under the list, as Finder's: it only counts.
             Divider()
             HStack {
-                Text(problems == 0 ? "显示 \(lines.count) / \(core.logs.count) 条 · 没有警告 · 最多保留 2000 条"
+                Text(problems == 0 ? "显示 \(lines.count) / \(core.logs.count) 条 · 无警告 · 最多保留 2000 条"
                                    : "显示 \(lines.count) / \(core.logs.count) 条 · \(problems) 条警告或错误 · 最多保留 2000 条")
                 Spacer()
             }.font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2).padding(.horizontal, DS.gutter).padding(.vertical, 8)
@@ -87,7 +87,7 @@ struct LogsView: View {
             Label("筛选", systemImage: kind == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle")
         }
         .glassMenu()
-        .actionHelp("筛选", detail: "全部、路由、系统或只看警告与错误")
+        .actionHelp("筛选", detail: "全部、路由、系统或仅警告与错误")
     }
 
     /// Following is a state: the accent while it follows, the text colour while paused.
@@ -102,7 +102,9 @@ struct LogsView: View {
             Button("导出…", systemImage: "square.and.arrow.up") { exportLogs(lines) }.disabled(lines.isEmpty)
             Toggle("自动换行", systemImage: "text.word.spacing", isOn: $wrap)
             Divider()
-            Button("清除日志", systemImage: "trash", role: .destructive) { core.clearLogs() }
+            Button("清除日志", systemImage: "trash", role: .destructive) {
+                Confirmation.ask(.init(title: L("清除日志"), message: L("将清除窗口中显示的日志，磁盘上的日志文件不受影响。此操作无法撤销"), button: L("清除"))) { core.clearLogs() }
+            }
         } label: { Label("更多", systemImage: "ellipsis") }
             .actionHelp("更多", detail: "导出、自动换行与清除日志（不删除磁盘日志文件）")
         // A toolbar item drawn by the toolbar; the round icon before macOS 26.1.
@@ -114,7 +116,7 @@ struct LogsView: View {
     @ToolbarContentBuilder private func toolbarItems(_ lines: [LogLine]) -> some CustomizableToolbarContent {
         PageChoice(id: "panel.logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
                    expanded: Self.kindsFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                   help: "全部、路由、系统或只看警告与错误")
+                   help: "全部、路由、系统或仅警告与错误")
         PageItem("panel.logs.follow") { followButton }
         PageItem("panel.logs.more") { moreMenu(lines, toolbar: true) }
         PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter,

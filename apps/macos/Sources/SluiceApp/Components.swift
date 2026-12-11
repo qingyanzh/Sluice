@@ -271,7 +271,7 @@ struct LatencyBadge: View {
 /// Both panes share the same test state, including progress across pane changes.
 struct TestAllLatencyButton: View {
     @Environment(Core.self) private var core
-    var help = "测试当前配置的节点延迟，每次最多同时测试 4 个节点"
+    var help = "测试当前配置中节点的延迟，最多同时测试 4 个节点"
     /// A window toolbar item: the system draws it; the name stays, the progress is in the help.
     var toolbar = false
 
@@ -879,7 +879,7 @@ struct MainWindowToolbar: ViewModifier {
                 if takeover {
                     ToolbarItem(id: "window.panel", placement: .primaryAction) {
                         Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
-                            .actionHelp("面板", detail: "在单独的窗口里查看请求、DNS、客户端、流量与日志  ⌥⌘R")
+                            .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
@@ -1122,7 +1122,7 @@ struct SystemProxyToolbarSwitch: View {
             core.setSystemProxy(!core.displayedSystemProxyOn)
         }
         .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice")
+        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice")
     }
 }
 
@@ -1177,13 +1177,13 @@ struct SidebarTakeover: View {
                 .accessibilityAddTraits(.isHeader)
             row("系统代理", icon: "network", on: core.displayedSystemProxyOn,
                 enabled: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
-                detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行：网络请求会失败" : "把系统的 HTTP/HTTPS/SOCKS 代理指向 Sluice") {
+                detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice") {
                 core.setSystemProxy($0)
             }
             .guideAnchor(.systemProxy)
             row("增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn,
                 enabled: core.canRequestTakeover,
-                detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）") {
+                detail: "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）") {
                 core.requestEnhancedMode($0)
             }
         }
@@ -1219,7 +1219,7 @@ struct EnhancedModeToolbarSwitch: View {
             core.requestEnhancedMode(!core.displayedEnhancedModeOn)
         }
         .disabled(!core.canRequestTakeover)
-        .actionHelp("增强模式", detail: "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）")
+        .actionHelp("增强模式", detail: "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）")
     }
 }
 

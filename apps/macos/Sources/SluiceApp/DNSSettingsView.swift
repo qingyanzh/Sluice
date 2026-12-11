@@ -30,7 +30,7 @@ struct DNSSettingsView: View {
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("dns.cache") {
             Button { showCache() } label: { Label(LocalizedStringKey(AppCommand.panelView(.dns).title), systemImage: "list.bullet.rectangle") }
-                .actionHelp(AppCommand.panelView(.dns).title, detail: "在面板的 DNS 视图里查看和清空内核的 DNS 缓存")
+                .actionHelp(AppCommand.panelView(.dns).title, detail: "在面板的 DNS 视图中查看和清空内核的 DNS 缓存")
         }
     }
 
@@ -64,7 +64,7 @@ struct DNSSettingsView: View {
         } header: {
             Text(L("DNS 设置"))
         } footer: {
-            Text(L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存在面板的“DNS”视图里查看"))
+            Text(L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存可在面板的“DNS”视图中查看"))
         }
     }
     private func reload() { text = core.readConfig() }
@@ -91,9 +91,9 @@ struct DNSGeneralSheet: View {
                         SheetField(label: label, prompt: prompt, text: binding(key))
                     }
                     SheetRowGroup(label: "行为") {
-                        SheetSwitchRow(title: "引导失败时回退系统 DNS", detail: "引导服务器都不可用时，用系统 DNS 解析节点域名",
+                        SheetSwitchRow(title: "引导失败时回退系统 DNS", detail: "所有引导服务器均不可用时，使用系统 DNS 解析节点域名",
                                        isOn: flag("dns-bootstrap-system-fallback"))
-                        SheetSwitchRow(title: "加密 DNS 跟随出站规则", detail: "加密 DNS 的连接按规则选择出站，而不是总是直连",
+                        SheetSwitchRow(title: "加密 DNS 跟随出站规则", detail: "加密 DNS 的连接按规则选择出站，而非始终直连",
                                        isOn: flag("encrypted-dns-follow-outbound-mode"))
                     }
                     SheetPicker(label: "DNS IPv6 查询", selection: Binding(get: {

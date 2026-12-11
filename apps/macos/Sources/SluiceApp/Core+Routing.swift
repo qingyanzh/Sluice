@@ -163,13 +163,13 @@ extension Core {
     /// `<profile>.node-regions.json`, which a smart profile's region groups follow.
     /// Returns a summary, or why it could not run.
     func confirmNodeRegions() async -> String {
-        guard state == .running, let api else { return L("请先启动代理，再确认出口地区") }
+        guard state == .running, let api else { return L("内核运行后才能确认出口地区") }
         guard confirmingRegions == nil else { return L("正在确认出口地区") }
         let nodes = catalogNodes.compactMap { node -> (String, String)? in
             guard let kind = node.kind, let server = node.server, let port = node.port else { return nil }
             return (node.id, "\(kind.lowercased())|\(server.lowercased())|\(port)")
         }
-        guard !nodes.isEmpty else { return L("没有可确认的订阅节点") }
+        guard !nodes.isEmpty else { return L("无可确认的订阅节点") }
         let path = configPath
         let generation = monitoringID
         let checkKey = regionCheckKey
@@ -199,7 +199,7 @@ extension Core {
         preferences.set(Date(), forKey: checkKey)
         if confirmed > 0 { reload() }
         return failed == 0 ? String(format: L("已确认 %lld 个节点的出口地区"), confirmed)
-            : String(format: L("已确认 %lld 个节点的出口地区，%lld 个节点没有查到"), confirmed, failed)
+            : String(format: L("已确认 %lld 个节点的出口地区，%lld 个节点查询失败"), confirmed, failed)
     }
 
     func reload() {

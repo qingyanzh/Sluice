@@ -257,10 +257,10 @@ private struct RequestsClientsView: View {
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {
-                        EmptyState(icon: "magnifyingglass", title: "没有匹配的客户端", detail: "换个地址，或清除筛选查看全部",
+                        EmptyState(icon: "magnifyingglass", title: "无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部",
                                    action: ("清除筛选", { query = "" }))
                     } else {
-                        EmptyState(icon: "desktopcomputer", title: "没有活动客户端", detail: "建立连接后会按来源地址显示在这里")
+                        EmptyState(icon: "desktopcomputer", title: "暂无活动客户端", detail: "连接将按来源地址显示在此处")
                     }
                 }
             }
