@@ -256,4 +256,14 @@ final class SpecChecklistLintTests: XCTestCase {
             owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
             why: "state what happened and what to do without 请 (design-system.md 8)")
     }
+
+    /// 本机 is this Mac (its network, address, logs); what the user owns is 本地 (design-system.md
+    /// 8). The word alone as a label or a fallback ("来源 · 本机", `?? L("本机")`) read as "the
+    /// user's own" on the rules and policy pages (12-11). A bare "本机" literal is registered with
+    /// what it labels; "本机网络", "本机 IP" and other phrases say which sense they mean.
+    func testThisMacIsNotTheUsersOwn() throws {
+        try SpecLint.assertOnlyRegistered(
+            check: "本机", pattern: #""本机""#, owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
+            why: "write 本地 for the user's own rules, groups, nodes and files (design-system.md 8)")
+    }
 }

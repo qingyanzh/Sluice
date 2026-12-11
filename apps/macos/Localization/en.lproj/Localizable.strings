@@ -4135,3 +4135,5 @@
 "在节点页查看（内置出站，不在节点页）" = "View in Nodes (a built-in outbound, not on the Nodes page)";
 "节点页中没有此节点" = "This Node Is Not on the Nodes Page";
 "「%@」不在当前配置的节点中，可能已从订阅中移除" = "“%@” is not among the current profile’s nodes; it may have been removed from its subscription.";
+"本地" = "Local";
+"被引用" = "Referenced By";

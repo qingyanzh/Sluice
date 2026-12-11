@@ -106,6 +106,17 @@ struct PolicyOrganization {
         !isDefault(name) && ruleReferences(to: name).filter { !$0.isFinal }.isEmpty && parentReferences(to: name).isEmpty
     }
 
+    /// What refers to a group, as a bare list for a labelled row (“被引用 · 1 个策略组”): the
+    /// default outbound first, then rules and groups; "" when nothing does. `usageText` is the
+    /// same as a sentence of its own, for hover text.
+    func referenceList(of name: String) -> String {
+        let rules = ruleReferences(to: name).filter { !$0.isFinal }.count
+        let parents = parentReferences(to: name).count
+        return [isDefault(name) ? L("默认出口") : nil,
+                rules > 0 ? Localization.count("%lld 条规则", rules) : nil,
+                parents > 0 ? Localization.count("%lld 个策略组", parents) : nil].compactMap { $0 }.joined(separator: L("、"))
+    }
+
     /// Who uses the group, as a sentence: "默认出口，另有 2 条规则、1 个策略组使用",
     /// "1 条规则、1 个策略组使用", "未被规则或策略组使用".
     func usageText(of name: String) -> String {
