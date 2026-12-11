@@ -17,6 +17,10 @@ struct PolicyRow: Identifiable {
     /// What the row leads to now: a group's chosen member, followed through nested groups.
     let latency: Int?
     let testing: Bool
+    /// The group's facts (`PolicyGroupFacts`), on a group's own row only.
+    var facts: PolicyGroupFacts?
+    /// A nested member's own group's facts (what it uses now, as that group's row reads).
+    var nestedFacts: PolicyGroupFacts?
     var members: [PolicyRow] = []
 
     var isGroup: Bool { option == nil }
@@ -32,7 +36,7 @@ struct PolicyRow: Identifiable {
 /// group leads to and what a search keeps are testable (design-system.md 4.8).
 enum PolicyRows {
     /// The latency `name` leads to: a node's own, or for a group the one its choice leads to.
-    /// REJECT goes nowhere: it has no latency to measure, so it is neither 未测试 nor 超时 in a
+    /// REJECT goes nowhere: it has no latency to measure, so it is neither 未测试 nor 失败 in a
     /// group's counts (a group of DIRECT and REJECT read "未测试 2 个"). DIRECT is measured like
     /// any node and shows its real result.
     static func isMeasurable(_ name: String) -> Bool { name != "REJECT" }
@@ -41,8 +45,11 @@ enum PolicyRows {
     /// the same figure the nodes page and the status menu show.
     static func latency(of name: String, lookup: PolicyLatencyLookup) -> Int? { lookup.latency(name) }
 
+    /// A group's row reads its reading and testing from its facts (`PolicyGroupFacts`), the same
+    /// facts its inspector, the status menu and the other pages read.
     static func make(_ groups: [PolicyGroup], query: String, sort: [KeyPathComparator<PolicyRow>],
-                     lookup: PolicyLatencyLookup, testingGroups: Set<String>, testingNodes: Set<String>) -> [PolicyRow] {
+                     context: PolicyGroupContext) -> [PolicyRow] {
+        let lookup = context.lookup, testingGroups = context.testingGroups, testingNodes = context.testingNodes
         let byName = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ name: String) -> Bool { query.isEmpty || subscriptionNodeLabel(name).localizedCaseInsensitiveContains(query) }
@@ -55,14 +62,14 @@ enum PolicyRows {
                 return PolicyRow(id: "m:\(group.group)\n\(option.name)", group: group, option: option, place: place + 1,
                                  name: subscriptionShortLabel(option.name), nested: nested,
                                  latency: latency(of: option.name, lookup: lookup),
-                                 testing: testingGroup || testingNodes.contains(option.name) || nested.map { testingGroups.contains($0.group) } == true)
+                                 testing: testingGroup || testingNodes.contains(option.name) || nested.map { testingGroups.contains($0.group) } == true,
+                                 nestedFacts: nested.map(context.facts))
             }
             guard groupMatches || !members.isEmpty else { return nil }
+            let facts = context.facts(group)
             return PolicyRow(id: PolicyRow.groupID(group.group), group: group, option: nil, place: index + 1,
-                             name: subscriptionShortLabel(group.group), nested: nil,
-                             latency: latency(of: group.group, lookup: lookup),
-                             testing: testingGroup || testingNodes.contains(group.selected),
-                             members: members.sorted(using: sort))
+                             name: facts.title, nested: nil, latency: facts.latency, testing: facts.testing,
+                             facts: facts, members: members.sorted(using: sort))
         }
     }
 }
@@ -120,8 +127,8 @@ struct PolicyView: View {
 
     var body: some View {
         let organization = organization
-        let rows = PolicyRows.make(core.strategyGroups, query: filter, sort: sortOrder, lookup: core.latencyLookup,
-                                   testingGroups: core.testingGroups, testingNodes: core.testingNodes)
+        let context = core.groupContext(organization: organization)
+        let rows = PolicyRows.make(core.strategyGroups, query: filter, sort: sortOrder, context: context)
         let used = rows.filter { !organization.isUnused($0.group.group) }
         let unused = rows.filter { organization.isUnused($0.group.group) }
         VStack(spacing: 0) {
@@ -154,9 +161,7 @@ struct PolicyView: View {
                     DispatchQueue.main.async { currentWidth = width; refit() }
                 }
                 Divider()
-                footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder,
-                                                                                 lookup: core.latencyLookup, testingGroups: core.testingGroups,
-                                                                                 testingNodes: core.testingNodes))
+                footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder, context: context))
             }
         }
         .paneHeader {
@@ -179,7 +184,7 @@ struct PolicyView: View {
             inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
             inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
             inspection.memberGroup = inspection.member == nil ? nil : row?.group.group
-            inspection.usage = inspection.group.map { organization.referenceList(of: $0) } ?? ""
+            inspection.organization = organization
             inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
             inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
         }
@@ -255,11 +260,11 @@ struct PolicyView: View {
                 // item, and global choices include every node (seen in the test VM).
                 Menu {
                     Picker("全局出口", selection: Binding(get: { global.selected }, set: { core.selectGlobal($0) })) {
-                        ForEach(global.options, id: \.self) { Text(verbatim: MenuPolicyPresentation.optionLabel($0)).tag($0) }
+                        ForEach(global.options, id: \.self) { Text(verbatim: PolicyGroupFacts.optionLabel($0)).tag($0) }
                     }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: MenuPolicyPresentation.optionLabel(global.selected)).lineLimit(1)
+                    Text(verbatim: PolicyGroupFacts.optionLabel(global.selected)).lineLimit(1)
                 }
                 .menuStyle(.button).fixedSize()
                 .tint(Color(nsColor: .labelColor))
@@ -303,7 +308,7 @@ struct PolicyView: View {
                 }
                 if index == shown.count - 1, !groups.contains(step), step != "DIRECT" {
                     LatencyCell(milliseconds: PolicyRows.latency(of: step, lookup: core.latencyLookup),
-                                testing: core.isTesting(node: step))
+                                testing: core.isTesting(node: step), absence: core.coreAbsence)
                 }
             }
         }
@@ -330,7 +335,7 @@ struct PolicyView: View {
     /// The widest current choice, so a node's name is not cut (6.7 rule 1) while there is room.
     static func longestCurrent(_ rows: [PolicyRow]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let widest = rows.lazy.map { ($0.group.selected.isEmpty ? "" : subscriptionShortLabel($0.group.selected)) as NSString }
+        let widest = rows.lazy.map { ($0.facts?.compactCurrent ?? "") as NSString }
             .map { $0.size(withAttributes: [.font: font]).width }.max() ?? 0
         return min(300, max(120, (widest + 48).rounded(.up)))
     }
@@ -342,7 +347,7 @@ struct PolicyView: View {
         // A group's row is its name and its description ("手动选择 · 3 个 · 默认出口"): measured by
         // the name alone, the table thought the server column fitted, kept it, and the row then
         // dropped its description at the default width.
-        let groupRows = rows.map { $0.name + "  " + L(PolicyGroupKind.label($0.group.type)) + " · " + L("\(DisplayFormat.count($0.group.options.count)) 个") + " · " + L("默认出口") }
+        let groupRows = rows.compactMap(\.facts).map { $0.title + "  " + $0.kind + " · " + L("\(DisplayFormat.count($0.total)) 个") + " · " + L("默认出口") }
         let names = groupRows + rows.flatMap { $0.members.map(\.name) }
         let widest = names.lazy.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         // At most 380: beyond that the row's description gives way (whole), then the name from
@@ -381,13 +386,11 @@ struct PolicyView: View {
     private func policyTable(used: [PolicyRow], unused: [PolicyRow], organization: PolicyOrganization) -> some View {
         let all = used + unused
         let catalog = core.nodeRecords
+        let absence = core.coreAbsence
         return ScrollViewReader { proxy in
             Table(of: PolicyRow.self, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
                 TableColumn("名称", value: \.name, comparator: .localizedStandard) { (row: PolicyRow) in
-                    if row.isGroup {
-                        PolicyGroupCell(row: row, usage: organization.usageText(of: row.group.group), isDefault: organization.isDefault(row.group.group),
-                                        problem: row.group.problem(definition: core.groupDefinitions[row.group.group], subscriptions: core.subscriptions))
-                    }
+                    if let facts = row.facts { PolicyGroupCell(facts: facts) }
                     else { PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""]) }
                 }
                 .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
@@ -398,10 +401,10 @@ struct PolicyView: View {
                 // inspector opened), the system shrinks every column, and node names were cut.
                 .width(min: min(currentWidth, 220), ideal: currentWidth, max: 320).customizationID("current")
                 TableColumn("延迟", value: \.latencyKey) { (row: PolicyRow) in
-                    if row.isGroup && row.group.type == "load-balance" {
+                    if row.facts?.spreads == true {
                         Text(verbatim: DisplayFormat.none).cellForeground(DS.ink3)
                     } else {
-                        LatencyCell(milliseconds: row.latency, testing: row.testing)
+                        LatencyCell(milliseconds: row.latency, testing: row.testing, absence: absence)
                     }
                 }
                 .width(min: 76, ideal: 88, max: 120).alignment(.trailing)
@@ -559,8 +562,8 @@ struct PolicyView: View {
         let total = core.strategyGroups.count
         var shown = rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个策略组")
-        let failing = all.filter { $0.group.type != "load-balance" && ($0.latency ?? 0) < 0 }.count
-        if failing > 0 { shown += " · " + L("\(DisplayFormat.count(failing)) 个组当前节点超时") }
+        let failing = all.filter { $0.facts?.timesOut == true }.count
+        if failing > 0 { shown += " · " + L("\(DisplayFormat.count(failing)) 个组当前节点测试失败") }
         return HStack(spacing: DS.inline) {
             if !core.testingGroups.isEmpty || !core.testingNodes.isEmpty {
                 ProgressView().controlSize(.mini)
@@ -571,6 +574,8 @@ struct PolicyView: View {
             } else if let failure = core.catalogError, total > 0 {
                 Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
                 Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1).appHelp(Self.peopleLines(failure))
+            } else if let absence = core.coreAbsence {
+                CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
             }
             Spacer()
             Text(verbatim: shown).monospacedDigit().lineLimit(1)
@@ -664,13 +669,14 @@ struct PolicyView: View {
             })
         }
         if let nested = row.nested {
-            set.set(.testLatency, enabled: core.canTestNodes && core.testingNodes.isEmpty && !core.testingGroups.contains(nested.group)) { core.test(group: nested.group) }
+            set.set(.testLatency, enabled: core.canTestNodes && core.testingNodes.isEmpty && !core.testingGroups.contains(nested.group),
+                    title: core.testLatencyTitle()) { core.test(group: nested.group) }
             // A nested group's row offers what its inspector does (编辑…), not less.
             if organization.source(of: nested.group) == nil {
                 set.set(.edit, enabled: core.canChangeProfile) { edit(nested) }
             }
         } else {
-            set.set(.testLatency, enabled: core.canTestNodes && !core.isTesting(node: option.name)) { core.test(node: option.name) }
+            set.set(.testLatency, enabled: core.canTestNodes && !core.isTesting(node: option.name), title: core.testLatencyTitle()) { core.test(node: option.name) }
         }
         set.set(.copyName) { copyText(subscriptionNodeLabel(option.name)) }
         // A node member's own row on the nodes page, where its details are. Listed for every
@@ -783,21 +789,23 @@ private struct PolicyCurrentCell: View {
     let row: PolicyRow
 
     var body: some View {
-        if let nested = row.nested {
-            Text(verbatim: current(nested)).cellForeground(DS.ink2).lineLimit(1).truncationMode(.tail)
+        if let nested = row.nested, let facts = row.nestedFacts {
+            // A nested member reads as that group's own row does.
+            Text(verbatim: facts.compactCurrent).cellForeground(DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(subscriptionNodeLabel(nested.selected))
-        } else if row.isGroup {
+        } else if let facts = row.facts {
             let group = row.group
             if group.isSelectable, core.state == .running, !group.options.isEmpty {
                 Menu {
+                    let lookup = core.latencyLookup
                     Picker(selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
                         ForEach(group.options, id: \.name) { option in
-                            Text(verbatim: choice(option)).tag(option.name)
+                            Text(verbatim: PolicyGroupFacts.choice(option.name, lookup: lookup)).tag(option.name)
                         }
                     } label: { EmptyView() }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: current(group)).lineLimit(1).truncationMode(.tail)
+                    Text(verbatim: facts.compactCurrent).lineLimit(1).truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
                 // A borderless menu, as `SystemGlass`'s: it draws its title in the tint, so the name stays text colour,
@@ -806,24 +814,10 @@ private struct PolicyCurrentCell: View {
                 .disabled(!core.canChangeRouting || core.reloading || core.restarting)
                 .actionHelp(subscriptionNodeLabel(group.selected), detail: "切换此策略组使用的节点")
             } else {
-                Text(verbatim: current(group)).cellForeground(group.selected.isEmpty ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: facts.compactCurrent).cellForeground(group.selected.isEmpty ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.tail)
                     .appHelp(group.isSelectable && core.state != .running ? L("启动内核后可切换") : subscriptionNodeLabel(group.selected))
             }
         }
-    }
-
-    private func current(_ group: PolicyGroup) -> String {
-        if group.type == "load-balance" { return L("按连接分配") }
-        return group.selected.isEmpty ? DisplayFormat.none : NodeNames.compact(group.selected, among: group.options.map(\.name))
-    }
-
-    /// A menu item: the member and its reading when it has one ("香港 01 · 42 ms"); a nested
-    /// group by the node it uses now, as the table reads it (it had no reading here).
-    private func choice(_ option: GroupOption) -> String {
-        let name = subscriptionShortLabel(option.name)
-        guard let latency = PolicyRows.latency(of: option.name, lookup: core.latencyLookup)
-        else { return name }
-        return name + " · " + LatencyReading(milliseconds: latency).text
     }
 }
 
@@ -923,35 +917,28 @@ private struct PolicyReferencesSheet: View {
     }
 }
 
-/// A group's own row, one line as a source's on the nodes page: its type as a System Settings
-/// icon, its name, and after it in secondary text how it chooses, its members and what is wrong
-/// with them ("最低延迟 · 26 个 · 5 个超时"), a group no rule uses saying so last.
+/// A group's own row, one line as a source's on the nodes page: its type as a monochrome system
+/// symbol (`ObjectSymbol`), its name, and after it in secondary text how it chooses, its members and what is wrong
+/// with them ("最低延迟 · 26 个 · 5 个失败"), a group no rule uses saying so last.
 /// Everything it shows is passed in: a table builds the rows it inserts (expanding a group,
 /// searching) outside the window's environment, where reading `Core` from it crashed the app
 /// (12-11 in the VM; `PolicyCurrentCell` met the same in 12-07).
 struct PolicyGroupCell: View {
-    let row: PolicyRow
-    let usage: String
-    let isDefault: Bool
-    /// What is wrong with the group (`PolicyGroup.problem`), worked out by the page.
-    let problem: (title: String, detail: String)?
+    /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
+    let facts: PolicyGroupFacts
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        let group = row.group
-        let failed = group.options.filter { PolicyRows.isMeasurable($0.name) && ($0.latencyMs ?? 0) < 0 }.count
-        // A group left with nothing is an error; a note on it (a missing region) is for attention.
-        let empty = problem != nil && group.noteText == nil
-        let details = [L(PolicyGroupKind.label(group.type)), empty ? nil : L("\(DisplayFormat.count(group.options.count)) 个")].compactMap { $0 }.joined(separator: " · ")
-        let parts = Self.exceptions(failed: empty ? 0 : failed, problem: problem, isNote: group.noteText != nil)
-        let exceptions = parts.map(\.text)
-        let tail = isDefault ? " · " + L("默认出口") : ""
+        // A group left with nothing is an error; its member count would read as a normal group.
+        let details = [facts.kind, facts.isEmpty ? nil : L("\(DisplayFormat.count(facts.total)) 个")].compactMap { $0 }.joined(separator: " · ")
+        let parts = facts.exceptions
+        let tail = facts.usage?.isDefault == true ? " · " + L("默认出口") : ""
         // One run of text (the selected row's text colour on the selection).
         let full = Text("\(coloured(details, DS.ink2))\(exceptionRun(parts, leading: true))\(coloured(tail, DS.ink2))" as LocalizedStringKey)
         let exceptionsOnly = exceptionRun(parts, leading: false)
-        let name = Text(verbatim: row.name).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
+        let name = Text(verbatim: facts.title).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
-            SettingsIconTile(symbol: PolicyGroupKind.icon(group.type), tint: PolicyGroupKind.tint(group.type), size: NodeRowMetrics.icon)
+            ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type))
             // The description gives way whole, then the name from the middle; the exceptions
             // (timeouts, a failed subscription) stay to the last: they are what the row is for
             // when narrow (12-11: the red problem went first, before a long name was cut).
@@ -960,24 +947,13 @@ struct PolicyGroupCell: View {
                 HStack(spacing: DS.inline) { name.fixedSize(); exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
-                    if !exceptions.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize().layoutPriority(1) }
+                    if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize().layoutPriority(1) }
                 }
             }
         }
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
-        .appHelp([subscriptionNodeLabel(group.group), details, L(usage), problem?.detail].compactMap { $0 }.joined(separator: "\n"))
+        .appHelp([subscriptionNodeLabel(facts.name), details, facts.usage?.sentence, facts.problem?.detail].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
-    }
-
-    /// The row's exceptions, each in its own verdict's colour (6.4). "N 个超时" is always the
-    /// error red, however many of the members it counts: it used to take amber when only some
-    /// timed out and red when all did, so one word read two ways in one table (12-11). The group's
-    /// own problem keeps its verdict: a note (a missing region) for attention, an empty group red.
-    static func exceptions(failed: Int, problem: (title: String, detail: String)?, isNote: Bool) -> [(text: String, verdict: Verdict)] {
-        var parts: [(text: String, verdict: Verdict)] = []
-        if failed > 0 { parts.append((L("\(DisplayFormat.count(failed)) 个超时"), .problem)) }
-        if let problem { parts.append((problem.title, isNote ? .attention : .problem)) }
-        return parts
     }
 
     private func coloured(_ text: String, _ colour: Color) -> Text {
@@ -985,7 +961,7 @@ struct PolicyGroupCell: View {
     }
 
     /// The exceptions as one run, " · " between them in the secondary ink.
-    private func exceptionRun(_ parts: [(text: String, verdict: Verdict)], leading: Bool) -> Text {
+    private func exceptionRun(_ parts: [PolicyGroupFacts.Exception], leading: Bool) -> Text {
         parts.enumerated().reduce(Text(verbatim: "")) { run, item in
             let separator = item.offset > 0 || leading ? coloured(" · ", DS.ink2) : Text(verbatim: "")
             return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.color))" as LocalizedStringKey)
@@ -1009,7 +985,7 @@ private struct PolicyMemberCell: View {
             // group's type, a node's flag, direct's and reject's symbols, a globe otherwise.
             Group {
                 if let nested = row.nested {
-                    Image(systemName: PolicyGroupKind.icon(nested.type)).cellForeground(PolicyGroupKind.tint(nested.type))
+                    Image(systemName: PolicyGroupKind.icon(nested.type)).symbolRenderingMode(.hierarchical).cellForeground(DS.ink2)
                         .accessibilityLabel(L(PolicyGroupKind.label(nested.type)))
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
@@ -1039,7 +1015,8 @@ private struct PolicyInspectorKey: Equatable {
     var member: String?
     /// The group whose row the member was selected in.
     var memberGroup: String?
-    var usage = ""
+    /// Who refers to the groups (the profile as the page last read it), for the group's facts.
+    var organization: PolicyOrganization?
     var groupCommands: CommandSet?
     var memberCommands: CommandSet?
 }
@@ -1055,7 +1032,7 @@ struct PolicyInspectorPane: View {
                                   latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
                                   commands: commands)
         } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
-            PolicyGroupInspector(group: group, usage: model.usage, commands: commands)
+            PolicyGroupInspector(group: group, facts: core.groupContext(organization: model.organization).facts(group), commands: commands)
         } else {
             // With no group at all there is nothing to choose: say why (the profile could not be
             // read, or it has none), not "choose one".
@@ -1075,68 +1052,53 @@ struct PolicyInspectorPane: View {
 private struct PolicyGroupInspector: View {
     @Environment(Core.self) private var core
     let group: PolicyGroup
-    let usage: String
+    /// The group's facts (`PolicyGroupFacts`), the same its row and the status menu read.
+    let facts: PolicyGroupFacts
     let commands: CommandSet
 
     var body: some View {
-        let lookup = core.latencyLookup
-        let latency = PolicyRows.latency(of: group.group, lookup: lookup)
         // Testing again: the last reading stays, dimmed, as in the table (6.4).
-        let reading = LatencyReading(milliseconds: latency, testing: core.testingGroups.contains(group.group)
-                                     || (!group.selected.isEmpty && core.isTesting(node: group.selected)))
-        // Each member as the table reads it (a nested group by the node it uses now): counted
-        // from the members' own measurements alone, a nested group read "未测试" beside a
-        // reading in the table.
-        let verdicts = NodeVerdicts(group.options.filter { PolicyRows.isMeasurable($0.name) }
-            .map { PolicyRows.latency(of: $0.name, lookup: lookup) })
-        let problem = group.problem(definition: core.groupDefinitions[group.group], subscriptions: core.subscriptions)
+        let reading = LatencyReading(milliseconds: facts.latency, testing: facts.testing)
         Form {
             Section {
                 HStack(spacing: DS.gap) {
-                    SettingsIconTile(symbol: PolicyGroupKind.icon(group.type), tint: PolicyGroupKind.tint(group.type), size: 44)
+                    ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type), header: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: subscriptionShortLabel(group.group)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
-                        Text(verbatim: L(PolicyGroupKind.label(group.type))).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                        Text(verbatim: facts.title).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
+                        Text(verbatim: facts.kind).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                     }
                 }
                 .padding(.vertical, 4)
-                if let problem {
-                    let verdict: Verdict = group.noteText != nil ? .attention : .problem
+                if let problem = facts.problem {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(problem.title, systemImage: verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                            .font(DS.bodyStrong).foregroundStyle(verdict.color)
+                        Label(problem.title, systemImage: problem.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .font(DS.bodyStrong).foregroundStyle(problem.verdict.color)
                         Text(verbatim: problem.detail).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             Section("当前") {
-                if group.type == "load-balance" {
-                    LabeledContent("选用", value: L("按连接分配"))
-                } else if group.isSelectable, core.state == .running, !group.options.isEmpty {
+                if facts.isSelectable, core.state == .running, !group.options.isEmpty {
+                    let lookup = core.latencyLookup
                     Picker(L("选用"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                        ForEach(group.options, id: \.name) { Text(verbatim: subscriptionShortLabel($0.name)).tag($0.name) }
+                        ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup)).tag($0.name) }
                     }
                     // A value, in the text colour, as the route's pop-up button (6.1): not the accent.
                     .tint(nil)
                     .disabled(!core.canChangeRouting || core.reloading || core.restarting)
                 } else {
-                    LabeledContent("选用", value: group.selected.isEmpty ? DisplayFormat.none : subscriptionShortLabel(group.selected))
+                    LabeledContent("选用", value: facts.current)
                 }
-                if group.type != "load-balance" {
+                if !facts.spreads {
                     // The chosen node's latest reading, the row both node inspectors use.
                     LatencyReadingRow(reading: reading)
                 }
             }
-            Section("成员") {
-                LabeledContent("总数", value: L("\(DisplayFormat.count(group.options.count)) 个"))
-                if verdicts.available > 0 { NodeCountRow(title: "可用", count: verdicts.available, verdict: nil) }
-                if verdicts.failed > 0 { NodeCountRow(title: "超时", count: verdicts.failed, verdict: .problem) }
-                if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
-            }
+            PolicyGroupMembersSection(facts: facts)
             Section("用途") {
-                LabeledContent("被引用", value: usage.isEmpty ? DisplayFormat.none : usage)
+                LabeledContent("被引用", value: facts.usage.map { $0.references.isEmpty ? DisplayFormat.none : $0.references } ?? DisplayFormat.none)
                 // The user's own group is 本地 (8: 本机 is this Mac's network or host only).
-                LabeledContent("来源", value: PolicyOrganization.importedSource(of: group.group) ?? L("本地"))
+                LabeledContent("来源", value: PolicyOrganization.importedSource(of: facts.name) ?? L("本地"))
             }
             Section {
                 HStack {
@@ -1151,6 +1113,21 @@ private struct PolicyGroupInspector: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// A group's members by verdict (总数, 可用, 失败, 未测试; 6.4), from its facts: the policy
+/// page's group inspector and the activity page's exit inspector show this one section.
+struct PolicyGroupMembersSection: View {
+    let facts: PolicyGroupFacts
+
+    var body: some View {
+        Section("成员") {
+            LabeledContent("总数", value: L("\(DisplayFormat.count(facts.total)) 个"))
+            if facts.members.available > 0 { NodeCountRow(title: "可用", count: facts.members.available, verdict: nil) }
+            if facts.members.failed > 0 { NodeCountRow(title: "失败", count: facts.members.failed, verdict: .problem) }
+            if facts.members.untested > 0 { NodeCountRow(title: "未测试", count: facts.members.untested, verdict: nil) }
+        }
     }
 }
 
@@ -1183,15 +1160,9 @@ private struct PolicyMemberInspector: View {
             Section("延迟") {
                 // The nodes page's own row (“最近一次”), so the two inspectors read alike.
                 LatencyReadingRow(reading: reading)
-                // A timeout says why, in the test's own terms (the nodes page's wording); the
+                // A failed test says why, in the test's own terms (the nodes page's row); the
                 // rest of the test is on the nodes page.
-                if let error = core.nodeTests[node.reference]?.error {
-                    LabeledContent("原因") {
-                        Text(verbatim: NodeTestFailure.reason(error)).foregroundStyle(Verdict.problem.color)
-                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .appHelp(error)
-                }
+                NodeFailureReasonRow(reference: node.reference)
             }
             NodePolicyGroupsSection(reference: node.reference)
             Section {

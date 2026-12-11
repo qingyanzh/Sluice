@@ -3,7 +3,7 @@ import SluiceMenuKit
 
 /// A latency as the app writes it beside a name (design-system.md 6.4, 6.7): the reading alone,
 /// its colour saying the verdict, never followed by a word ("412 ms", not "412 ms · 偏慢";
-/// 2026-12-11), "超时" for a timeout, "—" before any reading, "正在测试…" while measuring. The words and the
+/// 2026-12-11), "失败" for a test that did not pass (its reason is the inspector's 原因 row), "—" before any reading, "正在测试…" while measuring. The words and the
 /// verdict come from `Verdict.latency`, the one latency judgement; this adds none.
 struct LatencyReading: Equatable {
     enum State: Equatable {
@@ -33,7 +33,7 @@ struct LatencyReading: Equatable {
         guard let judged = Verdict.latency(milliseconds) else { text = DisplayFormat.none; state = .none; return }
         if judged.verdict == .ok { text = DisplayFormat.latency(milliseconds: milliseconds); state = .normal; return }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
-        text = timeout ? (judged.word ?? L("超时")) : DisplayFormat.latency(milliseconds: milliseconds)
+        text = timeout ? (judged.word ?? L("失败")) : DisplayFormat.latency(milliseconds: milliseconds)
         state = .judged(judged.verdict)
     }
 
@@ -55,11 +55,14 @@ struct LatencyReading: Equatable {
 /// A latency in a table cell, as the released 2.1.8 drew it (design-system.md 6.4, latency
 /// column): a small dot in the verdict's colour (green normal, amber slow, red very slow or timed
 /// out) and the reading in the text colour, so the figures read clearly and the dots carry the
-/// verdict; a timeout writes "超时" in red. "—" before any reading, no dot; while measuring, the
+/// verdict; a failed test writes "失败" in red. "—" before any reading, no dot; while measuring, the
 /// last reading stays dimmed, or "正在测试…" when there is none.
 struct LatencyCell: View {
     let milliseconds: Int?
     var testing = false
+    /// Why there is no reading, for the hover of "—": the core's state while it does not run
+    /// (`Core.coreAbsence`), passed in (a table builds its cells outside the window's environment).
+    var absence: String? = nil
 
     var body: some View {
         // With no reading yet the cell says it is measuring; otherwise the last reading stays, dimmed.
@@ -79,7 +82,14 @@ struct LatencyCell: View {
         .animation(.easeOut(duration: 0.2), value: testing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reading.spoken)
-        .appHelp(reading.spoken)
+        .appHelp(Self.help(reading, absence: absence))
+    }
+
+    /// "—" says why it has no figure: the core is not running (or starting), else not tested yet.
+    static func help(_ reading: LatencyReading, absence: String?) -> String {
+        guard reading.state == .none else { return reading.spoken }
+        if let absence { return String(format: L("%@，暂无延迟读数"), absence) }
+        return L("尚未测试延迟")
     }
 }
 
@@ -88,5 +98,20 @@ extension View {
     /// (table, node and group inspectors): the group inspector drew it without, 12-11.
     func latencyRefreshing(_ reading: LatencyReading) -> some View {
         opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
+    }
+}
+
+/// The left of a status line while the core does not run (nodes and policy pages, 7.2): the
+/// core's state in its own words (`Core.coreAbsence`), a spinner while it starts. Not an error:
+/// secondary ink, no verdict colour. It goes when the core runs; the readings come back with it.
+struct CoreAbsenceStatus: View {
+    let absence: String
+    let starting: Bool
+
+    var body: some View {
+        if starting { ProgressView().controlSize(.mini) }
+        else { Image(systemName: "power").foregroundStyle(DS.ink3).accessibilityHidden(true) }
+        Text(verbatim: absence).lineLimit(1)
+            .appHelp(starting ? L("内核就绪后显示延迟读数，可切换节点") : L("内核未运行：读数为上次测试的结果或“—”，切换节点需先启动内核"))
     }
 }

@@ -1,0 +1,188 @@
+import SluiceMenuKit
+import SwiftUI
+
+/// One policy group's facts, worked out once (design-system.md 6.9 同源, 7.3): the policy table's
+/// row, its 当前 and 延迟 columns and status line, the group inspector, the status menu's group
+/// submenu, ⌘K, the activity page's route and exit inspector, and a request's decision chain all
+/// read these, so one group never reads two ways. Pure: everything it depends on is passed in
+/// (`PolicyGroupContext`), so the same inputs give the same facts in every place and in tests.
+/// Views only lay the facts out; none counts members, words the choice or judges the group itself
+/// (`PolicyGroupModelTests.testNoPageWorksOutAGroupAroundTheModel`).
+struct PolicyGroupFacts: Equatable {
+    /// What is wrong with the group itself (the core's note, or a group left with no node).
+    struct Problem: Equatable {
+        let title: String
+        let detail: String
+        let verdict: Verdict
+    }
+    /// One exception in the row, in the colour its word always has (6.4 一个词一种颜色).
+    struct Exception: Equatable {
+        let text: String
+        let verdict: Verdict
+    }
+
+    /// The group's reference ("@Source/group/AI" or "AI").
+    let name: String
+    /// Its name for people, without its source.
+    let title: String
+    let type: String
+    /// How it chooses, in words (“最低延迟”).
+    let kind: String
+    /// Its members' references, in the profile's order.
+    let options: [String]
+    /// The member it uses now; "" when none.
+    let selected: String
+    /// What it uses now, in words: a node's name, “直连”, “仅直连”, “拒绝连接”, a chain
+    /// “A → B”, “按连接分配” for a load-balance group, “—” when nothing is chosen.
+    let current: String
+    /// The same, shortened where the group's members share a long prefix (a narrow column).
+    let compactCurrent: String
+    /// A load-balance group spreads each connection: it has no one node and no reading.
+    let spreads: Bool
+    /// The reading of the node it uses now (`PolicyLatencyLookup.latency`); nil when it spreads.
+    let latency: Int?
+    /// Its members, all of them (REJECT included).
+    let total: Int
+    /// Its measurable members by verdict (REJECT is neither 未测试 nor 失败), each by the one
+    /// lookup, a nested group by the node it uses now.
+    let members: NodeVerdicts
+    let problem: Problem?
+    /// The row's exceptions: “N 个失败” (always the error red), then the group's own problem.
+    let exceptions: [Exception]
+    /// Left with nothing: its members are not counted in the row (the problem says why).
+    let isEmpty: Bool
+    /// The group, or the node it uses now, is being tested.
+    let testing: Bool
+    /// Where the profile uses it; known on the policy page only (it reads the profile's text).
+    let usage: Usage?
+
+    struct Usage: Equatable {
+        let isDefault: Bool
+        /// A bare list for a labelled row (“默认出口、2 条规则”); "" when nothing refers to it.
+        let references: String
+        /// The same as a sentence, for hover text.
+        let sentence: String
+    }
+
+    var isSelectable: Bool { type == "select" }
+    /// Its node does not answer: a group that spreads has no one node to time out.
+    var timesOut: Bool { !spreads && (latency ?? 0) < 0 }
+
+    /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording).
+    static func optionLabel(_ name: String) -> String {
+        name == "DIRECT" ? "DIRECT · 直连" : subscriptionShortLabel(name)
+    }
+
+    /// A member as an item of a picker that has no badge column: its label and its reading
+    /// (“香港 01 · 42 ms”); the status menu shows the same reading as a badge.
+    static func choice(_ name: String, lookup: PolicyLatencyLookup) -> String {
+        let label = optionLabel(name)
+        guard let latency = lookup.latency(name) else { return label }
+        return label + " · " + LatencyReading(milliseconds: latency).text
+    }
+}
+
+/// What a group's facts depend on: the one latency lookup, the profile's definitions and the
+/// subscriptions (a group left empty), what is being tested, and on the policy page the profile's
+/// organisation (who refers to the group). `Core.groupContext` builds it from the core.
+struct PolicyGroupContext {
+    var lookup: PolicyLatencyLookup
+    var definitions: [String: StructuredConfig.Group] = [:]
+    var subscriptions: [SubscriptionStatus] = []
+    var organization: PolicyOrganization?
+    var testingGroups: Set<String> = []
+    var testingNodes: Set<String> = []
+    /// The members a group test has not answered yet; a group missing here is pending whole.
+    var pendingOptions: [String: Set<String>] = [:]
+
+    /// A member of a group under test whose result has not come back.
+    func isTesting(group: String, option: String) -> Bool {
+        Self.isTesting(group: group, option: option, testingGroups: testingGroups, pending: pendingOptions)
+    }
+
+    /// A node tested by itself, or as a member of a group under test.
+    func isTesting(node: String) -> Bool {
+        Self.isTesting(node: node, groups: lookup.groups.values, testingNodes: testingNodes, testingGroups: testingGroups, pending: pendingOptions)
+    }
+
+    /// The one rule for “being tested”, which `Core.isTesting` also reads.
+    static func isTesting(group: String, option: String, testingGroups: Set<String>, pending: [String: Set<String>]) -> Bool {
+        testingGroups.contains(group) && (pending[group]?.contains(option) ?? true)
+    }
+    static func isTesting(node: String, groups: some Sequence<PolicyGroup>, testingNodes: Set<String>,
+                          testingGroups: Set<String>, pending: [String: Set<String>]) -> Bool {
+        testingNodes.contains(node) || groups.contains { group in
+            group.options.contains { $0.name == node }
+                && isTesting(group: group.group, option: node, testingGroups: testingGroups, pending: pending)
+        }
+    }
+
+    func facts(_ group: PolicyGroup) -> PolicyGroupFacts {
+        let spreads = group.type == "load-balance"
+        let names = group.options.map(\.name)
+        let current = Self.current(group, lookup: lookup)
+        let plainNode = !spreads && group.type != "relay" && !group.selected.isEmpty && current == subscriptionShortLabel(group.selected)
+        let problem = Self.problem(group, definition: definitions[group.group], subscriptions: subscriptions)
+        let isEmpty = problem != nil && group.noteText == nil
+        let members = NodeVerdicts(names.filter(PolicyRows.isMeasurable).map { lookup.latency($0) })
+        var exceptions: [PolicyGroupFacts.Exception] = []
+        if !isEmpty, members.failed > 0 { exceptions.append(.init(text: L("\(DisplayFormat.count(members.failed)) 个失败"), verdict: .problem)) }
+        if let problem { exceptions.append(.init(text: problem.title, verdict: problem.verdict)) }
+        let usage = organization.map {
+            PolicyGroupFacts.Usage(isDefault: $0.isDefault(group.group), references: $0.referenceList(of: group.group),
+                                   sentence: $0.usageText(of: group.group))
+        }
+        return PolicyGroupFacts(
+            name: group.group, title: subscriptionShortLabel(group.group), type: group.type,
+            kind: L(PolicyGroupKind.label(group.type)), options: names, selected: group.selected, current: current,
+            compactCurrent: plainNode ? NodeNames.compact(group.selected, among: names) : current,
+            spreads: spreads, latency: spreads ? nil : lookup.latency(group.group),
+            total: names.count, members: members, problem: problem, exceptions: exceptions, isEmpty: isEmpty,
+            testing: testingGroups.contains(group.group) || (!group.selected.isEmpty && isTesting(node: group.selected)),
+            usage: usage)
+    }
+
+    /// What the group uses now, in words (the status menu's 2.1.8 wording, now everywhere).
+    static func current(_ group: PolicyGroup, lookup: PolicyLatencyLookup) -> String {
+        if group.type == "load-balance" { return L("按连接分配") }
+        if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
+        if group.selected.isEmpty { return DisplayFormat.none }
+        if lookup.leaf(group.group) == "REJECT" { return L("拒绝连接") }
+        if lookup.onlyDirect(group.group) { return L("仅直连") }
+        return group.selected == "DIRECT" ? L("直连") : subscriptionShortLabel(group.selected)
+    }
+
+    /// What is wrong with the group, for its row (a few words) and its inspector (the reason): the
+    /// core's own note, or a group that was to take nodes from sources or by a filter and was left
+    /// with none (the core then gives it REJECT alone and says nothing; it read as a normal group
+    /// of one). `definition`: the profile's own line for the group.
+    static func problem(_ group: PolicyGroup, definition: StructuredConfig.Group?, subscriptions: [SubscriptionStatus]) -> PolicyGroupFacts.Problem? {
+        if let note = group.noteText { return .init(title: L("缺少可用地区"), detail: note, verdict: .attention) }
+        guard group.options.count == 1, group.options[0].name == "REJECT", let definition, !definition.members.contains("REJECT"),
+              !definition.sources.isEmpty || !definition.nodeFilter.isEmpty else { return nil }
+        let failed = definition.sources.compactMap { source in subscriptions.first { $0.group == source } }
+            .filter { $0.lastError != nil || $0.nodeCount == 0 }
+        if let failing = failed.first(where: { $0.lastError != nil }) {
+            return .init(title: L("订阅更新失败"), detail: String(format: L("订阅“%@”更新失败，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group)), verdict: .problem)
+        }
+        if let empty = failed.first {
+            return .init(title: L("无可用节点"), detail: String(format: L("订阅“%@”中无节点，本组请求将被拒绝"), subscriptionShortLabel(empty.group)), verdict: .problem)
+        }
+        return .init(title: L("无可用节点"), detail: L("无符合筛选条件的节点，本组请求将被拒绝"), verdict: .problem)
+    }
+}
+
+extension Core {
+    /// The context every place builds its groups' facts from; pass one for a whole table or menu.
+    func groupContext(organization: PolicyOrganization? = nil) -> PolicyGroupContext {
+        PolicyGroupContext(lookup: latencyLookup, definitions: groupDefinitions, subscriptions: subscriptions,
+                           organization: organization, testingGroups: testingGroups, testingNodes: testingNodes,
+                           pendingOptions: groupPendingOptions)
+    }
+
+    /// One group's facts by name (`policyGroups`, relays included); nil for a group the profile
+    /// no longer has.
+    func groupFacts(named name: String, organization: PolicyOrganization? = nil) -> PolicyGroupFacts? {
+        policyGroups.first { $0.group == name }.map { groupContext(organization: organization).facts($0) }
+    }
+}

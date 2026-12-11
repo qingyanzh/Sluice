@@ -302,10 +302,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.addItem(.separator())
         if showsGroups {
             menu.addItem(.sectionHeader(title: L("策略组")))
+            let context = core.groupContext()
             for group in state.groups {
                 let groupName = group.group
-                let options = submenu(in: menu, title: subscriptionShortLabel(groupName),
-                                      value: L(MenuPolicyPresentation.selectionLabel(group, lookup: latencyLookup)))
+                let facts = context.facts(group)
+                let options = submenu(in: menu, title: facts.title, value: facts.current)
                 options.minimumWidth = Self.policyMinimumWidth
                 // F2: the one row of our own, so a test runs with the menu open and its progress
                 // shows in place; it lines up with the system rows (MenuLatencyTestView).
@@ -321,7 +322,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 var nodes: [(item: MenuRowItem, name: String)] = []
                 for option in group.options {
                     let optionName = option.name
-                    let item = add(to: options, MenuPolicyPresentation.optionLabel(optionName), checked: group.selected == optionName) { [core, groupName, optionName] in
+                    let item = add(to: options, PolicyGroupFacts.optionLabel(optionName), checked: group.selected == optionName) { [core, groupName, optionName] in
                         if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
                         else { core.test(node: optionName) }
                     }
@@ -390,7 +391,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
         menu.addItem(.separator())
         // The current route's reading at the right, in the shared value row: "162 ms", or the
-        // reading and its word in the verdict's colour ("412 ms · 偏慢", "超时"). Choosing it
+        // reading and its word in the verdict's colour ("412 ms", "失败"). Choosing it
         // tests every node, as before; the shortcut belongs to 测试延迟 in the main menu.
         let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
         let qualityValue = Self.qualityValue(core.networkLatency)
@@ -499,15 +500,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     }
 
     /// C1: a node's latency on a soft verdict tint (`MenuLatencyBadge`, 2026-12-09): "120 ms",
-    /// "超时", "—" (DisplayFormat); a running test reads "正在测试…" on the neutral tint.
+    /// "失败", "—" (`LatencyReading`, the one wording); a running test reads "正在测试…" on the
+    /// neutral tint.
     static func latencyBadge(_ milliseconds: Int?, testing: Bool) -> MenuRowBadge {
         if testing { return .latency(L("正在测试…"), nil) }
-        if LatencyClassification(milliseconds: milliseconds) == .timeout { return .latency(L("超时"), milliseconds) }
-        return .latency(DisplayFormat.latency(milliseconds: milliseconds), milliseconds)
+        return .latency(LatencyReading(milliseconds: milliseconds).text, milliseconds)
     }
 
     /// The network reading at the right: the latency alone, as the released 2.1.8 wrote it
-    /// (2026-12-09), its colour giving the verdict when it is not normal; "超时" for a timeout,
+    /// (2026-12-09), its colour giving the verdict when it is not normal; "失败" for a failed test,
     /// "—" before any reading.
     static func qualityValue(_ milliseconds: Int?) -> (text: String, color: NSColor) {
         // The released 2.1.8's colours (2026-12-11): green, orange, red by the reading; grey before one.

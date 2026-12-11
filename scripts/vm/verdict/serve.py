@@ -12,5 +12,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.strip("/") != "alpha.txt":
             self.send_response(404); self.end_headers(); return
         self.send_response(200); self.send_header("Content-Length", str(len(BODY))); self.end_headers(); self.wfile.write(BODY)
+    # The core's latency probe asks with HEAD (scripts/vm/verdict/policy.conf tests against this).
+    def do_HEAD(self):
+        ok = self.path.strip("/") == "alpha.txt"
+        self.send_response(200 if ok else 404); self.send_header("Content-Length", str(len(BODY)) if ok else "0"); self.end_headers()
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", 8099), H).serve_forever()

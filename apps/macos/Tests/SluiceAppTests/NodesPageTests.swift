@@ -29,7 +29,7 @@ final class NodesPageTests: XCTestCase {
             XCTAssertEqual(NodeRow.latency(of: record, lookup: lookup), expected)
             // The policy table: the member in each group, the groups by the node they use, the
             // nested member by what it leads to.
-            let rows = PolicyRows.make(groups, query: "", sort: [], lookup: lookup, testingGroups: [], testingNodes: [])
+            let rows = PolicyRows.make(groups, query: "", sort: [], context: PolicyGroupContext(lookup: lookup))
             let members = rows.flatMap(\.members)
             XCTAssertEqual(Set(members.filter { $0.option?.name == "HK" }.map(\.latency)), [expected], "HK in both groups")
             XCTAssertEqual(rows.map(\.latency), [expected, expected], "each group by the node it uses")
@@ -37,7 +37,7 @@ final class NodesPageTests: XCTestCase {
             // The policy inspector's member and the menu's badge read the same function.
             XCTAssertEqual(PolicyRows.latency(of: "HK", lookup: lookup), expected)
             XCTAssertEqual(lookup.latency("HK"), expected)
-            // REJECT has no reading: counted neither as 未测试 nor as 超时.
+            // REJECT has no reading: counted neither as 未测试 nor as 失败.
             XCTAssertNil(members.first { $0.option?.name == "REJECT" }?.latency)
         }
     }
@@ -46,9 +46,8 @@ final class NodesPageTests: XCTestCase {
     func testNoPageReadsLatenciesAroundTheLookup() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
         var offenders: [String] = []
-        // The policy page's group cell and the activity inspector's group section still count their
-        // group's own option readings (left to those pages' owners; development.md).
-        for name in ["NodeBrowser.swift", "MenuBar.swift"] {
+        // A group's members are counted by `PolicyGroupFacts` (PolicyGroupCellTests).
+        for name in ["NodeBrowser.swift", "MenuBar.swift", "PolicyBrowserView.swift", "ActivityInspector.swift", "PolicyGroupFacts.swift"] {
             let lines = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains("nodeLatencies[") || line.contains("latencyMs ??") || line.contains("latencyMs != nil }") {
                 offenders.append("\(name):\(i + 1)")

@@ -495,6 +495,35 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "follow the copy glossary in docs/design-system.md 8")
     }
 
+    /// A test that did not pass reads "失败" in every reading and count (2026-12-11): a refused
+    /// connection written "超时" was not true. What went wrong is a reason ("连接超时", "连接被拒绝"),
+    /// written only in an inspector's 原因 row (`NodeTestFailure`), so "超时" stays allowed inside
+    /// a reason; as a reading ("超时"), a count ("N 个超时") or a row's title it is not.
+    func testAFailedTestIsCalledFailed() throws {
+        let literal = try NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
+        let verdict = try NSRegularExpression(pattern: #"^超时$|个超时|节点超时|超时 ·|· 超时"#)
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
+        var found: [String] = []
+        for folder in ["SluiceApp", "SluiceMenuKit", "SluiceMenuBar"] {
+            let directory = root.appendingPathComponent(folder)
+            for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                // Text matched against the core's own words (`.contains("超时")`) is not interface text.
+                for (number, line) in text.components(separatedBy: "\n").enumerated()
+                where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") && !line.contains(".contains(\"超时\")") {
+                    for match in literal.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                        guard let range = Range(match.range(at: 1), in: line) else { continue }
+                        let words = String(line[range])
+                        if verdict.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)) != nil {
+                            found.append("\(file.lastPathComponent):\(number + 1) \(words.prefix(30))")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [], "a reading or count says 失败; 超时 is a reason (原因)")
+    }
+
     /// A key written twice in the English table: the later line silently wins, so a fix to the
     /// first one never shows (two keys already disagreed: "Edit Rule" / "Edit Rules").
     func testTranslationKeysAreWrittenOnce() throws {

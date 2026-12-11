@@ -293,25 +293,6 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
 
     var id: String { group }
 
-    /// What is wrong with the group, for its row (a few words) and its inspector (the reason): the
-    /// core's own note, or a group that was to take nodes from sources or by a filter and was left
-    /// with none (the core then gives it REJECT alone and says nothing; it read as a normal group
-    /// of one). `definition`: the profile's own line for the group.
-    func problem(definition: StructuredConfig.Group?, subscriptions: [SubscriptionStatus]) -> (title: String, detail: String)? {
-        if let noteText { return (L("缺少可用地区"), noteText) }
-        guard options.count == 1, options[0].name == "REJECT", let definition, !definition.members.contains("REJECT"),
-              !definition.sources.isEmpty || !definition.nodeFilter.isEmpty else { return nil }
-        let failed = definition.sources.compactMap { source in subscriptions.first { $0.group == source } }
-            .filter { $0.lastError != nil || $0.nodeCount == 0 }
-        if let failing = failed.first(where: { $0.lastError != nil }) {
-            return (L("订阅更新失败"), String(format: L("订阅“%@”更新失败，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group)))
-        }
-        if let empty = failed.first {
-            return (L("无可用节点"), String(format: L("订阅“%@”中无节点，本组请求将被拒绝"), subscriptionShortLabel(empty.group)))
-        }
-        return (L("无可用节点"), L("无符合筛选条件的节点，本组请求将被拒绝"))
-    }
-
     /// The note in words, for the policy page.
     var noteText: String? {
         switch note {
@@ -322,10 +303,6 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
         }
     }
     var isSelectable: Bool { type == "select" }
-    var selectionDescription: String {
-        let name = subscriptionShortLabel(selected)
-        return type == "smart" ? "按站点自动选择 · 参考出口：\(name)" : "当前：\(name)"
-    }
     func updated(selected: String? = nil, options: [GroupOption]? = nil) -> Self {
         var copy = self
         if let selected { copy.selected = selected }

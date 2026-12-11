@@ -281,7 +281,7 @@ struct TestAllLatencyButton: View {
                 Label(LocalizedStringKey(AppCommand.testLatency.title), systemImage: core.isMeasuringLatency ? "hourglass" : AppCommand.testLatency.icon)
             }
             .disabled(!core.canTestNodes || core.isMeasuringLatency)
-            .actionHelp(core.isMeasuringLatency ? "正在测试…" : "测试延迟",
+            .actionHelp(core.isMeasuringLatency ? "正在测试…" : core.testLatencyTitle() ?? "测试延迟",
                         detail: core.isMeasuringLatency && core.automaticLatencyTotal > 0
                             ? "\(core.automaticLatencyTotal - core.automaticLatencyRemaining)/\(core.automaticLatencyTotal)" : help)
         } else {

@@ -54,7 +54,8 @@ enum CommandPaletteModel {
         var busy = false
         var systemProxyOn = false
         var mode = "rule"
-        var groups: [PolicyGroup] = []
+        /// The groups' facts (`PolicyGroupFacts`), as the policy page and the status menu read them.
+        var groups: [PolicyGroupFacts] = []
         var profiles: [String] = []
         var activeProfile = ""
         var hasSubscriptions = false
@@ -140,11 +141,11 @@ enum CommandPaletteModel {
         }
         if s.running, !s.busy {
             for group in s.groups where group.isSelectable {
-                for option in group.options where option.name != group.selected {
-                    out.append(PaletteCommand(id: "select.\(group.group).\(option.name)", section: .node,
-                                              title: subscriptionNodeLabel(option.name), subtitle: "\(group.group) · 当前 \(subscriptionShortLabel(group.selected))",
-                                              icon: "arrow.triangle.swap", keywords: option.name + " " + group.group,
-                                              action: .select(group: group.group, option: option.name)))
+                for option in group.options where option != group.selected {
+                    out.append(PaletteCommand(id: "select.\(group.name).\(option)", section: .node,
+                                              title: subscriptionNodeLabel(option), subtitle: "\(group.title) · 当前 \(group.current)",
+                                              icon: "arrow.triangle.swap", keywords: option + " " + group.name,
+                                              action: .select(group: group.name, option: option)))
                 }
             }
         }
@@ -188,7 +189,7 @@ struct CommandPalette: View {
             canTakeOver: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
             canTest: core.canTestNodes && !core.isMeasuringLatency,
             busy: core.reloading || core.restarting || core.takeoverBusy || core.updatingSubscriptions,
-            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups,
+            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups.map(core.groupContext().facts),
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.subscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,

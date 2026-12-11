@@ -2,11 +2,12 @@ import XCTest
 @testable import SluiceApp
 
 final class CommandPaletteTests: XCTestCase {
-    private func group(_ name: String, type: String = "select", selected: String, _ options: [String]) throws -> PolicyGroup {
+    private func group(_ name: String, type: String = "select", selected: String, _ options: [String]) throws -> PolicyGroupFacts {
         let json = """
         {"group":"\(name)","type":"\(type)","selected":"\(selected)","options":[\(options.map { "{\"name\":\"\($0)\"}" }.joined(separator: ","))]}
         """
-        return try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8))
+        let group = try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8))
+        return PolicyGroupContext(lookup: PolicyLatencyLookup(groups: [group], measurements: [:])).facts(group)
     }
 
     func testStoppedCoreOffersPagesAndProfilesButNoRoutingChanges() {

@@ -290,10 +290,14 @@ struct RequestInspector: View {
         rule.help = reading.raw
         if ruleGone { rule.verdict = .attention }
         steps.append(rule)
+        let context = core.groupContext()
         for group in decision.groups {
-            let gone = group.type.isEmpty
-            let kind = gone ? L("已不在当前配置中") : L(PolicyGroupKind.label(group.type))
-            let detail = group.nowSelected.map { String(format: L("%@ · 当前选择 %@"), kind, subscriptionShortLabel($0)) } ?? kind
+            // The group as the policy page reads it (`PolicyGroupFacts`); a group the profile no
+            // longer has has no facts.
+            let facts = core.policyGroups.first { $0.group == group.name }.map(context.facts)
+            let gone = facts == nil
+            let kind = facts?.kind ?? L("已不在当前配置中")
+            let detail = facts.flatMap { facts in group.nowSelected.map { _ in String(format: L("%@ · 当前选择 %@"), kind, facts.current) } } ?? kind
             var step = RouteStep(label: L("策略组"), value: subscriptionNodeLabel(group.name), detail: detail,
                                  icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention, 6.4).

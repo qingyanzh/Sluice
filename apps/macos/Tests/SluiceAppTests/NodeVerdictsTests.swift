@@ -12,12 +12,12 @@ final class NodeVerdictsTests: XCTestCase {
         XCTAssertEqual(counts.untested, 2)
     }
 
-    /// The only latency word left is 超时; a timeout is counted where its reading says it.
+    /// The only latency word left is 失败; a failed test is counted where its reading says it.
     func testOnlyATimeoutHasAWord() {
         for ms in stride(from: -1, through: 900, by: 25) {
             let judged = Verdict.latency(ms)
             XCTAssertEqual(judged?.word != nil, ms < 0, "\(ms) ms")
-            XCTAssertEqual(NodeVerdicts([ms]).failed == 1, LatencyReading(milliseconds: ms).text == L("超时"), "\(ms) ms")
+            XCTAssertEqual(NodeVerdicts([ms]).failed == 1, LatencyReading(milliseconds: ms).text == L("失败"), "\(ms) ms")
         }
     }
 

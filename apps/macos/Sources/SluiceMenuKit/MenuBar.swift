@@ -183,7 +183,7 @@ public struct MenuBarImageCache {
 public enum MenuRowBadge: Codable, Equatable, Sendable {
     case text(String)
     case newItems(Int)
-    /// The reading as written ("120 ms", "超时", "—", "正在测试…") and the milliseconds it is
+    /// The reading as written ("120 ms", "失败", "—", "正在测试…") and the milliseconds it is
     /// coloured by (nil: no reading, or a test running).
     case latency(String, Int?)
 

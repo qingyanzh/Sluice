@@ -28,8 +28,8 @@ final class MenuColumnLayoutTests: XCTestCase {
         let reading = MenuColumnView(item: quality, name: "网络质量", detail: "162 ms", color: .secondaryLabelColor)
         reading.setFrameSize(NSSize(width: 300, height: 24))
         XCTAssertGreaterThan(reading.valueMaxX, reading.arrowRect.maxX, "without a submenu the value reaches past the arrow's place, as a shortcut does")
-        reading.update(name: "网络质量", detail: "超时", color: .systemRed)
-        XCTAssertEqual(reading.detail, "超时")
+        reading.update(name: "网络质量", detail: "失败", color: .systemRed)
+        XCTAssertEqual(reading.detail, "失败")
         XCTAssertEqual(reading.frame.size, NSSize(width: 300, height: 24), "an update keeps the row's place and size")
     }
 
@@ -76,7 +76,7 @@ final class MenuColumnLayoutTests: XCTestCase {
         var rows: [MenuColumnView] = []
         for (item, y) in [(group, CGFloat(48)), (quality, 24)] {
             let holder = NSView(frame: NSRect(x: 0, y: y, width: 216, height: 24))
-            let row = MenuColumnView(item: item, name: item.title, detail: "超时", color: .secondaryLabelColor)
+            let row = MenuColumnView(item: item, name: item.title, detail: "失败", color: .secondaryLabelColor)
             row.frame = holder.bounds
             holder.addSubview(row); content.addSubview(holder)
             rows.append(row)
@@ -104,14 +104,14 @@ final class MenuColumnLayoutTests: XCTestCase {
 
     @MainActor func testLatencyBadgesAndTheNetworkReadingFollowTheShortRules() {
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: false), .latency("120 ms", 120))
-        XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .latency("超时", -1))
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .latency("失败", -1))
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(nil, testing: false), .latency("—", nil), "no reading is a dash, not 未测试 or 0 ms")
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: true), .latency("正在测试…", nil))
         XCTAssertEqual(MenuBarStatusItem.qualityValue(162).text, "162 ms")
         XCTAssertEqual(MenuBarStatusItem.qualityValue(162).color, MenuPalette.latencyGood, "2.1.8's green for a normal reading")
         XCTAssertEqual(MenuBarStatusItem.qualityValue(412).text, "412 ms", "the figure alone, as 2.1.8 wrote it")
         XCTAssertNotEqual(MenuBarStatusItem.qualityValue(412).color, .secondaryLabelColor, "a slow reading takes its verdict's colour")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(-1).text, "超时")
+        XCTAssertEqual(MenuBarStatusItem.qualityValue(-1).text, "失败")
         XCTAssertNotEqual(MenuBarStatusItem.qualityValue(-1).color, .secondaryLabelColor, "a failure takes its verdict's colour")
         XCTAssertEqual(MenuBarStatusItem.qualityValue(nil).text, "—")
     }

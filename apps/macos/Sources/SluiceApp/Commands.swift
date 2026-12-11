@@ -486,7 +486,7 @@ extension Core {
         for mode in OutboundMode.allCases {
             set.set(.mode(mode), enabled: state == .running && canChangeRouting, checked: self.mode == mode.rawValue) { [self] in setMode(mode.rawValue) }
         }
-        set.set(.testLatency, enabled: canTestNodes && !isMeasuringLatency) { [self] in testAll() }
+        set.set(.testLatency, enabled: canTestNodes && !isMeasuringLatency, title: testLatencyTitle()) { [self] in testAll() }
         set.set(.updateSubscriptions, enabled: state == .running && !subscriptions.isEmpty && !busy) { [self] in
             Task { if let error = await updateSubscriptions() { fail(L("更新订阅"), message: error) } }
         }

@@ -64,7 +64,6 @@ final class NetworkPolicyConfigTests: XCTestCase {
         let oldCore = try JSONDecoder().decode(PolicyGroup.self, from: Data(#"{"group":"Smart","type":"smart","selected":"HK","options":[{"name":"HK"}]}"#.utf8))
         XCTAssertNil(oldCore.parameters)
         XCTAssertFalse(oldCore.isSelectable)
-        XCTAssertTrue(oldCore.selectionDescription.contains("按站点"))
         let organization = PolicyOrganization(document: StructuredConfig(""), groups: [oldCore])
         XCTAssertEqual(organization.chain(from: "Smart"), ["Smart", "按目标站点智能选择"])
     }

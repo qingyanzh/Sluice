@@ -27,7 +27,8 @@ enum PolicyGroupKind {
         }
     }
 
-    /// By hand, by measurement, by spreading load, or by learning.
+    /// By hand, by measurement, by spreading load, or by learning: the hue of a group's box in the
+    /// reference diagram (`PolicyFlow`) only; rows and inspectors draw the symbol monochrome (6.5).
     static func tint(_ type: String) -> Color {
         switch type {
         case "url-test", "fallback": DS.Hue.teal.color
@@ -112,7 +113,8 @@ extension Core {
                 }
             })
         }
-        set.set(.testLatency, enabled: canTestNodes && testingNodes.isEmpty && !testingGroups.contains(group.group)) { [self] in test(group: group.group) }
+        set.set(.testLatency, enabled: canTestNodes && testingNodes.isEmpty && !testingGroups.contains(group.group),
+                title: testLatencyTitle()) { [self] in test(group: group.group) }
         return set
     }
 }
