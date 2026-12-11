@@ -1,37 +1,26 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The activity page's exit flow (docs/design-system.md 7.4, 2026-12-09): apps on the left,
-/// exits on the right, a line for each app leaving through an exit, as thick as its download.
-/// The model (`ExitFlowModel`) decides what is drawn; this view only lays it out and draws it.
+/// The activity page's exit flow (docs/design-system.md 7.4): apps on the left, exits on the
+/// right, a line for each app leaving through an exit. `ExitFlowTracker` decides what is drawn,
+/// once a second (not while drawing); this view only lays it out and draws it.
 struct ActivityExitFlowSection: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.overlayShown) private var overlayShown
     @ObservedObject private var guardState = EgressGuardState.shared
-    let connections: [ActiveConnection]
     @Binding var selection: ActivitySelection?
-    /// Where the inspector reads the model drawn here (one model per refresh, not two).
+    /// The tracker and the model it last built, shared with the inspector.
     let inspection: ActivityInspection
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
     @AppStorage("activity.flow.hidden") private var hiddenRaw = ""
-    /// When each app last earned its row. Not observed: writing it must not draw the page again.
-    @State private var ranked = RankedApps()
-    /// Bumped every half minute, so refusals older than the window go away while nothing else changes.
-    @State private var tick = 0
     @State private var compact = false
-    static let hold: TimeInterval = 5
-
-    final class RankedApps { var last: [String: Date] = [:] }
 
     var body: some View {
-        let _ = tick
-        let pinned = Self.set(pinnedRaw), hidden = Self.set(hiddenRaw)
-        let now = Date()
-        let mode = ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic
-        let model = ExitFlowModel.live(core: core, guardStatus: guardState.status, connections: connections, mode: mode,
-                                       pinned: pinned, hidden: hidden,
-                                       keep: Set(ranked.last.filter { now.timeIntervalSince($0.value) < Self.hold }.keys), now: now)
+        let model = inspection.model
+        let pinned = Self.set(pinnedRaw)
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("本机出口").font(DS.heading)
@@ -45,7 +34,7 @@ struct ActivityExitFlowSection: View {
                     Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
                 }
                 .pickerStyle(.menu).tint(nil).labelsHidden().controlSize(.small).fixedSize()
-                .help(L("自动：守护的应用和流量最大的几个；只看守护：其余合成一行；全部：最多 12 个"))
+                .help(L("自动：守护的、总是显示的和另外几个应用；只看守护：其余合成一行；全部：另外最多 12 个"))
                 if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
                     Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }.controlSize(.small)
                         .help(L("清除“总是显示”和“不再显示”的选择"))
@@ -54,11 +43,14 @@ struct ActivityExitFlowSection: View {
             Group {
                 if model.apps.isEmpty && model.exits.isEmpty {
                     // Nothing to draw yet: one line, not an empty diagram.
-                    Text(core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用和它们的出口"))
+                    Text(emptyText)
                         .font(DS.body).foregroundStyle(DS.ink3)
                         .frame(maxWidth: .infinity, minHeight: 64)
                 } else if compact {
-                    ExitFlowList(model: model, selection: $selection, showConnections: { core.showPanel(.active) })
+                    VStack(alignment: .leading, spacing: 12) {
+                        if model.apps.isEmpty { Text(emptyText).font(DS.body).foregroundStyle(DS.ink3) }
+                        ExitFlowList(model: model, selection: $selection, showConnections: { core.showPanel(.active) })
+                    }
                 } else {
                     ExitFlowDiagram(model: model, selection: $selection, active: pageActive,
                                     pin: { Self.toggle($0, in: &pinnedRaw) }, hide: { Self.toggle($0, in: &hiddenRaw) },
@@ -66,9 +58,9 @@ struct ActivityExitFlowSection: View {
                     // Exits but no app yet (the default route before traffic): say why the left is empty.
                     .overlay(alignment: .leading) {
                         if model.apps.isEmpty {
-                            Text(core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用和它们的出口"))
+                            Text(emptyText)
                                 .font(DS.body).foregroundStyle(DS.ink3)
-                                .frame(width: ExitFlowDiagram.appColumn, alignment: .leading)
+                                .frame(width: ExitFlowDiagram.minAppColumn + 90, alignment: .leading)
                         }
                     }
                 }
@@ -76,9 +68,10 @@ struct ActivityExitFlowSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // Lines need room; with hysteresis, so a scroller appearing near the edge does not flip it back and forth.
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
-                if width > 0, width < 600, !compact { compact = true } else if width > 640, compact { compact = false }
+                if width > 0, width < ExitFlowDiagram.minWidth, !compact { compact = true } else if width > ExitFlowDiagram.minWidth + 40, compact { compact = false }
             }
-            if guardState.status?.guards.isEmpty ?? true, !model.apps.isEmpty {
+            // Without a guard, say what one is for: a setting, shown with or without traffic.
+            if guardState.status?.guards.isEmpty ?? true {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").foregroundStyle(DS.ink3).accessibilityHidden(true)
                     Text(L("设置出口守护，固定 AI 等服务的出口")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -89,31 +82,53 @@ struct ActivityExitFlowSection: View {
         }
         .padding(20)
         .activityCard()
-        .onExitCommand { selection = nil }
-        .onChange(of: model, initial: true) { _, model in
-            let now = Date()
-            for id in model.ranked { ranked.last[id] = now }
-            ranked.last = ranked.last.filter { now.timeIntervalSince($0.value) < Self.hold * 4 }
-            inspection.model = model
-            // A selection whose app or exit is gone: the inspector goes back to the default exit.
-            switch selection {
-            case .app(let id)? where !model.apps.contains(where: { $0.id == id }) && !connections.contains(where: { $0.process == id }): selection = nil
-            case .exit(let id)? where !model.exits.contains(where: { $0.id == id }): selection = nil
-            default: break
-            }
-        }
+        // Esc clears the selection (7.4), wherever the keyboard focus is: `onExitCommand` needed
+        // the focus in the card, and a hidden button's shortcut never fired (hidden views take no
+        // shortcuts). Not while text is being edited or a sheet is up.
+        .background(EscapeKey(active: selection != nil && pageActive && !overlayShown) { selection = nil })
+        // Once a second while the page shows; at once when the person changes what is shown.
         .task(id: pageActive) {
+            // The choices as they are when the page shows (no first second drawn with defaults).
+            inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
             while pageActive, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                tick &+= 1
+                refresh()
+                try? await Task.sleep(for: .seconds(1))
             }
         }
+        .onChange(of: pageActive) { _, active in if !active { inspection.pause() } }
+        // The choices go to the inspection (the loop reads them there) and take effect at once.
+        .onChange(of: [modeRaw, pinnedRaw, hiddenRaw], initial: true) {
+            inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
+            refresh()
+        }
+    }
+
+    /// Reads only references (core, the guard's state, the inspection, the selection's binding):
+    /// it is called from a task that keeps the view value it started with.
+    private func refresh() {
+        let display = inspection.display
+        let selected: String? = if case .app(let id)? = selection { id } else { nil }
+        var input = ExitFlowTracker.Input.live(core: core, guardStatus: guardState.status,
+                                               mode: display.mode, pinned: display.pinned, hidden: display.hidden)
+        input.selected = selected
+        inspection.update(input, animated: !reduceMotion)
+        // A selection the tracker no longer knows (quiet past the minute, or gone): back to this Mac.
+        let model = inspection.model
+        switch selection {
+        case .app(let id)? where model.rates[id] == nil && !model.apps.contains(where: { $0.id == id }): selection = nil
+        case .exit(let id)? where !model.exits.contains(where: { $0.id == id }) && model.uses[id] == nil: selection = nil
+        default: break
+        }
+    }
+
+    private var emptyText: String {
+        core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用和它们的出口")
     }
 
     /// Exits and guarded apps: the app count is the status band's reading, said once (7.4).
     private func summary(_ model: ExitFlowModel) -> String {
         let guarded = model.apps.filter(\.guarded).count
-        var parts = [String(format: L("%lld 个出口"), model.exits.count)]
+        var parts = [Localization.count("%lld 个出口", model.exits.count)]
         if guarded > 0 { parts.append(String(format: L("守护 %lld 个应用"), guarded)) }
         return parts.joined(separator: " · ")
     }
@@ -138,6 +153,7 @@ struct ExitFlowDiagram: View {
     let isPinned: (String) -> Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hover: ExitFlowLayout.Focus?
     @State private var appY: [String: CGFloat] = [:]
     @State private var exitY: [String: CGFloat] = [:]
@@ -146,32 +162,47 @@ struct ExitFlowDiagram: View {
     /// Dots move by time since the diagram appeared, so their phase stays small and continuous.
     @State private var start = Date()
 
-    static let appColumn: CGFloat = 232
-    static let exitColumn: CGFloat = 264
+    /// The columns grow with the room there is, and shrink to these before the page falls back
+    /// to the list (a default window with the inspector open still draws the diagram).
+    static let minAppColumn: CGFloat = 150
+    static let minExitColumn: CGFloat = 200
+    static let minWidth: CGFloat = 460
+    static func columns(_ width: CGFloat) -> (app: CGFloat, exit: CGFloat) {
+        guard width > 0 else { return (232, 264) }
+        let exit = min(300, max(minExitColumn, width * 0.36))
+        let app = min(360, max(minAppColumn, (width - exit) * 0.6))
+        return (app, exit)
+    }
     /// A row's own height; rows touch (no gap the pointer could fall into between them).
     static let appRow: CGFloat = 44
     static let gap: CGFloat = 8
 
-    /// Hover, or with nothing under the pointer the selection: what stays at full strength.
+    /// Hover, or with nothing under the pointer the selection: what stays at full strength. An
+    /// app selected and then folded into "其他 N 个" is that row's.
     private var focus: ExitFlowLayout.Focus? {
-        hover ?? selection.map { switch $0 { case .app(let id): .app(id); case .exit(let id): .exit(id) } }
+        hover ?? selection.map { switch $0 { case .app(let id): .app(drawnRow(id)); case .exit(let id): .exit(id) } }
+    }
+    private func drawnRow(_ id: String) -> String {
+        if model.apps.contains(where: { $0.id == id }) { return id }
+        return model.apps.first { $0.folded > 0 && $0.foldedIDs.contains(id) }?.id ?? id
     }
 
     var body: some View {
-        let layout = ExitFlowLayout(model: model, size: size, appY: appY, exitY: exitY)
-        let moving = !reduceMotion && active && onScreen && model.flows.contains { $0.rateDown > 0 && !$0.blocked }
+        let columns = Self.columns(size.width)
+        let layout = ExitFlowLayout(model: model, size: size, appY: appY, exitY: exitY, columns: columns)
+        let moving = !reduceMotion && active && onScreen && model.flows.contains { $0.rate > 0 && !$0.blocked }
         HStack(alignment: .center, spacing: 0) {
             VStack(spacing: 0) {
                 ForEach(model.apps) { app in appRow(app) }
             }
             // The rows' highlight bleeds past the column, so their icons line up with the card's title.
             .padding(.horizontal, -8)
-            .frame(width: Self.appColumn)
-            Spacer(minLength: 96)
+            .frame(width: columns.app)
+            Spacer(minLength: 64)
             VStack(spacing: Self.gap) {
                 ForEach(model.exits) { exit in exitCard(exit) }
             }
-            .frame(width: Self.exitColumn)
+            .frame(width: columns.exit)
         }
         .frame(minHeight: 120)
         .coordinateSpace(.named(ExitFlowLayout.space))
@@ -179,7 +210,7 @@ struct ExitFlowDiagram: View {
         .background {
             ZStack {
                 // The lines: drawn again only when the layout or the focus changes.
-                Canvas { context, _ in layout.drawLines(in: &context, focus: focus) }
+                Canvas { context, _ in layout.drawLines(in: &context, focus: focus, dark: colorScheme == .dark) }
                 if moving {
                     TimelineView(.animation(minimumInterval: 1.0 / 30)) { time in
                         Canvas { context, _ in layout.drawDots(in: &context, time: time.date.timeIntervalSince(start), focus: focus) }
@@ -190,16 +221,15 @@ struct ExitFlowDiagram: View {
             .accessibilityHidden(true)
         }
         .onScrollVisibilityChange(threshold: 0.05) { onScreen = $0 }
-        .animation(reduceMotion ? nil : DS.spring, value: model.apps.map(\.id))
-        .animation(reduceMotion ? nil : DS.spring, value: model.exits.map(\.id))
-        .onChange(of: model.apps.map(\.id)) { _, ids in appY = appY.filter { ids.contains($0.key) } }
-        .onChange(of: model.exits.map(\.id)) { _, ids in exitY = exitY.filter { ids.contains($0.key) } }
+        // Rows and cards move only when the structure changes (`ActivityInspection.update`
+        // animates that one change). Measured places are kept when a row goes: one that comes
+        // back where it was reports no new place, and without the old one its line was not drawn.
     }
 
     private func appRow(_ app: ExitFlowModel.App) -> some View {
         let mine = model.flows.filter { $0.app == app.id }
         let blockedOnly = mine.contains(where: \.blocked) && !mine.contains { !$0.blocked }
-        let selected = selection == .app(app.id)
+        let selected = selection.map { if case .app(let id) = $0 { drawnRow(id) == app.id } else { false } } ?? false
         return Button {
             if app.folded > 0 { core.showPanel(.active) } else { select(.app(app.id)) }
         } label: {
@@ -211,7 +241,7 @@ struct ExitFlowDiagram: View {
         .opacity(dims(.app(app.id)) ? 0.3 : 1)
         .animation(.easeOut(duration: 0.15), value: dims(.app(app.id)))
         .onHover { inside in onHover(.app(app.id), inside) }
-        .contextMenu { appMenu(app) }
+        .contextMenu(app.folded > 0 ? nil : ContextMenu { appMenu(app) })
         .help(help(app, blockedOnly: blockedOnly))
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ExitFlowLayout.space)).midY } action: { appY[app.id] = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -227,7 +257,7 @@ struct ExitFlowDiagram: View {
         .opacity(dims(.exit(exit.id)) ? 0.3 : 1)
         .animation(.easeOut(duration: 0.15), value: dims(.exit(exit.id)))
         .onHover { inside in onHover(.exit(exit.id), inside) }
-        .contextMenu { exitMenu(exit) }
+        .contextMenu(exit.id == ExitFlowModel.foldedExitsID ? nil : ContextMenu { exitMenu(exit) })
         .help(ExitFlowCard.help(exit))
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ExitFlowLayout.space)).midY } action: { exitY[exit.id] = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -244,9 +274,15 @@ struct ExitFlowDiagram: View {
         withAnimation(reduceMotion ? nil : DS.spring) { selection = selection == item ? nil : item }
     }
 
-    /// Faded while something else is in focus and no line links them.
+    /// Faded while something else is in focus and no line links them. A focus that is not drawn
+    /// (the selected app has no row at the moment) fades nothing: there is nothing to stand out.
     private func dims(_ item: ExitFlowLayout.Focus) -> Bool {
         guard let focus, focus != item else { return false }
+        switch focus {
+        case .app(let id) where !model.apps.contains(where: { $0.id == id }): return false
+        case .exit(let id) where !model.exits.contains(where: { $0.id == id }): return false
+        default: break
+        }
         return !model.flows.contains { flow in
             ExitFlowLayout.related(flow, focus) && (item == .app(flow.app) || item == .exit(flow.exit))
         }
@@ -262,15 +298,13 @@ struct ExitFlowDiagram: View {
     }
 
     @ViewBuilder private func appMenu(_ app: ExitFlowModel.App) -> some View {
-        if app.folded == 0 {
-            Button(L("在面板中查看连接")) { core.showPanel(.active) }
-            if app.guarded {
-                Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
-            } else if app.id != ExitFlowModel.unknownApp {
-                Divider()
-                Button(isPinned(app.id) ? L("取消总是显示") : L("总是显示")) { pin(app.id) }
-                Button(L("不再显示")) { hide(app.id) }
-            }
+        Button(L("在面板中查看连接")) { core.showPanel(.active) }
+        if app.guarded {
+            Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
+        } else if app.id != ExitFlowModel.unknownApp {
+            Divider()
+            Button(isPinned(app.id) ? L("取消总是显示") : L("总是显示")) { pin(app.id) }
+            Button(L("不再显示")) { hide(app.id) }
         }
     }
 
@@ -278,12 +312,17 @@ struct ExitFlowDiagram: View {
         if let ip = exit.ip {
             Button(L("拷贝出口 IP")) { copyText(ip) }
         }
-        Button(L("重新检测出口")) { Task { await core.refreshIPInfo(force: true) } }
+        // The default exit is the page's own lookup; any other one is looked up through its node.
+        if exit.isDefault {
+            Button(L("重新检测出口")) { Task { await core.refreshIPInfo(force: true) } }
+        } else if exit.id != ExitFlowModel.foldedExitsID {
+            Button(L("重新检测出口")) { Task { await ExitLookups.shared.load(exit.id == ExitFlowModel.directID ? "DIRECT" : exit.node, core: core, force: true) } }
+        }
         if case .guarded = exit.kind {
             Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
         }
         if exit.id != ExitFlowModel.directID, exit.id != ExitFlowModel.foldedExitsID {
-            Button(L("在策略页显示")) { core.requestedPane = .policy }
+            Button(L("在策略页打开")) { core.requestedPane = .policy }
         }
     }
 }
@@ -315,19 +354,31 @@ struct ExitFlowLayout {
         }
     }
 
-    /// A line's width: the square root of its download (the figure written beside it), so one busy
-    /// app does not swamp the rest, and never wider than the guard's lines need to stay first.
+    /// A line's width: the square root of its traffic both ways (an upload is traffic too), so one
+    /// busy app does not swamp the rest, and never wider than the guard's lines need to stay first.
+    /// In steps (the smoothed rate still wobbles a little; a width that followed it would too).
     static func width(_ flow: ExitFlowModel.Flow) -> CGFloat {
-        flow.blocked ? 1.5 : max(1.5, min(8, (Double(flow.rateDown) / 1_000_000).squareRoot() * 5))
+        flow.blocked ? 1.5 : [1.5, 2.5, 4, 6, 8][band(flow.rate)]
+    }
+    /// The rate's band, 0–4 (1 KB/s, 100 KB/s, 1 MB/s, 5 MB/s): line widths and orderings by rate.
+    static func band(_ rate: UInt64) -> Int {
+        switch rate {
+        case ..<1_000: 0
+        case ..<100_000: 1
+        case ..<1_000_000: 2
+        case ..<5_000_000: 3
+        default: 4
+        }
     }
 
-    init(model: ExitFlowModel, size: CGSize, appY: [String: CGFloat], exitY: [String: CGFloat]) {
+    init(model: ExitFlowModel, size: CGSize, appY: [String: CGFloat], exitY: [String: CGFloat],
+         columns: (app: CGFloat, exit: CGFloat)) {
         guard size.width > 0 else { lines = []; return }
         let appIndex = Dictionary(uniqueKeysWithValues: model.apps.enumerated().map { ($1.id, $0) })
         let exitIndex = Dictionary(uniqueKeysWithValues: model.exits.enumerated().map { ($1.id, $0) })
         let mismatched = Set(model.exits.filter { $0.kind == .guarded(name: Self.name($0), verified: false) }.map(\.id))
         // From a little past the rates to the card's edge: no line touches the text or hangs in the air.
-        let x0 = ExitFlowDiagram.appColumn + 12, x1 = size.width - ExitFlowDiagram.exitColumn
+        let x0 = columns.app + 12, x1 = size.width - columns.exit
         func stack(_ list: [ExitFlowModel.Flow], center: CGFloat, gap: CGFloat) -> [String: CGFloat] {
             let total = list.reduce(0) { $0 + Self.width($1) + gap } - gap
             var y = center - total / 2, out: [String: CGFloat] = [:]
@@ -350,7 +401,7 @@ struct ExitFlowLayout {
             path.move(to: from)
             path.addCurve(to: to, control1: CGPoint(x: mx, y: y0), control2: CGPoint(x: mx, y: y1))
             let tone: Tone = f.blocked ? .blocked : !f.guarded ? .plain : mismatched.contains(f.exit) ? .mismatch : .guarded
-            let megabytes = Double(f.rateDown) / 1_000_000
+            let megabytes = Double(f.rate) / 1_000_000
             let step = megabytes < 0.1 ? 0 : megabytes < 1 ? 1 : 2
             return Line(flow: f, path: path, width: Self.width(f), tone: tone,
                         samples: Self.samples(from: from, to: to, mx: mx), speed: [0.08, 0.13, 0.2][step], count: [1, 2, 4][step])
@@ -390,7 +441,9 @@ struct ExitFlowLayout {
         }
     }
 
-    func drawLines(in context: inout GraphicsContext, focus: Focus?) {
+    /// `dark`: the plain lines are grey on a dark grey card there; at the light mode's strength a
+    /// small flow all but vanished (12-10 in the VM).
+    func drawLines(in context: inout GraphicsContext, focus: Focus?, dark: Bool = false) {
         for line in lines {
             let alpha: Double = Self.related(line.flow, focus) ? 1 : 0.25
             switch line.tone {
@@ -401,14 +454,14 @@ struct ExitFlowLayout {
             case .guarded, .mismatch:
                 context.stroke(line.path, with: .color(Self.ink(line.tone).opacity(0.45 * alpha)), style: StrokeStyle(lineWidth: line.width, lineCap: .butt))
             case .plain:
-                context.stroke(line.path, with: .color(Self.ink(.plain).opacity(0.16 * alpha)), style: StrokeStyle(lineWidth: line.width, lineCap: .butt))
+                context.stroke(line.path, with: .color(Self.ink(.plain).opacity((dark ? 0.34 : 0.16) * alpha)), style: StrokeStyle(lineWidth: line.width, lineCap: .butt))
             }
         }
     }
 
     /// Dots along the lines with traffic, by time since the diagram appeared.
     func drawDots(in context: inout GraphicsContext, time: TimeInterval, focus: Focus?) {
-        for line in lines where line.tone != .blocked && line.flow.rateDown > 0 {
+        for line in lines where line.tone != .blocked && line.flow.rate > 0 {
             let alpha: Double = Self.related(line.flow, focus) ? 1 : 0.25
             let radius = min(3, 1.5 + line.width / 6)
             let last = CGFloat(line.samples.count - 1)
@@ -448,7 +501,8 @@ struct ExitFlowList: View {
                             if item.app.folded > 0 { showConnections() } else { pick(.app(item.app.id)) }
                         } label: {
                             ExitFlowAppRow(app: item.app, blockedOnly: item.blockedOnly, selected: selection == .app(item.app.id),
-                                           activeWindow: appearsActive, rate: item.down)
+                                           activeWindow: appearsActive, rate: (item.down, item.up),
+                                           folded: item.app.folded > 0 ? exit.foldedApps : nil)
                                 .frame(height: ExitFlowDiagram.appRow)
                         }
                         .buttonStyle(.plain)
@@ -459,13 +513,13 @@ struct ExitFlowList: View {
         }
     }
 
-    private func apps(of exit: ExitFlowModel.Exit) -> [(app: ExitFlowModel.App, down: UInt64, blockedOnly: Bool)] {
+    private func apps(of exit: ExitFlowModel.Exit) -> [(app: ExitFlowModel.App, down: UInt64, up: UInt64, blockedOnly: Bool)] {
         let flows = model.flows.filter { $0.exit == exit.id }
         return model.apps.compactMap { app in
             let mine = flows.filter { $0.app == app.id }
             guard !mine.isEmpty else { return nil }
-            let down = mine.filter { !$0.blocked }.reduce(UInt64(0)) { $0 &+ $1.rateDown }
-            return (app, down, mine.allSatisfy(\.blocked))
+            let passed = mine.filter { !$0.blocked }
+            return (app, passed.reduce(UInt64(0)) { $0 &+ $1.rateDown }, passed.reduce(UInt64(0)) { $0 &+ $1.rateUp }, mine.allSatisfy(\.blocked))
         }
     }
 
@@ -480,15 +534,18 @@ struct ExitFlowAppRow: View {
     var blockedOnly = false
     var selected = false
     var activeWindow = true
-    /// The rate to show, when it is one exit's share rather than the app's whole traffic.
-    var rate: UInt64?
+    /// The rates to show, when they are one exit's share rather than the app's whole traffic.
+    var rate: (down: UInt64, up: UInt64)?
+    /// The folded row's count, when it is one exit's share ("其他 N 个" under that exit).
+    var folded: Int?
 
     private var name: String {
-        app.folded > 0 ? String(format: L("其他 %lld 个"), app.folded)
+        app.folded > 0 ? String(format: L("其他 %lld 个"), folded ?? app.folded)
             : app.id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(app.id)
     }
-    private var down: UInt64 { rate ?? app.rateDown }
-    private var reading: String { down == 0 ? L("无流量") : "↓ " + DisplayFormat.rate(Double(down)) }
+    private var reading: String { flowReading(rate?.down ?? app.rateDown, rate?.up ?? app.rateUp) }
+    /// Wide enough for "↓ 999.9 KB/s" and "无流量" / "No traffic" at the footnote size.
+    static let readingWidth: CGFloat = 76
 
     var body: some View {
         HStack(spacing: 8) {
@@ -500,12 +557,21 @@ struct ExitFlowAppRow: View {
                 }
             }
             .frame(width: 22, height: 22)
-            Text(verbatim: name).font(DS.body).foregroundStyle(app.folded > 0 ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.tail)
+            // The name gives way, from the middle (both ends of "Google Chrome Helper" say something);
+            // the rate keeps its unit on one line.
+            // Changed text is replaced, not cross-faded: two counts fading over each other read as one smudge.
+            // An idle row is drawn quietly: still there, in its place, until it is gone a minute.
+            Text(verbatim: name).font(DS.body).foregroundStyle(app.folded > 0 || app.idle ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
+                .contentTransition(.identity)
             Spacer(minLength: 4)
             if blockedOnly {
                 Text(L("已拦截")).font(DS.footnote).foregroundStyle(Verdict.problem.color)
             } else {
+                // A fixed width for the reading: as its digits changed, the room left for the name
+                // changed with them, and a cut name changed every second.
                 Text(verbatim: reading).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                    .lineLimit(1).frame(width: Self.readingWidth, alignment: .trailing)
+                    .contentTransition(.identity)
             }
         }
         .padding(.horizontal, 8)
@@ -515,9 +581,24 @@ struct ExitFlowAppRow: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(blockedOnly ? "\(name)，\(L("已拦截"))" : "\(name)，\(down == 0 ? L("无流量") : L("下载") + " " + DisplayFormat.rate(Double(down)))")
+        .accessibilityLabel(blockedOnly ? "\(name)，\(L("已拦截"))" : "\(name)，\(reading)")
     }
 }
+
+/// One way to write a rate on this page: the larger direction with its arrow ("↓ 1.3 MB/s",
+/// "↑ 384 KB/s" for an app that only uploads), "无流量" when there is none either way.
+func flowReading(_ down: UInt64, _ up: UInt64) -> String {
+    if down == 0 && up == 0 { return L("无流量") }
+    return unbroken(down >= up ? "↓ " + DisplayFormat.rate(Double(down)) : "↑ " + DisplayFormat.rate(Double(up)))
+}
+
+/// One reading kept on one line ("↑ 377.2 MB" never splits before "MB"): its spaces made
+/// non-breaking, so a narrow column wraps between readings, not inside one. The way to keep a
+/// reading whole without fixing the column's width to it (a fixed width widened the inspector).
+func unbroken(_ text: String) -> String { text.replacingOccurrences(of: " ", with: "\u{00A0}") }
+
+/// Readings joined by " · ", each kept whole: a narrow column breaks only at the dots.
+func readingLine(_ parts: [String?]) -> String { parts.compactMap { $0 }.map(unbroken).joined(separator: " · ") }
 
 /// The selected row or card: the selection colour as an edge, grey while the window is not in front.
 struct ExitFlowSelection: View {
@@ -534,17 +615,38 @@ struct ExitFlowCard: View {
     var selected = false
     var activeWindow = true
 
+    private var titleText: some View { Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink) }
+    private func routeText(_ route: String) -> some View { Text(verbatim: route).font(DS.footnote).foregroundStyle(DS.ink3) }
+    private var rateText: some View {
+        Text(verbatim: flowReading(exit.rateDown, exit.rateUp)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3).fixedSize()
+    }
+    private func tagText(_ tag: (String, Color)) -> some View {
+        Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1).fixedSize()
+    }
+
+    /// The node's own name without a leading flag ("🇭🇰 香港 01" → "香港 01"): the flag is drawn apart.
+    static func nodeName(_ exit: ExitFlowModel.Exit) -> String {
+        ExitInspector.withoutFlag(exit.name.isEmpty ? subscriptionShortLabel(exit.node) : exit.name)
+    }
+    /// Where the exit is (7.4): the region ("香港"), or the node's name where none is known.
     static func title(_ exit: ExitFlowModel.Exit) -> String {
         switch exit.kind {
         case .direct: L("直连")
         case .folded(let n): String(format: L("其他 %lld 个出口"), n)
-        default: exit.node
+        default: region(exit).map(NodeRegionFilter.name) ?? nodeName(exit)
+        }
+    }
+    static func region(_ exit: ExitFlowModel.Exit) -> String? {
+        switch exit.kind {
+        case .direct, .folded: nil
+        default: NodeRegion.code(for: exit.name.isEmpty ? subscriptionShortLabel(exit.node) : exit.name)
         }
     }
     private var tag: (String, Color)? { Self.tag(exit) }
     /// The card's tag, also the inspector header's: the guard's verdict, or 默认.
     static func tag(_ exit: ExitFlowModel.Exit) -> (String, Color)? {
         switch exit.kind {
+        case .guarded where exit.checkFailed: (L("守护 · 检测失败"), Verdict.attention.color)
         case .guarded(_, let verified?): verified ? (L("守护 · 已核实"), DS.accent) : (L("守护 · 出口不符"), Verdict.problem.color)
         case .guarded: (L("守护 · 检测中"), DS.ink3)
         case .default: (L("默认"), DS.ink3)
@@ -552,22 +654,36 @@ struct ExitFlowCard: View {
         case .policy, .folded: nil
         }
     }
-    /// The group it leaves through; "默认 · " first when the default route takes a guarded exit.
+    /// "策略组 › 节点" (7.4); the node alone when no group is known, "默认 · " first when the
+    /// default route takes a guarded exit.
     static func route(_ exit: ExitFlowModel.Exit) -> String? {
         let base: String? = switch exit.kind {
         case .direct: nil
         case .folded: L("流量较小的出口")
-        default: exit.group.map { String(format: L("经%@"), $0) }
+        default:
+            // The group and the node, once when they share a name ("JP Manual", not "JP Manual › JP Manual").
+            region(exit) == nil ? exit.group.map(subscriptionShortLabel)
+                : [exit.group.map(subscriptionShortLabel), nodeName(exit)].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                    .map(unbroken)
+                    .joined(separator: " › ")
         }
         if exit.isDefault, case .guarded = exit.kind { return [L("默认"), base].compactMap { $0 }.joined(separator: " · ") }
         return base
     }
+    /// The refusals since the core started, said once here; the records are in the inspector.
+    static func refusals(_ exit: ExitFlowModel.Exit) -> String? {
+        exit.blockedTotal > 0 ? String(format: L("本次拦截 %lld 次"), Int(clamping: exit.blockedTotal)) : nil
+    }
     static func help(_ exit: ExitFlowModel.Exit) -> String {
         var lines = [title(exit)]
-        if case .guarded(_, let verified) = exit.kind {
-            lines.append(verified == true ? L("出口已通过出口守护核实") : verified == false ? L("出口不在允许范围内：经它的守护请求会被拦截") : L("出口守护正在检测这个出口"))
+        if case .folded = exit.kind {
+            lines.append(exit.foldedIDs.prefix(8).map { subscriptionShortLabel($0) }.joined(separator: L("、")))
         }
-        if exit.blocked > 0 { lines.append(String(format: L("近 10 分钟拦截 %lld 次，原因与记录在检查器"), exit.blocked)) }
+        if case .guarded(_, let verified) = exit.kind {
+            lines.append(exit.checkFailed ? L("出口守护没能检测这个出口：守护的请求暂不放行")
+                         : verified == true ? L("出口已通过出口守护核实") : verified == false ? L("出口不在允许范围内：经它的守护请求会被拦截") : L("出口守护正在检测这个出口"))
+        }
+        if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录在检查器"), Int(clamping: exit.blockedTotal))) }
         lines.append(L("点按在检查器中查看详情"))
         return lines.joined(separator: "\n")
     }
@@ -579,57 +695,81 @@ struct ExitFlowCard: View {
                 else if let symbol = Self.symbol(exit) {
                     Image(systemName: symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20, alignment: .leading).accessibilityHidden(true)
                 }
-                Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                if let tag { Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1) }
+                // Names are not cut (6.7 rule 1): a long one wraps; the tag keeps its words, on a
+                // line of its own when the two do not fit side by side.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        titleText.fixedSize()
+                        Spacer(minLength: 4)
+                        if let tag { tagText(tag) }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        titleText.fixedSize(horizontal: false, vertical: true)
+                        if let tag { tagText(tag) }
+                    }
+                }
             }
             // The checked address where there is one; other exits are named by their node until
             // the core checks every exit (7.4, step ④).
             if let ip = exit.ip {
                 Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let route = Self.route(exit) {
-                    Text(verbatim: route).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
+            // "策略组 › 节点" and the rate on one line when both fit whole; otherwise the route takes
+            // the whole width and the rate goes under it (squeezed beside the rate, a node's name
+            // broke in the middle: "法兰克 / 福").
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let route = Self.route(exit) { routeText(route).fixedSize() }
+                    Spacer(minLength: 4)
+                    rateText
                 }
-                Spacer(minLength: 4)
-                Text(verbatim: exit.rateDown == 0 ? L("无流量") : "↓ " + DisplayFormat.rate(Double(exit.rateDown)))
-                    .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let route = Self.route(exit) { routeText(route).fixedSize(horizontal: false, vertical: true) }
+                    rateText.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
-            if exit.blocked > 0 {
-                Text(String(format: L("近 10 分钟拦截 %lld 次"), exit.blocked)).font(DS.footnote).foregroundStyle(Verdict.problem.color)
+            // The exit layer failed on this node: the reason only (the node is the card).
+            if let problem = exit.problem {
+                Label(problem, systemImage: "xmark.octagon.fill").font(DS.footnote).foregroundStyle(Verdict.problem.color)
+            }
+            if let refusals = Self.refusals(exit) {
+                Text(verbatim: refusals).font(DS.footnote).foregroundStyle(Verdict.problem.color)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         // A tile inside the card, the system's fill (no second card of the same colour, no edge).
         .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        .overlay { if selected { ExitFlowSelection(activeWindow: activeWindow) } }
+        .overlay {
+            if selected { ExitFlowSelection(activeWindow: activeWindow) }
+            else if exit.problem != nil {
+                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(Verdict.problem.color.opacity(0.6), lineWidth: 1)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([Self.title(exit), tag?.0, exit.ip, Self.route(exit),
-                             exit.rateDown == 0 ? L("无流量") : "\(L("下载")) \(DisplayFormat.rate(Double(exit.rateDown)))",
-                             exit.blocked > 0 ? String(format: L("近 10 分钟拦截 %lld 次"), exit.blocked) : nil].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel([Self.title(exit), tag?.0, exit.ip, Self.route(exit), flowReading(exit.rateDown, exit.rateUp),
+                             exit.problem, Self.refusals(exit)].compactMap { $0 }.joined(separator: "，"))
     }
 
-    /// The region's flag before the name (content, design-system.md 6.5), unless the node's own
-    /// name already starts with one; nil where there is no region (direct, an unknown one).
+    /// The region's flag before the name (content, design-system.md 6.5): the node's own leading
+    /// flag, or one from its name; nil where there is no region (direct, an unknown one).
     static func flag(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
         case .direct, .folded: nil
         default:
-            exit.node.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } == true ? nil : NodeRegion.flag(for: exit.node)
+            NodeRegion.flag(for: exit.name.isEmpty ? subscriptionShortLabel(exit.node) : exit.name)
         }
     }
 
     /// An SF Symbol where there is no flag (design-system.md 6.5: symbols only, no emoji): direct
     /// is the app's direct symbol (`arrow.left.and.right`, as the outbound mode and the policy
-    /// flow), a node of no known region a globe. Nil when a flag is drawn or the name has one.
+    /// flow), a node of no known region a globe.
     static func symbol(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
         case .direct: "arrow.left.and.right"
         case .folded: nil
-        default: flag(exit) == nil && exit.node.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } != true ? "globe" : nil
+        default: flag(exit) == nil ? "globe" : nil
         }
     }
 }
@@ -640,25 +780,73 @@ enum ActivitySelection: Hashable {
     case exit(String)
 }
 
-extension ExitFlowModel {
-    /// The model from the live state: the connections, the guard's status and the routing. The
-    /// default exit is the configured route's, drawn even while the core is stopped (7.4).
-    @MainActor static func live(core: Core, guardStatus: GuardStatus?, connections: [ActiveConnection], mode: Mode = .automatic,
-                                pinned: Set<String> = [], hidden: Set<String> = [], keep: Set<String> = [], now: Date = Date()) -> ExitFlowModel {
+extension ExitFlowTracker.Input {
+    /// What the tracker reads each second: the open connections, the core's per-app counters,
+    /// the guard's status and the routing. The default exit is the configured route's, drawn
+    /// even while the core is stopped (7.4).
+    @MainActor static func live(core: Core, guardStatus: GuardStatus?, mode: ExitFlowModel.Mode,
+                                pinned: Set<String>, hidden: Set<String>, now: Date = Date()) -> Self {
         let lookup = core.latencyLookup
         let guards = (guardStatus?.guards ?? []).map { g in
-            Guard(name: g.name, policy: g.policy,
+            ExitFlowModel.Guard(name: g.name, policy: g.policy,
                   // The node the group uses now; nothing while the group is not resolved yet (no catalog).
                   currentNode: lookup.leaf(g.policy).flatMap { $0 == g.policy ? nil : $0 },
                   exitIPs: Dictionary(g.nodes.map { ($0.node, $0.ips) }, uniquingKeysWith: { a, _ in a }),
-                  verified: Dictionary(g.nodes.map { ($0.node, $0.allowed) }, uniquingKeysWith: { a, _ in a }),
-                  recent: g.recent.map { .init(app: $0.process, node: $0.node, time: $0.date, reason: $0.reason) })
+                  // Judged only once checked: the core reports a node not checked yet as not allowed,
+                  // which read as "出口不符" before the first check finished.
+                  verified: Dictionary(g.nodes.compactMap { n -> (String, Bool)? in
+                      if n.checking { return nil }
+                      if n.state == "verified" { return (n.node, n.allowed) }
+                      return EgressGuardState.problemStates.contains(n.state ?? "") ? (n.node, false) : nil
+                  }, uniquingKeysWith: { a, _ in a }),
+                  failed: Dictionary(g.nodes.filter { $0.state == "failed" }.map { ($0.node, $0.error) }, uniquingKeysWith: { a, _ in a }),
+                  recent: g.recent.map { .init(app: $0.process, node: $0.node, time: $0.date, reason: $0.reason) },
+                  total: g.blocked &+ g.held)
         }
-        let flows = connections.map {
-            Connection(app: $0.process, policy: $0.policy, chain: $0.chain, outbound: $0.outbound, rateDown: $0.rateDown, rateUp: $0.rateUp)
-        }
+        // The core's exit layer, when it failed: on which node and why, in a few words.
+        let verdict = core.networkVerdict
+        let exitFailure = verdict.conclusion == .exitFailed ? verdict.evidence.first { $0.layer == .exit && $0.state == .failed } : nil
         let defaultNode = core.currentOutboundReference
-        return make(connections: flows, guards: guards, defaultNode: defaultNode.isEmpty ? nil : defaultNode,
-                    defaultIP: core.publicIPAddresses[.ipv4]?.ip, mode: mode, pinned: pinned, hidden: hidden, keep: keep, now: now)
+        let policy = core.currentPolicyReference
+        func connection(_ c: ActiveConnection) -> ExitFlowTracker.Connection {
+            .init(id: c.id, app: c.process, policy: c.policy, chain: c.chain, outbound: c.outbound, up: c.up, down: c.down,
+                  opened: Date(timeIntervalSince1970: Double(c.startMs) / 1000))
+        }
+        return Self(now: now, measuredAt: core.activeConnectionsAt,
+                    connections: core.activeConnections.map(connection), closed: core.closedConnections.map(connection),
+                    guards: guards,
+                    defaultNode: defaultNode.isEmpty ? nil : defaultNode, defaultIP: core.publicIPAddresses[.ipv4]?.ip,
+                    defaultGroup: policy.isEmpty || policy == "DIRECT" ? nil : policy,
+                    names: Dictionary(core.catalogNodes.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
+                    exitProblem: exitFailure.map { e in (node: e.node, reason: e.code.map(NetworkVerdictPresentation.reasonText) ?? L("连接失败")) },
+                    mode: mode, pinned: pinned, hidden: hidden)
     }
+}
+
+/// Calls `action` on Esc pressed in this view's window while `active`, wherever the focus is,
+/// except while text is being edited or a sheet is shown (Esc is theirs then).
+struct EscapeKey: NSViewRepresentable {
+    let active: Bool
+    let action: () -> Void
+
+    final class Monitor: NSView {
+        var active = false
+        var action: () -> Void = {}
+        private var token: Any?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let token { NSEvent.removeMonitor(token); self.token = nil }
+            guard window != nil else { return }
+            token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.active, event.keyCode == 53, let window = self.window, event.window === window,
+                      window.attachedSheet == nil, !(window.firstResponder is NSText) else { return event }
+                self.action()
+                return nil
+            }
+        }
+        deinit { if let token { NSEvent.removeMonitor(token) } }
+    }
+
+    func makeNSView(context: Context) -> Monitor { Monitor() }
+    func updateNSView(_ view: Monitor, context: Context) { view.active = active; view.action = action }
 }

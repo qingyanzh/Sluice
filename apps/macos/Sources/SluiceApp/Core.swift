@@ -66,11 +66,17 @@ private struct PageActiveReader: View {
 }
 
 private struct PageActiveKey: EnvironmentKey { static let defaultValue = true }
+private struct OverlayShownKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// False for a page kept alive while another page is shown.
     var pageActive: Bool {
         get { self[PageActiveKey.self] }
         set { self[PageActiveKey.self] = newValue }
+    }
+    /// An overlay over the page (the command palette) is open: Esc and the like are its.
+    var overlayShown: Bool {
+        get { self[OverlayShownKey.self] }
+        set { self[OverlayShownKey.self] = newValue }
     }
 }
 
@@ -458,6 +464,11 @@ final class Core {
     var statsFallback = false
     var statsHistory: [TrafficRatePoint] { get { live.statsHistory } set { live.statsHistory = newValue } }
     var statsError: String?
+    /// Connections that closed lately, as their close events gave them (final byte totals), oldest
+    /// first. Read by the activity page's exit flow; not observed (nothing is drawn from it directly).
+    @ObservationIgnored var closedConnections: [ActiveConnection] = []
+    /// When `activeConnections` last came from the core (the byte totals in it are of that moment).
+    @ObservationIgnored var activeConnectionsAt: Date?
     /// Outbound mode reported by the core: "rule", "direct" or "global".
     var mode = "rule"
     var globalRoute: GlobalRoute?

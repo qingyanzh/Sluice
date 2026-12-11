@@ -10,6 +10,7 @@ enum AppNames {
     nonisolated(unsafe) private static var cache: [String: String] = [:]
     private static let lock = NSLock()
     nonisolated(unsafe) private static var icons: [String: NSImage] = [:]
+    nonisolated(unsafe) private static var guessedIcons: [String: (Date, NSImage)] = [:]
     /// Executable paths the core reported, by process name. Lists keep passing names;
     /// a known path finds the app bundle even when the app is no longer running.
     nonisolated(unsafe) private static var paths: [String: String] = [:]
@@ -228,8 +229,13 @@ enum AppNames {
                 ? NSWorkspace.shared.icon(forFile: app.path)
                 : standInIcon(process: key, path: path) ?? NSWorkspace.shared.icon(forFile: path))
         } else {
+            // No path yet: a guess, kept briefly, so the app's own icon shows once its path is
+            // known (one row must not keep a stand-in that another, drawn later, does not).
+            if let (at, guess) = guessedIcons[key], at.timeIntervalSinceNow > -30 { return guess }
             icon = process.flatMap { application(for: $0)?.icon }
                 ?? NSWorkspace.shared.icon(for: .applicationBundle)
+            guessedIcons[key] = (Date(), icon)
+            return icon
         }
         icons[key] = icon
         return icon
@@ -357,7 +363,11 @@ enum AppNames {
 
     /// The script among an interpreter's arguments (`node --flag /x/node_modules/@scope/pkg/bin.js`).
     static func script(in arguments: [String]) -> String? {
-        guard let file = arguments.dropFirst().first(where: { !$0.hasPrefix("-") && ($0.contains("/") || $0.contains(".")) }) else { return nil }
+        // A script is a file: not a device ("/dev/null" an output goes to) and not an address.
+        guard let file = arguments.dropFirst().first(where: { argument in
+            !argument.hasPrefix("-") && !argument.hasPrefix("/dev/") && !argument.contains("://")
+                && (argument.contains("/") || argument.contains("."))
+        }) else { return nil }
         let parts = file.split(separator: "/").map(String.init)
         if let modules = parts.lastIndex(of: "node_modules"), modules + 1 < parts.count {
             let scope = parts[modules + 1]

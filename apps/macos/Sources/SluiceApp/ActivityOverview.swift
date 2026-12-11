@@ -339,6 +339,7 @@ struct ActivityConclusion: View {
     var readings: ActivityReadings?
     @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
     @AppStorage(GettingStartedStep.customKey) private var customChosen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let problems = events.standingProblems
@@ -420,7 +421,7 @@ struct ActivityConclusion: View {
                         if !saidAbove { Text(L(steps[next].title)).font(DS.body).foregroundStyle(DS.ink) }
                     }
                     Spacer(minLength: 8)
-                    Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small)
+                    Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small).focusEffectDisabled()
                     Button { setupHidden = true } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
                         .actionHelp("不再显示", detail: L("隐藏开始使用；引导仍可在帮助菜单打开"))
@@ -429,6 +430,9 @@ struct ActivityConclusion: View {
                 .accessibilityElement(children: .contain)
             }
         }
+        // A row coming or going moves what is below smoothly, not in one jump (9.2).
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.map(\.host))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
         .activityCard()
     }
 
@@ -473,7 +477,7 @@ struct ActivityConclusion: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
                     Text(target.host).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
-                    Text(String(format: L("%lld 次失败"), target.count)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
+                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                     Spacer(minLength: 8)
                     // The same standard button as the problems above it: one look per group (10.8).
                     Button("查看") {
@@ -485,13 +489,19 @@ struct ActivityConclusion: View {
                 }
     }
 
+    /// "5 次失败 · 超时 · 经 香港 01" (7.4).
+    static func failingDetail(_ target: ActivityFacts.FailingTarget) -> String {
+        let via = target.outbound.map { $0 == "DIRECT" ? L("直连") : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel($0))) }
+        return [String(format: L("%lld 次失败"), target.count), target.timedOut ? L("超时") : L("连接失败"), via].compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.
     @ViewBuilder private func problemRow(_ problem: AppEvent) -> some View {
         let error = problem.level == .error || problem.level == .critical
         HStack(spacing: 8) {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
-            Text(problem.title).font(DS.body).lineLimit(2)
+            Text(Localization.sentence(problem.title)).font(DS.body).lineLimit(2)
             Spacer(minLength: 8)
             if let custom = problem.custom {
                 Button(custom.title) { custom.perform() }.glassButton()
@@ -599,7 +609,7 @@ struct ActivityReadingsRow: View {
             reading(L("总速率"), "↓ " + DisplayFormat.rate(readings.down), "↑ " + DisplayFormat.rate(readings.up),
                     spoken: "\(L("下载")) \(DisplayFormat.rate(readings.down))，\(L("上传")) \(DisplayFormat.rate(readings.up))", first: true)
             Divider().frame(height: 44)
-            reading(L("活跃应用"), DisplayFormat.count(readings.apps), String(format: L("%lld 个连接"), readings.connections))
+            reading(L("活跃应用"), DisplayFormat.count(readings.apps), Localization.count("%lld 个连接", readings.connections))
             if let takeover = readings.takeover {
                 Divider().frame(height: 44)
                 reading(L("接管"), takeover, readings.coverage)

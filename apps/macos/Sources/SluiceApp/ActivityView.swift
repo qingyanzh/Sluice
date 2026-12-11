@@ -68,13 +68,16 @@ struct ActivityColumns: View {
             VStack(alignment: .leading, spacing: 16) {
                 ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: failing, part: .card,
                                    readings: readings)
-                ActivityExitFlowSection(connections: connections, selection: $selection, inspection: inspection)
+                ActivityExitFlowSection(selection: $selection, inspection: inspection)
                 ActivityGlanceRow(stats: stats)
             }
             .padding(20)
             .frame(maxWidth: 1320)
             .frame(maxWidth: .infinity)
         }
+        // The cards pass under the toolbar behind the same hard edge the Form pages get on their
+        // own (a bare ScrollView here got none: cards and the title overlapped, 12-10 in the VM).
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Self.pageBackground)
     }
 
@@ -91,7 +94,10 @@ struct ActivityColumns: View {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .windowBackgroundColor : .underPageBackgroundColor
     })
 
-    /// Read from the connections, as the exit flow reads them: the two never disagree (7.4).
+    /// The rates and apps from the exit flow's tracker (its smoothed readings), so the band, the
+    /// rows and the cards say the same; read from the open connections of one moment, the total
+    /// fell to nearly zero each time connections were rebuilt. The connection count is the
+    /// connections' own.
     private var readings: ActivityReadings? {
         guard core.state == .running || !connections.isEmpty else { return nil }
         let takeover = core.takeoverDescription
@@ -100,9 +106,11 @@ struct ActivityColumns: View {
         let coverage: String = takeover.problem ?? (core.displayedEnhancedModeOn ? L("全部流量经 Sluice") : L("只接管读取系统代理的应用"))
         // REJECT is a policy action, not traffic that leaves: counted as the exit flow counts.
         let leaving = connections.filter { $0.outbound != "REJECT" }
-        return ActivityReadings(down: Double(leaving.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
-                                up: Double(leaving.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
-                                apps: Set(leaving.map { $0.process ?? "" }).count, connections: leaving.count,
+        let rates = inspection.model.rates.values
+        return ActivityReadings(down: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
+                                up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
+                                // Moving real traffic (as a row needs, 1 KB/s): a reconnect's few bytes are not activity.
+                                apps: rates.filter { Double($0.rate) >= ExitFlowTracker.runBytes }.count, connections: leaving.count,
                                 takeover: shown ? takeover.title : nil, coverage: coverage)
     }
 }

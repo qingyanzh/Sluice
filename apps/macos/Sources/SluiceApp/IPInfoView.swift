@@ -165,7 +165,27 @@ struct LocalIPAddress: Identifiable, Equatable {
             if address.hasPrefix("fe80:") { continue }
             result.append(Self(interface: name, address: address, interfaceName: names[name]?.0, interfaceSymbol: names[name]?.1 ?? "network"))
         }
-        return result.sorted { $0.id < $1.id }
+        return ordered(result, primary: primaryAddresses())
+    }
+
+    /// The system's primary interface and its first address of each family (an alias added
+    /// later is not the Mac's address), from the dynamic store: what `ordered` puts first.
+    static func primaryAddresses() -> (interface: String?, addresses: Set<String>) {
+        guard let store = SCDynamicStoreCreate(nil, "Sluice" as CFString, nil, nil) else { return (nil, []) }
+        let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any]
+        guard let interface = global?["PrimaryInterface"] as? String else { return (nil, []) }
+        var firsts = Set<String>()
+        for family in ["IPv4", "IPv6"] {
+            let state = SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(interface)/\(family)" as CFString) as? [String: Any]
+            if let first = (state?["Addresses"] as? [String])?.first(where: { !$0.hasPrefix("fe80:") }) { firsts.insert(first) }
+        }
+        return (interface, firsts)
+    }
+
+    /// The primary interface's first addresses first, then that interface's others, then the rest.
+    static func ordered(_ list: [Self], primary: (interface: String?, addresses: Set<String>)) -> [Self] {
+        func rank(_ a: Self) -> Int { primary.addresses.contains(a.address) ? 0 : a.interface == primary.interface ? 1 : 2 }
+        return list.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.id < $1.id }
     }
 }
 

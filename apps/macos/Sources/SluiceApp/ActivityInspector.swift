@@ -6,7 +6,34 @@ import SwiftUI
 /// model is the one the exit flow drew: worked out once per refresh, not again here.
 @Observable @MainActor final class ActivityInspection {
     var selection: ActivitySelection?
-    var model = ExitFlowModel()
+    private(set) var model = ExitFlowModel()
+    /// Exits drawn lately: a selected exit that has left the cards keeps its inspector.
+    private(set) var known: [String: ExitFlowModel.Exit] = [:]
+    @ObservationIgnored private var tracker = ExitFlowTracker()
+    /// What the person chose to show. Kept here, not read from the page's view: the loop that
+    /// updates every second runs in a task that captured the view as it was when the page
+    /// appeared, and read the choices of that moment (a new choice lasted one second).
+    @ObservationIgnored var display = (mode: ExitFlowModel.Mode.automatic, pinned: Set<String>(), hidden: Set<String>())
+
+    /// The page went out of sight (see `ExitFlowTracker.pause`).
+    func pause() { tracker.pause() }
+
+    /// One second's input. A change of structure (a row or card comes, goes or moves) is the one
+    /// thing animated; readings change in place.
+    func update(_ input: ExitFlowTracker.Input, animated: Bool) {
+        let next = tracker.update(input)
+        for exit in next.exits { known[exit.id] = exit }
+        // Back on the page, the picture it left stays until real readings come again (a second
+        // or two): the first read is only a starting point, and drawing it showed zeros
+        // everywhere and moved the rows.
+        guard tracker.hasReadings || model.structure.isEmpty else { return }
+        guard next != model else { return }
+        if animated, next.structure != model.structure, !model.structure.isEmpty {
+            withAnimation(.easeOut(duration: 0.25)) { model = next }
+        } else {
+            model = next
+        }
+    }
 }
 
 /// Exits other than the default one, looked up through their own node when selected (the
@@ -42,7 +69,7 @@ struct ActivityInspectorPane: View {
     var body: some View {
         // The live feed is read inside `LiveScope`, as the page reads it.
         LiveScope(core.live) {
-            ActivityInspectorContent(selection: inspection.selection, model: inspection.model,
+            ActivityInspectorContent(selection: inspection.selection, model: inspection.model, known: inspection.known,
                                      connections: core.activeConnections, stats: core.stats, pane: $pane)
         }
     }
@@ -52,6 +79,7 @@ struct ActivityInspectorContent: View {
     @Environment(Core.self) private var core
     let selection: ActivitySelection?
     let model: ExitFlowModel
+    var known: [String: ExitFlowModel.Exit] = [:]
     let connections: [ActiveConnection]
     let stats: TrafficStats?
     @Binding var pane: Pane?
@@ -62,7 +90,7 @@ struct ActivityInspectorContent: View {
             case .app(let id)?:
                 AppInspector(id: id, model: model, connections: connections, pane: $pane)
             case .exit(let id)?:
-                if let exit = model.exits.first(where: { $0.id == id }) {
+                if let exit = model.exits.first(where: { $0.id == id }) ?? known[id] {
                     ExitInspector(exit: exit, model: model, connections: connections, stats: stats, pane: $pane)
                 } else {
                     ThisMacInspector(stats: stats, pane: $pane)
@@ -72,6 +100,11 @@ struct ActivityInspectorContent: View {
             }
         }
         .formStyle(.grouped)
+        // A new selection starts at the top, not where the last one was scrolled to.
+        .id(selection)
+        // Under the inspector's own toolbar section, the same edge as the page's (12-10 in the VM:
+        // none by default in this column).
+        .scrollEdgeEffectStyle(.hard, for: .top)
     }
 
     // MARK: Shared pieces
@@ -102,10 +135,12 @@ struct ActivityInspectorContent: View {
 
     /// "↓ 1.3 MB/s · ↑ 46 KB/s", the inspector's one way to write a pair of rates.
     static func rates(_ down: UInt64, _ up: UInt64) -> String {
-        "↓ " + DisplayFormat.rate(Double(down)) + " · ↑ " + DisplayFormat.rate(Double(up))
+        down == 0 && up == 0 ? L("无流量") : readingLine(["↓ " + DisplayFormat.rate(Double(down)), "↑ " + DisplayFormat.rate(Double(up))])
     }
+    /// Totals in the inspector carry one decimal (6.7: the detail column, "1.3 GB", not "1 GB").
     static func bytes(_ down: UInt64, _ up: UInt64) -> String {
-        "↓ " + DisplayFormat.bytes(unsigned: down) + " · ↑ " + DisplayFormat.bytes(unsigned: up)
+        down == 0 && up == 0 ? L("无流量")
+            : readingLine(["↓ " + DisplayFormat.bytes(unsigned: down, precision: .detail), "↑ " + DisplayFormat.bytes(unsigned: up, precision: .detail)])
     }
 }
 
@@ -119,10 +154,11 @@ struct ThisMacInspector: View {
 
     var body: some View {
         Section {
-            InspectorHeader(symbol: "laptopcomputer", title: L("这台 Mac"), detail: L("未选中时：本机的网络、接管与默认出口"))
+            InspectorHeader(symbol: "laptopcomputer", title: L("这台 Mac"), detail: "")
         }
         routeSection
         PublicExitSection(title: L("公网出口"), v4: core.publicIPAddresses[.ipv4], v6: core.publicIPAddresses[.ipv6],
+                          unchecked: core.networkVerdict.conclusion == .exitFailed ? L("节点不可达，未检测") : nil,
                           v4Error: core.ipInfoErrors[.ipv4], v6Error: core.summary.ipv6Enabled ? core.ipInfoErrors[.ipv6] : L("配置已关闭 IPv6"),
                           at: core.ipInfoLoadedAt[.ipv4], loading: core.loadingIPInfo) {
             Task { await core.refreshIPInfo(force: true) }
@@ -149,12 +185,15 @@ struct ThisMacInspector: View {
         Section(L("默认线路")) {
             LabeledContent(L("出站模式"), value: running ? OutboundMode(rawValue: core.mode).map { L($0.title) } ?? core.mode : L("未运行"))
             if running, !policy.isEmpty, policy != "DIRECT" {
+                // A route that ends direct has no node to measure: no latency, no verdict dot.
+                let latency = core.defaultRouteEndsDirect ? nil : latency
                 let kind = core.policyGroups.first { $0.group == policy }.map { L(PolicyGroupKind.label($0.type)) }
                 LabeledContent(L("策略组"), value: [subscriptionNodeLabel(policy), kind].compactMap { $0 }.joined(separator: " · "))
-                LabeledContent(L("节点")) {
+                LabeledContent(Localization.isEnglish ? "Node" : "节点") {
                     HStack(spacing: 4) {
                         if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.color).frame(width: 6, height: 6) }
-                        Text(verbatim: core.activityExit + (latency.flatMap { $0 >= 0 ? " · " + DisplayFormat.latency(milliseconds: $0) : nil } ?? ""))
+                        // The reading with its verdict word: "香港 01 · 82 ms", "香港 01 · 超时" (4.2).
+                        Text(verbatim: core.activityExit + (latency.map { " · " + ($0 >= 0 ? DisplayFormat.latency(milliseconds: $0) : L("超时")) } ?? ""))
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
@@ -169,8 +208,11 @@ struct ThisMacInspector: View {
             if takeover.on {
                 LabeledContent(L("覆盖"), value: core.displayedEnhancedModeOn ? L("全部流量") : L("读取系统代理的应用"))
             }
-            if let ports = ActivityGlanceRow.ports(core.summary) { LabeledContent(L("代理端口")) { Text(verbatim: ports).font(DS.code) } }
-            LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("关闭"))
+            if let ports = ActivityGlanceRow.ports(core.summary) {
+                LabeledContent(L("代理端口")) { Text(verbatim: ports).font(DS.code) }
+            }
+            // A state, not the button "关闭" (Close): 开启 / 未开启 read On / Off.
+            LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("未开启"))
         }
     }
 }
@@ -182,6 +224,8 @@ struct PublicExitSection: View {
     let v4: PublicIPInfo?
     let v6: PublicIPInfo?
     var fallback: [String] = []
+    /// Why nothing was looked up ("节点不可达，未检测"): said under each address instead of an error.
+    var unchecked: String?
     let v4Error: String?
     let v6Error: String?
     let at: Date?
@@ -213,7 +257,7 @@ struct PublicExitSection: View {
     }
 
     @ViewBuilder private func address(_ name: String, _ ip: String?, error: String?) -> some View {
-        LabeledContent(name) {
+        LabeledContent {
             if let ip {
                 HStack(spacing: 4) {
                     Text(verbatim: ip).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -221,8 +265,15 @@ struct PublicExitSection: View {
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: ip)
                 }
             } else {
-                Text(verbatim: error != nil ? L("无") : loading ? L("检测中") : DisplayFormat.none).foregroundStyle(DS.ink3)
-                    .help(error ?? "")
+                // A failed check is no reading ("—"), its reason under the name, not "无".
+                Text(verbatim: loading ? L("检测中") : DisplayFormat.none).foregroundStyle(DS.ink3).help(error ?? "")
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name)
+                if ip == nil, !loading, let reason = unchecked ?? error.map(CoreErrorSummary.text) {
+                    Text(verbatim: reason).font(DS.footnote).foregroundStyle(DS.ink3)
+                }
             }
         }
     }
@@ -236,6 +287,8 @@ struct ExitInspector: View {
     @ObservedObject private var quality = NodeQualityHistory.shared
     @State private var lookups = ExitLookups.shared
     @State private var groupRules: [RuleRow] = []
+    /// A hand-added node (the profile's [Proxy] or the node library), which the catalog does not list.
+    @State private var manual: NodeRecord?
     let exit: ExitFlowModel.Exit
     let model: ExitFlowModel
     let connections: [ActiveConnection]
@@ -243,7 +296,13 @@ struct ExitInspector: View {
     @Binding var pane: Pane?
 
     private var isNode: Bool { exit.id != ExitFlowModel.directID && exit.id != ExitFlowModel.foldedExitsID }
-    private var node: SubscriptionNode? { core.catalogNodes.first { $0.name == exit.node } }
+    /// The catalog keys a subscription's node by its reference (`@source/name`), as the core does.
+    private var node: SubscriptionNode? { core.catalogNodes.first { $0.id == exit.node || $0.name == exit.node } }
+    private var isFolded: Bool { exit.id == ExitFlowModel.foldedExitsID }
+    /// The connections this card stands for: the folded card's are those of every exit in it.
+    private func mine() -> [ActiveConnection] {
+        isFolded ? connections.filter { exit.foldedIDs.contains($0.outbound) } : connections.filter { $0.outbound == exit.id }
+    }
     private var policy: PolicyGroup? { exit.group.flatMap { group in core.policyGroups.first { $0.group == group } } }
     private var guarded: GuardStatus.Guard? {
         guard case .guarded(let name, _) = exit.kind else { return nil }
@@ -251,33 +310,66 @@ struct ExitInspector: View {
     }
 
     var body: some View {
-        let mine = connections.filter { $0.outbound == exit.id }
+        let mine = mine()
         header(mine)
-        if exit.id != ExitFlowModel.foldedExitsID { exitAddresses }
+        if isFolded { foldedSection(mine) } else { exitAddresses }
         if let guarded { guardSection(guarded) }
         if isNode { nodeSection }
         if let policy { groupSection(policy) }
         if isNode, let node, let subscription = core.subscriptions.first(where: { $0.group == node.source }) {
             Section(String(format: L("来源订阅 %@"), subscriptionShortLabel(subscription.group))) { GlanceSubscription(status: subscription, titled: false) }
         }
-        trafficSection(mine)
+        trafficSection
         appsSection
         actions
+    }
+
+    /// The exits the folded card stands for, each with its rate and connections.
+    @ViewBuilder private func foldedSection(_ mine: [ActiveConnection]) -> some View {
+        Section(L("合并的出口")) {
+            ForEach(exit.foldedIDs, id: \.self) { id in
+                let theirs = mine.filter { $0.outbound == id }
+                // Two lines: the name whole, then its rate and connections.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: core.catalogNodes.first { $0.id == id }?.name ?? subscriptionShortLabel(id))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: flowReading(theirs.reduce(0) { $0 &+ $1.rateDown }, theirs.reduce(0) { $0 &+ $1.rateUp })
+                         + " · " + Localization.count("%lld 个连接", theirs.count))
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                }
+            }
+        }
     }
 
     @ViewBuilder private func header(_ mine: [ActiveConnection]) -> some View {
         let latency = isNode ? core.latencyLookup.latency(exit.node) : nil
         // "AI › 美国 02 · Hysteria2": the group and the node as the card names it (no second flag).
-        let route = [exit.group.map { "\($0) › \(Self.withoutFlag(ExitFlowCard.title(exit)))" }, node?.kind].compactMap { $0 }.joined(separator: " · ")
+        let route = [ExitFlowCard.route(exit) ?? (isNode ? ExitFlowCard.nodeName(exit) : nil), (node?.kind ?? manual?.kind).map(NodeProtocolName.display)]
+            .compactMap { $0 }.joined(separator: " · ")
         Section {
             InspectorHeader(flag: ExitFlowCard.flag(exit), symbol: ExitFlowCard.symbol(exit), title: ExitFlowCard.title(exit), detail: route, tag: ExitFlowCard.tag(exit))
             HStack(spacing: 8) {
                 InspectorFigure(label: L("延迟"), value: latency.map { $0 >= 0 ? DisplayFormat.latency(milliseconds: $0) : L("超时") } ?? DisplayFormat.none,
                                 verdict: Verdict.latency(latency)?.verdict)
-                InspectorFigure(label: L("速率"), value: DisplayFormat.rate(Double(exit.rateDown)))
-                InspectorFigure(label: L("连接"), value: DisplayFormat.count(mine.count))
+                InspectorFigure(label: L("速率"), value: flowReading(exit.rateDown, exit.rateUp))
+                InspectorFigure(label: L("连接数"), value: DisplayFormat.count(mine.count))
             }
         }
+    }
+
+    /// The hand-added node by its name: the profile's [Proxy] first, then the node library.
+    static func manualNode(_ name: String, core: Core) -> NodeRecord? {
+        func named(_ line: String) -> Bool {
+            line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } == name
+        }
+        if let text = try? String(contentsOfFile: core.configPath, encoding: .utf8),
+           let line = ConfigText.lines(of: "Proxy", in: text).first(where: named) {
+            return NodeRecord(line: line, id: "Proxy:" + name, section: "Proxy")
+        }
+        guard let node = NodeLibrary.contents(of: core.nodeLibrary.read()).nodes.first(where: { $0.name == name }) else { return nil }
+        var record = NodeRecord(line: node.line, id: "Library:" + name, section: "Proxy")
+        record.inLibrary = true
+        return record
     }
 
     /// A node's name without the flag it starts with ("🇺🇸 美国 02" → "美国 02").
@@ -293,13 +385,15 @@ struct ExitInspector: View {
         let fallback = guarded?.nodes.first { $0.node == exit.node }?.ips ?? exit.ip.map { [$0] } ?? []
         if exit.isDefault {
             PublicExitSection(title: L("出口"), v4: core.publicIPAddresses[.ipv4], v6: core.publicIPAddresses[.ipv6], fallback: fallback,
+                              unchecked: exit.problem != nil ? L("节点不可达，未检测") : nil,
                               v4Error: core.ipInfoErrors[.ipv4], v6Error: core.ipInfoErrors[.ipv6],
                               at: core.ipInfoLoadedAt[.ipv4], loading: core.loadingIPInfo) {
                 Task { await core.refreshIPInfo(force: true) }
             }
         } else {
             let entry = lookups.entries[lookupPolicy]
-            PublicExitSection(title: L("出口"), v4: entry?.v4, v6: entry?.v6, fallback: fallback, v4Error: entry?.v4Error, v6Error: entry?.v6Error,
+            PublicExitSection(title: L("出口"), v4: entry?.v4, v6: entry?.v6, fallback: fallback,
+                              unchecked: exit.problem != nil ? L("节点不可达，未检测") : nil, v4Error: entry?.v4Error, v6Error: entry?.v6Error,
                               at: entry?.at, loading: entry?.loading ?? false) {
                 Task { await lookups.load(lookupPolicy, core: core, force: true) }
             }
@@ -313,8 +407,14 @@ struct ExitInspector: View {
         let verified: Bool? = if case .guarded(_, let v) = exit.kind { v } else { nil }
         Section(L("出口守护")) {
             LabeledContent(L("状态")) {
-                Text(verified == true ? L("已核实，出口在允许范围内") : verified == false ? L("出口不符，守护的请求被拦截") : L("检测中"))
-                    .foregroundStyle(verified == false ? Verdict.problem.color : DS.ink2)
+                if exit.checkFailed {
+                    // The check itself failed: no address was read, so nothing says the exit is wrong.
+                    Text(verbatim: exit.checkError.map { String(format: L("检测失败：%@"), CoreErrorSummary.text($0)) } ?? L("检测失败"))
+                        .foregroundStyle(Verdict.attention.color).help(exit.checkError ?? "")
+                } else {
+                    Text(verified == true ? L("已核实，出口在允许范围内") : verified == false ? L("出口不符，守护的请求被拦截") : L("检测中"))
+                        .foregroundStyle(verified == false ? Verdict.problem.color : DS.ink2)
+                }
             }
             LabeledContent(L("允许的出口")) {
                 Text(verbatim: guarded.expect.joined(separator: "\n")).font(DS.code).multilineTextAlignment(.trailing)
@@ -326,12 +426,12 @@ struct ExitInspector: View {
             if let at = checked?.checkedMs {
                 LabeledContent(L("检测于"), value: DisplayFormat.moment(Date(timeIntervalSince1970: Double(at) / 1000)))
             }
-            // The guard's own count since the core started; the card says the last ten minutes.
-            LabeledContent(L("累计拦截")) { Text(String(format: L("%lld 次"), Int(guarded.blocked))).monospacedDigit() }
+            // Refused and held since the core started: the card's figure, the same count.
+            LabeledContent(L("本次拦截")) { Text(String(format: L("%lld 次"), Int(clamping: guarded.blocked &+ guarded.held))).monospacedDigit() }
             ForEach(guarded.recent.prefix(3)) { block in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: block.host).font(DS.code).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: [block.time, block.appName, block.short].compactMap { $0 }.joined(separator: " · "))
+                    Text(verbatim: [block.time, block.appName, L(block.short)].compactMap { $0 }.joined(separator: " · "))
                         .font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
@@ -341,14 +441,15 @@ struct ExitInspector: View {
     @ViewBuilder private var nodeSection: some View {
         let day = quality.ledger.summary(exit.node, hours: 24, now: Date())
         let test = core.nodeTests[exit.node]
-        Section(L("节点")) {
+        // One node: "Node" in English (the key 节点 is the page's name, "Nodes").
+        Section(Localization.isEnglish ? "Node" : "节点") {
             if let node {
                 if let server = node.server {
                     LabeledContent(L("服务器")) {
                         Text(verbatim: server + (node.port.map { ":\($0)" } ?? "")).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                     }
                 }
-                if let kind = node.kind { LabeledContent(L("协议"), value: kind) }
+                if let kind = node.kind { LabeledContent(L("协议"), value: NodeProtocolName.display(kind)) }
                 LabeledContent(L("来源"), value: subscriptionShortLabel(node.source))
             }
             if let availability = day.availability {
@@ -358,10 +459,18 @@ struct ExitInspector: View {
                 }
             }
             if let test { NodeTestRow(test: test) }
-            if node == nil && test == nil && day.availability == nil {
+            if node == nil, let manual {
+                LabeledContent(L("服务器")) {
+                    Text(verbatim: manual.endpoint).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                }
+                LabeledContent(L("协议"), value: NodeProtocolName.display(manual.kind))
+                LabeledContent(L("来源"), value: manual.inLibrary ? L("节点库") : L("手动添加"))
+            }
+            if node == nil && manual == nil && test == nil && day.availability == nil {
                 Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink3)
             }
         }
+        .task(id: exit.node) { manual = node == nil ? Self.manualNode(exit.node, core: core) : nil }
     }
 
     @ViewBuilder private func groupSection(_ group: PolicyGroup) -> some View {
@@ -374,6 +483,8 @@ struct ExitInspector: View {
                 Picker(L("当前"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
                     ForEach(group.options, id: \.name) { Text(verbatim: subscriptionShortLabel($0.name)).tag($0.name) }
                 }
+                // One look for every group: the system pop-up (long lists fell back to another style).
+                .pickerStyle(.menu)
             } else {
                 LabeledContent(L("当前"), value: subscriptionShortLabel(group.selected))
             }
@@ -382,7 +493,8 @@ struct ExitInspector: View {
                                                      : String(format: L("%lld 个 · 未测速"), group.options.count))
             if let first = hits.first {
                 LabeledContent(L("命中的规则")) {
-                    Text(verbatim: hits.count > 1 ? String(format: L("%@ 等 %lld 条"), first.matchKey, hits.count) : first.matchKey)
+                    let title = RuleReading(rule: first.matchKey, position: nil).title
+                    Text(verbatim: hits.count > 1 ? String(format: L("%@ 等 %lld 条"), title, hits.count) : title)
                         .lineLimit(1).truncationMode(.middle)
                 }
             }
@@ -392,33 +504,43 @@ struct ExitInspector: View {
         }
     }
 
-    @ViewBuilder private func trafficSection(_ mine: [ActiveConnection]) -> some View {
-        Section(L("流量")) {
-            LabeledContent(L("当前")) {
-                Text(verbatim: ActivityInspectorContent.rates(exit.rateDown, exit.rateUp) + " · " + String(format: L("%lld 个连接"), mine.count)).monospacedDigit()
-            }
-            if let total = stats?.nodes.first(where: { $0.name == exit.node }) {
-                LabeledContent(L("本次运行累计")) { Text(verbatim: ActivityInspectorContent.bytes(total.down, total.up)).monospacedDigit() }
+    /// This run's total through the exit; the rate and connections are the header's (said once).
+    @ViewBuilder private var trafficSection: some View {
+        let ids = isFolded ? Set(exit.foldedIDs) : [exit.node]
+        let totals = stats?.nodes.filter { ids.contains($0.name) } ?? []
+        if !totals.isEmpty {
+            Section(L("流量")) {
+                LabeledContent {
+                    Text(verbatim: ActivityInspectorContent.bytes(totals.reduce(0) { $0 &+ $1.down }, totals.reduce(0) { $0 &+ $1.up }))
+                        .monospacedDigit()
+                } label: {
+                    Text(L("本次运行累计"))
+                }
             }
         }
     }
 
     @ViewBuilder private var appsSection: some View {
-        let apps = model.flows.filter { $0.exit == exit.id }.sorted { $0.rateDown != $1.rateDown ? $0.rateDown > $1.rateDown : $0.app < $1.app }
-        let sum = apps.reduce(UInt64(0)) { $0 &+ $1.rateDown }
+        // Every app that used the exit lately, by name (an app folded on the page too), from the
+        // tracker the diagram is drawn from: the same rates, and a list that does not change with
+        // what the page folds. By rate; the refused after, the idle last.
+        let uses = model.uses[exit.id] ?? []
+        let refused = model.flows.filter { $0.exit == exit.id && $0.blocked }.map(\.app).filter { app in !uses.contains { $0.app == app } }
+        let sum = uses.reduce(UInt64(0)) { $0 &+ $1.rate }
         Section(L("经这个出口的应用")) {
-            if apps.isEmpty { Text(L("暂无")).foregroundStyle(DS.ink3) }
-            ForEach(apps) { flow in
+            if uses.isEmpty && refused.isEmpty { Text(L("暂无")).foregroundStyle(DS.ink3) }
+            // In the tracker's steady order (by rate, with hysteresis).
+            ForEach(uses, id: \.app) { use in
                 LabeledContent {
-                    if flow.blocked {
-                        Text(L("已拦截")).foregroundStyle(Verdict.problem.color)
-                    } else {
-                        Text(verbatim: "↓ " + DisplayFormat.rate(Double(flow.rateDown))
-                             + (sum > 0 ? " · " + DisplayFormat.percent(Double(flow.rateDown) / Double(sum), rounding: .down) : "")).monospacedDigit()
-                    }
+                    Text(verbatim: use.rate == 0 ? L("无流量") : readingLine([flowReading(use.rateDown, use.rateUp),
+                         sum > 0 ? DisplayFormat.percent(Double(use.rate) / Double(sum), rounding: .down) : nil]))
+                        .monospacedDigit().foregroundStyle(use.rate == 0 ? DS.ink3 : DS.ink)
                 } label: {
-                    InspectorApp(id: flow.app)
+                    InspectorApp(id: use.app)
                 }
+            }
+            ForEach(refused, id: \.self) { app in
+                LabeledContent { Text(L("已拦截")).foregroundStyle(Verdict.problem.color) } label: { InspectorApp(id: app) }
             }
         }
     }
@@ -426,8 +548,13 @@ struct ExitInspector: View {
     @ViewBuilder private var actions: some View {
         let looked = lookups.entries[exit.id == ExitFlowModel.directID ? "DIRECT" : exit.node]?.v4?.ip
         let ip = exit.isDefault ? core.publicIPAddresses[.ipv4]?.ip ?? exit.ip : looked ?? exit.ip
+        // No group of buttons without a button (the folded and the direct exit have none).
+        if isNode || ip != nil { buttons(ip) }
+    }
+
+    @ViewBuilder private func buttons(_ ip: String?) -> some View {
         Section {
-            HStack(spacing: 8) {
+            InspectorButtons {
                 if isNode {
                     Button(L("测试延迟")) { core.test(node: exit.node) }
                     if let policy, policy.isSelectable, core.state == .running {
@@ -468,7 +595,9 @@ struct NodeTestRow: View {
     var body: some View {
         LabeledContent(L("最近测试")) {
             if let error = test.error {
-                Text(verbatim: error).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
+                // The core's own words only on hover (8.1); the reason in a few words here.
+                Text(verbatim: CoreErrorSummary.text(error)).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
+                    .help(readableNodeReferences(in: error))
             } else {
                 let connect = test.connectMs.map { String(format: L("连接 %@"), DisplayFormat.latency(milliseconds: Int(clamping: $0))) }
                 let response = test.latencyMs.map { String(format: L("响应 %@"), DisplayFormat.latency(milliseconds: $0)) }
@@ -490,10 +619,12 @@ struct AppInspector: View {
     @Binding var pane: Pane?
 
     var body: some View {
-        // Read from its own connections, not the drawn model: an app folded into "其他" on the
-        // page still has every exit here.
+        // Its exits from the tracker (every exit it used lately, folded on the page or not, short
+        // connections included, at the rates the diagram draws); the open connections only for
+        // what they alone know (rules, targets, path).
         let mine = connections.filter { ($0.process ?? ExitFlowModel.unknownApp) == id && $0.outbound != "REJECT" }
-        let shares = ActivityInspectorContent.byExit(mine)
+        let tracked = Self.trackedShares(id, in: model)
+        let shares = tracked.isEmpty ? ActivityInspectorContent.byExit(mine) : tracked
         header(mine, shares)
         exitsSection(shares)
         rulesSection(mine)
@@ -503,13 +634,17 @@ struct AppInspector: View {
     }
 
     @ViewBuilder private func header(_ mine: [ActiveConnection], _ shares: [ActivityInspectorContent.ExitShare]) -> some View {
-        let down = shares.reduce(UInt64(0)) { $0 &+ $1.down }, up = shares.reduce(UInt64(0)) { $0 &+ $1.up }
+        // The rates the diagram draws (the tracker's, smoothed), so the two never disagree; the
+        // connections' own sum only for an app the tracker does not know.
+        let tracked = model.rates[id]
+        let down = tracked?.rateDown ?? shares.reduce(UInt64(0)) { $0 &+ $1.down }
+        let up = tracked?.rateUp ?? shares.reduce(UInt64(0)) { $0 &+ $1.up }
         Section {
             HStack(spacing: 12) {
                 Image(nsImage: AppNames.icon(id == ExitFlowModel.unknownApp ? nil : id)).resizable().frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)).font(DS.toolbarTitle).lineLimit(1)
-                    Text(verbatim: ActivityInspectorContent.rates(down, up) + " · " + String(format: L("%lld 个连接"), mine.count))
+                    Text(verbatim: readingLine([ActivityInspectorContent.rates(down, up), Localization.count("%lld 个连接", mine.count)]))
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                 }
             }
@@ -537,7 +672,7 @@ struct AppInspector: View {
     @ViewBuilder private func actions(_ mine: [ActiveConnection]) -> some View {
         let executable = mine.lazy.compactMap { RequestFacts($0).executableName }.first
         Section {
-            HStack(spacing: 8) {
+            InspectorButtons {
                 Button(L("在面板中查看它的连接")) { core.showPanel(.active) }
                 if let executable {
                     Menu(L("为它新建规则…")) {
@@ -583,16 +718,28 @@ struct AppInspector: View {
         Section(L("出口")) {
             if shares.isEmpty && refused.isEmpty { Text(L("已无连接")).foregroundStyle(DS.ink3) }
             ForEach(shares, id: \.exit) { share in
-                AppExitShareRow(share: share, total: total, guarded: Self.isGuarded(share.exit, in: model))
+                AppExitShareRow(share: share, total: total, guarded: Self.isGuarded(share.exit, in: model),
+                                name: core.catalogNodes.first { $0.id == share.exit }?.name)
             }
             ForEach(refused) { flow in
                 LabeledContent {
                     Text(L("已拦截")).foregroundStyle(Verdict.problem.color)
                 } label: {
-                    Text(verbatim: flow.exit).lineLimit(1)
+                    Text(verbatim: ExitInspector.withoutFlag(core.catalogNodes.first { $0.id == flow.exit }?.name ?? subscriptionShortLabel(flow.exit))).lineLimit(1)
                 }
             }
         }
+    }
+
+    /// The app's exits as the tracker knows them, busiest first.
+    static func trackedShares(_ app: String, in model: ExitFlowModel) -> [ActivityInspectorContent.ExitShare] {
+        var out: [ActivityInspectorContent.ExitShare] = []
+        for (exit, uses) in model.uses where exit != ExitFlowModel.foldedExitsID {
+            if let use = uses.first(where: { $0.app == app }) {
+                out.append(ActivityInspectorContent.ExitShare(exit: exit, down: use.rateDown, up: use.rateUp))
+            }
+        }
+        return out.sorted { $0.rate != $1.rate ? $0.rate > $1.rate : $0.exit < $1.exit }
     }
 
     static func isGuarded(_ exit: String, in model: ExitFlowModel) -> Bool {
@@ -606,23 +753,33 @@ struct AppInspector: View {
         if !rules.isEmpty {
             Section(L("命中的规则")) {
                 ForEach(rules.prefix(5), id: \.rule) { item in
+                    // What it matches first, its kind under it; the rule's text on hover (7.2 item 9).
+                    let reading = RuleReading(rule: item.rule, position: nil)
+                    // What it matches and its kind on the left; where it sent them and how many on the right.
                     LabeledContent {
-                        Text(verbatim: "→ \(item.policy) · " + String(format: L("%lld 个连接"), item.count)).foregroundStyle(DS.ink2)
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(verbatim: "→ " + subscriptionShortLabel(item.policy)).foregroundStyle(DS.ink2).lineLimit(1)
+                            Text(verbatim: Localization.count("%lld 个连接", item.count)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                        }
                     } label: {
-                        Text(verbatim: item.rule).font(DS.code).lineLimit(1).truncationMode(.tail)
+                        Text(verbatim: reading.title).lineLimit(1).truncationMode(.middle)
+                        if let detail = reading.detail {
+                            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2)
+                        }
                     }
+                    .help(item.rule)
                 }
             }
         }
     }
 
     @ViewBuilder private func targetsSection(_ mine: [ActiveConnection]) -> some View {
-        let targets = Array(mine.sorted { $0.rateDown > $1.rateDown }.prefix(5))
+        let targets = Array(mine.sorted { ($0.rateDown &+ $0.rateUp) > ($1.rateDown &+ $1.rateUp) }.prefix(5))
         if !targets.isEmpty {
             Section(L("流量最大的目标")) {
                 ForEach(targets) { connection in
                     LabeledContent {
-                        Text(verbatim: "↓ " + DisplayFormat.rate(Double(connection.rateDown))).monospacedDigit()
+                        Text(verbatim: flowReading(connection.rateDown, connection.rateUp)).monospacedDigit()
                     } label: {
                         Text(verbatim: RequestFacts.split(connection.target).host).font(DS.code).lineLimit(1).truncationMode(.middle)
                     }
@@ -637,11 +794,13 @@ struct AppExitShareRow: View {
     let share: ActivityInspectorContent.ExitShare
     let total: UInt64
     let guarded: Bool
+    /// The node's own name (the catalog's), where the exit is a subscription's node.
+    var name: String?
     var body: some View {
         let fraction = total > 0 ? Double(share.rate) / Double(total) : 0
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(verbatim: share.exit == ExitFlowModel.directID ? L("直连") : share.exit).lineLimit(1)
+                Text(verbatim: share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))).lineLimit(1)
                 if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer()
                 Text(verbatim: total > 0 ? DisplayFormat.percent(fraction, rounding: .down) : DisplayFormat.none)
@@ -665,9 +824,9 @@ struct InspectorHeader: View {
             if let symbol { Image(systemName: symbol).font(DS.display).foregroundStyle(DS.ink2).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: title).font(DS.toolbarTitle).lineLimit(1)
+                    Text(verbatim: title).font(DS.toolbarTitle).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    if let tag { Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1) }
+                    if let tag { Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1).fixedSize() }
                 }
                 if !detail.isEmpty { Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2) }
             }
@@ -705,6 +864,34 @@ struct InspectorApp: View {
                 Image(nsImage: AppNames.icon(id == ExitFlowModel.unknownApp ? nil : id)).resizable().frame(width: 18, height: 18)
                 Text(id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)).lineLimit(1)
             }
+        }
+    }
+}
+
+/// A core error in a few words (8.1): the reason, not the core's English sentence, which stays
+/// on hover and in a copy. Unrecognised text reads as a plain failure.
+enum CoreErrorSummary {
+    static func text(_ error: String) -> String {
+        let e = error.lowercased()
+        if e.contains("timed out") || e.contains("timeout") || e.contains("deadline") { return L("连接超时") }
+        if e.contains("refused") { return L("连接被拒绝") }
+        if e.contains("tls") || e.contains("handshake") || e.contains("certificate") || e.contains("corrupt message") { return L("TLS 握手失败") }
+        if e.contains("auth") || e.contains("password") || e.contains("407") { return L("认证失败") }
+        if e.contains("dns") || e.contains("resolve") || e.contains("lookup") || e.contains("no such host") { return L("域名解析失败") }
+        if e.contains("unreachable") || e.contains("no route") { return L("地址不可达") }
+        if e.contains("reset") || e.contains("broken pipe") || e.contains("closed") { return L("连接被断开") }
+        return L("连接失败")
+    }
+}
+
+/// The inspector's buttons in one row, or one under another where the row does not fit (English
+/// titles are longer): never cut to "Test Lat…".
+struct InspectorButtons<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { content() }.fixedSize()
+            VStack(alignment: .leading, spacing: 8) { content() }
         }
     }
 }

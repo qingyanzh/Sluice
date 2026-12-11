@@ -298,6 +298,8 @@ struct SluiceApp: App {
 
     init() {
         MenuKitText.translate = Localization.translate
+        // Dates and times in the interface language (6.7 item 2), not always the Chinese column.
+        DisplayFormat.locale = Locale(identifier: Localization.isEnglish ? "en_US" : "zh-Hans")
         // `Sluice --helper status|register|unregister|hello` manages the helper without the UI.
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--helper") { exit(HelperClient.command(args.count > i + 1 ? args[i + 1] : "")) }

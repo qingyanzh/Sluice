@@ -27,7 +27,11 @@ public struct RateUnitFormatter {
         let bytes = raw.isFinite ? max(0, raw) : 0
         unitIndex = max(minimumUnit, unitIndex)
         if bytes == 0 { unitIndex = minimumUnit }
-        while unitIndex < 4, bytes >= pow(radix, Double(unitIndex + 1)) { unitIndex += 1 }
+        // Up a unit once the number would round to four digits: 1008 KB/s and 999.7 KB/s read
+        // "1.0 MB/s" (with a radix of 1024, the numbers 1000–1023 fell between the units). The
+        // fixed-width menu bar keeps its own rule: whole numbers capped at 999 below the unit.
+        let step = fixedWidth ? radix : min(radix, 999.5)
+        while unitIndex < 4, bytes >= step * pow(radix, Double(unitIndex)) { unitIndex += 1 }
         while unitIndex > minimumUnit, bytes < 0.9 * pow(radix, Double(unitIndex)) { unitIndex -= 1 }
         let value = bytes / pow(radix, Double(unitIndex))
         let number: String

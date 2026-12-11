@@ -1,21 +1,8 @@
 import Foundation
 
-/// What the activity page's exit flow draws (docs/design-system.md 7.4, 2026-12-09): which apps
-/// leave through which exit, as a pure function of the live connections, the egress guard's
-/// state and the person's choices. The view only draws the result; nothing here reads `Core`.
+/// What the activity page's exit flow draws (docs/design-system.md 7.4): which apps leave through
+/// which exit. `ExitFlowTracker` builds it; the view only draws it.
 struct ExitFlowModel: Equatable {
-    /// One connection, reduced to what the flow needs (`ActiveConnection` in the app).
-    struct Connection: Equatable {
-        /// The app's key, as every request list keys it (`AppNames.client`); nil when unknown.
-        var app: String?
-        var policy: String
-        var chain: [String]
-        /// The node it leaves through, or `DIRECT` / `REJECT`.
-        var outbound: String
-        var rateDown: UInt64
-        var rateUp: UInt64
-    }
-
     /// A guard as the flow needs it (`GuardStatus.Guard` plus the node its group uses now).
     struct Guard: Equatable {
         struct Block: Equatable {
@@ -31,15 +18,19 @@ struct ExitFlowModel: Equatable {
         /// Checked exit addresses by node, and whether each node's exit passed the check.
         var exitIPs: [String: [String]] = [:]
         var verified: [String: Bool] = [:]
+        /// Nodes whose exit check itself failed (no address read): not the same as a wrong exit.
+        var failed: [String: String?] = [:]
         var recent: [Block] = []
+        /// Requests refused or held since the core started (`blocked` + `held`): only grows.
+        var total: UInt64 = 0
     }
 
     enum Mode: String, CaseIterable, Equatable {
-        /// Guarded apps and the busiest few others.
+        /// Guarded and pinned apps, and a few more.
         case automatic
-        /// Guarded apps only; the rest folds into one row.
+        /// Guarded and pinned apps only; the rest folds into one row.
         case guardedOnly
-        /// Every app, up to `allLimit`.
+        /// Up to `allLimit` apps besides the guarded and pinned.
         case all
     }
 
@@ -47,8 +38,10 @@ struct ExitFlowModel: Equatable {
         var id: String
         var rateDown: UInt64
         var rateUp: UInt64
-        /// It reached a guarded exit, or a guard refused it.
+        /// It went through a guard's group, or a guard refused it.
         var guarded: Bool
+        /// No traffic for a few seconds: drawn quietly, still in its place.
+        var idle = false
         /// The row that stands for the apps not drawn one by one ("其他 N 个"), and which they are.
         var folded: Int = 0
         var foldedIDs: [String] = []
@@ -60,12 +53,13 @@ struct ExitFlowModel: Equatable {
         case `default`
         case direct
         case policy(String)
-        /// Smaller exits folded into one card ("其他出口").
+        /// Exits that came while every card was taken, folded into one card ("其他出口").
         case folded(Int)
     }
 
     struct Exit: Equatable, Identifiable {
         var id: String
+        /// The core's reference for the node (`@source/name` for a subscription's).
         var node: String
         var group: String?
         var kind: ExitKind
@@ -73,10 +67,23 @@ struct ExitFlowModel: Equatable {
         var ip: String?
         var rateDown: UInt64 = 0
         var rateUp: UInt64 = 0
-        /// Requests the guard refused in the window.
+        /// Requests the guard refused in the window (the red lines).
         var blocked: Int = 0
         /// The exit the default (FINAL) route takes, whatever else it is (a guarded exit too).
         var isDefault = false
+        /// The node's own name, as the policy page writes it (not the core's reference).
+        var name = ""
+        /// The guard's check of this exit failed: no address was read (not a wrong exit).
+        var checkFailed = false
+        var checkError: String?
+        /// Why the exit does not forward, when the core's exit layer says so ("连接超时").
+        var problem: String?
+        /// The guard's refusals since the core started, on the exit its group uses now.
+        var blockedTotal: UInt64 = 0
+        /// For the folded card: the exits it stands for.
+        var foldedIDs: [String] = []
+        /// Apps not drawn one by one that leave through this exit (the list's "其他 N 个").
+        var foldedApps = 0
         var rate: UInt64 { rateDown &+ rateUp }
     }
 
@@ -93,180 +100,639 @@ struct ExitFlowModel: Equatable {
         var rate: UInt64 { rateDown &+ rateUp }
     }
 
+    /// One app's use of one exit, for the exit's inspector: every app, folded ones by name too.
+    struct Use: Equatable {
+        var app: String
+        var rateDown: UInt64
+        var rateUp: UInt64
+        var idle: Bool
+        var rate: UInt64 { rateDown &+ rateUp }
+    }
+
     var apps: [App] = []
     var exits: [Exit] = []
     var flows: [Flow] = []
-    /// Apps drawn on their own merit (guarded, pinned, among the busiest), not only kept: the
-    /// view keeps each for a few seconds after it falls out (`keep`), so rows do not jump.
-    var ranked: Set<String> = []
+    /// Every app known now (drawn or folded), its smoothed rates: the inspector's header reads
+    /// these, so it says what the diagram says.
+    var rates: [String: Use] = [:]
+    /// Per exit (by id, folded exits under their own id too), the apps that used it lately.
+    var uses: [String: [Use]] = [:]
+
+    /// The structure only: what is drawn where. A change here is the one thing animated.
+    var structure: [String] { apps.map(\.id) + ["|"] + exits.map(\.id) }
 
     static let directID = "DIRECT"
     static let foldedAppsID = "\u{1}other-apps"
     static let foldedExitsID = "\u{1}other-exits"
     static let unknownApp = "\u{1}unknown"
-    /// The busiest apps drawn besides the guarded ones, by mode; without any guard, a few more.
-    static let automaticOthers = 3
-    static let unguardedOthers = 5
-    static let allLimit = 12
     static let maxExits = 5
     /// How long a guard's refusal stays drawn.
     static let blockWindow: TimeInterval = 600
 
-    /// - Parameters:
-    ///   - defaultNode: the node the default (FINAL) route leaves through now, `DIRECT` for direct.
-    ///   - defaultIP: the default exit's checked address.
-    ///   - pinned / hidden: apps the person always shows or never shows (a guarded app always shows).
-    ///   - keep: apps drawn a moment ago, kept while they still have traffic so the rows do not jump.
-    static func make(connections: [Connection], guards: [Guard], defaultNode: String?, defaultIP: String? = nil,
-                     mode: Mode = .automatic, pinned: Set<String> = [], hidden: Set<String> = [], keep: Set<String> = [],
-                     now: Date) -> ExitFlowModel {
-        // Which guard, if any, a connection went through.
-        func guardFor(_ c: Connection) -> Guard? {
-            guards.first { g in c.policy == g.policy || c.chain.contains(g.policy) }
+    /// The same picture with nothing moving: every rate zero (the lines stay, still).
+    var idle: ExitFlowModel {
+        var copy = self
+        for i in copy.apps.indices { copy.apps[i].rateDown = 0; copy.apps[i].rateUp = 0; copy.apps[i].idle = true }
+        for i in copy.exits.indices { copy.exits[i].rateDown = 0; copy.exits[i].rateUp = 0 }
+        for i in copy.flows.indices { copy.flows[i].rateDown = 0; copy.flows[i].rateUp = 0 }
+        return copy
+    }
+}
+
+/// Builds the exit flow from what comes in each second (docs/design-system.md 7.4, 2026-12-10).
+///
+/// The structure (which apps have a row, which exits a card, in what order) changes slowly and
+/// only for a reason; the readings (rates, line widths, dots) follow the traffic. The earlier
+/// design drew each second's connection snapshot ranked by that second's rate: a connection
+/// closing made its app vanish, two apps of near rates swapped rows, and every rebuild of
+/// connections redrew the whole diagram. Here:
+///
+/// - the bytes are counted exactly, from one source: how much each open connection's own byte
+///   totals grew since the last look, and the final totals of each connection that closed (its
+///   close event), so a connection too short to be seen open is counted too. (An earlier version
+///   added the core's per-app counters, read every 5 s on another clock: the two measures of the
+///   same traffic never lined up, and the readings were a fifth too high after every rebuild.)
+/// - an app is *active* at a moment when it moves bytes then;
+/// - it gets a row once it is active for `enterRun` seconds running or moves `enterBytes` within
+///   `enterWindow`; a row is never given back for a slower rate, only after `leaveAfter` seconds
+///   with no traffic (`idleAfter` seconds in, it is drawn quietly);
+/// - rows are grouped by the exit they first took and kept in the order they came; when every
+///   place is taken a newcomer takes the place of the row idle longest, or waits in "其他 N 个";
+/// - exits follow the same rule: a card stays while anything used it within `leaveAfter`; one
+///   that comes while all five places are taken joins "其他出口" without pushing another out.
+struct ExitFlowTracker {
+    /// One connection, reduced to what the flow needs (`ActiveConnection` in the app).
+    struct Connection: Equatable {
+        var id: UInt64
+        /// The app's key, as every request list keys it (`AppNames.client`); nil when unknown.
+        var app: String?
+        var policy: String
+        var chain: [String]
+        /// The node it leaves through, or `DIRECT` / `REJECT`.
+        var outbound: String
+        /// Its byte totals since it opened (final ones for a closed connection).
+        var up: UInt64
+        var down: UInt64
+        /// When it opened: a connection seen for the first time that opened before the last read
+        /// was there already, unseen (the list was briefly incomplete); its bytes so far are not
+        /// this second's.
+        var opened: Date?
+    }
+
+    struct Input {
+        var now: Date
+        /// When the open connections' byte totals were read (`Core.activeConnectionsAt`). Bytes
+        /// and windows are timed by it, not by when the page looked: the page looks every second
+        /// on its own clock, and a look between two reads saw nothing new while the next one saw
+        /// two reads' bytes (readings a third too high for a few seconds now and then).
+        var measuredAt: Date?
+        /// The connections open now.
+        var connections: [Connection]
+        /// Connections closed lately, with their final totals (`Core.closedConnections`); each is
+        /// counted once, whatever list it is passed in again.
+        var closed: [Connection] = []
+        var guards: [ExitFlowModel.Guard] = []
+        /// The node the default (FINAL) route leaves through now, `DIRECT` for direct.
+        var defaultNode: String?
+        var defaultIP: String?
+        /// The default route's policy group, the default exit's group before any traffic.
+        var defaultGroup: String?
+        /// Node references to the node's own name (`@机场%20A/香港%2001` → `香港 01`).
+        var names: [String: String] = [:]
+        /// The node the core's exit layer failed on (nil: the default exit's), and why.
+        var exitProblem: (node: String?, reason: String)?
+        var mode: ExitFlowModel.Mode = .automatic
+        var pinned: Set<String> = []
+        var hidden: Set<String> = []
+        /// The app the person has selected: its row is not given to a newcomer while selected.
+        var selected: String?
+    }
+
+    // Settled 2026-12-10 (user): a row after 3 s running or 100 KB in 10 s; gone after 60 s
+    // without traffic; readings smoothed over 3 s.
+    static let enterRun: TimeInterval = 3
+    static let enterBytes: Double = 100_000
+    static let enterWindow: TimeInterval = 10
+    /// A few quiet seconds between two requests are not idleness: an app that fetches every few
+    /// seconds must not flicker between busy and idle.
+    static let idleAfter: TimeInterval = 8
+    static let leaveAfter: TimeInterval = 60
+    static let smoothing: TimeInterval = 3
+    /// A second counts toward a run with at least this much (bytes per second).
+    static let runBytes: Double = 1_000
+    /// Rows besides the guarded and pinned, by mode; without a guard, automatic has a few more.
+    static let automaticRows = 3
+    static let unguardedRows = 5
+    static let allRows = 12
+    /// How long a waiting app must be more than twice as busy as the least busy row to take it.
+    static let outpaceFor: TimeInterval = 30
+    /// A gap between two looks longer than this (the page was hidden): the bytes moved meanwhile
+    /// are not read as this second's (that drew a spike); counting starts again from there.
+    static let longestTick: TimeInterval = 3
+    /// A read of the connections older than this is no longer "now" (reads come every second).
+    static let staleRead: TimeInterval = 2.5
+
+    /// What is known of one app's use of one exit. The reading is the bytes of the last
+    /// `smoothing` seconds over that time, not a decaying average: an app that stops reads zero
+    /// three seconds later (a decaying average showed traffic for half a minute after it stopped).
+    struct Use {
+        var samples: [(Date, Double, Double)] = []
+        var lastActive: Date
+        var guarded = false
+        var down = 0.0, up = 0.0
+        mutating func settle(now: Date, since start: Date) {
+            samples.removeAll { $0.0 <= start }
+            let span = max(1, now.timeIntervalSince(start))
+            down = samples.reduce(0) { $0 + $1.1 } / span
+            up = samples.reduce(0) { $0 + $1.2 } / span
         }
-        // Flows by app and exit, before any folding.
-        var raw: [String: Flow] = [:]
-        var exitGroup: [String: String] = [:]
-        var exitGuard: [String: Guard] = [:]
-        for c in connections where c.outbound != "REJECT" {
-            let app = c.app.flatMap { $0.isEmpty ? nil : $0 } ?? unknownApp
-            let exit = c.outbound
-            let key = app + "\u{0}" + exit
-            let guarded = guardFor(c)
-            // A guarded and an unguarded connection to one node are two lines: only the first is the guard's.
-            let gkey = key + (guarded != nil ? "\u{0}g" : "")
-            raw[gkey, default: Flow(app: app, exit: exit, rateDown: 0, rateUp: 0, guarded: guarded != nil)].rateDown &+= c.rateDown
-            raw[gkey]!.rateUp &+= c.rateUp
-            if exitGroup[exit] == nil, exit != directID, guarded == nil { exitGroup[exit] = c.chain.first ?? c.policy }
-            if let g = guarded { exitGuard[exit] = g }
+    }
+    struct AppState {
+        var exits: [String: Use] = [:]
+        var lastActive: Date
+        /// When the current run of activity began (nil: not active now), and its last second.
+        var runStart: Date?
+        var lastRun: Date?
+        /// Bytes moved, by look.
+        var seen: [(Date, Double)] = []
+        var guarded = false
+        func bytes(since: Date) -> Double { seen.filter { $0.0 >= since }.reduce(0) { $0 + $1.1 } }
+        var down: Double { exits.values.reduce(0) { $0 + $1.down } }
+        var up: Double { exits.values.reduce(0) { $0 + $1.up } }
+    }
+    struct Row {
+        var app: String
+        /// The exit it is grouped under: the one it first took; another only once that one is unused.
+        var exit: String
+        var slot: Int
+    }
+
+    private(set) var appStates: [String: AppState] = [:]
+    private(set) var rows: [Row] = []
+    /// Exits with a card, in the order they came; exits that came while the cards were taken.
+    private(set) var cards: [(id: String, slot: Int)] = []
+    private(set) var foldedExits: [String: Int] = [:]
+    private var exitLastUsed: [String: Date] = [:]
+    private var exitGroup: [String: String] = [:]
+    private var slots = 0
+    private var lastTick: Date?
+    /// Each open connection's byte totals when last looked at, and the closed ones counted.
+    private var lastBytes: [UInt64: (bytes: (up: UInt64, down: UInt64), at: Date)] = [:]
+    private var looks: [Date] = []
+    /// The time of the last read of the connections counted.
+    private var lastRead: Date?
+    /// Whether the readings come from real reads: false from a starting point (the first read,
+    /// or the first after the page was hidden) until the next read.
+    private(set) var hasReadings = false
+    private var counted: Set<UInt64> = []
+    /// Since when each app waiting in "其他" has been much busier than the least busy row.
+    private var outpacing: [String: Date] = [:]
+    /// Each exit's apps in the order the inspector last listed them.
+    private var useOrder: [String: [String]] = [:]
+
+    // MARK: Update
+
+    /// The page went out of sight: nobody looks and the list is not read until it is back.
+    mutating func pause() { paused = true }
+
+    mutating func update(_ input: Input) -> ExitFlowModel {
+        // The time of the last read of the connections; the page's own time once reads stop
+        // coming (no traffic events), so idle rows still age.
+        // With no read time given, each look is its own read.
+        let read: Date? = if let at = input.measuredAt { input.now.timeIntervalSince(at) < Self.staleRead ? at : nil } else { input.now }
+        // Back after the page was hidden: the time away is not the apps' idleness. Nothing
+        // changes until a new read comes; then every remembered time moves forward by the time
+        // away, as if the page had never been hidden, and counting starts again from that read.
+        // (Aged by the time away, every app read idle: zeros, rows gone, the diagram shrunk.)
+        if paused {
+            guard let read, read != lastRead, let lastModel else { return lastModel ?? ExitFlowModel() }
+            if let lastTick { shift(by: read.timeIntervalSince(lastTick)) }
+            // This read is the new starting point: its totals are what the next read is counted
+            // from, its closed connections are not this second's. The picture stays as it left.
+            lastBytes = Dictionary(input.connections.map { ($0.id, (bytes: (up: $0.up, down: $0.down), at: read)) }, uniquingKeysWith: { a, _ in a })
+            counted.formUnion(input.closed.map(\.id))
+            lastRead = read
+            lastTick = read
+            paused = false
+            return lastModel
         }
-        // Refusals in the window, as broken lines to the node they were refused on.
-        var blocks: [String: Int] = [:]
-        var blockedFlows: [String: Flow] = [:]
-        for g in guards {
-            for b in g.recent where now.timeIntervalSince(b.time) <= blockWindow {
+        let now = max(read ?? input.now, lastTick ?? .distantPast)
+        // Bytes are counted only from a new read of the connections, against the last read: a
+        // look without one (between reads, or a stale list after the page was hidden) counts
+        // nothing and records nothing. (A stale list taken as the starting point after the page
+        // came back made the next read's half a minute of bytes one second's: 16 times the rate.)
+        let fresh = read != nil && read != lastRead
+        let readGap: TimeInterval? = fresh ? lastRead.map { read!.timeIntervalSince($0) } : nil
+        let dt = fresh ? min(1, max(0, readGap ?? 1)) : 0
+        // The first read, or the first after a long gap: what was moved before is not this second's.
+        let baseline = fresh && (readGap.map { $0 > Self.longestTick } ?? true)
+        if fresh { hasReadings = !baseline }
+        let previousRead = lastRead
+        if fresh { lastRead = read }
+        // Seen for the first time but open since before the last read: its past is not this second's.
+        func oldUnseen(_ c: Connection) -> Bool {
+            guard lastBytes[c.id] == nil, let opened = c.opened, let previousRead else { return false }
+            return opened < previousRead.addingTimeInterval(-1)
+        }
+        lastTick = now
+        func guardFor(policy: String, chain: [String]) -> ExitFlowModel.Guard? {
+            input.guards.first { policy == $0.policy || chain.contains($0.policy) }
+        }
+
+        // 1. The bytes each app moved through each exit since the last look: what each open
+        //    connection's totals grew by, and each closed one's last bytes (once).
+        var moved: [String: [String: (down: Double, up: Double, guarded: Bool)]] = [:]
+        func add(_ c: Connection, down: UInt64, up: UInt64) {
+            guard c.outbound != "REJECT" else { return }
+            let app = Self.key(c.app)
+            let guarded = guardFor(policy: c.policy, chain: c.chain) != nil
+            var entry = moved[app, default: [:]][c.outbound] ?? (0, 0, false)
+            entry.down += Double(down); entry.up += Double(up); entry.guarded = entry.guarded || guarded
+            moved[app, default: [:]][c.outbound] = entry
+            if c.outbound != Self.direct, !guarded, exitGroup[c.outbound] == nil { exitGroup[c.outbound] = c.chain.first ?? c.policy }
+        }
+        // Closes first: each one's final totals once, less what was already counted of it. What
+        // was last seen of a connection is kept until its close is counted: the open list and the
+        // close events arrive apart, and a connection could leave the list before its close came
+        // (its whole total was then counted again) or stay in it after (counted both ways).
+        for c in input.closed where fresh && !counted.contains(c.id) {
+            counted.insert(c.id)
+            let old = oldUnseen(c)
+            let before: (up: UInt64, down: UInt64) = lastBytes[c.id]?.bytes ?? (0, 0)
+            lastBytes[c.id] = nil
+            guard !baseline, !old else { continue }
+            add(c, down: c.down >= before.down ? c.down - before.down : 0, up: c.up >= before.up ? c.up - before.up : 0)
+        }
+        for c in input.connections where fresh && !counted.contains(c.id) {
+            let before: (up: UInt64, down: UInt64) = baseline || oldUnseen(c) ? (c.up, c.down) : lastBytes[c.id]?.bytes ?? (0, 0)
+            add(c, down: c.down >= before.down ? c.down - before.down : 0, up: c.up >= before.up ? c.up - before.up : 0)
+            lastBytes[c.id] = ((c.up, c.down), now)
+        }
+        lastBytes = lastBytes.filter { now.timeIntervalSince($0.value.at) < Self.leaveAfter }
+        if fresh { counted.formIntersection(Set(input.closed.map(\.id))) }
+        if fresh, looks.last != now { looks.append(now) }
+        looks.removeAll { now.timeIntervalSince($0) > Self.smoothing * 3 }
+        // The window: from the last look at or before `smoothing` seconds ago up to now. Its real
+        // length divides the bytes in it (a fixed 3 s over three or four jittering looks read a
+        // third too high or low now and then).
+        let windowStart = looks.last { now.timeIntervalSince($0) >= Self.smoothing - 0.01 } ?? looks.first ?? now
+
+        // 3. Refusals in the window: the refused app is guarded and active when refused.
+        var refusals: [String: [String: Int]] = [:]
+        var refusalTime: [String: [String: Date]] = [:]
+        for g in input.guards {
+            for b in g.recent where now.timeIntervalSince(b.time) <= ExitFlowModel.blockWindow {
                 guard let node = b.node ?? g.currentNode else { continue }
-                let app = b.app.flatMap { $0.isEmpty ? nil : $0 } ?? unknownApp
-                blocks[node, default: 0] += 1
-                exitGuard[node] = exitGuard[node] ?? g
-                blockedFlows[app + "\u{0}" + node] = Flow(app: app, exit: node, rateDown: 0, rateUp: 0, blocked: true, guarded: true)
+                refusals[Self.key(b.app), default: [:]][node, default: 0] += 1
+                refusalTime[Self.key(b.app), default: [:]][node] = max(refusalTime[Self.key(b.app)]?[node] ?? .distantPast, b.time)
             }
-            if let node = g.currentNode, exitGuard[node] == nil { exitGuard[node] = g }
         }
 
-        // Apps: totals, guarded or not.
-        var totals: [String: App] = [:]
-        for f in raw.values {
-            totals[f.app, default: App(id: f.app, rateDown: 0, rateUp: 0, guarded: false)].rateDown &+= f.rateDown
-            totals[f.app]!.rateUp &+= f.rateUp
-            if f.guarded { totals[f.app]!.guarded = true }
-        }
-        for f in blockedFlows.values {
-            totals[f.app, default: App(id: f.app, rateDown: 0, rateUp: 0, guarded: true)].guarded = true
-        }
-        let byRate: (App, App) -> Bool = { $0.rate != $1.rate ? $0.rate > $1.rate : $0.id < $1.id }
-        let guarded = totals.values.filter(\.guarded).sorted(by: byRate)
-        let others = totals.values.filter { !$0.guarded && !hidden.contains($0.id) }.sorted(by: byRate)
-        let limit = switch mode { case .automatic: guards.isEmpty ? unguardedOthers : automaticOthers; case .guardedOnly: 0; case .all: allLimit }
-        var shown = Set(guarded.map(\.id))
-        for app in others where pinned.contains(app.id) { shown.insert(app.id) }
-        // The busiest few on merit; an app kept from a moment ago takes one of those places, so a
-        // busier newcomer waits until the kept one's hold ends (7.4: rows do not jump).
-        let merit = others.filter { !shown.contains($0.id) && $0.id != unknownApp && $0.rate > 0 }.prefix(limit).map(\.id)
-        var ranked = shown.union(merit)
-        let kept = others.filter { !shown.contains($0.id) && keep.contains($0.id) && $0.rate > 0 }.map(\.id)
-        var extra = 0
-        for id in kept where extra < limit { shown.insert(id); extra += 1 }
-        for id in merit where extra < limit && !shown.contains(id) { shown.insert(id); extra += 1 }
-        ranked.formIntersection(shown)
-        // One app is not folded into "其他 1 个": it is drawn as itself.
-        // A hidden app always folds, whatever is left beside it.
-        let left = totals.values.filter { !shown.contains($0.id) }
-        if left.count == 1, let only = left.first, !hidden.contains(only.id) { shown.insert(only.id) }
-        let foldedApps = totals.values.filter { !shown.contains($0.id) }
-
-        // Flows with the apps not drawn folded into one row.
-        var flows: [String: Flow] = [:]
-        for f in raw.values {
-            let app = shown.contains(f.app) ? f.app : foldedAppsID
-            let key = app + "\u{0}" + f.exit + (f.guarded ? "\u{0}g" : "")
-            flows[key, default: Flow(app: app, exit: f.exit, rateDown: 0, rateUp: 0, guarded: f.guarded)].rateDown &+= f.rateDown
-            flows[key]!.rateUp &+= f.rateUp
-        }
-        // A refused app is guarded, so it is drawn; its refusal is a line of its own beside any traffic.
-        for (key, f) in blockedFlows where shown.contains(f.app) { flows[key + "\u{0}✕"] = f }
-
-        // Exits: every exit a flow reaches, the guards' and the default one even without traffic.
-        var exits: [String: Exit] = [:]
-        func exit(_ id: String) -> Exit {
-            if let g = exitGuard[id] {
-                return Exit(id: id, node: id, group: g.policy, kind: .guarded(name: g.name, verified: g.verified[id]),
-                            ip: g.exitIPs[id]?.first ?? (id == defaultNode ? defaultIP : nil), isDefault: id == defaultNode)
+        // 4. Each app's state: its readings, when it was last active, its run, its bytes.
+        let apps = Set(appStates.keys).union(moved.keys).union(refusals.keys)
+        for app in apps {
+            var state = appStates[app] ?? AppState(lastActive: .distantPast)
+            let mine = moved[app] ?? [:]
+            let refusedAt = refusals[app] ?? [:]
+            for exit in Set(state.exits.keys).union(mine.keys).union(refusedAt.keys) {
+                var use = state.exits[exit] ?? Use(lastActive: .distantPast)
+                if let bytes = mine[exit] {
+                    if bytes.down + bytes.up > 0 { use.samples.append((now, bytes.down, bytes.up)); use.lastActive = now }
+                    if bytes.guarded { use.guarded = true }
+                }
+                // A refusal is a use of the guarded exit too (the core reports the refused
+                // connection as REJECT, which carries no exit): the app belongs with that exit.
+                if refusedAt[exit] != nil { use.guarded = true; use.lastActive = max(use.lastActive, refusalTime[app]?[exit] ?? use.lastActive) }
+                use.settle(now: now, since: windowStart)
+                state.exits[exit] = use
             }
-            if id == directID { return Exit(id: id, node: id, group: nil, kind: .direct, ip: defaultNode == directID ? defaultIP : nil, isDefault: defaultNode == directID) }
-            if id == defaultNode { return Exit(id: id, node: id, group: exitGroup[id], kind: .default, ip: defaultIP, isDefault: true) }
-            return Exit(id: id, node: id, group: exitGroup[id], kind: .policy(exitGroup[id] ?? ""))
-        }
-        for f in flows.values {
-            if exits[f.exit] == nil { exits[f.exit] = exit(f.exit) }
-            if !f.blocked { exits[f.exit]!.rateDown &+= f.rateDown; exits[f.exit]!.rateUp &+= f.rateUp }
-        }
-        for g in guards { if let node = g.currentNode, exits[node] == nil { exits[node] = exit(node) } }
-        if let node = defaultNode, exits[node] == nil { exits[node] = exit(node) }
-        for (node, count) in blocks { exits[node, default: exit(node)].blocked = count }
-
-        // Order: guarded, default, the rest by traffic, direct last; at most `maxExits` cards.
-        func rank(_ e: Exit) -> Int {
-            switch e.kind { case .guarded: 0; case .default: 1; case .policy, .folded: 2; case .direct: 3 }
-        }
-        // Within a rank by name, not by traffic: a rate that wobbles must not reorder the cards.
-        var ordered = exits.values.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.id < $1.id }
-        let fixed = ordered.filter { if case .policy = $0.kind { false } else { true } }
-        // Always room for one card of the rest, so every line has somewhere to end.
-        let room = max(1, maxExits - fixed.count)
-        // The smallest by traffic fold first.
-        let spare = ordered.filter { if case .policy = $0.kind { true } else { false } }.sorted { $0.rate != $1.rate ? $0.rate > $1.rate : $0.id < $1.id }
-        if spare.count > room {
-            let keepPolicy = room > 0 ? Array(spare.prefix(room - 1)) : []
-            let fold = spare.filter { e in !keepPolicy.contains(where: { $0.id == e.id }) }
-            var merged = Exit(id: foldedExitsID, node: "", group: nil, kind: .folded(fold.count))
-            for e in fold { merged.rateDown &+= e.rateDown; merged.rateUp &+= e.rateUp; merged.blocked += e.blocked }
-            let folded = Set(fold.map(\.id))
-            var refolded: [String: Flow] = [:]
-            for f in flows.values {
-                let target = folded.contains(f.exit) ? foldedExitsID : f.exit
-                let key = f.app + "\u{0}" + target + (f.blocked ? "\u{0}✕" : "") + (f.guarded ? "\u{0}g" : "")
-                refolded[key, default: Flow(app: f.app, exit: target, rateDown: 0, rateUp: 0, blocked: f.blocked, guarded: f.guarded)].rateDown &+= f.rateDown
-                refolded[key]!.rateUp &+= f.rateUp
+            let bytes = mine.values.reduce(0) { $0 + $1.down + $1.up }
+            let refused = refusals[app] != nil
+            if bytes > 0 { state.lastActive = now }
+            // A run counts seconds of real traffic, not a keep-alive's few bytes (those kept
+            // background apps qualifying for a row). A look stands for the second before it.
+            if bytes >= Self.runBytes * dt {
+                if state.runStart == nil { state.runStart = now - dt }
+                state.lastRun = now
+            } else if now.timeIntervalSince(state.lastRun ?? .distantPast) > 2 {
+                state.runStart = nil
             }
-            flows = refolded
-            ordered = ordered.filter { !folded.contains($0.id) }.sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.id < $1.id }
-            let at = ordered.firstIndex { if case .direct = $0.kind { true } else { false } } ?? ordered.count
-            ordered.insert(merged, at: at)
+            if bytes > 0 { state.seen.append((now, bytes)) }
+            state.seen.removeAll { now.timeIntervalSince($0.0) > Self.leaveAfter }
+            state.guarded = state.guarded || refused || state.exits.values.contains(where: \.guarded)
+            // Forget what has been quiet a while and has no row and no refusal to show.
+            if now.timeIntervalSince(state.lastActive) > Self.leaveAfter, !refused, !rows.contains(where: { $0.app == app }) {
+                appStates[app] = nil
+                continue
+            }
+            appStates[app] = state
         }
-        let exitIndex = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1.id, $0) })
 
-        // Apps in the order of the exit most of their traffic takes, so the lines run mostly flat.
-        var drawn = totals.values.filter { shown.contains($0.id) }
-        if !foldedApps.isEmpty {
-            var row = App(id: foldedAppsID, rateDown: 0, rateUp: 0, guarded: false, folded: foldedApps.count,
-                          foldedIDs: foldedApps.sorted(by: byRate).map(\.id))
-            for a in foldedApps { row.rateDown &+= a.rateDown; row.rateUp &+= a.rateUp }
-            drawn.append(row)
+        // 5. Rows: drop the long-idle and the hidden, then place the newcomers.
+        let limit = switch input.mode {
+        case .automatic: input.guards.isEmpty ? Self.unguardedRows : Self.automaticRows
+        case .guardedOnly: 0
+        case .all: Self.allRows
         }
-        let appFlows = Dictionary(grouping: flows.values, by: \.app)
-        func primary(_ app: App) -> Int {
-            let mine = appFlows[app.id] ?? []
-            let best = mine.max { $0.rate != $1.rate ? $0.rate < $1.rate : !$0.blocked && $1.blocked }
-            return best.flatMap { exitIndex[$0.exit] } ?? ordered.count
+        func fixed(_ app: String) -> Bool { appStates[app]?.guarded == true || input.pinned.contains(app) }
+        func idleFor(_ app: String) -> TimeInterval { now.timeIntervalSince(appStates[app]?.lastActive ?? .distantPast) }
+        func refused(_ app: String) -> Bool { refusals[app] != nil }
+        rows.removeAll { row in
+            input.hidden.contains(row.app) && !(appStates[row.app]?.guarded ?? false)
+                || (!input.pinned.contains(row.app) && !refused(row.app) && idleFor(row.app) >= Self.leaveAfter)
         }
-        drawn.sort { a, b in
-            if (a.id == foldedAppsID) != (b.id == foldedAppsID) { return b.id == foldedAppsID }
-            // Within one exit by name: a wobbling rate must not reorder the rows.
-            let pa = primary(a), pb = primary(b)
-            return pa != pb ? pa < pb : a.id < b.id
+        // A mode with fewer places: the idle longest go first, then the least busy.
+        var others = rows.filter { !fixed($0.app) }
+        if others.count > limit {
+            let drop = others.sorted { (idleFor($0.app), -(appStates[$0.app]?.bytes(since: now - Self.leaveAfter) ?? 0)) > (idleFor($1.app), -(appStates[$1.app]?.bytes(since: now - Self.leaveAfter) ?? 0)) }
+                .prefix(others.count - limit).map(\.app)
+            rows.removeAll { drop.contains($0.app) }
+            others = rows.filter { !fixed($0.app) }
         }
-        let flowList = flows.values.sorted { (exitIndex[$0.exit] ?? 0, $0.app, $0.blocked ? 1 : 0) < (exitIndex[$1.exit] ?? 0, $1.app, $1.blocked ? 1 : 0) }
-        return ExitFlowModel(apps: drawn, exits: ordered, flows: flowList, ranked: ranked)
+        func qualifies(_ app: String) -> Bool {
+            guard let state = appStates[app], app != Self.unknown || input.mode == .all else { return false }
+            if refused(app) { return true }
+            // Only an app moving bytes now: its bytes of a while ago must not bring back an app
+            // that just gave its place for being idle (it would push out another idle row).
+            guard now.timeIntervalSince(state.lastActive) < 0.5 else { return false }
+            if let start = state.runStart, now.timeIntervalSince(start) >= Self.enterRun - 0.01 { return true }
+            return state.bytes(since: now - Self.enterWindow) >= Self.enterBytes
+        }
+        let drawn = Set(rows.map(\.app))
+        let newcomers = appStates.keys.filter { !drawn.contains($0) && qualifies($0) && (!input.hidden.contains($0) || fixed($0)) }
+            .sorted { (appStates[$0]?.bytes(since: now - Self.enterWindow) ?? 0, $1) > (appStates[$1]?.bytes(since: now - Self.enterWindow) ?? 0, $0) }
+        var outpaceChecked: [String: Bool] = [:]
+        for app in newcomers {
+            if !fixed(app) {
+                if rows.filter({ !fixed($0.app) }).count >= limit {
+                    let open = rows.filter { !fixed($0.app) && $0.app != input.selected }
+                    // Full: a row idle a while gives way, the one idle longest.
+                    if let out = open.filter({ idleFor($0.app) >= Self.idleAfter }).max(by: { idleFor($0.app) < idleFor($1.app) }) {
+                        rows.removeAll { $0.app == out.app }
+                    } else {
+                        // Every row busy: a newcomer takes the least busy one's place only after
+                        // moving more than twice its bytes for `outpaceFor` seconds running, so
+                        // an app much busier than a row does not wait in 其他 forever, and two of
+                        // near rates never take turns.
+                        // Compared over the last 10 s (a 30 s sum took a further 15 s to notice a
+                        // speed-up, so the wait was nearly a minute), held for 30 s running.
+                        func recent(_ a: String) -> Double { appStates[a]?.bytes(since: now - Self.enterWindow) ?? 0 }
+                        guard let least = open.min(by: { recent($0.app) < recent($1.app) }),
+                              recent(app) > 2 * recent(least.app) else { outpaceChecked[app] = false; continue }
+                        outpaceChecked[app] = true
+                        let since = outpacing[app] ?? now
+                        outpacing[app] = since
+                        guard now.timeIntervalSince(since) >= Self.outpaceFor else { continue }
+                        rows.removeAll { $0.app == least.app }
+                    }
+                }
+            }
+            slots += 1
+            rows.append(Row(app: app, exit: primaryExit(app, now: now) ?? Self.direct, slot: slots))
+        }
+        // Held while it holds: dropped when checked and no longer true, or when the app has left.
+        let rowApps = Set(rows.map(\.app))
+        outpacing = outpacing.filter { entry in outpaceChecked[entry.key] != false && appStates[entry.key] != nil && !rowApps.contains(entry.key) }
+        // A row follows its app to another exit only once the first one is unused a while.
+        for i in rows.indices {
+            guard let state = appStates[rows[i].app] else { continue }
+            let mine = state.exits[rows[i].exit]
+            if mine == nil || now.timeIntervalSince(mine!.lastActive) >= Self.leaveAfter, let other = primaryExit(rows[i].app, now: now) {
+                rows[i].exit = other
+            }
+        }
+
+        // 6. Exits: the guards' and the default one always; others while anything used them.
+        let fixedExits = input.guards.compactMap(\.currentNode) + (input.defaultNode.map { [$0] } ?? [])
+        for (app, state) in appStates {
+            for (exit, use) in state.exits where now.timeIntervalSince(use.lastActive) < Self.leaveAfter { exitLastUsed[exit] = max(exitLastUsed[exit] ?? .distantPast, use.lastActive) }
+            if let row = rows.first(where: { $0.app == app }) { exitLastUsed[row.exit] = max(exitLastUsed[row.exit] ?? .distantPast, now) }
+        }
+        for (_, byNode) in refusals { for node in byNode.keys { exitLastUsed[node] = now } }
+        exitLastUsed = exitLastUsed.filter { now.timeIntervalSince($0.value) < Self.leaveAfter * 2 }
+        placeExits(fixed: fixedExits, now: now)
+
+        var model = model(input, now: now, limit: limit, refusals: refusals)
+        // The inspector's lists in a steady order: the last order, an app moving up past the one
+        // before it only when clearly faster (a third more, and at least 1 KB/s more). Sorted by
+        // the exact rate, close or tiny rates reordered the list every second.
+        for (exit, uses) in model.uses {
+            let byApp = Dictionary(uniqueKeysWithValues: uses.map { ($0.app, $0) })
+            var order = (useOrder[exit] ?? []).filter { byApp[$0] != nil }
+            order += uses.map(\.app).filter { !order.contains($0) }.sorted { (byApp[$0]!.rate, $1) > (byApp[$1]!.rate, $0) }
+            var moved = true
+            while moved {
+                moved = false
+                for i in order.indices.dropFirst() {
+                    let upper = Double(byApp[order[i - 1]]!.rate), lower = Double(byApp[order[i]]!.rate)
+                    if lower > upper * 1.3 + 1_000 { order.swapAt(i - 1, i); moved = true }
+                }
+            }
+            useOrder[exit] = order
+            model.uses[exit] = order.map { byApp[$0]! }
+        }
+        useOrder = useOrder.filter { model.uses[$0.key] != nil }
+        lastModel = model
+        return model
+    }
+
+    private var paused = false
+    private var lastModel: ExitFlowModel?
+
+    /// Moves every remembered time forward by `delta` (the time the page was away).
+    private mutating func shift(by delta: TimeInterval) {
+        guard delta > 0 else { return }
+        func later(_ d: Date) -> Date { d.addingTimeInterval(delta) }
+        for (app, var state) in appStates {
+            state.lastActive = later(state.lastActive)
+            state.runStart = state.runStart.map(later)
+            state.lastRun = state.lastRun.map(later)
+            state.seen = state.seen.map { (later($0.0), $0.1) }
+            for (exit, var use) in state.exits {
+                use.lastActive = later(use.lastActive)
+                use.samples = use.samples.map { (later($0.0), $0.1, $0.2) }
+                state.exits[exit] = use
+            }
+            appStates[app] = state
+        }
+        exitLastUsed = exitLastUsed.mapValues(later)
+        outpacing = outpacing.mapValues(later)
+        lastBytes = lastBytes.mapValues { ($0.bytes, later($0.at)) }
+        looks = looks.map(later)
+        lastTick = lastTick.map(later)
+        lastRead = lastRead.map(later)
+    }
+
+    // MARK: The model
+
+    private func model(_ input: Input, now: Date, limit: Int, refusals: [String: [String: Int]]) -> ExitFlowModel {
+        func guardOf(_ exit: String) -> ExitFlowModel.Guard? {
+            input.guards.first { $0.currentNode == exit } ?? input.guards.first { $0.recent.contains { $0.node == exit } || $0.verified[exit] != nil }
+        }
+        let guardedExits = Set(appStates.values.flatMap { $0.exits.filter { $0.value.guarded }.map(\.key) } + refusals.values.flatMap(\.keys))
+            .union(input.guards.compactMap(\.currentNode))
+        func exit(_ id: String) -> ExitFlowModel.Exit {
+            var e: ExitFlowModel.Exit
+            if guardedExits.contains(id), let g = guardOf(id) {
+                let failed = g.failed.keys.contains(id)
+                e = .init(id: id, node: id, group: g.policy, kind: .guarded(name: g.name, verified: failed ? nil : g.verified[id]),
+                          ip: g.exitIPs[id]?.first ?? (id == input.defaultNode ? input.defaultIP : nil), isDefault: id == input.defaultNode)
+                e.checkFailed = failed
+                e.checkError = g.failed[id] ?? nil
+                if id == g.currentNode || g.currentNode == nil { e.blockedTotal = g.total }
+            } else if id == Self.direct {
+                e = .init(id: id, node: id, group: nil, kind: .direct, ip: input.defaultNode == Self.direct ? input.defaultIP : nil,
+                          isDefault: input.defaultNode == Self.direct)
+            } else if id == input.defaultNode {
+                e = .init(id: id, node: id, group: exitGroup[id] ?? input.defaultGroup, kind: .default, ip: input.defaultIP, isDefault: true)
+            } else {
+                e = .init(id: id, node: id, group: exitGroup[id], kind: .policy(exitGroup[id] ?? ""))
+            }
+            e.name = id == Self.direct ? id : input.names[id] ?? subscriptionShortLabel(id)
+            if let problem = input.exitProblem, problem.node.map({ $0 == id }) ?? (id == input.defaultNode && id != Self.direct) {
+                e.problem = problem.reason
+            }
+            return e
+        }
+
+        // Card order: guarded, default, the rest as they came; "其他出口", direct last.
+        func rank(_ id: String) -> Int {
+            if id == Self.direct { return 4 }
+            if input.guards.contains(where: { $0.currentNode == id }) || guardedExits.contains(id) { return 0 }
+            return id == input.defaultNode ? 1 : 2
+        }
+        var exits = cards.sorted { (rank($0.id), $0.slot) < (rank($1.id), $1.slot) }.map { exit($0.id) }
+        let foldedIDs = foldedExits.sorted { $0.value < $1.value }.map(\.key)
+        if !foldedIDs.isEmpty {
+            var card = ExitFlowModel.Exit(id: ExitFlowModel.foldedExitsID, node: "", group: nil, kind: .folded(foldedIDs.count))
+            card.foldedIDs = foldedIDs
+            let at = exits.firstIndex { $0.id == Self.direct } ?? exits.count
+            exits.insert(card, at: at)
+        }
+        let target: (String) -> String = { foldedExits[$0] != nil ? ExitFlowModel.foldedExitsID : $0 }
+        let exitIndex = Dictionary(uniqueKeysWithValues: exits.enumerated().map { ($1.id, $0) })
+
+        // Flows: each drawn app to each exit it used lately (idle: to the exit of its row);
+        // every other app's into "其他 N 个".
+        let drawn = Set(rows.map(\.app))
+        var flows: [String: ExitFlowModel.Flow] = [:]
+        var folded: [String] = []
+        var foldedPerExit: [String: Set<String>] = [:]
+        for (app, state) in appStates {
+            let row = rows.first { $0.app == app }
+            let recent = state.exits.filter { now.timeIntervalSince($0.value.lastActive) < Self.leaveAfter || $0.value.down + $0.value.up > 0 }
+            if row == nil {
+                guard !recent.isEmpty else { continue }
+                folded.append(app)
+            }
+            let owner = row == nil ? ExitFlowModel.foldedAppsID : app
+            var used = recent
+            if let row, used.isEmpty { used[row.exit] = state.exits[row.exit] ?? Use(lastActive: state.lastActive) }
+            for (exitID, use) in used {
+                let to = target(exitID)
+                if row == nil { foldedPerExit[to, default: []].insert(app) }
+                let key = owner + "\u{0}" + to + (use.guarded ? "\u{0}g" : "")
+                var flow = flows[key] ?? .init(app: owner, exit: to, rateDown: 0, rateUp: 0, guarded: use.guarded)
+                flow.rateDown &+= UInt64(use.down); flow.rateUp &+= UInt64(use.up)
+                flows[key] = flow
+            }
+        }
+        for (app, byNode) in refusals where drawn.contains(app) {
+            for node in byNode.keys {
+                let to = target(node)
+                flows[app + "\u{0}" + to + "\u{0}✕"] = .init(app: app, exit: to, rateDown: 0, rateUp: 0, blocked: true, guarded: true)
+            }
+        }
+        for (node, count) in refusals.values.flatMap({ $0 }).reduce(into: [String: Int](), { $0[$1.key, default: 0] += $1.value }) {
+            if let i = exits.firstIndex(where: { $0.id == target(node) }) { exits[i].blocked += count }
+        }
+        for i in exits.indices {
+            let mine = flows.values.filter { $0.exit == exits[i].id && !$0.blocked }
+            exits[i].rateDown = mine.reduce(0) { $0 &+ $1.rateDown }
+            exits[i].rateUp = mine.reduce(0) { $0 &+ $1.rateUp }
+            exits[i].foldedApps = foldedPerExit[exits[i].id]?.count ?? 0
+        }
+
+        // Rows: by the exit they are grouped under, then in the order they came.
+        let order = rows.sorted { (exitIndex[target($0.exit)] ?? exits.count, $0.slot) < (exitIndex[target($1.exit)] ?? exits.count, $1.slot) }
+        var apps: [ExitFlowModel.App] = order.compactMap { row in
+            guard let state = appStates[row.app] else { return nil }
+            return .init(id: row.app, rateDown: UInt64(state.down), rateUp: UInt64(state.up), guarded: state.guarded,
+                         idle: now.timeIntervalSince(state.lastActive) >= Self.idleAfter && !refusals.keys.contains(row.app))
+        }
+        if !folded.isEmpty {
+            let states = folded.compactMap { appStates[$0] }
+            apps.append(.init(id: ExitFlowModel.foldedAppsID, rateDown: UInt64(states.reduce(0) { $0 + $1.down }),
+                              rateUp: UInt64(states.reduce(0) { $0 + $1.up }), guarded: false,
+                              idle: states.allSatisfy { now.timeIntervalSince($0.lastActive) >= Self.idleAfter },
+                              folded: folded.count, foldedIDs: folded.sorted { (appStates[$0]?.down ?? 0) > (appStates[$1]?.down ?? 0) }))
+        }
+        // Only flows whose both ends are drawn.
+        let appIDs = Set(apps.map(\.id)), exitIDs = Set(exits.map(\.id))
+        let flowList = flows.values.filter { appIDs.contains($0.app) && exitIDs.contains($0.exit) }
+            .sorted { (exitIndex[$0.exit] ?? 0, $0.app, $0.blocked ? 1 : 0) < (exitIndex[$1.exit] ?? 0, $1.app, $1.blocked ? 1 : 0) }
+
+        // For the inspectors: every known app's rates, and each exit's apps by name.
+        var rates: [String: ExitFlowModel.Use] = [:]
+        var uses: [String: [ExitFlowModel.Use]] = [:]
+        for (app, state) in appStates {
+            let idle = now.timeIntervalSince(state.lastActive) >= Self.idleAfter
+            rates[app] = .init(app: app, rateDown: UInt64(state.down), rateUp: UInt64(state.up), idle: idle)
+            for (exitID, use) in state.exits where now.timeIntervalSince(use.lastActive) < Self.leaveAfter || use.down + use.up > 0 {
+                let u = ExitFlowModel.Use(app: app, rateDown: UInt64(use.down), rateUp: UInt64(use.up),
+                                          idle: now.timeIntervalSince(use.lastActive) >= Self.idleAfter)
+                uses[exitID, default: []].append(u)
+                if foldedExits[exitID] != nil { uses[ExitFlowModel.foldedExitsID, default: []].append(u) }
+            }
+        }
+        return ExitFlowModel(apps: apps, exits: exits, flows: flowList, rates: rates, uses: uses)
+    }
+
+    // MARK: Helpers
+
+    /// Exit cards: at most `maxExits`, counting "其他出口". The guards' exits, the default one and
+    /// direct always have a card; the rest keep theirs in the order they came. An exit that comes
+    /// while every card is taken joins "其他出口" (pushing out none); when "其他出口" first appears
+    /// it takes the place of the card that came last. A folded exit moves up when a card frees.
+    private mutating func placeExits(fixed: [String], now: Date) {
+        func inUse(_ exit: String) -> Bool { fixed.contains(exit) || now.timeIntervalSince(exitLastUsed[exit] ?? .distantPast) < Self.leaveAfter }
+        cards.removeAll { !inUse($0.id) }
+        foldedExits = foldedExits.filter { inUse($0.key) }
+        var pinned = Set(fixed)
+        if inUse(Self.direct) { pinned.insert(Self.direct) }
+        for exit in pinned.sorted() where !cards.contains(where: { $0.id == exit }) {
+            foldedExits[exit] = nil
+            slots += 1; cards.append((exit, slots))
+        }
+        let arrivals = exitLastUsed.keys.filter { exit in inUse(exit) && !cards.contains { $0.id == exit } && foldedExits[exit] == nil }
+            .sorted { (exitLastUsed[$0]!, $0) < (exitLastUsed[$1]!, $1) }
+        for exit in arrivals { slots += 1; foldedExits[exit] = slots }
+        let room = max(1, ExitFlowModel.maxExits - pinned.count)
+        func plain() -> [(id: String, slot: Int)] { cards.filter { !pinned.contains($0.id) } }
+        // Up from "其他出口", the first come first, while there is room (all of it when the last one fits).
+        while let next = foldedExits.min(by: { $0.value < $1.value }) {
+            let capacity = foldedExits.count == 1 ? room : room - 1
+            guard plain().count < capacity else { break }
+            foldedExits[next.key] = nil
+            cards.append((next.key, next.value))
+        }
+        // "其他出口" takes a place: the card that came last joins it.
+        while !foldedExits.isEmpty, plain().count > room - 1, let last = plain().max(by: { $0.slot < $1.slot }) {
+            cards.removeAll { $0.id == last.id }
+            foldedExits[last.id] = last.slot
+        }
+    }
+
+    static let direct = ExitFlowModel.directID
+    static let unknown = ExitFlowModel.unknownApp
+    static func key(_ app: String?) -> String { app.flatMap { $0.isEmpty ? nil : $0 } ?? unknown }
+
+    /// The exit an app's row is grouped under: a guarded exit first (the guard is why the app is
+    /// on the page), else the one it uses most now, then the one it used last.
+    private func primaryExit(_ app: String, now: Date) -> String? {
+        guard let state = appStates[app] else { return nil }
+        return state.exits.max { a, b in
+            (a.value.guarded ? 1 : 0, a.value.down + a.value.up, a.value.lastActive) < (b.value.guarded ? 1 : 0, b.value.down + b.value.up, b.value.lastActive)
+        }?.key
     }
 }

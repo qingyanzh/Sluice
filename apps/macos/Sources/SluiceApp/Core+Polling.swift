@@ -131,6 +131,7 @@ extension Core {
             guard !Task.isCancelled, state == .running, monitoringID == generation,
                   activeRefreshID == refreshID else { return }
             let merged = ActiveConnection.reconcile(fresh, current: activeConnections, changedIDs: activeSnapshotChanges)
+            activeConnectionsAt = Date()
             if activeConnections != merged { activeConnections = merged }
             if !activeConnectionsLoaded { activeConnectionsLoaded = true }
             let now = Date()
@@ -257,6 +258,10 @@ extension Core {
             requestsDirty = true
         case "conn_close":
             let connection = try decoder.decode(ActiveConnection.self, from: data)
+            // Its final byte totals: the exit flow counts the bytes it moved after it was last
+            // seen open, and those of a connection that opened and closed between two looks.
+            closedConnections.append(connection)
+            if closedConnections.count > 2_000 { closedConnections.removeFirst(closedConnections.count - 2_000) }
             if activeRefreshInFlight { activeSnapshotChanges.insert(connection.id) }
             activeConnections.removeAll { $0.id == connection.id }
             displayedConnectionRates.removeValue(forKey: connection.id)
