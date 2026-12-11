@@ -1650,23 +1650,7 @@ struct NodeInspector: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            let groups = NodeUses.of(node.reference, in: core.strategyGroups)
-            Section("所属策略组") {
-                if groups.isEmpty {
-                    Text(L("不属于任何策略组")).foregroundStyle(DS.ink2)
-                }
-                ForEach(groups, id: \.group) { use in
-                    // The group's name opens it on the policy page, selected there; "当前" only
-                    // where the group uses this node now (the policy table's column word).
-                    LabeledContent {
-                        if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
-                    } label: {
-                        Button(subscriptionShortLabel(use.group)) { core.reveal(policyGroup: use.group) }
-                            .buttonStyle(.link)
-                            .appHelp(L("在策略页显示 \(subscriptionNodeLabel(use.group))"))
-                    }
-                }
-            }
+            NodePolicyGroupsSection(reference: node.reference)
             if commands[.copyServer]?.enabled == true || commands[.testLatency] != nil {
                 Section {
                     HStack {
@@ -1696,6 +1680,32 @@ struct NodeInspector: View {
         node.inLibrary ? L("节点库中的节点由所有配置共用，重命名和删除将同步到所有配置")
             : node.canDelete ? L("此配置自带的节点，升级迁移时将移入节点库")
             : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), subscriptionNodeLabel(node.source ?? ""))
+    }
+}
+
+/// "所属策略组": the policy groups that list a node, each name a link that opens the policy page
+/// with that group selected (`Core.reveal(policyGroup:)`), "当前" only where the group uses the
+/// node now (the policy table's column word). One section for every inspector that shows a node.
+struct NodePolicyGroupsSection: View {
+    @Environment(Core.self) private var core
+    let reference: String
+
+    var body: some View {
+        let groups = NodeUses.of(reference, in: core.strategyGroups)
+        Section("所属策略组") {
+            if groups.isEmpty {
+                Text(L("不属于任何策略组")).foregroundStyle(DS.ink2)
+            }
+            ForEach(groups, id: \.group) { use in
+                LabeledContent {
+                    if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
+                } label: {
+                    Button(subscriptionShortLabel(use.group)) { core.reveal(policyGroup: use.group) }
+                        .buttonStyle(.link)
+                        .appHelp(L("在策略页查看"))
+                }
+            }
+        }
     }
 }
 

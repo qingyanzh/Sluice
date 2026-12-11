@@ -4091,7 +4091,6 @@
 
 /* Nodes page: inspector, commands (2026-12-11) */
 "正在测试延迟 %@/%@" = "Testing latency %@/%@";
-"在策略页显示 %@" = "Show %@ on the Policy page";
 "24 小时前" = "24 hours ago";
 "不再开始新的测试，已开始的测试照常返回结果" = "Start no more tests; tests already running still report";
 "停止测试" = "Stop Test";
