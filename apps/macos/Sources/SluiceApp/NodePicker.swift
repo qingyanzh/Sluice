@@ -7,7 +7,7 @@ struct NodeCatalog: Equatable {
         let name: String
         let type: String
         let nodes: [String]
-        /// The node the group uses now, when the core is running.
+        /// What the group uses now in words (`PolicyGroupFacts.current`), when the core lists it.
         var current: String? = nil
         /// The group lists DIRECT, which a guard never uses.
         var hasDirect = false
@@ -36,10 +36,11 @@ extension Core {
         let builtIns: Set<String> = ["DIRECT", "REJECT"]
         if !policyGroups.isEmpty {
             let names = Set(policyGroups.map(\.group))
+            let context = groupContext()
             let groups = strategyGroups.map { g in
                 NodeCatalog.Group(name: g.group, type: g.type,
                                   nodes: g.options.map(\.name).filter { !builtIns.contains($0) && !names.contains($0) },
-                                  current: g.selected.isEmpty ? nil : g.selected,
+                                  current: g.selected.isEmpty ? nil : context.facts(g).current,
                                   hasDirect: g.options.contains { $0.name == "DIRECT" })
             }.filter { !$0.nodes.isEmpty }
             let grouped = Set(groups.flatMap(\.nodes))

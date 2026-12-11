@@ -13,7 +13,7 @@ final class LatencyReadingTests: XCTestCase {
         XCTAssertEqual(LatencyReading(milliseconds: 412).verdict, .attention)
         XCTAssertEqual(LatencyReading(milliseconds: 620).text, "620 ms")
         XCTAssertEqual(LatencyReading(milliseconds: 620).verdict, .problem)
-        XCTAssertEqual(LatencyReading(milliseconds: -1).text, "超时")
+        XCTAssertEqual(LatencyReading(milliseconds: -1).text, "失败")
         XCTAssertEqual(LatencyReading(milliseconds: nil).text, "—")
         // Testing again keeps the last reading, dimmed (6.4); with none it says it is measuring.
         XCTAssertEqual(LatencyReading(milliseconds: 120, testing: true).text, "120 ms")
@@ -23,8 +23,24 @@ final class LatencyReadingTests: XCTestCase {
         XCTAssertNil(LatencyReading(milliseconds: nil).verdict, "no reading has no verdict colour")
     }
 
+    /// A test that did not pass reads "失败" whatever went wrong (2026-12-11); the cause is the
+    /// inspector's 原因 row, said precisely (a refused connection is not a timeout).
+    /// "—" says why it has no figure: the core's state while it does not run, else untested.
+    func testNoReadingSaysWhy() {
+        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: nil), absence: L("内核未运行")), String(format: L("%@，暂无延迟读数"), L("内核未运行")))
+        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: nil), absence: nil), L("尚未测试延迟"))
+        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: 120), absence: L("内核未运行")), "120 ms", "a reading keeps its own words")
+    }
+
+    @MainActor func testAFailedTestReadsFailedAndKeepsItsReason() {
+        XCTAssertEqual(Verdict.latency(-1)?.word, L("失败"))
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .latency(L("失败"), -1))
+        XCTAssertEqual(NodeTestFailure.reason("connect to 203.0.113.6:1080: deadline has elapsed"), L("连接超时"))
+        XCTAssertEqual(NodeTestFailure.reason("connect to upstream proxy: connect to 127.0.0.1:1099: Connection refused (os error 61)"), L("连接被拒绝"))
+    }
+
     /// The menu bar's quality row writes the latency alone in the released 2.1.8's colours
-    /// (2026-12-11): green, orange, red by the reading, grey before one; "超时" for a timeout.
+    /// (2026-12-11): green, orange, red by the reading, grey before one; "失败" for a failed test.
     @MainActor func testTheMenuBarWritesTheLatencyAlone() {
         func before(_ milliseconds: Int?) -> (text: String, color: NSColor) {
             guard let judged = Verdict.latency(milliseconds) else { return (DisplayFormat.none, .secondaryLabelColor) }

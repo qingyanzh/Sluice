@@ -187,13 +187,13 @@ struct ThisMacInspector: View {
             if running, !policy.isEmpty, policy != "DIRECT" {
                 // A route that ends direct has no node to measure: no latency, no verdict dot.
                 let latency = core.defaultRouteEndsDirect ? nil : latency
-                let kind = core.policyGroups.first { $0.group == policy }.map { L(PolicyGroupKind.label($0.type)) }
+                let kind = core.groupFacts(named: policy)?.kind
                 LabeledContent(L("策略组"), value: [subscriptionNodeLabel(policy), kind].compactMap { $0 }.joined(separator: " · "))
                 LabeledContent(Localization.isEnglish ? "Node" : "节点") {
                     HStack(spacing: 4) {
                         if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.color).frame(width: 6, height: 6) }
-                        // The reading with its verdict word: "香港 01 · 82 ms", "香港 01 · 超时" (4.2).
-                        Text(verbatim: core.activityExit + (latency.map { " · " + ($0 >= 0 ? DisplayFormat.latency(milliseconds: $0) : L("超时")) } ?? ""))
+                        // The reading as everywhere (`LatencyReading`): "香港 01 · 82 ms", "香港 01 · 失败" (4.2).
+                        Text(verbatim: core.activityExit + (latency.map { " · " + LatencyReading(milliseconds: $0).text } ?? ""))
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
@@ -349,7 +349,7 @@ struct ExitInspector: View {
         Section {
             InspectorHeader(flag: ExitFlowCard.flag(exit), symbol: ExitFlowCard.symbol(exit), title: ExitFlowCard.title(exit), detail: route, tag: ExitFlowCard.tag(exit))
             HStack(spacing: 8) {
-                InspectorFigure(label: L("延迟"), value: latency.map { $0 >= 0 ? DisplayFormat.latency(milliseconds: $0) : L("超时") } ?? DisplayFormat.none,
+                InspectorFigure(label: L("延迟"), value: LatencyReading(milliseconds: latency).text,
                                 verdict: Verdict.latency(latency)?.verdict)
                 InspectorFigure(label: L("速率"), value: flowReading(exit.rateDown, exit.rateUp))
                 InspectorFigure(label: L("连接数"), value: DisplayFormat.count(mine.count))
@@ -457,24 +457,23 @@ struct ExitInspector: View {
         }
     }
 
+    /// The exit's group, from its facts (`PolicyGroupFacts`): its choice and its members read as
+    /// on the policy page (the members by verdict are that page's own section).
     @ViewBuilder private func groupSection(_ group: PolicyGroup) -> some View {
-        let usable = group.options.filter { ($0.latencyMs ?? -1) >= 0 }.count
-        let tested = group.options.contains { $0.latencyMs != nil }
+        let facts = core.groupContext().facts(group)
         let hits = groupRules.filter { $0.policy == group.group }
-        Section(String(format: L("策略组 %@"), group.group)) {
-            LabeledContent(L("方式"), value: L(PolicyGroupKind.label(group.type)))
-            if group.isSelectable && core.state == .running {
+        Section(String(format: L("策略组 %@"), facts.title)) {
+            LabeledContent(L("方式"), value: facts.kind)
+            if facts.isSelectable && core.state == .running {
+                let lookup = core.latencyLookup
                 Picker(L("当前"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                    ForEach(group.options, id: \.name) { Text(verbatim: subscriptionShortLabel($0.name)).tag($0.name) }
+                    ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup)).tag($0.name) }
                 }
                 // One look for every group: the system pop-up (long lists fell back to another style).
                 .pickerStyle(.menu)
             } else {
-                LabeledContent(L("当前"), value: subscriptionShortLabel(group.selected))
+                LabeledContent(L("当前"), value: facts.current)
             }
-            // Usable only once measured: before any test the count is not a verdict.
-            LabeledContent(L("可选节点"), value: tested ? String(format: L("%lld 个 · %lld 个可用"), group.options.count, usable)
-                                                     : String(format: L("%lld 个 · 未测试"), group.options.count))
             if let first = hits.first {
                 LabeledContent(L("命中的规则")) {
                     let title = RuleReading(rule: first.matchKey, position: nil).title
@@ -486,6 +485,7 @@ struct ExitInspector: View {
         .task(id: group.group) {
             groupRules = (try? await core.loadedRulesAndGroups(path: core.configPath).rules) ?? []
         }
+        PolicyGroupMembersSection(facts: facts)
     }
 
     /// This run's total through the exit; the rate and connections are the header's (said once).

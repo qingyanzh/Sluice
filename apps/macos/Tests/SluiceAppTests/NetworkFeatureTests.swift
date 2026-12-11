@@ -61,7 +61,7 @@ final class NetworkFeatureTests: XCTestCase {
         XCTAssertEqual(PolicyOrganization(document: StructuredConfig(""), groups: [group]).chain(from: "Chain"), ["Chain", "Entry", "Exit"])
         XCTAssertEqual(lookup.leaf("Chain"), "Chain")
         XCTAssertEqual(lookup.latency("Chain"), 287)
-        XCTAssertEqual(MenuPolicyPresentation.selectionLabel(group, lookup: lookup), "Entry → Exit")
+        XCTAssertEqual(PolicyGroupContext.current(group, lookup: lookup), "Entry → Exit")
         let candidates = MenuPolicyPresentation.testCandidates(groups: [group], nodes: [], preferred: ["Chain"])
         XCTAssertTrue(candidates.contains("Chain"))
     }

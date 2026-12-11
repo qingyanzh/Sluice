@@ -154,13 +154,12 @@ extension Core {
     }
 
     func isTesting(group: String, option: String) -> Bool {
-        testingGroups.contains(group) && (groupPendingOptions[group]?.contains(option) ?? true)
+        PolicyGroupContext.isTesting(group: group, option: option, testingGroups: testingGroups, pending: groupPendingOptions)
     }
 
     func isTesting(node: String) -> Bool {
-        testingNodes.contains(node) || policyGroups.contains { group in
-            group.options.contains { $0.name == node && isTesting(group: group.group, option: $0.name) }
-        }
+        PolicyGroupContext.isTesting(node: node, groups: policyGroups, testingNodes: testingNodes,
+                                     testingGroups: testingGroups, pending: groupPendingOptions)
     }
 
     func test(node: String) {
@@ -208,6 +207,33 @@ extension Core {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorTimedOut { return L("连接超时") }
         return error.localizedDescription
+    }
+
+    /// The core's state for the pages that show its readings and commands (nodes, policy), in
+    /// the glossary's words (design-system.md 8): nil while it runs. `state` is the one judge;
+    /// pages write this, they do not read `state` to word it themselves.
+    var coreAbsence: String? {
+        switch state {
+        case .running: nil
+        case .starting: L("正在启动内核")
+        case .stopped, .failed: L("内核未运行")
+        }
+    }
+
+    /// Why 测试延迟 cannot run now; nil when it can. A stopped core still tests (the core binary
+    /// probes each node offline), so only starting, reloading and a missing core stop it.
+    var testLatencyBlocked: String? {
+        guard !canTestNodes else { return nil }
+        if state == .running && (reloading || restarting) { return L("正在重载配置") }
+        return coreAbsence ?? L("内核未运行")
+    }
+
+    /// A latency command's title while it cannot run, with why: “测试延迟（正在启动内核）”, the same
+    /// in the toolbar's help, a right-click menu and the main menu (3.4). `title`: its own title
+    /// when it has one (“测试此来源的节点延迟”).
+    func testLatencyTitle(_ title: String? = nil) -> String? {
+        guard let reason = testLatencyBlocked else { return title }
+        return String(format: L("%@（%@）"), title ?? L(AppCommand.testLatency.title), reason)
     }
 
     var canTestNodes: Bool { state != .starting && !reloading && !restarting && (state == .running || coreBinary != nil) }

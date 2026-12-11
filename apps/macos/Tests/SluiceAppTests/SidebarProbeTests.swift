@@ -93,7 +93,7 @@ private struct VanillaSplit: View {
 final class LatencyBadgeProbeTests: XCTestCase {
     @MainActor func testBadgesInBothAppearances() throws {
         guard let path = ProcessInfo.processInfo.environment["SLUICE_BADGE_PROBE"] else { return }
-        let samples: [(String, Int?)] = [("86 ms", 86), ("412 ms", 412), ("1,234 ms", 1234), ("超时", -1), ("—", nil), ("正在测试…", nil)]
+        let samples: [(String, Int?)] = [("86 ms", 86), ("412 ms", 412), ("1,234 ms", 1234), ("失败", -1), ("—", nil), ("正在测试…", nil)]
         let size = NSSize(width: 300, height: CGFloat(samples.count) * 26 + 16)
         let image = NSImage(size: NSSize(width: size.width * 2, height: size.height))
         image.lockFocus()

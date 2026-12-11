@@ -27,7 +27,7 @@ extension Verdict {
         case .good: (nil, .ok)
         case .ok: (nil, .attention)
         case .slow: (nil, .problem)
-        case .timeout: (L("超时"), .problem)
+        case .timeout: (L("失败"), .problem)
         }
     }
 }
@@ -492,10 +492,10 @@ struct ActivityConclusion: View {
                 }
     }
 
-    /// "5 次失败 · 超时 · 经 香港 01" (7.4).
+    /// "5 次失败 · 连接超时 · 经 香港 01" (7.4): the reason, not a verdict word.
     static func failingDetail(_ target: ActivityFacts.FailingTarget) -> String {
         let via = target.outbound.map { $0 == "DIRECT" ? L("直连") : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel($0))) }
-        return [String(format: L("%lld 次失败"), target.count), target.timedOut ? L("超时") : L("连接失败"), via].compactMap { $0 }.joined(separator: " · ")
+        return [String(format: L("%lld 次失败"), target.count), target.timedOut ? L("连接超时") : L("连接失败"), via].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.

@@ -223,7 +223,7 @@ struct ExitRouteCard: View {
         let policy = core.currentPolicyReference
         let node = core.currentOutboundReference
         if policy != node {
-            let kind = core.policyGroups.first { $0.group == policy }.map { L(PolicyGroupKind.label($0.type)) }
+            let kind = core.groupFacts(named: policy)?.kind
             steps.append(RouteStep(label: L("策略组"), value: subscriptionNodeLabel(policy), detail: kind,
                                    icon: "square.stack") { pane = .policy })
         }
@@ -244,11 +244,11 @@ struct ExitRouteCard: View {
         } else if network.severity == .exitProblem {
             // The conclusion names the exit's failure; the node's link says only its reason.
             detail = network.exitReason ?? network.title; judged = .problem
-        } else if let judged = Verdict.latency(latency) {
-            // "测速 120 ms", the colour saying the verdict (no word after it, 6.4); a timeout has
-            // no figure, only its word: "测速超时".
+        } else if Verdict.latency(latency) != nil {
+            // "延迟 120 ms", the colour saying the verdict (no word after it, 6.4); a failed test
+            // has no figure, only its word: "延迟测试失败" (the reason is the node inspector's).
             if let latency, latency >= 0 { detail = String(format: L("延迟 %lld ms"), latency) }
-            else { detail = String(format: L("延迟测试%@"), judged.word ?? L("超时")) }
+            else { detail = L("延迟测试失败") }
         }
         steps.append(RouteStep(label: L("节点"), value: core.activityExit, detail: detail,
                                icon: "server.rack", open: { pane = .policy }, verdict: judged))

@@ -665,7 +665,6 @@
 "调整列宽" = "Resize Columns";
 "调整搜索条件或关闭问题筛选以查看其他日志" = "Adjust the search or turn off the problem filter to see other log lines";
 "负载均衡" = "Load Balance";
-"超时" = "Timeout";
 "跟随最新" = "Follow Latest";
 "跟随最新日志" = "Follow the latest log";
 "跟随系统" = "System";
@@ -3574,7 +3573,7 @@
 "延迟 %lld ms · %@" = "Latency %lld ms · %@";
 "延迟 %lld ms" = "Latency %lld ms";
 "线路" = "Route";
-"延迟测试%@" = "Latency test%@";
+"延迟测试失败" = "Latency test failed";
 
 /* Network path verdict (NetworkVerdictPresentation) */
 "Sluice 内核判定" = "Judged by the Sluice core";
@@ -3774,12 +3773,11 @@
 "显示 %@ / %@ 个节点" = "Showing %@ / %@ nodes";
 "%@ 个偏慢" = "%@ slow";
 "%@ 个过慢" = "%@ very slow";
-"%@ 个超时" = "%@ timed out";
 "%@ 个未测试" = "%@ not tested";
 "%@到期" = "Expires %@";
 "%@ 个策略组" = "%@ groups";
 "显示 %@ / %@ 个策略组" = "Showing %@ / %@ groups";
-"%@ 个组当前节点超时" = "%@ groups' current node timed out";
+"%@ 个组当前节点测试失败" = "%@ groups' current node failed";
 "未被规则引用的组 · %@" = "Groups not used by rules · %@";
 "在表格中显示 %@" = "Show %@ in the table";
 "全局模式下所有流量经过的策略组或节点" = "The group or node all traffic takes in global mode";
@@ -3958,11 +3956,9 @@
 "隐藏“开始使用”；仍可从帮助菜单打开引导" = "Hide Getting Started; the guide stays in the Help menu";
 "内核运行后显示最近一分钟的速率" = "The last minute's rates appear once the core runs";
 "%@ 等 %lld 条" = "%1$@ and %2$lld more";
-"%lld 个 · %lld 个可用" = "%1$lld · %2$lld usable";
 "为此项新建规则…" = "New Rule for It…";
 "公网出口" = "Public Exits";
 "切换节点…" = "Switch Node…";
-"可选节点" = "Options";
 "响应 %@" = "response %@";
 "在分流图中" = "In the Flow";
 "守护" = "Guarded";
@@ -3979,7 +3975,6 @@
 "配置已关闭 IPv6" = "IPv6 is off in the profile";
 "默认线路" = "Default Route";
 "%lld 个未安装" = "%lld not installed";
-"%lld 个 · 未测试" = "%lld · Not tested";
 "其他 %lld 项" = "%lld others";
 "内核运行后按应用统计流量用量、出口和来源订阅" = "After the core starts, traffic is counted per app with its exit and source subscription";
 "内核运行后显示本次运行的流量与去向" = "Once the core runs, this session's traffic and where it went appear here";
@@ -4016,7 +4011,7 @@
 "优先级为正数，数值越小越优先，可用正则匹配节点名称" = "Priorities are positive numbers, smaller is preferred; node names may be matched by regex";
 "1 个策略组" = "1 group";
 "组引用 1" = "Used by 1 group";
-"1 个组当前节点超时" = "1 group's current node timed out";
+"1 个组当前节点测试失败" = "1 group's current node failed";
 "已展开" = "Expanded";
 "已收起" = "Collapsed";
 "配置无法读取，原因见详情" = "The profile cannot be read; see the details";
@@ -4137,3 +4132,11 @@
 "「%@」不在当前配置的节点中，可能已从订阅中移除" = "“%@” is not among the current profile’s nodes; it may have been removed from its subscription.";
 "本地" = "Local";
 "被引用" = "Referenced By";
+"内核未给出原因" = "The core gave no reason";
+"%@（%@）" = "%@ (%@)";
+"正在启动内核" = "Starting the core";
+"正在重载配置" = "Reloading the profile";
+"%@，暂无延迟读数" = "%@; no latency reading";
+"内核就绪后显示延迟读数，可切换节点" = "Latency readings appear and nodes can be switched once the core is ready";
+"内核未运行：读数为上次测试的结果或“—”，切换节点需先启动内核" = "The core is not running: readings are from the last test or “—”; start the core to switch nodes";
+"内核可用后可测试延迟" = "Latency can be tested once the core is available";

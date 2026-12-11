@@ -41,10 +41,10 @@ final class NodeRecordsTests: XCTestCase {
         func group(_ name: String, _ options: [String]) -> PolicyGroup {
             PolicyGroup(group: name, type: "select", selected: options[0], options: options.map { GroupOption(name: $0, latencyMs: nil) })
         }
-        XCTAssertEqual(group("失效订阅", ["REJECT"]).problem(definition: definitions["失效订阅"], subscriptions: statuses)?.title, "订阅更新失败")
-        XCTAssertEqual(group("法国", ["REJECT"]).problem(definition: definitions["法国"], subscriptions: statuses)?.title, "无可用节点")
-        XCTAssertNil(group("拒绝", ["REJECT"]).problem(definition: definitions["拒绝"], subscriptions: statuses), "REJECT on purpose is no problem")
-        XCTAssertNil(group("香港", ["香港 01", "香港 02"]).problem(definition: definitions["香港"], subscriptions: statuses))
+        XCTAssertEqual(PolicyGroupContext.problem(group("失效订阅", ["REJECT"]), definition: definitions["失效订阅"], subscriptions: statuses)?.title, "订阅更新失败")
+        XCTAssertEqual(PolicyGroupContext.problem(group("法国", ["REJECT"]), definition: definitions["法国"], subscriptions: statuses)?.title, "无可用节点")
+        XCTAssertNil(PolicyGroupContext.problem(group("拒绝", ["REJECT"]), definition: definitions["拒绝"], subscriptions: statuses), "REJECT on purpose is no problem")
+        XCTAssertNil(PolicyGroupContext.problem(group("香港", ["香港 01", "香港 02"]), definition: definitions["香港"], subscriptions: statuses))
     }
 
     /// The editor's hints are the core's own defaults (it said 50 ms while the core used 100 ms).
@@ -55,7 +55,7 @@ final class NodeRecordsTests: XCTestCase {
         XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
     }
 
-    /// REJECT carries no reading (neither 未测试 nor 超时); DIRECT shows its real result.
+    /// REJECT carries no reading (neither 未测试 nor 失败); DIRECT shows its real result.
     func testRejectHasNoReadingAndDirectKeepsItsOwn() {
         XCTAssertNil(PolicyRows.latency(of: "REJECT", lookup: PolicyLatencyLookup(groups: [], measurements: ["REJECT": -1])))
         XCTAssertEqual(PolicyRows.latency(of: "DIRECT", lookup: PolicyLatencyLookup(groups: [], measurements: ["DIRECT": 12])), 12)

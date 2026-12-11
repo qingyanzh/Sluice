@@ -1017,7 +1017,7 @@ struct EgressGuardEditor: View {
                 ForEach(groups) { g in
                     Divider().padding(.leading, 32).opacity(0.6)
                     exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
-                               detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \(subscriptionShortLabel($0))") }]
+                               detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \($0)") }]
                                 .compactMap { $0 }.joined(separator: " · "),
                                badge: g.hasDirect ? L("含直连") : nil) {
                         withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }

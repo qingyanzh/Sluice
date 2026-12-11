@@ -27,8 +27,8 @@ extension ProfileKind {
     }
 }
 
-/// A profile's badge: its kind's symbol, white on a fixed system colour, like an app's own icon
-/// or a System Settings icon (`SettingsIconTile`). Not the accent: that marks selection,
+/// A profile's badge: its kind's symbol, white on a fixed system colour, like an app's own
+/// icon. Not the accent: that marks selection,
 /// switches and links only, and follows the person's choice (design-system.md 6.4).
 struct ProfileBadge: View {
     let kind: ProfileKind
