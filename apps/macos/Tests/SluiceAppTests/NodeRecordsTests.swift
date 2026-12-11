@@ -53,6 +53,16 @@ final class NodeRecordsTests: XCTestCase {
             .appendingPathComponent("../../../../src/config.rs").standardizedFileURL, encoding: .utf8)
         XCTAssertTrue(source.contains("num(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
         XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
+        let name = { (metric: String) in metric == "rtt" ? "Rtt" : "FirstResponse" }
+        XCTAssertTrue(source.contains("DEFAULT_LATENCY_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.defaultLatencyMetric))"))
+        XCTAssertTrue(source.contains("LEGACY_TOLERANCE_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.legacyToleranceMetric))"))
+    }
+
+    /// What a url-test line compares, as the core reads it: a tolerance alone means first responses.
+    func testTheSelectionBasisReadsAsTheCoreReadsIt() {
+        XCTAssertEqual(StructuredConfig.Group(line: "Auto = url-test, A, B")?.latencyMetric, "rtt")
+        XCTAssertEqual(StructuredConfig.Group(line: "Auto = url-test, A, B, tolerance=150")?.latencyMetric, "first-response")
+        XCTAssertEqual(StructuredConfig.Group(line: "Auto = url-test, A, B, tolerance=150, latency-metric=rtt")?.latencyMetric, "rtt")
     }
 
     /// REJECT carries no reading (neither 未测试 nor 失败); DIRECT shows its real result.

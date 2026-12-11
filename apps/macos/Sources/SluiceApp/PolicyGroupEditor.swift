@@ -145,6 +145,7 @@ struct GroupConfigSheet: View {
     }
 
     private var automaticParameters: some View {
+        VStack(alignment: .leading, spacing: 12) {
         HStack(alignment: .top, spacing: 12) {
             // The hints are what the core uses when the field is left empty.
             SheetField(label: "延迟测试地址", prompt: "留空使用内核默认地址", text: $group.url)
@@ -152,6 +153,22 @@ struct GroupConfigSheet: View {
             SheetField(label: "容差（毫秒）", prompt: String(StructuredConfig.Group.defaultTolerance), text: Binding(get: { group.parameter("tolerance") ?? "" },
                                                                                       set: { group.setTolerance($0) })).frame(width: 120)
                 .opacity(group.type.lowercased() == "url-test" ? 1 : 0).disabled(group.type.lowercased() != "url-test")
+        }
+        // Which reading the group compares; the tolerance is in the same reading. Only url-test
+        // compares readings (the core refuses it elsewhere).
+        if group.type.lowercased() == "url-test" {
+            SheetPicker(label: "选路依据", selection: Binding(get: { group.latencyMetric }, set: { group.setParameter("latency-metric", to: $0) }),
+                        choices: Self.latencyMetricChoices)
+                .frame(width: 220)
+        }
+        }
+    }
+
+    static var latencyMetricChoices: [SheetChoice<String>] {
+        StructuredConfig.Group.latencyMetrics.map { metric, title in
+            SheetChoice(value: metric, title: L(title), detail: metric == "rtt"
+                        ? L("在已建好的连接上再发一个请求，量经节点到测试地址的一次往返；不含握手")
+                        : L("从开始到第一个请求的回应：含建连、测试地址的 TLS 握手和一次请求"))
         }
     }
 
@@ -288,7 +305,7 @@ struct GroupConfigSheet: View {
         if type == "subnet" {
             if group.defaultPolicy.isEmpty { group.defaultPolicy = group.members.first ?? "DIRECT" }
             group.members = []
-            for key in ["url", "interval", "tolerance", "policy-priority", "use", "use-by-name", "node-filter"] {
+            for key in ["url", "interval", "tolerance", "latency-metric", "policy-priority", "use", "use-by-name", "node-filter"] {
                 group.setParameter(key, to: "")
             }
         } else if wasSubnet {
@@ -587,6 +604,9 @@ struct GroupConfigSheet: View {
         }
         if !group.interval.isEmpty, UInt64(group.interval) == nil { error = "间隔须为非负整数（秒）"; return }
         if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差须为非负整数（毫秒）"; return }
+        // A url-test line names its reading, so its tolerance means the same when read again; other
+        // types have none (the core refuses it there).
+        group.setParameter("latency-metric", to: group.type.lowercased() == "url-test" ? group.latencyMetric : "")
         if let failure = group.strategyValidationError { error = failure; return }
         if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
             error = L("智能策略仅能包含代理节点，请移除策略组和链路节点"); return
@@ -631,6 +651,9 @@ private struct FlowChips: View {
 
 extension StructuredConfig.Group {
     mutating func setTolerance(_ value: String) {
+        // The reading stays what it is shown as: a tolerance alone would mean first responses, so
+        // the line names its reading before the tolerance changes.
+        if type.lowercased() == "url-test", parameter("latency-metric") == nil { setParameter("latency-metric", to: latencyMetric) }
         let value = StructuredConfig.trim(value)
         parameters.removeAll { StructuredConfig.trim(String($0.prefix { $0 != "=" })).lowercased() == "tolerance" }
         if !value.isEmpty { parameters.append("tolerance=\(value)") }

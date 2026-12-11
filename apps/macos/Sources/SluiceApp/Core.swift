@@ -748,7 +748,7 @@ final class Core {
                let results = try? JSONDecoder().decode([NodeTestResult].self, from: data) {
                 for result in results {
                     nodeTests[result.node] = result
-                    nodeLatencies[result.node] = result.ok ? (result.latencyMs ?? -1) : -1
+                    nodeLatencies[result.node] = result.shownLatency
                 }
             }
             appendLog(level: "APP", message: "attached to existing core at \(attachment.host):\(attachment.port)")

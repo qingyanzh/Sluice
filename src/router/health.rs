@@ -16,7 +16,7 @@ impl Router {
             maintenance.run(async move {
                 let _pending = pending;
                 crate::netstate::wait_ready().await;
-                _pending.router.check_group_inner(&_pending.group, 4, |_, _| {}, true).await;
+                _pending.router.check_group_inner(&_pending.group, 4, |_, _| {}, crate::stats::node_tests::Source::Script).await;
             }).await;
         });
         true
@@ -34,93 +34,153 @@ impl Router {
         }
     }
 
-    /// Tests one node or group through its current selection: time to open the stream
-    /// through it (TCP connect plus the proxy handshake), and time until the test URL's
-    /// HTTP status line arrives. Also stored as the option's health-check result.
+    /// Tests one node or group through its current selection, and records the outcome: as the
+    /// option's health-check result, and in the test history (`stats::node_tests`) as asked by
+    /// `source`. Every entry point (manual, background, script, API, CLI) comes through here.
+    ///
+    /// Three readings (`Readings`): the proxy tunnel open, the first response's status line, and
+    /// the round trip of a second request on the same connection. A test fails, or times out, on
+    /// the first request alone; the second only adds the round trip or says why there is none.
     ///
     /// `DIRECT_PROBE_URL` stands for "a site any direct connection reaches": the sites in
-    /// `DIRECT_PROBE_SITES` are tested at once and the fastest answer counts, so DIRECT reads
-    /// its real latency both where Apple's servers are near and where they are far.
-    pub async fn test_node(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
-        if url == DIRECT_PROBE_URL {
-            let attempts = DIRECT_PROBE_SITES.iter().map(|site| Box::pin(self.test_node_once(name, site, timeout)));
-            return futures_util::future::select_ok(attempts).await.map(|(test, _)| test);
-        }
-        self.test_node_once(name, url, timeout).await
-    }
-
-    pub(super) async fn test_node_once(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
-        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
-        if !self.outbounds.contains_key(name) && self.group(name).is_none() {
-            bail!("no such node or group {name:?}");
-        }
-        let start = Instant::now();
-        let mut stage = "connecting to node (DNS, TCP and proxy handshake)";
-        let attempt = async {
-            let (target, path) = parse_test_url(url)?;
-            let outbound = self.resolve(name)?;
-            let mut s = self.open_raw(&outbound, &target).await?.ok_or_else(|| anyhow!("rejected by {outbound}"))?;
-            if url.starts_with("https://") {
-                stage = "establishing HTTPS to test target";
-                let (connector, name) = crate::trojan::tls_client(&target.host_str(), None, false)?;
-                s = Box::new(connector.connect(name, s).await.context("probe HTTPS handshake")?);
-            }
-            let connect_ms = start.elapsed().as_millis() as u64;
-            stage = "writing test request";
-            let req = format!("HEAD {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", target.host_str());
-            s.write_all(req.as_bytes()).await?;
-            s.flush().await?;
-            stage = "waiting for HTTP response from test target";
-            let mut head = [0u8; 12];
-            s.read_exact(&mut head).await?;
-            if !head.starts_with(b"HTTP/1.") {
-                bail!("not an HTTP response");
-            }
-            let status = std::str::from_utf8(&head[9..12]).ok().and_then(|c| c.parse().ok()).unwrap_or(0);
-            if !(200..300).contains(&status) {
-                bail!("probe returned HTTP {status} via {outbound}; redirect, authentication and error responses are not successful latency checks");
-            }
-            Ok(NodeTest { outbound, connect_ms, latency_ms: start.elapsed().as_millis() as u64, status })
-        };
-        let r = match tokio::time::timeout(timeout, attempt).await {
-            Ok(r) => r,
-            Err(_) => Err(anyhow!("timed out after {}ms while {stage}", timeout.as_millis())),
-        };
-        let health = HealthCheck::from_result(r.as_ref().map(|t| t.latency_ms).map_err(|e| anyhow!("{e:#}")));
+    /// `DIRECT_PROBE_SITES` are tested at once and the first to pass counts,
+    /// so DIRECT reads its real latency both where Apple's servers are near and where they are far.
+    pub async fn test_node(&self, name: &str, url: &str, timeout: Duration, source: crate::stats::node_tests::Source) -> Result<NodeTest> {
+        let r = if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, &DIRECT_PROBE_SITES, timeout).await } else { self.measure(name, url, timeout).await };
+        if let Err(e) = &r { if e.to_string().starts_with("no such node or group") { return r; } }
+        let health = HealthCheck::from_result(r.as_ref().map(|t| t.readings.clone()).map_err(|e| anyhow!("{e:#}")));
         if let Some(error) = &health.error { warn!("health check {name}: {error}"); }
-        if self.smart_node(name) { self.quality.lock().record(name, None, health.latency_ms); }
+        // Smart groups model real connections' first responses; a test's first response is the same figure.
+        if self.smart_node(name) { self.quality.lock().record(name, None, health.readings.as_ref().map(|r| r.first_response_ms)); }
+        let readings = health.readings.clone();
+        let history = self.test_history();
+        history.record(crate::stats::node_tests::Record {
+            time_ms: history.now_ms(),
+            node: name.to_string(),
+            identity: self.node_identity(name),
+            source,
+            test_url: r.as_ref().map_or(url, |t| t.url.as_str()).to_string(),
+            outbound: r.as_ref().ok().map(|t| t.outbound.clone()).or_else(|| self.resolve(name).ok()),
+            ok: readings.is_some(),
+            connect_ms: readings.as_ref().map(|r| r.connect_ms),
+            first_response_ms: readings.as_ref().map(|r| r.first_response_ms),
+            rtt_ms: readings.as_ref().and_then(|r| r.rtt_ms),
+            rtt_unavailable: readings.as_ref().and_then(|r| r.rtt_unavailable.clone()),
+            error: health.error.as_deref().map(short_health_error),
+        });
         self.latency.write().insert(name.to_string(), health);
         crate::live::policies_changed();
         r
     }
 
-    /// Time until the test URL's status line arrives, retaining the full failure chain.
-    pub(super) async fn probe(&self, option: &str, url: &str) -> HealthCheck {
-        // Groups and individual nodes must measure the same request, timeout and
-        // response validation. Keep the established REJECT diagnostic unchanged.
-        let result = self.test_node(option, url, PROBE_TIMEOUT).await.map(|t| t.latency_ms)
+    /// Races the DIRECT sites: the first to pass counts, round trip or not (the nearer site
+    /// answers first; waiting for one with a round trip would report a far site, or a blocked
+    /// one's full timeout). When all fail, the last failure.
+    pub(super) async fn measure_direct_sites(&self, name: &str, sites: &[&str], timeout: Duration) -> Result<NodeTest> {
+        let attempts = sites.iter().map(|site| Box::pin(self.measure(name, site, timeout)));
+        futures_util::future::select_ok(attempts).await.map(|(test, _)| test)
+    }
+
+    /// One test against `url`, recording nothing. The whole test, both requests, fits in `timeout`.
+    pub(super) async fn measure(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
+        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
+        if !self.outbounds.contains_key(name) && self.group(name).is_none() {
+            bail!("no such node or group {name:?}");
+        }
+        let start = tokio::time::Instant::now();
+        let deadline = start + timeout;
+        let elapsed = || start.elapsed().as_millis() as u64;
+        let mut stage = "connecting to node (DNS, TCP and proxy handshake)";
+        let first = async {
+            let (target, path) = parse_test_url(url)?;
+            let outbound = self.resolve(name)?;
+            let mut s = self.open_raw(&outbound, &target).await?.ok_or_else(|| anyhow!("rejected by {outbound}"))?;
+            let connect_ms = elapsed();
+            if url.starts_with("https://") {
+                stage = "establishing HTTPS to test target";
+                #[cfg(test)]
+                let trust_any = self.test_trust_probe_certificates.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(not(test))]
+                let trust_any = false;
+                let (connector, name) = crate::trojan::tls_client(&target.host_str(), None, trust_any)?;
+                s = Box::new(connector.connect(name, s).await.context("probe HTTPS handshake")?);
+            }
+            stage = "writing test request";
+            let host = target.host_str();
+            // HTTP/1.1 keeps the connection open unless either side says otherwise.
+            s.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).await?;
+            s.flush().await?;
+            stage = "waiting for HTTP response from test target";
+            let mut buffer = Vec::new();
+            let status = read_status_line(&mut s, &mut buffer).await?;
+            let first_response_ms = elapsed();
+            if !(200..300).contains(&status) {
+                bail!("probe returned HTTP {status} via {outbound}; redirect, authentication and error responses are not successful latency checks");
+            }
+            Ok((outbound, s, buffer, path, host, connect_ms, first_response_ms, status))
+        };
+        let (outbound, mut s, mut buffer, path, host, connect_ms, first_response_ms, status) = match tokio::time::timeout_at(deadline, first).await {
+            Ok(r) => r?,
+            Err(_) => bail!("timed out after {}ms while {stage}", timeout.as_millis()),
+        };
+        // The test has passed. The rest of the head and the second request get a budget of their
+        // own, short against the first response (a round trip takes less than the whole first
+        // request), so a server that holds the connection does not keep a group test waiting for
+        // the full timeout. Running out only means no round trip.
+        let budget = Duration::from_millis(first_response_ms.saturating_mul(2)).max(SECOND_REQUEST_FLOOR);
+        let second_deadline = deadline.min(tokio::time::Instant::now() + budget);
+        let second = async {
+            let head = response_head(&mut s, &mut buffer).await?;
+            if let Some(refusal) = reuse_refusal(&head) { return Err(refusal); }
+            let sent = tokio::time::Instant::now();
+            let closed = |e: std::io::Error| format!("the server closed the connection before a second request ({e})");
+            s.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.map_err(closed)?;
+            s.flush().await.map_err(closed)?;
+            let status = read_status_line(&mut s, &mut buffer).await.map_err(|e| {
+                if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) {
+                    "the server closed the connection instead of answering a second request".to_string()
+                } else { format!("the second request failed: {e:#}") }
+            })?;
+            let ms = sent.elapsed().as_millis() as u64;
+            if !(200..300).contains(&status) { return Err(format!("the second request was answered HTTP {status}")); }
+            Ok(ms)
+        };
+        let (rtt_ms, rtt_unavailable) = match tokio::time::timeout_at(second_deadline, second).await {
+            Ok(Ok(ms)) => (Some(ms), None),
+            Ok(Err(reason)) => (None, Some(reason)),
+            Err(_) => (None, Some(format!("the rest of the first response and a second one took longer than {}ms", (second_deadline - (start + Duration::from_millis(first_response_ms))).as_millis()))),
+        };
+        Ok(NodeTest { outbound, readings: Readings { connect_ms, first_response_ms, rtt_ms, rtt_unavailable }, status, url: url.to_string() })
+    }
+
+    /// One option's check, as groups run it: same request, timeout and validation as a node test.
+    pub(super) async fn probe(&self, option: &str, url: &str, source: crate::stats::node_tests::Source) -> HealthCheck {
+        // Keep the established REJECT diagnostic unchanged.
+        let result = self.test_node(option, url, PROBE_TIMEOUT, source).await.map(|t| t.readings)
             .map_err(|e| if e.to_string() == "rejected by REJECT" { anyhow!("rejected") } else { e });
         HealthCheck::from_result(result)
     }
 
     /// Probes every option of a group, updates an automatic group's selection, and
-    /// returns each option's latency and error, or `None` for no such group.
-    pub async fn check_group(self: &Arc<Self>, name: &str) -> Option<Vec<(String, HealthCheck)>> {
-        self.check_group_progress(name, 4, |_, _| {}).await
+    /// returns each option's readings and error, or `None` for no such group.
+    pub async fn check_group(self: &Arc<Self>, name: &str, source: crate::stats::node_tests::Source) -> Option<Vec<(String, HealthCheck)>> {
+        self.check_group_progress(name, 4, source, |_, _| {}).await
     }
 
     /// Manual checks use a bounded worker pool and publish each completed option
     /// immediately. Automatic selection is still evaluated from the full result set.
-    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, progress: F) -> Option<Vec<(String, HealthCheck)>>
+    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, source: crate::stats::node_tests::Source, progress: F) -> Option<Vec<(String, HealthCheck)>>
     where F: FnMut(&str, &HealthCheck) + Send {
-        self.check_group_inner(name, concurrency, progress, false).await
+        self.check_group_inner(name, concurrency, progress, source).await
     }
 
-    pub(super) async fn check_group_inner<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F, background: bool) -> Option<Vec<(String, HealthCheck)>>
+    pub(super) async fn check_group_inner<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F, source: crate::stats::node_tests::Source) -> Option<Vec<(String, HealthCheck)>>
     where F: FnMut(&str, &HealthCheck) + Send {
+        use crate::stats::node_tests::Source;
+        let background = matches!(source, Source::Background | Source::Script);
         let g = self.group(name).cloned()?;
         if matches!(g.kind, GroupKind::Relay | GroupKind::Subnet { .. }) {
-            let result = self.probe(name, &g.url).await;
+            let result = self.probe(name, &g.url, source).await;
             progress(name, &result);
             return Some(vec![(name.to_string(), result)]);
         }
@@ -142,9 +202,9 @@ impl Router {
                 let result = if background {
                     // JoinSet workers are separately polled tasks; they need the same
                     // cancellation barrier as their maintenance parent.
-                    me.maintenance.run(me.probe(&o, &url)).await
+                    me.maintenance.run(me.probe(&o, &url, source)).await
                         .unwrap_or_else(|| HealthCheck::from_result(Err(anyhow!("router retired"))))
-                } else { me.probe(&o, &url).await };
+                } else { me.probe(&o, &url, source).await };
                 (i, result)
             });
         }
@@ -168,27 +228,28 @@ impl Router {
         }
         crate::live::policies_changed();
         let current = self.selected.read()[name].clone();
+        // The reading the summary shows: what a url-test group compares, else the first response.
+        let mut shown = crate::config::LatencyMetric::FirstResponse;
         let pick = match g.kind {
-            GroupKind::UrlTest { tolerance_ms } => {
-                let best = g.options.iter().zip(&results).filter_map(|(o, r)| r.latency_ms.map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
-                let cur_ms = g.options.iter().position(|o| *o == current).and_then(|i| results[i].latency_ms);
-                match (best, cur_ms) {
-                    (Some((o, ms)), Some(cur)) if ms.saturating_add(tolerance_ms) < cur => Some(o.clone()),
-                    (Some((o, _)), None) => Some(o.clone()),
-                    _ => None,
-                }
+            GroupKind::UrlTest { tolerance_ms, metric } => {
+                shown = url_test_metric(metric, &results);
+                url_test_pick(&g.options, &results, &current, tolerance_ms, shown)
             }
             GroupKind::Smart { ref priorities } => self.quality.lock().candidates(&g.options, &current, None, priorities).first().cloned(),
-            GroupKind::Fallback => g.options.iter().zip(&results).find(|(_, r)| r.latency_ms.is_some()).map(|(o, _)| o.clone()),
+            GroupKind::Fallback => g.options.iter().zip(&results).find(|(_, r)| r.passed()).map(|(o, _)| o.clone()),
             _ => None,
         };
         let summary: Vec<String> = g
             .options
             .iter()
             .zip(&results)
-            .map(|(o, r)| format!("{o}={}", r.latency_ms.map_or_else(|| format!("fail({})", short_health_error(r.error.as_deref().unwrap_or("unknown error"))), |ms| format!("{ms}ms"))))
+            .map(|(o, r)| format!("{o}={}", match (&r.readings, r.reading(shown)) {
+                (None, _) => format!("fail({})", short_health_error(r.error.as_deref().unwrap_or("unknown error"))),
+                (Some(_), Some(ms)) => format!("{ms}ms"),
+                (Some(readings), None) => format!("{}ms first response, no round trip", readings.first_response_ms),
+            }))
             .collect();
-        info!("health check {name}: {}", summary.join(", "));
+        info!("health check {name} ({}): {}", shown.name(), summary.join(", "));
         if let Some(p) = pick.filter(|p| *p != current) {
             info!("group {name}: {current} -> {p}");
             self.selected.write().insert(name.to_string(), p);
@@ -370,7 +431,7 @@ impl Router {
                     let maintenance = router.maintenance.clone();
                     checked.insert(name.clone(), Instant::now()); running.insert(name.clone());
                     tasks.spawn(async move {
-                        maintenance.run(owner.check_group_inner(&name, 4, |_, _| {}, true)).await;
+                        maintenance.run(owner.check_group_inner(&name, 4, |_, _| {}, crate::stats::node_tests::Source::Background)).await;
                         name
                     });
                 }
@@ -380,3 +441,83 @@ impl Router {
         });
     }
 }
+
+/// The reading a url-test group compares this round: its own, unless fewer than half of the
+/// options that passed have it (a test target that does not keep connections open, or a round in
+/// which second requests ran out of time), then the first response for all. Readings are never
+/// mixed within one comparison.
+pub(super) fn url_test_metric(metric: crate::config::LatencyMetric, results: &[HealthCheck]) -> crate::config::LatencyMetric {
+    let passed = results.iter().filter(|r| r.passed()).count();
+    let comparable = results.iter().filter(|r| r.reading(metric).is_some()).count();
+    if comparable > 0 && comparable * 2 >= passed { metric } else { crate::config::LatencyMetric::FirstResponse }
+}
+
+/// The lowest reading wins, but the current option is kept unless the winner is better by more
+/// than `tolerance_ms` in that same reading. A current option that passed without this reading is
+/// kept too: one round without a round trip is no reason to leave it. Only a current option that
+/// failed (or is gone) gives way to the best compared one.
+pub(super) fn url_test_pick(options: &[String], results: &[HealthCheck], current: &str, tolerance_ms: u64, metric: crate::config::LatencyMetric) -> Option<String> {
+    let best = options.iter().zip(results).filter_map(|(o, r)| r.reading(metric).map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
+    let current = options.iter().position(|o| o == current).map(|i| &results[i]);
+    match (best, current) {
+        (Some((o, ms)), Some(cur)) => match cur.reading(metric) {
+            Some(cur_ms) if ms.saturating_add(tolerance_ms) < cur_ms => Some(o.clone()),
+            None if !cur.passed() => Some(o.clone()),
+            _ => None,
+        },
+        (Some((o, _)), None) => Some(o.clone()),
+        _ => None,
+    }
+}
+
+/// Reads until the status line is in `buffer` and returns its code. `buffer` keeps every byte
+/// read, the rest of the head included.
+async fn read_status_line(s: &mut BoxStream, buffer: &mut Vec<u8>) -> Result<u16> {
+    buffer.clear();
+    while buffer.len() < 12 {
+        let mut chunk = [0u8; 1024];
+        let n = s.read(&mut chunk).await?;
+        if n == 0 { return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()); }
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+    if !buffer.starts_with(b"HTTP/1.") { bail!("not an HTTP response"); }
+    Ok(std::str::from_utf8(&buffer[9..12]).ok().and_then(|c| c.parse().ok()).unwrap_or(0))
+}
+
+/// Reads the rest of a response head (a HEAD response has no body) and returns it. Bytes after
+/// the head would belong to no request and make the connection unusable for another.
+pub(super) async fn response_head(s: &mut BoxStream, buffer: &mut Vec<u8>) -> std::result::Result<String, String> {
+    const LIMIT: usize = 16 * 1024;
+    loop {
+        if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            if end + 4 != buffer.len() { return Err("the server sent more than the response head".into()); }
+            return Ok(String::from_utf8_lossy(&buffer[..end]).into_owned());
+        }
+        if buffer.len() > LIMIT { return Err("the response head is longer than 16 KiB".into()); }
+        let mut chunk = [0u8; 1024];
+        match s.read(&mut chunk).await {
+            Ok(0) => return Err("the server closed the connection after the first response".into()),
+            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+            Err(e) => return Err(format!("reading the first response failed ({e})")),
+        }
+    }
+}
+
+/// Why a connection cannot take a second request after this response head, if it cannot.
+pub(super) fn reuse_refusal(head: &str) -> Option<String> {
+    let connection: Vec<String> = head.lines().skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case("connection"))
+        .flat_map(|(_, value)| value.split(',').map(|v| v.trim().to_ascii_lowercase()).collect::<Vec<_>>())
+        .collect();
+    if connection.iter().any(|v| v == "close") {
+        return Some("the server closes the connection after each response (Connection: close)".into());
+    }
+    if head.starts_with("HTTP/1.0") && !connection.iter().any(|v| v == "keep-alive") {
+        return Some("the server answers HTTP/1.0 without keep-alive".into());
+    }
+    None
+}
+
+/// The least time the rest of the first response and the second request get after a first response.
+const SECOND_REQUEST_FLOOR: Duration = Duration::from_millis(500);

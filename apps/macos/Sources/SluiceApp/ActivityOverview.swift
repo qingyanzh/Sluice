@@ -24,6 +24,8 @@ extension Verdict {
     static func latency(_ milliseconds: Int?) -> (word: String?, verdict: Verdict)? {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: nil
+        // Passed without a figure: nothing to judge, no dot or colour (6.4).
+        case .noRoundTrip: nil
         case .good: (nil, .ok)
         case .ok: (nil, .attention)
         case .slow: (nil, .problem)

@@ -1,4 +1,5 @@
 import Foundation
+import SluiceMenuKit
 
 /// Open TCP connections and routed UDP flows; recent routing decisions use a separate ID namespace.
 struct ActiveConnection: Decodable, Identifiable, Equatable {
@@ -69,17 +70,57 @@ struct NodeTestResult: Decodable, Equatable {
     let node: String
     let outbound: String?
     let ok: Bool
+    /// Until the node took the request (`connect_ms`); not comparable across protocols.
     let connectMs: UInt64?
+    /// `latency_ms`: the first response, the one figure of cores before the three readings.
     let latencyMs: Int?
     let status: Int?
     let error: String?
     var testURL: String? = nil
+    var firstResponseMs: Int? = nil
+    /// The round trip of a second request on the same connection: the app's “延迟”.
+    var rttMs: Int? = nil
+    /// Why a passing test has no round trip, in the core's words.
+    var rttUnavailable: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case node, outbound, ok, status, error
         case connectMs = "connect_ms", latencyMs = "latency_ms"
         case testURL = "test_url"
+        case firstResponseMs = "first_response_ms", rttMs = "rtt_ms", rttUnavailable = "rtt_unavailable"
     }
+
+    /// Whether the core gave the three readings (2026-12-11 on); before, `latency_ms` was all.
+    private var hasReadings: Bool { firstResponseMs != nil || rttMs != nil || rttUnavailable != nil }
+
+    /// The latency the app shows for this test (`LatencyValue`), the one place it is derived:
+    /// the round trip; a pass without one is `noRoundTrip`, never the first response. An older
+    /// core's single figure stands as it is.
+    var shownLatency: Int {
+        guard ok else { return LatencyValue.failed }
+        guard hasReadings else { return latencyMs ?? LatencyValue.failed }
+        return Self.shown(ok: true, rtt: rttMs) ?? LatencyValue.failed
+    }
+
+    static func shown(ok: Bool?, rtt: Int?) -> Int? {
+        switch ok {
+        case nil: nil
+        case false?: LatencyValue.failed
+        case true?: rtt ?? LatencyValue.noRoundTrip
+        }
+    }
+}
+
+extension NodeTestResult {
+    /// A group test's answer for one option, as a test of that option.
+    init(_ option: GroupOption, testURL: String?) {
+        let passed = LatencyClassification(milliseconds: option.latencyMs).passed
+        self.init(node: option.name, outbound: nil, ok: passed, connectMs: option.connectMs.map { UInt64(max(0, $0)) },
+                  latencyMs: option.firstResponseMs ?? (passed ? option.latencyMs : nil), status: nil, error: option.error, testURL: testURL,
+                  firstResponseMs: option.firstResponseMs, rttMs: option.latencyMs.flatMap { $0 >= 0 ? $0 : nil },
+                  rttUnavailable: option.rttUnavailable)
+    }
+
 }
 
 struct GroupTestResult: Decodable {

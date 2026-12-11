@@ -27,7 +27,8 @@ struct PolicyRow: Identifiable {
     /// Measured fastest first, then not measured, then failed (as the nodes table).
     var latencyKey: Int {
         guard let latency else { return 1_000_000 }
-        return latency < 0 ? 2_000_000 : latency
+        // Passed without a round trip: after every figure, before the untested and the failures.
+        return latency == LatencyValue.noRoundTrip ? 999_999 : latency < 0 ? 2_000_000 : latency
     }
     static func groupID(_ name: String) -> String { "g:" + name }
 }
@@ -1093,6 +1094,10 @@ private struct PolicyGroupInspector: View {
                     // The chosen node's latest reading, the row both node inspectors use.
                     LatencyReadingRow(reading: reading)
                 }
+                if let basis = facts.selectionBasis {
+                    LabeledContent("选路依据", value: basis)
+                        .appHelp(L("最低延迟组按这个读数比较成员，差值不超过容差时不切换"))
+                }
             }
             PolicyGroupMembersSection(facts: facts)
             Section("用途") {
@@ -1163,6 +1168,7 @@ private struct PolicyMemberInspector: View {
                 // A failed test says why, in the test's own terms (the nodes page's row); the
                 // rest of the test is on the nodes page.
                 NodeFailureReasonRow(reference: node.reference)
+                NodeRoundTripReasonRow(reference: node.reference)
             }
             NodePolicyGroupsSection(reference: node.reference)
             Section {

@@ -105,8 +105,7 @@ extension Core {
                     // Options a progress frame has not published yet; never over a newer
                     // individual retest of an option already published.
                     for option in result.results where self.groupPendingOptions[group]?.contains(option.name) == true {
-                        self.recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs != nil && option.latencyMs != -1,
-                                                             connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: result.testURL), for: option.name)
+                        self.recordMeasurement(NodeTestResult(option, testURL: result.testURL), for: option.name)
                     }
                     self.updateGroups(self.groups.map { current in
                         current.updated(selected: current.group == result.tested ? result.selected : current.selected)
@@ -145,8 +144,7 @@ extension Core {
 
     private func receiveGroupProgress(_ option: GroupOption, url: String?, group: String) {
         guard groupPendingOptions[group]?.contains(option.name) == true else { return }
-        recordMeasurement(NodeTestResult(node: option.name, outbound: nil, ok: option.latencyMs.map { $0 >= 0 } ?? false,
-                                         connectMs: nil, latencyMs: option.latencyMs, status: nil, error: option.error, testURL: url), for: option.name)
+        recordMeasurement(NodeTestResult(option, testURL: url), for: option.name)
         groupPendingOptions[group]?.remove(option.name)
         latencyRevision += 1
         updateGroups(groups, preferTestResults: true)
@@ -320,7 +318,7 @@ extension Core {
                         tasks.addTask {
                             do {
                                 let result: NodeTestResult
-                                if let liveAPI { result = try await liveAPI.test(node: name, url: urls[name]) }
+                                if let liveAPI { result = try await liveAPI.test(node: name, url: urls[name], source: userStarted ? .manual : .background) }
                                 else if let binary { result = try await probe(binary, path, name, urls[name]) }
                                 else { throw APIError(message: "找不到内核") }
                                 return (name, result)
@@ -345,14 +343,18 @@ extension Core {
     func recordMeasurement(_ result: NodeTestResult, for reference: String, at date: Date = Date()) {
         nodeTests[reference] = result
         automaticMeasuredAt[reference] = date
-        nodeLatencies[reference] = result.ok ? (result.latencyMs ?? -1) : -1
+        nodeLatencies[reference] = result.shownLatency
     }
 
     func measuredOption(_ option: GroupOption) -> GroupOption {
         let error: String?
         if let measurement = nodeTests[option.name] { error = measurement.error }
         else { error = option.error }
-        return GroupOption(name: option.name, latencyMs: nodeLatencies[option.name] ?? option.latencyMs, error: error)
+        let test = nodeTests[option.name]
+        return GroupOption(name: option.name, latencyMs: nodeLatencies[option.name] ?? option.latencyMs, error: error,
+                           connectMs: test?.connectMs.map { Int(clamping: $0) } ?? option.connectMs,
+                           firstResponseMs: test?.firstResponseMs ?? option.firstResponseMs,
+                           rttUnavailable: test.map(\.rttUnavailable) ?? option.rttUnavailable)
     }
 
     func updateCatalogMeasurements() {
@@ -468,7 +470,7 @@ extension Core {
             if entry.warning == nil { succeeded = true }
             tests[entry.node] = result
             measuredAt[entry.node] = entry.date
-            latencies[entry.node] = result.ok ? (result.latencyMs ?? -1) : -1
+            latencies[entry.node] = result.shownLatency
         }
         if measured {
             latencyRevision += 1

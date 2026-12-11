@@ -217,6 +217,13 @@
         ],
         [
           "async",
+          "mine",
+          ".task(id: \"\\(exit.node)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await quality.load(exit.node, core: core) }",
+          1,
+          "d00534b067f2a273d930724f6aff2e557e8034356017ca6045d6764d6c47b0b2"
+        ],
+        [
+          "async",
           "withoutFlag",
           ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
           1,
@@ -810,7 +817,7 @@
           "scheduleAutomaticLatencyTests",
           "automaticLatencyTask = Task {",
           1,
-          "1d75e71eb39d52b31ea7d1b58063f1740b6a88edf3cc29ad38c6f6affa5b40ef"
+          "834fbbbe609ba4921715b1ecf76a6ecbeb1c663fee4aa98b79281561f127417a"
         ],
         [
           "async",
@@ -831,7 +838,7 @@
           "test",
           "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "ad46f2f18b80d51063bc9d759b7e1c955e6297abe70fdac31f0484e5b068778b"
+          "22cb51dd98c50243c24d9c25b7cbfd104074849ef1461bfdfc8dad015dd371d4"
         ]
       ]
     },
@@ -2531,6 +2538,13 @@
         ],
         [
           "async",
+          "sources",
+          ".task(id: \"\\(node.reference)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await history.load(node.reference, core: core) }",
+          1,
+          "d4f0f2eccd72b50b48477a9fad98905f952a4081a15bfb5464b04f7a19518e0c"
+        ],
+        [
+          "async",
           "toolbarItems",
           ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
           1,
@@ -2644,19 +2658,6 @@
           "Task {",
           1,
           "a2441e60eb286fc14abcd732dcd9082042023aedd9d1a1b1b780a79f56afd461"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/NodeQuality.swift": {
-      "owner": "NodeQuality",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "callback",
-          "scheduleSave",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in",
-          1,
-          "da9c911854a9a672cdc51fad39918b5abbe18fc21833b582f53fc812d4d58ef9"
         ]
       ]
     },
@@ -4376,6 +4377,13 @@
         ],
         [
           "async",
+          "node_history_json",
+          "let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;",
+          1,
+          "65974b58da36350c8cfd6adaf447832bff1036cef94af5701891ae818e7881b5"
+        ],
+        [
+          "async",
           "serve_listener",
           "tokio::spawn(async move {",
           1,
@@ -4681,6 +4689,13 @@
           "tasks.spawn(inbound::serve(\"SOCKS5\", addr, handle.clone(), inbound::Protocol::Socks5));",
           1,
           "93044083d821209cd434e0067fa9558883014aa27f00a1a0f12ddfac364c0825"
+        ],
+        [
+          "async",
+          "run",
+          "tokio::task::spawn_blocking(move || history.flush()).await?;",
+          3,
+          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
         ],
         [
           "async",
@@ -5087,14 +5102,14 @@
           "check_group_inner",
           "set.spawn(async move {",
           1,
-          "79620b0d94c8385a6b87e45e8ee8da1037b8b381c9ccfb22a00e8e3d363abefc"
+          "b88bb9f7d4928162686521c882f90e42ebe805637079653ddaefa88568e6431c"
         ],
         [
           "async",
           "drop",
           "runtime.spawn(async move {",
           1,
-          "19c483eb80abe6a23e3104f13ff176ddd5f3cf615a141a042158763f2f9a76da"
+          "3330757ca4312dd4d07d302bd837fe387448f74ee03a40e61729baba53969cd7"
         ],
         [
           "async",
@@ -5150,14 +5165,14 @@
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "eb3fd7de6b0d3557dfe00f32ab5c306b2f1d993f2f9671623c08304b5d39e4a1"
+          "ffff5d22b89938feaefb1704587093083e81e4d0fe134e98d1daf5e10f2d1fdd"
         ],
         [
           "async",
           "spawn_health_checks",
           "tasks.spawn(async move {",
           1,
-          "d143ad763bc7f39793e64f68b2fb6146740055fb37e0a9e24883af29c1f42bff"
+          "9d39593da18feb040ea04d3cb5f1865ad030250b227d7cc90944d732f45cf0e4"
         ]
       ]
     },

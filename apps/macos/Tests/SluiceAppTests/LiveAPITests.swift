@@ -214,7 +214,8 @@ private final class LiveAPIStub: URLProtocol {
         case ("GET", "/v1/connections/active"): body = "[]"
         case ("DELETE", "/v1/connections/71"): body = #"{"closed":1,"id":71}"#
         case ("DELETE", "/v1/connections"): body = #"{"closed":3}"#
-        case ("POST", "/v1/policies/Auto/test"):
+        // Both the plain test and the stream (which an older core answers with plain JSON) say a person asked.
+        case ("POST", "/v1/policies/Auto/test") where url.query?.contains("source=manual") == true:
             body = #"{"tested":"Auto","selected":"HK","results":[{"name":"HK","latency_ms":20}]}"#
         case ("GET", "/v1/global"): body = #"{"selected":"HK 东京/#%+?","options":["DIRECT","HK 东京/#%+?"]}"#
         case ("POST", "/v1/global"):
@@ -235,8 +236,13 @@ private final class LiveAPIStub: URLProtocol {
             guard request.httpMethod == "POST", encoded == "/v1/nodes/HK%20%E4%B8%9C%E4%BA%AC%2F%23%25%2B%3F/test" else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
             }
-            if let query = url.query, !query.isEmpty {
-                guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value == "https://example.invalid/check?a=1&b=中文#fragment" else {
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            // A person's test says so, for the core's record of it.
+            guard items.first(where: { $0.name == "source" })?.value == "manual" else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+            }
+            if let test = items.first(where: { $0.name == "url" }) {
+                guard test.value == "https://example.invalid/check?a=1&b=中文#fragment" else {
                     client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
                 }
             }

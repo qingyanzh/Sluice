@@ -1,5 +1,5 @@
 # Sluice 智能配置模板（其他地区）。由 scripts/templates.py 生成，不要直接修改。
-# sluice-template-version: 2026120201
+# sluice-template-version: 2026121101
 # sluice-template-min-app: 2.1.9
 # sluice-template-renames: Telegram=社交, 社交媒体=社交
 # 分组按出口要求划分：默认出口；AI与TikTok（避开中国大陆与香港地址，按网站固定出口）；流媒体（按地区）；社交（含 Telegram 地址段）；回国（中国网站默认直连，可改走中国节点）；广告拦截（默认不拦截）。
@@ -17,7 +17,7 @@ x-other: &other "(?i)(^(?!.*(香港|港深|深港|🇭🇰|(?<![a-z])hk(?![a-z])
 x-not-default: &not-default "(?i)((?:中国(?!香港|台湾|澳门)|大陆|回国|🇨🇳|(?<![a-z])cn(?![a-z0-9]))|(?:高倍|(?<![\\d.])(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?\\s*(?:x|×|倍)|(?:x|×)\\s*(?:[2-9]|[1-9]\\d+)(?:\\.\\d+)?(?![\\d.])))"
 x-exclude-ai: &exclude-ai "(?i)((?:中国(?!香港|台湾|澳门)|大陆|回国|🇨🇳|(?<![a-z])cn(?![a-z0-9]))|(?:香港|港深|深港|🇭🇰|(?<![a-z])hk(?![a-z])|hong ?kong))"
 x-exclude-tiktok: &exclude-tiktok "(?i)((?:中国(?!香港|台湾|澳门)|大陆|回国|🇨🇳|(?<![a-z])cn(?![a-z0-9]))|(?:香港|港深|深港|🇭🇰|(?<![a-z])hk(?![a-z])|hong ?kong))"
-x-auto: &auto {type: url-test, include-all-providers: true, url: "https://www.gstatic.com/generate_204", interval: 300, tolerance: 100}
+x-auto: &auto {type: url-test, include-all-providers: true, url: "https://www.gstatic.com/generate_204", interval: 300, tolerance: 100, latency-metric: rtt}
 
 proxy-groups:
   - {name: 默认出口, type: select, proxies: [自动选择, 香港, 台湾, 日本, 新加坡, 美国, 韩国, 其他地区, 全部节点, DIRECT]}
