@@ -51,6 +51,13 @@ struct StructuredConfig {
 
     struct Group: Equatable {
         static let strategyTypes = ["select", "url-test", "fallback", "load-balance", "smart", "subnet"]
+        /// What the core uses when the line leaves a value out (`src/config.rs`:
+        /// `num("interval", 600)`, `num("tolerance", 100)`); the editor's hints show these.
+        /// `NodeRecordsTests` reads the core's source to keep them the same. The test URL is
+        /// not copied here: the app holds no probe address of its own (the core owns network
+        /// checks, `NetworkVerdictOwnerTests`); its hint says the core's default is used.
+        static let defaultInterval = 600
+        static let defaultTolerance = 100
         // relay remains an internal wire representation of a reusable chain node
         static let types = strategyTypes + ["relay"]
         var name = ""
@@ -140,7 +147,7 @@ struct StructuredConfig {
                 if referencedPolicies.contains(name) { return "网络环境策略不能引用自身" }
             }
             if type.lowercased() == "smart" {
-                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return "智能策略仅支持实际代理节点，请移除直连或拒绝出口" }
+                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return L("智能策略只能包含代理节点，直连和拒绝要移除") }
                 if let priority = parameter("policy-priority"), !priority.isEmpty {
                     for item in priority.split(separator: ";", omittingEmptySubsequences: false) {
                         guard let colon = item.lastIndex(of: ":"), colon != item.startIndex,

@@ -1,0 +1,66 @@
+import XCTest
+@testable import SluiceApp
+
+/// The one node lookup every page uses (`Core.nodeRecords`): a group's member or a connection's
+/// exit is found whether it is a subscription's node, the profile's own or the node library's.
+final class NodeRecordsTests: XCTestCase {
+    @MainActor func testEveryKindOfNodeIsFoundByTheNameItIsWrittenWith() {
+        let subscription = SubscriptionNode(id: "@机场/香港%2001", name: "香港 01", source: "机场", kind: "ss", server: "hk.example", port: 443)
+        let profile = """
+        [Proxy]
+        Relay X = socks5, 127.0.0.1, 1083
+        香港 01 = http, local.example, 8080
+        """
+        let library = """
+        [Proxy]
+        Home = trojan, home.example, 443, password=p
+        """
+        let records = Core.nodeRecords(subscription: [subscription], profile: profile, library: library)
+        XCTAssertEqual(records["@机场/香港%2001"]?.endpoint, records["香港 01"]?.endpoint, "a subscription node by its reference and its name")
+        XCTAssertEqual(records["香港 01"]?.endpoint.contains("hk.example"), true, "the subscription's node wins a name it shares with a local one")
+        XCTAssertEqual(records["Relay X"]?.endpoint.contains("127.0.0.1"), true, "the profile's own node, with its server")
+        XCTAssertEqual(records["Home"]?.inLibrary, true, "the node library's")
+        XCTAssertNil(records["Nothing"])
+    }
+
+    /// A group meant to take nodes from a source or by a filter but left with none: the core
+    /// gives it REJECT alone and says nothing, so the policy page says what is wrong.
+    func testAGroupLeftWithNothingSaysWhy() throws {
+        let profile = """
+        [Proxy Group]
+        失效订阅 = select, use=Delta
+        法国 = select, use=Alpha, node-filter="法国"
+        拒绝 = select, REJECT
+        香港 = select, use=Alpha
+        """
+        let definitions = Dictionary(StructuredConfig(profile).groups.map { ($0.value.name, $0.value) }, uniquingKeysWith: { a, _ in a })
+        let statuses = try JSONDecoder().decode([SubscriptionStatus].self, from: Data(#"""
+        [{"group":"Delta","url":"http://x","last_error":"download failed","node_count":0},
+         {"group":"Alpha","url":"http://y","node_count":60}]
+        """#.utf8))
+        func group(_ name: String, _ options: [String]) -> PolicyGroup {
+            PolicyGroup(group: name, type: "select", selected: options[0], options: options.map { GroupOption(name: $0, latencyMs: nil) })
+        }
+        XCTAssertEqual(group("失效订阅", ["REJECT"]).problem(definition: definitions["失效订阅"], subscriptions: statuses)?.title, "订阅更新失败")
+        XCTAssertEqual(group("法国", ["REJECT"]).problem(definition: definitions["法国"], subscriptions: statuses)?.title, "没有可用节点")
+        XCTAssertNil(group("拒绝", ["REJECT"]).problem(definition: definitions["拒绝"], subscriptions: statuses), "REJECT on purpose is no problem")
+        XCTAssertNil(group("香港", ["香港 01", "香港 02"]).problem(definition: definitions["香港"], subscriptions: statuses))
+    }
+
+    /// The editor's hints are the core's own defaults (it said 50 ms while the core used 100 ms).
+    func testTheEditorsHintsAreTheCoresDefaults() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../src/config.rs").standardizedFileURL, encoding: .utf8)
+        XCTAssertTrue(source.contains("num(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
+        XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
+    }
+
+    /// REJECT carries no reading (neither 未测试 nor 超时); DIRECT shows its real result.
+    func testRejectHasNoReadingAndDirectKeepsItsOwn() {
+        XCTAssertNil(PolicyRows.latency(of: "REJECT", measured: -1, groups: [:], known: [:]))
+        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", measured: 12, groups: [:], known: [:]), 12)
+        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", measured: -1, groups: [:], known: [:]), -1)
+        XCTAssertFalse(PolicyRows.isMeasurable("REJECT"))
+        XCTAssertTrue(PolicyRows.isMeasurable("DIRECT"))
+    }
+}

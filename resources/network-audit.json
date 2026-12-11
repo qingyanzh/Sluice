@@ -217,13 +217,6 @@
         ],
         [
           "async",
-          "guardSection",
-          ".task(id: exit.node) { manual = node == nil ? Self.manualNode(exit.node, core: core) : nil }",
-          1,
-          "a8f821816a22779ed47b98c691dd420a1e691455888ed5efeaf3ceacac7d3fdf"
-        ],
-        [
-          "async",
           "withoutFlag",
           ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
           1,
@@ -817,7 +810,7 @@
           "scheduleAutomaticLatencyTests",
           "automaticLatencyTask = Task {",
           1,
-          "661a17cf95a8bdc9083453cd10af23a0e87651510df9c0c95150cd2339548942"
+          "1d75e71eb39d52b31ea7d1b58063f1740b6a88edf3cc29ad38c6f6affa5b40ef"
         ],
         [
           "async",
@@ -2759,6 +2752,13 @@
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
           1,
           "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
+          "callback",
+          "matches",
+          "DispatchQueue.main.async { currentWidth = width; refit() }",
+          1,
+          "5e1e924db5e4033fdf6671e946b425b611efcbe87b6f77e1504d22d3fa33d851"
         ],
         [
           "callback",

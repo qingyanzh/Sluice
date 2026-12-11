@@ -13,6 +13,9 @@ struct GroupConfigSheet: View {
     var sourceNames: [String] = []
     var chainNames: Set<String> = []
     var loadCatalog: (() async throws -> SubscriptionCatalog)? = nil
+    /// How a catalog failure is worded (`Core.catalogFailureText` from the page); the editor
+    /// needs nothing else of Core.
+    var failureText: (String) -> String = { NoticeCatalog.explain($0).title }
     /// Kept for callers; the editor only edits the group itself.
     var usage: Binding<PolicyGroupUse>? = nil
     var submitTitle: String? = nil
@@ -21,6 +24,22 @@ struct GroupConfigSheet: View {
 
     @State private var nodes: [SubscriptionNode] = []
     @State private var localGroups: Set<String> = []
+    /// The name the group had when the editor opened (nil for a new one): keeping it is no clash.
+    @State private var originalName: String?
+
+    /// What is wrong with the name as typed, said under the field while typing (9.3), not after
+    /// 保存. The save checks the whole profile again; this is what the editor already knows.
+    private var nameProblem: String? {
+        let name = StructuredConfig.trim(group.name)
+        if name.isEmpty { return nil }
+        if name.contains(where: { $0.isNewline || ",=".contains($0) }) || ["#", ";", "//", "["].contains(where: name.hasPrefix) {
+            return L("名称不能包含逗号、等号，也不能以 #、;、//、[ 开头")
+        }
+        if name != originalName, Set(policies).union(sourceNames).union(localGroups).union(chains).contains(name) {
+            return L("已有同名的策略组、节点或订阅")
+        }
+        return nil
+    }
     @State private var catalogSources: [String] = []
     @State private var catalogChains: Set<String> = []
     private var availableSources: [String] { Array(Set(sourceNames + catalogSources)).sorted() }
@@ -94,6 +113,7 @@ struct GroupConfigSheet: View {
         .onChange(of: source) { nodeSelection = [] }
         .onChange(of: search) { nodeSelection.formIntersection(visibleCandidates.map(\.id)) }
         .task { await refreshNodes() }
+        .onAppear { originalName = isNew ? nil : StructuredConfig.trim(group.name) }
     }
 
     // MARK: Header
@@ -103,33 +123,45 @@ struct GroupConfigSheet: View {
             // What the chosen type does, and when to pick it, under the title.
             SheetHeader(icon: "square.stack.3d.up", title: title,
                         detail: Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased()), trailing: summary)
-            HStack(alignment: .bottom, spacing: 12) {
-                SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name).frame(width: 260)
+            // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    SheetField(label: "名称", prompt: "例如 Proxy", text: $group.name)
+                    // The line is always there, so a message does not move what is below.
+                    Text(verbatim: nameProblem ?? " ").font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1)
+                        .accessibilityHidden(nameProblem == nil)
+                }
+                .frame(width: 260)
                 SheetPicker(label: "类型", selection: Binding(get: { group.isSubnet ? "subnet" : group.type.lowercased() }, set: { changeType($0) }),
                             choices: Self.typeChoices)
                     .frame(width: 220)
                 Spacer(minLength: 0)
             }
-            if group.isAutomatic {
-                HStack(alignment: .bottom, spacing: 12) {
-                    SheetField(label: "测速地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)
-                    SheetField(label: "间隔（秒）", prompt: "600", text: $group.interval).frame(width: 120)
-                    if group.type.lowercased() == "url-test" {
-                        SheetField(label: "容差（毫秒）", prompt: "50", text: Binding(get: { group.parameter("tolerance") ?? "" },
-                                                                                  set: { group.setTolerance($0) })).frame(width: 120)
-                    }
-                }
-                .transition(.reveal)
-            }
-            if group.type.lowercased() == "smart" {
-                SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
-                    get: { group.parameter("policy-priority") ?? "" },
-                    set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
-                Text("根据连接质量、失败记录和目标站点历史自动选择实际代理节点，优先级使用正数，较小值更优，支持正则匹配")
-                    .font(DS.footnote).foregroundStyle(DS.ink2)
-            }
+            // Only the types that have parameters show them (a slot kept for all left an empty
+            // band under the commonest type, 手动选择).
+            if group.isAutomatic { automaticParameters }
+            if group.type.lowercased() == "smart" { smartParameters }
         }
-        .animation(DS.spring, value: group.isAutomatic)
+    }
+
+    private var automaticParameters: some View {
+        HStack(alignment: .top, spacing: 12) {
+            // The hints are what the core uses when the field is left empty.
+            SheetField(label: "测速地址", prompt: "留空使用内核默认地址", text: $group.url)
+            SheetField(label: "间隔（秒）", prompt: String(StructuredConfig.Group.defaultInterval), text: $group.interval).frame(width: 120)
+            SheetField(label: "容差（毫秒）", prompt: String(StructuredConfig.Group.defaultTolerance), text: Binding(get: { group.parameter("tolerance") ?? "" },
+                                                                                      set: { group.setTolerance($0) })).frame(width: 120)
+                .opacity(group.type.lowercased() == "url-test" ? 1 : 0).disabled(group.type.lowercased() != "url-test")
+        }
+    }
+
+    private var smartParameters: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SheetField(label: "策略优先级（可选）", prompt: "HK:0.9;JP:1.2", text: Binding(
+                get: { group.parameter("policy-priority") ?? "" },
+                set: { group.setParameter("policy-priority", to: $0.isEmpty ? "" : "\"\($0)\"") }))
+            Text("优先级用正数，较小的更优，可用正则匹配节点名").font(DS.footnote).foregroundStyle(DS.ink2)
+        }
     }
 
     private var summary: String {
@@ -284,7 +316,9 @@ struct GroupConfigSheet: View {
             if loadingNodes { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
             if let nodesError {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(nodesError).font(DS.body).foregroundStyle(Verdict.attention.color).lineLimit(2)
+                    // In the catalog's own words (8.1); the core's text on hover.
+                    Text(verbatim: Localization.sentence(failureText(nodesError))).font(DS.body).foregroundStyle(Verdict.attention.color).lineLimit(2)
+                        .appHelp(nodesError)
                     Spacer()
                     Button("重试") { Task { await refreshNodes() } }.inlineLink()
                 }
@@ -350,7 +384,8 @@ struct GroupConfigSheet: View {
             .listStyle(.plain)
             .overlay {
                 if visible.isEmpty && !loadingNodes {
-                    Text(search.isEmpty ? "此来源没有可用节点" : "没有匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
+                    // The glossary's empty-list form (第 8 节: “暂无…”).
+                    Text(search.isEmpty ? "这个来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -532,15 +567,16 @@ struct GroupConfigSheet: View {
     }
 
     private func submit() {
+        if let nameProblem { error = nameProblem; return }
         var group = group
         group.name = StructuredConfig.trim(group.name)
         if group.isSubnet { group.type = "subnet" }
         guard !group.name.isEmpty, !group.name.contains(where: { $0.isNewline || ",=\r\n".contains($0) }),
               !["#", ";", "//", "["].contains(where: group.name.hasPrefix) else {
-            error = "请填写有效名称，不能包含逗号或等号"; return
+            error = L("名称不能为空，也不能包含逗号或等号"); return
         }
         guard StructuredConfig.Group.strategyTypes.contains(group.type.lowercased()) else {
-            error = "请选择有效的策略组类型，链路节点请在首页或节点页管理"; return
+            error = L("这个类型不能用于策略组；链路节点在节点页管理"); return
         }
         guard group.isSubnet || !group.members.isEmpty || !group.sources.isEmpty else {
             error = "至少添加一个成员或订阅"; return
@@ -553,7 +589,7 @@ struct GroupConfigSheet: View {
         if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差需要填写非负整数毫秒"; return }
         if let failure = group.strategyValidationError { error = failure; return }
         if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
-            error = "智能策略仅支持实际代理节点，请移除策略组或链路节点"; return
+            error = L("智能策略只能包含代理节点，策略组和链路节点要移除"); return
         }
         if !group.nodeFilter.isEmpty, (try? NSRegularExpression(pattern: group.nodeFilter)) == nil {
             error = "节点过滤不是有效的正则表达式"; return
@@ -600,3 +636,4 @@ extension StructuredConfig.Group {
         if !value.isEmpty { parameters.append("tolerance=\(value)") }
     }
 }
+

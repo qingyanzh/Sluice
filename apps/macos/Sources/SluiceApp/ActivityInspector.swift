@@ -287,8 +287,8 @@ struct ExitInspector: View {
     @ObservedObject private var quality = NodeQualityHistory.shared
     @State private var lookups = ExitLookups.shared
     @State private var groupRules: [RuleRow] = []
-    /// A hand-added node (the profile's [Proxy] or the node library), which the catalog does not list.
-    @State private var manual: NodeRecord?
+    /// A hand-added node (the profile's [Proxy] or the node library), from Core's one lookup.
+    private var manual: NodeRecord? { node == nil ? core.nodeRecords[exit.node] : nil }
     let exit: ExitFlowModel.Exit
     let model: ExitFlowModel
     let connections: [ActiveConnection]
@@ -355,21 +355,6 @@ struct ExitInspector: View {
                 InspectorFigure(label: L("连接数"), value: DisplayFormat.count(mine.count))
             }
         }
-    }
-
-    /// The hand-added node by its name: the profile's [Proxy] first, then the node library.
-    static func manualNode(_ name: String, core: Core) -> NodeRecord? {
-        func named(_ line: String) -> Bool {
-            line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } == name
-        }
-        if let text = try? String(contentsOfFile: core.configPath, encoding: .utf8),
-           let line = ConfigText.lines(of: "Proxy", in: text).first(where: named) {
-            return NodeRecord(line: line, id: "Proxy:" + name, section: "Proxy")
-        }
-        guard let node = NodeLibrary.contents(of: core.nodeLibrary.read()).nodes.first(where: { $0.name == name }) else { return nil }
-        var record = NodeRecord(line: node.line, id: "Library:" + name, section: "Proxy")
-        record.inLibrary = true
-        return record
     }
 
     /// A node's name without the flag it starts with ("🇺🇸 美国 02" → "美国 02").
@@ -470,7 +455,6 @@ struct ExitInspector: View {
                 Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink3)
             }
         }
-        .task(id: exit.node) { manual = node == nil ? Self.manualNode(exit.node, core: core) : nil }
     }
 
     @ViewBuilder private func groupSection(_ group: PolicyGroup) -> some View {

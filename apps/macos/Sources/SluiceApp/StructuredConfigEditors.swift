@@ -48,12 +48,13 @@ struct StructuredConfigEditors: View {
             GroupConfigSheet(group: request.group, isNew: request.line == nil, policies: document.policies,
                              sourceNames: StructuredConfig(request.snapshot).subscriptionNames,
                              chainNames: Set(StructuredConfig(request.snapshot).chainNodes.map { $0.value.name }),
-                             loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) }) { group in
+                             loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) },
+                             failureText: core.catalogFailureText) { group in
                 guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
                 guard !document.groups.contains(where: { $0.id != request.line && $0.value.name == group.name }),
                       !document.policies.filter({ !document.groups.map { $0.value.name }.contains($0) }).contains(group.name),
                       !ConfigText.lines(of: "Subscription", in: text).contains(where: { $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == group.name })
-                else { return "这个名称已被使用，请选择其他名称" }
+                else { return L("已有同名的策略组、节点或订阅") }
                 mutate { $0.setGroup(group, at: request.line) }
                 return nil
             }
@@ -118,7 +119,7 @@ struct StructuredConfigEditors: View {
     }
 
     private var groupTable: some View {
-        editorTable(headers: ["名称", "类型", "成员 / 自动测试"], weights: [0.18, 0.22, 0.60],
+        editorTable(headers: ["名称", "类型", "成员 / 自动测速"], weights: [0.18, 0.22, 0.60],
                     rows: document.strategyGroups.map { item in
                         let group = item.value
                         var detail = group.isSubnet ? "默认：\(group.defaultPolicy) · \(group.networkMappings.count) 个有序条件" : Self.memberPreview(group.members)

@@ -1460,6 +1460,9 @@ struct NodeInspector: View {
                         }
                         Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
                     }
+                    // Testing again: the last reading stays, dimmed, as in the table (6.4).
+                    .latencyRefreshing(reading)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
                 }
                 // Only once there is a day's record of tests (an empty row says nothing).
                 if let availability = NodeQualityHistory.shared.ledger.summary(node.reference, hours: 24, now: Date()).availability {
