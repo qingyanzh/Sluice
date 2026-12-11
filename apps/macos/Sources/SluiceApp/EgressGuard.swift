@@ -74,7 +74,7 @@ struct EgressGuardSettings: Equatable {
                 return L("守护字段不能包含双引号或换行")
             }
             if name.isEmpty || ["#", ";", "//", "["].contains(where: name.hasPrefix) || name.contains(where: { ",=".contains($0) }) {
-                return L("请填写有效的守护名称")
+                return L("守护名称无效")
             }
             return nil
         }
@@ -659,7 +659,7 @@ struct DualStackExit: Equatable {
         seen.map { L("\(subscriptionNodeLabel(node)) 以 \($0) 出站") } ?? L("\(subscriptionNodeLabel(node)) 出站 IP 版本不固定")
     }
     var detail: String {
-        L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用了 \(ips.joined(separator: "、"))，不在允许的出口内，请求已拦截。本机地址未暴露。")
+        L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用 \(ips.joined(separator: "、"))，不在允许的出口内，请求已拦截。本机地址未暴露")
     }
     /// The address to allow instead, as a range: the exit it used in the other family.
     var other: String? { (seen == "IPv6" ? v6.first.map { "\($0)/128" } : seen == "IPv4" ? v4.first.map { "\($0)/32" } : nil) }
@@ -1040,7 +1040,7 @@ extension Core {
                     s.entries[i].domains.append(host.lowercased())
                 }
             case .guardApp(let path, let name):
-                guard let id = GuardableApp.bundleID(forExecutable: path) else { fail(L("加入出口守护"), message: L("没有找到这个进程所属的应用")); return }
+                guard let id = GuardableApp.bundleID(forExecutable: path) else { fail(L("加入出口守护"), message: L("未找到此进程所属的应用")); return }
                 error = await updateGuard { s in
                     guard let i = s.entries.firstIndex(where: { $0.name == name }), !s.entries[i].apps.contains(id) else { return }
                     s.entries[i].apps.append(id)
@@ -1072,7 +1072,7 @@ extension Core {
     }
 
     func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
-        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后重试") }
         let original = readConfig()
         var settings = EgressGuardSettings(original)
         change(&settings)
@@ -1107,20 +1107,20 @@ extension Core {
             report(NoticeCatalog.guardLockdown(L("检测到泄漏，已开启增强模式"), who: who))
             if let error = await setEnhancedMode(true) {
                 // The failed switch has already held traffic back with the kill switch if it could.
-                let title = state.killSwitchOn ? L("增强模式未开启，断网保护已阻止直连") : L("增强模式未开启，泄漏无法阻止")
+                let title = state.killSwitchOn ? L("增强模式未开启，断网保护已阻止直连") : L("增强模式未开启，无法阻止泄漏")
                 report(NoticeCatalog.guardLockdown(title, who: who, raw: error))
                 return
             }
         }
         if networkExtensionUsed {
             // The system tunnel's includeAllNetworks should have kept it in.
-            report(NoticeCatalog.guardLockdown(L("系统隧道未拦住泄漏"), who: who))
+            report(NoticeCatalog.guardLockdown(L("系统隧道未能阻止泄漏"), who: who))
             return
         }
         if !guardSettings.killSwitch {
             appendLog(level: "WARN", message: "egress guard leak (\(who)); turning on the kill switch")
             if let error = await updateGuard({ $0.killSwitch = true }) {
-                report(NoticeCatalog.guardLockdown(L("断网保护未开启，泄漏无法阻止"), who: who, raw: error))
+                report(NoticeCatalog.guardLockdown(L("断网保护未开启，无法阻止泄漏"), who: who, raw: error))
             } else {
                 report(NoticeCatalog.guardLockdown(L("检测到泄漏，已开启断网保护"), who: who))
             }
@@ -1129,7 +1129,7 @@ extension Core {
         if state.killSwitchOn {
             // On, yet something got out: apply the rules again and say so.
             appendLog(level: "ERROR", message: "egress guard leak with the kill switch on (\(who)); applying it again")
-            report(NoticeCatalog.guardLockdown(L("断网保护未拦住泄漏，已重新应用"), who: who))
+            report(NoticeCatalog.guardLockdown(L("断网保护未能阻止泄漏，已重新应用"), who: who))
             try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)
             return
         }
@@ -1281,9 +1281,9 @@ extension Core {
     var strictModeGap: String? {
         let settings = guardSettings
         guard settings.strict, !settings.entries.isEmpty else { return nil }
-        if !summary.enhancedMode { return L("严格模式需增强模式，否则部分应用会绕开 Sluice") }
+        if !summary.enhancedMode { return L("严格模式需开启增强模式，否则部分应用将绕过 Sluice") }
         if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive {
-            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点“立即检测”") }
+            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点按“立即检测”") }
             return L("断网保护未开启")
         }
         return nil
@@ -1296,7 +1296,7 @@ extension Core {
     var guardCoverageGap: String? {
         if let strict = strictModeGap { return strict }
         guard !guardSettings.entries.isEmpty, state == .running, !summary.enhancedMode else { return nil }
-        return L("未开启增强模式：不读取系统代理的程序会绕开守护，只能事后发现")
+        return L("未开启增强模式：不读取系统代理的程序将绕过守护，仅能事后检测")
     }
 
     /// The fake-IP range the tunnel's traffic comes from.

@@ -81,13 +81,13 @@ struct ScriptsView: View {
             .alternatingRowBackgrounds(shown.isEmpty ? .disabled : .enabled)
             .overlay {
                 if shown.isEmpty {
-                    EmptyState(icon: "curlybraces", title: filter.isEmpty ? L("暂无脚本") : L("没有匹配的脚本"),
+                    EmptyState(icon: "curlybraces", title: filter.isEmpty ? L("暂无脚本") : L("无匹配的脚本"),
                                detail: filter.isEmpty ? L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块") : L("尝试其他关键词"))
                 }
             }
             Divider()
             HStack {
-                Text(L("请求和响应脚本只执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
+                Text(L("请求和响应脚本仅执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
                     .lineLimit(1).truncationMode(.tail)
                 Spacer()
                 Text(verbatim: String(format: L("%lld 个脚本"), shown.count)).monospacedDigit()

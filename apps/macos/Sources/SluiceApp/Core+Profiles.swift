@@ -140,7 +140,7 @@ extension Core {
     /// applies to the next connection whatever the older rules say. `policy` is a policy
     /// group, DIRECT or REJECT. Returns an error to show, or nil.
     func addRequestRule(type: String, value: String, policy: String) async -> String? {
-        guard canChangeProfile else { return "内核正在启动或应用配置，请稍后再试" }
+        guard canChangeProfile else { return "内核正在启动或应用配置，请稍后重试" }
         guard policy == "DIRECT" || policy == "REJECT" || policyGroups.contains(where: { $0.group == policy }) else {
             return "策略「\(policy)」已不存在，请刷新后重试"
         }
@@ -241,7 +241,7 @@ extension Core {
             if let error = added.error { throw APIError(message: error) }
         }
         let library = NodeLibrary.contents(of: nodeLibrary.read())
-        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库暂无节点，请填写一个订阅地址")) }
+        guard !library.subscriptions.isEmpty || !library.nodes.isEmpty || !library.chains.isEmpty else { throw APIError(message: L("节点库暂无节点，请填写订阅地址")) }
         let (status, output) = await runDownloadTool(binary.path, ["smart-profile", configPath, template.rawValue])
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let text = NodeScope.write(scope, in: output)
@@ -338,7 +338,7 @@ extension Core {
         let (status, output) = await runDownloadTool(binary.path, ["detach-profile", store.url(for: name).path])
         guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let detached = try JSONDecoder().decode(Detached.self, from: Data(output.utf8))
-        guard try store.read(name) == text else { throw APIError(message: "配置已被修改，没有改动，请重试") }
+        guard try store.read(name) == text else { throw APIError(message: "配置已被其他操作修改，未作更改，请重试") }
         let files = SelectionFiles(config: store.url(for: name))
         let back = Dictionary(detached.renames.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         // Choices are renamed first, so the reload that follows restores them.
@@ -379,7 +379,7 @@ extension Core {
         let timing = SwitchTiming(start: "读取配置")
         defer {
             reloading = false; switchingProfile = nil
-            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置用时 \(summary)") }
+            if let summary = timing.summary(slowerThan: 1.5) { appendLog(level: "APP", message: "切换配置耗时 \(summary)") }
             // The newly active profile's guards take what the preset list added or retired
             // while another profile was active.
             if E2ELaunch.current == nil { Task { await GuardPresetFeed.shared.updateGuards() } }
@@ -464,7 +464,7 @@ extension Core {
     }
 
     private func requireProfileChange() throws {
-        guard canChangeProfile else { throw APIError(message: "内核正在启动或应用配置，请稍后再试") }
+        guard canChangeProfile else { throw APIError(message: "内核正在启动或应用配置，请稍后重试") }
     }
 
     private func applyProfilePath(_ store: ProfileStore) {
@@ -509,8 +509,8 @@ extension Core {
             return nil
         }
         let detail = out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let line = Self.errorLine(in: detail) { return "第 \(line) 行有错误，配置没有保存\n" + detail }
-        return "配置检查未通过，没有保存\n" + detail
+        if let line = Self.errorLine(in: detail) { return "第 \(line) 行有错误，配置未保存\n" + detail }
+        return "配置检查未通过，未保存\n" + detail
     }
 
     /// The line a `sluice check` message points at ("line 17: …"), if any.
@@ -532,7 +532,7 @@ extension Core {
     /// rewrite validates names/references locally; avoid a second network-capable
     /// CLI build before the running core validates its transactional reload.
     func saveSubscriptionRename(from old: String, to new: String, expected: String) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
+        guard canChangeProfile else { return "内核正在应用配置，请稍后重试" }
         do {
             let text = try SubscriptionChanges.rename(old, to: new, in: expected)
             return await persistConfig(text, destination: configPath, expected: expected, rollbackOnFailure: true)
@@ -574,7 +574,7 @@ extension Core {
     private func persistConfig(_ text: String, destination: String, expected: String?, rollbackOnFailure: Bool = false) async -> String? {
         guard configPath == destination else { return "当前配置文件已切换，请重新保存" }
         if let expected, readConfig() != expected {
-            return "配置文件已被其他操作修改，没有覆盖，请先载入磁盘版本，或复制当前草稿保留修改"
+            return "配置文件已被其他操作修改，未覆盖，请载入磁盘版本，或复制当前草稿以保留修改"
         }
         // The version being replaced stays restorable from the profile's history.
         ProfileHistory.record(previous: readConfig(), of: URL(fileURLWithPath: configPath))
@@ -598,7 +598,7 @@ extension Core {
                     catch { return "恢复原配置失败\n\(error.localizedDescription)" }
                     return "订阅没有保存\n\(error.localizedDescription)"
                 }
-                return "配置已保存，但应用失败，请重试载入配置\n\(error.localizedDescription)"
+                return "配置已保存，但未能应用，请重新载入配置\n\(error.localizedDescription)"
             }
         }
         if automaticLatencyEnabled { Task { await loadNodeCatalog() } }
@@ -606,7 +606,7 @@ extension Core {
     }
 
     func saveProxyChain(_ group: StructuredConfig.Group, originalName: String?, path: String, expected: String) async -> String? {
-        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后再试" }
+        guard canChangeProfile, !takeoverBusy, !updatingProxyChain, configPath == path else { return "正在应用配置，请稍后重试" }
         updatingProxyChain = true
         defer { updatingProxyChain = false }
         do {
@@ -641,7 +641,7 @@ extension Core {
                     if renamedGlobal { try? await api.selectGlobal(originalName) }
                     _ = await refreshPolicies(api)
                 }
-                return "链路节点没有保存：\(error.localizedDescription)"
+                return "链路节点未保存：\(error.localizedDescription)"
             }
             await loadNodeCatalog(force: true)
             return nil
@@ -743,8 +743,8 @@ extension Core {
     func changeTakeover(to target: TakeoverMode, forceRestart: Bool = false, keepCoreOnDisable: Bool = false,
                         reservation: UUID? = nil, restoreFromEnhanced: Bool = false, actions injected: TakeoverActions? = nil,
                         system injectedSystem: TakeoverSystem? = nil, silent: Bool = false) async -> String? {
-        guard attachment == nil else { return "界面预览模式不能修改本机代理" }
-        guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后再试" }
+        guard attachment == nil else { return "界面预览模式下无法修改本机代理设置" }
+        guard canBeginTakeover, pendingTakeover?.id == reservation else { return "正在切换代理模式，请稍后重试" }
         cancelAutomaticLatencyTests()
         let wasSuppressingPopups = suppressProblemPopup
         if silent { suppressProblemPopup = true }
@@ -818,7 +818,7 @@ extension Core {
             })
         defer {
             if let summary = timing.summary(slowerThan: 1.5) {
-                appendLog(level: "APP", message: "代理模式切换用时 \(summary)")
+                appendLog(level: "APP", message: "代理模式切换耗时 \(summary)")
             }
         }
         do {
@@ -839,12 +839,12 @@ extension Core {
             return nil
         } catch {
             switched = false
-            appendLog(level: "ERROR", message: "代理模式没有切换：\(error.localizedDescription)")
+            appendLog(level: "ERROR", message: "代理模式未切换：\(error.localizedDescription)")
             // A helper problem gets its fix, then the same switch again, not an error banner.
             if !silent, injected == nil, injectedSystem == nil, HelperPrompt.handle(error, retry: { [weak self] in
                 _ = self?.requestTakeover(target, control: target == .enhanced || restoreFromEnhanced ? .enhancedMode : .systemProxy)
             }) { return nil }
-            let message = "代理模式没有切换：\(error.localizedDescription)"
+            let message = "代理模式未切换：\(error.localizedDescription)"
             let notice = NoticeCatalog.actionFailed(L("切换代理模式"), error)
             if !silent, reservation == nil || pendingTakeover?.id == reservation { lastActionError = error.localizedDescription; report(notice) }
             // A rollback that left the network changed is said even during silent recovery.
@@ -876,9 +876,9 @@ extension Core {
     func removeEntry(_ name: String, isSubscription: Bool) async -> String? {
         let text = readConfig()
         let updated = ConfigText.remove(name, from: isSubscription ? "Subscription" : "Proxy", of: text)
-        guard updated != text else { return "配置里找不到「\(name)」" }
+        guard updated != text else { return "配置中找不到「\(name)」" }
         let error = Core.explain(await saveConfig(updated, expected: text),
-                                 as: "「\(name)」没有删除，配置没有改动，如果有规则直接使用它，请先在配置中修改这些规则")
+                                 as: "「\(name)」未删除，仍有规则直接引用它，需先在配置中修改这些规则")
         if error == nil { offerUndo("已删除「\(name)」", before: text, after: updated) }
         return error
     }

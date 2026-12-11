@@ -65,7 +65,7 @@ extension Core {
     }
 
     func updateRuleSets() async -> String? {
-        guard state == .running, let api else { return L("规则集在代理运行时更新") }
+        guard state == .running, let api else { return L("规则集在内核运行时更新") }
         do {
             let result = try await api.updateRuleSets()
             return result.failed.isEmpty ? nil : result.failed.joined(separator: "\n")
@@ -153,7 +153,7 @@ struct RuleSetsView: View {
             .onChange(of: savedColumns) { refit() }
             Divider()
             HStack {
-                if core.state != .running { Text(L("代理运行时显示每个规则集的条目数、更新时间和命中次数")) }
+                if core.state != .running { Text(L("内核运行时显示每个规则集的条目数、更新时间和命中次数")) }
                 Spacer()
                 Text(verbatim: String(format: L("%lld 个规则集"), rows.count)).monospacedDigit()
             }
@@ -262,8 +262,8 @@ struct RuleSetsView: View {
         .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .overlay {
             if rows.isEmpty {
-                EmptyState(icon: "list.bullet.rectangle", title: filter.isEmpty ? L("暂无规则集") : L("没有匹配的规则集"),
-                           detail: filter.isEmpty ? L("规则里的 RULE-SET、DOMAIN-SET、GEOSITE 等会列在这里") : L("尝试其他关键词"))
+                EmptyState(icon: "list.bullet.rectangle", title: filter.isEmpty ? L("暂无规则集") : L("无匹配的规则集"),
+                           detail: filter.isEmpty ? L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处") : L("尝试其他关键词"))
             }
         }
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).

@@ -15,9 +15,9 @@ struct GettingStartedStep: Identifiable, Equatable {
     /// the user chose to write rules (the starter profile's own rules are not a choice).
     static func all(hasNodes: Bool, smart: Bool, customChosen: Bool, proxyOn: Bool) -> [GettingStartedStep] {
         [
-            .init(id: .nodes, title: "添加节点", detail: "导入机场订阅，或粘贴单个节点的分享链接", done: hasNodes),
-            .init(id: .routing, title: "选择分流方式", detail: "新手用智能配置，规则由 Sluice 维护；也可以自己写规则", done: smart || customChosen),
-            .init(id: .proxy, title: "开启系统代理", detail: "打开侧栏或工具栏的“系统代理”，让浏览器和大多数应用经过 Sluice；第一次需要批准辅助程序", done: proxyOn),
+            .init(id: .nodes, title: "添加节点", detail: "导入订阅，或粘贴单个节点的分享链接", done: hasNodes),
+            .init(id: .routing, title: "选择分流方式", detail: "智能配置的规则由 Sluice 维护；也可自定义规则", done: smart || customChosen),
+            .init(id: .proxy, title: "开启系统代理", detail: "开启侧栏或工具栏中的“系统代理”，使浏览器和大多数应用经过 Sluice；首次需批准辅助程序", done: proxyOn),
         ]
     }
 

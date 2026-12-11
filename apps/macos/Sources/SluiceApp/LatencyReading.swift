@@ -1,9 +1,9 @@
 import SwiftUI
 import SluiceMenuKit
 
-/// A latency as the app writes it beside a name (design-system.md 6.4, 6.7, 12.5): the reading
-/// alone when it is normal, the reading and its word when it is not ("412 ms · 偏慢"), the word
-/// alone for a timeout, "—" before any reading, "正在测试…" while measuring. The words and the
+/// A latency as the app writes it beside a name (design-system.md 6.4, 6.7): the reading alone,
+/// its colour saying the verdict, never followed by a word ("412 ms", not "412 ms · 偏慢";
+/// 2026-12-11), "超时" for a timeout, "—" before any reading, "正在测试…" while measuring. The words and the
 /// verdict come from `Verdict.latency`, the one latency judgement; this adds none.
 struct LatencyReading: Equatable {
     enum State: Equatable {
@@ -24,8 +24,8 @@ struct LatencyReading: Equatable {
     /// For VoiceOver and the hover: the reading and that a test is running.
     var spoken: String { refreshing ? text + L("，正在测试…") : text }
 
-    /// `inTable`: a column of readings writes the reading alone, its colour saying the verdict;
-    /// the words are counted in the status line (design-system.md 4 item 2). `testing`: with a
+    /// `inTable` is kept for the call sites; every place writes the reading alone now, the
+    /// words are counted in the status line (design-system.md 4 item 2). `testing`: with a
     /// last reading it stays, dimmed (`refreshing`); with none the text says it is measuring.
     init(milliseconds: Int?, testing: Bool = false, inTable: Bool = false) {
         if testing && milliseconds == nil { text = L("正在测试…"); state = .testing; return }
@@ -33,8 +33,7 @@ struct LatencyReading: Equatable {
         guard let judged = Verdict.latency(milliseconds) else { text = DisplayFormat.none; state = .none; return }
         if judged.verdict == .ok { text = DisplayFormat.latency(milliseconds: milliseconds); state = .normal; return }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
-        if inTable { text = timeout ? judged.word : DisplayFormat.latency(milliseconds: milliseconds) }
-        else { text = timeout ? judged.word : "\(DisplayFormat.latency(milliseconds: milliseconds)) · \(judged.word)" }
+        text = timeout ? judged.word : DisplayFormat.latency(milliseconds: milliseconds)
         state = .judged(judged.verdict)
     }
 

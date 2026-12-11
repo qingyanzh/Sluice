@@ -57,7 +57,7 @@ final class ProfileHistoryTests: XCTestCase {
         XCTAssertTrue(lines.filter { $0.change == .removed }.isEmpty)
         let (added, removed) = ProfileHistory.counts(lines)
         XCTAssertEqual(added, 1); XCTAssertEqual(removed, 0)
-        XCTAssertEqual(ProfileHistory.restoreSummary(added: added, removed: removed), L("恢复后加回 %lld 行").replacingOccurrences(of: "%lld", with: "1"))
+        XCTAssertEqual(ProfileHistory.restoreSummary(added: added, removed: removed), L("恢复后增加 %lld 行").replacingOccurrences(of: "%lld", with: "1"))
         XCTAssertEqual(ProfileHistory.restoreSummary(added: 0, removed: 0), L("与当前配置相同"))
     }
 

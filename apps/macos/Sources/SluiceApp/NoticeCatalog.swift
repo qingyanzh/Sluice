@@ -99,7 +99,7 @@ enum NoticeCatalog {
         case .fetchRateLimited:
             notice.set(fetchLevel, L("\(thing)更新过于频繁（HTTP 429）"), L("\(kept)，服务器暂时限制访问"), nil)
         case .fetchServerError:
-            notice.set(fetchLevel, L("\(thing)的服务器异常（HTTP \(problem.status ?? 500)）"), L("\(kept)，服务商一侧的故障"), retry)
+            notice.set(fetchLevel, L("\(thing)的服务器异常（HTTP \(problem.status ?? 500)）"), L("\(kept)，服务商侧故障"), retry)
         case .fetchInvalid:
             notice.set(fetchLevel, L("\(thing)的内容无法解析"), L("\(kept)，格式不受支持或内容已损坏"), fix)
         case .fileProtected:
@@ -113,7 +113,7 @@ enum NoticeCatalog {
         case .subscriptionExpired:
             notice.set(.warning, L("订阅「\(name)」已到期"), L("其节点可能无法连接"), .showSubscriptions)
         case .groupEmpty:
-            notice.set(.warning, L("策略组「\(name)」没有可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
+            notice.set(.warning, L("策略组「\(name)」无可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
         case .scopeMissing:
             notice.set(.warning, L("节点范围中 \(problem.count ?? 0) 个节点已不存在"), L("已从订阅中移除，不再参与分流"), .editNodeScope)
         case .moduleFailed:
@@ -127,9 +127,9 @@ enum NoticeCatalog {
         case .listenInUse:
             notice.set(.error, problem.port.map { L("端口 \($0) 已被占用") } ?? L("监听端口已被占用"), L("另一程序正在使用该端口"), .showProxyService)
         case .ruleNoDatabase:
-            notice.set(.warning, L("\(name) 规则缺少数据库"), L("这些规则不会命中"), .openProfile)
+            notice.set(.warning, L("\(name) 规则缺少数据库"), L("这些规则将无法命中"), .openProfile)
         case .dnsServerRefused:
-            notice.set(.warning, L("DNS 服务器 \(name) 被规则拒绝"), L("它负责的域名无法解析"), .showRules)
+            notice.set(.warning, L("DNS 服务器 \(name) 被规则拒绝"), L("该服务器负责的域名无法解析"), .showRules)
         case .networkNotReady where problem.subject != nil:
             // A download the network kept from running (`netstate`): it is retried once the
             // network works; only an update the user asked for, or one with nothing cached, says so.
@@ -141,7 +141,7 @@ enum NoticeCatalog {
         case .tunInterfaceGone:
             notice.set(.info, L("增强模式绑定的网卡已断开"), L("正在按新网络重启增强模式"), nil)
         case .vpnPresent:
-            notice.set(.info, L("检测到其他 VPN：\(name)"), L("Sluice 自身的连接经物理网卡绕开它"), nil)
+            notice.set(.info, L("检测到其他 VPN：\(name)"), L("Sluice 自身的连接经物理网卡绕过该 VPN"), nil)
         case .fakeIpMemoryOnly:
             notice.set(.warning, L("虚拟地址表仅保存在内存"), L("内核重启后已分配的虚拟地址失效"), nil)
         case .gatewayNeedsHelper:
@@ -259,7 +259,7 @@ enum NoticeCatalog {
     // MARK: the core process
 
     static let apiListenMissing = AppNotice(code: .configListenMissing, subject: "api", level: .error, title: L("配置缺少控制接口"),
-                                         reason: L("需要 api-listen，应用经它控制内核"), action: .openProfile)
+                                         reason: L("需要 api-listen，应用通过该接口控制内核"), action: .openProfile)
     static let coreMissing = AppNotice(code: .coreMissing, level: .error, title: L("找不到 Sluice 内核"), reason: L("应用包不完整，重新安装 Sluice"))
     static func coreStartTimeout(raw: String?) -> AppNotice {
         AppNotice(code: .coreStartTimeout, level: .error, title: L("内核未能及时就绪"), reason: L("启动步骤超时"), action: .showLogs, raw: raw)
@@ -311,12 +311,12 @@ enum NoticeCatalog {
 
     static func proxyReclaimed(by name: String, repeated: Bool) -> AppNotice {
         repeated
-            ? AppNotice(code: .proxyReclaimed, level: .warning, title: L("\(name) 反复改写系统代理"), reason: L("Sluice 持续改回，两者同时运行会冲突"))
+            ? AppNotice(code: .proxyReclaimed, level: .warning, title: L("\(name) 反复修改系统代理"), reason: L("Sluice 持续恢复，两者同时运行将冲突"))
             : AppNotice(code: .proxyReclaimed, level: .warning, title: L("系统代理被 \(name) 修改，已恢复"), reason: L("流量继续经过 Sluice"))
     }
     static func proxyReclaimFailed(by name: String, raw: String) -> AppNotice {
         AppNotice(code: .proxyReclaimFailed, level: .critical, title: L("系统代理被 \(name) 修改，未能恢复"),
-               reason: L("读取系统代理的应用会经 \(name) 联网"), raw: raw)
+               reason: L("读取系统代理的应用将经 \(name) 联网"), raw: raw)
     }
     static func routesTaken(title: String, reason: String?, critical: Bool) -> AppNotice {
         AppNotice(code: .routesTaken, level: critical ? .critical : .warning, title: title, reason: reason)
@@ -342,20 +342,20 @@ enum NoticeCatalog {
                fields: [.init(label: L("变化"), value: summary)])
     }
     static func fileCopied(_ file: String, subscription: String) -> AppNotice {
-        AppNotice(code: .fileCopied, subject: file, level: .info, title: L("已将「\(file)」复制到配置文件夹"), reason: L("订阅「\(subscription)」改用这份副本"))
+        AppNotice(code: .fileCopied, subject: file, level: .info, title: L("已将「\(file)」复制到配置文件夹"), reason: L("订阅「\(subscription)」已改用此副本"))
     }
     static func templateRenamed(_ names: String) -> AppNotice {
-        AppNotice(code: .templateRenamed, level: .info, title: L("本机修改的策略组已随模板改名"), reason: names)
+        AppNotice(code: .templateRenamed, level: .info, title: L("本地修改的策略组已随模板重命名"), reason: names)
     }
     static func templateRenameFailed(_ names: String, raw: String) -> AppNotice {
-        AppNotice(code: .templateRenameFailed, level: .warning, title: L("本机修改的策略组未随模板改名"), reason: names, action: .openProfile, raw: raw)
+        AppNotice(code: .templateRenameFailed, level: .warning, title: L("本地修改的策略组未随模板重命名"), reason: names, action: .openProfile, raw: raw)
     }
     static func ruleExists(_ rule: String, policy: String) -> AppNotice {
-        AppNotice(code: .ruleExists, subject: rule, level: .info, title: L("这条规则已存在"), reason: "\(rule) → \(policy)", action: .showRules)
+        AppNotice(code: .ruleExists, subject: rule, level: .info, title: L("此规则已存在"), reason: "\(rule) → \(policy)", action: .showRules)
     }
     static func mitmNeedsCertificate(_ host: String) -> AppNotice {
         AppNotice(code: .mitmNeedsCertificate, subject: host, level: .warning, title: L("已将 \(host) 加入解密列表"),
-                  reason: L("生成并信任 MITM 证书后解密才会生效"))
+                  reason: L("生成并信任 MITM 证书后解密生效"))
     }
     static func regionsRechecked(_ summary: String) -> AppNotice {
         AppNotice(code: .regionsRechecked, level: .info, title: L("已自动复查出口地区"), fields: [.init(label: L("结果"), value: summary)])
@@ -381,11 +381,11 @@ enum NoticeCatalog {
         AppNotice(code: .guardViolation, subject: name, level: .warning, title: L("已断开不符合「\(name)」守护的连接"), reason: "\(target) · \(kind)")
     }
     static func guardLeak(app: String, guard name: String, remote: String, enhanced: Bool, key: String) -> AppNotice {
-        AppNotice(code: .guardLeak, subject: key, level: .error, title: L("\(app) 未经 Sluice 连接了「\(name)」"),
-               reason: enhanced ? L("\(remote) 绕过了隧道，断网保护可阻止") : L("\(remote) 不经系统代理，需开启增强模式"))
+        AppNotice(code: .guardLeak, subject: key, level: .error, title: L("\(app) 未经 Sluice 连接「\(name)」"),
+               reason: enhanced ? L("\(remote) 已绕过隧道，断网保护可阻止") : L("\(remote) 不经系统代理，需开启增强模式"))
     }
     static func guardSuspect(app: String, guard name: String, key: String) -> AppNotice {
-        AppNotice(code: .guardSuspect, subject: key, level: .warning, title: L("\(app) 访问了「\(name)」，已临时守护"),
+        AppNotice(code: .guardSuspect, subject: key, level: .warning, title: L("\(app) 访问「\(name)」，已临时守护"),
                reason: L("该程序不在守护列表中"))
     }
     static func guardSuspectConfirmed(app: String, guard name: String, key: String) -> AppNotice {
@@ -404,8 +404,8 @@ enum NoticeCatalog {
         AppNotice(code: .guardLockdown, level: .critical, title: title, reason: who, raw: raw)
     }
     static func killSwitchConflict(_ other: String) -> AppNotice {
-        AppNotice(code: .killSwitchConflict, subject: "killswitch", level: .warning, title: L("断网保护会拦截 \(other) 自身的流量"),
-               reason: L("两个代理软件同时运行会冲突"))
+        AppNotice(code: .killSwitchConflict, subject: "killswitch", level: .warning, title: L("断网保护将拦截 \(other) 自身的流量"),
+               reason: L("两个代理软件同时运行将冲突"))
     }
     static func killSwitchFailed(raw: String) -> AppNotice {
         AppNotice(code: .killSwitchFailed, subject: "killswitch", level: .critical, title: L("断网保护未开启"), reason: L("Sluice 停止或崩溃时可能直连"), raw: raw)
@@ -418,7 +418,7 @@ enum NoticeCatalog {
     // MARK: licence, updates, crashes
 
     static let licenseStale = AppNotice(code: .licenseStale, subject: "licence", level: .warning, title: L("授权需要同步"), reason: L("超过 7 天未连接授权服务器"))
-    static let licenseExpired = AppNotice(code: .licenseExpired, subject: "licence", level: .warning, title: L("授权已到期"), reason: L("续费后继续使用，配置均保留"))
+    static let licenseExpired = AppNotice(code: .licenseExpired, subject: "licence", level: .warning, title: L("授权已到期"), reason: L("续费后可继续使用，配置均已保留"))
     static let licenseSignIn = AppNotice(code: .licenseSignIn, subject: "licence", level: .warning, title: L("登录以开始使用"), reason: L("注册 Sluice 账户可免费试用 14 天"))
     static func updateAvailable(_ version: String, notes: String?) -> AppNotice {
         AppNotice(code: .updateAvailable, subject: "update", level: .info, title: L("Sluice \(version) 可用"),
@@ -426,7 +426,7 @@ enum NoticeCatalog {
     }
     static func updateDownloaded(_ version: String, notes: String?) -> AppNotice {
         AppNotice(code: .updateReady, subject: "update", level: .info, title: L("Sluice \(version) 已下载"),
-                  reason: L("退出 Sluice 时自动安装，也可以立即安装并重新打开"),
+                  reason: L("退出 Sluice 时自动安装，也可立即安装并重新打开"),
                   fields: notes.map { [.init(label: L("更新说明"), value: $0)] } ?? [])
     }
     static let updateReady = AppNotice(code: .updateReady, subject: "update", level: .info, title: L("更新已准备好"))
@@ -435,7 +435,7 @@ enum NoticeCatalog {
         AppNotice(code: .updateCheckFailed, level: .warning, title: L("更新检查未完成"), raw: raw)
     }
     static let crashReported = AppNotice(code: .crashReported, level: .warning, title: L("Sluice 上次意外退出"),
-                                      reason: L("崩溃报告只含调用栈与版本，不含配置或访问记录"))
+                                      reason: L("崩溃报告仅含调用栈与版本，不含配置或访问记录"))
 
     // MARK: Claude accounts
 
@@ -449,8 +449,8 @@ enum NoticeCatalog {
         AppNotice(code: .claudeSwitchFailed, level: .error, title: L("Claude 账号未切换"), reason: reason, action: .showAccounts)
     }
     static func claudeSessionsSetAside(_ count: Int) -> AppNotice {
-        AppNotice(code: .claudeSessionsSetAside, level: .warning, title: String(format: L("合并 Code 会话时有 %lld 项移到一旁"), count),
-                  reason: L("同名项保留了较新的一份，另一份未删除"),
+        AppNotice(code: .claudeSessionsSetAside, level: .warning, title: String(format: L("合并 Code 会话时有 %lld 项已单独存放"), count),
+                  reason: L("同名项已保留较新版本，另一版本未删除"),
                   fields: [.init(label: L("存放文件夹"), value: "~/Library/Application Support/Claude Accounts/.code-sessions-set-aside")])
     }
     static func claudeSessionsShareFailed(raw: String) -> AppNotice {

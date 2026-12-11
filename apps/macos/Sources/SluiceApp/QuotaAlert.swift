@@ -158,7 +158,7 @@ struct QuotaAlertMenu: View {
             Text(line > 0 ? String(format: L("额度提醒 %lld%%"), line) : L("额度提醒已关闭")).monospacedDigit()
         }
         .fixedSize()
-        .appHelp("设置当前账号用到多少额度时提醒")
+        .appHelp("设置当前账号额度用量的提醒阈值")
         .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
             QuotaAlertEditor(threshold: $threshold, storageKey: storageKey, changed: changed)
         }
@@ -188,7 +188,7 @@ struct QuotaAlertEditor: View {
                 IconTile(symbol: "gauge.with.dots.needle.67percent", on: on, size: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("额度提醒").font(DS.bodyStrong).foregroundStyle(DS.ink)
-                    Text("当前账号的任一额度用到这条线时提醒，并推荐额度最多的账号")
+                    Text("当前账号任一额度达到提醒线时提醒，并推荐剩余额度最多的账号")
                         .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -199,7 +199,7 @@ struct QuotaAlertEditor: View {
             Divider().overlay(DS.hairline)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("用到").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                    Text("用量达到").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     Text("\(Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.ink3))\(Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(DS.ink2))" as LocalizedStringKey)
                         .liveFigure(Double(line))
                     Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)

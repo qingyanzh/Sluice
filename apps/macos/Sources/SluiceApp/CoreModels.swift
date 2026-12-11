@@ -140,8 +140,8 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         // How long the step took, written as every duration in the inspector ("120 ms", "5.0秒").
         let took = DisplayFormat.elapsed(milliseconds: ms.map(Int64.init))
         switch kind {
-        case "rule": return L("命中规则 \(detail ?? "")，交给 \(node)")
-        case "connected": return L("经 \(node) 建立连接，用时 \(took)")
+        case "rule": return L("命中规则 \(detail ?? "")，使用 \(node)")
+        case "connected": return L("经 \(node) 建立连接，耗时 \(took)")
         case "failed": return L("经 \(node) 连接失败（\(took)）：\(detail ?? "")")
         case "timeout": return L("经 \(node) 连接超时（\(took)）")
         case "retry": return L("改用 \(node) 重试")
@@ -173,10 +173,10 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(m[1])") }
         if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口未检测") }
         if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
-        if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护拦截了 UDP，应用会改用 TCP") }
-        if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护拦截了 ICMP") }
-        if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护拦截了 IPv6：没有允许的 IPv6 出口") }
-        if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 没有节点") }
+        if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护已拦截 UDP，应用将改用 TCP") }
+        if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护已拦截 ICMP") }
+        if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护已拦截 IPv6：无允许的 IPv6 出口") }
+        if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 无节点") }
         return L("出口守护：\(detail)")
     }
 }

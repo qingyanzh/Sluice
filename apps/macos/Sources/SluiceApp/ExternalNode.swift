@@ -55,14 +55,14 @@ struct ExternalNode: Equatable {
     /// What is wrong with the node as filled in, or nil. The core checks the line again
     /// before the library is saved.
     func problem(fileManager: FileManager = .default) -> String? {
-        if name.trimmingCharacters(in: .whitespaces).isEmpty { return L("请填写节点名称") }
-        if !exec.hasPrefix("/") { return L("请选择程序（需要完整路径）") }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { return L("节点名称不能为空") }
+        if !exec.hasPrefix("/") { return L("未选择程序（需完整路径）") }
         var directory: ObjCBool = false
-        guard fileManager.fileExists(atPath: exec, isDirectory: &directory), !directory.boolValue else { return L("找不到这个程序") }
-        guard fileManager.isExecutableFile(atPath: exec) else { return L("这个文件不能作为程序运行") }
+        guard fileManager.fileExists(atPath: exec, isDirectory: &directory), !directory.boolValue else { return L("找不到此程序") }
+        guard fileManager.isExecutableFile(atPath: exec) else { return L("此文件无法作为程序运行") }
         if [exec, args].contains(where: { $0.contains(where: \.isNewline) }) { return L("程序路径和参数不能包含换行") }
-        if !Self.balanced(args) { return L("参数里的引号没有成对") }
-        guard (1...65535).contains(port) else { return L("SOCKS5 端口需要在 1–65535 之间") }
+        if !Self.balanced(args) { return L("参数中的引号未成对") }
+        guard (1...65535).contains(port) else { return L("SOCKS5 端口须为 1–65535") }
         return nil
     }
 
@@ -147,7 +147,7 @@ struct ExternalNodeForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("用自己的代理程序作为节点：Sluice 在用到时启动它，把这个节点的连接交给它在本机开的 SOCKS5 端口；Sluice 退出或删除节点时结束它。Sluice 不检查程序的协议与兼容性。")
+            Text("将自定义代理程序用作节点：使用该节点时 Sluice 启动程序，并将该节点的连接转发到程序在本机监听的 SOCKS5 端口；Sluice 退出或节点被删除时结束程序。Sluice 不检查程序的协议与兼容性")
                 .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             SheetField(label: "节点名称", prompt: "例如 我的工具", text: $node.name)
             HStack(alignment: .bottom, spacing: 12) {
@@ -157,13 +157,13 @@ struct ExternalNodeForm: View {
             SheetField(label: "启动参数（可选）", prompt: "例如 -c \"/Users/me/tool config.json\"", text: $node.args)
             SheetField(label: "SOCKS5 端口（127.0.0.1）", prompt: "1080", text: $portText).frame(width: 220)
             SheetRowGroup {
-                SheetSwitchRow(title: "经这个程序转发 UDP", detail: "程序的 SOCKS5 不支持 UDP 转发时关闭", isOn: $node.udp)
+                SheetSwitchRow(title: "经此程序转发 UDP", detail: "程序的 SOCKS5 不支持 UDP 转发时关闭", isOn: $node.udp)
             }
             if core.networkExtensionUsed {
                 // A caution: the verdict colours its symbol, the sentence stays in ink
                 // (design-system.md 6.4, attention colours only a reading or a symbol).
                 Label {
-                    Text("当前用系统扩展接管网络，系统扩展不能启动程序；外部程序节点需要辅助程序方式")
+                    Text("当前通过系统扩展接管网络，系统扩展无法启动程序；外部程序节点需使用辅助程序方式")
                         .foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
@@ -208,7 +208,7 @@ struct ExternalNodeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "terminal", title: "编辑外部程序节点", detail: "改动会用于所有配置")
+            SheetHeader(icon: "terminal", title: "编辑外部程序节点", detail: "修改将应用于所有配置")
             ExternalNodeForm(original: node, done: { saved(); dismiss() }, cancel: { dismiss() })
         }
         .fittedSheet(width: 600)

@@ -22,7 +22,7 @@ struct ModuleEntry: Identifiable, Equatable {
         guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
               !["#", ";", "//", "["].contains(where: name.hasPrefix),
               !name.contains(where: { $0.isNewline || "=,\"\r\n".contains($0) }) else {
-            return L("名称不能为空，也不能以注释或节标题开头，或包含等号、逗号、双引号、换行")
+            return L("名称不能为空，不能以注释或节标题开头，不能包含等号、逗号、双引号或换行")
         }
         guard !location.isEmpty, !location.contains(where: { $0.isNewline || "\"\r\n".contains($0) }) else {
             return L("模块地址不能包含双引号或换行")
@@ -178,12 +178,12 @@ struct ModulePreview: Decodable {
 extension Core {
     /// Saves the profile with `entries` as its `[Module]` section, checked by the core.
     func saveModules(_ entries: [ModuleEntry]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         if let problem = entries.compactMap(\.problem).first { return problem }
         let text = readConfig()
         let updated = ModuleConfig.setting(entries, in: text)
         guard updated != text else { return nil }
-        let error = Core.explain(await saveConfig(updated, expected: text), as: "模块没有保存，配置没有改动")
+        let error = Core.explain(await saveConfig(updated, expected: text), as: "模块未保存，配置未修改")
         if error == nil { await refreshModules() }
         return error
     }
@@ -231,7 +231,7 @@ struct ModulesView: View {
     var body: some View {
         Group {
             if entries.isEmpty {
-                EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加一个 .sgmodule 文件或地址，把它的规则和重写叠加到这份配置上"),
+                EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置"),
                            action: (L("添加模块…"), { adding = true }))
             } else {
                 Form { moduleList }.formStyle(.grouped)
@@ -279,7 +279,7 @@ struct ModulesView: View {
                                     preview: { _ in ReorderPreview(title: entry.name, count: 1) })
                 }
         } footer: {
-            Text(L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后排在本配置的规则之前，不修改配置文件。列表中靠前的模块优先。"))
+            Text(L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后位于本配置的规则之前，不修改配置文件。列表中靠前的模块优先"))
         }
     }
 
@@ -353,7 +353,7 @@ private struct ModuleCard: View {
                 }
                 Spacer(minLength: 12)
                 Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
-                    .appHelp(entry.enabled ? "停用这个模块" : "启用这个模块")
+                    .appHelp(entry.enabled ? "停用此模块" : "启用此模块")
                 Menu {
                     Button("参数和更新间隔…", action: edit)
                     Button("上移", action: { move(-1) }).disabled(first)
@@ -376,7 +376,7 @@ private struct ModuleCard: View {
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Verdict.attention.color)
-                    Text(L("更新失败，仍在使用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(L("更新失败，已沿用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
@@ -384,7 +384,7 @@ private struct ModuleCard: View {
                     Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(DS.ink3)
-                            Text(String(format: L("已忽略 %lld 行，其余照常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
+                            Text(String(format: L("已忽略 %lld 行，其余正常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
                             Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink3)
                         }
                     }.buttonStyle(.plain)
@@ -407,7 +407,7 @@ private struct ModuleCard: View {
         .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
             Button("移除", role: .destructive, action: remove)
             Button("取消", role: .cancel) {}
-        } message: { Text("模块加入的规则和重写将从这份配置中移除，模块文件本身不会删除") }
+        } message: { Text("模块添加的规则和重写将从此配置中移除，模块文件不会删除") }
     }
 }
 
@@ -426,7 +426,7 @@ struct AddModuleSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写排在本配置的规则之前，只能引用本配置已有的策略组和节点"))
+            SheetHeader(icon: "puzzlepiece.extension", title: L("添加模块"), detail: L("模块的规则和重写位于本配置的规则之前，仅能引用本配置已有的策略组和节点"))
             HStack(alignment: .bottom, spacing: 12) {
                 SheetField(label: "模块地址或文件", prompt: "https://…/example.sgmodule", text: $location)
                 Button("选择文件…", action: chooseFile).glassButton()
@@ -476,7 +476,7 @@ struct AddModuleSheet: View {
     private func finish() {
         let finalName = name.trimmingCharacters(in: .whitespaces)
         if let problem = ModuleEntry(name: finalName, location: location.trimmingCharacters(in: .whitespaces)).problem { error = problem; return }
-        guard !existing.contains(where: { $0.name == finalName }) else { error = L("这份配置里已经有同名的模块"); return }
+        guard !existing.contains(where: { $0.name == finalName }) else { error = L("此配置中已有同名模块"); return }
         let arguments = (preview?.arguments ?? []).compactMap { argument -> (String, String)? in
             guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
             return (key, value)
@@ -500,7 +500,7 @@ struct ModuleArgumentsSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: entry.name, detail: L("参数替换模块中的 {{{名称}}}，留空则使用模块的默认值"))
             if declared.isEmpty {
-                Text("这个模块没有声明参数").font(DS.body).foregroundStyle(DS.ink2)
+                Text("此模块未声明参数").font(DS.body).foregroundStyle(DS.ink2)
             }
             ForEach(declared, id: \.self) { argument in
                 SheetField(label: argument[0], prompt: argument.count > 1 && !argument[1].isEmpty ? argument[1] : L("留空使用默认值"),

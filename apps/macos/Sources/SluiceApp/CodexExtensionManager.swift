@@ -148,7 +148,7 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     func changeInstallationDirectory(to parent: URL) throws {
-        guard !busy else { throw CodexFailure("操作进行中，稍后重试") }
+        guard !busy else { throw CodexFailure("正在执行其他操作，请稍后重试") }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
         defer { busy = false; progressMessage = "正在处理…" }
@@ -503,7 +503,7 @@ final class CodexExtensionManager: ObservableObject {
 
     private func beginRefresh() throws {
         guard kind == .codex, installed, enabled, !busy, !previewMode else {
-            throw CodexFailure("操作进行中，稍后重试")
+            throw CodexFailure("正在执行其他操作，请稍后重试")
         }
         isRefreshing = true
         cancelRequested = false
@@ -554,7 +554,7 @@ final class CodexExtensionManager: ObservableObject {
                     case .waiting:
                         self.switchPhase = nil
                         self.waitingForDesktopLogin = true
-                        self.progressMessage = "请在 ChatGPT 登录新账号"
+                        self.progressMessage = "请在 ChatGPT 中登录新账号"
                     }
                 })
             feedback = "账号已保存"
@@ -616,7 +616,7 @@ final class CodexExtensionManager: ObservableObject {
         }
         let backgroundRead = requested.action == .desktopStatus || requested.action == .desktopUsage
         if !backgroundRead { await preemptRefresh() }
-        guard !busy else { throw ClaudeUsage.Failure(message: "操作进行中，稍后重试") }
+        guard !busy else { throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试") }
         let queriesNetwork = [.desktopUsage, .codeUsage, .resolveSource].contains(requested.action)
         let desktopPID = queriesNetwork ? ClaudeDesktopSession.runningPID : nil
         if queriesNetwork && desktopPID == nil { throw ClaudeUsage.Failure.desktopNotRunning }

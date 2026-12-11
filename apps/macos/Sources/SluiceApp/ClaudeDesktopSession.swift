@@ -138,9 +138,9 @@ enum ClaudeDesktopSession {
 
     static func explain(_ failure: ClaudeDataLayout.Failure) -> String {
         switch failure {
-        case .inUse: "Claude 或它启动的 Claude Code 仍在运行；这次用参数打开所选账号，从程序坞打开仍是原来的账号"
-        case .conflict: "目标位置已有同名文件夹，为免覆盖没有移动；这次用参数打开所选账号"
-        case .otherVolume: "账号文件夹不在同一个磁盘上，为免长时间复制没有移动；这次用参数打开所选账号"
+        case .inUse: "Claude 或其启动的 Claude Code 仍在运行；本次通过启动参数打开所选账号，从程序坞打开仍为原账号"
+        case .conflict: "目标位置已有同名文件夹，为避免覆盖未移动；本次通过启动参数打开所选账号"
+        case .otherVolume: "账号文件夹不在同一磁盘，为避免长时间复制未移动；本次通过启动参数打开所选账号"
         }
     }
 

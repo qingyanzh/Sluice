@@ -184,8 +184,8 @@ struct SkippedNode: Decodable, Hashable {
     static func explain(_ key: String) -> String {
         let (family, value) = key.split(separator: ":", maxSplits: 1).map(String.init).splitPair
         switch family {
-        case "node-type" where key == externalKey: return L("外部程序节点只能在“添加节点 → 外部程序”里添加")
-        case "node-type": return String(format: L("暂不支持 %@ 协议，可用其客户端作外部程序节点"), protocolName(value))
+        case "node-type" where key == externalKey: return L("外部程序节点仅能在“添加节点 → 外部程序”中添加")
+        case "node-type": return String(format: L("暂不支持 %@ 协议，可将其客户端添加为外部程序节点"), protocolName(value))
         case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
         case "node-ignored": return String(format: L("已忽略参数 %@"), value)
         default: return L("节点参数无效")
@@ -304,12 +304,12 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
         let failed = definition.sources.compactMap { source in subscriptions.first { $0.group == source } }
             .filter { $0.lastError != nil || $0.nodeCount == 0 }
         if let failing = failed.first(where: { $0.lastError != nil }) {
-            return (L("订阅更新失败"), String(format: L("订阅“%@”更新失败，本组没有可用节点，请求会被拒绝"), subscriptionShortLabel(failing.group)))
+            return (L("订阅更新失败"), String(format: L("订阅“%@”更新失败，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group)))
         }
         if let empty = failed.first {
-            return (L("没有可用节点"), String(format: L("订阅“%@”里没有节点，本组请求会被拒绝"), subscriptionShortLabel(empty.group)))
+            return (L("无可用节点"), String(format: L("订阅“%@”中无节点，本组请求将被拒绝"), subscriptionShortLabel(empty.group)))
         }
-        return (L("没有可用节点"), L("没有符合筛选条件的节点，本组请求会被拒绝"))
+        return (L("无可用节点"), L("无符合筛选条件的节点，本组请求将被拒绝"))
     }
 
     /// The note in words, for the policy page.
@@ -317,7 +317,7 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
         switch note {
         case "regions-unavailable"?:
             let names = options.map { subscriptionShortLabel($0.name) }.joined(separator: L("、"))
-            return String(format: L("订阅中没有本组可用地区的节点，当前只能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。请添加含其他地区节点的订阅，或在“节点”页确认出口地区。"), names)
+            return String(format: L("订阅中无本组可用地区的节点，当前仅能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。请添加含其他地区节点的订阅，或在“节点”页确认出口地区"), names)
         default: return nil
         }
     }
@@ -693,13 +693,13 @@ struct APIClient {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw authorizationError }
-        guard status == 200 else { throw APIError(message: "测速请求失败 (HTTP \(status))", status: status) }
+        guard status == 200 else { throw APIError(message: "延迟测试请求失败 (HTTP \(status))", status: status) }
         let streaming = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("application/x-ndjson") == true
         if !streaming {
             // Older running cores ignore stream=1 and return the full JSON result.
             var data = Data()
             for try await byte in bytes {
-                guard data.count < 4_194_304 else { throw APIError(message: "测速结果过大") }
+                guard data.count < 4_194_304 else { throw APIError(message: "延迟测试结果过大") }
                 data.append(byte)
             }
             let result = try JSONDecoder().decode(GroupTestResult.self, from: data)
@@ -718,7 +718,7 @@ struct APIClient {
             try await receive(event)
             if case .complete(let result) = event { return result }
         }
-        throw APIError(message: "测速未完整结束，请重试")
+        throw APIError(message: "延迟测试未完成，请重试")
     }
 
     func test(node: String, url: String? = nil) async throws -> NodeTestResult {

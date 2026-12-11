@@ -99,7 +99,7 @@ struct NodeChecklist: View {
                     let loose = catalog.loose.filter(matches)
                     if !loose.isEmpty { section(title: L("其他节点"), detail: nil, nodes: loose) }
                     if catalog.groups.isEmpty && catalog.loose.isEmpty {
-                        Text("配置里暂无节点").font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
+                        Text("配置中暂无节点").font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
@@ -198,7 +198,7 @@ struct ExitFinder: View {
                         }
                     } label: { Label("规则命中的节点", systemImage: "arrow.triangle.branch") }
                         .tintedButton()
-                        .appHelp(L("按当前规则查出访问 \(domain) 所用的节点并选中"))
+                        .appHelp(L("按当前规则查找访问 \(domain) 所用的节点并选中"))
                 }
                 Spacer(minLength: 0)
             }
@@ -280,7 +280,7 @@ struct ExitFinder: View {
             let outbound = try await lookup()
             guard !Task.isCancelled, generation == request else { return }
             if ["DIRECT", "REJECT"].contains(outbound) {
-                note = L(outbound == "DIRECT" ? "\(domain) 按规则直连，没有可检测的节点" : "\(domain) 按规则被拒绝，没有可检测的节点")
+                note = L(outbound == "DIRECT" ? "\(domain) 按规则直连，无可检测的节点" : "\(domain) 按规则被拒绝，无可检测的节点")
             } else {
                 selected = [outbound]
                 note = L("已选中 \(domain) 按规则使用的节点：\(subscriptionNodeLabel(outbound))")
@@ -318,7 +318,7 @@ struct ExitFinderResults: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.body).foregroundStyle(DS.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if result.running {
-                        Text("检测中").font(DS.footnote).foregroundStyle(DS.ink3)
+                        Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink3)
                     } else if !result.reached {
                         Text(verbatim: result.error ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1).appHelp(result.error ?? "")
                     }

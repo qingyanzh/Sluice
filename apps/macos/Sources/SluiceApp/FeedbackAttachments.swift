@@ -19,7 +19,7 @@ enum FeedbackAttachments {
             let folder = bundle.appendingPathComponent("Attachments", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try diagnosticData.write(to: bundle.appendingPathComponent("Sluice-diag.zip"))
-            let limitError = L("诊断包和附件打包后须在 8 MB 以内，请移除部分附件再试")
+            let limitError = L("诊断包和附件打包后须在 8 MB 以内，请移除部分附件后重试")
             var remaining = maxUploadBytes
             for (index, url) in attachments.enumerated() {
                 let hasAccess = url.startAccessingSecurityScopedResource()

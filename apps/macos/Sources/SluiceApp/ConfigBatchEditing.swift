@@ -18,9 +18,9 @@ extension StructuredConfig {
         var errorDescription: String? {
             switch self {
             case .invalidSelection: "选择已失效，请重新选择"
-            case .invalidFields: "请填写有效字段，字段不能包含换行，测试间隔必须为非负整数"
+            case .invalidFields: "字段不能包含换行，测试间隔须为非负整数"
             case .referencedGroups: "所选策略组仍被规则或其他策略组引用，请先修改引用"
-            case .networkStrategy: "网络环境策略请单独编辑，设置默认出口和匹配条件"
+            case .networkStrategy: "网络环境策略需单独编辑，以设置默认出口和匹配条件"
             }
         }
     }

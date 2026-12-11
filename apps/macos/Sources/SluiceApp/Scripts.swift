@@ -109,21 +109,21 @@ extension Core {
     }
     func setScripting(_ on: Bool) async -> String? {
         let text = readConfig()
-        let error = Core.explain(await saveConfig(ConfigText.setGeneral("scripting", String(on), in: text), expected: text), as: "脚本设置没有保存")
+        let error = Core.explain(await saveConfig(ConfigText.setGeneral("scripting", String(on), in: text), expected: text), as: "脚本设置未保存")
         await refreshScripts(); return error
     }
     func setScript(_ name: String, enabled: Bool) async -> String? {
         let text = readConfig()
         if let updated = ScriptProfile.setting(name, enabled: enabled, in: text) {
-            let error = Core.explain(await saveConfig(updated, expected: text), as: "脚本设置没有保存")
+            let error = Core.explain(await saveConfig(updated, expected: text), as: "脚本设置未保存")
             await refreshScripts(); return error
         }
-        guard let api, state == .running else { return L("模块脚本的开关在代理运行时可用") }
+        guard let api, state == .running else { return L("模块脚本的开关在内核运行时可用") }
         do { try await api.setScript(name, enabled: enabled); await refreshScripts(); return nil }
         catch { return error.localizedDescription }
     }
     func runScript(_ name: String) async -> String? {
-        guard state == .running, let api else { return L("脚本在代理运行时执行") }
+        guard state == .running, let api else { return L("脚本在内核运行时执行") }
         do { let result = try await api.runScript(name); await refreshScripts(); return result.error }
         catch { return error.localizedDescription }
     }
@@ -219,7 +219,7 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
             let content = UNMutableNotificationContent(); content.sound = .default
             content.title = downloaded ? L("Sluice \(version) 已下载") : L("Sluice \(version) 可用")
-            content.body = downloaded ? L("点按后可立即安装，或在退出 Sluice 时自动安装") : L("点按查看更新内容")
+            content.body = downloaded ? L("点按以立即安装，或在退出 Sluice 时自动安装") : L("点按查看更新内容")
             content.userInfo = ["update": true]
             try? await center.add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
         }

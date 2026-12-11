@@ -37,7 +37,7 @@ struct ProfileConfigSection: View {
         Section {
             if let error { ErrorText(raw: error) }
             if entries.count > rows.count {
-                Text(L("部分行无法显示为表格，已保留原文，请在配置文件中编辑"))
+                Text(L("部分行无法以表格显示，已保留原文，需在配置文件中编辑"))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             ForEach(rows) { row in
@@ -86,7 +86,9 @@ private struct EntryRow: View {
     private var commands: CommandSet {
         var set = CommandSet()
         set.set(.edit, enabled: enabled, edit)
-        set.set(.delete, enabled: enabled, destructive: true, delete)
+        set.set(.delete, enabled: enabled,
+                confirm: .alert(.init(title: String(format: L("删除「%@」"), columns.first ?? ""),
+                                      message: L("将从当前配置中移除此条目。可通过“编辑 > 撤销”恢复"), button: L("删除"))), delete)
         return set
     }
     var body: some View {
@@ -104,10 +106,11 @@ private struct EntryRow: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .contextMenu { ContextCommands([.command(.edit), .separator, .command(.delete)], commands) }
-        .onDeleteCommand(perform: enabled ? delete : nil)
+        // ⌫ and the accessibility action run the menu's delete, with its confirmation (3.4).
+        .onDeleteCommand(perform: enabled ? { commands[.delete]?.perform() } : nil)
         .accessibilityElement(children: .combine)
         .accessibilityHint(L("打开编辑"))
-        .accessibilityAction(named: L("删除"), delete)
+        .accessibilityAction(named: L("删除")) { commands[.delete]?.perform() }
     }
 }
 
@@ -133,7 +136,7 @@ struct ProfileConfigEntrySheet: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核会重新加载")
+            SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核将重新加载")
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if request.section == "Host" { hostFields }
@@ -199,7 +202,7 @@ struct ProfileConfigEntrySheet: View {
                 Text(L("响应头用 | 分隔，不支持覆盖 Content-Length、Transfer-Encoding 或 Connection"))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
             }
-            Text(L("HTTPS 主机需要启用 MITM，并让客户端信任证书"))
+            Text(L("HTTPS 主机需启用 MITM，且客户端须信任证书"))
                 .font(DS.footnote).foregroundStyle(DS.ink2)
         }.disabled(busy)
     }

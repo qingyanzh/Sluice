@@ -184,8 +184,8 @@ enum CompatibilityHelper {
         // whatever runs under this label.
         try? await HelperClient.unregisterManagedService()
         _ = try await Privileged.run(command, prompt: installed
-            ? L("Sluice 需要更新代理辅助程序（应用更新后要重新授权一次），之后切换代理无需密码。")
-            : L("Sluice 需要安装代理辅助程序以切换系统代理和增强模式，之后切换无需密码。"))
+            ? L("Sluice 需更新代理辅助程序（应用更新后需重新授权一次），之后切换代理无需密码")
+            : L("Sluice 需安装代理辅助程序以切换系统代理和增强模式，之后切换无需密码"))
         try await HelperClient.waitUntilReady()
     }
 

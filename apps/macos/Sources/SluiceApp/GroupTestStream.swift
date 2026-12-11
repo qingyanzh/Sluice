@@ -23,7 +23,7 @@ struct GroupTestStreamParser {
             guard !line.isEmpty else { return nil }
             return try JSONDecoder().decode(GroupTestEvent.self, from: line)
         }
-        guard line.count < 4_194_304 else { throw APIError(message: "测速结果过大") }
+        guard line.count < 4_194_304 else { throw APIError(message: "延迟测试结果过大") }
         line.append(byte)
         return nil
     }
@@ -83,14 +83,14 @@ enum GroupProbeStream {
             try output.fileHandleForWriting.close(); try errors.fileHandleForWriting.close()
             for file in [output.fileHandleForReading, errors.fileHandleForReading] {
                 let flags = fcntl(file.fileDescriptor, F_GETFL)
-                guard flags >= 0, fcntl(file.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else { throw APIError(message: "无法读取测速结果") }
+                guard flags >= 0, fcntl(file.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else { throw APIError(message: "无法读取延迟测试结果") }
             }
             let deadline = ContinuousClock.now + .seconds(timeout)
             var parser = GroupTestStreamParser(), stderr = Data()
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
                 try child.check(); try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw APIError(message: "测速超时，请重试") }
+                guard ContinuousClock.now < deadline else { throw APIError(message: "延迟测试超时，请重试") }
                 let errorCount = read(errors.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
                 if errorCount > 0 { stderr.append(contentsOf: bytes.prefix(min(errorCount, max(0, 64 * 1024 - stderr.count)))) }
                 let count = read(output.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
@@ -98,7 +98,7 @@ enum GroupProbeStream {
                     try await Task.sleep(for: .milliseconds(10)); continue
                 }
                 if count == 0 { break }
-                guard count > 0 else { throw APIError(message: "无法读取测速结果") }
+                guard count > 0 else { throw APIError(message: "无法读取延迟测试结果") }
                 for byte in bytes.prefix(count) {
                     if let event = try parser.append(byte) {
                         try await receive(event)
@@ -111,7 +111,7 @@ enum GroupProbeStream {
                 if case .complete(let result) = event { return result }
             }
             let message = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw APIError(message: message.isEmpty ? "测速未完整结束，请重试" : message)
+            throw APIError(message: message.isEmpty ? "延迟测试未完成，请重试" : message)
         } onCancel: { child.cancel() }
     }
 }

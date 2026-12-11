@@ -40,10 +40,8 @@ private struct LibraryRemovalPresenter: ViewModifier {
             .onChange(of: removal?.id) {
                 guard let request = removal else { return }
                 removal = nil
-                guard request.impacts.isEmpty && request.chains.isEmpty else { reviewing = request; return }
-                Task {
-                    if let error = await core.removeLibraryItem(request.item) { core.fail(L("删除"), message: error) } else { removed() }
-                }
+                // Always the review sheet: it is the removal's confirmation, also when nothing uses it.
+                reviewing = request
             }
             .sheet(item: $reviewing) { LibraryRemovalSheet(removal: $0, removed: removed) }
     }
@@ -62,13 +60,13 @@ struct LibraryRemovalSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "trash", title: String(format: L("删除%@「%@」"), removal.item.kind, removal.item.name),
-                        detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("没有配置使用它") : L("将同时移除所有配置中对它的引用"))
+                        detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("未被任何配置使用") : L("将同时移除所有配置中对此项的引用"))
             if !removal.impacts.isEmpty || !removal.chains.isEmpty {
                 // What changes, as one grouped list: a row per affected place, parted by hairlines.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
-                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("这些链路经过它，请先修改链路"), lines: removal.chains)
+                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下链路经过此项，请先修改链路"), lines: removal.chains)
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
@@ -76,12 +74,12 @@ struct LibraryRemovalSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.bodyStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
-                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("这些规则或网络策略直接使用它，请先修改"), lines: impact.rules + impact.networkPolicies)
+                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下规则或网络策略直接引用此项，请先修改"), lines: impact.rules + impact.networkPolicies)
                                 }
                                 let changed = impact.groups.filter { !impact.emptied.contains($0) }
                                 if !changed.isEmpty { block(icon: "minus.circle", verdict: nil, title: L("从这些策略组中移除"), lines: changed) }
                                 if !impact.emptied.isEmpty {
-                                    block(icon: "exclamationmark.triangle.fill", verdict: .attention, title: L("这些策略组会变空，经过它们的流量会被拒绝"), lines: impact.emptied)
+                                    block(icon: "exclamationmark.triangle.fill", verdict: .attention, title: L("以下策略组将变为空，经过这些策略组的流量将被拒绝"), lines: impact.emptied)
                                 }
                                 if impact.scope { Text("从节点范围中移除").font(DS.body).foregroundStyle(DS.ink2) }
                             }
@@ -132,7 +130,7 @@ struct LibraryRenameItemSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "pencil", title: String(format: L("修改%@名称"), item.kind), detail: L("所有配置里的策略组、规则、节点范围和已选节点同步改名"))
+            SheetHeader(icon: "pencil", title: String(format: L("修改%@名称"), item.kind), detail: L("所有配置中的策略组、规则、节点范围和已选节点将同步重命名"))
             SheetField(label: "名称", prompt: item.name, text: $name)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存名称"),
                         enabled: !busy && !name.trimmingCharacters(in: .whitespaces).isEmpty && name != item.name && core.canChangeProfile, cancel: { dismiss() }) {
@@ -162,7 +160,7 @@ struct NodeScopeSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "checklist", title: String(format: L("「%@」使用的节点"), profile),
-                        detail: L("这份配置的策略组、地区组和自动选择仅从这些节点中选择"))
+                        detail: L("此配置的策略组、地区组和自动选择仅从这些节点中选择"))
             ProfileNodeScopeSection(choice: $choice)
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
                         enabled: !busy && core.canChangeProfile && choice.isValid && choice != original, cancel: { dismiss() }) {

@@ -111,9 +111,9 @@ enum ProfileHistory {
     static func restoreSummary(added: Int, removed: Int) -> String {
         switch (added, removed) {
         case (0, 0): return L("与当前配置相同")
-        case (_, 0): return String(format: L("恢复后加回 %lld 行"), added)
-        case (0, _): return String(format: L("恢复后删去 %lld 行"), removed)
-        default: return String(format: L("恢复后加回 %lld 行，删去 %lld 行"), added, removed)
+        case (_, 0): return String(format: L("恢复后增加 %lld 行"), added)
+        case (0, _): return String(format: L("恢复后删除 %lld 行"), removed)
+        default: return String(format: L("恢复后增加 %lld 行，删除 %lld 行"), added, removed)
         }
     }
 
@@ -178,12 +178,12 @@ struct ProfileHistorySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "clock.arrow.circlepath", title: "历史版本",
-                        detail: "每次保存配置前都会留下原来的版本，最多 50 个。恢复也会先留下当前版本，可以再恢复回来",
+                        detail: "每次保存配置前将保留原版本，最多 50 个。恢复前也将保留当前版本，可再次恢复",
                         trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
             if entries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").font(DS.display).foregroundStyle(DS.iconRest)
-                    Text("暂无历史版本，保存配置后显示在这里").font(DS.body).foregroundStyle(DS.ink2)
+                    Text("暂无历史版本，保存配置后将显示于此").font(DS.body).foregroundStyle(DS.ink2)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .groupedCard()
@@ -275,7 +275,7 @@ struct ProfileHistorySheet: View {
             .padding(.horizontal, 12).frame(minHeight: 36)
             Divider().opacity(0.6)
             if changed.isEmpty {
-                Text("这个版本与现在保存的配置完全一样，不需要恢复").font(DS.body).foregroundStyle(DS.ink2)
+                Text("此版本与当前保存的配置相同，无需恢复").font(DS.body).foregroundStyle(DS.ink2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {

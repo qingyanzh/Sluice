@@ -194,6 +194,7 @@ struct PolicyView: View {
             if let selected = selection, find(selected, in: rows) == nil { selection = nil }
         }
         // 文件 → 新建, and the main menu's commands on the selected group or member (3.4).
+        .escapeClearsSelection(selection != nil) { selection = nil }
         .focusedSceneValue(\.pageCommands, pageCommands(rows, organization: organization))
         .onChange(of: core.requestedPageAction, initial: true) { _, action in
             guard action == .newGroup else { return }
@@ -401,7 +402,8 @@ struct PolicyView: View {
                 .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
                 TableColumn("服务器") { (row: PolicyRow) in
                     if !row.isGroup, row.nested == nil, let node = catalog[row.option?.name ?? ""] {
-                        Text(verbatim: node.endpoint).cellForeground(DS.ink2).lineLimit(1).truncationMode(.head).appHelp(node.endpoint)
+                        Text(verbatim: node.endpoint.isEmpty ? DisplayFormat.none : node.endpoint)
+                            .cellForeground(node.endpoint.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.head).appHelp(node.endpoint)
                     }
                 }
                 .width(min: 120, ideal: 180, max: 320).customizationID("server")
@@ -470,7 +472,7 @@ struct PolicyView: View {
                 guard let id = selection, let row = find(id, in: all) else { return [] }
                 return [NSItemProvider(object: subscriptionNodeLabel(row.option?.name ?? row.group.group) as NSString)]
             }
-            .appHelp(L("双击编辑策略组，或在手动选择组里切换到这个节点；右键查看更多操作"))
+            .appHelp(L("双击编辑策略组，或在手动选择组中切换到此节点；右键查看更多操作"))
             .overlay {
                 if all.isEmpty { emptyState.transition(.opacity) }
             }
@@ -544,7 +546,7 @@ struct PolicyView: View {
             ContentUnavailableView {
                 Label(L("暂无策略组"), systemImage: "square.stack")
             } description: {
-                Text(L("策略组决定规则交来的流量使用哪个节点"))
+                Text(L("策略组决定规则分配的流量使用哪个节点"))
             } actions: {
                 Button { edit(nil) } label: { CommandLabel(.newGroup) }.glassButton().disabled(!core.canChangeProfile)
             }
@@ -642,8 +644,12 @@ struct PolicyView: View {
         if owned {
             set.set(.edit, enabled: canChange) { edit(group) }
             let blocked = PolicyChanges.namesInUse(in: text).contains(group.group)
-            set.set(.delete, enabled: canChange && !blocked, title: L(blocked ? "删除策略组（仍被使用）" : "删除策略组"), destructive: true) { delete(group) }
+            set.set(.delete, enabled: canChange && !blocked, title: L(blocked ? "删除策略组（仍被规则或其他策略组使用）" : "删除策略组"),
+                    confirm: .alert(.init(title: String(format: L("删除策略组「%@」"), subscriptionNodeLabel(group.group)),
+                                          message: L("将从当前配置中移除此策略组。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { delete(group) }
         } else {
+            // Shown, not left out: a template's or an import's group is deleted where it comes from.
+            set.set(.delete, enabled: false, title: L("删除策略组（来自模板或订阅，需在来源中删除）")) {}
             set.set(.duplicateGroup, enabled: canChange) { copy(group) }
             if PolicyOrganization.importedSource(of: group.group).map({ followed.contains($0) }) == true {
                 set.set(.overrideGroup, enabled: canChange) { override(group) }
@@ -807,7 +813,7 @@ private struct PolicyCurrentCell: View {
                 // the selected row's on the selection (6.1 2, 9.2 6).
                 .tint(OnSelection.ink(DS.ink, prominence))
                 .disabled(!core.canChangeRouting || core.reloading || core.restarting)
-                .actionHelp(subscriptionNodeLabel(group.selected), detail: "切换这个策略组使用的节点")
+                .actionHelp(subscriptionNodeLabel(group.selected), detail: "切换此策略组使用的节点")
             } else {
                 Text(verbatim: current(group)).cellForeground(group.selected.isEmpty ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.tail)
                     .appHelp(group.isSelectable && core.state != .running ? L("启动内核后可切换") : subscriptionNodeLabel(group.selected))
@@ -900,7 +906,7 @@ private struct PolicyReferencesSheet: View {
                     SheetChoice(value: "PROCESS-NAME", title: "进程名称"),
                 ])
                 SheetField(label: "匹配值", prompt: usage.ruleType == "PROCESS-NAME" ? "例如 Safari" : "例如 example.com", text: $usage.value)
-                Text("规则插入在 FINAL 之前，只处理匹配的请求").font(DS.body).foregroundStyle(DS.ink2)
+                Text("规则插入在最终规则之前，仅处理匹配的请求").font(DS.body).foregroundStyle(DS.ink2)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -929,7 +935,7 @@ private struct PolicyReferencesSheet: View {
 
 /// A group's own row, one line as a source's on the nodes page: its type as a System Settings
 /// icon, its name, and after it in secondary text how it chooses, its members and what is wrong
-/// with them ("自动测速 · 26 个 · 5 个超时"), a group no rule uses saying so last.
+/// with them ("最低延迟 · 26 个 · 5 个超时"), a group no rule uses saying so last.
 /// Everything it shows is passed in: a table builds the rows it inserts (expanding a group,
 /// searching) outside the window's environment, where reading `Core` from it crashed the app
 /// (12-11 in the VM; `PolicyCurrentCell` met the same in 12-07).
@@ -1042,7 +1048,7 @@ struct PolicyInspectorPane: View {
             ContentUnavailableView {
                 Label(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), systemImage: "sidebar.right")
             } description: {
-                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在这里查看它的详情") : L("选择一个策略组或成员，查看它的详情"))
+                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情"))
             }
         }
     }
@@ -1118,7 +1124,7 @@ private struct PolicyGroupInspector: View {
                 LabeledContent("总数", value: L("\(DisplayFormat.count(group.options.count)) 个"))
                 if verdicts.normal > 0 { verdictRow("正常", verdicts.normal, .ok) }
                 if verdicts.slow > 0 { verdictRow("偏慢", verdicts.slow, .attention) }
-                if verdicts.verySlow > 0 { verdictRow("很慢", verdicts.verySlow, .problem) }
+                if verdicts.verySlow > 0 { verdictRow("过慢", verdicts.verySlow, .problem) }
                 if verdicts.failed > 0 { verdictRow("超时", verdicts.failed, .problem) }
                 if verdicts.untested > 0 { LabeledContent("未测试", value: L("\(DisplayFormat.count(verdicts.untested)) 个")) }
             }

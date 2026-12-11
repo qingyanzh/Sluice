@@ -42,7 +42,7 @@ final class NodeRecordsTests: XCTestCase {
             PolicyGroup(group: name, type: "select", selected: options[0], options: options.map { GroupOption(name: $0, latencyMs: nil) })
         }
         XCTAssertEqual(group("失效订阅", ["REJECT"]).problem(definition: definitions["失效订阅"], subscriptions: statuses)?.title, "订阅更新失败")
-        XCTAssertEqual(group("法国", ["REJECT"]).problem(definition: definitions["法国"], subscriptions: statuses)?.title, "没有可用节点")
+        XCTAssertEqual(group("法国", ["REJECT"]).problem(definition: definitions["法国"], subscriptions: statuses)?.title, "无可用节点")
         XCTAssertNil(group("拒绝", ["REJECT"]).problem(definition: definitions["拒绝"], subscriptions: statuses), "REJECT on purpose is no problem")
         XCTAssertNil(group("香港", ["香港 01", "香港 02"]).problem(definition: definitions["香港"], subscriptions: statuses))
     }

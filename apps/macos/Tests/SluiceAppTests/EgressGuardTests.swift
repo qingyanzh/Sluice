@@ -226,7 +226,7 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(ConnectionNote.guardText("JP rotates its exit (203.0.113.1, 203.0.113.2)"), "出口守护拦截：JP 的出口不固定（203.0.113.1, 203.0.113.2）")
         XCTAssertEqual(ConnectionNote.guardText("JP exits from this machine's own address"), "出口守护拦截：JP 的出口为本机公网 IP")
         XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: probe timed out"), "出口守护拦截：无法检测 JP 的出口：probe timed out")
-        XCTAssertEqual(ConnectionNote.guardText("guarded UDP is blocked; the app falls back to TCP"), "出口守护拦截了 UDP，应用会改用 TCP")
+        XCTAssertEqual(ConnectionNote.guardText("guarded UDP is blocked; the app falls back to TCP"), "出口守护已拦截 UDP，应用将改用 TCP")
         let verified = ConnectionNote(kind: "guard", node: "Good", ms: nil, detail: "exit 203.0.113.7 verified")
         let blocked = ConnectionNote(kind: "guard", node: nil, ms: nil, detail: "the exit of Good is not checked yet")
         XCTAssertEqual(verified.tone, "ok")

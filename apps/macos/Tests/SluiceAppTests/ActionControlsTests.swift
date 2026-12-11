@@ -63,13 +63,13 @@ import XCTest
         let presenter = ActionHelpPresenter(delay: .milliseconds(150), schedule: timer.schedule)
         defer { presenter.hide() }
         presenter.show(from: first, title: "刷新", detail: "旧说明")
-        presenter.show(from: second, title: "测速", detail: "新说明")
+        presenter.show(from: second, title: "测试延迟", detail: "新说明")
         presenter.hide(from: first)
         XCTAssertNil(presenter.visibleDetail)
         XCTAssertEqual(timer.requested.count, 2, "the new action starts its own full wait")
         XCTAssertEqual(timer.pending, 1, "the old action must not reveal the new hint early")
         timer.fire()
-        XCTAssertEqual(presenter.visibleTitle, "测速")
+        XCTAssertEqual(presenter.visibleTitle, "测试延迟")
         XCTAssertEqual(presenter.visibleDetail, "新说明")
         presenter.hide(from: second)
         XCTAssertNil(presenter.visibleTitle)
@@ -128,7 +128,7 @@ import XCTest
         defer { presenter.hide() }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             window.appearance = NSAppearance(named: appearance)
-            let description = "增强模式以 root 运行内核以接管不遵循系统代理的应用（首次需批准辅助程序）"
+            let description = "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）"
             presenter.show(from: anchor, title: "增强模式", detail: description)
             let panel = try XCTUnwrap(window.childWindows?.first)
             XCTAssertGreaterThanOrEqual(panel.frame.height, 70, "both wrapped lines and the title need their full height")

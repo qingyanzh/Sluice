@@ -6,7 +6,7 @@ enum PolicyGroupKind {
     static func label(_ type: String) -> String {
         switch type {
         case "select": "手动选择"
-        case "url-test": "自动测速"
+        case "url-test": "最低延迟"
         case "fallback": "故障转移"
         case "load-balance": "负载均衡"
         case "smart": "智能策略"
@@ -41,9 +41,9 @@ enum PolicyGroupKind {
     static func orderHint(_ type: String) -> String {
         switch type.lowercased() {
         case "fallback": "按顺序选用首个可用成员"
-        case "url-test": "定时测速，选用延迟最低的成员"
+        case "url-test": "定时测试延迟，选用延迟最低的成员"
         case "load-balance": "分摊到各成员"
-        case "smart": "按测速与稳定性自动选择"
+        case "smart": "按延迟与稳定性自动选择"
         default: "在策略页手动选择"
         }
     }

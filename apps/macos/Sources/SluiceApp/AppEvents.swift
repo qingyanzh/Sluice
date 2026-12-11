@@ -355,7 +355,7 @@ struct NoticeStrip: View {
     var body: some View {
         let items = items
         // One branch for both, so opening the list (which marks events read) keeps the popover's anchor.
-        let top = Self.shown(items, turn: turn) ?? Item(id: "none", level: .status, title: L("没有新通知"))
+        let top = Self.shown(items, turn: turn) ?? Item(id: "none", level: .status, title: L("暂无新通知"))
         // Which one of how many, so a turning strip says there is more to see.
         let position = items.count > 1 ? "\(((turn % items.count) + items.count) % items.count + 1)/\(items.count)" : nil
         strip(top, position: position)
@@ -398,7 +398,7 @@ struct NoticeStrip: View {
             AppEventsView(events: events, standing: items.filter(\.standing)) { events.listShown = false; core.showPanel(.logs) }
         }
         .transition(.opacity)
-        .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理会替换它") : nil].compactMap { $0 }.joined(separator: "\n"))
+        .appHelp([top.title, top.hint, top.standing ? L("开启 Sluice 的系统代理将替换其设置") : nil].compactMap { $0 }.joined(separator: "\n"))
     }
 
     /// Worth words in the toolbar: a warning, a failure, or a standing condition. Anything else
@@ -425,7 +425,7 @@ struct NoticeStrip: View {
                 .symbolRenderingMode(.palette).foregroundStyle(badge, .primary)
                 .accessibilityValue(L("有未读"))
         } else {
-            Label("通知", systemImage: "bell").accessibilityValue(L("没有新通知"))
+            Label("通知", systemImage: "bell").accessibilityValue(L("暂无新通知"))
         }
     }
 
@@ -447,7 +447,7 @@ struct NoticeStrip: View {
                 if unread { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(.top, 4).padding(.trailing, 8) }
             }
             .accessibilityLabel(L("通知"))
-            .accessibilityValue(unread ? L("有未读") : L("没有新通知"))
+            .accessibilityValue(unread ? L("有未读") : L("暂无新通知"))
     }
 
     private func message(_ top: Item, position: String?, tone: Color) -> some View {

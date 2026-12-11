@@ -557,6 +557,14 @@ final class DesignTokenLintTests: XCTestCase {
     /// A selected row's colour is the system's (design-system.md 6.8): text in a row that is
     /// selected takes the hierarchical styles, which follow the window's active and inactive
     /// selection. Forcing white left white text on the grey selection of an inactive window.
+    /// `foregroundColor` skips the app's `foregroundStyle(Color)`, which gives way to the selected
+    /// row's text colour (design-system.md 6.4, `SelectionInk`).
+    func testTextColoursGoThroughTheSelectionAwareStyle() throws {
+        try assertOnlyRegistered(
+            check: "旧着色", pattern: #"\.foregroundColor\("#, owners: [],
+            why: "use .foregroundStyle(colour): it turns with a selected row (design-system.md 6.4)")
+    }
+
     func testSelectedRowsKeepTheSystemColour() throws {
         try assertOnlyRegistered(
             check: "选中纯白", pattern: #"\.increased \? [^:]*(Color\.white|NSColor\.white|\.white)\b"#,

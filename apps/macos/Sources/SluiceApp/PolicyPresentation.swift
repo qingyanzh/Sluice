@@ -94,7 +94,7 @@ struct ApplicationRequestCount: Identifiable, Equatable {
 enum ApplicationRequestFilter {
     static func key(_ process: String?) -> String {
         let name = process?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "未识别应用" : AppNames.display(name)
+        return name.isEmpty ? "未识别的应用" : AppNames.display(name)
     }
     static func admits(_ process: String?, selected: String?) -> Bool { selected == nil || key(process) == selected }
     static func counts(_ processes: [String?]) -> [ApplicationRequestCount] {

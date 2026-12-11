@@ -143,7 +143,7 @@ enum HelperSystemProxy {
         let before = try load()
         let next = plan(services: services, snapshots: before, enabled: enabled,
                         httpHost: httpHost, httpPort: httpPort, socksHost: socksHost, socksPort: socksPort)
-        if enabled && !services.contains(where: \.enabled) { throw Failure(errorDescription: "没有可设置系统代理的网络服务") }
+        if enabled && !services.contains(where: \.enabled) { throw Failure(errorDescription: "无可设置系统代理的网络服务") }
         // Persist the recovery journal before the first network write. A daemon
         // crash at any later point still leaves enough information to restore.
         try save(enabled ? next.snapshots : before)

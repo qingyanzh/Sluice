@@ -71,7 +71,7 @@ final class RequestDecisionTests: XCTestCase {
         XCTAssertEqual(set.detail, "第 3 条")
         let final = RuleReading(rule: "FINAL", position: 6)
         XCTAssertEqual(final.title, "最终规则")
-        XCTAssertEqual(final.detail, "没有其他规则命中 · 第 6 条")
+        XCTAssertEqual(final.detail, "无其他规则命中 · 第 6 条")
         let suffix = RuleReading(rule: "DOMAIN-SUFFIX,openai.com", position: nil)
         XCTAssertEqual(suffix.title, "openai.com")
         XCTAssertEqual(suffix.detail, "域名后缀")

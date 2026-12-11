@@ -45,7 +45,7 @@ final class MenuLatencyControlTests: XCTestCase {
         var failed = false
         let control = MenuLatencyTestView(isTesting: { false }, failure: { failed }) { failed = true }
         control.runTest()
-        XCTAssertEqual(control.button.title, "测试失败 · 点击重试")
+        XCTAssertEqual(control.button.title, "测试失败 · 点按重试")
         XCTAssertTrue(control.button.isEnabled)
     }
 }

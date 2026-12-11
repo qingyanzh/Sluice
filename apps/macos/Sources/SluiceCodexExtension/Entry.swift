@@ -46,7 +46,7 @@ enum CodexExtensionMain {
                     try store.validateFileMode()
                     guard let credential = try store.currentCredential() else { throw CodexFailure("请先在 Codex 桌面应用中登录，再保存当前账号") }
                     if let expected = request.accountID, credential.id != expected {
-                        throw CodexFailure("登录信息刚刚发生变化，请刷新后重试")
+                        throw CodexFailure("登录信息已变化，请刷新后重试")
                     }
                     try store.capture(credential, label: request.label)
                 case .activate: try store.activate(try accountID(request))
@@ -67,7 +67,7 @@ enum CodexExtensionMain {
                     try store.capture(credential, label: request.label)
                 case .refresh:
                     let id = try accountID(request)
-                    guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号") }
+                    guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到此账号") }
                     try refresh(store, indices: [index]) { _ in }
                 }
                 return CodexExtensionReply(snapshot: store.snapshot())

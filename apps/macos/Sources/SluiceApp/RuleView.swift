@@ -132,6 +132,7 @@ struct RuleView: View {
         .onChange(of: target) { result = nil; error = nil }
         .onChange(of: testShown) { _, shown in if !shown { tableFocused = true } }
         // The main menu acts on the selected rule (design-system.md 3.4).
+        .escapeClearsSelection(!selection.isEmpty) { selection = [] }
         .focusedSceneValue(\.pageCommands, pageCommands)
         .onChange(of: core.requestedPageAction, initial: true) { _, action in
             switch action {
@@ -244,7 +245,7 @@ struct RuleView: View {
             // Not offered for a profile written here, whose every rule is this Mac's.
             TableColumn("来源") { (rule: RuleRow) in
                 Text(verbatim: rule.source ?? L("本机")).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
-                    .appHelp(rule.source.map { L("来自「\($0)」") } ?? L("写在这份配置里的规则"))
+                    .appHelp(rule.source.map { L("来自「\($0)」") } ?? L("写入此配置的规则"))
             }
             .width(min: 64, ideal: Self.ideal("source"), max: 160).customizationID("source")
             .disabledCustomizationBehavior(hasSources ? [] : .visibility)
@@ -278,8 +279,9 @@ struct RuleView: View {
             ruleEdit = local
         }
         .onDeleteCommand {
-            guard core.canChangeProfile, !deletable(selection).isEmpty else { return }
-            deleteRules(selection)
+            // ⌫ runs the menu's delete, with its confirmation (3.4).
+            guard let first = rows.first(where: { selection.contains($0.id) }) else { return }
+            rowCommands(first, targets: selection)[.delete].map { if $0.enabled { $0.perform() } }
         }
         // 编辑 → 拷贝: the selected rules as profile lines.
         .onCopyCommand {
@@ -311,7 +313,7 @@ struct RuleView: View {
             ContentUnavailableView {
                 Label(L("暂无规则"), systemImage: "line.3.horizontal.decrease.circle")
             } description: {
-                Text(L("规则决定流量交给哪个策略组"))
+                Text(L("规则决定流量分配给哪个策略组"))
             } actions: {
                 Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.glassButton().disabled(!core.canChangeProfile)
                     .appHelp(core.canChangeProfile ? "添加一条本地规则，放在最终规则之前" : "Sluice 正在启动或应用配置，完成后可添加规则")
@@ -345,7 +347,7 @@ struct RuleView: View {
         let disabled = skipped.values.map(\.count).reduce(0, +)
         PageItem("rules.test") {
             Button { testShown.toggle() } label: { CommandLabel(.testRule) }
-                .actionHelp(AppCommand.testRule.shortTitle, detail: "输入主机，查看它会匹配哪条规则、交给哪个策略组")
+                .actionHelp(AppCommand.testRule.shortTitle, detail: "输入主机，查看其匹配的规则和策略组")
                 .solidPopover(isPresented: $testShown, arrowEdge: .bottom) {
                     routeTestBody.padding(16).frame(width: 440)
                 }
@@ -367,7 +369,7 @@ struct RuleView: View {
                     Button("恢复已停用的 \(disabled) 条规则") { restoreSkipped() }
                 } label: { Label("更多", systemImage: "ellipsis") }
                 .toolbarMenu(indicator: false)
-                .actionHelp("更多", detail: "重新启用所有来自来源、已在本机停用的规则")
+                .actionHelp("更多", detail: "重新启用所有已在本地停用的来源规则")
             }
         }
         PageSearch(id: "rules", prompt: "搜索规则", text: $filter,
@@ -396,7 +398,7 @@ struct RuleView: View {
                     .accessibilityLabel("测试主机")
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
-                    .appHelp(target.isEmpty ? "先输入要测试的主机" : "查看目标会匹配哪条规则，不会真正建立连接")
+                    .appHelp(target.isEmpty ? "输入要测试的主机" : "查看目标匹配的规则，不建立连接")
                 Spacer(minLength: 8)
                 // How the answer is reached: a plain fact, not a verdict (6.4); what offline
                 // matching leaves out is in its tooltip.
@@ -635,12 +637,16 @@ struct RuleView: View {
             core.showPanel(.recent)
         }
         if targets.count > 1, !several.isEmpty {
-            set.set(.delete, enabled: editable, title: String(format: L("删除所选 %lld 条规则"), several.count), destructive: true) { deleteRules(several) }
+            set.set(.delete, enabled: editable, title: String(format: L("删除所选 %lld 条规则"), several.count),
+                    confirm: .alert(.init(title: String(format: L("删除 %lld 条规则"), several.count),
+                                          message: L("将从当前配置中移除所选规则。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { deleteRules(several) }
         } else if let local {
-            set.set(.delete, enabled: editable && !local.isFinal, destructive: true) { delete(local) }
+            set.set(.delete, enabled: editable && !local.isFinal,
+                    confirm: .alert(.init(title: L("删除规则"), message: String(format: L("将从当前配置中移除规则 %@。可通过“编辑 > 撤销”恢复"), rule.matchKey),
+                                          button: L("删除")))) { delete(local) }
         }
         if let source = rule.source, let id = rule.sourceID {
-            set.set(.toggleEnabled, enabled: editable, title: L("停用这条来自「\(source)」的规则")) { setSkipped(id, source: source, true) }
+            set.set(.toggleEnabled, enabled: editable, title: L("停用此条来自「\(source)」的规则")) { setSkipped(id, source: source, true) }
         } else if let local {
             let movable = editable && !local.isFinal
             // Several local rules move together to an edge; one step up or down is for one rule.
@@ -649,8 +655,8 @@ struct RuleView: View {
             set.set(.insertAbove, enabled: editable) { ruleEdit = local.inserting() }
             set.set(.moveUp, enabled: movable) { moveLocal(local, by: -1) }
             set.set(.moveDown, enabled: movable) { moveLocal(local, by: 1) }
-            set.set(.moveToTop, enabled: movable, title: edgeTitle("移到最前", count: moving.count)) { moveToEdge(moving, top: true) }
-            set.set(.moveToBottom, enabled: movable, title: edgeTitle("移到最后", count: moving.count)) { moveToEdge(moving, top: false) }
+            set.set(.moveToTop, enabled: movable, title: edgeTitle("移到规则开头", count: moving.count)) { moveToEdge(moving, top: true) }
+            set.set(.moveToBottom, enabled: movable, title: edgeTitle("移到最终规则之前", count: moving.count)) { moveToEdge(moving, top: false) }
         } else {
             set.set(.batchEditRules, enabled: editable) { editingRules = true }
         }
@@ -673,9 +679,9 @@ struct RuleView: View {
         ([rule.type, rule.value, rule.policy].filter { !$0.isEmpty } + (rule.options.isEmpty ? [] : [rule.options])).joined(separator: ",")
     }
 
-    /// "移到最前" or, for several rules, "将 N 条规则移到最前".
+    /// "移到规则开头" or, for several rules, "将 N 条规则移到最前".
     private func edgeTitle(_ title: String, count: Int) -> String {
-        count > 1 ? String(format: L(title == "移到最前" ? "将 %lld 条规则移到最前" : "将 %lld 条规则移到最后"), count) : L(title)
+        count > 1 ? String(format: L(title == "移到规则开头" ? "将 %lld 条规则移到规则开头" : "将 %lld 条规则移到最终规则之前"), count) : L(title)
     }
 
     private func moveToEdge(_ moving: Set<Int>, top: Bool) {
@@ -747,7 +753,7 @@ struct RuleView: View {
                 guard rulesLoadError == nil else { error = rulesLoadError; return }
                 if let hit = RuleMatcher.match(submitted, in: rules) {
                     result = RouteResult(target: submitted, rule: hit.matchKey, policy: hit.policy, outbound: hit.policy)
-                } else { error = "没有规则命中这个目标，且配置里没有 FINAL 规则" }
+                } else { error = "无规则匹配此目标，且配置缺少最终规则" }
             }
             return
         }
@@ -868,7 +874,7 @@ struct LocalRulesSheet: View {
         let managed = ProfileKind.of(original) != .custom
         VStack(alignment: .leading, spacing: 12) {
             SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "编辑规则",
-                        detail: managed ? L("来源规则在原位置载入。这里编辑本地规则：写在它之前的先匹配，之后的在来源规则都未命中时匹配") : L("自上而下匹配，命中即停止"),
+                        detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
             StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)
             SheetFooter(error: error, primary: saving ? "正在保存…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)

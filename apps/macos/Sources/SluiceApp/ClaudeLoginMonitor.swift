@@ -19,6 +19,6 @@ enum ClaudeLoginMonitor {
                 try await pause()
             }
         }
-        throw ClaudeUsage.Failure(message: "登录尚未完成，完成后点击刷新状态")
+        throw ClaudeUsage.Failure(message: "登录尚未完成，完成后点按刷新状态")
     }
 }

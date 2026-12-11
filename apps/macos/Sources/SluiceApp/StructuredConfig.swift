@@ -147,7 +147,7 @@ struct StructuredConfig {
                 if referencedPolicies.contains(name) { return "网络环境策略不能引用自身" }
             }
             if type.lowercased() == "smart" {
-                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return L("智能策略只能包含代理节点，直连和拒绝要移除") }
+                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return L("智能策略仅能包含代理节点，请移除 DIRECT 和 REJECT") }
                 if let priority = parameter("policy-priority"), !priority.isEmpty {
                     for item in priority.split(separator: ";", omittingEmptySubsequences: false) {
                         guard let colon = item.lastIndex(of: ":"), colon != item.startIndex,

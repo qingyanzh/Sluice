@@ -13,7 +13,7 @@ struct SubscriptionNotice: Identifiable, Hashable {
     var newNodesLeftOut = false
     var id: String { "\(source)|\(change.at)" }
 
-    static let leftOutHint = "当前配置只选了这个订阅的部分节点，新节点不会自动加入；需要时在“配置 → 使用节点”里勾选"
+    static let leftOutHint = "当前配置仅选择了此订阅的部分节点，新节点不会自动加入；如需使用，在“配置 → 使用节点”中勾选"
 
     /// "新增 3 个节点，移除 1 个节点"
     var summary: String {
@@ -35,10 +35,14 @@ struct SubscriptionHealth: Equatable {
     let word: String
     let verdict: Verdict
 
-    init(_ status: SubscriptionStatus?, now: Date = Date()) {
+    /// `nodes`: how many nodes the subscription yields after its filter, when known; a fetched
+    /// subscription that yields none needs attention, so it never reads as healthy (nodes page,
+    /// 2026-12-11).
+    init(_ status: SubscriptionStatus?, nodes: Int? = nil, now: Date = Date()) {
         guard let status else { word = L("等待更新"); verdict = .neutral; return }
         let expiry = Self.expiry(status.expiryDate, now: now)
         if status.lastError != nil { word = L("更新失败"); verdict = .problem }
+        else if nodes == 0, status.lastFetchDate != nil { word = L("筛选后无节点"); verdict = .attention }
         else if expiry == .problem { word = L("已过期"); verdict = .problem }
         else if let fraction = status.usedFraction, fraction >= 1 { word = L("流量已用完"); verdict = .problem }
         else if expiry == .attention { word = L("即将到期"); verdict = .attention }
@@ -176,7 +180,7 @@ struct SubscriptionsView: View {
         let sources = sources
         let nodeCount = sources.compactMap(\.status?.nodeCount).reduce(0, +)
         return VStack(spacing: 0) {
-            PaneHeader(title: "节点", subtitle: sources.isEmpty ? "尚未添加订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
+            PaneHeader(title: "节点", subtitle: sources.isEmpty ? "暂无订阅" : "\(sources.count) 个订阅 · \(nodeCount) 个节点") {
                 NodesPageSwitch()
             } trailing: {
                 Button { update() } label: {
@@ -198,7 +202,7 @@ struct SubscriptionsView: View {
                                          delete: { if source.inLibrary { removal = LibraryRemoval(item: .subscription(source.name), core: core) } else { deleting = source } })
                     }
                     if !sources.isEmpty {
-                        PageFootnote(text: "订阅属于节点库，由所有配置共用，只提供节点。流量使用哪些节点由“策略”页的策略组决定",
+                        PageFootnote(text: "订阅属于节点库，由所有配置共用，仅提供节点。流量使用的节点由“策略”页的策略组决定",
                                      action: ("前往策略", { core.requestedPane = .policy }))
                     }
                 }
@@ -209,7 +213,7 @@ struct SubscriptionsView: View {
             }
             .overlay {
                 if sources.isEmpty {
-                    EmptyState(icon: "link.badge.plus", title: "尚未添加订阅", detail: "订阅只导入节点，以及流量和到期信息",
+                    EmptyState(icon: "link.badge.plus", title: "暂无订阅", detail: "订阅仅导入节点及流量和到期信息",
                                action: ("添加订阅", { adding = true }))
                 }
             }
@@ -324,8 +328,8 @@ private struct SubscriptionCard: View {
                         Text(source.name).font(DS.heading).lineLimit(1)
                         StatusBadge(text: health.0, tone: health.1)
                         if !source.inLibrary {
-                            StatusBadge(text: L("仅这份配置"), tone: DS.ink2)
-                                .appHelp("这份配置自带的订阅，升级迁移时会移进节点库，之后所有配置共用")
+                            StatusBadge(text: L("仅此配置"), tone: DS.ink2)
+                                .appHelp("此配置自带的订阅，升级迁移时将移入节点库，之后由所有配置共用")
                         }
                     }
                     Text(source.host).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
@@ -378,14 +382,16 @@ private struct SubscriptionCard: View {
         set.set(.rename, enabled: core.canChangeProfile, rename)
         set.set(.edit, edit)
         set.set(.copyAddress) { copyText(source.url) }
-        set.set(.delete, title: L("删除订阅"), destructive: true, delete)
+        set.set(.delete, title: L("删除订阅"),
+                confirm: source.inLibrary ? .sheet : .alert(.init(title: String(format: L("删除订阅「%@」"), source.name),
+                                                                  message: L("将从当前配置中移除此订阅及其节点。可通过“编辑 > 撤销”恢复"), button: L("删除"))), delete)
         return set
     }
 
     private var menu: some View {
         Menu { PullDownCommands([.command(.rename), .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
             .roundMenu()
-            .actionHelp("更多操作", detail: "修改订阅名称、复制地址或删除订阅")
+            .actionHelp("更多操作", detail: "修改订阅名称、拷贝地址或删除订阅")
     }
 
     private func daysLeft(_ date: Date) -> String {
@@ -535,12 +541,12 @@ extension Core {
 
     /// Edit the source and all namespace references as one validated config save.
     func editSubscription(_ source: SubscriptionSource, url: String, filter: String, userAgent: String, intervalHours: Int, name: String? = nil, expectedPath: String? = nil) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后再试" }
+        guard canChangeProfile else { return "内核正在应用配置，请稍后重试" }
         guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，请关闭表单并重新打开" }
         let url = url.trimmingCharacters(in: .whitespaces)
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { return "订阅地址需要以 http://、https:// 或 file:// 开头" }
+        guard Self.isSubscriptionURL(url) else { return "订阅地址须以 http://、https:// 或 file:// 开头" }
         guard ![url, filter, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else {
             return "地址、过滤规则和 User-Agent 不能包含换行或双引号"
         }
@@ -570,7 +576,7 @@ extension Core {
             let saveError = renameOnly
                 ? await saveSubscriptionRename(from: source.name, to: name, expected: text)
                 : await saveConfig(updated, expected: text)
-            if let error = saveError { return Core.explain(error, as: "订阅没有保存") }
+            if let error = saveError { return Core.explain(error, as: "订阅未保存") }
             guard configPath == path else { return "当前配置已切换，请检查订阅名称" }
             if name != source.name {
                 renameSubscriptionTraffic(from: source.name, to: name)
@@ -670,7 +676,7 @@ private struct SkippedNodesRow: View {
                         Text(reasons(leftOut)).font(DS.body).foregroundStyle(DS.ink2)
                     }
                     if adjustedNodes > 0 {
-                        Text(String(format: L("%lld 个节点忽略了部分参数，照常使用"), adjustedNodes)).font(DS.bodyStrong)
+                        Text(String(format: L("%lld 个节点已忽略部分参数，可正常使用"), adjustedNodes)).font(DS.bodyStrong)
                         Text(reasons(skipped.filter(\.kept))).font(DS.body).foregroundStyle(DS.ink2)
                     }
                 }
@@ -695,7 +701,7 @@ private struct SkippedNodesRow: View {
         // A neutral wash whatever the verdict: attention colours a symbol, never a row
         // (design-system.md 6.4).
         .background(DS.ink3.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-        .appHelp("Sluice 没有完整识别这些节点：mihomo 也不会使用的参数和只影响性能的参数已忽略，节点照常使用；协议或参数暂不支持的节点不会出现在策略组里。Sluice 只统计协议和参数名称，用来决定先支持哪些")
+        .appHelp("Sluice 未完全识别以下节点：mihomo 同样不使用的参数和仅影响性能的参数已忽略，节点可正常使用；协议或参数不受支持的节点不会出现在策略组中。Sluice 仅统计协议和参数名称，用于确定支持优先级")
     }
 }
 
@@ -719,7 +725,7 @@ struct LibrarySubscriptionEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "link", title: source.name, detail: "节点库里的订阅，修改对所有配置生效，保存后重新下载")
+            SheetHeader(icon: "link", title: source.name, detail: "节点库中的订阅，修改对所有配置生效，保存后重新下载")
             SheetField(label: "订阅地址", prompt: "https://…", text: $url)
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)

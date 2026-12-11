@@ -46,9 +46,9 @@ struct ProfileOverviewCard: View {
                         Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }
                     }
                     .disabled(core.updatingSubscriptions)
-                    .appHelp("模板每 6 小时自动检查一次；这里立即检查，同时更新订阅")
+                    .appHelp("模板每 6 小时自动检查一次；此处立即检查并同时更新订阅")
                     Button("取消托管…", action: detach).disabled(!core.canChangeProfile)
-                        .appHelp("把 Sluice 维护的策略组和规则复制成这份配置自己的内容，之后自由修改，不再自动更新")
+                        .appHelp("将 Sluice 维护的策略组和规则复制到此配置，之后可自由编辑，不再自动更新")
                 case .custom: Button("编辑规则") { core.requestedPane = .rule }
                 }
             }
@@ -58,7 +58,7 @@ struct ProfileOverviewCard: View {
     private var headline: String {
         switch kind {
         case .smart: L("智能配置：策略组和规则由 Sluice 托管，随模板自动更新，只需选择节点")
-        case .custom: L("自定义配置：策略组、规则与 DNS 由这份配置定义")
+        case .custom: L("自定义配置：策略组、规则与 DNS 由此配置定义")
         }
     }
 
@@ -79,7 +79,7 @@ struct ProfileOverviewCard: View {
     }
 
     private func nodes(_ scope: NodeScope?) -> String {
-        guard let scope else { return L("全部节点，以后添加的自动加入") }
+        guard let scope else { return L("全部节点，之后添加的节点自动加入") }
         var parts: [String] = []
         if !scope.subscriptions.isEmpty { parts.append(String(format: L("订阅 %@"), scope.subscriptions.map(subscriptionNodeLabel).joined(separator: "、"))) }
         if !scope.nodes.isEmpty { parts.append(String(format: L("另选 %lld 个节点"), scope.nodes.count)) }

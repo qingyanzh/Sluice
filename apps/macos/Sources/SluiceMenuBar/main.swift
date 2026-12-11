@@ -120,7 +120,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let reply = send(.menuWillOpen, waitsForReply: true),
               let document = try? JSONDecoder().decode(MenuDocument.self, from: reply) else {
             menu.removeAllItems()
-            menu.addItem(withTitle: MenuKitText.translate("Sluice 没有响应"), action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(withTitle: MenuKitText.translate("Sluice 未响应"), action: nil, keyEquivalent: "").isEnabled = false
             return
         }
         build(document, in: menu)

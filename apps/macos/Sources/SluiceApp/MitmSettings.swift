@@ -214,7 +214,7 @@ extension Core {
 
     /// Rewrites `[MITM]` with `change` and applies it. Returns an error to show, or nil.
     func updateMitm(_ change: (inout MitmSettings) -> Void) async -> String? {
-        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后重试") }
         let original = readConfig()
         var settings = MitmSettings(original)
         change(&settings)
@@ -255,7 +255,7 @@ struct MitmPopover: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("HTTPS 解密（MITM）")).font(DS.heading)
-                    Text(L("解密列表里的主机，才能看到 HTTPS 请求的头和正文")).font(DS.footnote).foregroundStyle(DS.ink2)
+                    Text(L("仅可查看解密列表中主机的 HTTPS 请求头和正文")).font(DS.footnote).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -291,7 +291,7 @@ struct MitmPopover: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("HTTP 抓包")).font(DS.bodyStrong)
-                    Text(L("记录所有明文 HTTP 请求的头和正文，不需要证书")).font(DS.footnote).foregroundStyle(DS.ink2)
+                    Text(L("记录所有明文 HTTP 请求的头和正文，无需证书")).font(DS.footnote).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
@@ -309,7 +309,7 @@ struct MitmPopover: View {
         let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
         case (true, _): ("checkmark.seal", DS.ink2, L("使用配置中指定的证书"))
         case (_, .trusted): ("checkmark.seal.fill", DS.ink2, L("证书已生成并受信任"))
-        case (_, .untrusted): ("exclamationmark.triangle.fill", Verdict.attention.color, L("证书尚未受信任，HTTPS 应用会报证书错误"))
+        case (_, .untrusted): ("exclamationmark.triangle.fill", Verdict.attention.color, L("证书未受信任，HTTPS 请求将出现证书错误"))
         case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
         }
         HStack(spacing: 12) {
@@ -325,7 +325,7 @@ struct MitmPopover: View {
                     }.disabled(busy)
                 case .untrusted:
                     Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
-                        .appHelp(L("在“钥匙串访问”中打开证书，把“信任”里的 SSL 设为“始终信任”"))
+                        .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
                     Button(L("重新检查")) { reload() }.inlineLink()
                 case .trusted: EmptyView()
                 }

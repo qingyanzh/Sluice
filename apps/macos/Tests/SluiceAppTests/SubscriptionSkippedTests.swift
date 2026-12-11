@@ -18,8 +18,8 @@ final class SubscriptionSkippedTests: XCTestCase {
     }
 
     func testExplainsByKeyWithoutRelyingOnTheParserMessage() {
-        XCTAssertEqual(SkippedNode.explain("node-type:hysteria"), "暂不支持 Hysteria v1 协议，可用其客户端作外部程序节点")
-        XCTAssertEqual(SkippedNode.explain("node-type:something"), "暂不支持 something 协议，可用其客户端作外部程序节点")
+        XCTAssertEqual(SkippedNode.explain("node-type:hysteria"), "暂不支持 Hysteria v1 协议，可将其客户端添加为外部程序节点")
+        XCTAssertEqual(SkippedNode.explain("node-type:something"), "暂不支持 something 协议，可将其客户端添加为外部程序节点")
         XCTAssertEqual(SkippedNode.explain("node-option:smux"), "暂不支持 smux 多路复用")
         XCTAssertEqual(SkippedNode.explain("node-option:obfs"), "暂不支持 参数 obfs")
         XCTAssertEqual(SkippedNode.explain("node:invalid"), "节点参数无效")
@@ -52,7 +52,7 @@ final class PolicyGroupNoteTests: XCTestCase {
     func testRegionsUnavailableNoteNamesWhatIsLeftAndOlderCoresHaveNone() throws {
         let decode = { (json: String) in try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8)) }
         let ai = try decode(#"{"group":"@Sluice%20模板/group/AI","type":"select","selected":"默认出口","note":"regions-unavailable","options":[{"name":"默认出口","latency_ms":null}]}"#)
-        XCTAssertTrue(ai.noteText?.contains("只能经由 默认出口") == true, ai.noteText ?? "nil")
+        XCTAssertTrue(ai.noteText?.contains("仅能经由 默认出口") == true, ai.noteText ?? "nil")
         let old = try decode(#"{"group":"AI","type":"select","selected":"美国","options":[{"name":"美国","latency_ms":null}]}"#)
         XCTAssertNil(old.noteText)
         let unknown = try decode(#"{"group":"AI","type":"select","selected":"美国","note":"something-new","options":[]}"#)

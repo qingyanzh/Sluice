@@ -52,7 +52,7 @@ struct EgressGuardView: View {
                     ContentUnavailableView {
                         Label(L("尚未守护任何服务"), systemImage: "shield.lefthalf.filled")
                     } description: {
-                        Text(L("选择服务并指定允许的出口 IP，守护会拦下不合规的连接"))
+                        Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接"))
                     } actions: {
                         Button(L("添加守护…")) { addingFromList = true }.disabled(!core.canChangeProfile)
                     }
@@ -84,7 +84,7 @@ struct EgressGuardView: View {
                     // the change: ask to reopen instead.
                     let current = EgressGuardSettings(core.readConfig()).entries.first { $0.name == entry.name }
                     if let current, current != entry {
-                        error = L("这个守护刚被自动更新，请重新打开后再修改")
+                        error = L("此守护已自动更新，请重新打开后修改")
                         return
                     }
                     error = await core.updateGuard { s in
@@ -138,7 +138,7 @@ struct EgressGuardView: View {
             let more = state.recentLeaks.count - 1
             Section {
                 FormNotice(verdict: .problem, icon: "exclamationmark.octagon",
-                           title: L("\(leak.displayName) 未经过 Sluice 连接了 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
+                           title: L("\(leak.displayName) 未经 Sluice 连接 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
                            detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("，另有 \(more) 处") : "")
                             + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
                     if !core.summary.enhancedMode {
@@ -157,8 +157,8 @@ struct EgressGuardView: View {
         ForEach(state.suspects) { suspect in
             Section {
                 FormNotice(verdict: .attention, icon: "questionmark.app.dashed",
-                           title: L("\(suspect.displayName) 访问了 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
-                           detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护，不属于该服务时可忽略。")) {
+                           title: L("\(suspect.displayName) 访问 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
+                           detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护，不属于该服务时可忽略")) {
                     Button("忽略") { Task { await core.dismissSuspect(suspect) } }
                     Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }
                         .disabled(!core.canChangeProfile)
@@ -217,7 +217,7 @@ struct EgressGuardView: View {
                 Label("立即检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")
             }
             .disabled(settings.entries.isEmpty || core.state != .running || state.checking)
-            .actionHelp("立即检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "Sluice 运行时才能检测")
+            .actionHelp("立即检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "仅在 Sluice 运行时可检测")
         }
         PageItem("guard.add") {
             let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
@@ -265,7 +265,7 @@ struct EgressGuardView: View {
             }
             Toggle(isOn: $shareUsage) {
                 Text("共享使用统计")
-                Text("每天匿名上报启用了哪些服务的守护，用于决定预设的维护优先级")
+                Text("每天匿名上报已启用守护的服务，用于确定预设的维护优先级")
             }
             monitorRow
         } header: {
@@ -334,7 +334,7 @@ struct EgressGuardView: View {
                 L("每 4 秒复核 \(m.carried ?? 0) 条连接，断开 \(m.violationTotal ?? 0) 条")
                     + "，" + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
                     + (!m.seesOthers ? L("（无法查看其他程序，监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
-            } ?? L("复核连接是否合规，并检查本机有无程序绕过 Sluice"))
+            } ?? L("复核连接是否合规，并检查本机是否有程序绕过 Sluice"))
         }
         .appHelp(others.isEmpty ? "" : others.prefix(12).map { "\($0.displayName) → \($0.remote)" }.joined(separator: "\n"))
     }
@@ -411,7 +411,7 @@ struct EgressGuardView: View {
             let recent = status?.recent ?? []
             LabeledContent("最近拦截") {
                 Text(core.state != .running ? L("Sluice 运行时显示")
-                     : recent.isEmpty ? L("没有被拦截的请求")
+                     : recent.isEmpty ? L("暂无被拦截的请求")
                      : status.map { $0.held > 0 ? L("共 \($0.blocked) 次") + " · " + L("另有 \($0.held) 次等待验证出口") : L("共 \($0.blocked) 次") } ?? "")
                     .monospacedDigit()
             }
@@ -475,7 +475,7 @@ struct EgressGuardView: View {
     }
 
     private var echSummary: String {
-        guard core.state == .running, let privacy = state.status?.privacy else { return L("运行后显示内核的 ECH 策略") }
+        guard core.state == .running, let privacy = state.status?.privacy else { return L("内核运行后显示 ECH 策略") }
         return GuardPrivacyText.ech(privacy.ech)
     }
 
@@ -619,7 +619,7 @@ struct BlockFeed: View {
         if shownBlocks.isEmpty && !networkUnavailable {
             HStack(spacing: 8) {
                 Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink3)
-                Text(L(running ? "没有被拦截的请求" : "Sluice 运行时显示")).font(DS.body).foregroundStyle(DS.ink3)
+                Text(L(running ? "暂无被拦截的请求" : "Sluice 运行时显示")).font(DS.body).foregroundStyle(DS.ink3)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .center)
         } else if !shownBlocks.isEmpty {
@@ -723,7 +723,7 @@ struct BlockDetail: View {
                     core.showPanel(.recent)
                 }
                 .glassButton()
-                .appHelp(L(block.requestID == nil ? "在面板的最近请求里搜索这个主机" : "打开面板，选中最近请求里的这一条"))
+                .appHelp(L(block.requestID == nil ? "在面板的最近请求中搜索此主机" : "打开面板并选中最近请求中的此项"))
                 Spacer()
                 Button("拷贝详情") { copyText(summary) }.glassButton()
             }
@@ -934,7 +934,7 @@ struct EgressGuardEditor: View {
         let t = newExit.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return nil }
         if entry.expect.contains(t) { return L("已在列表中") }
-        return EgressGuardSettings.isAddressOrRange(t) ? nil : L("不是有效的 IP 或网段")
+        return EgressGuardSettings.isAddressOrRange(t) ? nil : L("无效的 IP 或网段")
     }
     private func addExit() { if let e = normalisedExit { entry.expect.append(e); newExit = "" } }
 
@@ -1107,11 +1107,11 @@ struct EgressGuardEditor: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("调度方式").font(DS.bodyStrong)
-                    Text(L(customType == "fallback" ? "按顺序选用首个已验证节点" : customType == "url-test" ? "定时测速，选用延迟最低的已验证节点" : "在策略页手动选择，出口不匹配时顺延至下一节点"))
+                    Text(L(customType == "fallback" ? "按顺序选用首个已验证节点" : customType == "url-test" ? "定时测试延迟，选用延迟最低的已验证节点" : "在策略页手动选择，出口不匹配时顺延至下一节点"))
                         .font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("自动测速"), nil), ("select", L("手动选择"), nil)],
+                GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("最低延迟"), nil), ("select", L("手动选择"), nil)],
                                selection: $customType)
                     .frame(width: 236)
             }
@@ -1240,7 +1240,7 @@ struct EgressGuardEditor: View {
                         Image(systemName: "checkmark.seal").font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 22, height: 22)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("\(GuardApps.teamVendors[team] ?? team) 签名的所有程序")).font(DS.body)
-                            Text(L("开发者 Team ID \(team) · 含清单里还没有的新工具")).font(DS.footnote).foregroundStyle(DS.ink3)
+                            Text(L("开发者 Team ID \(team) · 含清单中未收录的工具")).font(DS.footnote).foregroundStyle(DS.ink3)
                         }
                         Spacer()
                     }
@@ -1407,7 +1407,7 @@ struct EgressGuardEditor: View {
         if let problem = r.problem { return problem }
         if r.name.isEmpty || r.name.contains(where: { !($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) { return L("名称只能包含字母、数字、短横线和下划线") }
         if isNew, existing.contains(r.name) { return L("已有同名的出口守护") }
-        if r.expect.isEmpty { return L("请添加至少一个允许的出口 IP") }
+        if r.expect.isEmpty { return L("至少添加一个允许的出口 IP") }
         if r.route, r.nodes.isEmpty { return L(currentExit == .custom ? "指定出口需至少选择一个节点" : "指定出口需选择一个策略组") }
         if r.route, currentExit == .custom {
             if ownGroupName.contains(where: { ",=[]#\n".contains($0) }) { return L("组名不能包含逗号、等号、方括号或 #") }
@@ -1416,8 +1416,8 @@ struct EgressGuardEditor: View {
         if r.apps.isEmpty && r.domains.isEmpty { return L("至少添加一个应用或域名") }
         if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址须为 HTTPS URL") }
         let portItems = portsText.split(whereSeparator: { $0 == "," || $0 == " " })
-        if portItems.contains(where: { Int($0).map { !(1...65535).contains($0) } ?? true }) { return L("端口必须是 1–65535 的数字") }
-        if !r.ports.isEmpty, r.apps.isEmpty { return L("端口只限定应用，请先添加应用") }
+        if portItems.contains(where: { Int($0).map { !(1...65535).contains($0) } ?? true }) { return L("端口须为 1–65535 的数字") }
+        if !r.ports.isEmpty, r.apps.isEmpty { return L("端口仅对应用生效，请先添加应用") }
         return nil
     }
 

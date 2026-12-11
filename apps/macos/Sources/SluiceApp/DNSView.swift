@@ -85,10 +85,10 @@ struct DNSCacheView: View {
             .overlay {
                 if core.state != .running {
                     if core.state == .starting {
-                        EmptyState(icon: "network", title: "Sluice 正在启动", detail: "内核运行后会自动加载 DNS 缓存")
+                        EmptyState(icon: "network", title: "Sluice 正在启动", detail: "内核运行后自动加载 DNS 缓存")
                     } else {
                         EmptyState(icon: "network", title: "Sluice 未运行",
-                                   detail: "启动后可查看和清空 DNS 缓存",
+                                   detail: "内核运行后可查看和清空 DNS 缓存",
                                    action: ("开启系统代理", { core.setSystemProxy(true) }))
                     }
                 } else if !loaded && loadError == nil {
@@ -99,11 +99,11 @@ struct DNSCacheView: View {
                         EmptyState(icon: "exclamationmark.triangle", title: "无法读取 DNS 缓存",
                                    detail: NoticeCatalog.explain(loadError).reason ?? L("稍后重试"), action: ("重试", { requestID = UUID() }))
                     } else if !query.isEmpty {
-                        EmptyState(icon: "magnifyingglass", title: "没有匹配的缓存",
+                        EmptyState(icon: "magnifyingglass", title: "无匹配的缓存",
                                    detail: "尝试其他域名、类型或解析结果", action: ("清除筛选", { search = "" }))
                     } else {
                         EmptyState(icon: "network", title: "暂无 DNS 缓存",
-                                   detail: "域名解析后，缓存记录会自动显示在这里",
+                                   detail: "域名解析后，缓存记录将显示在此处",
                                    action: ("刷新", { requestID = UUID() }))
                     }
                 }

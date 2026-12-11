@@ -76,7 +76,7 @@ final class ActivitySummaryTests: XCTestCase {
         let rows: [(NetworkVerdictPresentation, String, Verdict, String)] = [
             (core(.link, code: .noRouter), "等待联网", .attention, "未连接到路由器（无默认网关）"),
             (core(.captive, code: .captiveRedirect), "需要网页认证", .attention, "联网检测被重定向至登录页"),
-            (core(.internet, code: .internetSilent), "外网不通", .attention, "公网探测无响应"),
+            (core(.internet, code: .internetSilent), "外网不可达", .attention, "公网探测无响应"),
             (core(.exit, code: .timeout, node: "HK 01"), "出口异常", .problem, "节点 HK 01 连接超时"),
         ]
         for (network, title, verdict, basis) in rows {
@@ -105,15 +105,15 @@ final class ActivitySummaryTests: XCTestCase {
     /// “已联网” only when every layer is fine: a verdict still being confirmed is no conclusion,
     /// but the basis says so; a link-only report names its source.
     func testAlreadyOnlineOnlyWhenEveryLayerIsFine() {
-        XCTAssertEqual(ActivitySummary.make(facts()).basis, "已联网，没有待处理的问题")
-        XCTAssertEqual(ActivitySummary.make(facts { $0.network = self.core(nil, .ok) }).basis, "已联网，没有待处理的问题")
+        XCTAssertEqual(ActivitySummary.make(facts()).basis, "已联网，无待处理的问题")
+        XCTAssertEqual(ActivitySummary.make(facts { $0.network = self.core(nil, .ok) }).basis, "已联网，无待处理的问题")
         // 9.4: confirming states no conclusion of its own, so the page says it is confirming, in grey.
         let confirming = ActivitySummary.make(facts { $0.network = self.core(.internet, .unknown) })
         XCTAssertEqual(confirming.title, "正在确认联网")
         XCTAssertEqual(confirming.basis, "正在检测链路、网页认证与外网")
         XCTAssertEqual(confirming.verdict, .checking)
         let legacy = NetworkVerdictPresentation.make(running: true, path: nil, connectivity: .init(state: "online", generation: 1, settled: true), link: true)
-        XCTAssertEqual(ActivitySummary.make(facts { $0.network = legacy }).basis, "内核版本较旧，只报告链路")
+        XCTAssertEqual(ActivitySummary.make(facts { $0.network = legacy }).basis, "内核版本较旧，仅报告链路层")
     }
 
     /// Each problem is its own row with its own action (`design-system.md` 7.4): the conclusion

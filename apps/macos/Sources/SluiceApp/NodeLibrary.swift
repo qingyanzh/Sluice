@@ -65,9 +65,9 @@ struct NodeLibrary {
     static func takenNames(library: String, profiles: [(profile: String, text: String)]) -> [String: String] {
         var taken: [String: String] = ["DIRECT": L("内置策略"), "REJECT": L("内置策略")]
         let contents = contents(of: library)
-        for name in contents.subscriptions.map(\.name) { taken[name] = L("订阅库里的订阅") }
-        for name in contents.nodes.map(\.name) { taken[name] = L("节点库里的节点") }
-        for name in contents.chains.map(\.name) { taken[name] = L("节点库里的链路") }
+        for name in contents.subscriptions.map(\.name) { taken[name] = L("订阅库中的订阅") }
+        for name in contents.nodes.map(\.name) { taken[name] = L("节点库中的节点") }
+        for name in contents.chains.map(\.name) { taken[name] = L("节点库中的链路") }
         for (profile, text) in profiles {
             let document = StructuredConfig(text)
             for group in document.groups.map(\.value) where !group.name.hasPrefix("@") {
@@ -134,7 +134,7 @@ struct NodeLibrary {
             guard let eq = line.firstIndex(of: "=") else { continue }
             let name = StructuredConfig.trim(String(line[..<eq]))
             let unique = unique(name, taken: taken)
-            taken[unique] = L("节点库里的节点")
+            taken[unique] = L("节点库中的节点")
             if unique != name { renamed[name] = unique }
             updated = ConfigText.insert("\(unique) " + line[eq...], into: "Proxy", of: updated)
             added.append(unique)
@@ -144,7 +144,7 @@ struct NodeLibrary {
         var parsed = chains.compactMap(StructuredConfig.Group.init(line:))
         for index in parsed.indices {
             let unique = unique(parsed[index].name, taken: taken)
-            taken[unique] = L("节点库里的链路")
+            taken[unique] = L("节点库中的链路")
             if unique != parsed[index].name { renamed[parsed[index].name] = unique }
             parsed[index].name = unique
         }
@@ -428,7 +428,7 @@ extension Core {
                 try (activeText ?? profileText).write(to: dir.appendingPathComponent("check.conf"), atomically: true, encoding: .utf8)
                 let (status, out) = await runDownloadTool(binary.path, ["check", "--structure", dir.appendingPathComponent("check.conf").path], timeout: 30)
                 guard status == 0 else {
-                    throw APIError(message: L("节点库没有保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
+                    throw APIError(message: L("节点库未保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
                 }
                 guard configPath == path, readConfig() == profileText else {
                     throw APIError(message: L("当前配置已切换或修改，请刷新后重试"))
@@ -452,7 +452,7 @@ extension Core {
         guard group.members.allSatisfy({ $0.hasPrefix("@") || nodes.contains($0) }) else { return L("链路的每一跳都必须是节点，不能是策略组") }
         let programs = Set(contents.nodes.filter { ExternalNode(line: $0.line) != nil }.map(\.name))
         if let hop = group.members.dropFirst().first(where: programs.contains) {
-            return String(format: L("外部程序节点「%@」只在本机监听，只能作为链路的第一跳"), hop)
+            return String(format: L("外部程序节点「%@」仅在本机监听，仅能作为链路的第一跳"), hop)
         }
         var chain = group
         chain.type = "relay"
@@ -476,18 +476,18 @@ extension Core {
         var url = url.trimmingCharacters(in: .whitespaces)
         let exclude = exclude.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { return L("订阅地址需要以 http://、https:// 或 file:// 开头") }
+        guard Self.isSubscriptionURL(url) else { return L("订阅地址须以 http://、https:// 或 file:// 开头") }
         guard ![url, exclude, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { return L("地址、过滤规则和 User-Agent 不能包含换行或双引号") }
         if !exclude.isEmpty, (try? NSRegularExpression(pattern: exclude)) == nil { return L("节点过滤不是有效的正则表达式") }
         let text = nodeLibrary.read()
         let subscriptions = NodeLibrary.contents(of: text).subscriptions
-        guard let current = subscriptions.first(where: { $0.name == name }) else { return String(format: L("节点库里没有「%@」"), name) }
+        guard let current = subscriptions.first(where: { $0.name == name }) else { return String(format: L("节点库中不存在「%@」"), name) }
         // A newly named local file is copied into Sluice's folder, as when adding one.
         if url != current.url {
-            do { url = try importingSubscriptionFile(url) } catch { return String(format: L("无法读取这个文件：%@"), error.localizedDescription) }
+            do { url = try importingSubscriptionFile(url) } catch { return String(format: L("无法读取此文件：%@"), error.localizedDescription) }
         }
         if let other = subscriptions.first(where: { $0.url == url && $0.userAgent == userAgent && $0.name != name }) {
-            return String(format: L("节点库里的「%@」已经是这个地址"), other.name)
+            return String(format: L("节点库中的「%@」已使用此地址"), other.name)
         }
         var line = "\(name) = policy-path=\"\(url)\", update-interval=\(SubscriptionSource.intervalSeconds(hours: intervalHours))"
         if !exclude.isEmpty { line += ", policy-regex-exclude=\"\(exclude)\"" }
@@ -502,7 +502,7 @@ extension Core {
                 if !edited.contains(key) { line += ", " + part }
             }
         }
-        guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return String(format: L("节点库里没有「%@」"), name) }
+        guard let updated = ConfigText.replace(name, in: "Subscription", with: line, of: text) else { return String(format: L("节点库中不存在「%@」"), name) }
         if let error = await writeLibrary(updated, expected: text) { return error }
         libraryChanged()
         return nil
@@ -557,11 +557,11 @@ extension Core {
     /// For a subscription whose file the core cannot read: copies it into Sluice's folder and
     /// points the subscription there. Reading the file may make macOS ask the user once.
     func copySubscriptionFileIntoSluice(path: String) async -> String? {
-        guard let source = librarySubscription(readingFile: path) else { return L("节点库里已经没有读取这个文件的订阅") }
+        guard let source = librarySubscription(readingFile: path) else { return L("节点库中已无使用此文件的订阅") }
         let copied: String
-        do { copied = try importingSubscriptionFile(source.url) } catch { return String(format: L("无法读取这个文件：%@"), error.localizedDescription) }
+        do { copied = try importingSubscriptionFile(source.url) } catch { return String(format: L("无法读取此文件：%@"), error.localizedDescription) }
         let text = nodeLibrary.read()
-        guard let updated = NodeLibrary.replacingPath(of: source.name, with: copied, in: text) else { return String(format: L("节点库里没有「%@」"), source.name) }
+        guard let updated = NodeLibrary.replacingPath(of: source.name, with: copied, in: text) else { return String(format: L("节点库中不存在「%@」"), source.name) }
         if let error = await writeLibrary(updated, expected: text) { return error }
         libraryChanged()
         events.post(NoticeCatalog.fileCopied((path as NSString).lastPathComponent, subscription: source.name))
@@ -575,10 +575,10 @@ extension Core {
         var url = url.trimmingCharacters(in: .whitespaces)
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { return (nil, L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
+        guard Self.isSubscriptionURL(url) else { return (nil, L("订阅地址须以 http://、https:// 或 file:// 开头")) }
         guard ![url, filter, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { return (nil, L("地址、过滤规则和 User-Agent 不能包含换行或双引号")) }
         if !filter.isEmpty, (try? NSRegularExpression(pattern: filter)) == nil { return (nil, L("节点过滤不是有效的正则表达式")) }
-        do { url = try importingSubscriptionFile(url) } catch { return (nil, String(format: L("无法读取这个文件：%@"), error.localizedDescription)) }
+        do { url = try importingSubscriptionFile(url) } catch { return (nil, String(format: L("无法读取此文件：%@"), error.localizedDescription)) }
         let library = nodeLibrary
         let text = library.read()
         let profiles = profileTexts()
@@ -599,14 +599,14 @@ extension Core {
     func previewSubscription(url: String, userAgent: String) async throws -> SubscriptionStatus {
         let url = url.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
-        guard Self.isSubscriptionURL(url) else { throw APIError(message: L("订阅地址需要以 http://、https:// 或 file:// 开头")) }
+        guard Self.isSubscriptionURL(url) else { throw APIError(message: L("订阅地址须以 http://、https:// 或 file:// 开头")) }
         guard ![url, userAgent].contains(where: { $0.contains(where: { $0.isNewline || "\r\n\"".contains($0) }) }) else { throw APIError(message: L("地址和 User-Agent 不能包含换行或双引号")) }
         let name = "Sluice 预览 \(UUID().uuidString.prefix(8))"
         var line = "\(name) = policy-path=\"\(url)\""
         if !userAgent.isEmpty { line += ", user-agent=\"\(userAgent)\"" }
         let text = "[Subscription]\n\(line)\n[Proxy Group]\nP = select, DIRECT, use=\(name)\n[Rule]\nFINAL,P\n"
         let catalog = try await subscriptionCatalog(in: text)
-        guard let status = catalog.subscriptions?.first(where: { $0.group == name }) else { throw APIError(message: L("订阅没有返回结果")) }
+        guard let status = catalog.subscriptions?.first(where: { $0.group == name }) else { throw APIError(message: L("订阅未返回结果")) }
         return status
     }
 
@@ -622,7 +622,7 @@ extension Core {
         guard status == 0, let parsed = try? JSONDecoder().decode(Parsed.self, from: Data(output.utf8)) else {
             return ([], [], output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        guard !parsed.nodes.isEmpty else { return ([], parsed.skipped, parsed.skipped.isEmpty ? L("没有识别出节点") : nil) }
+        guard !parsed.nodes.isEmpty else { return ([], parsed.skipped, parsed.skipped.isEmpty ? L("未识别到节点") : nil) }
         let library = nodeLibrary
         let current = library.read()
         let added = NodeLibrary.addingNodes(parsed.nodes, chains: parsed.chains, to: current, taken: NodeLibrary.takenNames(library: current, profiles: profileTexts()))
@@ -633,7 +633,7 @@ extension Core {
 
     /// Sets a smart profile's node scope (nil: every node).
     func setNodeScope(_ scope: NodeScope?, profile: String) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         do {
             let text = try profiles().read(profile)
             let updated = NodeScope.write(scope, in: text)
@@ -653,7 +653,7 @@ extension Core {
     /// node choices following. All or nothing: a profile that cannot be saved puts every
     /// file back as it was.
     func renameLibraryItem(_ item: NodeLibrary.Item, to new: String) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         let new = new.trimmingCharacters(in: .whitespaces)
         guard new != item.name else { return nil }
         let library = nodeLibrary
@@ -677,7 +677,7 @@ extension Core {
                 // Put back what changed, the library last so no profile refers to a missing name.
                 for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: back) }
                 try? library.write(original)
-                return String(format: L("配置「%@」没有改名，所有改动已撤回：%@"), plan.0, error)
+                return String(format: L("配置「%@」未重命名，所有修改已撤销：%@"), plan.0, error)
             }
             saved.append(plan)
         }
@@ -703,12 +703,12 @@ extension Core {
     /// Removes a library item and every reference to it. Refused while a rule, a network
     /// policy or a chain goes through it, since those are changed by hand.
     func removeLibraryItem(_ item: NodeLibrary.Item) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         let (impacts, chains) = libraryImpact(ofRemoving: item)
-        if !chains.isEmpty { return String(format: L("链路「%@」经过它，请先修改这些链路"), chains.joined(separator: L("、"))) }
+        if !chains.isEmpty { return String(format: L("链路「%@」经过此项，请先修改这些链路"), chains.joined(separator: L("、"))) }
         if let blocked = impacts.first(where: \.blocks) {
             let what = (blocked.rules + blocked.networkPolicies).prefix(3).joined(separator: L("；"))
-            return String(format: L("配置「%@」的规则或网络策略直接使用它（%@），请先修改"), blocked.profile, what)
+            return String(format: L("配置「%@」的规则或网络策略直接引用此项（%@），请先修改"), blocked.profile, what)
         }
         let library = nodeLibrary
         let original = library.read()
@@ -719,7 +719,7 @@ extension Core {
             guard updated != text else { continue }
             if let error = await saveProfileText(profile, updated, expected: text, choices: nil) {
                 for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
-                return String(format: L("配置「%@」没有改动，所有改动已撤回：%@"), profile, error)
+                return String(format: L("配置「%@」未修改，所有修改已撤销：%@"), profile, error)
             }
             saved.append((profile, text, updated))
         }
@@ -738,7 +738,7 @@ extension Core {
     /// Undoes `removeLibraryItem`: the library first, so the profiles' references resolve
     /// again, then each profile, each only if nothing changed it after the removal.
     private func restoreLibraryRemoval(library: (before: String, after: String), profiles: [(String, String, String)]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后再试") }
+        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
         if let error = await writeLibrary(library.before, expected: library.after) { return error }
         var failed: [String] = []
         for (profile, before, after) in profiles {

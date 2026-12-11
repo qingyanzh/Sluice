@@ -249,7 +249,7 @@ extension CoreProfileTests {
         let actions = TakeoverActions(prepare: {
             XCTAssertTrue(core.takeoverBusy)
             let rejected = await core.changeTakeover(to: .enhanced)
-            XCTAssertEqual(rejected, "正在切换代理模式，请稍后再试")
+            XCTAssertEqual(rejected, "正在切换代理模式，请稍后重试")
             throw APIError(message: "helper unavailable")
         }, validate: { _ in XCTFail("No validation after failed helper check") },
         save: { _, _ in writes += 1 }, start: { XCTFail("No startup") }, stop: { XCTFail("No shutdown") }, proxy: { _ in XCTFail("No proxy change") })

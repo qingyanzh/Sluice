@@ -24,7 +24,7 @@ extension Verdict {
         case .untested: nil
         case .good: (L("正常"), .ok)
         case .ok: (L("偏慢"), .attention)
-        case .slow: (L("很慢"), .problem)
+        case .slow: (L("过慢"), .problem)
         case .timeout: (L("超时"), .problem)
         }
     }
@@ -82,11 +82,11 @@ struct ActivitySummary: Equatable {
     /// states. A network still being confirmed is no conclusion: only the basis says so.
     static func make(_ f: Facts) -> ActivitySummary {
         if case .failed(let why) = f.state {
-            return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因在日志页"))
+            return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因见日志页"))
         }
         if f.proxyWithoutCore {
-            return .init(title: L("代理未运行"), basis: L("系统代理仍指向 Sluice，但内核没有运行，读取系统代理的应用现在无法联网"),
-                         verdict: .problem, action: .startCore, next: L("任选其一即可恢复联网"))
+            return .init(title: L("代理未运行"), basis: L("系统代理仍指向 Sluice，但内核未运行，读取系统代理的应用无法联网"),
+                         verdict: .problem, action: .startCore, next: L("任选一项以恢复联网"))
         }
         // Design decision 4: layers 1–3 wait (a warning), in the sidebar's words; a broken exit
         // is red and is never called a network outage. The basis is the deciding layer's evidence.
@@ -107,8 +107,8 @@ struct ActivitySummary: Equatable {
             return .init(title: L("正在启动"), basis: f.profile, verdict: .checking, action: nil)
         }
         if !f.hasNodes {
-            return .init(title: L("尚未添加代理节点"), basis: L("所有流量都会直连"), verdict: .attention, action: .addSubscription,
-                         next: L("订阅可以一次导入多个节点"))
+            return .init(title: L("暂无代理节点"), basis: L("所有流量直连"), verdict: .attention, action: .addSubscription,
+                         next: L("订阅可批量导入节点"))
         }
         if f.state != .running || !f.takingOver {
             let basis = f.state == .running && !f.listening.isEmpty
@@ -124,7 +124,7 @@ struct ActivitySummary: Equatable {
         // “已联网” only when every layer is fine (a link-only report names its source instead).
         let basis = f.network.basis
         if let first = f.attention.first {
-            let title = f.attention.count == 1 ? L("运行正常，有 1 项需要留意") : String(format: L("运行正常，有 %d 项需要留意"), f.attention.count)
+            let title = f.attention.count == 1 ? L("运行正常，1 项需要注意") : String(format: L("运行正常，%d 项需要注意"), f.attention.count)
             return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
         }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
@@ -424,7 +424,7 @@ struct ActivityConclusion: View {
                     Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small).focusEffectDisabled()
                     Button { setupHidden = true } label: { Image(systemName: "xmark") }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
-                        .actionHelp("不再显示", detail: L("隐藏开始使用；引导仍可在帮助菜单打开"))
+                        .actionHelp("不再显示", detail: L("隐藏“开始使用”；仍可从帮助菜单打开引导"))
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 .accessibilityElement(children: .contain)
@@ -485,7 +485,7 @@ struct ActivityConclusion: View {
                         core.showPanel(.recent)
                     }
                     .glassButton()
-                    .actionHelp("查看", detail: L("在面板里列出这个主机被拒绝或失败的请求"))
+                    .actionHelp("查看", detail: L("在面板中列出此主机被拒绝或失败的请求"))
                 }
     }
 

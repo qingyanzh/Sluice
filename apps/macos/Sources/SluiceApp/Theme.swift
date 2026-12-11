@@ -28,8 +28,6 @@ struct ThemeRoot: ViewModifier {
         ProcessInfo.processInfo.environment["SLUICE_APPEARANCE"].flatMap(Appearance.init(rawValue:)) ?? appearance
     }
 
-    init() { _ = ThemeAccent.install }
-
     func body(content: Content) -> some View {
         // No `.id` rebuild: recreating the window's split view on a change of appearance left
         // the sidebar under the title bar. Views read `colorScheme`, so they follow by themselves.
@@ -181,39 +179,3 @@ struct ThemedGlyph: View {
 // MARK: Navigation
 
 
-/// The theme blue as this application's own accent (design-system.md 6.4, 2026-12-09): the colour
-/// AppKit draws a focused selection, a focus ring and a default control in. The sidebar's blue
-/// selection is drawn by AppKit from `NSColor.controlAccentColor` and
-/// `selectedContentBackgroundColor`, which a SwiftUI `.tint` does not reach; without this it was
-/// the system blue beside the theme blue everywhere else. In this process only; the person's
-/// system accent and other applications are untouched.
-enum ThemeAccent {
-    /// Installed once, from the first `ThemeRoot` (the application and the review windows alike).
-    static let install: Void = {
-        let pairs: [(Selector, Selector)] = [
-            (#selector(getter: NSColor.controlAccentColor), #selector(NSColor.sluiceThemeAccent)),
-            (#selector(getter: NSColor.selectedContentBackgroundColor), #selector(NSColor.sluiceThemeSelection)),
-        ]
-        for (system, theme) in pairs {
-            guard let a = class_getClassMethod(NSColor.self, system), let b = class_getClassMethod(NSColor.self, theme) else { continue }
-            method_exchangeImplementations(a, b)
-        }
-    }()
-
-    /// 2.1.8's theme blue: the text and tint tone, and the deeper fill under white text.
-    static let accent = NSColor(name: "SluiceThemeAccent") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 0xFF / 255, alpha: 1)
-            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 1)
-    }
-    static let selection = NSColor(name: "SluiceThemeSelection") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x4A / 255, green: 0x72 / 255, blue: 0xDE / 255, alpha: 1)
-            : NSColor(srgbRed: 0x32 / 255, green: 0x62 / 255, blue: 0xBF / 255, alpha: 1)
-    }
-}
-
-extension NSColor {
-    @objc class func sluiceThemeAccent() -> NSColor { ThemeAccent.accent }
-    @objc class func sluiceThemeSelection() -> NSColor { ThemeAccent.selection }
-}

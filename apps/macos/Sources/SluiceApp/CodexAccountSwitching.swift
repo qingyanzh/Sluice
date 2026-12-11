@@ -64,7 +64,7 @@ enum CodexAccountSwitching {
         phase(.checking)
         let current = try await status()
         guard !cancelled() else { throw CodexFailure("已取消") }
-        guard current.accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号") }
+        guard current.accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到此账号") }
         if current.currentID == id { return Outcome(snapshot: current, alreadyCurrent: true) }
         if let warning = current.credentialWarning { throw CodexFailure(warning) }
         let wasRunning = desktop.isRunning

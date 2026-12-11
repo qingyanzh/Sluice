@@ -347,7 +347,7 @@ final class ReportCenter: ObservableObject {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         guard (200..<300).contains(status), let id = json["id"] as? String else {
-            throw APIError(message: json["message"] as? String ?? L("发送失败，请稍后再试"))
+            throw APIError(message: json["message"] as? String ?? L("发送失败，请稍后重试"))
         }
         return id
     }
@@ -366,7 +366,7 @@ struct ReportsSettingsCard: View {
         // Rows of the settings form, each its own.
         Group {
             FeatureCard(icon: "arrow.up.doc", title: "自动发送崩溃报告",
-                        detail: "Sluice 或内核崩溃后，下次启动时自动把崩溃报告发给开发者，关闭时每次都会先询问，报告不含节点、密码、配置和访问记录",
+                        detail: "Sluice 或内核崩溃后，下次启动时自动将崩溃报告发送给开发者，关闭此项时每次先询问，报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
                         status: "", statusOn: reports.autoSendCrashes)
             SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
@@ -380,7 +380,7 @@ struct ReportsSettingsCard: View {
             .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
             switch reports.diagnostics {
             case .sent(let id):
-                Label("已发送，编号 \(id)，如需跟进，请在邮件中附上这个编号", systemImage: "checkmark.circle.fill")
+                Label("已发送，编号 \(id)，后续邮件中请附上此编号", systemImage: "checkmark.circle.fill")
                     .font(DS.body).foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             case .failed(let message):
                 Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
@@ -416,14 +416,14 @@ struct SendDiagnosticsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "paperplane", title: "发送诊断信息",
-                        detail: "会附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址都会被遮盖")
+                        detail: "将附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址均会遮盖")
             VStack(alignment: .leading, spacing: 8) {
                 SheetLabel("问题描述")
                 TextEditor(text: $text)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
                     .font(DS.body).frame(minHeight: 110)
                     .disabled(sending)
-                Text("例如：什么时候开始、做了什么操作、哪些网站或应用受影响").font(DS.body).foregroundStyle(DS.ink3)
+                Text("例如：开始时间、执行的操作、受影响的网站或应用").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
@@ -448,7 +448,7 @@ struct SendDiagnosticsSheet: View {
                     }
                     .font(DS.body).disabled(sending)
                 }
-                Text("最多 5 个图片或文件，附件按原样发送，请先遮盖敏感信息，附件原始大小与最终报告各限 8 MB")
+                Text("最多 5 个图片或文件，附件按原样发送，发送前请遮盖敏感信息，附件原始大小与最终报告均不超过 8 MB")
                     .font(DS.body).foregroundStyle(DS.ink3)
             }
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,

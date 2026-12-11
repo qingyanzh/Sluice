@@ -35,7 +35,7 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             if cancellation.cancelled { return (130, "操作已取消") }
-            if expiry.expired { return (124, "操作超时，已停止配置检查，请检查订阅或规则集是否可访问后重试") }
+            if expiry.expired { return (124, "配置检查超时，已停止，请确认订阅和规则集可访问后重试") }
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch {
             if cancellation.cancelled { return (130, "操作已取消") }

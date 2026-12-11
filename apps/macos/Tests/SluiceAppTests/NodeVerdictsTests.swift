@@ -7,19 +7,20 @@ final class NodeVerdictsTests: XCTestCase {
         let counts = NodeVerdicts([120, 299, 300, 499, 500, 720, -1, nil, nil])
         XCTAssertEqual(counts.normal, 2)
         XCTAssertEqual(counts.slow, 2)
-        XCTAssertEqual(counts.verySlow, 2, "500 ms and over is 很慢 here as on every other page")
+        XCTAssertEqual(counts.verySlow, 2, "500 ms and over is 过慢 here as on every other page")
         XCTAssertEqual(counts.failed, 1)
         XCTAssertEqual(counts.untested, 2)
     }
 
-    /// The page's counts and the words in its cells come from the same judgement: every latency
-    /// counted as slow reads "偏慢", every very slow one "很慢".
-    func testCountsAgreeWithTheCellWords() {
+    /// The page's counts and the colour of its readings come from the same judgement: every
+    /// latency counted as slow reads in the attention colour, every very slow one in the problem's
+    /// (the reading carries no word, 2026-12-11).
+    func testCountsAgreeWithTheReadingsColour() {
         for ms in stride(from: 0, through: 900, by: 25) {
             let counts = NodeVerdicts([ms])
-            let text = LatencyReading(milliseconds: ms).text
-            XCTAssertEqual(counts.slow == 1, text.hasSuffix(L("偏慢")), "\(ms) ms")
-            XCTAssertEqual(counts.verySlow == 1, text.hasSuffix(L("很慢")), "\(ms) ms")
+            let reading = LatencyReading(milliseconds: ms)
+            XCTAssertEqual(counts.slow == 1, reading.verdict == .attention, "\(ms) ms")
+            XCTAssertEqual(counts.verySlow == 1, reading.verdict == .problem, "\(ms) ms")
         }
     }
 

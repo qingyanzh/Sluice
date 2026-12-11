@@ -21,6 +21,6 @@ final class MenuProcessIconTests: XCTestCase {
     func testAnUnidentifiedClientLooksLikeItDoesInTheRequestList() {
         let menu = MenuBarStatusItem.menuIcon(nil)
         XCTAssertEqual(menu.size, NSSize(width: 16, height: 16))
-        XCTAssertEqual(AppNames.display(nil), L("未识别应用"))
+        XCTAssertEqual(AppNames.display(nil), L("未识别的应用"))
     }
 }

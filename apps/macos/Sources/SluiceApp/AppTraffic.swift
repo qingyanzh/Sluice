@@ -162,12 +162,12 @@ struct AppTrafficView: View {
                 if rows.isEmpty {
                     if core.state != .running {
                         EmptyState(icon: "chart.bar.doc.horizontal", title: core.state == .starting ? "Sluice 正在启动" : "Sluice 未运行",
-                                   detail: "内核运行后按应用统计流量：用了多少、经哪个出口、来自哪个订阅")
+                                   detail: "内核运行后按应用统计流量用量、出口和来源订阅")
                     } else if !all.isEmpty {
-                        EmptyState(icon: "magnifyingglass", title: "没有匹配的应用", detail: "换个应用、出口或订阅，或清除筛选查看全部",
+                        EmptyState(icon: "magnifyingglass", title: "无匹配的应用", detail: "尝试其他应用、出口或订阅，或清除筛选查看全部",
                                    action: ("清除筛选", { query = "" }))
                     } else {
-                        EmptyState(icon: "chart.bar.doc.horizontal", title: "还没有流量", detail: "应用联网后会按应用显示在这里")
+                        EmptyState(icon: "chart.bar.doc.horizontal", title: "暂无流量", detail: "应用联网后将显示在此处")
                     }
                 }
             }

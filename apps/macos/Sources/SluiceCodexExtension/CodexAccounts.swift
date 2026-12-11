@@ -197,7 +197,7 @@ final class CodexAccountStore {
     func activate(_ id: String) throws {
         try validateFileMode()
         guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号") }
-        guard accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到这个账号") }
+        guard accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到此账号") }
         let target = try CodexCredential(vault.read(id))
         guard target.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换") }
         let configURL = codexHome.appendingPathComponent("config.toml")
@@ -214,7 +214,7 @@ final class CodexAccountStore {
         if let original { try capture(original) }
         guard !running() else { throw CodexFailure("Codex 已重新启动，已取消切换") }
         let latest = try currentCredential()
-        guard latest?.data == original?.data else { throw CodexFailure("登录信息刚刚发生变化，请刷新后重试") }
+        guard latest?.data == original?.data else { throw CodexFailure("登录信息已变化，请刷新后重试") }
         // Same-account activation must not overwrite refreshed tokens with a stale snapshot.
         if original?.id == id { return }
         guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，请先启动并登录 Codex") }
@@ -229,14 +229,14 @@ final class CodexAccountStore {
         if let original { try capture(original) }
         guard !running() else { throw CodexFailure("Codex 已重新启动，已取消添加账号") }
         guard try currentCredential()?.data == original?.data else {
-            throw CodexFailure("登录信息刚刚发生变化，请刷新后重试")
+            throw CodexFailure("登录信息已变化，请刷新后重试")
         }
         if original != nil { try fm.removeItem(at: authFile) }
     }
 
     func rename(_ id: String, label: String) throws {
         let label = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, let i = accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("请输入账号备注") }
+        guard !label.isEmpty, let i = accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("账号备注不能为空") }
         accounts[i].label = String(label.prefix(80)); try save()
     }
 

@@ -59,7 +59,7 @@ enum ClaudeDesktopUsage {
             switch response.statusCode {
             case 200: return data
             case 401: throw ClaudeUsage.Failure.desktopExpired
-            case 403: throw ClaudeUsage.Failure(message: "Claude 暂时拒绝查询，请在桌面端确认登录后重试")
+            case 403: throw ClaudeUsage.Failure(message: "Claude 拒绝查询，请在桌面端确认登录后重试")
             case 429: throw ClaudeUsage.Failure(message: "查询过于频繁，请稍后重试")
             default: throw ClaudeUsage.Failure.invalidResponse
             }
@@ -192,7 +192,7 @@ enum ClaudeDesktopUsage {
 
     static func decrypt(_ encrypted: Data, host: String, databaseVersion: Int, password: Data) throws -> String {
         guard encrypted.starts(with: Data("v10".utf8)) else {
-            throw ClaudeUsage.Failure(message: "暂不支持这个 Claude 桌面版本的登录存储格式")
+            throw ClaudeUsage.Failure(message: "不支持此 Claude 桌面版本的登录存储格式")
         }
         var key = [UInt8](repeating: 0, count: kCCKeySizeAES128)
         let salt = Array("saltysalt".utf8)

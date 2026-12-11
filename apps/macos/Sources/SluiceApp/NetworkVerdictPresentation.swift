@@ -137,7 +137,7 @@ struct NetworkVerdictPresentation: Equatable {
         case .confirming: L("正在确认联网")
         case .disconnected: L("网络已断开")
         case .captive: L("需要网页认证")
-        case .internetDown: L("外网不通")
+        case .internetDown: L("外网不可达")
         case .exitFailed: L("出口异常")
         case .linkConnected: L("网络已连接")
         case .linkUnknown: L("正在确认网络")
@@ -150,7 +150,7 @@ struct NetworkVerdictPresentation: Equatable {
         switch conclusion {
         case .disconnected: L("等待联网")
         case .captive: L("需要网页认证")
-        case .internetDown: L("外网不通")
+        case .internetDown: L("外网不可达")
         default: nil
         }
     }
@@ -181,7 +181,7 @@ struct NetworkVerdictPresentation: Equatable {
     /// check that saw it are in `basisHelp`. “已联网” only when every layer is fine.
     var basis: String {
         switch conclusion {
-        case .normal: return L("已联网，没有待处理的问题")
+        case .normal: return L("已联网，无待处理的问题")
         case .confirming(let layer):
             return layer == .exit ? L("正在检测出口节点") : L("正在检测链路、网页认证与外网")
         case .linkUnknown: return L("正在读取系统网络状态")
@@ -247,8 +247,8 @@ struct NetworkVerdictPresentation: Equatable {
     /// Where the conclusion comes from, as the page shows it.
     var originText: String {
         switch origin {
-        case .core: L("Sluice 内核判断")
-        case .legacyCore: L("内核版本较旧，只报告链路")
+        case .core: L("Sluice 内核判定")
+        case .legacyCore: L("内核版本较旧，仅报告链路层")
         case .systemStopped: L("系统报告，Sluice 未运行")
         case .systemCoreSilent: L("系统报告，内核未提供网络状态")
         }
@@ -296,12 +296,12 @@ struct NetworkVerdictPresentation: Equatable {
 
     static func reasonText(_ code: CoreNetworkPath.Code) -> String {
         switch code {
-        case .noRouter: L("没有路由器")
+        case .noRouter: L("未连接到路由器")
         case .captiveRedirect: L("检测请求被跳转到登录页")
         case .captiveRewrite: L("检测页面被改写")
-        case .internetSilent: L("公网地址没有回应")
+        case .internetSilent: L("公网地址无响应")
         case .failed: L("连接失败")
-        case .connect: L("连不上节点")
+        case .connect: L("无法连接节点")
         case .handshake: L("代理握手失败")
         case .authentication: L("节点认证失败")
         case .denied: L("节点拒绝转发")

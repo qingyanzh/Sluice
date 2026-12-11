@@ -119,9 +119,9 @@ struct HTTPExchange: Decodable, Equatable {
     /// Why it cannot, for the button's help.
     var replayObstacle: String? {
         guard !canReplay else { return nil }
-        if status == nil, error == nil { return "请求还没有完成，正文可能尚未全部上传" }
-        guard let body = requestBody else { return "这个内核没有记录请求正文，只能重放 GET、HEAD、OPTIONS" }
-        return body.truncated ? "请求正文超过 32 KB，只记录了开头，无法原样重放" : "请求正文经过压缩，无法原样重放"
+        if status == nil, error == nil { return "请求尚未完成，正文可能未完整上传" }
+        guard let body = requestBody else { return "此内核未记录请求正文，仅能重放 GET、HEAD、OPTIONS" }
+        return body.truncated ? "请求正文超过 32 KB，仅记录前 32 KB，无法原样重放" : "请求正文经过压缩，无法原样重放"
     }
 
     /// Headers a client sets for itself; repeating them in cURL or a replay would be wrong or refused.
@@ -148,7 +148,7 @@ struct HTTPExchange: Decodable, Equatable {
                 parts.append("--data-binary @-  # 请求正文\(body.truncated ? "只记录了开头" : "不是文本")，请自行提供")
             }
         } else if requestBody == nil, !canReplay {
-            parts.append("--data-binary @-  # 请求正文未被记录，请自行提供")
+            parts.append("--data-binary @-  # 请求正文未记录，请自行提供")
         }
         return parts.joined(separator: " \\\n  ")
     }
@@ -175,7 +175,7 @@ extension Core {
     /// Sends a captured request again through Sluice's own HTTP listener, so it is routed,
     /// decrypted and listed like the original. Returns a one-line result to show.
     func replay(_ exchange: HTTPExchange) async -> String {
-        guard exchange.canReplay else { return exchange.replayObstacle ?? "无法重放这个请求" }
+        guard exchange.canReplay else { return exchange.replayObstacle ?? "无法重放此请求" }
         guard state == .running, let listen = summary.httpListen,
               let port = listen.split(separator: ":").last.flatMap({ Int($0) }), let url = URL(string: exchange.url) else {
             return "需要内核运行并开启 HTTP 监听"
