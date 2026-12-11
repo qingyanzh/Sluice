@@ -609,49 +609,49 @@
       "sites": [
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "Task {",
           1,
           "d508fda6bba0031f4877b7d316918b7136a96ad22bf80773b76524c45f66004d"
         ],
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L(\"导出配置包\"), message: error) } }",
           1,
           "6fd09e5605f69ae87a69d841a2bb6b7d44e4ac5632f1a2ab9abefc94a73e3d75"
         ],
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L(\"从配置包恢复\"), message: error) } }",
           1,
           "b591e525d5e94050cd503c80bda4e7faa03c37105abdf4117c41b0ae560d2a21"
         ],
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "Task { if let error = await setEnhancedMode(target) { fail(L(\"切换增强模式\"), message: error) } }",
           1,
           "57bfc9796be5c2b7a85f12682c61911ddf72d8c4e02558b42d034ef9c92887fc"
         ],
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "Task { if let error = await updateSubscriptions() { fail(L(\"更新订阅\"), message: error) } }",
           1,
           "0866846a2baeb6a24827cd299bbaeb3c503b1f47a9bfbb196dd85b4528f3c860"
         ],
         [
           "async",
-          "requestPageAction",
+          "revealNode",
           "set.set(.checkGuard, enabled: state == .running && !guardSettings.entries.isEmpty) { [self] in Task { await checkGuardNow() } }",
           1,
           "398d3df8a09fd69c0ca28863f99494907f422093277a6c19c8f014a8066726b5"
         ],
         [
           "system-write",
-          "requestPageAction",
+          "revealNode",
           "set.set(.systemProxy, enabled: canRequestTakeover, checked: displayedSystemProxyOn) { [self] in setSystemProxy(!displayedSystemProxyOn) }",
           1,
           "161e2d3fc3e5e559ed34f3ac097f209f6ed50f5606d7834855db2a9271f8a123"
@@ -2563,6 +2563,13 @@
           "DispatchQueue.main.async { nameWidth = widths.name; latencyWidth = widths.latency; regionWidth = widths.region; refit() }",
           1,
           "ec3c730838884b2e1f1d7cebea4d8076c16fdb04bf6e7bad23413174d36288ec"
+        ],
+        [
+          "callback",
+          "toolbarItems",
+          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
+          1,
+          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
@@ -2735,9 +2742,9 @@
         [
           "callback",
           "matches",
-          "DispatchQueue.main.async { currentWidth = width; refit() }",
+          "DispatchQueue.main.async { currentWidth = width; measuredWidths = true; refit() }",
           1,
-          "5e1e924db5e4033fdf6671e946b425b611efcbe87b6f77e1504d22d3fa33d851"
+          "f7fab9e46ec498494e725076c5ce7f94485e2a7aaaa1990897e745c5398c9250"
         ],
         [
           "callback",

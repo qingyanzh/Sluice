@@ -655,8 +655,8 @@ struct RuleView: View {
             set.set(.insertAbove, enabled: editable) { ruleEdit = local.inserting() }
             set.set(.moveUp, enabled: movable) { moveLocal(local, by: -1) }
             set.set(.moveDown, enabled: movable) { moveLocal(local, by: 1) }
-            set.set(.moveToTop, enabled: movable, title: edgeTitle("移到规则开头", count: moving.count)) { moveToEdge(moving, top: true) }
-            set.set(.moveToBottom, enabled: movable, title: edgeTitle("移到最终规则之前", count: moving.count)) { moveToEdge(moving, top: false) }
+            set.set(.moveToTop, enabled: movable, title: edgeTitle(top: true, count: moving.count)) { moveToEdge(moving, top: true) }
+            set.set(.moveToBottom, enabled: movable, title: edgeTitle(top: false, count: moving.count)) { moveToEdge(moving, top: false) }
         } else {
             set.set(.batchEditRules, enabled: editable) { editingRules = true }
         }
@@ -680,8 +680,9 @@ struct RuleView: View {
     }
 
     /// "移到规则开头" or, for several rules, "将 N 条规则移到最前".
-    private func edgeTitle(_ title: String, count: Int) -> String {
-        count > 1 ? String(format: L(title == "移到规则开头" ? "将 %lld 条规则移到规则开头" : "将 %lld 条规则移到最终规则之前"), count) : L(title)
+    private func edgeTitle(top: Bool, count: Int) -> String {
+        if count > 1 { return String(format: L(top ? "将 %lld 条规则移到规则开头" : "将 %lld 条规则移到最终规则之前"), count) }
+        return L(top ? "移到规则开头" : "移到最终规则之前")
     }
 
     private func moveToEdge(_ moving: Set<Int>, top: Bool) {

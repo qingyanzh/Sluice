@@ -12,10 +12,10 @@ struct StructuredConfigEditors: View {
     @State private var anchor: Int?
     /// A drag reordering rows (`ListReorder`).
     @State private var reorder = ReorderState()
-    @State private var batchEdit: BatchEdit?
+    /// One sheet at a time, through one `.sheet(item:)` (design-system.md 6.9: several on one
+    /// view sometimes failed to open).
+    @State private var editing: Editing?
     @State private var batchError: String?
-    @State private var ruleEdit: RuleEdit?
-    @State private var groupEdit: GroupEdit?
 
     private var document: StructuredConfig { parsedDocument ?? StructuredConfig(text) }
     private var ids: [Int] { section == "Rule" ? document.rules.map(\.id) : document.strategyGroups.map(\.id) }
@@ -36,39 +36,40 @@ struct StructuredConfigEditors: View {
                 .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .groupedCard()
         }
-        .sheet(item: $ruleEdit) { request in
-            RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
-                            groups: document.groups.map(\.value.name)) { rule, atTop in
-                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
-                mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
-                return nil
-            }
-        }
-        .sheet(item: $groupEdit) { request in
-            GroupConfigSheet(group: request.group, isNew: request.line == nil, policies: document.policies,
-                             sourceNames: StructuredConfig(request.snapshot).subscriptionNames,
-                             chainNames: Set(StructuredConfig(request.snapshot).chainNodes.map { $0.value.name }),
-                             loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) },
-                             failureText: core.catalogFailureText) { group in
-                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
-                guard !document.groups.contains(where: { $0.id != request.line && $0.value.name == group.name }),
-                      !document.policies.filter({ !document.groups.map { $0.value.name }.contains($0) }).contains(group.name),
-                      !ConfigText.lines(of: "Subscription", in: text).contains(where: { $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == group.name })
-                else { return L("已有同名的策略组、节点或订阅") }
-                mutate { $0.setGroup(group, at: request.line) }
-                return nil
-            }
-        }
-        .sheet(item: $batchEdit) { request in
-            ConfigBatchEditSheet(section: request.section, count: request.ids.count, policies: document.policies) { patch in
-                guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
-                do {
-                    var updated = document
-                    try updated.applyBatch(patch, to: request.ids, in: request.section)
-                    text = updated.serialise()
-                    selection = request.ids
+        .sheet(item: $editing) { editing in
+            switch editing {
+            case .rule(let request):
+                RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
+                                groups: document.groups.map(\.value.name)) { rule, atTop in
+                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
                     return nil
-                } catch { return error.localizedDescription }
+                }
+            case .group(let request):
+                GroupConfigSheet(group: request.group, isNew: request.line == nil, policies: document.policies,
+                                 sourceNames: StructuredConfig(request.snapshot).subscriptionNames,
+                                 chainNames: Set(StructuredConfig(request.snapshot).chainNodes.map { $0.value.name }),
+                                 loadCatalog: { try await core.subscriptionCatalog(in: request.snapshot) },
+                                 failureText: core.catalogFailureText) { group in
+                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    guard !document.groups.contains(where: { $0.id != request.line && $0.value.name == group.name }),
+                          !document.policies.filter({ !document.groups.map { $0.value.name }.contains($0) }).contains(group.name),
+                          !ConfigText.lines(of: "Subscription", in: text).contains(where: { $0.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == group.name })
+                    else { return L("已有同名的策略组、节点或订阅") }
+                    mutate { $0.setGroup(group, at: request.line) }
+                    return nil
+                }
+            case .batch(let request):
+                ConfigBatchEditSheet(section: request.section, count: request.ids.count, policies: document.policies) { patch in
+                    guard text == request.snapshot else { return "草稿已更新，请关闭后重新编辑" }
+                    do {
+                        var updated = document
+                        try updated.applyBatch(patch, to: request.ids, in: request.section)
+                        text = updated.serialise()
+                        selection = request.ids
+                        return nil
+                    } catch { return error.localizedDescription }
+            }
             }
         }
         .onChange(of: text) { selection.formIntersection(ids) }
@@ -97,7 +98,7 @@ struct StructuredConfigEditors: View {
             Button("添加", systemImage: "plus") { edit(nil) }.adaptiveAction("添加", help: "在当前配置中添加一项")
             Button(selection.count > 1 ? "批量编辑" : "编辑", systemImage: "pencil") {
                 if let singleSelection { edit(singleSelection) }
-                else { batchEdit = BatchEdit(ids: selection, section: section, snapshot: text) }
+                else { editing = .batch(BatchEdit(ids: selection, section: section, snapshot: text)) }
             }.adaptiveAction(selection.count > 1 ? "批量编辑" : "编辑", help: "编辑选中的配置项目").disabled(selection.isEmpty)
             Button("删除", systemImage: "minus") { deleteSelected() }.adaptiveAction("删除", help: "从配置草稿中删除选中项目").disabled(selection.isEmpty)
             Button { move(-1) } label: { Label("上移", systemImage: "arrow.up") }
@@ -215,9 +216,9 @@ struct StructuredConfigEditors: View {
     }
     private func edit(_ id: Int?) {
         if section == "Rule" {
-            ruleEdit = RuleEdit(line: id, rule: document.rules.first { $0.id == id }?.value ?? .init(), snapshot: text)
+            editing = .rule(RuleEdit(line: id, rule: document.rules.first { $0.id == id }?.value ?? .init(), snapshot: text))
         } else {
-            groupEdit = GroupEdit(line: id, group: document.groups.first { $0.id == id }?.value ?? .init(), snapshot: text)
+            editing = .group(GroupEdit(line: id, group: document.groups.first { $0.id == id }?.value ?? .init(), snapshot: text))
         }
     }
     private func mutate(_ action: (inout StructuredConfig) -> Void) {
@@ -269,6 +270,16 @@ struct StructuredConfigEditors: View {
         selection = moved
         anchor = moved.sorted().first
         batchError = nil
+    }
+    private enum Editing: Identifiable {
+        case rule(RuleEdit), group(GroupEdit), batch(BatchEdit)
+        var id: UUID {
+            switch self {
+            case .rule(let edit): edit.id
+            case .group(let edit): edit.id
+            case .batch(let edit): edit.id
+            }
+        }
     }
     private struct BatchEdit: Identifiable {
         let id = UUID()

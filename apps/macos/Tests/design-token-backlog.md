@@ -1,6 +1,6 @@
-# 颜色与格式的例外登记
+# 设计规范检查的例外登记
 
-`DesignTokenLintTests` 逐文件核对本表处数，增加或减少都要复核。待整改的判定色、普通图标与徽标强调色、分散的人读日期和数字格式已清理；下表只保留 6.4 允许的选中、开关、链接、焦点、未读标记及机器格式。判定颜色只从 `Verdict` 取，显示格式只从 `DisplayFormat` 取。
+`DesignTokenLintTests` 与 `SpecChecklistLintTests` 逐文件核对本表处数，增加或减少都要复核：多出的是新违规，少了要把这一行调低或删掉，表只缩不涨。待整改的判定色、普通图标与徽标强调色、分散的人读日期和数字格式已清理；下表只保留 6.4 允许的选中、开关、链接、焦点、未读标记及机器格式，以及 6.9、7.2 检查里写明退出条件的例外。判定颜色只从 `Verdict` 取，显示格式只从 `DisplayFormat` 取。
 
 | 检查 | 文件 | 处数 | 保留理由 |
 | --- | --- | --- | --- |
@@ -21,3 +21,13 @@
 | 格式 | `ProfileBundle.swift` | 1 | 机器格式：导出包建议文件名的 ISO 8601 日期。 |
 | 格式 | `ProfileHistory.swift` | 1 | 机器格式：历史文件名的 POSIX/UTC 日期。 |
 | 格式 | `SubscriptionTraffic.swift` | 1 | 机器格式：流量账本的 POSIX 日期键；显示日期走 DisplayFormat。 |
+| 显示文字比较 | `ClaudeAccountsView.swift` | 1 | 账号备注存的是显示文字，默认备注“默认账号 / Default Account”只能按文字认出。退出条件：账号档案加“是否默认备注”字段。 |
+| 显示文字比较 | `Localization.swift` | 1 | 判断英文表是否装入：拿“系统代理”这个键去查，比的是键本身，不是给人看的结果。不退出。 |
+| 显示文字比较 | `RequestsTable.swift` | 1 | “未识别的应用”是请求按应用分组时的分组键（哨兵值），不是显示后再比较。退出条件：分组键改成枚举（面板逐页整改时）。 |
+| 百分比 | `Components.swift` | 1 | 百分比滑块的辅助功能读数，值是人设的整数阈值，不是算出来的占比。不退出。 |
+| 百分比 | `QuotaAlert.swift` | 9 | 额度提醒：5 处是人设的整数阈值（“额度提醒 20%”、可设范围），不经取整；4 处“剩余 N%”自己向下取整，不写“<1%”。退出条件：扩展页逐页整改时剩余改用 `DisplayFormat.percent(_:rounding: .down)`，处数降到 5。 |
+| 百分比 | `Subscriptions.swift` | 1 | 订阅卡片的已用百分比手写 `Int(x * 100)`。属节点页（订阅视图），另一会话正在重做。退出条件：节点页整改合并后改用 `DisplayFormat.percent(_:rounding: .up)`。 |
+| 列可选 | `AppTraffic.swift` | 8 | 面板“流量”视图的列还没有 `customizationID` 与存储。退出条件：面板逐页整改时按 7.2 第 2 条补上。 |
+| 列可选 | `DNSView.swift` | 4 | 面板“DNS”视图，同上。 |
+| 列可选 | `PanelView.swift` | 4 | 面板“客户端”视图，同上。 |
+| 列可选 | `ScriptsView.swift` | 6 | 高级“脚本”页，退出条件：该页逐页整改时补上。 |
