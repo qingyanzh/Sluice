@@ -1622,17 +1622,7 @@ struct NodeInspector: View {
                 .padding(.vertical, 4)
             }
             Section("延迟") {
-                LabeledContent("最近一次") {
-                    HStack(spacing: DS.inline) {
-                        if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                            Circle().fill(verdict.color).frame(width: 8, height: 8)
-                        }
-                        Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
-                    }
-                    // Testing again: the last reading stays, dimmed, as in the table (6.4).
-                    .latencyRefreshing(reading)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
-                }
+                LatencyReadingRow(reading: reading)
                 // From the first test in the last 24 hours (untested hours are faint cells); with
                 // no test in that time the row reads "—" and no cells; the last two weeks day by day
                 // on hover, as the badge showed them.
@@ -1743,6 +1733,26 @@ struct NodeInspector: View {
 /// "所属策略组": the policy groups that list a node, each name a link that opens the policy page
 /// with that group selected (`Core.reveal(policyGroup:)`), "当前" only where the group uses the
 /// node now (the policy table's column word). One section for every inspector that shows a node.
+/// A node's latest reading in an inspector, one row for the nodes page and the policy page:
+/// “最近一次”, the verdict dot and the reading in its colour, dimmed while it is tested again.
+struct LatencyReadingRow: View {
+    let reading: LatencyReading
+
+    var body: some View {
+        LabeledContent("最近一次") {
+            HStack(spacing: DS.inline) {
+                if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
+                    Circle().fill(verdict.color).frame(width: 8, height: 8)
+                }
+                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
+            }
+            // Testing again: the last reading stays, dimmed, as in the table (6.4).
+            .latencyRefreshing(reading)
+            .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
+        }
+    }
+}
+
 struct NodePolicyGroupsSection: View {
     @Environment(Core.self) private var core
     let reference: String
