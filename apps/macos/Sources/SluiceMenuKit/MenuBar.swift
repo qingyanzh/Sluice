@@ -297,7 +297,7 @@ public enum MenuPalette {
 
     public static func latency(_ milliseconds: Int?) -> NSColor {
         switch LatencyClassification(milliseconds: milliseconds) {
-        case .untested: faint
+        case .untested, .noRoundTrip: faint
         case .good: latencyGood
         case .ok: latencyMedium
         case .slow, .timeout: latencyPoor

@@ -127,7 +127,8 @@
 //! URL) and `timeout=` (ms, default 10000; both requests fit in it) and answers
 //! `{"node","outbound","test_url","ok","connect_ms","first_response_ms","rtt_ms","rtt_unavailable",
 //! "latency_ms","status","error"}`. Both test endpoints take `source=manual` when a person asked
-//! (the app's test buttons); otherwise the test is recorded as `api`.
+//! (the app's test buttons) and `source=background` for the app's periodic tests; otherwise the
+//! test is recorded as `api`.
 //!
 //! `/v1/nodes/history` is `{"retention_ms","per_node_limit","total_limit","records":[{time_ms,node,
 //! identity,source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}]}`,

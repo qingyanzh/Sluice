@@ -60,8 +60,8 @@
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
 | 单条连接的失败代码与阶段 | 内核 `connection_failure`（协议事实与类型），`conns::Traffic` 保存 | `/v1/connections` 的 `failure`、`failure_stage` | 独立连接代码表，不从 notes 推断；不属于当前问题板 |
 | 服务可达性、明确地区受限与检测限频 | 内核 `services::Checker`（Reloader 持有），特征 `resources/service-checks.json` | 鉴权 `POST /v1/services/check` | 路由用同一 preview Decision；网络读 netstate；失败用 K4；应用只显示，首页可达不证明播放或登录 |
-| 节点真实连接质量 | 内核 `stats::quality`；Router 登记尝试和投影当前组选择 | `/v1/stats.quality` | 五分钟窗口，目标失败不惩罚节点；300/500 ms 档位由 Rust 源码契约测试核对 Swift |
-| 节点测试的三个读数与测试历史 | 内核 `Router::test_node`（建连耗时、首次响应、往返延迟），记录在 `stats::node_tests` | 测试端点与 `/v1/policies` 的读数字段，`GET /v1/nodes/history` | 2026-12-11 起手动、后台、脚本、API、命令行同一口径，每次都记，存于配置旁 `node-tests.jsonl`；url-test 按 `latency-metric` 选路。应用的 `NodeQualityHistory`（只在显示值变化时记、旧口径）待第二段改读内核记录，旧文件不并入 |
+| 节点真实连接质量 | 内核 `stats::quality`；Router 登记尝试和投影当前组选择 | `/v1/stats.quality` | 五分钟窗口，目标失败不惩罚节点；300/500 ms 档位是真实连接的建立时间（首次响应口径）；应用的 `LatencyClassification` 判的是测试往返延迟（100/200 ms，2026-12-11 起），两者各自持有 |
+| 节点测试的三个读数与测试历史 | 内核 `Router::test_node`（建连耗时、首次响应、往返延迟），记录在 `stats::node_tests` | 测试端点与 `/v1/policies` 的读数字段，`GET /v1/nodes/history` | 2026-12-11 起手动、后台、脚本、API、命令行同一口径，每次都记，存于配置旁 `node-tests.jsonl`；url-test 按 `latency-metric` 选路（建连耗时各协议量到的位置不同，不参与选路）。应用的“延迟”是往返延迟，只经 `NodeTestResult.shownLatency` 换算；可用率读内核记录（`NodeTestHistory`），旧的 `node-quality.json` 改名留存、不显示 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一；UDP 的 `DatagramPermit` 在队列同步移交时核对网络、地址族与探测证据；`expected_guard` 与路由决定有一致性测试 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router / Guard，DNS 重建 HTTPS 记录 | `/v1/guard`、路由追踪；应用只显示 | 配置许可、静态能力和实际检测分开 |
 | 当前配置的节点范围 | 内核订阅展开 `AllNodes`，`Config.scoped_node_options` | `use=*`、Router 全局候选；停机预览按 NodeScope 与目录生成 | 缺省全部，空节为空；显式规则/策略引用保留 |

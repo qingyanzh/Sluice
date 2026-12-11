@@ -3,16 +3,18 @@ import Combine
 import Foundation
 import SwiftUI
 
-/// How each node has done over the last two weeks: every latency result the app receives
-/// (automatic group checks, node and group tests) goes into an hourly bucket for that node.
-/// Kept in `node-quality.json` beside the other app data; nodes are known by name, so a node
-/// the provider renames starts a new history.
+/// How each node has done over the last two weeks, hour by hour: the core's record of every test
+/// (`/v1/nodes/history`, kept by the core whoever asked and while the app was closed), bucketed
+/// here for the inspectors. A passing test counts as available; its latency, when it had a round
+/// trip, goes into the hour's average. Nodes are known by reference, as the app tests them.
 struct NodeQualityLedger: Codable, Equatable {
     struct Bucket: Codable, Equatable {
         /// Hours since 1970 (UTC).
         var hour: Int
         var samples = 0
         var failures = 0
+        /// Passing tests with a round trip: what `totalMs` averages over.
+        var measured = 0
         var totalMs = 0
         var minMs = Int.max
         var maxMs = 0
@@ -24,20 +26,34 @@ struct NodeQualityLedger: Codable, Equatable {
 
     /// Adds one result: a latency in milliseconds, or nil for a failed test.
     mutating func record(_ node: String, latency: Int?, at date: Date) {
+        record(node, passed: latency != nil, latency: latency, at: date)
+    }
+
+    /// Adds one result: `passed`, and its round trip when it had one.
+    mutating func record(_ node: String, passed: Bool, latency: Int?, at date: Date) {
         let hour = Int(date.timeIntervalSince1970 / 3600)
         var buckets = nodes[node] ?? []
         if buckets.last?.hour != hour { buckets.append(Bucket(hour: hour)) }
         var bucket = buckets.removeLast()
         bucket.samples += 1
-        if let latency {
+        if !passed {
+            bucket.failures += 1
+        } else if let latency {
+            bucket.measured += 1
             bucket.totalMs += latency
             bucket.minMs = min(bucket.minMs, latency)
             bucket.maxMs = max(bucket.maxMs, latency)
-        } else {
-            bucket.failures += 1
         }
         buckets.append(bucket)
         nodes[node] = Array(buckets.drop { $0.hour <= hour - Self.keptHours })
+    }
+
+    /// One node's history rebuilt from the core's records.
+    mutating func replace(_ node: String, with records: [NodeTestRecord]) {
+        nodes[node] = nil
+        for entry in records.sorted(by: { $0.timeMs < $1.timeMs }) {
+            record(node, passed: entry.ok, latency: entry.rttMs, at: Date(timeIntervalSince1970: Double(entry.timeMs) / 1000))
+        }
     }
 
     /// Drops hours older than two weeks, and nodes with nothing left.
@@ -66,8 +82,8 @@ struct NodeQualityLedger: Codable, Equatable {
         let since = Int(now.timeIntervalSince1970 / 3600) - hours
         let buckets = (nodes[node] ?? []).filter { $0.hour > since }
         let samples = buckets.reduce(0) { $0 + $1.samples }, failures = buckets.reduce(0) { $0 + $1.failures }
-        let ok = samples - failures, total = buckets.reduce(0) { $0 + $1.totalMs }
-        return Summary(samples: samples, failures: failures, averageMs: ok > 0 ? total / ok : nil)
+        let measured = buckets.reduce(0) { $0 + $1.measured }, total = buckets.reduce(0) { $0 + $1.totalMs }
+        return Summary(samples: samples, failures: failures, averageMs: measured > 0 ? total / measured : nil)
     }
 
     /// One summary per hour for the last `hours` hours, oldest first; an hour without a test has
@@ -77,8 +93,7 @@ struct NodeQualityLedger: Codable, Equatable {
         let byHour = Dictionary((nodes[node] ?? []).map { ($0.hour, $0) }, uniquingKeysWith: { _, last in last })
         return ((current - hours + 1)...current).map { hour in
             guard let bucket = byHour[hour] else { return Summary() }
-            let ok = bucket.samples - bucket.failures
-            return Summary(samples: bucket.samples, failures: bucket.failures, averageMs: ok > 0 ? bucket.totalMs / ok : nil)
+            return Summary(samples: bucket.samples, failures: bucket.failures, averageMs: bucket.measured > 0 ? bucket.totalMs / bucket.measured : nil)
         }
     }
 
@@ -91,78 +106,62 @@ struct NodeQualityLedger: Codable, Equatable {
             let (from, to) = (Int(start.timeIntervalSince1970 / 3600), Int(end.timeIntervalSince1970 / 3600))
             let buckets = (nodes[node] ?? []).filter { $0.hour >= from && $0.hour < to }
             let samples = buckets.reduce(0) { $0 + $1.samples }, failures = buckets.reduce(0) { $0 + $1.failures }
-            let ok = samples - failures, total = buckets.reduce(0) { $0 + $1.totalMs }
-            return (start, Summary(samples: samples, failures: failures, averageMs: ok > 0 ? total / ok : nil))
+            let measured = buckets.reduce(0) { $0 + $1.measured }, total = buckets.reduce(0) { $0 + $1.totalMs }
+            return (start, Summary(samples: samples, failures: failures, averageMs: measured > 0 ? total / measured : nil))
         }
     }
 }
 
-/// Records what `Core.nodeLatencies` reports as it changes, and saves the ledger.
-@MainActor final class NodeQualityHistory: ObservableObject {
-    /// An attached test run (`E2ELaunch`) records into a file of its own, never the user's history.
-    static let shared = NodeQualityHistory(file: E2ELaunch.current == nil ? nil
-        : FileManager.default.temporaryDirectory.appendingPathComponent("sluice-test-node-quality.json"))
-    @Published private(set) var ledger = NodeQualityLedger()
-    private var watching: ObservationWatch?
-    private var previous: [String: Int] = [:]
-    private var saveScheduled = false
-    private let file: URL
-
-    init(file: URL? = nil) {
-        self.file = file ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Sluice/node-quality.json")
-        if let data = try? Data(contentsOf: self.file), let saved = try? JSONDecoder().decode(NodeQualityLedger.self, from: data) {
-            ledger = saved
-            ledger.prune(now: Date())
-        }
-    }
-
-    func start(core: Core) {
-        guard watching == nil else { return }
-        previous = core.nodeLatencies
-        watching = .value({ [weak core] in core?.nodeLatencies ?? [:] }) { [weak self] latest in self?.receive(latest) }
-    }
-
-    /// A value that changed is a new measurement; the same value again cannot be told apart
-    /// from the old one still on display, so it is not counted twice.
-    func receive(_ latest: [String: Int], now: Date = Date()) {
-        for (node, value) in latest where previous[node] != value {
-            ledger.record(node, latency: value >= 0 ? value : nil, at: now)
-        }
-        previous = latest
-        scheduleSave()
-    }
-
-    private func scheduleSave() {
-        guard !saveScheduled else { return }
-        saveScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.saveScheduled = false
-                self.ledger.prune(now: Date())
-                try? FileManager.default.createDirectory(at: self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if let data = try? JSONEncoder().encode(self.ledger) { try? data.write(to: self.file, options: .atomic) }
-            }
-        }
-    }
-}
-
-/// “24 小时 98%”: the node's availability over the last day; the daily view on hover.
-struct NodeQualityBadge: View {
-    @ObservedObject private var history = NodeQualityHistory.shared
+/// One test as the core recorded it (`/v1/nodes/history`).
+struct NodeTestRecord: Decodable, Equatable {
+    let timeMs: UInt64
     let node: String
-    @State private var showing = false
+    let ok: Bool
+    let rttMs: Int?
 
-    var body: some View {
-        let day = history.ledger.summary(node, hours: 24, now: Date())
-        if let availability = day.availability {
-            Text(L("24 小时") + " " + DisplayFormat.percent(availability, rounding: .down))
-                .font(DS.body.monospacedDigit())
-                .foregroundStyle(day.verdict.color)
-                .onHover { showing = $0 }
-                .solidPopover(isPresented: $showing, arrowEdge: .bottom) { NodeQualityDetail(node: node, ledger: history.ledger) }
-        }
+    enum CodingKeys: String, CodingKey {
+        case node, ok
+        case timeMs = "time_ms", rttMs = "rtt_ms"
+    }
+}
+
+/// The core's test records, loaded per node when an inspector shows it and again after each test
+/// result the app sees (`Core.latencyRevision`). Nothing is recorded here: the core keeps every
+/// test (manual, background, script, API, command line), failures and equal readings included.
+/// While the core does not run there are no records to read, and the inspectors say so.
+@MainActor final class NodeTestHistory: ObservableObject {
+    static let shared = NodeTestHistory()
+    @Published private(set) var ledger = NodeQualityLedger()
+    /// The latency revision each node was last loaded at.
+    private var loaded: [String: Int] = [:]
+
+    /// The app's own history from before the core kept one (`node-quality.json`): recorded only
+    /// when a shown value changed, and in the old reading (the first response). It is not mixed in:
+    /// it is set aside as `node-quality.legacy.json`, shown nowhere, and deleted in the next release.
+    nonisolated static func setAsideLegacyHistory(in folder: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Sluice")) {
+        let old = folder.appendingPathComponent("node-quality.json"), kept = folder.appendingPathComponent("node-quality.legacy.json")
+        guard FileManager.default.fileExists(atPath: old.path) else { return }
+        try? FileManager.default.removeItem(at: kept)
+        try? FileManager.default.moveItem(at: old, to: kept)
+    }
+
+    /// Loads `node`'s last two weeks unless already loaded at this revision.
+    func load(_ node: String, core: Core) async {
+        guard core.state == .running, let api = core.api else { return }
+        let revision = core.latencyRevision
+        guard loaded[node] != revision else { return }
+        let since = UInt64(max(0, Date().addingTimeInterval(-Double(NodeQualityLedger.keptHours) * 3600).timeIntervalSince1970 * 1000))
+        guard let records = try? await api.nodeHistory(node: node, sinceMs: since) else { return }
+        loaded[node] = revision
+        var next = ledger
+        next.replace(node, with: records)
+        if next != ledger { ledger = next }
+    }
+
+    /// What the inspectors write when a node has no record in the last day.
+    nonisolated static func noRecordHelp(coreRunning: Bool) -> String {
+        coreRunning ? L("近 24 小时没有延迟测试记录") : L("内核未运行，读不到测试记录")
     }
 }
 
@@ -174,7 +173,7 @@ struct NodeQualityDetail: View {
         let days = ledger.daily(node, days: 14, now: Date())
         VStack(alignment: .leading, spacing: 8) {
             Text(node).font(DS.body)
-            Text("近 14 天每天的可用率和平均延迟（基于 Sluice 收到的延迟测试结果）").font(DS.body).foregroundStyle(DS.ink2)
+            Text("近 14 天每天的可用率和平均延迟（内核记录的每次测试；延迟为往返延迟）").font(DS.body).foregroundStyle(DS.ink2)
             // Date columns size to the interface language, including the year at New Year.
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(Array(days.enumerated()), id: \.offset) { _, entry in

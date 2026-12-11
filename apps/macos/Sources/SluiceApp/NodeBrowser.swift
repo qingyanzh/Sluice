@@ -135,7 +135,8 @@ struct NodeRow: Identifiable {
     /// The latency order: measured fastest first, then not measured, then failed.
     var latencyKey: Int {
         guard let latency else { return 1_000_000 }
-        return latency < 0 ? 2_000_000 : latency
+        // Passed without a round trip: after every figure, before the failures.
+        return latency == LatencyValue.noRoundTrip ? 1_500_000 : latency < 0 ? 2_000_000 : latency
     }
 }
 
@@ -1218,6 +1219,7 @@ struct NodeVerdicts: Equatable {
             switch LatencyClassification(milliseconds: latency) {
             case .untested: untested += 1
             case .timeout: failed += 1
+            // Passed without a round trip: it answers; there is just no figure.
             default: available += 1
             }
         }
@@ -1600,7 +1602,7 @@ struct NodeCountRow: View {
 /// link to the policy page. Everything the details sheet had is here; the sheet is gone (9.1).
 struct NodeInspector: View {
     @Environment(Core.self) private var core
-    @ObservedObject private var history = NodeQualityHistory.shared
+    @ObservedObject private var history = NodeTestHistory.shared
     let node: NodeRecord
     let latency: Int?
     let commands: CommandSet
@@ -1625,12 +1627,13 @@ struct NodeInspector: View {
                 LatencyReadingRow(reading: reading)
                 // A failed reading says only 失败; why is this row, right under it (6.4).
                 NodeFailureReasonRow(reference: node.reference)
+                NodeRoundTripReasonRow(reference: node.reference)
                 // From the first test in the last 24 hours (untested hours are faint cells); with
                 // no test in that time the row reads "—" and no cells; the last two weeks day by day
                 // on hover, as the badge showed them.
                 if day.availability == nil {
                     LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.ink3) }
-                        .appHelp(L("近 24 小时没有延迟测试记录"))
+                        .appHelp(NodeTestHistory.noRecordHelp(coreRunning: core.state == .running))
                 }
                 if let availability = day.availability {
                     VStack(alignment: .leading, spacing: DS.inline) {
@@ -1646,19 +1649,21 @@ struct NodeInspector: View {
                     .solidPopover(isPresented: $showingDays, arrowEdge: .leading) { NodeQualityDetail(node: node.reference, ledger: history.ledger) }
                 }
             }
-            // The app's own last test of this node: when, its two times, where it really went out
-            // and how the test site answered. The response time is the reading above when it came
-            // from this test, so it is written only when it differs (one fact once).
+            // The app's own last test of this node: when, the test's other two readings, where it
+            // really went out and how the test site answered. The latency above is the round trip;
+            // these are the time until the node took the request and until the first response.
             if let result {
                 Section("最近测试") {
                     if let at = core.automaticMeasuredAt[node.reference], at > .distantPast {
                         LabeledContent("测试时间", value: DisplayFormat.moment(at))
                     }
-                    if let connect = result.connectMs {
-                        LabeledContent("连接耗时", value: DisplayFormat.latency(milliseconds: Int(clamping: connect)))
+                    if result.ok, let connect = result.connectMs {
+                        LabeledContent("建连耗时", value: DisplayFormat.latency(milliseconds: Int(clamping: connect)))
+                            .appHelp(L("从开始到节点接下请求：DNS、TCP 和与节点的握手。节点连目标那一段是否在内因协议而异，所以只显示、不用于比较"))
                     }
-                    if let response = result.latencyMs, Int(clamping: response) != latency {
-                        LabeledContent("响应延迟", value: DisplayFormat.latency(milliseconds: Int(clamping: response)))
+                    if result.ok, let first = result.firstResponseMs ?? result.latencyMs {
+                        LabeledContent("首次响应", value: DisplayFormat.latency(milliseconds: first))
+                            .appHelp(L("从开始到第一个请求的回应：含建连、测试地址的 TLS 握手和一次请求"))
                     }
                     if let outbound = result.outbound, outbound != node.reference, outbound != node.name { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
                     if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
@@ -1703,6 +1708,8 @@ struct NodeInspector: View {
             }
         }
         .formStyle(.grouped)
+        // The core's records for this node, again after each result the app sees.
+        .task(id: "\(node.reference)\u{1F}\(core.latencyRevision)\u{1F}\(core.state == .running)") { await history.load(node.reference, core: core) }
     }
 
     /// "12 次": how many tests a figure rests on.
