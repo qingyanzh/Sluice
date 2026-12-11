@@ -101,14 +101,16 @@
 //! without timing. Group aliases follow the current leaf; load-balance has no single leaf.
 //!
 //! Node tests (`Router::test_node`) give three readings, in ms, the same for every entry point:
-//! `connect_ms` until the proxy tunnel to the test target is open (DNS, TCP, the proxy's
-//! handshake; not the target's TLS), `first_response_ms` until the first response's status line
-//! (with the target's TLS and one request), and `rtt_ms`, a second request on the same
+//! `connect_ms` until the node takes the request (DNS, TCP, the handshake with the node; never the
+//! target's TLS; whether the node's own connection to the target is in it depends on the protocol,
+//! so it is shown but never used to choose), `first_response_ms` until the first response's status
+//! line (with the target's TLS and one request), and `rtt_ms`, a second request on the same
 //! connection from sending to its status line. `rtt_ms` is null with `rtt_unavailable` (why)
 //! when the connection could not be reused: the server closed it or said `Connection: close`,
 //! answered HTTP/1.0 without keep-alive, sent more than a HEAD response, refused the second
-//! request, or did not answer it in time. `ok` is false and all three null when the test failed
-//! or timed out; that rests on the first request alone, as before. `latency_ms` is the former
+//! request, or the rest of the first response and the second one took longer than twice the
+//! first response (at least 500 ms, within the test's timeout). `ok` is false and all three null
+//! when the test failed or timed out; that rests on the first request alone, as before. `latency_ms` is the former
 //! name of `first_response_ms`, unchanged in meaning (-1 for a failure in `/v1/policies`), kept
 //! until the app and scripts read the new fields; new clients use the three readings.
 //!
@@ -116,8 +118,8 @@
 //! connect_ms,first_response_ms,rtt_ms,rtt_unavailable,latency_ms,error}]}`; `error` contains the
 //! full error chain for a failed option and is null on success. `/v1/policies` options carry the
 //! same fields for the last result (`ok` null and readings null when never tested) and each group
-//! its `latency_metric` (url-test: `rtt`, `first-response` or `connect`, the reading it compares
-//! and its `tolerance` is in; null for other types).
+//! its `latency_metric` (url-test: `rtt` or `first-response`, the reading it compares and its
+//! `tolerance` is in; null for other types).
 //! `?stream=1` returns NDJSON: `kind=result` frames in completion order, followed
 //! by one `kind=complete` frame with the ordered results and final selection.
 //! Manual streamed checks use at most 16 workers; regular health checks use four.
@@ -128,10 +130,11 @@
 //! (the app's test buttons); otherwise the test is recorded as `api`.
 //!
 //! `/v1/nodes/history` is `{"retention_ms","per_node_limit","total_limit","records":[{time_ms,node,
-//! source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}]}`,
+//! identity,source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}]}`,
 //! oldest first: one record per test, failures and equal readings included, `source` one of
 //! `manual`, `background`, `script`, `api`, `cli`. `since=` (Unix ms) and repeated `node=` narrow
-//! it. Records are kept 14 days, at most 2048 per node and 200000 in all, in `node-tests.jsonl`
+//! it. `identity` (protocol|server|port, null for groups and built-ins) tells apart different nodes of one
+//! name in different profiles; `test_url` is the site actually tested. Records are kept 14 days, at most 2048 per node and 100000 in all, in `node-tests.jsonl`
 //! beside the profiles, so the CLI's tests and those before a restart are there too
 //! (`stats::node_tests`). The app's own history from before this (`node-quality.json`, recorded
 //! only when a displayed value changed, the old reading) is not merged into it: the app that
@@ -269,12 +272,14 @@ fn test_source(query: &str) -> crate::stats::node_tests::Source {
     crate::stats::node_tests::Source::parse_api(query_param(query, "source").as_deref())
 }
 
-/// `/v1/nodes/history`: every recorded test since `since=` (Unix ms), of each `node=` given or of all nodes.
-fn node_history_json(router: &crate::router::Router, query: &str) -> Result<String> {
+/// `/v1/nodes/history`: every recorded test since `since=` (Unix ms), of each `node=` given or of
+/// all nodes. Reading the file blocks, so it runs off the async workers.
+async fn node_history_json(router: &crate::router::Router, query: &str) -> Result<String> {
     use crate::stats::node_tests::{PER_NODE_LIMIT, RETENTION_MS, TOTAL_LIMIT};
     let nodes: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "node").map(|(_, v)| percent_decode(v)).collect();
     let since = query_param(query, "since").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let records = router.test_history().query(&nodes, since);
+    let history = router.test_history();
+    let records = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
     Ok(serde_json::json!({"retention_ms": RETENTION_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT, "records": records}).to_string())
 }
 
@@ -770,7 +775,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 None => ("404 Not Found", format!("{{\"error\":{}}}", json_str(&format!("no such group {group:?}")))),
             }
         }
-        ("GET", "/v1/nodes/history") => ("200 OK", node_history_json(&router, query)?),
+        ("GET", "/v1/nodes/history") => ("200 OK", node_history_json(&router, query).await?),
         ("POST", p) if p.starts_with("/v1/nodes/") && p.ends_with("/test") && p.len() > "/v1/nodes//test".len() => {
             let node = percent_decode(&p["/v1/nodes/".len()..p.len() - "/test".len()]);
             let url = query_param(query, "url").unwrap_or_else(|| router.test_url(&node).to_string());

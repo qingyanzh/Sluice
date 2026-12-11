@@ -544,29 +544,36 @@ pub struct SubscriptionDef {
 
 pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
 
-/// Which of a node test's three readings (`router::Readings`) an automatic group compares.
+/// Which reading of a node test (`router::Readings`) a url-test group compares. Connect time is
+/// not one: whether it includes the node's own connection to the target depends on the protocol
+/// (SOCKS5, HTTP CONNECT and Hysteria 2 wait for it; Shadowsocks, VMess, Trojan, VLESS, TUIC and
+/// Snell do not, and a reused session has no handshake at all), so comparing it would favour some
+/// protocols over others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LatencyMetric {
     /// A second request on the connection the test already opened: the path's own round trip.
     Rtt,
-    /// From the start of the test to the first response's status line: DNS, TCP, the proxy
-    /// handshake, the test target's TLS and one request.
+    /// From the start of the test to the first response's status line: everything up to and
+    /// including one request through the node to the target.
     FirstResponse,
-    /// From the start of the test until the proxy tunnel is open: DNS, TCP and the proxy handshake.
-    Connect,
 }
 
-/// What `latency-metric=` means when a url-test group leaves it out. The app's editor shows the
-/// core's value (`/v1/policies` gives each url-test group's `latency_metric`).
+/// What a url-test group compares when its line names neither `latency-metric=` nor `tolerance=`.
+/// The app's editor shows the core's value (`/v1/policies` gives each url-test group's `latency_metric`).
 pub const DEFAULT_LATENCY_METRIC: LatencyMetric = LatencyMetric::Rtt;
+
+/// A line that sets `tolerance=` without `latency-metric=` was written when the only reading was
+/// the first response (by hand, by the app before 2026-12, or imported from mihomo, whose delay is
+/// the same full request): its tolerance stays in that unit.
+pub const LEGACY_TOLERANCE_METRIC: LatencyMetric = LatencyMetric::FirstResponse;
 
 impl LatencyMetric {
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "rtt" => Ok(Self::Rtt),
             "first-response" => Ok(Self::FirstResponse),
-            "connect" => Ok(Self::Connect),
-            _ => bail!("latency-metric must be rtt, first-response or connect (got {value:?})"),
+            "connect" => bail!("latency-metric=connect is not supported: connect time is measured to different points by different protocols"),
+            _ => bail!("latency-metric must be rtt or first-response (got {value:?})"),
         }
     }
 
@@ -574,7 +581,6 @@ impl LatencyMetric {
         match self {
             Self::Rtt => "rtt",
             Self::FirstResponse => "first-response",
-            Self::Connect => "connect",
         }
     }
 }
@@ -606,8 +612,9 @@ impl GroupDef {
         parts.push(format!("url=\"{}\"", self.url));
         parts.push(format!("interval={}", self.interval_secs));
         if let GroupKind::UrlTest { tolerance_ms, metric } = self.kind {
+            // Always both: a tolerance alone means the first response (`LEGACY_TOLERANCE_METRIC`).
             parts.push(format!("tolerance={tolerance_ms}"));
-            if metric != DEFAULT_LATENCY_METRIC { parts.push(format!("latency-metric={}", metric.name())); }
+            parts.push(format!("latency-metric={}", metric.name()));
         }
         for (key, value) in [("policy-path", &self.policy_path), ("user-agent", &self.user_agent), ("policy-regex-filter", &self.policy_filter), ("policy-regex-exclude", &self.policy_exclude)] {
             if let Some(value) = value {
@@ -1108,7 +1115,11 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         "select" => GroupKind::Select,
         "url-test" => GroupKind::UrlTest {
             tolerance_ms: num("tolerance", 100)?,
-            metric: params.get("latency-metric").map(|v| LatencyMetric::parse(v)).transpose()?.unwrap_or(DEFAULT_LATENCY_METRIC),
+            metric: match params.get("latency-metric") {
+                Some(value) => LatencyMetric::parse(value)?,
+                None if params.contains_key("tolerance") => LEGACY_TOLERANCE_METRIC,
+                None => DEFAULT_LATENCY_METRIC,
+            },
         },
         "fallback" => GroupKind::Fallback,
         "load-balance" => GroupKind::LoadBalance,
@@ -1764,7 +1775,7 @@ mod tests {
         }
         let g = &parse_group("Auto = url-test, tolerance=25, url=\"https://test.example/check?a=b\", interval=1, policy-path=\"nodes.txt\", policy-regex-filter=\"^(JP|US)\", update-interval=2").unwrap();
         assert!(Config::parse("[Proxy Group]\nG = select, policy-path=nodes.txt\n").is_err(), "subscriptions belong in [Subscription]");
-        assert_eq!(g.kind, GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::Rtt });
+        assert_eq!(g.kind, GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::FirstResponse });
         assert!(g.options.is_empty());
         assert_eq!(g.url, "https://test.example/check?a=b");
         assert_eq!((g.interval_secs, g.update_interval_secs), (10, 60));
@@ -1895,7 +1906,7 @@ example.com = 1.2.3.4, ::1
         assert!(matches!(&cfg.proxies[5].1, ProxyDef::Vless { tls: true, .. }));
         assert!(matches!(&cfg.proxies[1].1, ProxyDef::Trojan { skip_cert_verify: false, .. }));
         assert_eq!(cfg.groups[0].options, vec!["Auto", "Adaptive", "Network", "HK-SS", "JP-Trojan", "US-VLESS", "DIRECT"]);
-        assert_eq!(cfg.groups[1].kind, GroupKind::UrlTest { tolerance_ms: 50, metric: crate::config::LatencyMetric::Rtt });
+        assert_eq!(cfg.groups[1].kind, GroupKind::UrlTest { tolerance_ms: 50, metric: crate::config::LatencyMetric::FirstResponse });
         assert_eq!(cfg.groups[1].interval_secs, 300);
         assert!(cfg.rules.len() >= 5);
     }
