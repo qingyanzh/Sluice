@@ -4083,10 +4083,35 @@
 "选择" = "Select";
 "执行" = "Run";
 "%lld 小时" = "%lld hr";
-"%lld 分钟" = "%lld min";
-"%lld 秒" = "%lld sec";
 "按名称" = "By Name";
 "按延迟" = "By Latency";
 "经过" = "Via";
 "网卡 %@" = "Interface %@";
 "默认顺序" = "Default Order";
+
+/* Nodes page: conclusion, inspector (2026-12-11) */
+"%@ 个节点可用" = "%@ nodes available";
+"1 个节点可用" = "1 node available";
+"共 %@ 个" = "%@ in total";
+"上次测试 %@" = "last tested %@";
+"每 %@ 分钟自动测试" = "auto test every %@ min";
+"仍在用 %@ 获取的 %@ 个节点" = "still using the nodes fetched %@ (%@)";
+"正在测试 %@/%@" = "Testing %@/%@";
+"在策略页显示 %@" = "Show %@ on the Policy page";
+"%@ 将于 %@到期" = "%@ expires on %@";
+"%@ 已于 %@到期" = "%@ expired on %@";
+"%@ 更新失败：%@" = "%@ failed to update: %@";
+"%@ 流量剩余 %@" = "%@ has %@ of its traffic left";
+"%@ 流量已用完" = "%@ has used all its traffic";
+"%@ 筛选后没有节点" = "%@ has no nodes after its filter";
+"24 小时前" = "24 hours ago";
+"不再开始新的测试，已开始的测试照常返回结果" = "Start no more tests; tests already running still report";
+"停止测试" = "Stop Test";
+"双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口" = "Double-click or press Return to view or edit; Control-click to test latency, use in a group or set as the global exit";
+"基于 Sluice 收到的延迟测试结果，每小时一格；红色是多数测试失败的小时" = "From the latency tests Sluice received, one bar an hour; red marks hours when most tests failed";
+"当前在用" = "In use";
+"组内成员" = "Member";
+"未用在任何策略组" = "Not in any policy group";
+"用在" = "Used In";
+"近 24 小时每小时的测试结果" = "Test results for each hour of the last 24 hours";
+"重新更新" = "Update Again";

@@ -14,7 +14,7 @@ final class PolicyRowsTests: XCTestCase {
     }
 
     func testAGroupLeadsThroughNestedGroupsToItsNode() {
-        let rows = PolicyRows.make(groups, query: "", sort: [KeyPathComparator(\PolicyRow.place)], nodeLatencies: [:], testingGroups: [], testingNodes: [])
+        let rows = PolicyRows.make(groups, query: "", sort: [KeyPathComparator(\PolicyRow.place)], lookup: PolicyLatencyLookup(groups: groups, measurements: [:]), testingGroups: [], testingNodes: [])
         XCTAssertEqual(rows.map(\.name), ["Proxy", "自动", "均衡"])
         XCTAssertEqual(rows[0].latency, 120, "Proxy → 自动 → SG")
         XCTAssertEqual(rows[0].members.first?.latency, 120, "a nested group member reads what it leads to")
@@ -25,21 +25,21 @@ final class PolicyRowsTests: XCTestCase {
 
     func testAGroupLoopEndsWithoutHanging() {
         let loop = [group("A", selected: "B", [("B", nil)]), group("B", selected: "A", [("A", nil)])]
-        let rows = PolicyRows.make(loop, query: "", sort: [], nodeLatencies: [:], testingGroups: [], testingNodes: [])
+        let rows = PolicyRows.make(loop, query: "", sort: [], lookup: PolicyLatencyLookup(groups: loop, measurements: [:]), testingGroups: [], testingNodes: [])
         XCTAssertEqual(rows.count, 2)
         XCTAssertNil(rows[0].latency)
     }
 
     func testASearchKeepsMatchingGroupsWholeAndOthersByTheirMatchingMembers() {
-        let rows = PolicyRows.make(groups, query: "jp", sort: [], nodeLatencies: [:], testingGroups: [], testingNodes: [])
+        let rows = PolicyRows.make(groups, query: "jp", sort: [], lookup: PolicyLatencyLookup(groups: groups, measurements: [:]), testingGroups: [], testingNodes: [])
         XCTAssertEqual(rows.map(\.name), ["Proxy"])
         XCTAssertEqual(rows[0].members.map(\.name), ["JP"])
-        let byGroup = PolicyRows.make(groups, query: "自动", sort: [], nodeLatencies: [:], testingGroups: [], testingNodes: [])
+        let byGroup = PolicyRows.make(groups, query: "自动", sort: [], lookup: PolicyLatencyLookup(groups: groups, measurements: [:]), testingGroups: [], testingNodes: [])
         XCTAssertEqual(byGroup.first { $0.name == "自动" }?.members.count, 2, "a group that matches keeps every member")
     }
 
     func testMembersSortWithinTheirGroupOnly() {
-        let rows = PolicyRows.make(groups, query: "", sort: [KeyPathComparator(\PolicyRow.latencyKey)], nodeLatencies: [:], testingGroups: [], testingNodes: [])
+        let rows = PolicyRows.make(groups, query: "", sort: [KeyPathComparator(\PolicyRow.latencyKey)], lookup: PolicyLatencyLookup(groups: groups, measurements: [:]), testingGroups: [], testingNodes: [])
         XCTAssertEqual(rows.map(\.name), ["Proxy", "自动", "均衡"], "groups keep the profile's order")
         XCTAssertEqual(rows[0].members.map(\.name), ["HK", "自动", "JP"], "fast first, failed last")
     }
