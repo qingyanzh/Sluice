@@ -366,6 +366,9 @@ async fn run() -> Result<()> {
                 let _ = std::io::stdout().flush();
             }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             outln!("{}", api::group_complete_json(&router, group, &results));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["probe-group", path, group] => {
             let (_, router) = build(read_config(path)?, path, false).await?;
@@ -375,6 +378,9 @@ async fn run() -> Result<()> {
             let selected = router.groups().into_iter().find(|g| g.name == *group).unwrap().selected;
             let results: Vec<serde_json::Value> = results.iter().map(|(name, result)| serde_json::from_str(&api::health_result_json(name, result))).collect::<Result<_, _>>()?;
             outln!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results}));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["probe", path, node, rest @ ..] if rest.len() <= 1 => {
             let (_, router) = build(read_config(path)?, path, false).await?;
@@ -382,6 +388,9 @@ async fn run() -> Result<()> {
             let url = rest.first().copied().unwrap_or_else(|| router.test_url(node));
             let result = router.test_node(node, url, router::PROBE_TIMEOUT, sluice::stats::node_tests::Source::Cli).await;
             outln!("{}", api::node_test_json(&router, node, url, &result));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["mitm", "gen-ca"] => mitm::gen_ca(false)?,
         ["mitm", "gen-ca", "--force"] => mitm::gen_ca(true)?,

@@ -651,6 +651,9 @@ private struct FlowChips: View {
 
 extension StructuredConfig.Group {
     mutating func setTolerance(_ value: String) {
+        // The reading stays what it is shown as: a tolerance alone would mean first responses, so
+        // the line names its reading before the tolerance changes.
+        if type.lowercased() == "url-test", parameter("latency-metric") == nil { setParameter("latency-metric", to: latencyMetric) }
         let value = StructuredConfig.trim(value)
         parameters.removeAll { StructuredConfig.trim(String($0.prefix { $0 != "=" })).lowercased() == "tolerance" }
         if !value.isEmpty { parameters.append("tolerance=\(value)") }

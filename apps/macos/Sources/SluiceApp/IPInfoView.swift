@@ -244,6 +244,9 @@ struct ExitRouteCard: View {
         } else if network.severity == .exitProblem {
             // The conclusion names the exit's failure; the node's link says only its reason.
             detail = network.exitReason ?? network.title; judged = .problem
+        } else if LatencyClassification(milliseconds: latency) == .noRoundTrip {
+            // Passed, but no round trip to show: no figure, no colour (6.4).
+            detail = L("测试通过，没有往返延迟")
         } else if Verdict.latency(latency) != nil {
             // "延迟 120 ms", the colour saying the verdict (no word after it, 6.4); a failed test
             // has no figure, only its word: "延迟测试失败" (the reason is the node inspector's).

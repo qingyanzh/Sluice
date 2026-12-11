@@ -43,7 +43,7 @@ impl Router {
     /// the first request alone; the second only adds the round trip or says why there is none.
     ///
     /// `DIRECT_PROBE_URL` stands for "a site any direct connection reaches": the sites in
-    /// `DIRECT_PROBE_SITES` are tested at once and the first to give all three readings counts,
+    /// `DIRECT_PROBE_SITES` are tested at once and the first to pass counts,
     /// so DIRECT reads its real latency both where Apple's servers are near and where they are far.
     pub async fn test_node(&self, name: &str, url: &str, timeout: Duration, source: crate::stats::node_tests::Source) -> Result<NodeTest> {
         let r = if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, &DIRECT_PROBE_SITES, timeout).await } else { self.measure(name, url, timeout).await };
@@ -73,20 +73,12 @@ impl Router {
         r
     }
 
-    /// Races the DIRECT sites. The first site with a round trip wins; when none gives one, the
-    /// quickest first response; when all fail, the last failure.
+    /// Races the DIRECT sites: the first to pass counts, round trip or not (the nearer site
+    /// answers first; waiting for one with a round trip would report a far site, or a blocked
+    /// one's full timeout). When all fail, the last failure.
     pub(super) async fn measure_direct_sites(&self, name: &str, sites: &[&str], timeout: Duration) -> Result<NodeTest> {
-        use futures_util::StreamExt;
-        let mut attempts: futures_util::stream::FuturesUnordered<_> = sites.iter().map(|site| self.measure(name, site, timeout)).collect();
-        let (mut best, mut last_error) = (None::<NodeTest>, None);
-        while let Some(result) = attempts.next().await {
-            match result {
-                Ok(test) if test.readings.rtt_ms.is_some() => return Ok(test),
-                Ok(test) => if best.as_ref().is_none_or(|b| test.readings.first_response_ms < b.readings.first_response_ms) { best = Some(test) },
-                Err(error) => last_error = Some(error),
-            }
-        }
-        best.ok_or_else(|| last_error.unwrap_or_else(|| anyhow!("no DIRECT test site")))
+        let attempts = sites.iter().map(|site| Box::pin(self.measure(name, site, timeout)));
+        futures_util::future::select_ok(attempts).await.map(|(test, _)| test)
     }
 
     /// One test against `url`, recording nothing. The whole test, both requests, fits in `timeout`.

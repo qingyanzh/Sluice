@@ -4378,7 +4378,7 @@
         [
           "async",
           "node_history_json",
-          "let records = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;",
+          "let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;",
           1,
           "65974b58da36350c8cfd6adaf447832bff1036cef94af5701891ae818e7881b5"
         ],
@@ -4689,6 +4689,13 @@
           "tasks.spawn(inbound::serve(\"SOCKS5\", addr, handle.clone(), inbound::Protocol::Socks5));",
           1,
           "93044083d821209cd434e0067fa9558883014aa27f00a1a0f12ddfac364c0825"
+        ],
+        [
+          "async",
+          "run",
+          "tokio::task::spawn_blocking(move || history.flush()).await?;",
+          3,
+          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
         ],
         [
           "async",

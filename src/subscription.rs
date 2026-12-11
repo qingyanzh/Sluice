@@ -288,7 +288,7 @@ fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::
         let inactive = matches!(option, serde_norway::Value::Bool(false) | serde_norway::Value::Null)
             || option.as_str() == Some("") || option.as_i64() == Some(0);
         match key {
-            "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "policy-priority" | "strategy" |
+            "name" | "type" | "proxies" | "url" | "interval" | "tolerance" | "latency-metric" | "policy-priority" | "strategy" |
             "default-selected" | "use" | "filter" | "exclude-filter" | "exclude-type" | "sluice-region" | "sluice-exclude-regions" | "sluice-exclude-region-filter" |
             "include-all" | "include-all-proxies" | "include-all-providers" => {}
             key if GROUP_COSMETIC.contains(&key) => {}
@@ -378,10 +378,14 @@ fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::
     if let Some(url) = value("url") { group.url = url.into(); }
     if let Some(interval) = item.get("interval").and_then(serde_norway::Value::as_u64) { group.interval_secs = interval.max(10); }
     if let GroupKind::UrlTest { ref mut tolerance_ms, ref mut metric } = group.kind {
-        // mihomo's delay is the whole first request, so its tolerance is in first responses.
+        // mihomo's delay is the whole first request, so its tolerance is in first responses,
+        // unless the source names its reading (Sluice's own templates do).
         if let Some(tolerance) = item.get("tolerance").and_then(serde_norway::Value::as_u64) {
             *tolerance_ms = tolerance;
             *metric = crate::config::LEGACY_TOLERANCE_METRIC;
+        }
+        if let Some(named) = item.get("latency-metric").and_then(serde_norway::Value::as_str) {
+            *metric = crate::config::LatencyMetric::parse(named).map_err(|_| "group-option:latency-metric".to_string())?;
         }
     }
     Ok((group, degraded))
@@ -2006,6 +2010,15 @@ mod tests {
         assert_eq!(cfg.groups[0].options, ["@Airport/HK", "@Airport/JP"]);
         assert_eq!(cfg.groups[0].interval_secs, 120);
         assert_eq!(cfg.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::FirstResponse });
+        // A source that names its reading (Sluice's templates) keeps it; a bad one is refused.
+        let mut named = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        register_nodes(&mut named, "Airport", &nodes).unwrap();
+        import_groups(&mut named, "Airport", &yaml.replace("tolerance: 25}", "tolerance: 25, latency-metric: rtt}")).unwrap();
+        assert_eq!(named.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::Rtt });
+        let mut bad = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        register_nodes(&mut bad, "Airport", &nodes).unwrap();
+        let _ = import_groups(&mut bad, "Airport", &yaml.replace("tolerance: 25}", "tolerance: 25, latency-metric: connect}"));
+        assert!(!bad.groups.iter().any(|g| g.name == "@Airport/group/Auto"), "connect is not a reading to choose by");
         assert_eq!(cfg.groups[1].options, ["@Airport/group/Auto", "DIRECT"]);
         assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:12345"));
         assert_eq!(cfg.rules[0].policy, "DIRECT");
