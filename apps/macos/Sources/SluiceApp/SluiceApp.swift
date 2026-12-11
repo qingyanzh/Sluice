@@ -76,7 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
         DesktopCards.shared.install(core: core)
-        if E2ELaunch.current == nil { NodeQualityHistory.shared.start(core: core) }
+        // Also in an attached test run (VM checks): the inspector's availability reads it; that run
+        // keeps its record in a file of its own (`NodeQualityHistory.shared`).
+        NodeQualityHistory.shared.start(core: core)
         if E2ELaunch.current == nil, !pendingLinks.isEmpty {
             let links = pendingLinks
             pendingLinks = []

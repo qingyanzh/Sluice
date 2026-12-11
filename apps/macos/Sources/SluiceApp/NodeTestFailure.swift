@@ -1,0 +1,30 @@
+import Foundation
+
+/// Why a latency test did not answer, from the core's error: the step that failed ("连接被拒绝",
+/// "连接超时", "无法解析服务器地址", "TLS 握手未完成"), else the catalog's sentence; never the
+/// generic "操作未完成" when the cause is known (6.9 事实).
+enum NodeTestFailure {
+    static func reason(_ raw: String) -> String {
+        // A chain's failure names the hop it failed at: `relay hop "X": …`.
+        let prefix = "relay hop \""
+        if raw.hasPrefix(prefix), let end = raw.range(of: "\":", range: raw.index(raw.startIndex, offsetBy: prefix.count)..<raw.endIndex) {
+            let hop = String(raw[raw.index(raw.startIndex, offsetBy: prefix.count)..<end.lowerBound])
+            let rest = raw[end.upperBound...].trimmingCharacters(in: .whitespaces)
+            return String(format: L("经过「%@」时%@"), subscriptionShortLabel(hop), step(rest))
+        }
+        return step(raw)
+    }
+
+    private static func step(_ raw: String) -> String {
+        let text = raw.lowercased()
+        if text.contains("refused") { return L("连接被拒绝") }
+        if text.contains("deadline has elapsed") || text.contains("timed out") || text.contains("timeout") { return L("连接超时") }
+        if text.contains("authentication") || text.contains("auth failed") || text.contains("unauthorized") { return L("代理认证未通过") }
+        if text.contains("lookup") || text.contains("resolve") || text.contains("dns") || text.contains("nodename nor servname") { return L("无法解析服务器地址") }
+        if text.contains("tls") || text.contains("certificate") || text.contains("handshake") { return L("TLS 握手未完成") }
+        if text.contains("unreachable") || text.contains("no route") { return L("服务器不可达") }
+        // Unclassified: a short sentence here, the core's words on hover.
+        let explained = NoticeCatalog.explain(raw).title
+        return explained == raw || explained.isEmpty ? L("测试未完成") : explained
+    }
+}

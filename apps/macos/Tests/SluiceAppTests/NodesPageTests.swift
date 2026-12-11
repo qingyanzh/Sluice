@@ -71,6 +71,25 @@ final class NodesPageTests: XCTestCase {
         XCTAssertEqual(NodeSort.ordered(during, key: "latency", held: nil).map(\.name), ["D", "C", "A", "B"], "sorted again once it ends")
     }
 
+    /// One very long node name must not push protocol, region and server out of a wide table:
+    /// the name column's ideal is capped (6.9 列宽), longer names are cut at their end.
+    func testALongNameDoesNotTakeTheWholeTable() {
+        let long = NodeRow(record: NodeRecord(line: String(repeating: "台湾 台北 05 IPLC 专线 Netflix 解锁 ", count: 4) + "= http, h, 1", id: "x", section: "Proxy"),
+                           latency: nil, testing: false, region: "")
+        XCTAssertEqual(NodesView.longestName([long]), 320)
+    }
+
+    /// A failed test says which step failed, not "操作未完成".
+    func testAFailedTestSaysWhy() {
+        XCTAssertEqual(NodeTestFailure.reason("connect to upstream proxy: connect to 127.0.0.1:1099: Connection refused (os error 61)"), L("连接被拒绝"))
+        XCTAssertEqual(NodeTestFailure.reason("connect to 203.0.113.6:1080: deadline has elapsed"), L("连接超时"))
+        XCTAssertEqual(NodeTestFailure.reason("failed to lookup address information: nodename nor servname provided"), L("无法解析服务器地址"))
+        XCTAssertEqual(NodeTestFailure.reason("tls handshake eof"), L("TLS 握手未完成"))
+        XCTAssertEqual(NodeTestFailure.reason(#"relay hop "Local B 日本": SOCKS5 server rejected the requested authentication method"#),
+                       String(format: L("经过「%@」时%@"), "Local B 日本", L("代理认证未通过")))
+        XCTAssertFalse(NodeTestFailure.reason("something new happened").contains("something"), "never the raw English as the reason")
+    }
+
     // MARK: inspector
 
     func testTheLedgerGivesTheLastDayHourByHour() {
