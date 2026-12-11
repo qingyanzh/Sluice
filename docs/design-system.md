@@ -313,6 +313,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 - **判定色只经 `Verdict` 取用**：所有者给出结论，视图映射成 `Verdict` 再取颜色；视图里不写颜色，也不拿颜色反过来判断状态。
 - **一屏的颜色**：除系统控件自己的强调色外，只有需要处理的例外着判定色，正常不着色；唯一的例外是表格里的延迟列（上表），正常也有绿点，方便整列扫读。
 - **例外只计判定**：被规则拒绝是策略动作，不计、不标；连接失败才是异常。
+- **一个词一种颜色**：颜色跟着词的含义，不跟着数量。“N 个超时”永远是异常红，部分成员超时和全部超时同色（12-11 前策略组行按“部分 / 全部”分琥珀与红，同一表格里同一个词两种颜色）；同一行里组自身的提示另按它的判定着色（缺少可用地区是注意）。`PolicyGroupCellTests` 守住。
 - **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testSelectedRowsKeepTheSystemColour`、`testTextColoursGoThroughTheSelectionAwareStyle`。选中行的文字颜色默认就对：应用里 `foregroundStyle` 收到的每个 `Color` 都经 `SelectionInk`，行被选中时换成系统的选中文字色（`SemanticColorsTests.testColoursGiveWayToTheSelectedRowColour`），页面不用另外处理；层级样式（`.secondary`）在 `Table` 单元格里选中时仍是深色，行内文字用 `DS.ink` 墨色；合法强调色与机器格式的例外登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
 
 ### 6.5 图标
