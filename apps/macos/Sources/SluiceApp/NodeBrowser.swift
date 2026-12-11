@@ -207,6 +207,8 @@ struct NodesView: View {
     /// Visual review only: rows shown as selected once the nodes load.
     var previewSelection: Set<String> = []
     @State private var removeError: String?
+    /// A row to scroll to once the table shows it (`reveal`).
+    @State private var scrollTarget: String?
     /// The sources folded in the table, one per line.
     @AppStorage("nodes.collapsed") private var collapsed = ""
     /// Whether people left the window's inspector open on this page.
@@ -386,7 +388,15 @@ struct NodesView: View {
             VStack(spacing: 0) {
                 // Built once its width is known, with only the columns that fit (9.2 table pages).
                 Group {
-                    if tableWidth > 0 { nodesTable(sections, rows: rows, total: allRecords.count) } else { Color.clear }
+                    if tableWidth > 0 {
+                        ScrollViewReader { proxy in
+                            nodesTable(sections, rows: rows, total: allRecords.count)
+                                .onChange(of: scrollTarget, initial: true) { _, id in
+                                    guard let id else { return }
+                                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }
+                                }
+                        }
+                    } else { Color.clear }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onTableWidthChange { width in tableWidth = width; refit() }
@@ -480,6 +490,12 @@ struct NodesView: View {
             open(intent)
         }
         .onChange(of: intent) { _, wanted in open(wanted) }
+        // “在节点页查看” from the policy page: this node selected, its details in the inspector.
+        .onChange(of: core.requestedNodeReveal, initial: true) { _, id in
+            guard let id else { return }
+            core.requestedNodeReveal = nil
+            reveal(id)
+        }
         .onChange(of: loaded) { _, done in if done, !previewSelection.isEmpty { selection = previewSelection } }
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.summary.proxyCount) { refresh() }
@@ -674,6 +690,22 @@ struct NodesView: View {
     private func selectedSubscription(_ sections: [NodeTableSection]) -> NodeTableSection? {
         guard selection.count == 1 else { return nil }
         return sections.first { $0.subscription != nil && selection.contains($0.id) }
+    }
+
+    /// Shows one node: every source and region, no search, its source expanded, the row selected
+    /// and scrolled to.
+    private func reveal(_ id: String) {
+        if !loaded { refresh() }
+        let all = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
+        guard let record = all.first(where: { $0.id == id }) else { return }
+        search = ""
+        region = nil
+        sourceKey = NodeSource.all.key
+        // The section `tableSections` puts it in.
+        let section = !record.canDelete ? "sub:" + (record.source ?? "") : record.isChain ? "chains" : record.inLibrary ? "manual" : "own"
+        expanded(section).wrappedValue = true
+        selection = [id]
+        scrollTarget = id
     }
 
     private func expanded(_ id: String) -> Binding<Bool> {

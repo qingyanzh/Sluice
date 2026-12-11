@@ -99,7 +99,7 @@ enum Pane: String, CaseIterable, Identifiable {
     /// The collapsible group, in the order of the former 高级配置 window.
     static let advanced: [Pane] = [.ruleSets, .modules, .scripts, .rewrite, .dns, .service]
     /// The pages with ⌘1…⌘5: everything above 高级, in sidebar order.
-    static let numbered: [Pane] = sections.filter { $0.0 != "高级" && $0.0 != "扩展" }.flatMap(\.1)
+    static let numbered: [Pane] = sections.flatMap(\.1).filter { !advanced.contains($0) && !extensions.contains($0) }
     /// 设置: its own window from the app menu (⌘,), not a row of the sidebar.
     static let pinned: Pane = .overview
     /// Sidebar order; then the profile page (from the switcher) and settings.

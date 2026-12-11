@@ -45,7 +45,6 @@
 "%lld 个策略组" = "%lld groups";
 "%lld 个节点" = "%lld nodes";
 "%lld 条规则" = "%lld rules";
-"%lld 秒" = "%lld s";
 "%lld 项" = "%lld items";
 "%lld%% 已用" = "%lld%% used";
 "/ %@" = "/ %@";
@@ -3534,7 +3533,7 @@
 "运行正常，1 项需要注意" = "Running normally, 1 item needs attention";
 "运行正常，%d 项需要注意" = "Running normally, %d items need attention";
 "订阅“%@”%d 天后到期" = "Subscription “%@” expires in %d days";
-"订阅“%@”已用 %d%%" = "Subscription “%@” is %d%% used";
+"订阅“%@”已用 %@" = "Subscription “%@” is %@ used";
 "策略速率与累计流量 · 自内核启动" = "Rates and totals by policy · since the core started";
 "流量与连接" = "Traffic and connections";
 "在请求页查看" = "Show in Requests";
@@ -4083,6 +4082,7 @@
 "选择" = "Select";
 "执行" = "Run";
 "%lld 小时" = "%lld hr";
+"%lld 秒" = "%lld s";
 "按名称" = "By Name";
 "按延迟" = "By Latency";
 "经过" = "Via";
@@ -4129,3 +4129,6 @@
 "更新未完成" = "Update did not complete";
 "1 次" = "1 test";
 "%@ 次" = "%@ tests";
+"%@ 的成员" = "Member of %@";
+"选用它的组" = "Used by";
+"所在策略组" = "In Groups";

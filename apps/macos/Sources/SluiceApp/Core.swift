@@ -539,6 +539,9 @@ final class Core {
     var requestedGroupEdit: String?
     /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
     var requestedPolicyGroup: String?
+    /// A node (its record id, `NodeRecord.id`) the nodes page should select and scroll to:
+    /// “在节点页查看” on the policy page, whose members are nodes it does not describe again.
+    var requestedNodeReveal: String?
     /// A notice's “编辑节点范围”: the nodes page opens the active profile's node scope sheet.
     var requestedNodeScope = false
     /// The control the getting-started guide points at (`guideAnchor`), until it is used.

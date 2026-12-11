@@ -91,6 +91,9 @@ extension AppCommand {
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
+    /// A policy group's member on the nodes page, its one home: the row selected there, its
+    /// details in that page's inspector (design-system.md 5: the policy page does not repeat them).
+    static let showInNodes = AppCommand(id: "members.showInNodes", title: "在节点页查看", icon: "arrow.right.circle")
     static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
     static let overrideGroup = AppCommand(id: "groups.override", title: "在本地修改此组…", icon: "pencil")
     static let setDefaultExit = AppCommand(id: "groups.defaultExit", title: "设为默认出口", icon: "flag")
@@ -149,7 +152,7 @@ extension AppCommand {
         addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
-        setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode,
+        setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
@@ -461,6 +464,14 @@ extension Core {
         if action.pane == .rule { UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key) }
         requestedPageAction = action
         if let show = AppWindows.showPane { show(action.pane) } else { requestedPane = action.pane }
+    }
+
+    /// Turns the main window to the nodes page with this node (`NodeRecord.id`) selected: the
+    /// nodes list, not the subscriptions, whatever it showed last.
+    func revealNode(_ id: String) {
+        UserDefaults.standard.set(false, forKey: NodesPage.sourcesKey)
+        requestedNodeReveal = id
+        if let show = AppWindows.showPane { show(.nodes) } else { requestedPane = .nodes }
     }
 
     /// The commands that act on the whole app, whatever window is in front.

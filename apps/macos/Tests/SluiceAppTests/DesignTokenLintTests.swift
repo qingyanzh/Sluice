@@ -575,69 +575,9 @@ final class DesignTokenLintTests: XCTestCase {
             why: "in a selected row use .primary / .secondary (cellForeground), not white (design-system.md 6.8)")
     }
 
-    /// Counts each file's matches outside its owners and compares them with the backlog in
-    /// `apps/macos/Tests/design-token-backlog.md`: a file over its count has a new use and
-    /// fails; a file under it has been cleaned up and its row must come down too, so the list
-    /// stays the true backlog and only shrinks.
     private func assertOnlyRegistered(check: String, pattern: String, owners: [(file: String, block: String)],
-                                      exempt: String? = nil, folders: [String] = ["SluiceApp"], why: String) throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/design-token-backlog.md"), encoding: .utf8)
-        XCTAssertFalse(section.isEmpty, "apps/macos/Tests/design-token-backlog.md was not found")
-        let row = try NSRegularExpression(pattern: #"^\| \#(check) \| `([^`]+)` \| ([0-9]+) \|"#, options: .anchorsMatchLines)
-        var registered: [String: Int] = [:]
-        for match in row.matches(in: section, range: NSRange(section.startIndex..., in: section)) {
-            let ns = section as NSString
-            registered[ns.substring(with: match.range(at: 1)), default: 0] += Int(ns.substring(with: match.range(at: 2))) ?? 0
-        }
-        let regex = try NSRegularExpression(pattern: pattern)
-        let skip = try exempt.map { try NSRegularExpression(pattern: $0) }
-        // Lines that define a token (`static let ok = …`) are the palette, not a use of it.
-        let definition = try NSRegularExpression(pattern: #"^\s*(?:private |fileprivate )?static (?:let|var) \w+(?:: [\w<>]+)? = "#)
-        var found: [String: [String]] = [:]
-        for folder in folders {
-            let directory = root.appendingPathComponent("apps/macos/Sources/\(folder)")
-            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "swift" }
-            for file in files {
-                let name = file.lastPathComponent
-                let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-                var owned = IndexSet()
-                for owner in owners where owner.file == name {
-                    owned.formUnion(owner.block.isEmpty ? IndexSet(integersIn: 0..<lines.count) : Self.block(owner.block, in: lines))
-                }
-                for (number, line) in lines.enumerated() where !owned.contains(number) {
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("///") else { continue }
-                    var text = line
-                    if let skip { text = skip.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "") }
-                    if definition.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil { continue }
-                    let hits = regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
-                    if hits > 0 { found[name, default: []].append(contentsOf: Array(repeating: "\(name):\(number + 1)", count: hits)) }
-                }
-            }
-        }
-        var problems: [String] = []
-        for (file, uses) in found.sorted(by: { $0.key < $1.key }) where uses.count > registered[file, default: 0] {
-            problems.append("\(file): \(uses.count) uses, \(registered[file, default: 0]) registered — new: \(uses.joined(separator: ", "))")
-        }
-        for (file, count) in registered.sorted(by: { $0.key < $1.key }) where found[file, default: []].count < count {
-            problems.append("\(file): \(count) registered, \(found[file, default: []].count) left — lower the row in apps/macos/Tests/design-token-backlog.md")
-        }
-        XCTAssertEqual(problems, [], "\(check): \(why)")
-    }
-
-    /// The lines of a declaration's body, from the line that starts with `declaration` to its
-    /// closing brace.
-    private static func block(_ declaration: String, in lines: [String]) -> IndexSet {
-        guard let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(declaration) }) else { return [] }
-        var depth = 0, opened = false
-        for index in start..<lines.count {
-            for character in lines[index] {
-                if character == "{" { depth += 1; opened = true } else if character == "}" { depth -= 1 }
-            }
-            if opened && depth <= 0 { return IndexSet(integersIn: start...index) }
-        }
-        return IndexSet(integersIn: start..<lines.count)
+                                      exempt: String? = nil, folders: [String] = ["SluiceApp"], why: String,
+                                      file: StaticString = #filePath, line: UInt = #line) throws {
+        try SpecLint.assertOnlyRegistered(check: check, pattern: pattern, owners: owners, exempt: exempt, folders: folders, why: why, file: file, line: line)
     }
 }

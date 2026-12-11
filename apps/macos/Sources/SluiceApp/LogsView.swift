@@ -126,7 +126,7 @@ struct LogsView: View {
     private func exportLogs(_ lines: [LogLine]) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Sluice.log"
-        panel.message = "导出当前显示的 \(lines.count) 条日志"
+        panel.message = L("导出当前显示的 \(lines.count) 条日志")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try lines.map { "[\($0.time)] \($0.level) \($0.message)" }.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)

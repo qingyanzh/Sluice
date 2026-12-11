@@ -417,7 +417,7 @@ struct UpdateView: View {
             if let value {
                 let value = SluiceUpdateDriver.progress(value)
                 ProgressView(value: value).tint(DS.accent)
-                Text("\(Int(value * 100))%").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                Text(verbatim: DisplayFormat.percent(value, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
             } else {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }

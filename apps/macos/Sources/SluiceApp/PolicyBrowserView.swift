@@ -106,6 +106,10 @@ struct PolicyView: View {
     @State private var tableWidth: CGFloat = 0
     @State private var nameWidth: CGFloat = 220
     @State private var currentWidth: CGFloat = 170
+    /// Whether the name and current widths have been measured: the table is built after, at
+    /// those ideals. Built at the defaults, it kept them (nothing hides to rebuild it now that the
+    /// server column is gone) and at 620 pt the latency column sat past the right edge.
+    @State private var measuredWidths = false
     @State private var settling = false
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
@@ -130,7 +134,7 @@ struct PolicyView: View {
             VStack(spacing: 0) {
                 // Built once its width is known, with only the columns that fit (9.2 table pages).
                 Group {
-                    if tableWidth > 0 { policyTable(used: used, unused: unused, organization: organization) } else { Color.clear }
+                    if tableWidth > 0, measuredWidths { policyTable(used: used, unused: unused, organization: organization) } else { Color.clear }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onTableWidthChange { width in tableWidth = width; refit() }
@@ -142,7 +146,7 @@ struct PolicyView: View {
                     DispatchQueue.main.async { nameWidth = width; refit() }
                 }
                 .onChange(of: Self.longestCurrent(rows), initial: true) { _, width in
-                    DispatchQueue.main.async { currentWidth = width; refit() }
+                    DispatchQueue.main.async { currentWidth = width; measuredWidths = true; refit() }
                 }
                 Divider()
                 footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder,
@@ -169,6 +173,7 @@ struct PolicyView: View {
             let row = key.selection.flatMap { find($0, in: rows) }
             inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
             inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
+            inspection.memberGroup = inspection.member == nil ? nil : row?.group.group
             inspection.usage = inspection.group.map { organization.usageText(of: $0) } ?? ""
             inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
             inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
@@ -305,14 +310,13 @@ struct PolicyView: View {
     /// Whether some group comes from a template or source: only then is 来源 offered.
     private var hasSources: Bool { core.strategyGroups.contains { PolicyOrganization.importedSource(of: $0.group) != nil } }
 
-    /// The columns and the order they give way (design-system.md 7.2, 9.3): only the server
-    /// hides; the name, the current choice and the latency never do. This page answers "which
-    /// node does each group use now": 当前 was let go before the name, and one long name hid it at
-    /// the default window size while the name column stood half empty.
+    /// The columns (design-system.md 5, 7.2): what choosing and comparing need, nothing the nodes
+    /// page owns. This page answers "which node does each group use now, and is it fast": the
+    /// name, the current choice and the latency, none of which hides. A node's server, protocol
+    /// and transport are the nodes page's (“在节点页查看”); the server column here repeated them.
     private var columns: TableColumnFit {
         TableColumnFit(columns: [
             .init(id: "name", ideal: nameWidth),
-            .init(id: "server", ideal: 180, hide: 1),
             .init(id: "current", ideal: currentWidth),
             .init(id: "latency", ideal: 88),
         ])
@@ -382,13 +386,6 @@ struct PolicyView: View {
                     else { PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""]) }
                 }
                 .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
-                TableColumn("服务器") { (row: PolicyRow) in
-                    if !row.isGroup, row.nested == nil, let node = catalog[row.option?.name ?? ""] {
-                        Text(verbatim: node.endpoint.isEmpty ? DisplayFormat.none : node.endpoint)
-                            .cellForeground(node.endpoint.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.head).appHelp(node.endpoint)
-                    }
-                }
-                .width(min: 120, ideal: 180, max: 320).customizationID("server")
                 TableColumn("当前") { (row: PolicyRow) in
                     PolicyCurrentCell(core: core, row: row)
                 }
@@ -516,8 +513,8 @@ struct PolicyView: View {
                 // No group at all and an error: the profile itself could not be read. When the core
                 // did not classify why (a group naming a policy that does not exist comes as the
                 // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
-                let worded = core.catalogFailureText(failure)
-                Text(verbatim: worded == L("操作未完成") ? L("配置无法读取，原因见详情") : worded)
+                let notice = core.catalogFailureNotice(failure)
+                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : notice.title)
             } actions: {
                 Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
                 // The core's words, without its machine line (`@problem {…}`).
@@ -614,7 +611,9 @@ struct PolicyView: View {
         .command(.groupReferences), .command(.copyName), .separator,
         .command(.delete),
     ]
-    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.copyName), .command(.copyServer)]
+    /// A member is chosen, tested and copied here; what the node is (server, protocol, transport)
+    /// is on the nodes page, one command away.
+    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.showInNodes), .command(.copyName)]
 
     /// What a group's menu does: choose and test (`Core.groupCommands`), then what this profile
     /// can do with it — edit and delete its own, copy or override a template's.
@@ -669,9 +668,9 @@ struct PolicyView: View {
             set.set(.testLatency, enabled: core.canTestNodes && !core.isTesting(node: option.name)) { core.test(node: option.name) }
         }
         set.set(.copyName) { copyText(subscriptionNodeLabel(option.name)) }
-        // A node member's server, as a node's on the nodes page (the inspector and the menu).
-        if row.nested == nil, let endpoint = core.nodeRecords[option.name]?.copyableEndpoint {
-            set.set(.copyServer) { copyText(endpoint) }
+        // A node member's own row on the nodes page, where its details are.
+        if row.nested == nil, let node = core.nodeRecords[option.name] {
+            set.set(.showInNodes) { [core] in core.revealNode(node.id) }
         }
         return set
     }
@@ -963,7 +962,7 @@ private struct PolicyGroupCell: View {
 }
 
 /// A member's name cell: the check on the one the group uses and the name (a nested group: its
-/// type symbol before it); the server is a column of its own.
+/// type symbol before it). Its server and protocol are the nodes page's.
 private struct PolicyMemberCell: View {
     let row: PolicyRow
     let node: NodeRecord?
@@ -1006,6 +1005,8 @@ private struct PolicyInspectorKey: Equatable {
 @Observable @MainActor final class PolicyInspection {
     var group: String?
     var member: String?
+    /// The group whose row the member was selected in.
+    var memberGroup: String?
     var usage = ""
     var groupCommands: CommandSet?
     var memberCommands: CommandSet?
@@ -1018,8 +1019,9 @@ struct PolicyInspectorPane: View {
 
     var body: some View {
         if let member = model.member, let commands = model.memberCommands, let node = core.nodeRecords[member] {
-            NodeInspector(node: node, latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
-                          commands: commands)
+            PolicyMemberInspector(node: node, group: model.memberGroup,
+                                  latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
+                                  commands: commands)
         } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
             PolicyGroupInspector(group: group, usage: model.usage, commands: commands)
         } else {
@@ -1114,6 +1116,67 @@ private struct PolicyGroupInspector: View {
                 HStack {
                     if let edit = commands[.edit] {
                         Button(L("编辑…")) { edit.perform() }.disabled(!edit.enabled)
+                    }
+                    Spacer()
+                    if let test = commands[.testLatency] {
+                        Button(L("测试延迟")) { test.perform() }.disabled(!test.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// A node member in the window's inspector: what choosing and comparing need (the reading, which
+/// groups use it now), not the node's own details, which are the nodes page's (design-system.md
+/// 5: “每个组现在选的是谁、快不快” here, “哪些节点能用” there). “在节点页查看” opens its row there.
+private struct PolicyMemberInspector: View {
+    @Environment(Core.self) private var core
+    let node: NodeRecord
+    /// The group whose row was selected.
+    let group: String?
+    let latency: Int?
+    let commands: CommandSet
+
+    var body: some View {
+        let reading = LatencyReading(milliseconds: latency, testing: core.isTesting(node: node.reference))
+        // Groups that list it, and those of them that use it now.
+        let groups = core.strategyGroups.filter { $0.options.contains { $0.name == node.reference || $0.name == node.name } }
+        let using = groups.filter { $0.selected == node.reference || $0.selected == node.name }
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: node.displayName).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
+                    if let group {
+                        Text(verbatim: String(format: L("%@ 的成员"), subscriptionShortLabel(group)))
+                            .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section("当前") {
+                LabeledContent("延迟") {
+                    HStack(spacing: DS.inline) {
+                        if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
+                            Circle().fill(verdict.color).frame(width: 8, height: 8)
+                        }
+                        Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
+                    }
+                    // Testing again: the last reading stays, dimmed, as in the table (6.4).
+                    .latencyRefreshing(reading)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
+                }
+                LabeledContent("选用它的组") {
+                    Text(verbatim: using.isEmpty ? DisplayFormat.none : using.map { subscriptionShortLabel($0.group) }.joined(separator: "、"))
+                        .lineLimit(3).truncationMode(.tail)
+                }
+                LabeledContent("所在策略组", value: L("\(DisplayFormat.count(groups.count)) 个"))
+            }
+            Section {
+                HStack {
+                    if let show = commands[.showInNodes] {
+                        Button(L(AppCommand.showInNodes.title)) { show.perform() }.disabled(!show.enabled)
                     }
                     Spacer()
                     if let test = commands[.testLatency] {

@@ -92,7 +92,7 @@ final class DiagnosticsExporter: ObservableObject {
 
     private static func saveBundle(_ file: URL) async throws -> URL {
         let panel = NSSavePanel()
-        panel.title = "导出诊断信息"
+        panel.title = L("导出诊断信息")
         panel.nameFieldStringValue = file.lastPathComponent
         panel.allowedContentTypes = [.zip]
         panel.canCreateDirectories = true

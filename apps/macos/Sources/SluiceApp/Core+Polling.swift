@@ -170,13 +170,17 @@ extension Core {
     /// core classified it (“订阅「机场 Alpha」的服务器无法连接”). Not the running core's problems:
     /// another source and another moment. Without such a problem (no core binary, the page's own
     /// read, an unclassified warning) the warning is explained as it is (test VM, 2026-12-07).
-    func catalogFailureText(_ failure: String) -> String {
+    func catalogFailureText(_ failure: String) -> String { catalogFailureNotice(failure).title }
+
+    /// The same, as a notice: its `code` says whether the failure was classified at all
+    /// (`.failed` is the generic one), so a page never compares the wording.
+    func catalogFailureNotice(_ failure: String) -> AppNotice {
         let named = catalogProblems.first { problem in
             guard let subject = problem.subject, ["subscription", "template"].contains(subject.kind),
                   problem.code.hasPrefix("fetch.") || problem.code.hasPrefix("file.") else { return false }
             return failure.split(separator: "\n").contains { $0.hasPrefix(subject.name + ": ") }
         }
-        return named.map { NoticeCatalog.notice(for: $0).title } ?? NoticeCatalog.explain(failure).title
+        return named.map { NoticeCatalog.notice(for: $0) } ?? NoticeCatalog.explain(failure)
     }
 
     /// What is wrong with a subscription (or template) by name, worded by the catalog.

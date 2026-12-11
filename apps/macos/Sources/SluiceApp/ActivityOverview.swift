@@ -318,7 +318,8 @@ extension Core {
                 let days = max(1, Int(ceil(date.timeIntervalSince(now) / 86400)))
                 return String(format: L("订阅“%@”%d 天后到期"), name, days)
             }
-            return String(format: L("订阅“%@”已用 %d%%"), name, Int(((item.usedFraction ?? 0) * 100).rounded(.down)))
+            // Used rounds up (6.7): 99.6% used is not yet "100%", and 0.4% is "<1%", not "0%".
+            return String(format: L("订阅“%@”已用 %@"), name, DisplayFormat.percent(item.usedFraction ?? 0, rounding: .up))
         }
     }
 }

@@ -166,7 +166,7 @@ final class CommandSourceLintTests: XCTestCase {
             ("订阅", NodesView.sourceMenu, [.edit, .rename, .copyAddress, .delete, .showSourceOnly, .testLatency]),
             ("策略组", PolicyView.groupMenu, [.selectNode, .testLatency, .edit, .duplicateGroup, .overrideGroup, .delete,
                                                   .setDefaultExit, .relatedRule, .groupReferences]),
-            ("策略组成员", PolicyView.memberMenu, [.useInGroup, .testLatency, .copyName]),
+            ("策略组成员", PolicyView.memberMenu, [.useInGroup, .testLatency, .showInNodes, .copyName]),
         ]
         for (object, menu, wanted) in spec {
             let missing = wanted.map(\.id).filter { !ids(menu).contains($0) }
