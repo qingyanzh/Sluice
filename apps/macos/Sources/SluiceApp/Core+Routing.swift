@@ -36,7 +36,7 @@ extension Core {
         cancelAutomaticLatencyTests()
         automaticMeasuredAt = [:]
         automaticLatencyEnabled = true
-        scheduleAutomaticLatencyTests(force: true)
+        scheduleAutomaticLatencyTests(force: true, userStarted: true)
     }
 
     func setMode(_ m: String) {

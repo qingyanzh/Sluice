@@ -187,6 +187,14 @@ final class Core {
     var nodeTests: [String: NodeTestResult] = [:]
     var nodeLatencies: [String: Int] = [:]
     var catalogNodes: [SubscriptionNode] = []
+    /// Every node a policy group or a connection can name, by the name it is written with: a
+    /// subscription's by its reference and its name, the profile's [Proxy] and the node
+    /// library's by their name. Built with the catalog; the one lookup every page uses (the
+    /// catalog alone holds only subscription nodes, so a profile's own node read as unknown).
+    var nodeRecords: [String: NodeRecord] = [:]
+    /// The profile's own definitions of its policy groups (sources, filter, members), by name,
+    /// read with the catalog: what a group was meant to hold, against what it resolved to.
+    var groupDefinitions: [String: StructuredConfig.Group] = [:]
     /// Nodes a smart profile's scope names that its sources no longer have.
     var scopeMissing = 0
     /// What loading each `[Module]` line did, from the running core or the catalog.
@@ -481,7 +489,11 @@ final class Core {
     }
     var automaticLatencyRemaining = 0
     var automaticLatencyTotal = 0
-    var isMeasuringLatency: Bool { automaticLatencyTotal > 0 || !testingGroups.isEmpty || !testingNodes.isEmpty }
+    /// The automatic run in progress was asked for (测试全部), not a quiet background retest.
+    var automaticLatencyUserStarted = false
+    /// A test the person started is running: the toolbar, status bar and menus show it and hold
+    /// their test buttons. Background retests do not count.
+    var isMeasuringLatency: Bool { (automaticLatencyTotal > 0 && automaticLatencyUserStarted) || !testingGroups.isEmpty || !testingNodes.isEmpty }
     var automaticLatencyEnabled = false
     var automaticLatencyTask: Task<Void, Never>?
     var automaticLatencyGeneration = UUID()

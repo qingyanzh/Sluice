@@ -60,6 +60,7 @@ extension Core {
         // A foreground group test takes priority over queued automatic/batch work.
         // Already-running node probes finish before the new group request starts.
         cancelBatchNodeTest()
+        cancelAutomaticLatencyTests()
         let path = configPath
         let liveAPI = state == .running ? api : nil
         let token = UUID()
@@ -233,10 +234,15 @@ extension Core {
         automaticLatencyTask?.cancel(); automaticLatencyTask = nil
         for name in automaticTestingNames { automaticMeasuredAt.removeValue(forKey: name) }
         testingNodes.subtract(automaticTestingNames); automaticTestingNames = []
-        automaticLatencyTotal = 0; automaticLatencyRemaining = 0
+        automaticLatencyTotal = 0; automaticLatencyRemaining = 0; automaticLatencyUserStarted = false
     }
 
-    func scheduleAutomaticLatencyTests(force: Bool = false) {
+    /// `userStarted`: the person asked (测试全部); its nodes show as testing and hold the test
+    /// buttons. A periodic run in the background tests quietly: its nodes stay out of
+    /// `testingNodes`, which the toolbar, status bar and menus read as "a test you started is
+    /// running" (failed nodes are retried every minute with 10 s timeouts, so a page with a few
+    /// unreachable nodes read "正在测试延迟" and kept the test button disabled almost always).
+    func scheduleAutomaticLatencyTests(force: Bool = false, userStarted: Bool = false) {
         guard automaticLatencyEnabled, automaticLatencyTask == nil, canTestNodes, !takeoverBusy, testingGroups.isEmpty, testingNodes.isEmpty else { return }
         let path = configPath
         let preferred = [currentPolicyReference]
@@ -248,6 +254,7 @@ extension Core {
         let binary = coreBinary, probe = nodeProbe
         let urls = MenuPolicyPresentation.probeURLs(groups: policyGroups)
         automaticLatencyTotal = names.count; automaticLatencyRemaining = names.count
+        automaticLatencyUserStarted = userStarted
         let generation = UUID()
         automaticLatencyGeneration = generation
         automaticLatencyTask = Task {
@@ -255,13 +262,16 @@ extension Core {
                 if automaticLatencyGeneration == generation {
                     for name in automaticTestingNames { automaticMeasuredAt.removeValue(forKey: name) }
                     testingNodes.subtract(automaticTestingNames); automaticTestingNames = []; automaticLatencyTask = nil
-                    automaticLatencyRemaining = 0; automaticLatencyTotal = 0
+                    automaticLatencyRemaining = 0; automaticLatencyTotal = 0; automaticLatencyUserStarted = false
                 }
             }
             for start in stride(from: 0, to: names.count, by: 4) {
                 guard !Task.isCancelled, configPath == path, canTestNodes, !takeoverBusy else { return }
                 let batch = Array(names[start..<min(start + 4, names.count)])
-                for name in batch { testingNodes.insert(name); automaticTestingNames.insert(name); automaticMeasuredAt[name] = Date() }
+                for name in batch {
+                    if userStarted { testingNodes.insert(name) }
+                    automaticTestingNames.insert(name); automaticMeasuredAt[name] = Date()
+                }
                 let results = await withTaskGroup(of: (String, NodeTestResult).self, returning: [(String, NodeTestResult)].self) { tasks in
                     for name in batch {
                         tasks.addTask {

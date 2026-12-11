@@ -15,7 +15,11 @@ final class LatencyReadingTests: XCTestCase {
         XCTAssertEqual(LatencyReading(milliseconds: 620).verdict, .problem)
         XCTAssertEqual(LatencyReading(milliseconds: -1).text, "超时")
         XCTAssertEqual(LatencyReading(milliseconds: nil).text, "—")
-        XCTAssertEqual(LatencyReading(milliseconds: 120, testing: true).text, "正在测试…")
+        // Testing again keeps the last reading, dimmed (6.4); with none it says it is measuring.
+        XCTAssertEqual(LatencyReading(milliseconds: 120, testing: true).text, "120 ms")
+        XCTAssertTrue(LatencyReading(milliseconds: 120, testing: true).refreshing)
+        XCTAssertEqual(LatencyReading(milliseconds: nil, testing: true).text, "正在测试…")
+        XCTAssertFalse(LatencyReading(milliseconds: nil, testing: true).refreshing)
         XCTAssertNil(LatencyReading(milliseconds: nil).verdict, "no reading has no verdict colour")
     }
 

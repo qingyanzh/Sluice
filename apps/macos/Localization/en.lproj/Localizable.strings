@@ -333,7 +333,7 @@
 "恢复系统代理" = "Restore System Proxy";
 "恢复配置：%@" = "Restoring config: %@";
 "成员" = "Members";
-"成员 / 自动测试" = "Members / Auto Test";
+"成员 / 自动测速" = "Members / Auto Speed Test";
 "成员或参数包含无法保存的字符" = "Members or parameters contain characters that cannot be saved";
 "我的策略组" = "My Groups";
 "所有请求直接连接，不经过任何代理" = "All requests connect directly, without any proxy";
@@ -602,7 +602,6 @@
 "自上而下匹配，命中即停止" = "Matched top to bottom; the first match wins";
 "自动开启上次使用的系统代理或增强模式" = "Turn on the system proxy or enhanced mode used last time";
 "自动更新" = "Auto Update";
-"自动测试" = "Auto Test";
 "自动测速" = "Auto Speed Test";
 "自动选择 · 当前：%@" = "Automatic · Current: %@";
 "自定义" = "Custom";
@@ -667,8 +666,9 @@
 "请在系统设置 › 通用 › 登录项与扩展中允许 Sluice 在后台运行，然后返回此处" = "Allow Sluice to run in the background in System Settings › General › Login Items & Extensions, then come back here";
 "请在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试，批准后无需每次输入密码" = "Approve the Sluice helper in System Settings › General › Login Items & Extensions, then try again. After approval no password is needed each time";
 "请填写域名，如 example.com" = "Enter a domain, e.g. example.com";
-"请填写有效名称，不能包含逗号或等号" = "Enter a valid name without commas or equals signs";
-"请填写有效名称，@ 前缀保留给订阅策略" = "Enter a valid name; the @ prefix is reserved for subscription groups";
+"名称不能为空，也不能包含逗号或等号" = "A name is required, without commas or equals signs";
+"名称不能包含逗号、等号，也不能以 #、;、//、[ 开头" = "A name cannot contain commas or equals signs, or start with #, ;, // or [";
+"名称不能以 @ 开头，@ 留给订阅里的策略组" = "A name cannot start with @; it is reserved for subscription groups";
 "请填写有效的值和策略，字段不能包含换行或多余的逗号" = "Enter a valid value and policy; fields cannot contain line breaks or extra commas";
 "请填写有效的规则值" = "Enter a valid rule value";
 "请填写有效的订阅名称，不能包含 |、逗号、等号或换行" = "Enter a valid subscription name without |, commas, equals signs or line breaks";
@@ -700,7 +700,7 @@
 "还原" = "Revert";
 "暂无日志" = "No log yet";
 "暂无策略组" = "No groups yet";
-"这个名称已被使用，请选择其他名称" = "This name is already in use; choose another";
+"已有同名的策略组、节点或订阅" = "Name already taken";
 "进程" = "Process";
 "进程与客户端" = "Processes and Clients";
 "进程名称" = "Process Name";
@@ -745,7 +745,7 @@
 "间隔需要填写非负整数秒" = "The interval must be a non-negative whole number of seconds";
 "间隔（秒）" = "Interval (s)";
 "香港 01" = "HK 01";
-"默认出口" = "Default Outbound";
+"默认出口" = "Default outbound";
 "默认出口 · 规则引用 2 · 组引用 1" = "Default outbound · used by 2 rules · used by 1 group";
 "语言" = "Language";
 "界面语言，切换后重新打开 Sluice" = "Interface language; Sluice reopens to apply it";
@@ -2568,7 +2568,7 @@
 "清澈" = "Clear";
 
 /* Strategy group types */
-"在策略页手动指定使用的成员" = "Choose the member yourself on the Policies page";
+"在策略页手动指定使用的成员" = "Choose the member yourself on the Policy page";
 "定时测速并使用延迟最低的成员，差距在容差内时不切换" = "Tests regularly and uses the fastest member; stays put within the tolerance";
 "按顺序使用第一个可用的成员，适合主备线路" = "Uses the first member that works, in order; for primary and backup lines";
 "将连接分散到各成员，适合带宽相近的多条线路" = "Spreads connections across members; for lines of similar bandwidth";
@@ -2699,7 +2699,8 @@
 "新建链路…" = "New Chain…";
 "显示全部" = "Show All";
 "智能策略" = "Smart";
-"智能策略仅支持实际代理节点，请移除策略组或链路节点" = "Smart groups take proxy nodes only; remove groups and chains";
+"智能策略只能包含代理节点，策略组和链路节点要移除" = "Smart groups take proxy nodes only; remove groups and chains";
+"智能策略只能包含代理节点，直连和拒绝要移除" = "Smart groups take proxy nodes only; remove DIRECT and REJECT";
 "服务商未提供套餐用量" = "The provider doesn't report plan usage";
 "未提供套餐用量" = "No plan usage";
 "本机" = "This Mac";
@@ -2745,7 +2746,7 @@
 "请填写匹配内容" = "Enter what to match";
 "请求进入 Sluice 时使用的本机端口" = "The local port a request enters Sluice on";
 "请选择应用" = "Choose an app";
-"请选择有效的策略组类型，链路节点请在首页或节点页管理" = "Choose a valid group type; chains are managed on the Activity or Nodes page";
+"这个类型不能用于策略组；链路节点在节点页管理" = "This type cannot be used for a group; chains are managed on the Nodes page";
 "运行" = "Running";
 "暂无订阅" = "No subscriptions yet";
 "暂无证书" = "No certificate yet";
@@ -3484,8 +3485,6 @@
 "选中请求的详情面板" = "Details of the selected request";
 "正在跟随最新日志；点按停止自动滚动" = "Following the latest log; click to stop scrolling";
 "已暂停跟随；点按自动滚动到最新日志" = "Following paused; click to scroll to the latest log";
-"已展开" = "Expanded";
-"已收起" = "Collapsed";
 "未测试 %lld" = "%lld untested";
 "偏慢" = "Slow";
 "排序" = "Sort";
@@ -3882,7 +3881,7 @@
 "最近一次" = "Latest";
 "最近测试" = "Last Test";
 "未选择策略组" = "No Group Selected";
-"节点或策略组" = "Nodes or groups";
+"节点或策略组" = "Search";
 "选择一个策略组或成员，查看它的详情" = "Select a group or member to see its details";
 "选择一个订阅或节点，查看它的详情" = "Select a subscription or node to see its details";
 "选用" = "Uses";
@@ -4062,3 +4061,22 @@
 "1 个出口" = "1 exit";
 "检测失败：%@" = "Check failed: %@";
 "连接数" = "Connections";
+"订阅“%@”更新失败，本组没有可用节点，请求会被拒绝" = "Subscription “%@” failed to update; this group has no usable nodes and its requests are refused";
+"订阅“%@”里没有节点，本组请求会被拒绝" = "Subscription “%@” has no nodes; this group's requests are refused";
+"没有符合筛选条件的节点，本组请求会被拒绝" = "No nodes match the filter; this group's requests are refused";
+"这个来源暂无节点" = "No nodes from this source yet";
+"优先级用正数，较小的更优，可用正则匹配节点名" = "Priorities are positive numbers, smaller is preferred; node names may be matched by regex";
+"1 个策略组" = "1 group";
+"组引用 1" = "Used by 1 group";
+"1 个组当前节点超时" = "1 group's current node timed out";
+"已展开" = "Expanded";
+"已收起" = "Collapsed";
+"配置无法读取，原因见详情" = "The profile cannot be read; see the details";
+"，正在测试…" = ", testing…";
+"新建策略组后，在这里查看它的详情" = "Create a group to see its details here";
+"默认出口，另有 %@使用" = "Default outbound; also used by %@";
+"%@使用" = "Used by %@";
+"没有规则或策略组使用" = "Not used by any rule or group";
+"1 条规则" = "1 rule";
+"点按固定经过它的路径，再点一次取消" = "Click to pin the paths through it; click again to release";
+"留空使用内核默认地址" = "Empty uses the core's default address";

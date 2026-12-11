@@ -6,7 +6,7 @@ enum PolicyGroupKind {
     static func label(_ type: String) -> String {
         switch type {
         case "select": "手动选择"
-        case "url-test": "自动测试"
+        case "url-test": "自动测速"
         case "fallback": "故障转移"
         case "load-balance": "负载均衡"
         case "smart": "智能策略"

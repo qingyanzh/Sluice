@@ -17,11 +17,19 @@ struct LatencyReading: Equatable {
 
     let text: String
     let state: State
+    /// A new test is running and this is the last reading, shown dimmed (6.4): one rule for every
+    /// place a latency is written (the table kept the old reading, the inspector said
+    /// "正在测试…" over it).
+    var refreshing = false
+    /// For VoiceOver and the hover: the reading and that a test is running.
+    var spoken: String { refreshing ? text + L("，正在测试…") : text }
 
     /// `inTable`: a column of readings writes the reading alone, its colour saying the verdict;
-    /// the words are counted in the status line (design-system.md 4 item 2).
+    /// the words are counted in the status line (design-system.md 4 item 2). `testing`: with a
+    /// last reading it stays, dimmed (`refreshing`); with none the text says it is measuring.
     init(milliseconds: Int?, testing: Bool = false, inTable: Bool = false) {
-        if testing { text = L("正在测试…"); state = .testing; return }
+        if testing && milliseconds == nil { text = L("正在测试…"); state = .testing; return }
+        refreshing = testing
         guard let judged = Verdict.latency(milliseconds) else { text = DisplayFormat.none; state = .none; return }
         if judged.verdict == .ok { text = DisplayFormat.latency(milliseconds: milliseconds); state = .normal; return }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
@@ -56,8 +64,7 @@ struct LatencyCell: View {
 
     var body: some View {
         // With no reading yet the cell says it is measuring; otherwise the last reading stays, dimmed.
-        let reading = LatencyReading(milliseconds: milliseconds, testing: testing && milliseconds == nil, inTable: true)
-        let spoken = LatencyReading(milliseconds: milliseconds, testing: testing)
+        let reading = LatencyReading(milliseconds: milliseconds, testing: testing, inTable: true)
         let verdict: Verdict? = switch reading.state {
         case .normal: .ok
         case .judged(let verdict): verdict
@@ -69,10 +76,18 @@ struct LatencyCell: View {
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
                 .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing ? DS.ink2 : DS.ink3)
         }
-        .opacity(testing && milliseconds != nil ? 0.55 : 1)
+        .latencyRefreshing(reading)
         .animation(.easeOut(duration: 0.2), value: testing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken.text)
-        .appHelp(spoken.text)
+        .accessibilityLabel(reading.spoken)
+        .appHelp(reading.spoken)
+    }
+}
+
+extension View {
+    /// A reading being measured again: kept, dimmed (6.4). One place for every reading shown
+    /// (table, node and group inspectors): the group inspector drew it without, 12-11.
+    func latencyRefreshing(_ reading: LatencyReading) -> some View {
+        opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
     }
 }

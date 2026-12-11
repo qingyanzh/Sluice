@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import SwiftUI
 
 /// The reference graph as a flow, left to right: the policies rules choose (each with how many
@@ -62,8 +63,6 @@ struct PolicyFlowWindow: View {
                 if focus != nil {
                     Button(L("显示全部")) { withAnimation(DS.spring) { focus = nil; query = "" } }
                         .transition(.opacity)
-                } else {
-                    Text("悬停查看一条路径，点按固定").font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
         }
@@ -155,8 +154,9 @@ struct PolicyFlowLayout {
             guard let group = byName[name] else { continue }
             let leaves = group.members.filter { byName[$0] == nil }
             let nodes = leaves.filter { !["DIRECT"].contains($0.uppercased()) && !$0.uppercased().hasPrefix("REJECT") }
-            var detail = PolicyGroupKind.label(group.type)
-            if !nodes.isEmpty { detail += " · " + String(format: L("%lld 个节点"), nodes.count) }
+            // As the policy table writes a group: its way and how many members (all of them).
+            // The count and its unit kept together: a wrap put "个" alone on a line (12-11).
+            let detail = L(PolicyGroupKind.label(group.type)) + " · " + L("\(DisplayFormat.count(group.members.count)) 个").replacingOccurrences(of: " ", with: "\u{00A0}")
             add(Box(id: name, title: subscriptionShortLabel(name), detail: detail, kind: .group(group.type), column: depth[name]!, names: [name]))
             for member in group.members where byName[member] != nil { links.append(Link(from: name, to: member)) }
             for leaf in leaves where !nodes.contains(leaf) { links.append(Link(from: name, to: addExit(leaf))) }
@@ -339,15 +339,18 @@ struct PolicyFlowCanvas: View {
                 Image(systemName: icon).font(DS.body).fontWeight(.semibold).foregroundStyle(tint)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
-                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+                    // Names are not cut (6.7 rule 1): a long one wraps in the box.
+                    Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    // Two lines at most beside a wide badge (one line cut it: "手动选择 · 8…").
+                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {
-                    Text(box.final && box.rules == 1 ? L("最终规则") : "\(box.rules)")
-                        .font(DS.captionStrong).foregroundStyle(DS.violet).monospacedDigit()
+                    // A count, in the text colours (6.4: counts are not coloured).
+                    Text(box.final && box.rules == 1 ? L("最终规则") : Localization.count("%lld 条规则", box.rules))
+                        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                         .padding(.horizontal, 8).frame(height: 18)
-                        .background(DS.violet.opacity(0.12), in: Capsule())
+                        .background(.fill.tertiary, in: Capsule())
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
@@ -370,6 +373,8 @@ struct PolicyFlowCanvas: View {
             lines.append(String(format: L("%lld 条规则选中它"), box.rules) + (types.isEmpty ? "" : "：" + types) + (box.final ? L("，含最终规则") : ""))
         }
         if box.names.count > 1 { lines.append(box.names.prefix(8).map(subscriptionShortLabel).joined(separator: L("、")) + (box.names.count > 8 ? L(" 等") : "")) }
+        // How to use the graph, on hover (it was a line always on the screen, 4.6).
+        lines.append(L("点按固定经过它的路径，再点一次取消"))
         return lines.joined(separator: "\n")
     }
 }

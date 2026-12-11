@@ -935,6 +935,9 @@ extension Core {
             let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8))
             guard configPath == path, catalogRevision == revision else { return }
             catalogNodes = catalog.nodes; catalogGroups = catalog.groups
+            let profileText = readConfig()
+            nodeRecords = Self.nodeRecords(subscription: catalog.nodes, profile: profileText, library: nodeLibrary.read())
+            groupDefinitions = Dictionary(StructuredConfig(profileText).groups.map { ($0.value.name, $0.value) }, uniquingKeysWith: { a, _ in a })
             scopeMissing = catalog.node_scope_missing ?? 0
             if state != .running || moduleStatus.isEmpty { moduleStatus = catalog.modules ?? [] }
             if state != .running { scriptStatus = catalog.scripts ?? ScriptProfile.entries(in: readConfig()); scriptingEnabled = catalog.scripting ?? ScriptProfile.enabled(in: readConfig()) }
@@ -949,6 +952,26 @@ extension Core {
         } catch {
             if configPath == path, catalogRevision == revision { catalogError = error.localizedDescription; catalogProblems = [] }
         }
+    }
+
+    /// See `nodeRecords`. A subscription's node wins a name it shares with a local one.
+    static func nodeRecords(subscription: [SubscriptionNode], profile: String, library: String) -> [String: NodeRecord] {
+        var out: [String: NodeRecord] = [:]
+        for node in subscription {
+            let record = NodeRecord(subscription: node)
+            if out[node.id] == nil { out[node.id] = record }
+            if out[node.name] == nil { out[node.name] = record }
+        }
+        for line in ConfigText.lines(of: "Proxy", in: profile) {
+            let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
+            if out[name] == nil { out[name] = NodeRecord(line: line, id: "Proxy:" + name, section: "Proxy") }
+        }
+        for node in NodeLibrary.contents(of: library).nodes where out[node.name] == nil {
+            var record = NodeRecord(line: node.line, id: "Library:" + node.name, section: "Proxy")
+            record.inLibrary = true
+            out[node.name] = record
+        }
+        return out
     }
 
     // MARK: subscriptions

@@ -1111,7 +1111,7 @@ struct EgressGuardEditor: View {
                         .font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("自动测试"), nil), ("select", L("手动选择"), nil)],
+                GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("自动测速"), nil), ("select", L("手动选择"), nil)],
                                selection: $customType)
                     .frame(width: 236)
             }

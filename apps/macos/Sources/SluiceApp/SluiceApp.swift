@@ -354,6 +354,9 @@ struct SluiceApp: App {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 720)
+        // A view opened from the policy page for a look, not a place to come back to: it came
+        // back by itself at every launch (12-11).
+        .restorationBehavior(.disabled)
         // Requests, DNS, clients, traffic and the log: their one home, one window (design-system.md 3.3).
         Window("面板", id: PanelWindow.id) {
             PanelWindow().foregroundStyle(DS.ink).environment(core).defaultAppStorage(core.preferences)

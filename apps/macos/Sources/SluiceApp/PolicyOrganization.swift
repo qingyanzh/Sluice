@@ -99,15 +99,22 @@ struct PolicyOrganization {
     func ruleReferences(to name: String) -> [StructuredConfig.Rule] { rulesByPolicy[name] ?? [] }
     func parentReferences(to name: String) -> [String] { parentsByPolicy[name] ?? [] }
 
-    /// e.g. "默认出口 · 规则引用 2 · 组引用 1", or "未引用".
-    func usage(of name: String) -> String {
-        var parts: [String] = []
-        if defaultPolicy == name { parts.append("默认出口") }
+    /// The facts the page acts on, apart from their wording (the wording was compared as data:
+    /// "未引用", a prefix "默认出口").
+    func isDefault(_ name: String) -> Bool { defaultPolicy == name }
+    func isUnused(_ name: String) -> Bool {
+        !isDefault(name) && ruleReferences(to: name).filter { !$0.isFinal }.isEmpty && parentReferences(to: name).isEmpty
+    }
+
+    /// Who uses the group, as a sentence: "默认出口，另有 2 条规则、1 个策略组使用",
+    /// "1 条规则、1 个策略组使用", "没有规则或策略组使用".
+    func usageText(of name: String) -> String {
         let rules = ruleReferences(to: name).filter { !$0.isFinal }.count
-        if rules > 0 { parts.append("规则引用 \(rules)") }
         let parents = parentReferences(to: name).count
-        if parents > 0 { parts.append("组引用 \(parents)") }
-        return parts.isEmpty ? "未引用" : parts.joined(separator: " · ")
+        let users = [rules > 0 ? Localization.count("%lld 条规则", rules) : nil,
+                     parents > 0 ? Localization.count("%lld 个策略组", parents) : nil].compactMap { $0 }.joined(separator: L("、"))
+        if isDefault(name) { return users.isEmpty ? L("默认出口") : String(format: L("默认出口，另有 %@使用"), users) }
+        return users.isEmpty ? L("没有规则或策略组使用") : String(format: L("%@使用"), users)
     }
 
     // MARK: Chain
@@ -301,7 +308,7 @@ enum PolicyChanges {
         let overridesImported = originalName == nil && PolicyOrganization.isGroupReference(group.name)
             && !ConfigText.names(in: text).contains(group.name)
         if group.name != originalName && !overridesImported && (ConfigText.names(in: text).contains(group.name) || knownGroups.contains { $0.group == group.name }) {
-            throw APIError(message: "这个名称已被使用，请选择其他名称")
+            throw APIError(message: L("已有同名的策略组、节点或订阅"))
         }
 
         // Rename references before inserting lines, so physical indices remain valid.
@@ -326,7 +333,7 @@ enum PolicyChanges {
         guard !name.isEmpty, !["DIRECT", "REJECT"].contains(name),
               PolicyOrganization.isGroupReference(name) || !reservedPrefixes.contains(where: name.hasPrefix),
               !name.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else {
-            throw APIError(message: "请填写有效名称，@ 前缀保留给订阅策略")
+            throw APIError(message: L("名称不能以 @ 开头，@ 留给订阅里的策略组"))
         }
     }
 
