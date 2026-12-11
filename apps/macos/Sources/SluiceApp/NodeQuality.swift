@@ -48,9 +48,20 @@ struct NodeQualityLedger: Codable, Equatable {
         nodes[node] = Array(buckets.drop { $0.hour <= hour - Self.keptHours })
     }
 
-    /// One node's history rebuilt from the core's records.
-    mutating func replace(_ node: String, with records: [NodeTestRecord]) {
+    /// One node's history rebuilt from the core's records: its hours (older than a day), then
+    /// its tests one by one.
+    mutating func replace(_ node: String, with records: [NodeTestRecord], hours: [NodeTestHour] = []) {
         nodes[node] = nil
+        var buckets: [Bucket] = []
+        for hour in hours.sorted(by: { $0.hourMs < $1.hourMs }) {
+            let index = Int(hour.hourMs / 3_600_000)
+            if buckets.last?.hour != index { buckets.append(Bucket(hour: index)) }
+            buckets[buckets.count - 1].samples += Int(hour.tests)
+            buckets[buckets.count - 1].failures += Int(hour.failures)
+            buckets[buckets.count - 1].measured += Int(hour.rttCount)
+            buckets[buckets.count - 1].totalMs += Int(hour.rttTotalMs)
+        }
+        if !buckets.isEmpty { nodes[node] = buckets }
         for entry in records.sorted(by: { $0.timeMs < $1.timeMs }) {
             record(node, passed: entry.ok, latency: entry.rttMs, at: Date(timeIntervalSince1970: Double(entry.timeMs) / 1000))
         }
@@ -112,6 +123,20 @@ struct NodeQualityLedger: Codable, Equatable {
     }
 }
 
+/// One node's tests in one hour older than a day, as the core folded them (`/v1/nodes/history`).
+struct NodeTestHour: Decodable, Equatable {
+    let hourMs: UInt64
+    let tests: UInt64
+    let failures: UInt64
+    let rttCount: UInt64
+    let rttTotalMs: UInt64
+
+    enum CodingKeys: String, CodingKey {
+        case tests, failures
+        case hourMs = "hour_ms", rttCount = "rtt_count", rttTotalMs = "rtt_total_ms"
+    }
+}
+
 /// One test as the core recorded it (`/v1/nodes/history`).
 struct NodeTestRecord: Decodable, Equatable {
     let timeMs: UInt64
@@ -152,10 +177,10 @@ struct NodeTestRecord: Decodable, Equatable {
         let revision = core.latencyRevision
         guard loaded[node] != revision else { return }
         let since = UInt64(max(0, Date().addingTimeInterval(-Double(NodeQualityLedger.keptHours) * 3600).timeIntervalSince1970 * 1000))
-        guard let records = try? await api.nodeHistory(node: node, sinceMs: since) else { return }
+        guard let span = try? await api.nodeHistory(node: node, sinceMs: since) else { return }
         loaded[node] = revision
         var next = ledger
-        next.replace(node, with: records)
+        next.replace(node, with: span.records, hours: span.hours)
         if next != ledger { ledger = next }
     }
 

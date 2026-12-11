@@ -745,10 +745,21 @@ struct APIClient {
         return try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test" + query, using: probeSession))
     }
 
-    /// The core's record of `node`'s tests since `sinceMs` (Unix ms), oldest first.
-    func nodeHistory(node: String, sinceMs: UInt64) async throws -> [NodeTestRecord] {
-        struct Answer: Decodable { let records: [NodeTestRecord] }
-        return try JSONDecoder().decode(Answer.self, from: await request("GET", "/v1/nodes/history?node=\(Self.escape(node))&since=\(sinceMs)")).records
+    /// The core's record of `node`'s tests since `sinceMs` (Unix ms): the last day test by test,
+    /// before that by the hour.
+    struct NodeHistorySpan: Decodable {
+        let records: [NodeTestRecord]
+        var hours: [NodeTestHour] = []
+        enum CodingKeys: String, CodingKey { case records, hours }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            records = try c.decode([NodeTestRecord].self, forKey: .records)
+            hours = try c.decodeIfPresent([NodeTestHour].self, forKey: .hours) ?? []
+        }
+    }
+
+    func nodeHistory(node: String, sinceMs: UInt64) async throws -> NodeHistorySpan {
+        try JSONDecoder().decode(NodeHistorySpan.self, from: await request("GET", "/v1/nodes/history?node=\(Self.escape(node))&since=\(sinceMs)"))
     }
 
     func activeConnections() async throws -> [ActiveConnection] {

@@ -65,7 +65,7 @@ async fn each_reading_ends_at_its_own_boundary() {
     assert!(requests[1].contains("HEAD /check HTTP/1.1"));
     // What groups keep and what the history holds are the same three readings.
     assert_eq!(r.latency.read()["DIRECT"].readings, Some(test.readings.clone()));
-    let records = r.test_history().query(&[], 0);
+    let records = r.test_history().query(&[], 0).records;
     assert_eq!(records.len(), 1);
     let record = &records[0];
     assert_eq!((record.source, record.ok, record.connect_ms, record.first_response_ms, record.rtt_ms), (Source::Manual, true, Some(20), Some(50), Some(7)));
@@ -103,7 +103,7 @@ async fn a_connection_that_cannot_be_reused_has_no_round_trip_and_says_why() {
         assert_eq!((test.readings.connect_ms, test.readings.first_response_ms, test.readings.rtt_ms), (5, 15, None), "{case}");
         let why = test.readings.rtt_unavailable.clone().unwrap_or_default();
         assert!(why.contains(reason), "{case}: {why}");
-        let record = r.test_history().query(&[], 0).pop().unwrap();
+        let record = r.test_history().query(&[], 0).records.pop().unwrap();
         assert!(record.ok && record.rtt_ms.is_none() && record.rtt_unavailable.as_deref() == Some(why.as_str()), "{case}");
         fixture.abort();
     }
@@ -128,7 +128,7 @@ async fn failures_and_timeouts_rest_on_the_first_request_and_each_is_recorded() 
         assert!(error.contains("HTTP 502"), "{error}");
     }
     assert!(!r.latency.read()["DIRECT"].passed());
-    let records = r.test_history().query(&["DIRECT".into()], 0);
+    let records = r.test_history().query(&["DIRECT".into()], 0).records;
     assert_eq!(records.len(), 3, "a timeout and two equal failures in a row are three records");
     assert!(records.iter().all(|r| !r.ok && r.connect_ms.is_none() && r.first_response_ms.is_none() && r.rtt_ms.is_none()));
     assert!(records[0].error.as_deref().unwrap().contains("timed out"));
@@ -147,7 +147,7 @@ async fn equal_readings_in_a_row_are_each_recorded_whoever_asked() {
     }
     *r.test_streams.lock() = Some(queue);
     for source in sources { r.test_node("DIRECT", URL, PROBE_TIMEOUT, source).await.unwrap(); }
-    let records = r.test_history().query(&[], 0);
+    let records = r.test_history().query(&[], 0).records;
     assert_eq!(records.iter().map(|r| r.source).collect::<Vec<_>>(), sources);
     assert!(records.iter().all(|r| (r.connect_ms, r.first_response_ms, r.rtt_ms) == (Some(0), Some(40), Some(9))));
 }
@@ -426,31 +426,31 @@ async fn a_shadowsocks_node_sends_without_waiting_so_reaching_the_target_is_in_t
 }
 
 #[tokio::test]
-async fn direct_sites_race_to_the_first_round_trip_and_the_record_names_the_site() {
+async fn direct_sites_race_and_the_first_to_pass_counts_even_without_a_round_trip() {
     use tokio::net::TcpListener;
-    // `fast` answers first but closes; `keeps` answers later and keeps the connection.
-    let (fast, keeps) = (TcpListener::bind("127.0.0.1:0").await.unwrap(), TcpListener::bind("127.0.0.1:0").await.unwrap());
-    let (fast_url, keeps_url) = (format!("http://{}/a", fast.local_addr().unwrap()), format!("http://{}/b", keeps.local_addr().unwrap()));
+    // `near` answers first but closes; `far` answers 300 ms later and keeps the connection.
+    let (near, far) = (TcpListener::bind("127.0.0.1:0").await.unwrap(), TcpListener::bind("127.0.0.1:0").await.unwrap());
+    let (near_url, far_url) = (format!("http://{}/a", near.local_addr().unwrap()), format!("http://{}/b", far.local_addr().unwrap()));
     tokio::spawn(async move {
-        let (mut s, _) = fast.accept().await.unwrap();
+        let (mut s, _) = near.accept().await.unwrap();
         let mut buf = [0u8; 1024];
         let _ = s.read(&mut buf).await;
         s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
     });
     tokio::spawn(async move {
-        let (mut s, _) = keeps.accept().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (mut s, _) = far.accept().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
         serve_target(&mut s).await;
     });
     let r = router("[Rule]\nFINAL,DIRECT\n");
-    let test = r.measure_direct_sites("DIRECT", &[fast_url.as_str(), keeps_url.as_str()], PROBE_TIMEOUT).await.unwrap();
-    assert_eq!(test.url, keeps_url, "the site with a round trip wins");
-    assert!(test.readings.rtt_ms.is_some());
-    // Without any round trip: the quicker first response. All failing: the failure.
+    let test = r.measure_direct_sites("DIRECT", &[near_url.as_str(), far_url.as_str()], PROBE_TIMEOUT).await.unwrap();
+    // Waiting for the far site's round trip would report the far site, not this network.
+    assert_eq!(test.url, near_url, "the nearer site counts");
+    assert!(test.readings.rtt_ms.is_none() && test.readings.rtt_unavailable.is_some());
+    // All failing: a failure.
     let r = router("[Rule]\nFINAL,DIRECT\n");
     let dead = "http://127.0.0.1:9/x";
-    let error = r.measure_direct_sites("DIRECT", &[dead, dead], Duration::from_secs(2)).await.err().unwrap();
-    assert!(!error.to_string().is_empty());
+    assert!(r.measure_direct_sites("DIRECT", &[dead, dead], Duration::from_secs(2)).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -461,7 +461,7 @@ async fn records_take_the_injected_clock_the_node_identity_and_the_site_tested()
     answering(server, Duration::from_millis(10), "HTTP/1.1 204 No Content\r\n\r\n", None);
     *r.test_streams.lock() = Some([("HK".to_string(), Box::new(client) as BoxStream)].into());
     r.test_node("HK", URL, PROBE_TIMEOUT, Source::Manual).await.unwrap();
-    let record = r.test_history().query(&[], 0).pop().unwrap();
+    let record = r.test_history().query(&[], 0).records.pop().unwrap();
     assert_eq!(record.time_ms, 1_700_000_000_000);
     assert_eq!(record.identity.as_deref(), Some("trojan|hk.example|443"));
     assert_eq!(record.test_url, URL);

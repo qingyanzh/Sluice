@@ -4154,3 +4154,4 @@
 "选路依据" = "Selection Basis";
 "首次响应" = "First Response";
 "首次响应 %@" = "first response %@";
+"测试通过，没有往返延迟" = "Passed, no round trip";

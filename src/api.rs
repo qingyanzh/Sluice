@@ -130,17 +130,20 @@
 //! (the app's test buttons) and `source=background` for the app's periodic tests; otherwise the
 //! test is recorded as `api`.
 //!
-//! `/v1/nodes/history` is `{"retention_ms","per_node_limit","total_limit","records":[{time_ms,node,
-//! identity,source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}]}`,
-//! oldest first: one record per test, failures and equal readings included, `source` one of
-//! `manual`, `background`, `script`, `api`, `cli`. `since=` (Unix ms) and repeated `node=` narrow
-//! it. `identity` (protocol|server|port, null for groups and built-ins) tells apart different nodes of one
-//! name in different profiles; `test_url` is the site actually tested. Records are kept 14 days, at most 2048 per node and 100000 in all, in `node-tests.jsonl`
-//! beside the profiles, so the CLI's tests and those before a restart are there too
-//! (`stats::node_tests`). The app's own history from before this (`node-quality.json`, recorded
-//! only when a displayed value changed, the old reading) is not merged into it: the app that
-//! reads this renames that file `node-quality.legacy.json`, shows nothing from it, and the release
-//! after deletes it.
+//! `/v1/nodes/history` is `{"retention_ms","detail_ms","per_node_limit","total_limit","records":[{time_ms,
+//! node,identity,source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}],
+//! "hours":[{hour_ms,node,tests,failures,rtt_count,rtt_total_ms}]}`, each oldest first: one record per
+//! test over the last day (`detail_ms`), failures and equal readings included, `source` one of
+//! `manual`, `background`, `script`, `api`, `cli`; before that, one hour per node and hour with its
+//! tests, failures and round trips (count and sum), back to 14 days. `since=` (Unix ms) and
+//! repeated `node=` narrow both. `identity` (protocol|server|port, null for groups and built-ins)
+//! tells apart different nodes of one name in different profiles; `test_url` is the site actually
+//! tested. At most 2048 records per node and 200000 in all are kept test by test; past that the
+//! oldest fold into hours early. Kept in `node-tests.jsonl` beside the profiles, so the CLI's tests
+//! and those before a restart are there too (`stats::node_tests`). The app's own history from before
+//! this (`node-quality.json`, recorded only when a displayed value changed, the old reading) is not
+//! merged into it: the app that reads this renames that file `node-quality.legacy.json`, shows
+//! nothing from it, and the release after deletes it.
 //!
 //! `/v1/events` sends `event: <kind>` / `data: <json>` frames: `traffic` once a second (a
 //! history sample plus `total_up`, `total_down`, `active`), `conn_open`/`conn_close` with a
@@ -276,12 +279,13 @@ fn test_source(query: &str) -> crate::stats::node_tests::Source {
 /// `/v1/nodes/history`: every recorded test since `since=` (Unix ms), of each `node=` given or of
 /// all nodes. Reading the file blocks, so it runs off the async workers.
 async fn node_history_json(router: &crate::router::Router, query: &str) -> Result<String> {
-    use crate::stats::node_tests::{PER_NODE_LIMIT, RETENTION_MS, TOTAL_LIMIT};
+    use crate::stats::node_tests::{DETAIL_MS, PER_NODE_LIMIT, RETENTION_MS, TOTAL_LIMIT};
     let nodes: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "node").map(|(_, v)| percent_decode(v)).collect();
     let since = query_param(query, "since").and_then(|v| v.parse().ok()).unwrap_or(0);
     let history = router.test_history();
-    let records = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
-    Ok(serde_json::json!({"retention_ms": RETENTION_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT, "records": records}).to_string())
+    let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
+    Ok(serde_json::json!({"retention_ms": RETENTION_MS, "detail_ms": DETAIL_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT,
+        "records": span.records, "hours": span.hours}).to_string())
 }
 
 pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, url: &str) -> String {

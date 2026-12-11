@@ -35,7 +35,7 @@ took over their traffic, so saved choices follow; list each old name once.
 import pathlib
 import sys
 
-VERSION = "2026120201"
+VERSION = "2026121101"
 # 2.0.3: the first core that loads a smart group with no nodes yet and carries renamed
 # groups' choices; 2.0.2 keeps its built-in template.
 # Region-exclusion metadata was added after the published 2.1.8 core.
@@ -105,7 +105,7 @@ def build(variant):
     patterns = {code: pattern for _, code, pattern in REGIONS + [MAINLAND]}
     for service, excluded, _ in SERVICE_EXITS:
         out.append(anchor("exclude-" + service.lower(), "|".join("(?:" + patterns[code] + ")" for code in excluded)))
-    out.append(f"x-auto: &auto {{type: url-test, include-all-providers: true, url: {quote(TEST_URL)}, interval: 300, tolerance: 100}}")
+    out.append(f"x-auto: &auto {{type: url-test, include-all-providers: true, url: {quote(TEST_URL)}, interval: 300, tolerance: 100, latency-metric: rtt}}")
     out.append("")
 
     regions = names + ["其他地区"]

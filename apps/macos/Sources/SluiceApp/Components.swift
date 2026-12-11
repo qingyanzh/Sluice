@@ -249,7 +249,8 @@ struct LatencyBadge: View {
     var compact = false
     var body: some View {
         let (text, color) = latencyStyle(latency)
-        let untested = latency == nil
+        // No figure: not tested, or passed without a round trip (no dot, 6.4).
+        let untested = latency == nil || LatencyClassification(milliseconds: latency) == .noRoundTrip
         HStack(spacing: 4) {
             if !untested { Circle().fill(color).frame(width: 5, height: 5) }
             if !(compact && untested) {

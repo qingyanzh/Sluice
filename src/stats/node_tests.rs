@@ -7,16 +7,20 @@
 //! the CLI's tests and those of a core started later count too. A record names the node and its
 //! `identity` (protocol, server, port), so two profiles' different nodes of one name stay apart.
 //!
-//! No file work happens on the caller's thread: `record` hands the line to this history's writer
-//! thread, which appends it under the lock file `node-tests.lock` (every process appends under
-//! it) and rewrites the file without expired records once it is twice what it was after the last
-//! rewrite and at least `REWRITE_BYTES`. Only `query` reads the file, catching up with what any
-//! process appended; it blocks, so async callers run it with `spawn_blocking`. A process that only
-//! tests (the CLI) never reads the file.
+//! The last `DETAIL_MS` are kept test by test; older tests are folded into one `Hour` per node
+//! and hour (tests, failures, and the round trips' count and sum), which is all a two-week view
+//! needs. So the history spans `RETENTION_MS` however often nodes are tested: a template that
+//! checks every node twice every five minutes makes about 576 tests a node a day, which a cap on
+//! records alone cut to a few days.
 //!
-//! Kept: `RETENTION_MS` back from the clock's now, at most `PER_NODE_LIMIT` records per node and
-//! `TOTAL_LIMIT` in all (the oldest go first).
-use std::collections::{HashMap, VecDeque};
+//! No file work happens on the caller's thread, and recording never waits for a reader: `record`
+//! hands the line to this history's writer thread, which appends it under the lock file
+//! `node-tests.lock` (every process appends under it) and rewrites the file (hours plus the
+//! detailed day) once it is twice what it was after the last rewrite and at least
+//! `REWRITE_BYTES`. Only `query` reads the file; it blocks, so async callers run it with
+//! `spawn_blocking`. A process that only tests (the CLI) never reads the file, and calls `flush`
+//! before it exits.
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -29,10 +33,13 @@ use serde::{Deserialize, Serialize};
 
 /// Two weeks, the span the app's history shows.
 pub const RETENTION_MS: u64 = 14 * 24 * 3600 * 1000;
-/// Two weeks of a group checked every ten minutes, with room for manual tests.
+/// Kept test by test; older tests are kept as hours.
+pub const DETAIL_MS: u64 = 24 * 3600 * 1000;
+const HOUR_MS: u64 = 3600 * 1000;
+/// Detailed records of one node: one every 42 s for a day. Past it, the oldest fold into hours.
 pub const PER_NODE_LIMIT: usize = 2048;
-/// About 30 MB of file at most.
-pub const TOTAL_LIMIT: usize = 100_000;
+/// Detailed records in all (about 50 MB of file); past it, the oldest fold into hours.
+pub const TOTAL_LIMIT: usize = 200_000;
 /// The file is not rewritten below this size.
 pub const REWRITE_BYTES: u64 = 4 * 1024 * 1024;
 pub const FILE_NAME: &str = "node-tests.jsonl";
@@ -92,40 +99,104 @@ pub struct Record {
     pub error: Option<String>,
 }
 
-/// Records by node within the limits.
+/// The tests of one node in one hour, older than `DETAIL_MS`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hour {
+    /// The hour's start, Unix ms.
+    pub hour_ms: u64,
+    pub node: String,
+    pub tests: u64,
+    pub failures: u64,
+    /// Passing tests with a round trip, and their round trips' sum.
+    pub rtt_count: u64,
+    pub rtt_total_ms: u64,
+}
+
+impl Hour {
+    fn add(&mut self, record: &Record) {
+        self.tests += 1;
+        if !record.ok { self.failures += 1; }
+        if let Some(ms) = record.rtt_ms { self.rtt_count += 1; self.rtt_total_ms += ms; }
+    }
+
+    fn merge(&mut self, other: &Hour) {
+        self.tests += other.tests;
+        self.failures += other.failures;
+        self.rtt_count += other.rtt_count;
+        self.rtt_total_ms += other.rtt_total_ms;
+    }
+}
+
+/// A line of the file: a test, or an hour a rewrite folded.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Line {
+    Record(Record),
+    Hour(Hour),
+}
+
+/// Records by node within the limits, and the hours folded from older ones.
 #[derive(Default)]
 struct Store {
     nodes: HashMap<String, VecDeque<Record>>,
+    hours: HashMap<String, BTreeMap<u64, Hour>>,
     total: usize,
 }
 
 impl Store {
     fn insert(&mut self, record: Record, now: u64) {
         if record.time_ms + RETENTION_MS < now { return; }
+        if record.time_ms + DETAIL_MS < now { self.fold(&record); return; }
         let list = self.nodes.entry(record.node.clone()).or_default();
         list.push_back(record);
         self.total += 1;
         if list.len() > PER_NODE_LIMIT {
-            list.pop_front();
+            let oldest = list.pop_front().expect("over the limit");
             self.total -= 1;
+            self.fold(&oldest);
         }
-        while self.total > TOTAL_LIMIT && self.drop_oldest() {}
+        while self.total > TOTAL_LIMIT && self.fold_oldest() {}
     }
 
-    fn drop_oldest(&mut self) -> bool {
+    fn fold(&mut self, record: &Record) {
+        let hour_ms = record.time_ms - record.time_ms % HOUR_MS;
+        self.hours.entry(record.node.clone()).or_default()
+            .entry(hour_ms).or_insert_with(|| Hour { hour_ms, node: record.node.clone(), ..Hour::default() })
+            .add(record);
+    }
+
+    fn add_hour(&mut self, hour: Hour, now: u64) {
+        if hour.hour_ms + HOUR_MS + RETENTION_MS < now { return; }
+        let hours = self.hours.entry(hour.node.clone()).or_default();
+        match hours.get_mut(&hour.hour_ms) {
+            Some(existing) => existing.merge(&hour),
+            None => { hours.insert(hour.hour_ms, hour); }
+        }
+    }
+
+    fn fold_oldest(&mut self) -> bool {
         let Some(node) = self.nodes.iter().filter_map(|(n, l)| l.front().map(|r| (r.time_ms, n))).min().map(|(_, n)| n.clone()) else { return false };
         let list = self.nodes.get_mut(&node).expect("listed");
-        list.pop_front();
+        let oldest = list.pop_front().expect("listed");
         if list.is_empty() { self.nodes.remove(&node); }
         self.total -= 1;
+        self.fold(&oldest);
         true
     }
 
+    /// Folds what left the detailed day, drops what left the retention.
     fn expire(&mut self, now: u64) {
-        let cutoff = now.saturating_sub(RETENTION_MS);
-        for list in self.nodes.values_mut() { list.retain(|r| r.time_ms >= cutoff); }
+        let detail = now.saturating_sub(DETAIL_MS);
+        let mut aged = Vec::new();
+        for list in self.nodes.values_mut() {
+            while list.front().is_some_and(|r| r.time_ms < detail) { aged.push(list.pop_front().expect("checked")); }
+        }
         self.nodes.retain(|_, list| !list.is_empty());
         self.total = self.nodes.values().map(VecDeque::len).sum();
+        for record in &aged { self.fold(record); }
+        let kept = now.saturating_sub(RETENTION_MS);
+        for hours in self.hours.values_mut() { hours.retain(|start, _| start + HOUR_MS > kept); }
+        self.hours.retain(|_, hours| !hours.is_empty());
     }
 
     /// Whole lines of `bytes`, parsed into the store; returns how many bytes were whole lines.
@@ -134,8 +205,9 @@ impl Store {
         let Some(end) = bytes.iter().rposition(|b| *b == b'\n') else { return 0 };
         let mut skipped = 0;
         for line in bytes[..end].split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-            match serde_json::from_slice::<Record>(line) {
-                Ok(record) => self.insert(record, now),
+            match serde_json::from_slice::<Line>(line) {
+                Ok(Line::Record(record)) => self.insert(record, now),
+                Ok(Line::Hour(hour)) => self.add_hour(hour, now),
                 Err(_) => skipped += 1,
             }
         }
@@ -150,9 +222,15 @@ enum Job {
     Flush(std::sync::mpsc::SyncSender<()>),
 }
 
-struct Attached {
+struct Writer {
     path: PathBuf,
-    writer: std::sync::mpsc::Sender<Job>,
+    jobs: std::sync::mpsc::Sender<Job>,
+}
+
+/// Where this process has read the file up to.
+#[derive(Default)]
+struct Reader {
+    path: Option<PathBuf>,
     /// The file's inode and how many of its bytes are already in the store.
     inode: u64,
     seen: u64,
@@ -160,8 +238,18 @@ struct Attached {
 
 pub struct History {
     clock: Clock,
-    file: Mutex<Option<Attached>>,
+    /// Held only to clone the sender: `record` never waits behind a reader.
+    writer: Mutex<Option<Writer>>,
+    /// Held for a whole catch-up, by `query` only.
+    reader: Mutex<Reader>,
     store: Mutex<Store>,
+}
+
+/// What `query` gives: the detailed records, oldest first, and the hours before them.
+#[derive(Debug, Default, PartialEq)]
+pub struct Span {
+    pub records: Vec<Record>,
+    pub hours: Vec<Hour>,
 }
 
 impl Default for History {
@@ -177,7 +265,7 @@ pub fn path_for(config: &str) -> Option<PathBuf> {
 
 impl History {
     pub fn new(clock: Clock) -> Self {
-        Self { clock, file: Mutex::default(), store: Mutex::default() }
+        Self { clock, writer: Mutex::default(), reader: Mutex::default(), store: Mutex::default() }
     }
 
     pub fn now_ms(&self) -> u64 { (self.clock)() }
@@ -185,73 +273,91 @@ impl History {
     /// Keeps records in `file` from now on. Reads nothing: the file is read when someone asks.
     /// The same file again changes nothing; another file replaces what is in memory.
     pub fn attach(&self, path: PathBuf) {
-        let mut file = self.file.lock();
-        if file.as_ref().is_some_and(|f| f.path == path) { return; }
-        let (writer, jobs) = std::sync::mpsc::channel();
+        let mut writer = self.writer.lock();
+        if writer.as_ref().is_some_and(|w| w.path == path) { return; }
+        let (jobs, receiver) = std::sync::mpsc::channel();
         let (thread_path, clock) = (path.clone(), self.clock.clone());
-        if let Err(error) = std::thread::Builder::new().name("node-test-history".into()).spawn(move || write_loop(&thread_path, &clock, jobs)) {
+        if let Err(error) = std::thread::Builder::new().name("node-test-history".into()).spawn(move || write_loop(&thread_path, &clock, receiver)) {
             warn!("node test history: no writer thread: {error}");
             return;
         }
-        *file = Some(Attached { path, writer, inode: 0, seen: 0 });
+        *writer = Some(Writer { path: path.clone(), jobs });
+        *self.reader.lock() = Reader { path: Some(path), ..Reader::default() };
         *self.store.lock() = Store::default();
     }
 
-    /// Never waits for the file: the line goes to the writer thread.
+    fn jobs(&self) -> Option<std::sync::mpsc::Sender<Job>> { self.writer.lock().as_ref().map(|w| w.jobs.clone()) }
+
+    /// Never waits for the file or for a reader: the line goes to the writer thread.
     pub fn record(&self, record: Record) {
-        let file = self.file.lock();
-        match file.as_ref() {
-            Some(attached) => match serde_json::to_string(&record) {
-                Ok(line) => { let _ = attached.writer.send(Job::Append(line)); }
+        match self.jobs() {
+            Some(jobs) => match serde_json::to_string(&record) {
+                Ok(line) => { let _ = jobs.send(Job::Append(line)); }
                 Err(error) => warn!("node test history: {error}"),
             },
-            None => { drop(file); self.store.lock().insert(record, self.now_ms()); }
+            None => self.store.lock().insert(record, self.now_ms()),
         }
     }
 
-    /// Records since `since_ms` (inclusive), of `nodes` or of every node, oldest first. Reads the
-    /// file: blocking.
-    pub fn query(&self, nodes: &[String], since_ms: u64) -> Vec<Record> {
+    /// Waits until every record so far is in the file (blocking). A process that exits after
+    /// testing calls it, or its last records may never be written.
+    pub fn flush(&self) {
+        let Some(jobs) = self.jobs() else { return };
+        let (done, wait) = std::sync::mpsc::sync_channel(1);
+        if jobs.send(Job::Flush(done)).is_ok() { let _ = wait.recv(); }
+    }
+
+    /// Records since `since_ms` (inclusive), of `nodes` or of every node, oldest first, and the
+    /// hours before the detailed day. Reads the file: blocking.
+    pub fn query(&self, nodes: &[String], since_ms: u64) -> Span {
         let now = self.now_ms();
         {
-            let mut file = self.file.lock();
-            if let Some(attached) = file.as_mut() {
-                if let Err(error) = attached.catch_up(&mut self.store.lock(), now) { warn!("node test history: {error:#}"); }
+            let mut reader = self.reader.lock();
+            if reader.path.is_some() {
+                self.flush();
+                if let Err(error) = reader.catch_up(&self.store, now) { warn!("node test history: {error:#}"); }
             }
         }
         let mut store = self.store.lock();
         store.expire(now);
-        let mut records: Vec<Record> = store.nodes.iter()
-            .filter(|(node, _)| nodes.is_empty() || nodes.contains(node))
+        let wanted = |node: &String| nodes.is_empty() || nodes.contains(node);
+        let mut records: Vec<Record> = store.nodes.iter().filter(|(node, _)| wanted(node))
             .flat_map(|(_, list)| list.iter().filter(|r| r.time_ms >= since_ms).cloned())
             .collect();
         records.sort_by(|a, b| a.time_ms.cmp(&b.time_ms).then_with(|| a.node.cmp(&b.node)));
-        records
+        let mut hours: Vec<Hour> = store.hours.iter().filter(|(node, _)| wanted(node))
+            .flat_map(|(_, hours)| hours.values().filter(|h| h.hour_ms + HOUR_MS > since_ms).cloned())
+            .collect();
+        hours.sort_by(|a, b| a.hour_ms.cmp(&b.hour_ms).then_with(|| a.node.cmp(&b.node)));
+        Span { records, hours }
     }
 }
 
-impl Attached {
-    /// Waits for this process's own appends, then reads what any process appended since, or the
-    /// whole file again after a rewrite.
-    fn catch_up(&mut self, store: &mut Store, now: u64) -> anyhow::Result<()> {
-        let (done, wait) = std::sync::mpsc::sync_channel(1);
-        if self.writer.send(Job::Flush(done)).is_ok() { let _ = wait.recv(); }
-        let _lock = lock(&self.path, libc::LOCK_SH)?;
-        let mut data = match std::fs::File::open(&self.path) {
+impl Reader {
+    /// Reads what any process appended since, or the whole file again after a rewrite.
+    fn catch_up(&mut self, store: &Mutex<Store>, now: u64) -> anyhow::Result<()> {
+        let path = self.path.clone().expect("attached");
+        let _lock = lock(&path, libc::LOCK_SH)?;
+        let mut data = match std::fs::File::open(&path) {
             Ok(data) => data,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         let meta = data.metadata()?;
-        if meta.ino() != self.inode || meta.len() < self.seen {
-            (self.inode, self.seen) = (meta.ino(), 0);
-            *store = Store::default();
-        }
-        if meta.len() == self.seen { return Ok(()); }
+        let fresh = meta.ino() != self.inode || meta.len() < self.seen;
+        if fresh { (self.inode, self.seen) = (meta.ino(), 0); }
+        if meta.len() == self.seen && !fresh { return Ok(()); }
         data.seek(SeekFrom::Start(self.seen))?;
         let mut bytes = Vec::new();
         data.read_to_end(&mut bytes)?;
-        self.seen += store.load(&bytes, now) as u64;
+        // Parsed outside the store's lock: a record arriving meanwhile is not held up.
+        let mut loaded = Store::default();
+        self.seen += loaded.load(&bytes, now) as u64;
+        let mut store = store.lock();
+        if fresh { *store = loaded; } else {
+            for (_, list) in loaded.nodes { for record in list { store.insert(record, now); } }
+            for (_, hours) in loaded.hours { for (_, hour) in hours { store.add_hour(hour, now); } }
+        }
         Ok(())
     }
 }
@@ -301,9 +407,16 @@ fn rewrite(path: &Path, file: &mut std::fs::File, now: u64) -> anyhow::Result<u6
     file.read_to_end(&mut bytes)?;
     let mut store = Store::default();
     store.load(&bytes, now);
+    store.expire(now);
+    let mut out = Vec::new();
+    let mut hours: Vec<&Hour> = store.hours.values().flat_map(BTreeMap::values).collect();
+    hours.sort_by_key(|h| h.hour_ms);
+    for hour in hours {
+        serde_json::to_writer(&mut out, hour)?;
+        out.push(b'\n');
+    }
     let mut records: Vec<&Record> = store.nodes.values().flatten().collect();
     records.sort_by_key(|r| r.time_ms);
-    let mut out = Vec::new();
     for record in records {
         serde_json::to_writer(&mut out, record)?;
         out.push(b'\n');

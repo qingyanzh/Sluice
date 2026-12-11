@@ -54,6 +54,14 @@ final class NodeQualityTests: XCTestCase {
         XCTAssertEqual(hk.averageMs, 40, "the average is of round trips only")
         ledger.replace("HK", with: Array(records.prefix(1)))
         XCTAssertEqual(ledger.summary("HK", hours: 1, now: now).samples, 1, "a reload replaces, never adds")
+        // Older than a day the core sends hours: they count the same way.
+        let hourMs = UInt64(now.addingTimeInterval(-3 * 86400).timeIntervalSince1970 * 1000) / 3_600_000 * 3_600_000
+        let hour = NodeTestHour(hourMs: hourMs, tests: 12, failures: 3, rttCount: 9, rttTotalMs: 9 * 50)
+        ledger.replace("HK", with: Array(records.prefix(1)), hours: [hour])
+        let week = ledger.summary("HK", hours: 24 * 7, now: now)
+        XCTAssertEqual(week.samples, 13)
+        XCTAssertEqual(week.failures, 3)
+        XCTAssertEqual(week.averageMs, (9 * 50 + 40) / 10)
     }
 
     /// The app's own history (old reading, only changes recorded) is set aside, never merged.
