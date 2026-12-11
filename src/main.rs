@@ -332,7 +332,7 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             router.refresh_network_environment().await;
             let groups: Vec<_> = router.groups().into_iter().map(|g| serde_json::json!({
-                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"parameters":g.parameters,"note":g.note,
+                "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"latency_metric":g.latency_metric.map(|m| m.name()),"parameters":g.parameters,"note":g.note,
                 "options":g.options.into_iter().map(|o| serde_json::json!({"name":o.name,"latency_ms":null})).collect::<Vec<_>>()
             })).collect();
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
@@ -361,30 +361,36 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             let router = Arc::new(router);
             let url = router.test_url(group).to_string();
-            let results = router.check_group_progress(group, 16, |name, result| {
+            let results = router.check_group_progress(group, 16, sluice::stats::node_tests::Source::Cli, |name, result| {
                 outln!("{}", api::group_progress_json(name, result, &url));
                 let _ = std::io::stdout().flush();
             }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             outln!("{}", api::group_complete_json(&router, group, &results));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["probe-group", path, group] => {
             let (_, router) = build(read_config(path)?, path, false).await?;
             reload::restore_selections(&router, path);
             let router = Arc::new(router);
-            let results = router.check_group(group).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
+            let results = router.check_group(group, sluice::stats::node_tests::Source::Cli).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             let selected = router.groups().into_iter().find(|g| g.name == *group).unwrap().selected;
-            outln!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results.into_iter().map(|(name,result)|
-                serde_json::json!({"name":name,"latency_ms":result.latency_ms,"error":result.error})).collect::<Vec<_>>()}));
+            let results: Vec<serde_json::Value> = results.iter().map(|(name, result)| serde_json::from_str(&api::health_result_json(name, result))).collect::<Result<_, _>>()?;
+            outln!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results}));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["probe", path, node, rest @ ..] if rest.len() <= 1 => {
             let (_, router) = build(read_config(path)?, path, false).await?;
             reload::restore_selections(&router, path);
             let url = rest.first().copied().unwrap_or_else(|| router.test_url(node));
-            let result = match router.test_node(node, url, router::PROBE_TIMEOUT).await {
-                Ok(t) => serde_json::json!({"node":node,"outbound":t.outbound,"test_url":url,"ok":true,"connect_ms":t.connect_ms,"latency_ms":t.latency_ms,"status":t.status,"error":null}),
-                Err(e) => serde_json::json!({"node":node,"outbound":router.resolve(node).ok(),"test_url":url,"ok":false,"connect_ms":null,"latency_ms":null,"status":null,"error":format!("{e:#}")}),
-            };
-            outln!("{result}");
+            let result = router.test_node(node, url, router::PROBE_TIMEOUT, sluice::stats::node_tests::Source::Cli).await;
+            outln!("{}", api::node_test_json(&router, node, url, &result));
+            // The records go to the history's writer thread; written before the process exits.
+            let history = router.test_history();
+            tokio::task::spawn_blocking(move || history.flush()).await?;
         }
         ["mitm", "gen-ca"] => mitm::gen_ca(false)?,
         ["mitm", "gen-ca", "--force"] => mitm::gen_ca(true)?,

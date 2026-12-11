@@ -138,28 +138,12 @@ fn k1_five_minute_window_expires_on_read_and_on_record() {
 }
 
 #[test]
-fn k1_latency_thresholds_match_swift_classification() {
-    // SluiceApp/Latency.swift only formats text; MenuKit owns the classification.
+fn k1_quality_bands_are_first_responses_not_the_apps_round_trip_bands() {
+    // The app's classification is of node tests' round trips; these are real connections'
+    // opening times. Each owns its numbers; this keeps either from being "aligned" to the other.
+    assert_eq!((NORMAL_MAX_MS, SLOW_MAX_MS), (300, 500));
     let swift = include_str!("../../apps/macos/Sources/SluiceMenuKit/LatencyClassification.swift");
-    let regex = regex::Regex::new(r"case \.some\((\d+)\.\.<(\d+)\): self = \.(good|ok)").unwrap();
-    let ranges: Vec<_> = regex
-        .captures_iter(swift)
-        .map(|c| {
-            (
-                c[1].parse::<u64>().unwrap(),
-                c[2].parse::<u64>().unwrap(),
-                c[3].to_string(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        ranges,
-        vec![
-            (0, NORMAL_MAX_MS, "good".into()),
-            (NORMAL_MAX_MS, SLOW_MAX_MS, "ok".into())
-        ]
-    );
-    assert!(swift.contains("default: self = .slow"));
+    assert!(swift.contains("case .some(0..<100): self = .good") && swift.contains("case .some(100..<200): self = .ok"));
 }
 
 #[test]

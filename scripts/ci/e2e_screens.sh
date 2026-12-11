@@ -177,7 +177,12 @@ if not report['helperBundled']:
     raise SystemExit('App lookup cannot find its packaged helper')
 if report['pane'] == 'logs' and (not report['eventsConnected'] or not report['coreLogs']):
     raise SystemExit('Logs pane did not receive real core log events')
-expected = {r['node']: r['latency_ms'] if r['ok'] else -1 for r in results}
+# The app shows the round trip; a pass without one is -2 (LatencyValue.noRoundTrip), a failure -1.
+def shown(r):
+    if not r['ok']: return -1
+    if 'rtt_ms' not in r: return r['latency_ms']  # a core before the three readings
+    return r['rtt_ms'] if r['rtt_ms'] is not None else -2
+expected = {r['node']: shown(r) for r in results}
 actual = report['nodeLatencies']
 if any(actual.get(node) != latency for node, latency in expected.items()):
     raise SystemExit(f"Displayed node latencies differ from API: {actual} != {expected}")

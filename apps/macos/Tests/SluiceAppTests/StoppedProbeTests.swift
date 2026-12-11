@@ -16,6 +16,8 @@ final class StoppedProbeTests: XCTestCase {
         server.arguments = ["-u", "-c", """
         import http.server
         class Handler(http.server.BaseHTTPRequestHandler):
+            # Keeps the connection, so a test has its round trip (the latency the app shows).
+            protocol_version='HTTP/1.1'
             def do_HEAD(self):
                 self.send_response(204)
                 self.end_headers()
@@ -91,13 +93,19 @@ final class StoppedProbeTests: XCTestCase {
         counter=pathlib.Path(sys.argv[1])
         release=pathlib.Path(sys.argv[2])
         class Handler(http.server.BaseHTTPRequestHandler):
+            # Keeps the connection, so a test has its round trip (the latency the app shows): a
+            # test's second request on its connection waits as long as its first, and only the
+            # first request of a connection counts as a test.
+            protocol_version='HTTP/1.1'
             count=0
             def do_HEAD(self):
-                Handler.count+=1
-                counter.write_text(str(Handler.count))
-                if Handler.count==2:
-                    while not release.exists(): time.sleep(0.01)
-                time.sleep([0.04,0.20,0.36][min(Handler.count-1,2)])
+                if not hasattr(self,'delay'):
+                    Handler.count+=1
+                    counter.write_text(str(Handler.count))
+                    if Handler.count==2:
+                        while not release.exists(): time.sleep(0.01)
+                    self.delay=[0.04,0.20,0.36][min(Handler.count-1,2)]
+                time.sleep(self.delay)
                 self.send_response(204)
                 self.end_headers()
             def log_message(self,*args): pass

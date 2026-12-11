@@ -284,7 +284,7 @@ struct PublicExitSection: View {
 struct ExitInspector: View {
     @Environment(Core.self) private var core
     @ObservedObject private var guardState = EgressGuardState.shared
-    @ObservedObject private var quality = NodeQualityHistory.shared
+    @ObservedObject private var quality = NodeTestHistory.shared
     @State private var lookups = ExitLookups.shared
     @State private var groupRules: [RuleRow] = []
     /// A hand-added node (the profile's [Proxy] or the node library), from Core's one lookup.
@@ -314,7 +314,10 @@ struct ExitInspector: View {
         header(mine)
         if isFolded { foldedSection(mine) } else { exitAddresses }
         if let guarded { guardSection(guarded) }
-        if isNode { nodeSection }
+        if isNode {
+            nodeSection
+                .task(id: "\(exit.node)\u{1F}\(core.latencyRevision)\u{1F}\(core.state == .running)") { await quality.load(exit.node, core: core) }
+        }
         if let policy { groupSection(policy) }
         if isNode, let node, let subscription = core.subscriptions.first(where: { $0.group == node.source }) {
             Section(String(format: L("来源订阅 %@"), subscriptionShortLabel(subscription.group))) { GlanceSubscription(status: subscription, titled: false) }
@@ -573,7 +576,8 @@ struct GuardEntryRows: View {
     }
 }
 
-/// A node's last test: its connect and response times, or why it failed.
+/// A node's last test: the time until the node took the request and until the first response
+/// (the latency shown beside it is the round trip), or why it failed.
 struct NodeTestRow: View {
     let test: NodeTestResult
     var body: some View {
@@ -583,8 +587,8 @@ struct NodeTestRow: View {
                 Text(verbatim: CoreErrorSummary.text(error)).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
                     .help(readableNodeReferences(in: error))
             } else {
-                let connect = test.connectMs.map { String(format: L("连接 %@"), DisplayFormat.latency(milliseconds: Int(clamping: $0))) }
-                let response = test.latencyMs.map { String(format: L("响应 %@"), DisplayFormat.latency(milliseconds: $0)) }
+                let connect = test.connectMs.map { String(format: L("建连 %@"), DisplayFormat.latency(milliseconds: Int(clamping: $0))) }
+                let response = (test.firstResponseMs ?? test.latencyMs).map { String(format: L("首次响应 %@"), DisplayFormat.latency(milliseconds: $0)) }
                 Text(verbatim: [connect, response].compactMap { $0 }.joined(separator: " · ")).monospacedDigit()
             }
         }

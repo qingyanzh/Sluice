@@ -55,6 +55,7 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
   - 只改虚拟机网络服务的 DNS 时才复位（DNS 一变就是新网络、新代次，会多出“网络已变化”）。
 - 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面卡片）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
 - 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
+- 延迟读数（2026-12-11）：`~/verdict/latency.sh start zh|en light|dark nodes|policy` 起本地节点（`latency.py`：三档往返延迟约 30/140/260 ms、一个通过但关闭连接的“没有往返延迟”、一个拒绝连接），并经 API 先做几轮测试（含 `日本 01` 一段失败），再用 `app.sh shot` 截图。虚拟机无外网，读数是本地夹具，不代表真实节点的分布。
 - `-SluiceE2ECards 1` 会把卡片开关、位置写进测试包自己的偏好域，只在测试虚拟机里用。
 - 做不到：真外网（“正常”是本地拒绝模拟的）；Wi-Fi 换网与休眠唤醒；系统代理与增强模式下的同一组状态（附着模式不接管）。
 

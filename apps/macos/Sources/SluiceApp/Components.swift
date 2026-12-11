@@ -232,7 +232,7 @@ struct AnyButtonStyle: ButtonStyle {
 func latencyStyle(_ latency: Int?) -> (String, Color) {
     let color: Color
     switch LatencyClassification(milliseconds: latency) {
-    case .untested: color = DS.ink3
+    case .untested, .noRoundTrip: color = DS.ink3
     case .good: color = Verdict.ok.color
     case .ok: color = Verdict.attention.color
     case .slow, .timeout: color = Verdict.problem.color
@@ -249,14 +249,15 @@ struct LatencyBadge: View {
     var compact = false
     var body: some View {
         let (text, color) = latencyStyle(latency)
-        let untested = latency == nil
+        // No figure: not tested, or passed without a round trip (no dot, 6.4).
+        let untested = latency == nil || LatencyClassification(milliseconds: latency) == .noRoundTrip
         HStack(spacing: 4) {
             if !untested { Circle().fill(color).frame(width: 5, height: 5) }
             if !(compact && untested) {
                 // The dot carries the state; the figure stays in text colour so a long list of
                 // ordinary latencies reads calm. Only a failure turns the words red.
                 Text(untested ? "—" : text).font(DS.footnote.monospacedDigit())
-                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : (latency ?? 0) < 0 ? Verdict.problem.color : DS.ink2)
+                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : LatencyClassification(milliseconds: latency) == .timeout ? Verdict.problem.color : DS.ink2)
                     .liveFigure(Double(latency ?? -1))
             }
         }

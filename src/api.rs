@@ -47,6 +47,7 @@
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
+//!   GET  /v1/nodes/history                  every node test the core ran or recorded (`since=`, `node=`)
 //!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems,
 //!                                           policies (selections, latencies, mode or global exit changed; read them again)
 //!                                           connectivity ({state: unknown|offline|connected|online, generation, path}; `netstate`,
@@ -99,17 +100,50 @@
 //! verdict is omitted below ten eligible samples, or when normal cannot be established
 //! without timing. Group aliases follow the current leaf; load-balance has no single leaf.
 //!
-//! `/v1/policies/<group>/test` answers `{"tested","selected","results":[{name,latency_ms,error}]}`,
-//! `latency_ms` is null and `error` contains the full error chain for a failed option;
-//! `error` is null on success. Policy options also expose the last `error`.
+//! Node tests (`Router::test_node`) give three readings, in ms, the same for every entry point:
+//! `connect_ms` until the node takes the request (DNS, TCP, the handshake with the node; never the
+//! target's TLS; whether the node's own connection to the target is in it depends on the protocol,
+//! so it is shown but never used to choose), `first_response_ms` until the first response's status
+//! line (with the target's TLS and one request), and `rtt_ms`, a second request on the same
+//! connection from sending to its status line. `rtt_ms` is null with `rtt_unavailable` (why)
+//! when the connection could not be reused: the server closed it or said `Connection: close`,
+//! answered HTTP/1.0 without keep-alive, sent more than a HEAD response, refused the second
+//! request, or the rest of the first response and the second one took longer than twice the
+//! first response (at least 500 ms, within the test's timeout). `ok` is false and all three null
+//! when the test failed or timed out; that rests on the first request alone, as before. `latency_ms` is the former
+//! name of `first_response_ms`, unchanged in meaning (-1 for a failure in `/v1/policies`), kept
+//! until the app and scripts read the new fields; new clients use the three readings.
+//!
+//! `/v1/policies/<group>/test` answers `{"tested","selected","test_url","results":[{name,ok,
+//! connect_ms,first_response_ms,rtt_ms,rtt_unavailable,latency_ms,error}]}`; `error` contains the
+//! full error chain for a failed option and is null on success. `/v1/policies` options carry the
+//! same fields for the last result (`ok` null and readings null when never tested) and each group
+//! its `latency_metric` (url-test: `rtt` or `first-response`, the reading it compares and its
+//! `tolerance` is in; null for other types).
 //! `?stream=1` returns NDJSON: `kind=result` frames in completion order, followed
 //! by one `kind=complete` frame with the ordered results and final selection.
 //! Manual streamed checks use at most 16 workers; regular health checks use four.
-//! `/v1/nodes/<name>/test` takes `url=` (http://,
-//! default the group default test URL) and `timeout=` (ms, default 10000) and answers
-//! `{"node","outbound","ok","connect_ms","latency_ms","status","error"}`: `connect_ms` is
-//! the time to open a stream through the node (TCP connect plus its handshake), `latency_ms`
-//! until the HTTP status line came back.
+//! `/v1/nodes/<name>/test` takes `url=` (http:// or https://, default the group default test
+//! URL) and `timeout=` (ms, default 10000; both requests fit in it) and answers
+//! `{"node","outbound","test_url","ok","connect_ms","first_response_ms","rtt_ms","rtt_unavailable",
+//! "latency_ms","status","error"}`. Both test endpoints take `source=manual` when a person asked
+//! (the app's test buttons) and `source=background` for the app's periodic tests; otherwise the
+//! test is recorded as `api`.
+//!
+//! `/v1/nodes/history` is `{"retention_ms","detail_ms","per_node_limit","total_limit","records":[{time_ms,
+//! node,identity,source,test_url,outbound,ok,connect_ms,first_response_ms,rtt_ms,rtt_unavailable,error}],
+//! "hours":[{hour_ms,node,tests,failures,rtt_count,rtt_total_ms}]}`, each oldest first: one record per
+//! test over the last day (`detail_ms`), failures and equal readings included, `source` one of
+//! `manual`, `background`, `script`, `api`, `cli`; before that, one hour per node and hour with its
+//! tests, failures and round trips (count and sum), back to 14 days. `since=` (Unix ms) and
+//! repeated `node=` narrow both. `identity` (protocol|server|port, null for groups and built-ins)
+//! tells apart different nodes of one name in different profiles; `test_url` is the site actually
+//! tested. At most 2048 records per node and 200000 in all are kept test by test; past that the
+//! oldest fold into hours early. Kept in `node-tests.jsonl` beside the profiles, so the CLI's tests
+//! and those before a restart are there too (`stats::node_tests`). The app's own history from before
+//! this (`node-quality.json`, recorded only when a displayed value changed, the old reading) is not
+//! merged into it: the app that reads this renames that file `node-quality.legacy.json`, shows
+//! nothing from it, and the release after deletes it.
 //!
 //! `/v1/events` sends `event: <kind>` / `data: <json>` frames: `traffic` once a second (a
 //! history sample plus `total_up`, `total_down`, `active`), `conn_open`/`conn_close` with a
@@ -213,12 +247,45 @@ fn app_totals_json() -> String {
     format!("[{}]", items.join(","))
 }
 
-fn health_result_json(name: &str, result: &crate::router::HealthCheck) -> String {
-    format!("{{\"name\":{},\"latency_ms\":{},\"error\":{}}}", json_str(name), latency_json(result.latency_ms), json_opt(result.error.as_deref()))
+/// The readings of a test as JSON fields, all null for a failed test. `latency_ms` is the old
+/// name of `first_response_ms`, kept for clients written before the three readings.
+fn readings_fields(readings: Option<&crate::router::Readings>) -> String {
+    let ms = |v: Option<u64>| v.map_or("null".to_string(), |ms| ms.to_string());
+    format!("\"ok\":{},\"connect_ms\":{},\"first_response_ms\":{},\"rtt_ms\":{},\"rtt_unavailable\":{},\"latency_ms\":{}",
+        readings.is_some(), ms(readings.map(|r| r.connect_ms)), ms(readings.map(|r| r.first_response_ms)),
+        ms(readings.and_then(|r| r.rtt_ms)), json_opt(readings.and_then(|r| r.rtt_unavailable.as_deref())),
+        ms(readings.map(|r| r.first_response_ms)))
 }
 
-fn latency_json(l: Option<u64>) -> String {
-    l.map_or("null".to_string(), |ms| ms.to_string())
+pub fn health_result_json(name: &str, result: &crate::router::HealthCheck) -> String {
+    format!("{{\"name\":{},{},\"error\":{}}}", json_str(name), readings_fields(result.readings.as_ref()), json_opt(result.error.as_deref()))
+}
+
+/// One node test as `/v1/nodes/<name>/test` and `sluice probe` give it.
+pub fn node_test_json(router: &crate::router::Router, node: &str, url: &str, result: &Result<crate::router::NodeTest>) -> String {
+    match result {
+        Ok(t) => format!("{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":{},\"error\":null}}",
+            json_str(node), json_str(&t.outbound), json_str(url), readings_fields(Some(&t.readings)), t.status),
+        Err(e) => format!("{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":null,\"error\":{}}}",
+            json_str(node), json_opt(router.resolve(node).ok().as_deref()), json_str(url), readings_fields(None), json_str(&format!("{e:#}"))),
+    }
+}
+
+/// Who asked for a test, from `source=` (`manual` when a person asked in the app; anything else is `api`).
+fn test_source(query: &str) -> crate::stats::node_tests::Source {
+    crate::stats::node_tests::Source::parse_api(query_param(query, "source").as_deref())
+}
+
+/// `/v1/nodes/history`: every recorded test since `since=` (Unix ms), of each `node=` given or of
+/// all nodes. Reading the file blocks, so it runs off the async workers.
+async fn node_history_json(router: &crate::router::Router, query: &str) -> Result<String> {
+    use crate::stats::node_tests::{DETAIL_MS, PER_NODE_LIMIT, RETENTION_MS, TOTAL_LIMIT};
+    let nodes: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "node").map(|(_, v)| percent_decode(v)).collect();
+    let since = query_param(query, "since").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let history = router.test_history();
+    let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
+    Ok(serde_json::json!({"retention_ms": RETENTION_MS, "detail_ms": DETAIL_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT,
+        "records": span.records, "hours": span.hours}).to_string())
 }
 
 pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, url: &str) -> String {
@@ -233,14 +300,14 @@ pub fn group_complete_json(router: &crate::router::Router, group: &str, results:
 }
 
 /// NDJSON is flushed as options finish; disconnecting drops the probe worker pool.
-async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, router: Arc<crate::router::Router>, group: &str) -> Result<()> {
+async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, router: Arc<crate::router::Router>, group: &str, source: crate::stats::node_tests::Source) -> Result<()> {
     if !router.groups().iter().any(|g| g.name == group) {
         sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
     }
     sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let check = router.check_group_progress(group, 16, move |name, result| { let _ = tx.send((name.to_string(), result.clone())); });
+    let check = router.check_group_progress(group, 16, source, move |name, result| { let _ = tx.send((name.to_string(), result.clone())); });
     tokio::pin!(check);
     let results = loop {
         tokio::select! {
@@ -483,7 +550,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     if method == "POST" && path.starts_with("/v1/policies/") && path.ends_with("/test")
         && path.len() >= "/v1/policies//test".len() && query_param(query, "stream").as_deref() == Some("1") {
         let group = percent_decode(&path["/v1/policies/".len()..path.len() - "/test".len()]);
-        return group_test_stream(sock, router, &group).await;
+        return group_test_stream(sock, router, &group, test_source(query)).await;
     }
 
     let (status, body) = match (method, path) {
@@ -664,20 +731,24 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                         .options
                         .iter()
                         .map(|o| {
-                            let latency = match o.latency {
-                                None => "null".to_string(),
-                                Some(None) => "-1".to_string(),
-                                Some(Some(ms)) => ms.to_string(),
+                            // Untested: no readings and `latency_ms` null; failed: `latency_ms` -1 (as before).
+                            let readings = o.result.as_ref().and_then(|r| r.readings.as_ref());
+                            let fields = readings_fields(readings);
+                            let fields = match &o.result {
+                                Some(r) if r.readings.is_none() => fields.replace("\"latency_ms\":null", "\"latency_ms\":-1"),
+                                None => fields.replace("\"ok\":false", "\"ok\":null"),
+                                _ => fields,
                             };
-                            format!("{{\"name\":{},\"latency_ms\":{latency},\"error\":{}}}", json_str(&o.name), json_opt(o.error.as_deref()))
+                            format!("{{\"name\":{},{fields},\"error\":{}}}", json_str(&o.name), json_opt(o.result.as_ref().and_then(|r| r.error.as_deref())))
                         })
                         .collect();
                     format!(
-                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"parameters\":{},{}\"options\":[{}]}}",
+                        "{{\"group\":{},\"type\":\"{}\",\"selected\":{},\"url\":{},\"interval\":{},\"tolerance\":{},\"latency_metric\":{},\"parameters\":{},{}\"options\":[{}]}}",
                         json_str(&g.name),
                         g.kind,
                         json_str(&g.selected),
                         json_str(&g.url), g.interval, g.tolerance.map_or("null".into(), |v| v.to_string()),
+                        json_opt(g.latency_metric.map(|m| m.name())),
                         serde_json::to_string(&g.parameters).unwrap(),
                         g.note.map_or(String::new(), |note| format!("\"note\":{},", json_str(note))),
                         opts.join(",")
@@ -688,7 +759,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         }
         ("POST", p) if p.starts_with("/v1/policies/") && p.ends_with("/test") && p.len() >= "/v1/policies//test".len() => {
             let group = percent_decode(&p["/v1/policies/".len()..p.len() - "/test".len()]);
-            match router.check_group(&group).await {
+            match router.check_group(&group, test_source(query)).await {
                 Some(results) => {
                     let items: Vec<String> = results
                         .iter()
@@ -709,36 +780,16 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 None => ("404 Not Found", format!("{{\"error\":{}}}", json_str(&format!("no such group {group:?}")))),
             }
         }
+        ("GET", "/v1/nodes/history") => ("200 OK", node_history_json(&router, query).await?),
         ("POST", p) if p.starts_with("/v1/nodes/") && p.ends_with("/test") && p.len() > "/v1/nodes//test".len() => {
             let node = percent_decode(&p["/v1/nodes/".len()..p.len() - "/test".len()]);
             let url = query_param(query, "url").unwrap_or_else(|| router.test_url(&node).to_string());
             let ms = query_param(query, "timeout").and_then(|t| t.parse().ok()).unwrap_or(crate::router::PROBE_TIMEOUT.as_millis() as u64).clamp(100, 60_000);
-            match router.test_node(&node, &url, std::time::Duration::from_millis(ms)).await {
-                Ok(t) => (
-                    "200 OK",
-                    format!(
-                        "{{\"node\":{},\"outbound\":{},\"test_url\":{},\"ok\":true,\"connect_ms\":{},\"latency_ms\":{},\"status\":{},\"error\":null}}",
-                        json_str(&node),
-                        json_str(&t.outbound),
-                        json_str(&url),
-                        t.connect_ms,
-                        t.latency_ms,
-                        t.status
-                    ),
-                ),
+            match router.test_node(&node, &url, std::time::Duration::from_millis(ms), test_source(query)).await {
                 Err(e) if e.to_string().starts_with("no such node") => {
                     ("404 Not Found", format!("{{\"error\":{}}}", json_str(&e.to_string())))
                 }
-                Err(e) => (
-                    "200 OK",
-                    format!(
-                        "{{\"node\":{},\"outbound\":{},\"test_url\":{},\"ok\":false,\"connect_ms\":null,\"latency_ms\":null,\"status\":null,\"error\":{}}}",
-                        json_str(&node),
-                        json_opt(router.resolve(&node).ok().as_deref()),
-                        json_str(&url),
-                        json_str(&format!("{e:#}"))
-                    ),
-                ),
+                result => ("200 OK", node_test_json(&router, &node, &url, &result)),
             }
         }
         ("POST" | "PUT", p) if p.starts_with("/v1/policies/") => {
@@ -1117,13 +1168,16 @@ mod tests {
     async fn policy_test_results_include_errors() {
         let cfg = crate::config::Config::parse("[Proxy Group]\nG = select, REJECT\n[Rule]\nFINAL,G\n").unwrap();
         let router = Arc::new(crate::router::Router::new(&cfg).unwrap());
-        let results = router.check_group("G").await.unwrap();
+        let results = router.check_group("G", crate::stats::node_tests::Source::Api).await.unwrap();
         let body: serde_json::Value = serde_json::from_str(&health_result_json(&results[0].0, &results[0].1)).unwrap();
-        assert_eq!(body, serde_json::json!({"name":"REJECT", "latency_ms":null, "error":"rejected"}));
-        let success = crate::router::HealthCheck { latency_ms: Some(3), error: None };
+        assert_eq!(body, serde_json::json!({"name":"REJECT", "ok":false, "connect_ms":null, "first_response_ms":null, "rtt_ms":null,
+            "rtt_unavailable":null, "latency_ms":null, "error":"rejected"}));
+        let readings = crate::router::Readings { connect_ms: 1, first_response_ms: 3, rtt_ms: None, rtt_unavailable: Some("closed".into()) };
+        let success = crate::router::HealthCheck { readings: Some(readings), error: None };
         let body: serde_json::Value = serde_json::from_str(&health_result_json("healthy", &success)).unwrap();
-        assert_eq!(body, serde_json::json!({"name":"healthy", "latency_ms":3, "error":null}));
-        let failure = crate::router::HealthCheck { latency_ms: None, error: Some("TLS: \"bad signature\"\n雪".into()) };
+        assert_eq!(body, serde_json::json!({"name":"healthy", "ok":true, "connect_ms":1, "first_response_ms":3, "rtt_ms":null,
+            "rtt_unavailable":"closed", "latency_ms":3, "error":null}));
+        let failure = crate::router::HealthCheck { readings: None, error: Some("TLS: \"bad signature\"\n雪".into()) };
         let body: serde_json::Value = serde_json::from_str(&health_result_json("failed", &failure)).unwrap();
         assert_eq!(body["error"], "TLS: \"bad signature\"\n雪");
     }
@@ -1165,6 +1219,38 @@ mod tests {
         assert_eq!(frames[0]["name"], "DIRECT");
         assert_eq!(frames[1]["kind"], "complete"); assert_eq!(frames[1]["results"].as_array().unwrap().len(), 2);
         responder.await.unwrap(); server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn node_history_lists_every_test_with_who_asked() {
+        let cfg = crate::config::Config::parse("[Proxy Group]\nG = select, REJECT\n[Rule]\nFINAL,G\n").unwrap();
+        let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
+        let ask = |request: &'static str| {
+            let reloader = reloader.clone();
+            async move {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader, Arc::new("t".into())).await.unwrap(); });
+                let mut client = TcpStream::connect(address).await.unwrap();
+                client.write_all(format!("{request} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer t\r\n\r\n").as_bytes()).await.unwrap();
+                let mut response = String::new();
+                client.read_to_string(&mut response).await.unwrap();
+                server.await.unwrap();
+                serde_json::from_str::<serde_json::Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+            }
+        };
+        let test = ask("POST /v1/nodes/REJECT/test?source=manual").await;
+        assert_eq!((test["ok"].clone(), test["rtt_ms"].clone(), test["first_response_ms"].clone()), (false.into(), serde_json::Value::Null, serde_json::Value::Null));
+        ask("POST /v1/policies/G/test").await;
+        let policies = ask("GET /v1/policies").await;
+        assert_eq!(policies[0]["options"][0]["latency_ms"], -1, "a failure keeps its old -1");
+        assert_eq!(policies[0]["latency_metric"], serde_json::Value::Null);
+        let history = ask("GET /v1/nodes/history?node=REJECT").await;
+        let records = history["records"].as_array().unwrap();
+        assert_eq!(records.iter().map(|r| r["source"].as_str().unwrap()).collect::<Vec<_>>(), ["manual", "api"]);
+        assert!(records.iter().all(|r| r["ok"] == false && r["error"].as_str().is_some_and(|e| e.contains("rejected"))));
+        assert_eq!(history["retention_ms"], crate::stats::node_tests::RETENTION_MS);
+        assert!(ask("GET /v1/nodes/history?node=other").await["records"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]

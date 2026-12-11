@@ -1,4 +1,5 @@
 import Foundation
+import SluiceMenuKit
 import SluiceHelperShared
 
 struct SubscriptionNode: Decodable, Identifiable, Hashable {
@@ -268,13 +269,42 @@ func subscriptionNodeReference(source: String, name: String) -> String {
 
 struct GroupOption: Decodable, Hashable {
     let name: String
-    /// nil: not tested yet; -1: last health check failed.
+    /// The latency the app shows, the round trip (`LatencyValue`): nil not tested yet, -1 the last
+    /// test failed, -2 passed without a round trip.
     let latencyMs: Int?
     var error: String? = nil
+    /// The test's other readings and why it has no round trip (cores since 2026-12-11).
+    var connectMs: Int? = nil
+    var firstResponseMs: Int? = nil
+    var rttUnavailable: String? = nil
+
+    init(name: String, latencyMs: Int?, error: String? = nil, connectMs: Int? = nil, firstResponseMs: Int? = nil, rttUnavailable: String? = nil) {
+        self.name = name; self.latencyMs = latencyMs; self.error = error
+        self.connectMs = connectMs; self.firstResponseMs = firstResponseMs; self.rttUnavailable = rttUnavailable
+    }
 
     enum CodingKeys: String, CodingKey {
-        case name, error
-        case latencyMs = "latency_ms"
+        case name, error, ok
+        case latencyMs = "latency_ms", connectMs = "connect_ms", firstResponseMs = "first_response_ms"
+        case rttMs = "rtt_ms", rttUnavailable = "rtt_unavailable"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        connectMs = try c.decodeIfPresent(Int.self, forKey: .connectMs)
+        firstResponseMs = try c.decodeIfPresent(Int.self, forKey: .firstResponseMs)
+        rttUnavailable = try c.decodeIfPresent(String.self, forKey: .rttUnavailable)
+        let legacy = try c.decodeIfPresent(Int.self, forKey: .latencyMs)
+        if c.contains(.rttMs) {
+            // `ok`: null never tested, false failed, true passed (with or without a round trip).
+            latencyMs = NodeTestResult.shown(ok: try c.decodeIfPresent(Bool.self, forKey: .ok) ?? (legacy.map { $0 >= 0 }),
+                                             rtt: try c.decodeIfPresent(Int.self, forKey: .rttMs))
+        } else {
+            // A core from before the three readings: its one figure was the first response.
+            latencyMs = legacy
+        }
     }
 }
 
@@ -286,10 +316,18 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
     var url: String? = nil
     var interval: UInt64? = nil
     var tolerance: UInt64? = nil
+    /// The reading a url-test group compares, `rtt` or `first-response`, as the core applies it
+    /// (defaults included); nil for other types and older cores.
+    var latencyMetric: String? = nil
     /// Ordered strategy-specific parameters; optional for older cores.
     var parameters: [String]? = nil
     /// Why the core changed the group while loading (`regions-unavailable`); newer cores only.
     var note: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case group, type, selected, options, url, interval, tolerance, parameters, note
+        case latencyMetric = "latency_metric"
+    }
 
     var id: String { group }
 
@@ -651,13 +689,13 @@ struct APIClient {
     }
 
     func test(group: String, optionCount: Int = 1) async throws -> GroupTestResult {
-        try JSONDecoder().decode(GroupTestResult.self, from: await request("POST", "/v1/policies/\(Self.escape(group))/test",
+        try JSONDecoder().decode(GroupTestResult.self, from: await request("POST", "/v1/policies/\(Self.escape(group))/test?source=manual",
                                                                          timeout: Self.groupTestTimeout(optionCount: optionCount)))
     }
 
     func testGroupStream(_ group: String, optionCount: Int,
                          receive: @escaping @Sendable (GroupTestEvent) async throws -> Void) async throws -> GroupTestResult {
-        var req = URLRequest(url: url("/v1/policies/\(Self.escape(group))/test?stream=1"),
+        var req = URLRequest(url: url("/v1/policies/\(Self.escape(group))/test?stream=1&source=manual"),
                              // A pre-streaming core can still be running after an
                              // app update; allow its four-worker JSON response too.
                              timeoutInterval: Self.groupTestTimeout(optionCount: optionCount))
@@ -698,9 +736,30 @@ struct APIClient {
         throw APIError(message: "延迟测试未完成，请重试")
     }
 
-    func test(node: String, url: String? = nil) async throws -> NodeTestResult {
-        let query = url.map { "?url=" + Self.escape($0) } ?? ""
+    /// Who asked for a test, for the core's record of it (`/v1/nodes/history`): a person, or the
+    /// app's own periodic test.
+    enum TestSource: String, Sendable { case manual, background }
+
+    func test(node: String, url: String? = nil, source: TestSource = .manual) async throws -> NodeTestResult {
+        let query = "?source=\(source.rawValue)" + (url.map { "&url=" + Self.escape($0) } ?? "")
         return try JSONDecoder().decode(NodeTestResult.self, from: await request("POST", "/v1/nodes/\(Self.escape(node))/test" + query, using: probeSession))
+    }
+
+    /// The core's record of `node`'s tests since `sinceMs` (Unix ms): the last day test by test,
+    /// before that by the hour.
+    struct NodeHistorySpan: Decodable {
+        let records: [NodeTestRecord]
+        var hours: [NodeTestHour] = []
+        enum CodingKeys: String, CodingKey { case records, hours }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            records = try c.decode([NodeTestRecord].self, forKey: .records)
+            hours = try c.decodeIfPresent([NodeTestHour].self, forKey: .hours) ?? []
+        }
+    }
+
+    func nodeHistory(node: String, sinceMs: UInt64) async throws -> NodeHistorySpan {
+        try JSONDecoder().decode(NodeHistorySpan.self, from: await request("GET", "/v1/nodes/history?node=\(Self.escape(node))&since=\(sinceMs)"))
     }
 
     func activeConnections() async throws -> [ActiveConnection] {

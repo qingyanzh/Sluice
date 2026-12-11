@@ -130,7 +130,9 @@ fn identity_path(path: &str) -> std::path::PathBuf {
     name.into()
 }
 
+/// The profile's saved state: its selections, and where its node tests are recorded.
 pub fn restore_selections(router: &Router, config: &str) {
+    router.attach_test_history(config);
     let path = selection_path(config);
     let identities: std::collections::BTreeMap<String, String> = std::fs::read(identity_path(config)).ok()
         .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();

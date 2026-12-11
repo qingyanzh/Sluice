@@ -12,6 +12,9 @@ struct LatencyReading: Equatable {
         /// Measured and not normal: the text carries the word, coloured by the verdict.
         case judged(Verdict)
         case none
+        /// The test passed but there is no round trip to show (the test site closed the
+        /// connection): "—", in secondary ink, no dot; the inspector's 原因 row says why.
+        case noRoundTrip
         case testing
     }
 
@@ -30,6 +33,7 @@ struct LatencyReading: Equatable {
     init(milliseconds: Int?, testing: Bool = false, inTable: Bool = false) {
         if testing && milliseconds == nil { text = L("正在测试…"); state = .testing; return }
         refreshing = testing
+        if LatencyClassification(milliseconds: milliseconds) == .noRoundTrip { text = DisplayFormat.none; state = .noRoundTrip; return }
         guard let judged = Verdict.latency(milliseconds) else { text = DisplayFormat.none; state = .none; return }
         if judged.verdict == .ok { text = DisplayFormat.latency(milliseconds: milliseconds); state = .normal; return }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
@@ -47,7 +51,7 @@ struct LatencyReading: Equatable {
         case .normal: DS.ink
         case .judged(let verdict): verdict.color
         case .none: DS.ink3
-        case .testing: DS.ink2
+        case .noRoundTrip, .testing: DS.ink2
         }
     }
 }
@@ -70,13 +74,13 @@ struct LatencyCell: View {
         let verdict: Verdict? = switch reading.state {
         case .normal: .ok
         case .judged(let verdict): verdict
-        case .none, .testing: nil
+        case .none, .noRoundTrip, .testing: nil
         }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
         HStack(spacing: 4) {
             if let verdict { Circle().fill(verdict.color).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
-                .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing ? DS.ink2 : DS.ink3)
+                .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.ink3)
         }
         .latencyRefreshing(reading)
         .animation(.easeOut(duration: 0.2), value: testing)
@@ -87,6 +91,7 @@ struct LatencyCell: View {
 
     /// "—" says why it has no figure: the core is not running (or starting), else not tested yet.
     static func help(_ reading: LatencyReading, absence: String?) -> String {
+        if reading.state == .noRoundTrip { return L("测试通过，但测试地址不保持连接，没有往返延迟") }
         guard reading.state == .none else { return reading.spoken }
         if let absence { return String(format: L("%@，暂无延迟读数"), absence) }
         return L("尚未测试延迟")
