@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import XCTest
 @testable import SluiceApp
 
@@ -37,5 +38,18 @@ final class NodeVerdictsTests: XCTestCase {
         }
         XCTAssertEqual(rows.sorted(using: NodeSort.comparators("latency")).map(\.latency), [40, 300, nil, -1])
         XCTAssertEqual(NodeSort.menuChoice("latency-desc"), "", "a descending header sort is not one of the menu's three")
+    }
+
+    /// A pass without a round trip answers: the source's "N / M 可用" and the status line count it
+    /// alike (the source row once counted only figures, 3 / 5 beside a status line of 4), and it
+    /// sorts after the figures, before the untested.
+    func testAPassWithoutARoundTripCountsAsAvailableEverywhere() {
+        let rows = [34, LatencyValue.noRoundTrip, -1, nil, 266].enumerated().map { index, ms in
+            NodeRow(record: NodeRecord(line: "N\(index) = trojan, h, 443, password=x", id: "\(index)", section: "Proxy"), latency: ms, testing: false, region: "")
+        }
+        let section = NodeTableSection(id: "proxy", title: "仅此配置", rows: rows)
+        XCTAssertEqual(NodeSourceAvailability.text(section), "3 / 5 可用")
+        XCTAssertEqual(NodeVerdicts(rows.map(\.latency)).available, 3)
+        XCTAssertEqual(rows.sorted(using: NodeSort.comparators("latency")).map(\.latency), [34, 266, LatencyValue.noRoundTrip, nil, -1])
     }
 }
