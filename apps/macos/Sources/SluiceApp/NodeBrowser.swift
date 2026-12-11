@@ -786,7 +786,9 @@ struct NodesView: View {
         case .subscription(let name):
             return [NodeTableSection(id: "sub:" + name, title: name, subscription: name, status: status(name), rows: rows)]
         case .all, .subscriptions:
-            var order = filtered ? [] : subscriptionNames
+            // Every subscription, also one with no node (a failed or filtered-out one must show):
+            // the node library's and the profile's own, as the core reports them.
+            var order = filtered ? [] : subscriptionNames + core.subscriptions.map(\.group).filter { !subscriptionNames.contains($0) }
             var bySource: [String: [NodeRow]] = [:]
             for row in rows where !row.record.canDelete {
                 let source = row.record.source ?? ""

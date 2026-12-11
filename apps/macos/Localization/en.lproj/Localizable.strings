@@ -4127,3 +4127,4 @@
 "经过「%@」时%@" = "At %@: %@";
 "代理认证未通过" = "Proxy authentication failed";
 "测试未完成" = "Test did not complete";
+"更新未完成" = "Update did not complete";
