@@ -186,7 +186,7 @@ struct PolicyView: View {
             core.requestedPageAction = nil
             edit(nil)
         }
-        // A node inspector's "用在" link: the group selected here.
+        // A node inspector's 所属策略组 link: the group selected here.
         .onChange(of: core.requestedPolicyGroup, initial: true) { _, name in
             guard let name else { return }
             core.requestedPolicyGroup = nil

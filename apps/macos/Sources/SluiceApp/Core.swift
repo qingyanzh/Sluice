@@ -537,7 +537,7 @@ final class Core {
     var requestedPageAction: PageAction?
     /// A notice's “编辑策略组”: the policy page opens this group's editor, not just the page.
     var requestedGroupEdit: String?
-    /// A policy group to select on the policy page (a node inspector's "用在" link).
+    /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
     var requestedPolicyGroup: String?
     /// A notice's “编辑节点范围”: the nodes page opens the active profile's node scope sheet.
     var requestedNodeScope = false
