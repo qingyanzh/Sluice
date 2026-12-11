@@ -2742,9 +2742,9 @@
         [
           "callback",
           "matches",
-          "DispatchQueue.main.async { currentWidth = width; measuredWidths = true; refit() }",
+          "DispatchQueue.main.async { currentWidth = width; refit() }",
           1,
-          "f7fab9e46ec498494e725076c5ce7f94485e2a7aaaa1990897e745c5398c9250"
+          "5e1e924db5e4033fdf6671e946b425b611efcbe87b6f77e1504d22d3fa33d851"
         ],
         [
           "callback",

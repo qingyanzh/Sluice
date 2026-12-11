@@ -48,6 +48,8 @@ final class SpecChecklistLintTests: XCTestCase {
             for match in member.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text),
                       let symbol = Range(match.range(at: match.range(at: 1).location != NSNotFound ? 1 : 2), in: text) else { continue }
+                // `body` is each view type's own, followed through the type.
+                guard text[symbol] != "body" else { continue }
                 members[name, default: [:]][String(text[symbol])] = SpecLint.braced(text, from: text.index(before: range.upperBound))
             }
         }
@@ -118,9 +120,8 @@ final class SpecChecklistLintTests: XCTestCase {
 
     /// Views that still present more than one `.sheet(item:)`, with when they go.
     private static let severalSheets: [String: String] = [
-        // The nodes page and its subscriptions view are being reworked in their own session (12-11);
-        // that rework merges each into one enum `.sheet(item:)`.
-        "NodesView": "节点页整改合并后收成一个枚举",
+        // The subscriptions view (a source on the nodes page) still has four; the nodes page
+        // itself has one since its rework (12-11).
         "SubscriptionsView": "节点页整改合并后收成一个枚举",
     ]
 

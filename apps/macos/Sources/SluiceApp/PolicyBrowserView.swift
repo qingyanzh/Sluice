@@ -106,10 +106,6 @@ struct PolicyView: View {
     @State private var tableWidth: CGFloat = 0
     @State private var nameWidth: CGFloat = 220
     @State private var currentWidth: CGFloat = 170
-    /// Whether the name and current widths have been measured: the table is built after, at
-    /// those ideals. Built at the defaults, it kept them (nothing hides to rebuild it now that the
-    /// server column is gone) and at 620 pt the latency column sat past the right edge.
-    @State private var measuredWidths = false
     @State private var settling = false
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
@@ -134,10 +130,19 @@ struct PolicyView: View {
             VStack(spacing: 0) {
                 // Built once its width is known, with only the columns that fit (9.2 table pages).
                 Group {
-                    if tableWidth > 0, measuredWidths { policyTable(used: used, unused: unused, organization: organization) } else { Color.clear }
+                    if tableWidth > 0 { policyTable(used: used, unused: unused, organization: organization) } else { Color.clear }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onTableWidthChange { width in tableWidth = width; refit() }
+                // The first width, before the table is built: widths it recorded at another width
+                // are dropped now, not 400 ms later. Built from widths saved in a wider window, the
+                // columns overflowed (延迟 past the right edge at 620 pt) until that rebuild; hiding
+                // the server column used to reset them first and hid this.
+                .onTableWidthChange { width in
+                    let first = tableWidth == 0
+                    tableWidth = width
+                    if first { dropStaleWidths() }
+                    refit()
+                }
                 // Once the width has settled: widths the table recorded at another width are rebuilt.
                 .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                 .onChange(of: savedColumns) { refit() }
@@ -146,7 +151,7 @@ struct PolicyView: View {
                     DispatchQueue.main.async { nameWidth = width; refit() }
                 }
                 .onChange(of: Self.longestCurrent(rows), initial: true) { _, width in
-                    DispatchQueue.main.async { currentWidth = width; measuredWidths = true; refit() }
+                    DispatchQueue.main.async { currentWidth = width; refit() }
                 }
                 Divider()
                 footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder,
@@ -668,9 +673,14 @@ struct PolicyView: View {
             set.set(.testLatency, enabled: core.canTestNodes && !core.isTesting(node: option.name)) { core.test(node: option.name) }
         }
         set.set(.copyName) { copyText(subscriptionNodeLabel(option.name)) }
-        // A node member's own row on the nodes page, where its details are.
-        if row.nested == nil, let node = core.nodeRecords[option.name] {
+        // A node member's own row on the nodes page, where its details are. Listed for every
+        // member (3.4: never left out), disabled with why when the member is not a node there.
+        if row.nested != nil {
+            set.set(.showInNodes, enabled: false, title: L("在节点页查看（策略组不是节点）")) {}
+        } else if let node = core.nodeRecords[option.name] {
             set.set(.showInNodes) { [core] in core.revealNode(node.id) }
+        } else {
+            set.set(.showInNodes, enabled: false, title: L("在节点页查看（内置出站，不在节点页）")) {}
         }
         return set
     }
@@ -1128,9 +1138,11 @@ private struct PolicyGroupInspector: View {
     }
 }
 
-/// A node member in the window's inspector: what choosing and comparing need (the reading, which
-/// groups use it now), not the node's own details, which are the nodes page's (design-system.md
-/// 5: “每个组现在选的是谁、快不快” here, “哪些节点能用” there). “在节点页查看” opens its row there.
+/// A node member in the window's inspector: what choosing and comparing need, not the node's
+/// own details, which are the nodes page's (design-system.md 5: “每个组现在选的是谁、快不快”
+/// here, “哪些节点能用” there). The reading comes from the one lookup (`PolicyLatencyLookup`), a
+/// failure keeps its reason, the groups are the nodes page's own section (each opens the group,
+/// “当前” only where the group uses it now), and “在节点页查看” opens its row there.
 private struct PolicyMemberInspector: View {
     @Environment(Core.self) private var core
     let node: NodeRecord
@@ -1141,9 +1153,6 @@ private struct PolicyMemberInspector: View {
 
     var body: some View {
         let reading = LatencyReading(milliseconds: latency, testing: core.isTesting(node: node.reference))
-        // Groups that list it, and those of them that use it now.
-        let groups = core.strategyGroups.filter { $0.options.contains { $0.name == node.reference || $0.name == node.name } }
-        let using = groups.filter { $0.selected == node.reference || $0.selected == node.name }
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1155,7 +1164,7 @@ private struct PolicyMemberInspector: View {
                 }
                 .padding(.vertical, 4)
             }
-            Section("当前") {
+            Section("延迟") {
                 LabeledContent("延迟") {
                     HStack(spacing: DS.inline) {
                         if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
@@ -1167,12 +1176,17 @@ private struct PolicyMemberInspector: View {
                     .latencyRefreshing(reading)
                     .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
                 }
-                LabeledContent("选用它的组") {
-                    Text(verbatim: using.isEmpty ? DisplayFormat.none : using.map { subscriptionShortLabel($0.group) }.joined(separator: "、"))
-                        .lineLimit(3).truncationMode(.tail)
+                // A timeout says why, in the test's own terms (the nodes page's wording); the
+                // rest of the test is on the nodes page.
+                if let error = core.nodeTests[node.reference]?.error {
+                    LabeledContent("原因") {
+                        Text(verbatim: NodeTestFailure.reason(error)).foregroundStyle(Verdict.problem.color)
+                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .appHelp(error)
                 }
-                LabeledContent("所在策略组", value: L("\(DisplayFormat.count(groups.count)) 个"))
             }
+            NodePolicyGroupsSection(reference: node.reference)
             Section {
                 HStack {
                     if let show = commands[.showInNodes] {
