@@ -20,7 +20,8 @@ final class ActivityFactsTests: XCTestCase {
             connection(3, "once.example.com:443", secondsAgo: 60, notes: ["failed"]),
             connection(4, "fine.example.com:443", secondsAgo: 60, notes: ["connected"]),
         ], now: now)
-        XCTAssertEqual(targets, [.init(host: "api.example.com", count: 2)])
+        XCTAssertEqual(targets, [.init(host: "api.example.com", count: 2, timedOut: false, outbound: "HK 01")],
+                       "one timeout of two is not mostly timeouts; the exit they took is named")
     }
 
     func testFailuresOlderThanTenMinutesDoNotCount() {
@@ -73,5 +74,33 @@ final class ActivityFactsTests: XCTestCase {
             .init(app: "Safari", outbound: "REJECT", rate: 0),
         ])
         XCTAssertEqual(apps.first?.route, .proxy)
+    }
+
+    func testTheFailingTargetSaysWhyAndWhere() {
+        let targets = ActivityFacts.failingTargets([
+            connection(1, "imap.dead.test:993", outbound: "Dead SG", secondsAgo: 30, notes: ["timeout"]),
+            connection(2, "imap.dead.test:993", outbound: "Dead SG", secondsAgo: 60, notes: ["timeout"]),
+            connection(3, "imap.dead.test:993", outbound: "DIRECT", secondsAgo: 90, notes: ["failed"]),
+        ], now: now)
+        XCTAssertEqual(targets.first?.timedOut, true)
+        XCTAssertEqual(targets.first?.outbound, "Dead SG")
+    }
+
+    func testThePrimaryAddressComesFirst() {
+        let list = [LocalIPAddress(interface: "en0", address: "1.1.1.1"), LocalIPAddress(interface: "en0", address: "192.168.64.3"),
+                    LocalIPAddress(interface: "en1", address: "10.0.0.2")]
+        let ordered = LocalIPAddress.ordered(list, primary: (interface: "en0", addresses: ["192.168.64.3"]))
+        XCTAssertEqual(ordered.map(\.address), ["192.168.64.3", "1.1.1.1", "10.0.0.2"], "an alias is not the Mac's address")
+    }
+
+    func testAnOutputFileIsNotTheScript() {
+        XCTAssertNil(AppNames.script(in: ["node", "-s", "-o", "/dev/null", "http://127.0.0.1:8080/x"]))
+        XCTAssertEqual(AppNames.script(in: ["node", "/usr/local/lib/node_modules/@google/gemini-cli/bin.js"]), "@google/gemini-cli")
+    }
+
+    func testCoreErrorsReadAsAReason() {
+        XCTAssertEqual(CoreErrorSummary.text("probe HTTPS handshake: received corrupt message of type InvalidContentType"), "TLS 握手失败")
+        XCTAssertEqual(CoreErrorSummary.text("connect to 203.0.113.9:1080: operation timed out"), "连接超时")
+        XCTAssertEqual(CoreErrorSummary.text("something new"), "连接失败")
     }
 }

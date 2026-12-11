@@ -82,14 +82,16 @@ final class LiveRatesTests: XCTestCase {
     func testBinaryUnitHysteresisAroundMegabyteBoundary() {
         var formatter = RateUnitFormatter()
         let megabyte = 1024.0 * 1024
-        XCTAssertEqual(formatter.format(megabyte - 1).unit, "KB")
-        XCTAssertEqual(formatter.format(megabyte).unit, "MB")
+        // Up at 999.5 KB (never "1000 KB/s"), down only below 0.9 MB.
+        let up = 999.5 * 1024
+        XCTAssertEqual(formatter.format(up - 1).unit, "KB")
+        XCTAssertEqual(formatter.format(up).unit, "MB")
         for fraction in [0.99, 1.01, 0.95, 0.9, 1.0] {
             XCTAssertEqual(formatter.format(megabyte * fraction).unit, "MB")
         }
         XCTAssertEqual(formatter.format(megabyte * 0.899).unit, "KB")
-        XCTAssertEqual(formatter.format(megabyte * 0.99).unit, "KB")
-        XCTAssertEqual(formatter.format(megabyte).unit, "MB")
+        XCTAssertEqual(formatter.format(megabyte * 0.95).unit, "KB", "back up only at 999.5 KB")
+        XCTAssertEqual(formatter.format(up).unit, "MB")
     }
 
     func testDecimalMenuUnitHysteresisAndFixedPrecision() {
@@ -111,5 +113,10 @@ final class LiveRatesTests: XCTestCase {
         XCTAssertEqual(formatter.format(.nan).text, "0 KB/s")
         XCTAssertEqual(formatter.format(-1).text, "0 KB/s")
         XCTAssertEqual(formatter.format(300).text, "0.3 KB/s")
+        // Never four digits: 1000–1023 KB/s is the next unit with a radix of 1024.
+        var fresh = RateUnitFormatter()
+        XCTAssertEqual(fresh.format(1008 * 1024).text, "1.0 MB/s")
+        var edge = RateUnitFormatter()
+        XCTAssertEqual(edge.format(999.7 * 1024).text, "1.0 MB/s", "never rounds to 1000 KB/s")
     }
 }

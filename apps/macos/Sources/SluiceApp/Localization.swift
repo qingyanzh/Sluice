@@ -11,6 +11,23 @@ enum Localization {
     /// every string stays Chinese; only a bundle that ships English can be English.
     static let isEnglish = usesEnglish(in: .main)
 
+    /// A count with its noun, singular in English for one ("1 node", not "1 nodes"): the key's
+    /// "%lld" written as 1 is looked up first ("1 个节点" = "1 node").
+    static func count(_ key: String, _ n: Int) -> String {
+        if n == 1 {
+            let one = key.replacingOccurrences(of: "%lld", with: "1")
+            let text = L(one)
+            if text != one { return text }
+        }
+        return String(format: L(key), n)
+    }
+
+    /// English text that starts a line starts with a capital ("subscription “A”…" as a title).
+    static func sentence(_ text: String) -> String {
+        guard isEnglish, let first = text.first, first.isLowercase else { return text }
+        return first.uppercased() + text.dropFirst()
+    }
+
     static func usesEnglish(in bundle: Bundle) -> Bool {
         bundle.localizations.contains { $0.hasPrefix("en") }
             && bundle.preferredLocalizations.first?.hasPrefix("en") == true

@@ -451,6 +451,7 @@ struct MainView: View {
             .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
+            .environment(\.overlayShown, paletteShown)
             .environment(\.toolbarShowsText, toolbarShowsText)
             .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
         }

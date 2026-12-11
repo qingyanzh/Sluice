@@ -143,6 +143,13 @@
         [
           "async",
           "exitMenu",
+          "Button(L(\"重新检测出口\")) { Task { await ExitLookups.shared.load(exit.id == ExitFlowModel.directID ? \"DIRECT\" : exit.node, core: core, force: true) } }",
+          1,
+          "efb500c8dc1b745e6d1f886fc7620cac8ad889c36ce325193ef9353d9c410732"
+        ],
+        [
+          "async",
+          "exitMenu",
           "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
@@ -152,7 +159,7 @@
           "file",
           ".task(id: pageActive) {",
           1,
-          "76013f91fe90b9e9b340c4fb8ebdf0cf5f32955d5b007618c515e2fc0b633801"
+          "4fea6a21bb0e4c89a5beb506f33270c20565499c1072ad8d83a445e1f1ad0f00"
         ]
       ]
     },
@@ -207,6 +214,13 @@
           ".task(id: group.group) {",
           1,
           "780e1d1791be74b71fb579832cf0b984c6f6e4bc570323b7ed075b4581ec08ae"
+        ],
+        [
+          "async",
+          "guardSection",
+          ".task(id: exit.node) { manual = node == nil ? Self.manualNode(exit.node, core: core) : nil }",
+          1,
+          "a8f821816a22779ed47b98c691dd420a1e691455888ed5efeaf3ceacac7d3fdf"
         ],
         [
           "async",
@@ -572,6 +586,13 @@
           "case .runScript(let name): Task { if let error = await core.runScript(name) { core.fail(L(\"运行脚本\"), message: error) } }",
           1,
           "8649b1cadde983968b5f5801eada0c86fbb0551e5c8fbc27de952fbbd77fce78"
+        ],
+        [
+          "callback",
+          "filter",
+          "DispatchQueue.main.async { focused = true }",
+          1,
+          "789ce3fca2cedccc69da1d08587238d2b87ff28d27efde0eab91f5779e70154f"
         ],
         [
           "callback",
@@ -1984,6 +2005,27 @@
           "Task { await core.refreshIPInfo(force: changed) }",
           1,
           "19908a57390b89e8ab00dcadafe6dd4c2ef04452bfacc80a0d7f8cb04c9a901b"
+        ],
+        [
+          "network-read",
+          "primaryAddresses",
+          "guard let store = SCDynamicStoreCreate(nil, \"Sluice\" as CFString, nil, nil) else { return (nil, []) }",
+          1,
+          "771fe0dd0f05727fd7ffe1d45d0b8e10d0805d4ca1ca87a7193cb8dbd7a8a290"
+        ],
+        [
+          "network-read",
+          "primaryAddresses",
+          "let global = SCDynamicStoreCopyValue(store, \"State:/Network/Global/IPv4\" as CFString) as? [String: Any]",
+          1,
+          "0a86c42144433ae53c52b43b0e6c39480a095846902e10687ba282b99dce7c65"
+        ],
+        [
+          "network-read",
+          "primaryAddresses",
+          "let state = SCDynamicStoreCopyValue(store, \"State:/Network/Interface/\\(interface)/\\(family)\" as CFString) as? [String: Any]",
+          1,
+          "410822d7477790d046df313b1b5ddff3526ec2042dd9f9d8c0c8e9eaf3994ce4"
         ]
       ]
     },

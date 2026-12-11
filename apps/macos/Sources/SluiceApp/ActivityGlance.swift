@@ -10,6 +10,9 @@ struct ActivityGlanceRow: View {
     @State private var local: [LocalIPAddress] = []
     /// The library's chain names, for 链路 in this run's traffic by source.
     @State private var chains: Set<String> = []
+    /// What each source has shown this run: a total never goes back (direct is what the nodes did
+    /// not carry, and the two are read a moment apart while connections are open).
+
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -57,7 +60,7 @@ struct ActivityGlanceRow: View {
     /// "HTTP 6152 · SOCKS 6153": the listeners' ports, here and in the inspector.
     static func ports(_ summary: ConfigSummary) -> String? {
         let parts = [summary.httpListen.map { "HTTP " + port($0) }, summary.socksListen.map { "SOCKS " + port($0) }].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : readingLine(parts)
     }
     /// The verdict's colour only when the network is not fine (6.4).
     static func tone(_ severity: NetworkVerdictPresentation.Severity) -> Color {
@@ -78,7 +81,7 @@ struct ActivityGlanceRow: View {
     @ViewBuilder private var subscriptions: some View {
         let list = core.subscriptions.sorted { ($0.usedFraction ?? 0) > ($1.usedFraction ?? 0) }
         if list.isEmpty {
-            Text(L("没有订阅：节点都是手动添加的")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(core.hasNodes ? L("暂无订阅，节点都是手动添加的") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
         }
         ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
         if list.count > 3 {
@@ -93,7 +96,8 @@ struct ActivityGlanceRow: View {
     /// The total each way is the inspector's 本次运行, the rate the status bar's, per app the panel's.
     @ViewBuilder private var traffic: some View {
         if let stats, stats.up > 0 || stats.down > 0 {
-            let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
+            // The core counts a subscription's node by its reference (`@source/name`), the catalog's id.
+            let sources = Dictionary(core.catalogNodes.map { ($0.id, $0.source) }, uniquingKeysWith: { first, _ in first })
             let shares = TrafficSourceShare.make(stats, sources: sources, chains: chains)
             let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
             ForEach(shares.prefix(3)) { share in TrafficSourceRow(share: share, total: total) }
@@ -102,7 +106,7 @@ struct ActivityGlanceRow: View {
                 TrafficSourceRow(share: TrafficSourceShare(name: String(format: L("其他 %lld 项"), shares.count - 3), kind: .other, bytes: rest), total: total)
             }
         } else {
-            Text(L(core.state == .running ? "还没有流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink3)
         }
     }
 }
@@ -115,25 +119,26 @@ struct TrafficSourceShare: Identifiable, Equatable {
     let bytes: UInt64
     var id: String { name }
 
-    /// Sums the core's per-node totals (both ways) by the subscription each node came from;
-    /// what no proxy node carried went direct. Largest first, direct last among equals.
+    /// Sums the core's per-node totals (both ways) by the subscription each node came from; direct
+    /// is the core's own DIRECT counter. All from one read of the counters, so every figure only
+    /// grows: direct used to be the run's total minus the nodes', two figures read at different
+    /// times, and fell back while connections were open. Largest first, direct last among equals.
     static func make(_ stats: TrafficStats, sources: [String: String], chains: Set<String> = []) -> [TrafficSourceShare] {
         var bySource: [String: UInt64] = [:]
         var manual: UInt64 = 0
         var chained: UInt64 = 0
-        var proxied: UInt64 = 0
-        for node in stats.nodes where node.name != "DIRECT" && node.name != "REJECT" {
+        var direct: UInt64 = 0
+        for node in stats.nodes where node.name != "REJECT" {
             let bytes = ByteCount.adding(node.up, node.down)
-            proxied = ByteCount.adding(proxied, bytes)
+            if node.name == "DIRECT" { direct = ByteCount.adding(direct, bytes); continue }
             if let source = sources[node.name] { bySource[source] = ByteCount.adding(bySource[source] ?? 0, bytes) }
             else if chains.contains(node.name) { chained = ByteCount.adding(chained, bytes) }
             else { manual = ByteCount.adding(manual, bytes) }
         }
-        let all = ByteCount.adding(stats.up, stats.down)
         var out = bySource.map { TrafficSourceShare(name: subscriptionShortLabel($0.key), kind: .subscription, bytes: $0.value) }
         if manual > 0 { out.append(TrafficSourceShare(name: L("手动添加"), kind: .manual, bytes: manual)) }
         if chained > 0 { out.append(TrafficSourceShare(name: L("链路"), kind: .manual, bytes: chained)) }
-        if all > proxied { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: all - proxied)) }
+        if direct > 0 { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: direct)) }
         return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
     }
 }
@@ -148,7 +153,7 @@ struct TrafficSourceRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: share.name).font(DS.body).foregroundStyle(share.kind == .subscription ? DS.ink : DS.ink2).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes)).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
+                Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
                 Text(verbatim: DisplayFormat.percent(fraction, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
                     .frame(minWidth: 32, alignment: .trailing)
             }
@@ -209,7 +214,7 @@ struct GlanceSubscription: View {
                 if titled {
                     Text(verbatim: subscriptionShortLabel(status.group)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
                 }
-                Text(String(format: L("%lld 个节点"), status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(titled ? DS.ink3 : DS.ink2)
+                Text(Localization.count("%lld 个节点", status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(titled ? DS.ink3 : DS.ink2)
                 Spacer(minLength: 8)
                 if health.verdict != .ok {
                     Text(verbatim: health.word).font(DS.footnote).foregroundStyle(health.verdict.color)

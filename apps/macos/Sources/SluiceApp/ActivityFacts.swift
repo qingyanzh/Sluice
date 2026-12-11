@@ -6,6 +6,10 @@ enum ActivityFacts {
     struct FailingTarget: Equatable {
         let host: String
         let count: Int
+        /// Most of its failures were timeouts (else connection failures).
+        var timedOut = false
+        /// The exit most of them took (`DIRECT`, a node's reference).
+        var outbound: String?
     }
 
     /// Hosts that failed at least `minimum` times in the last `window`, most failures first, at
@@ -15,15 +19,21 @@ enum ActivityFacts {
     static func failingTargets(_ connections: [Connection], now: Date, window: TimeInterval = 600,
                                minimum: Int = 2, limit: Int = 3) -> [FailingTarget] {
         let since = Int64((now.timeIntervalSince1970 - window) * 1000)
-        var counts: [String: Int] = [:]
+        var counts: [String: Int] = [:], timeouts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
         for connection in connections where !connection.outbound.uppercased().hasPrefix("REJECT") {
             guard (connection.endMs ?? connection.startMs) >= since,
                   connection.notes.contains(where: { $0.kind == "failed" || $0.kind == "timeout" }) else { continue }
-            counts[DashboardRequest.host(of: connection.target), default: 0] += 1
+            let host = DashboardRequest.host(of: connection.target)
+            counts[host, default: 0] += 1
+            if connection.notes.contains(where: { $0.kind == "timeout" }) { timeouts[host, default: 0] += 1 }
+            exits[host, default: [:]][connection.outbound, default: 0] += 1
         }
         return counts.filter { $0.value >= minimum }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .prefix(limit).map { FailingTarget(host: $0.key, count: $0.value) }
+            .prefix(limit).map { host, count in
+                let via = exits[host]?.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
+                return FailingTarget(host: host, count: count, timedOut: (timeouts[host] ?? 0) * 2 > count, outbound: via)
+            }
     }
 
     /// Where an app's traffic goes: all through a proxy, all direct, or both.

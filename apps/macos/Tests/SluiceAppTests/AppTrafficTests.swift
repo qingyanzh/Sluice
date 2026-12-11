@@ -66,15 +66,15 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertNil(rows.first { $0.app == "Gemini" }, "a refused app moved nothing")
     }
 
-    func testTrafficBySourceSumsNodesAndLeavesTheRestDirect() throws {
+    func testTrafficBySourceSumsNodesAndTheDirectCounter() throws {
         let stats = try JSONDecoder().decode(TrafficStats.self, from: Data(#"""
         {"up":100,"down":10000,"active":1,"policies":[],"history":[],
          "nodes":[{"name":"美国 02","up":20,"down":4000},{"name":"日本 01","up":10,"down":1000},
-                  {"name":"自建","up":0,"down":500},{"name":"REJECT","up":0,"down":0}]}
+                  {"name":"自建","up":0,"down":500},{"name":"DIRECT","up":70,"down":4500},{"name":"REJECT","up":0,"down":0}]}
         """#.utf8))
         let shares = TrafficSourceShare.make(stats, sources: ["美国 02": "魔戒", "日本 01": "魔戒"])
         XCTAssertEqual(shares.map(\.name), ["魔戒", L("直连"), L("手动添加")])
-        XCTAssertEqual(shares.map(\.bytes), [5030, 4570, 500], "direct is what no proxy node carried")
+        XCTAssertEqual(shares.map(\.bytes), [5030, 4570, 500], "direct is the core's DIRECT counter, read with the nodes'")
         XCTAssertEqual(shares.map(\.kind), [.subscription, .direct, .manual])
     }
 }

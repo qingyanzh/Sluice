@@ -1696,7 +1696,7 @@
 "保护选项" = "Protection";
 "邮件中的跟踪像素、图片与链接" = "Pixels, images and links in mail";
 "%lld 个域名" = "%lld domains";
-"其他应用" = "Other App";
+"其他应用" = "Other Apps";
 "%lld 个" = "%lld";
 "展开其余 %lld 个" = "Show %lld More";
 "遵循规则 · 仅验证" = "Follows the rules · Watch only";
@@ -3981,7 +3981,7 @@
 "已核实，出口在允许范围内" = "Verified, exit within the allowed range";
 "拷贝出口 IP" = "Copy Exit IP";
 "接口" = "Interface";
-"无流量" = "No Traffic";
+"无流量" = "No traffic";
 "最近一分钟的下载和上传速率" = "Download and upload rates over the last minute";
 "本机 IPv4" = "Local IPv4";
 "本机 IPv6" = "Local IPv6";
@@ -4045,3 +4045,20 @@
 "本次流量" = "This Session's Traffic";
 "按应用查看" = "By App";
 "本次运行以来" = "Since the core started";
+
+/* Activity page, 2026-12-10 */
+"守护 · 检测失败" = "Guarded · check failed";
+"出口守护没能检测这个出口：守护的请求暂不放行" = "Egress guard could not check this exit; guarded requests are held until it can";
+"本次拦截 %lld 次" = "%lld refused this run";
+"本次拦截 %lld 次，原因与记录在检查器" = "%lld refused this run; reasons and records are in the inspector";
+"合并的出口" = "Combined Exits";
+"本次拦截" = "Refused This Run";
+"认证失败" = "Authentication failed";
+"连接被断开" = "Connection dropped";
+"暂无订阅，节点都是手动添加的" = "No subscriptions yet; all nodes were added by hand";
+"暂无流量" = "No traffic yet";
+"1 个节点" = "1 node";
+"1 个连接" = "1 connection";
+"1 个出口" = "1 exit";
+"检测失败：%@" = "Check failed: %@";
+"连接数" = "Connections";

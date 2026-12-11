@@ -268,7 +268,9 @@ struct CommandPalette: View {
             .padding(.top, 32)
         }
         .onAppear {
-            focused = true
+            // A turn later: in `onAppear` the overlay is not in the window yet, and opened from
+            // the toolbar the clicked button kept the focus (typing went nowhere).
+            DispatchQueue.main.async { focused = true }
             // A click outside the card closes it, wherever it lands in the window (toolbar,
             // sidebar or page); the click itself still reaches what was clicked.
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
