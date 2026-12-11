@@ -929,7 +929,7 @@ private struct PolicyReferencesSheet: View {
 /// Everything it shows is passed in: a table builds the rows it inserts (expanding a group,
 /// searching) outside the window's environment, where reading `Core` from it crashed the app
 /// (12-11 in the VM; `PolicyCurrentCell` met the same in 12-07).
-private struct PolicyGroupCell: View {
+struct PolicyGroupCell: View {
     let row: PolicyRow
     let usage: String
     let isDefault: Bool
@@ -940,16 +940,15 @@ private struct PolicyGroupCell: View {
     var body: some View {
         let group = row.group
         let failed = group.options.filter { PolicyRows.isMeasurable($0.name) && ($0.latencyMs ?? 0) < 0 }.count
-        // A group left with nothing is an error, as one whose every member times out.
+        // A group left with nothing is an error; a note on it (a missing region) is for attention.
         let empty = problem != nil && group.noteText == nil
-        let verdict: Verdict = empty || (failed > 0 && failed == group.options.filter { PolicyRows.isMeasurable($0.name) }.count) ? .problem : .attention
         let details = [L(PolicyGroupKind.label(group.type)), empty ? nil : L("\(DisplayFormat.count(group.options.count)) 个")].compactMap { $0 }.joined(separator: " · ")
-        let exceptions = [failed > 0 && !empty ? L("\(DisplayFormat.count(failed)) 个超时") : nil, problem?.title].compactMap { $0 }
+        let parts = Self.exceptions(failed: empty ? 0 : failed, problem: problem, isNote: group.noteText != nil)
+        let exceptions = parts.map(\.text)
         let tail = isDefault ? " · " + L("默认出口") : ""
-        // One run of text, the exceptions in their verdict's colour (the selected row's text
-        // colour on the selection).
-        let full = Text("\(Text(verbatim: details).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))\(Text(verbatim: exceptions.isEmpty ? "" : " · " + exceptions.joined(separator: " · ")).foregroundStyle(OnSelection.ink(verdict.color, prominence)))\(Text(verbatim: tail).foregroundStyle(OnSelection.ink(DS.ink2, prominence)))" as LocalizedStringKey)
-        let exceptionsOnly = Text(verbatim: exceptions.joined(separator: " · ")).foregroundStyle(OnSelection.ink(verdict.color, prominence))
+        // One run of text (the selected row's text colour on the selection).
+        let full = Text("\(coloured(details, DS.ink2))\(exceptionRun(parts, leading: true))\(coloured(tail, DS.ink2))" as LocalizedStringKey)
+        let exceptionsOnly = exceptionRun(parts, leading: false)
         let name = Text(verbatim: row.name).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
             SettingsIconTile(symbol: PolicyGroupKind.icon(group.type), tint: PolicyGroupKind.tint(group.type), size: NodeRowMetrics.icon)
@@ -968,6 +967,29 @@ private struct PolicyGroupCell: View {
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
         .appHelp([subscriptionNodeLabel(group.group), details, L(usage), problem?.detail].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
+    }
+
+    /// The row's exceptions, each in its own verdict's colour (6.4). "N 个超时" is always the
+    /// error red, however many of the members it counts: it used to take amber when only some
+    /// timed out and red when all did, so one word read two ways in one table (12-11). The group's
+    /// own problem keeps its verdict: a note (a missing region) for attention, an empty group red.
+    static func exceptions(failed: Int, problem: (title: String, detail: String)?, isNote: Bool) -> [(text: String, verdict: Verdict)] {
+        var parts: [(text: String, verdict: Verdict)] = []
+        if failed > 0 { parts.append((L("\(DisplayFormat.count(failed)) 个超时"), .problem)) }
+        if let problem { parts.append((problem.title, isNote ? .attention : .problem)) }
+        return parts
+    }
+
+    private func coloured(_ text: String, _ colour: Color) -> Text {
+        Text(verbatim: text).foregroundStyle(OnSelection.ink(colour, prominence))
+    }
+
+    /// The exceptions as one run, " · " between them in the secondary ink.
+    private func exceptionRun(_ parts: [(text: String, verdict: Verdict)], leading: Bool) -> Text {
+        parts.enumerated().reduce(Text(verbatim: "")) { run, item in
+            let separator = item.offset > 0 || leading ? coloured(" · ", DS.ink2) : Text(verbatim: "")
+            return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.color))" as LocalizedStringKey)
+        }
     }
 }
 
@@ -1101,15 +1123,8 @@ private struct PolicyGroupInspector: View {
                     LabeledContent("选用", value: group.selected.isEmpty ? DisplayFormat.none : subscriptionShortLabel(group.selected))
                 }
                 if group.type != "load-balance" {
-                    LabeledContent("延迟") {
-                        HStack(spacing: DS.inline) {
-                            if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                                Circle().fill(verdict.color).frame(width: 8, height: 8)
-                            }
-                            Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
-                        }
-                        .latencyRefreshing(reading)
-                    }
+                    // The chosen node's latest reading, the row both node inspectors use.
+                    LatencyReadingRow(reading: reading)
                 }
             }
             Section("成员") {
