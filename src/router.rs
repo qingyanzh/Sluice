@@ -43,6 +43,8 @@ mod trace;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod latency_tests;
+#[cfg(test)]
 mod tests;
 
 
@@ -81,6 +83,10 @@ pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, St
 pub struct Router {
     #[cfg(test)]
     pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
+    /// How long opening each queued test stream takes (the proxy handshake a fixture stands
+    /// for), in queue order; none left means at once.
+    #[cfg(test)]
+    pub(crate) test_open_delays: parking_lot::Mutex<std::collections::VecDeque<Duration>>,
     #[cfg(test)]
     pub(crate) test_datagrams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,crate::udp::UdpPipe)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
@@ -115,6 +121,8 @@ pub struct Router {
     balance: parking_lot::Mutex<crate::balance::State>,
     /// Last health-check result and full error chain per option name.
     latency: RwLock<HashMap<String, HealthCheck>>,
+    /// Every test's record (`stats::node_tests`); shared with the routers that replace this one.
+    test_history: RwLock<Arc<crate::stats::node_tests::History>>,
     quality: crate::policy::SharedHistory,
     /// Per-node windows are shared across reloads only when their definition is unchanged.
     connection_quality: RwLock<std::collections::BTreeMap<String, Arc<parking_lot::Mutex<crate::stats::quality::Window>>>>,
@@ -208,34 +216,67 @@ fn short_health_error(error: &str) -> String {
     error.chars().map(|c| if c.is_control() { ' ' } else { c }).take(160).collect()
 }
 
+/// The three readings of one passing node test (`Router::test_node`), in milliseconds from the
+/// start of the test unless said otherwise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Readings {
+    /// Until the proxy tunnel to the test target is open: DNS, TCP and the proxy's handshake. Not
+    /// the test target's TLS. For DIRECT, DNS and TCP to the target.
+    pub connect_ms: u64,
+    /// Until the first response's status line arrived: the above, the target's TLS for https://,
+    /// and one request. What was called `latency_ms` before.
+    pub first_response_ms: u64,
+    /// A second request on the same connection, from sending it to its status line: the path's
+    /// round trip without any handshake. `None` when the connection could not be reused.
+    pub rtt_ms: Option<u64>,
+    /// Why `rtt_ms` is missing; `None` when it is there.
+    pub rtt_unavailable: Option<String>,
+}
+
+impl Readings {
+    pub fn get(&self, metric: crate::config::LatencyMetric) -> Option<u64> {
+        use crate::config::LatencyMetric::*;
+        match metric {
+            Rtt => self.rtt_ms,
+            FirstResponse => Some(self.first_response_ms),
+            Connect => Some(self.connect_ms),
+        }
+    }
+}
+
+/// A test's outcome as groups keep it: the readings, or the failure's full error chain.
 #[derive(Clone, Debug)]
 pub struct HealthCheck {
-    pub latency_ms: Option<u64>,
+    pub readings: Option<Readings>,
     pub error: Option<String>,
 }
 
 impl HealthCheck {
-    fn from_result(result: Result<u64>) -> Self {
+    fn from_result(result: Result<Readings>) -> Self {
         match result {
-            Ok(ms) => Self { latency_ms: Some(ms), error: None },
-            Err(e) => Self { latency_ms: None, error: Some(format!("{e:#}")) },
+            Ok(readings) => Self { readings: Some(readings), error: None },
+            Err(e) => Self { readings: None, error: Some(format!("{e:#}")) },
         }
+    }
+
+    pub fn passed(&self) -> bool { self.readings.is_some() }
+
+    pub fn reading(&self, metric: crate::config::LatencyMetric) -> Option<u64> {
+        self.readings.as_ref().and_then(|r| r.get(metric))
     }
 }
 
 pub struct OptionStatus {
     pub name: String,
-    /// Not yet tested: `None`; tested: `Some(latency or failure)`.
-    pub latency: Option<Option<u64>>,
-    pub error: Option<String>,
+    /// Not yet tested: `None`.
+    pub result: Option<HealthCheck>,
 }
 
 /// Result of [`Router::test_node`].
 pub struct NodeTest {
     /// The concrete outbound the test went through.
     pub outbound: String,
-    pub connect_ms: u64,
-    pub latency_ms: u64,
+    pub readings: Readings,
     pub status: u16,
 }
 
@@ -247,6 +288,8 @@ pub struct GroupStatus {
     pub url: String,
     pub interval: u64,
     pub tolerance: Option<u64>,
+    /// The reading a url-test group compares (`latency-metric=`, default applied).
+    pub latency_metric: Option<crate::config::LatencyMetric>,
     pub parameters: Vec<String>,
     /// `GroupDef::note`.
     pub note: Option<&'static str>,
@@ -460,6 +503,8 @@ impl Router {
             #[cfg(test)]
             test_streams: parking_lot::Mutex::new(None),
             #[cfg(test)]
+            test_open_delays: parking_lot::Mutex::default(),
+            #[cfg(test)]
             test_datagrams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
             external_programs: cfg.proxies.iter().filter_map(|(_, def)| match def.underlying() {
@@ -494,6 +539,7 @@ impl Router {
             group_renames: cfg.template_renames.clone(),
             balance: parking_lot::Mutex::new(Default::default()),
             latency: RwLock::new(HashMap::new()),
+            test_history: RwLock::default(),
             quality: Arc::new(parking_lot::Mutex::new(crate::policy::QualityHistory::default())),
             network: RwLock::new(Default::default()),
             network_initialized: std::sync::atomic::AtomicBool::new(false),
@@ -583,7 +629,7 @@ impl Router {
                 self.quality.lock().candidates(&g.options, &selected[&cur], host.as_deref(), priorities)[0].clone()
             } else if g.kind == GroupKind::LoadBalance {
                 if let Some(strategy) = g.strategy {
-                    let healthy: Vec<_> = g.options.iter().map(|option| latency.get(option).is_none_or(|value| value.latency_ms.is_some())).collect();
+                    let healthy: Vec<_> = g.options.iter().map(|option| latency.get(option).is_none_or(|value| value.passed())).collect();
                     let mut balance = self.balance.lock();
                     cur = if PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) {
                         balance.clone().choose(strategy, &g.name, &g.options, &healthy, target, source)
@@ -594,7 +640,7 @@ impl Router {
                 }
                 // Untested options count as healthy; if all failed, try any.
                 let healthy: Vec<&String> =
-                    g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.latency_ms.is_some())).collect();
+                    g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.passed())).collect();
                 let pool: Vec<&String> = if healthy.is_empty() { g.options.iter().collect() } else { healthy };
                 if let Some(target) = target.filter(|_| g.persistent) {
                     // Stable rendezvous hash: ordering changes do not reshuffle destinations.
@@ -1406,10 +1452,13 @@ impl Router {
         if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
         #[cfg(test)]
         {
-            let mut streams=self.test_streams.lock();
-            if let Some(streams)=streams.as_mut() {
-                let (expected,stream)=streams.pop_front().ok_or_else(|| anyhow!("test stream queue empty"))?;
-                anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");return Ok(Some(stream));
+            let queued = self.test_streams.lock().as_mut().map(|streams| streams.pop_front());
+            if let Some(queued) = queued {
+                let (expected,stream)=queued.ok_or_else(|| anyhow!("test stream queue empty"))?;
+                anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");
+                let delay = self.test_open_delays.lock().pop_front();
+                if let Some(delay) = delay { tokio::time::sleep(delay).await; }
+                return Ok(Some(stream));
             }
         }
         let stream: BoxStream = match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
@@ -1490,9 +1539,10 @@ impl Router {
                 } else if let GroupKind::Smart { priorities } = &g.kind {
                     self.quality.lock().candidates(&g.options, &selected[&g.name], None, priorities)[0].clone()
                 } else { selected[&g.name].clone() },
-                options: g.options.iter().map(|o| OptionStatus { name: o.clone(), latency: latency.get(o).map(|r| r.latency_ms), error: latency.get(o).and_then(|r| r.error.clone()) }).collect(),
+                options: g.options.iter().map(|o| OptionStatus { name: o.clone(), result: latency.get(o).cloned() }).collect(),
                 url: g.url.clone(), interval: g.interval_secs, note: g.note,
-                tolerance: if let GroupKind::UrlTest { tolerance_ms } = g.kind { Some(tolerance_ms) } else { None },
+                tolerance: if let GroupKind::UrlTest { tolerance_ms, .. } = g.kind { Some(tolerance_ms) } else { None },
+                latency_metric: if let GroupKind::UrlTest { metric, .. } = g.kind { Some(metric) } else { None },
                 parameters: match &g.kind {
                     GroupKind::LoadBalance if g.strategy.is_some() => vec![format!("strategy={}", g.strategy.unwrap().name())],
                     GroupKind::Subnet { default, entries } => std::iter::once(format!("default={default}")).chain(entries.iter().map(|(condition, policy)| format!("{condition}={policy}"))).collect(),
@@ -1777,6 +1827,7 @@ impl Router {
                 selected.insert(g.name.clone(), g.options[0].clone());
             }
         }
+        *self.test_history.write() = old.test_history();
         let old_latency = old.latency.read();
         let mut latency = self.latency.write();
         for g in &self.groups {
@@ -1786,6 +1837,17 @@ impl Router {
                 }
             }
         }
+    }
+}
+
+impl Router {
+    /// The record of every node test (`/v1/nodes/history`).
+    pub fn test_history(&self) -> Arc<crate::stats::node_tests::History> { self.test_history.read().clone() }
+
+    /// Keeps test records beside the profile at `config` (`stats::node_tests::path_for`); a path
+    /// that is not a file keeps them in memory only.
+    pub fn attach_test_history(&self, config: &str) {
+        if let Some(file) = crate::stats::node_tests::path_for(config) { self.test_history().attach(file); }
     }
 }
 

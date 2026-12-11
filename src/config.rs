@@ -441,8 +441,9 @@ pub struct RealityDef {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GroupKind {
     Select,
-    /// Picks the lowest latency; only switches when the gain exceeds `tolerance_ms`.
-    UrlTest { tolerance_ms: u64 },
+    /// Picks the lowest `metric` reading; only switches when the gain exceeds `tolerance_ms`,
+    /// which is in the same reading.
+    UrlTest { tolerance_ms: u64, metric: LatencyMetric },
     /// Picks the first option that passes the health check.
     Fallback,
     /// Spreads connections randomly over healthy options.
@@ -543,6 +544,41 @@ pub struct SubscriptionDef {
 
 pub const DEFAULT_TEST_URL: &str = "https://www.gstatic.com/generate_204";
 
+/// Which of a node test's three readings (`router::Readings`) an automatic group compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatencyMetric {
+    /// A second request on the connection the test already opened: the path's own round trip.
+    Rtt,
+    /// From the start of the test to the first response's status line: DNS, TCP, the proxy
+    /// handshake, the test target's TLS and one request.
+    FirstResponse,
+    /// From the start of the test until the proxy tunnel is open: DNS, TCP and the proxy handshake.
+    Connect,
+}
+
+/// What `latency-metric=` means when a url-test group leaves it out. The app's editor shows the
+/// core's value (`/v1/policies` gives each url-test group's `latency_metric`).
+pub const DEFAULT_LATENCY_METRIC: LatencyMetric = LatencyMetric::Rtt;
+
+impl LatencyMetric {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "rtt" => Ok(Self::Rtt),
+            "first-response" => Ok(Self::FirstResponse),
+            "connect" => Ok(Self::Connect),
+            _ => bail!("latency-metric must be rtt, first-response or connect (got {value:?})"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rtt => "rtt",
+            Self::FirstResponse => "first-response",
+            Self::Connect => "connect",
+        }
+    }
+}
+
 impl GroupDef {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn to_line(&self) -> String {
@@ -569,8 +605,9 @@ impl GroupDef {
         if let Some(strategy) = self.strategy { parts.push(format!("strategy={}", strategy.name())); }
         parts.push(format!("url=\"{}\"", self.url));
         parts.push(format!("interval={}", self.interval_secs));
-        if let GroupKind::UrlTest { tolerance_ms } = self.kind {
+        if let GroupKind::UrlTest { tolerance_ms, metric } = self.kind {
             parts.push(format!("tolerance={tolerance_ms}"));
+            if metric != DEFAULT_LATENCY_METRIC { parts.push(format!("latency-metric={}", metric.name())); }
         }
         for (key, value) in [("policy-path", &self.policy_path), ("user-agent", &self.user_agent), ("policy-regex-filter", &self.policy_filter), ("policy-regex-exclude", &self.policy_exclude)] {
             if let Some(value) = value {
@@ -1069,7 +1106,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     };
     let kind = match kind.as_str() {
         "select" => GroupKind::Select,
-        "url-test" => GroupKind::UrlTest { tolerance_ms: num("tolerance", 100)? },
+        "url-test" => GroupKind::UrlTest {
+            tolerance_ms: num("tolerance", 100)?,
+            metric: params.get("latency-metric").map(|v| LatencyMetric::parse(v)).transpose()?.unwrap_or(DEFAULT_LATENCY_METRIC),
+        },
         "fallback" => GroupKind::Fallback,
         "load-balance" => GroupKind::LoadBalance,
         "relay" => GroupKind::Relay,
@@ -1128,7 +1168,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
     }
     let supported = ["policy-path", "policy-regex-exclude", "use", "use-by-name", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "node-exclude-regions", "node-exclude-region-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "persistent", "policy-priority", "strategy"];
+        "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "latency-metric", "persistent", "policy-priority", "strategy"];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
     if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
@@ -1137,6 +1177,11 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         _ => bail!("persistent must be true or false"),
     };
     if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) { bail!("policy-priority requires a smart group"); }
+    // Only url-test compares test readings: fallback takes the first option that passes, load-balance
+    // only whether one passes, smart its own model of real first responses.
+    if params.contains_key("latency-metric") && !matches!(kind, GroupKind::UrlTest { .. }) {
+        bail!("latency-metric requires a url-test group (fallback, load-balance and smart do not compare test readings)");
+    }
     if persistent && kind != GroupKind::LoadBalance { bail!("persistent requires a load-balance group"); }
     let strategy = params.get("strategy").map(|value| BalanceStrategy::parse(value)).transpose()?;
     if strategy.is_some() && (kind != GroupKind::LoadBalance || persistent) {
@@ -1704,7 +1749,7 @@ mod tests {
     fn all_group_kinds_defaults_subscription_options_and_limits() {
         for (kind, expected) in [
             ("SELECT", GroupKind::Select),
-            ("url-test", GroupKind::UrlTest { tolerance_ms: 100 }),
+            ("url-test", GroupKind::UrlTest { tolerance_ms: 100, metric: crate::config::LatencyMetric::Rtt }),
             ("fallback", GroupKind::Fallback),
             ("load-balance", GroupKind::LoadBalance),
         ] {
@@ -1719,7 +1764,7 @@ mod tests {
         }
         let g = &parse_group("Auto = url-test, tolerance=25, url=\"https://test.example/check?a=b\", interval=1, policy-path=\"nodes.txt\", policy-regex-filter=\"^(JP|US)\", update-interval=2").unwrap();
         assert!(Config::parse("[Proxy Group]\nG = select, policy-path=nodes.txt\n").is_err(), "subscriptions belong in [Subscription]");
-        assert_eq!(g.kind, GroupKind::UrlTest { tolerance_ms: 25 });
+        assert_eq!(g.kind, GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::Rtt });
         assert!(g.options.is_empty());
         assert_eq!(g.url, "https://test.example/check?a=b");
         assert_eq!((g.interval_secs, g.update_interval_secs), (10, 60));
@@ -1850,7 +1895,7 @@ example.com = 1.2.3.4, ::1
         assert!(matches!(&cfg.proxies[5].1, ProxyDef::Vless { tls: true, .. }));
         assert!(matches!(&cfg.proxies[1].1, ProxyDef::Trojan { skip_cert_verify: false, .. }));
         assert_eq!(cfg.groups[0].options, vec!["Auto", "Adaptive", "Network", "HK-SS", "JP-Trojan", "US-VLESS", "DIRECT"]);
-        assert_eq!(cfg.groups[1].kind, GroupKind::UrlTest { tolerance_ms: 50 });
+        assert_eq!(cfg.groups[1].kind, GroupKind::UrlTest { tolerance_ms: 50, metric: crate::config::LatencyMetric::Rtt });
         assert_eq!(cfg.groups[1].interval_secs, 300);
         assert!(cfg.rules.len() >= 5);
     }
