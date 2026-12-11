@@ -4376,6 +4376,13 @@
         ],
         [
           "async",
+          "node_history_json",
+          "let records = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;",
+          1,
+          "65974b58da36350c8cfd6adaf447832bff1036cef94af5701891ae818e7881b5"
+        ],
+        [
+          "async",
           "serve_listener",
           "tokio::spawn(async move {",
           1,

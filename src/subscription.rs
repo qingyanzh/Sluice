@@ -377,8 +377,12 @@ fn parse_yaml_group(item: &serde_norway::Value, sources: &GroupSources) -> std::
     }
     if let Some(url) = value("url") { group.url = url.into(); }
     if let Some(interval) = item.get("interval").and_then(serde_norway::Value::as_u64) { group.interval_secs = interval.max(10); }
-    if let GroupKind::UrlTest { ref mut tolerance_ms, .. } = group.kind {
-        if let Some(tolerance) = item.get("tolerance").and_then(serde_norway::Value::as_u64) { *tolerance_ms = tolerance; }
+    if let GroupKind::UrlTest { ref mut tolerance_ms, ref mut metric } = group.kind {
+        // mihomo's delay is the whole first request, so its tolerance is in first responses.
+        if let Some(tolerance) = item.get("tolerance").and_then(serde_norway::Value::as_u64) {
+            *tolerance_ms = tolerance;
+            *metric = crate::config::LEGACY_TOLERANCE_METRIC;
+        }
     }
     Ok((group, degraded))
 }
@@ -2001,7 +2005,7 @@ mod tests {
         assert_eq!(cfg.groups[0].name, "@Airport/group/Auto");
         assert_eq!(cfg.groups[0].options, ["@Airport/HK", "@Airport/JP"]);
         assert_eq!(cfg.groups[0].interval_secs, 120);
-        assert_eq!(cfg.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::Rtt });
+        assert_eq!(cfg.groups[0].kind, crate::config::GroupKind::UrlTest { tolerance_ms: 25, metric: crate::config::LatencyMetric::FirstResponse });
         assert_eq!(cfg.groups[1].options, ["@Airport/group/Auto", "DIRECT"]);
         assert_eq!(cfg.general.http_listen.as_deref(), Some("127.0.0.1:12345"));
         assert_eq!(cfg.rules[0].policy, "DIRECT");

@@ -46,18 +46,20 @@ impl Router {
     /// `DIRECT_PROBE_SITES` are tested at once and the first to give all three readings counts,
     /// so DIRECT reads its real latency both where Apple's servers are near and where they are far.
     pub async fn test_node(&self, name: &str, url: &str, timeout: Duration, source: crate::stats::node_tests::Source) -> Result<NodeTest> {
-        let r = if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, timeout).await } else { self.measure(name, url, timeout).await };
+        let r = if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, &DIRECT_PROBE_SITES, timeout).await } else { self.measure(name, url, timeout).await };
         if let Err(e) = &r { if e.to_string().starts_with("no such node or group") { return r; } }
         let health = HealthCheck::from_result(r.as_ref().map(|t| t.readings.clone()).map_err(|e| anyhow!("{e:#}")));
         if let Some(error) = &health.error { warn!("health check {name}: {error}"); }
         // Smart groups model real connections' first responses; a test's first response is the same figure.
         if self.smart_node(name) { self.quality.lock().record(name, None, health.readings.as_ref().map(|r| r.first_response_ms)); }
         let readings = health.readings.clone();
-        self.test_history().record(crate::stats::node_tests::Record {
-            time_ms: crate::live::now_ms(),
+        let history = self.test_history();
+        history.record(crate::stats::node_tests::Record {
+            time_ms: history.now_ms(),
             node: name.to_string(),
+            identity: self.node_identity(name),
             source,
-            test_url: url.to_string(),
+            test_url: r.as_ref().map_or(url, |t| t.url.as_str()).to_string(),
             outbound: r.as_ref().ok().map(|t| t.outbound.clone()).or_else(|| self.resolve(name).ok()),
             ok: readings.is_some(),
             connect_ms: readings.as_ref().map(|r| r.connect_ms),
@@ -73,9 +75,9 @@ impl Router {
 
     /// Races the DIRECT sites. The first site with a round trip wins; when none gives one, the
     /// quickest first response; when all fail, the last failure.
-    async fn measure_direct_sites(&self, name: &str, timeout: Duration) -> Result<NodeTest> {
+    pub(super) async fn measure_direct_sites(&self, name: &str, sites: &[&str], timeout: Duration) -> Result<NodeTest> {
         use futures_util::StreamExt;
-        let mut attempts: futures_util::stream::FuturesUnordered<_> = DIRECT_PROBE_SITES.iter().map(|site| self.measure(name, site, timeout)).collect();
+        let mut attempts: futures_util::stream::FuturesUnordered<_> = sites.iter().map(|site| self.measure(name, site, timeout)).collect();
         let (mut best, mut last_error) = (None::<NodeTest>, None);
         while let Some(result) = attempts.next().await {
             match result {
@@ -104,7 +106,11 @@ impl Router {
             let connect_ms = elapsed();
             if url.starts_with("https://") {
                 stage = "establishing HTTPS to test target";
-                let (connector, name) = crate::trojan::tls_client(&target.host_str(), None, false)?;
+                #[cfg(test)]
+                let trust_any = self.test_trust_probe_certificates.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(not(test))]
+                let trust_any = false;
+                let (connector, name) = crate::trojan::tls_client(&target.host_str(), None, trust_any)?;
                 s = Box::new(connector.connect(name, s).await.context("probe HTTPS handshake")?);
             }
             stage = "writing test request";
@@ -119,15 +125,21 @@ impl Router {
             if !(200..300).contains(&status) {
                 bail!("probe returned HTTP {status} via {outbound}; redirect, authentication and error responses are not successful latency checks");
             }
-            let reusable = response_head(&mut s, &mut buffer).await.and_then(|head| reuse_refusal(&head).map_or(Ok(()), Err));
-            Ok((outbound, s, buffer, path, host, connect_ms, first_response_ms, status, reusable))
+            Ok((outbound, s, buffer, path, host, connect_ms, first_response_ms, status))
         };
-        let (outbound, mut s, mut buffer, path, host, connect_ms, first_response_ms, status, reusable) = match tokio::time::timeout_at(deadline, first).await {
+        let (outbound, mut s, mut buffer, path, host, connect_ms, first_response_ms, status) = match tokio::time::timeout_at(deadline, first).await {
             Ok(r) => r?,
             Err(_) => bail!("timed out after {}ms while {stage}", timeout.as_millis()),
         };
+        // The test has passed. The rest of the head and the second request get a budget of their
+        // own, short against the first response (a round trip takes less than the whole first
+        // request), so a server that holds the connection does not keep a group test waiting for
+        // the full timeout. Running out only means no round trip.
+        let budget = Duration::from_millis(first_response_ms.saturating_mul(2)).max(SECOND_REQUEST_FLOOR);
+        let second_deadline = deadline.min(tokio::time::Instant::now() + budget);
         let second = async {
-            reusable?;
+            let head = response_head(&mut s, &mut buffer).await?;
+            if let Some(refusal) = reuse_refusal(&head) { return Err(refusal); }
             let sent = tokio::time::Instant::now();
             let closed = |e: std::io::Error| format!("the server closed the connection before a second request ({e})");
             s.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.map_err(closed)?;
@@ -141,12 +153,12 @@ impl Router {
             if !(200..300).contains(&status) { return Err(format!("the second request was answered HTTP {status}")); }
             Ok(ms)
         };
-        let (rtt_ms, rtt_unavailable) = match tokio::time::timeout_at(deadline, second).await {
+        let (rtt_ms, rtt_unavailable) = match tokio::time::timeout_at(second_deadline, second).await {
             Ok(Ok(ms)) => (Some(ms), None),
             Ok(Err(reason)) => (None, Some(reason)),
-            Err(_) => (None, Some(format!("no answer to the second request within the test's {}ms", timeout.as_millis()))),
+            Err(_) => (None, Some(format!("the rest of the first response and a second one took longer than {}ms", (second_deadline - (start + Duration::from_millis(first_response_ms))).as_millis()))),
         };
-        Ok(NodeTest { outbound, readings: Readings { connect_ms, first_response_ms, rtt_ms, rtt_unavailable }, status })
+        Ok(NodeTest { outbound, readings: Readings { connect_ms, first_response_ms, rtt_ms, rtt_unavailable }, status, url: url.to_string() })
     }
 
     /// One option's check, as groups run it: same request, timeout and validation as a node test.
@@ -438,21 +450,29 @@ impl Router {
     }
 }
 
-/// The reading a url-test group compares this round: its own, unless no option has it (a test
-/// target that never keeps a connection open has no round trips), then the first response.
-/// Readings are never mixed within one comparison.
+/// The reading a url-test group compares this round: its own, unless fewer than half of the
+/// options that passed have it (a test target that does not keep connections open, or a round in
+/// which second requests ran out of time), then the first response for all. Readings are never
+/// mixed within one comparison.
 pub(super) fn url_test_metric(metric: crate::config::LatencyMetric, results: &[HealthCheck]) -> crate::config::LatencyMetric {
-    if results.iter().any(|r| r.reading(metric).is_some()) { metric } else { crate::config::LatencyMetric::FirstResponse }
+    let passed = results.iter().filter(|r| r.passed()).count();
+    let comparable = results.iter().filter(|r| r.reading(metric).is_some()).count();
+    if comparable > 0 && comparable * 2 >= passed { metric } else { crate::config::LatencyMetric::FirstResponse }
 }
 
 /// The lowest reading wins, but the current option is kept unless the winner is better by more
-/// than `tolerance_ms` in that same reading. An option that passed without this reading is not
-/// compared; the current one is left for a compared one only.
+/// than `tolerance_ms` in that same reading. A current option that passed without this reading is
+/// kept too: one round without a round trip is no reason to leave it. Only a current option that
+/// failed (or is gone) gives way to the best compared one.
 pub(super) fn url_test_pick(options: &[String], results: &[HealthCheck], current: &str, tolerance_ms: u64, metric: crate::config::LatencyMetric) -> Option<String> {
     let best = options.iter().zip(results).filter_map(|(o, r)| r.reading(metric).map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
-    let cur_ms = options.iter().position(|o| o == current).and_then(|i| results[i].reading(metric));
-    match (best, cur_ms) {
-        (Some((o, ms)), Some(cur)) if ms.saturating_add(tolerance_ms) < cur => Some(o.clone()),
+    let current = options.iter().position(|o| o == current).map(|i| &results[i]);
+    match (best, current) {
+        (Some((o, ms)), Some(cur)) => match cur.reading(metric) {
+            Some(cur_ms) if ms.saturating_add(tolerance_ms) < cur_ms => Some(o.clone()),
+            None if !cur.passed() => Some(o.clone()),
+            _ => None,
+        },
         (Some((o, _)), None) => Some(o.clone()),
         _ => None,
     }
@@ -474,7 +494,7 @@ async fn read_status_line(s: &mut BoxStream, buffer: &mut Vec<u8>) -> Result<u16
 
 /// Reads the rest of a response head (a HEAD response has no body) and returns it. Bytes after
 /// the head would belong to no request and make the connection unusable for another.
-async fn response_head(s: &mut BoxStream, buffer: &mut Vec<u8>) -> std::result::Result<String, String> {
+pub(super) async fn response_head(s: &mut BoxStream, buffer: &mut Vec<u8>) -> std::result::Result<String, String> {
     const LIMIT: usize = 16 * 1024;
     loop {
         if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -506,3 +526,6 @@ pub(super) fn reuse_refusal(head: &str) -> Option<String> {
     }
     None
 }
+
+/// The least time the rest of the first response and the second request get after a first response.
+const SECOND_REQUEST_FLOOR: Duration = Duration::from_millis(500);

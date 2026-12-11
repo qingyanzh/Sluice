@@ -85,6 +85,9 @@ pub struct Router {
     pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
     /// How long opening each queued test stream takes (the proxy handshake a fixture stands
     /// for), in queue order; none left means at once.
+    /// Accepts any certificate from a probe's https:// test target (fixtures sign their own).
+    #[cfg(test)]
+    pub(crate) test_trust_probe_certificates: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     pub(crate) test_open_delays: parking_lot::Mutex<std::collections::VecDeque<Duration>>,
     #[cfg(test)]
@@ -220,8 +223,13 @@ fn short_health_error(error: &str) -> String {
 /// start of the test unless said otherwise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Readings {
-    /// Until the proxy tunnel to the test target is open: DNS, TCP and the proxy's handshake. Not
-    /// the test target's TLS. For DIRECT, DNS and TCP to the target.
+    /// Until the node takes the request: DNS, TCP and the handshake with the node, never the test
+    /// target's TLS. Whether the node's own connection to the target is in it depends on the
+    /// protocol: SOCKS5, HTTP CONNECT, H2 CONNECT and Hysteria 2 wait for the node to report it;
+    /// Shadowsocks, VMess, Trojan, VLESS, TUIC and Snell send the request without waiting, so
+    /// theirs is in the first response; a reused session (AnyTLS, mux, QUIC) has no handshake. So
+    /// it is shown, never compared across nodes (`config::LatencyMetric`). For DIRECT, DNS and TCP
+    /// to the target.
     pub connect_ms: u64,
     /// Until the first response's status line arrived: the above, the target's TLS for https://,
     /// and one request. What was called `latency_ms` before.
@@ -239,7 +247,6 @@ impl Readings {
         match metric {
             Rtt => self.rtt_ms,
             FirstResponse => Some(self.first_response_ms),
-            Connect => Some(self.connect_ms),
         }
     }
 }
@@ -278,6 +285,8 @@ pub struct NodeTest {
     pub outbound: String,
     pub readings: Readings,
     pub status: u16,
+    /// The URL tested: for DIRECT's stand-in URL, the site that counted.
+    pub url: String,
 }
 
 pub struct GroupStatus {
@@ -504,6 +513,8 @@ impl Router {
             test_streams: parking_lot::Mutex::new(None),
             #[cfg(test)]
             test_open_delays: parking_lot::Mutex::default(),
+            #[cfg(test)]
+            test_trust_probe_certificates: Default::default(),
             #[cfg(test)]
             test_datagrams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
@@ -1853,6 +1864,11 @@ impl Router {
 
 #[cfg(test)]
 impl Router {
+    /// Tests read this clock instead of the machine's; the test history starts over with it.
+    pub(crate) fn set_clock(&self, clock: crate::stats::node_tests::Clock) {
+        *self.test_history.write() = Arc::new(crate::stats::node_tests::History::new(clock));
+    }
+
     /// Replaces the egress guard's network probe: (node, url) -> exit address.
     pub(crate) fn set_guard_probe(&mut self, probe: crate::guard::ProbeFn) { self.guard.probe = Some(probe); }
 }

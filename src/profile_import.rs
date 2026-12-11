@@ -744,7 +744,7 @@ fn group_line(group: &GroupDef, local: &dyn Fn(&str) -> String) -> String {
     }
     if let GroupKind::UrlTest { tolerance_ms, metric } = group.kind {
         parts.push(format!("tolerance={tolerance_ms}"));
-        if metric != crate::config::DEFAULT_LATENCY_METRIC { parts.push(format!("latency-metric={}", metric.name())); }
+        parts.push(format!("latency-metric={}", metric.name()));
     }
     if !group.sources.is_empty() { parts.push(format!("use={}", group.sources.join("|"))); }
     if !group.sources_by_name.is_empty() { parts.push(format!("use-by-name={}", group.sources_by_name.join("|"))); }
