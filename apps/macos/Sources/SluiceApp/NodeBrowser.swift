@@ -135,8 +135,8 @@ struct NodeRow: Identifiable {
     /// The latency order: measured fastest first, then not measured, then failed.
     var latencyKey: Int {
         guard let latency else { return 1_000_000 }
-        // Passed without a round trip: after every figure, before the failures.
-        return latency == LatencyValue.noRoundTrip ? 1_500_000 : latency < 0 ? 2_000_000 : latency
+        // Passed without a round trip: after every figure, before the untested and the failures.
+        return latency == LatencyValue.noRoundTrip ? 999_999 : latency < 0 ? 2_000_000 : latency
     }
 }
 
@@ -1198,7 +1198,8 @@ struct NodeSourceAvailability: View {
     static func text(_ section: NodeTableSection) -> String? {
         let measured = section.rows.compactMap(\.latency)
         guard !measured.isEmpty else { return nil }
-        return L("\(DisplayFormat.count(measured.filter { $0 >= 0 }.count)) / \(DisplayFormat.count(section.rows.count)) 可用")
+        // The one count of answering nodes (`NodeVerdicts`): a pass without a round trip answers too.
+        return L("\(DisplayFormat.count(NodeVerdicts(measured).available)) / \(DisplayFormat.count(section.rows.count)) 可用")
     }
 
     var body: some View {
