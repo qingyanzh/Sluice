@@ -4119,3 +4119,11 @@
 "已选择 1 个节点" = "1 Node Selected";
 "测试 1 个节点的延迟" = "Test Latency of 1 Node";
 "仍在用 %@ 获取的 %@ 个节点" = "still using the nodes fetched %@ (%@)";
+"近 24 小时没有延迟测试记录" = "No latency tests in the last 24 hours";
+"无法解析服务器地址" = "Cannot resolve the server address";
+"TLS 握手未完成" = "TLS handshake did not complete";
+"服务器不可达" = "Server unreachable";
+"原因" = "Reason";
+"经过「%@」时%@" = "At %@: %@";
+"代理认证未通过" = "Proxy authentication failed";
+"测试未完成" = "Test did not complete";

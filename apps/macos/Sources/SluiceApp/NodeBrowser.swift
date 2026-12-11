@@ -535,7 +535,9 @@ struct NodesView: View {
     static func longestName(_ rows: [NodeRow]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let widest = rows.lazy.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return min(560, max(160, (widest + 12).rounded(.up)))
+        // Capped as the policy page's (6.9 列宽): one very long name must not send protocol,
+        // region and server away in a wide window; a longer name is cut at its end, whole on hover.
+        return min(320, max(160, (widest + 12).rounded(.up)))
     }
 
     private var fittedColumns: FittedColumns<NodeRow> {
@@ -586,7 +588,9 @@ struct NodesView: View {
                         .cellForeground(node.region.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
                 }
             }
-            .width(min: 44, ideal: regionWidth, max: 200).customizationID("region")
+            // Never narrower than its widest region name: the table gave the room to the name column and
+            // cut "Hong Kong" in the English window (VM, 2026-12-11); if it cannot fit, it is hidden.
+            .width(min: regionWidth, ideal: regionWidth, max: max(regionWidth, 200)).customizationID("region")
             TableColumn("服务器", value: \.server) { (node: NodeRow) in
                 // A host keeps its domain (the end); a node without a server of its own (a chain,
                 // a direct node) reads "—" (6.7 #2): its hops or interface are in the inspector.
@@ -600,7 +604,7 @@ struct NodesView: View {
                 if let source = node.heading { NodeSourceAvailability(section: source) }
                 else { LatencyCell(milliseconds: node.latency, testing: node.testing) }
             }
-            .width(min: 76, ideal: latencyWidth, max: 200).alignment(.trailing)
+            .width(min: latencyWidth, ideal: latencyWidth, max: max(latencyWidth, 200)).alignment(.trailing)
             .customizationID("latency").disabledCustomizationBehavior(.visibility)
         } rows: {
             ForEach(sections) { section in
@@ -1576,8 +1580,13 @@ struct NodeInspector: View {
                     .latencyRefreshing(reading)
                     .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
                 }
-                // Only once there is a record of tests in the last day (an empty row says nothing);
-                // the last two weeks day by day on hover, as the badge showed them.
+                // From the first test in the last 24 hours (untested hours are faint cells); with
+                // no test in that time the row reads "—" and no cells; the last two weeks day by day
+                // on hover, as the badge showed them.
+                if day.availability == nil {
+                    LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.ink3) }
+                        .appHelp(L("近 24 小时没有延迟测试记录"))
+                }
                 if let availability = day.availability {
                     VStack(alignment: .leading, spacing: DS.inline) {
                         LabeledContent("24 小时可用率") {
@@ -1608,7 +1617,14 @@ struct NodeInspector: View {
                     if let outbound = result.outbound, outbound != node.reference, outbound != node.name { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
                     if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
                     if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(1).truncationMode(.middle).appHelp(url) } }
-                    if let error = result.error { ErrorText(raw: error) }
+                    // Why it did not answer, in the test's own terms; the core's words on hover.
+                    if let error = result.error {
+                        LabeledContent("原因") {
+                            Text(verbatim: NodeTestFailure.reason(error)).foregroundStyle(Verdict.problem.color)
+                                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .appHelp(error)
+                    }
                 }
             }
             Section("连接") {

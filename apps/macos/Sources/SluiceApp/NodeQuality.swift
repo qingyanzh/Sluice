@@ -99,7 +99,9 @@ struct NodeQualityLedger: Codable, Equatable {
 
 /// Records what `Core.nodeLatencies` reports as it changes, and saves the ledger.
 @MainActor final class NodeQualityHistory: ObservableObject {
-    static let shared = NodeQualityHistory()
+    /// An attached test run (`E2ELaunch`) records into a file of its own, never the user's history.
+    static let shared = NodeQualityHistory(file: E2ELaunch.current == nil ? nil
+        : FileManager.default.temporaryDirectory.appendingPathComponent("sluice-test-node-quality.json"))
     @Published private(set) var ledger = NodeQualityLedger()
     private var watching: ObservationWatch?
     private var previous: [String: Int] = [:]
