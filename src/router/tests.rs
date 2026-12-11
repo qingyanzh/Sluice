@@ -110,7 +110,7 @@ fn direct_in_a_manual_group_is_tested_against_a_directly_reachable_site() {
     let group = crate::config::DEFAULT_TEST_URL;
     assert_eq!(super::option_probe_url(&GroupKind::Select, "DIRECT", group), super::DIRECT_PROBE_URL);
     assert_eq!(super::option_probe_url(&GroupKind::Select, "Proxy", group), group);
-    assert_eq!(super::option_probe_url(&GroupKind::UrlTest { tolerance_ms: 50 }, "DIRECT", group), group);
+    assert_eq!(super::option_probe_url(&GroupKind::UrlTest { tolerance_ms: 50, metric: crate::config::LatencyMetric::Rtt }, "DIRECT", group), group);
     // A URL the user set on the group is respected.
     assert_eq!(super::option_probe_url(&GroupKind::Select, "DIRECT", "http://intranet/check"), "http://intranet/check");
     // A single DIRECT test aims where the group test does.
@@ -643,12 +643,12 @@ async fn group_and_node_probes_use_the_same_target_and_report_the_timeout_phase(
     let config = format!("[Proxy Group]\nG = select, DIRECT, url=http://{address}/measured\n[Rule]\nFINAL,G\n");
     let router = Arc::new(router(&config));
     assert_eq!(router.test_url("DIRECT"), format!("http://{address}/measured"));
-    let node = router.test_node("DIRECT", router.test_url("DIRECT"), PROBE_TIMEOUT).await.unwrap();
+    let node = router.test_node("DIRECT", router.test_url("DIRECT"), PROBE_TIMEOUT, crate::stats::node_tests::Source::Api).await.unwrap();
     assert_eq!(node.status, 204);
-    let results = router.check_group("G").await.unwrap();
-    assert!(results[0].1.latency_ms.is_some());
+    let results = router.check_group("G", crate::stats::node_tests::Source::Api).await.unwrap();
+    assert!(results[0].1.passed());
     assert!(results[0].1.error.is_none());
-    let error = router.test_node("DIRECT", router.test_url("DIRECT"), Duration::from_millis(100)).await.err().unwrap().to_string();
+    let error = router.test_node("DIRECT", router.test_url("DIRECT"), Duration::from_millis(100), crate::stats::node_tests::Source::Api).await.err().unwrap().to_string();
     assert!(error.contains("waiting for HTTP response"), "{error}");
     server.abort();
 }
@@ -667,11 +667,11 @@ async fn probes_reject_http_errors_and_redirects_instead_of_recording_fast_succe
     });
     let r = router("[Rule]\nFINAL,DIRECT\n");
     for status in [302, 403, 407, 500] {
-        let error = r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.err().unwrap();
+        let error = r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT, crate::stats::node_tests::Source::Api).await.err().unwrap();
         assert!(error.to_string().contains(&format!("HTTP {status}")));
-        assert!(r.latency.read()["DIRECT"].latency_ms.is_none());
+        assert!(!r.latency.read()["DIRECT"].passed());
     }
-    assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT).await.unwrap().status, 204);
+    assert_eq!(r.test_node("DIRECT", &format!("http://{address}/"), PROBE_TIMEOUT, crate::stats::node_tests::Source::Api).await.unwrap().status, 204);
     server.await.unwrap();
 }
 
@@ -706,15 +706,15 @@ async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finis
     let owner = Arc::new(router(&config));
     let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
     let r = owner.clone();
-    let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, |name, value| { send.send((name.to_string(), value.clone())).unwrap(); }).await.unwrap() });
+    let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, crate::stats::node_tests::Source::Api, |name, value| { send.send((name.to_string(), value.clone())).unwrap(); }).await.unwrap() });
     let first = tokio::time::timeout(Duration::from_secs(2), received.recv()).await.unwrap().unwrap();
-    assert!(first.1.latency_ms.is_some());
+    assert!(first.1.passed());
     assert!(!check.is_finished(), "A finished option must be reported while slow options are still pending");
     assert_eq!(peak.load(Ordering::SeqCst), 16, "The pool must fill sixteen slots but never exceed the limit");
     release.send(true).unwrap();
     let results = tokio::time::timeout(Duration::from_secs(2), check).await.unwrap().unwrap();
     assert_eq!(results.iter().map(|(name, _)| name).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
-    assert!(results.iter().all(|(_, result)| result.latency_ms.is_some()));
+    assert!(results.iter().all(|(_, result)| result.passed()));
     assert_eq!(owner.groups().into_iter().find(|g| g.name == "G").unwrap().selected, "N0", "Fallback priority follows config order, not completion order");
     server.await.unwrap();
 }
@@ -723,26 +723,27 @@ async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finis
 async fn health_errors_are_stored_exposed_and_inherited() {
     let conf = "[Proxy Group]\nG = select, REJECT, url=http://test.invalid/\n[Rule]\nFINAL,G\n";
     let r = Arc::new(router(conf));
-    let result = r.check_group("G").await.unwrap();
+    let result = r.check_group("G", crate::stats::node_tests::Source::Api).await.unwrap();
     assert_eq!(result[0].0, "REJECT");
-    assert_eq!(result[0].1.latency_ms, None);
+    assert!(!result[0].1.passed());
     assert_eq!(result[0].1.error.as_deref(), Some("rejected"));
     let group = r.groups().pop().unwrap();
-    assert_eq!(group.options[0].latency, Some(None));
-    assert_eq!(group.options[0].error.as_deref(), Some("rejected"));
+    assert!(group.options[0].result.as_ref().is_some_and(|r| !r.passed()));
+    assert_eq!(group.options[0].result.as_ref().unwrap().error.as_deref(), Some("rejected"));
     let new = router(conf);
     new.inherit_state(&r);
-    assert_eq!(new.groups()[0].options[0].error.as_deref(), Some("rejected"));
-    let error = r.test_node("REJECT", "http://test.invalid/", Duration::from_secs(1)).await.err().unwrap();
+    assert_eq!(new.groups()[0].options[0].result.as_ref().unwrap().error.as_deref(), Some("rejected"));
+    let error = r.test_node("REJECT", "http://test.invalid/", Duration::from_secs(1), crate::stats::node_tests::Source::Api).await.err().unwrap();
     assert!(error.to_string().contains("rejected by REJECT"));
-    assert_eq!(r.groups()[0].options[0].error.as_deref(), Some("rejected by REJECT"));
-    assert!(r.check_group("missing").await.is_none());
+    assert_eq!(r.groups()[0].options[0].result.as_ref().unwrap().error.as_deref(), Some("rejected by REJECT"));
+    assert!(r.check_group("missing", crate::stats::node_tests::Source::Api).await.is_none());
     let chained = HealthCheck::from_result(Err(anyhow!("bad signature").context("TLS handshake")));
     assert_eq!(chained.error.as_deref(), Some("TLS handshake: bad signature"));
-    r.latency.write().insert("REJECT".into(), HealthCheck::from_result(Ok(12)));
+    let readings = Readings { connect_ms: 4, first_response_ms: 12, rtt_ms: Some(3), rtt_unavailable: None };
+    r.latency.write().insert("REJECT".into(), HealthCheck::from_result(Ok(readings.clone())));
     let status = &r.groups()[0].options[0];
-    assert_eq!(status.latency, Some(Some(12)));
-    assert!(status.error.is_none());
+    assert_eq!(status.result.as_ref().unwrap().readings, Some(readings));
+    assert!(status.result.as_ref().unwrap().error.is_none());
     assert_eq!(short_health_error("TLS\nerror\r\n雪"), "TLS error  雪");
     assert_eq!(short_health_error(&"雪".repeat(200)).chars().count(), 160);
 }
