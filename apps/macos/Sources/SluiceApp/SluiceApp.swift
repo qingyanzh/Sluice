@@ -76,9 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
         DesktopCards.shared.install(core: core)
-        // Also in an attached test run (VM checks): the inspector's availability reads it; that run
-        // keeps its record in a file of its own (`NodeQualityHistory.shared`).
-        NodeQualityHistory.shared.start(core: core)
+        // The availability history is the core's (`NodeTestHistory`); the app's old one is set
+        // aside, never in an attached test run, which must not touch the user's files.
+        if E2ELaunch.current == nil { NodeTestHistory.setAsideLegacyHistory() }
         if E2ELaunch.current == nil, !pendingLinks.isEmpty {
             let links = pendingLinks
             pendingLinks = []

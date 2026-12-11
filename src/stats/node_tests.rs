@@ -49,7 +49,7 @@ pub fn system_clock() -> Clock { Arc::new(crate::live::now_ms) }
 pub enum Source {
     /// A person asked, through the app (`source=manual` on the test endpoints).
     Manual,
-    /// An automatic group's periodic check.
+    /// An automatic group's periodic check, or the app's own periodic test.
     Background,
     /// A script asked for its group to be checked again.
     Script,
@@ -60,8 +60,14 @@ pub enum Source {
 }
 
 impl Source {
+    /// `source=` on the test endpoints: `manual` (a person asked in the app), `background` (the
+    /// app's own periodic test); anything else is `api`.
     pub fn parse_api(value: Option<&str>) -> Self {
-        if value == Some("manual") { Self::Manual } else { Self::Api }
+        match value {
+            Some("manual") => Self::Manual,
+            Some("background") => Self::Background,
+            _ => Self::Api,
+        }
     }
 }
 

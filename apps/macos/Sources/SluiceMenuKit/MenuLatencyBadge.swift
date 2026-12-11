@@ -10,7 +10,7 @@ public enum MenuLatencyBadge {
     /// The tint and the ink for a reading.
     public static func colors(_ milliseconds: Int?) -> (fill: NSColor, ink: NSColor) {
         switch LatencyClassification(milliseconds: milliseconds) {
-        case .untested: (MenuPalette.latencyBackground, MenuPalette.latencyForeground)
+        case .untested, .noRoundTrip: (MenuPalette.latencyBackground, MenuPalette.latencyForeground)
         case .good: (MenuPalette.latencyGood, .white)
         case .ok: (MenuPalette.latencyMedium, .white)
         case .slow, .timeout: (MenuPalette.latencyPoor, .white)

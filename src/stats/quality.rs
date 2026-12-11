@@ -6,7 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Same boundaries as SluiceMenuKit's LatencyClassification (checked from its source).
+/// Bands of a real connection's opening time, which runs through the node's handshake and the
+/// node reaching the target: a first response, not a round trip. Since 2026-12-11 the app's
+/// `LatencyClassification` judges node tests' round trips with bands of its own (100/200), so the
+/// two are no longer the same numbers.
 const NORMAL_MAX_MS: u64 = 300;
 const SLOW_MAX_MS: u64 = 500;
 const WINDOW: Duration = Duration::from_secs(5 * 60);

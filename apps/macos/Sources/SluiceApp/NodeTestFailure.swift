@@ -1,4 +1,5 @@
 import SwiftUI
+import SluiceMenuKit
 
 /// Why a latency test did not answer, from the core's error: the step that failed ("连接被拒绝",
 /// "连接超时", "无法解析服务器地址", "TLS 握手未完成"), else the catalog's sentence; never the
@@ -34,9 +35,36 @@ extension Core {
     /// a group test's answer for that member; "" when the reading failed without words; nil when
     /// its reading is not a failure. Read by the 原因 row only (`NodeFailureReasonRow`).
     func failureCause(of reference: String) -> String? {
-        guard let latency = latencyLookup.latency(reference), latency < 0 else { return nil }
+        guard LatencyClassification(milliseconds: latencyLookup.latency(reference)) == .timeout else { return nil }
         if let error = nodeTests[reference]?.error { return error }
         return policyGroups.lazy.flatMap(\.options).first { $0.name == reference && $0.error != nil }?.error ?? ""
+    }
+}
+
+/// Why `reference` passed without a round trip, in the core's words (`rtt_unavailable`); nil when
+/// its reading is not that.
+extension Core {
+    func roundTripCause(of reference: String) -> String? {
+        guard LatencyClassification(milliseconds: latencyLookup.latency(reference)) == .noRoundTrip else { return nil }
+        if let reason = nodeTests[reference]?.rttUnavailable { return reason }
+        return policyGroups.lazy.flatMap(\.options).first { $0.name == reference && $0.rttUnavailable != nil }?.rttUnavailable ?? ""
+    }
+}
+
+/// A test that passed without a round trip: the latency reads "—" and this row says why, in a few
+/// words, the core's own on hover. Not a problem: no verdict colour.
+struct NodeRoundTripReasonRow: View {
+    @Environment(Core.self) private var core
+    let reference: String
+
+    var body: some View {
+        if let cause = core.roundTripCause(of: reference) {
+            LabeledContent("原因") {
+                Text(verbatim: L("测试通过，但测试地址不保持连接，没有往返延迟")).foregroundStyle(DS.ink2)
+                    .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            }
+            .appHelp(cause.isEmpty ? L("内核未给出原因") : cause)
+        }
     }
 }
 

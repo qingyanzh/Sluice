@@ -22,7 +22,7 @@ final class GroupTestHTTPStreamTests: XCTestCase {
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self,*args): pass
             def do_POST(self):
-                assert self.path=='/v1/policies/Proxy/test?stream=1'
+                assert self.path=='/v1/policies/Proxy/test?stream=1&source=manual'
                 self.send_response(200)
                 self.send_header('Content-Type','application/x-ndjson')
                 self.send_header('Connection','close')

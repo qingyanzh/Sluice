@@ -30,15 +30,43 @@ final class NodeQualityTests: XCTestCase {
         XCTAssertNil(ledger.nodes["Old"], "a node with nothing left goes")
     }
 
-    @MainActor func testOnlyChangedValuesAreNewMeasurements() {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("node-quality-\(UUID().uuidString).json")
-        let history = NodeQualityHistory(file: file)
-        history.receive(["HK": 120, "JP": -1], now: now)
-        history.receive(["HK": 120, "JP": -1], now: now.addingTimeInterval(10))
-        history.receive(["HK": 90, "JP": -1], now: now.addingTimeInterval(20))
-        let hk = history.ledger.summary("HK", hours: 1, now: now)
-        XCTAssertEqual(hk.samples, 2)
-        XCTAssertEqual(history.ledger.summary("JP", hours: 1, now: now).failures, 1)
+    /// The history is the core's record of every test: repeated failures and equal readings are
+    /// each a test, a pass without a round trip counts as available without a latency.
+    func testTheCoresRecordsBecomeTheHistory() throws {
+        let ms = UInt64(now.timeIntervalSince1970 * 1000)
+        let json = """
+            {"retention_ms":1,"per_node_limit":1,"total_limit":1,"records":[
+              {"time_ms":\(ms),"node":"HK","identity":"ss|hk|1","source":"background","test_url":"u","outbound":"HK","ok":true,"connect_ms":10,"first_response_ms":90,"rtt_ms":40,"rtt_unavailable":null,"error":null},
+              {"time_ms":\(ms + 1000),"node":"HK","identity":"ss|hk|1","source":"background","test_url":"u","outbound":"HK","ok":true,"connect_ms":10,"first_response_ms":90,"rtt_ms":40,"rtt_unavailable":null,"error":null},
+              {"time_ms":\(ms + 2000),"node":"HK","identity":null,"source":"manual","test_url":"u","outbound":null,"ok":false,"connect_ms":null,"first_response_ms":null,"rtt_ms":null,"rtt_unavailable":null,"error":"refused"},
+              {"time_ms":\(ms + 3000),"node":"HK","identity":null,"source":"manual","test_url":"u","outbound":null,"ok":false,"connect_ms":null,"first_response_ms":null,"rtt_ms":null,"rtt_unavailable":null,"error":"refused"},
+              {"time_ms":\(ms + 4000),"node":"HK","identity":null,"source":"cli","test_url":"u","outbound":"HK","ok":true,"connect_ms":10,"first_response_ms":90,"rtt_ms":null,"rtt_unavailable":"closed","error":null}
+            ]}
+            """
+        struct Answer: Decodable { let records: [NodeTestRecord] }
+        let records = try JSONDecoder().decode(Answer.self, from: Data(json.utf8)).records
+        var ledger = NodeQualityLedger()
+        ledger.replace("HK", with: records)
+        let hk = ledger.summary("HK", hours: 1, now: now.addingTimeInterval(5))
+        XCTAssertEqual(hk.samples, 5)
+        XCTAssertEqual(hk.failures, 2)
+        XCTAssertEqual(hk.availability, 0.6)
+        XCTAssertEqual(hk.averageMs, 40, "the average is of round trips only")
+        ledger.replace("HK", with: Array(records.prefix(1)))
+        XCTAssertEqual(ledger.summary("HK", hours: 1, now: now).samples, 1, "a reload replaces, never adds")
+    }
+
+    /// The app's own history (old reading, only changes recorded) is set aside, never merged.
+    func testTheOldHistoryIsSetAsideNotRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-quality-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("node-quality.json"))
+        NodeTestHistory.setAsideLegacyHistory(in: folder)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("node-quality.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("node-quality.legacy.json").path))
+        NodeTestHistory.setAsideLegacyHistory(in: folder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("node-quality.legacy.json").path), "nothing to do twice")
     }
 
     func testDailyViewCoversEachDay() {

@@ -7,12 +7,17 @@ import SluiceMenuKit
 /// network quality row write it the same way.
 final class LatencyReadingTests: XCTestCase {
     func testTheReadingsWords() {
-        XCTAssertEqual(LatencyReading(milliseconds: 120).text, "120 ms")
-        XCTAssertEqual(LatencyReading(milliseconds: 120).state, .normal)
-        XCTAssertEqual(LatencyReading(milliseconds: 412).text, "412 ms")
-        XCTAssertEqual(LatencyReading(milliseconds: 412).verdict, .attention)
-        XCTAssertEqual(LatencyReading(milliseconds: 620).text, "620 ms")
-        XCTAssertEqual(LatencyReading(milliseconds: 620).verdict, .problem)
+        // Round-trip bands, 2026-12-11: under 100 ms normal, under 200 ms slower, then slow.
+        XCTAssertEqual(LatencyReading(milliseconds: 42).text, "42 ms")
+        XCTAssertEqual(LatencyReading(milliseconds: 42).state, .normal)
+        XCTAssertEqual(LatencyReading(milliseconds: 142).text, "142 ms")
+        XCTAssertEqual(LatencyReading(milliseconds: 142).verdict, .attention)
+        XCTAssertEqual(LatencyReading(milliseconds: 260).text, "260 ms")
+        XCTAssertEqual(LatencyReading(milliseconds: 260).verdict, .problem)
+        // Passed without a round trip: a dash, not a failure and not untested.
+        XCTAssertEqual(LatencyReading(milliseconds: LatencyValue.noRoundTrip).text, "—")
+        XCTAssertEqual(LatencyReading(milliseconds: LatencyValue.noRoundTrip).state, .noRoundTrip)
+        XCTAssertNil(LatencyReading(milliseconds: LatencyValue.noRoundTrip).verdict)
         XCTAssertEqual(LatencyReading(milliseconds: -1).text, "失败")
         XCTAssertEqual(LatencyReading(milliseconds: nil).text, "—")
         // Testing again keeps the last reading, dimmed (6.4); with none it says it is measuring.

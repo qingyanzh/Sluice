@@ -187,6 +187,8 @@ struct PolicyOrganization {
         copy.url = group.url ?? ""
         copy.interval = group.interval.map(String.init) ?? ""
         if let tolerance = group.tolerance { copy.parameters.append("tolerance=\(tolerance)") }
+        // With its reading: a tolerance alone would be read as first responses.
+        if let metric = group.latencyMetric { copy.parameters.append("latency-metric=\(metric)") }
         copy.parameters += group.parameters ?? []
         if copy.isSubnet { copy.members = [] }
         return copy

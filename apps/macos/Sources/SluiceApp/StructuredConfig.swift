@@ -58,6 +58,24 @@ struct StructuredConfig {
         /// checks, `NetworkVerdictOwnerTests`); its hint says the core's default is used.
         static let defaultInterval = 600
         static let defaultTolerance = 100
+        /// The reading a url-test group compares when its line names neither `latency-metric=` nor
+        /// `tolerance=` (`DEFAULT_LATENCY_METRIC`), and when it names only a tolerance, which was
+        /// written in first responses (`LEGACY_TOLERANCE_METRIC`). `NodeRecordsTests` checks both
+        /// against the core's source.
+        static let defaultLatencyMetric = "rtt"
+        static let legacyToleranceMetric = "first-response"
+        /// The choices, in the words the interface uses for them.
+        static let latencyMetrics = [("rtt", "往返延迟"), ("first-response", "首次响应")]
+
+        /// What a url-test group compares, as the core reads its line.
+        var latencyMetric: String {
+            if let explicit = parameter("latency-metric")?.lowercased(), Self.latencyMetrics.contains(where: { $0.0 == explicit }) { return explicit }
+            return parameter("tolerance") == nil ? Self.defaultLatencyMetric : Self.legacyToleranceMetric
+        }
+
+        static func latencyMetricTitle(_ metric: String) -> String {
+            latencyMetrics.first { $0.0 == metric }.map { L($0.1) } ?? metric
+        }
         // relay remains an internal wire representation of a reusable chain node
         static let types = strategyTypes + ["relay"]
         var name = ""

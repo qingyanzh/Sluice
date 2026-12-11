@@ -217,6 +217,13 @@
         ],
         [
           "async",
+          "mine",
+          ".task(id: \"\\(exit.node)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await quality.load(exit.node, core: core) }",
+          1,
+          "d00534b067f2a273d930724f6aff2e557e8034356017ca6045d6764d6c47b0b2"
+        ],
+        [
+          "async",
           "withoutFlag",
           ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
           1,
@@ -810,7 +817,7 @@
           "scheduleAutomaticLatencyTests",
           "automaticLatencyTask = Task {",
           1,
-          "1d75e71eb39d52b31ea7d1b58063f1740b6a88edf3cc29ad38c6f6affa5b40ef"
+          "834fbbbe609ba4921715b1ecf76a6ecbeb1c663fee4aa98b79281561f127417a"
         ],
         [
           "async",
@@ -831,7 +838,7 @@
           "test",
           "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "ad46f2f18b80d51063bc9d759b7e1c955e6297abe70fdac31f0484e5b068778b"
+          "22cb51dd98c50243c24d9c25b7cbfd104074849ef1461bfdfc8dad015dd371d4"
         ]
       ]
     },
@@ -2531,6 +2538,13 @@
         ],
         [
           "async",
+          "sources",
+          ".task(id: \"\\(node.reference)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await history.load(node.reference, core: core) }",
+          1,
+          "d4f0f2eccd72b50b48477a9fad98905f952a4081a15bfb5464b04f7a19518e0c"
+        ],
+        [
+          "async",
           "toolbarItems",
           ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
           1,
@@ -2644,19 +2658,6 @@
           "Task {",
           1,
           "a2441e60eb286fc14abcd732dcd9082042023aedd9d1a1b1b780a79f56afd461"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/NodeQuality.swift": {
-      "owner": "NodeQuality",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "callback",
-          "scheduleSave",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in",
-          1,
-          "da9c911854a9a672cdc51fad39918b5abbe18fc21833b582f53fc812d4d58ef9"
         ]
       ]
     },

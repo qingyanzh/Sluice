@@ -55,6 +55,9 @@ struct PolicyGroupFacts: Equatable {
     let testing: Bool
     /// Where the profile uses it; known on the policy page only (it reads the profile's text).
     let usage: Usage?
+    /// What a url-test group compares, in words, with its tolerance (“往返延迟 · 容差 100 ms”), as
+    /// the core applies it (`latency_metric`); nil for other types and older cores.
+    var selectionBasis: String? = nil
 
     struct Usage: Equatable {
         let isDefault: Bool
@@ -66,7 +69,7 @@ struct PolicyGroupFacts: Equatable {
 
     var isSelectable: Bool { type == "select" }
     /// Its node does not answer: a group that spreads has no one node to time out.
-    var timesOut: Bool { !spreads && (latency ?? 0) < 0 }
+    var timesOut: Bool { !spreads && LatencyClassification(milliseconds: latency) == .timeout }
 
     /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording).
     static func optionLabel(_ name: String) -> String {
@@ -117,6 +120,13 @@ struct PolicyGroupContext {
         }
     }
 
+    static func selectionBasis(_ group: PolicyGroup) -> String? {
+        guard group.type == "url-test", let metric = group.latencyMetric else { return nil }
+        let basis = StructuredConfig.Group.latencyMetricTitle(metric)
+        guard let tolerance = group.tolerance else { return basis }
+        return basis + " · " + String(format: L("容差 %@"), DisplayFormat.latency(milliseconds: Int(clamping: tolerance)))
+    }
+
     func facts(_ group: PolicyGroup) -> PolicyGroupFacts {
         let spreads = group.type == "load-balance"
         let names = group.options.map(\.name)
@@ -139,7 +149,7 @@ struct PolicyGroupContext {
             spreads: spreads, latency: spreads ? nil : lookup.latency(group.group),
             total: names.count, members: members, problem: problem, exceptions: exceptions, isEmpty: isEmpty,
             testing: testingGroups.contains(group.group) || (!group.selected.isEmpty && isTesting(node: group.selected)),
-            usage: usage)
+            usage: usage, selectionBasis: Self.selectionBasis(group))
     }
 
     /// What the group uses now, in words (the status menu's 2.1.8 wording, now everywhere).
