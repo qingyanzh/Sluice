@@ -70,6 +70,18 @@ struct NodeQualityLedger: Codable, Equatable {
         return Summary(samples: samples, failures: failures, averageMs: ok > 0 ? total / ok : nil)
     }
 
+    /// One summary per hour for the last `hours` hours, oldest first; an hour without a test has
+    /// no samples. The node inspector's hourly bars read this.
+    func hourly(_ node: String, hours: Int, now: Date) -> [Summary] {
+        let current = Int(now.timeIntervalSince1970 / 3600)
+        let byHour = Dictionary((nodes[node] ?? []).map { ($0.hour, $0) }, uniquingKeysWith: { _, last in last })
+        return ((current - hours + 1)...current).map { hour in
+            guard let bucket = byHour[hour] else { return Summary() }
+            let ok = bucket.samples - bucket.failures
+            return Summary(samples: bucket.samples, failures: bucket.failures, averageMs: ok > 0 ? bucket.totalMs / ok : nil)
+        }
+    }
+
     /// One summary per day for the last `days` days, oldest first (local days).
     func daily(_ node: String, days: Int, now: Date, calendar: Calendar = .current) -> [(day: Date, summary: Summary)] {
         let today = calendar.startOfDay(for: now)

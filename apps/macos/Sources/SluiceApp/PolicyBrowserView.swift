@@ -37,27 +37,13 @@ enum PolicyRows {
     /// any node and shows its real result.
     static func isMeasurable(_ name: String) -> Bool { name != "REJECT" }
 
-    static func latency(of name: String, measured: Int?, groups: [String: PolicyGroup], known: [String: Int]) -> Int? {
-        var current = name
-        guard isMeasurable(name) else { return nil }
-        var seen: Set<String> = []
-        var value = measured
-        while let group = groups[current], seen.insert(current).inserted {
-            guard !group.selected.isEmpty, group.selected != "*" else { return nil }
-            value = group.options.first { $0.name == group.selected }?.latencyMs
-            current = group.selected
-        }
-        guard isMeasurable(current) else { return nil }
-        return value ?? known[current]
-    }
+    /// The reading of a member or group: the shared node lookup (`PolicyLatencyLookup.latency`),
+    /// the same figure the nodes page and the status menu show.
+    static func latency(of name: String, lookup: PolicyLatencyLookup) -> Int? { lookup.latency(name) }
 
     static func make(_ groups: [PolicyGroup], query: String, sort: [KeyPathComparator<PolicyRow>],
-                     nodeLatencies: [String: Int], testingGroups: Set<String>, testingNodes: Set<String>) -> [PolicyRow] {
+                     lookup: PolicyLatencyLookup, testingGroups: Set<String>, testingNodes: Set<String>) -> [PolicyRow] {
         let byName = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
-        var known = nodeLatencies
-        for option in groups.flatMap(\.options) where known[option.name] == nil {
-            if let latency = option.latencyMs { known[option.name] = latency }
-        }
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         func matches(_ name: String) -> Bool { query.isEmpty || subscriptionNodeLabel(name).localizedCaseInsensitiveContains(query) }
         return groups.enumerated().compactMap { index, group in
@@ -68,14 +54,13 @@ enum PolicyRows {
                 let nested = byName[option.name]
                 return PolicyRow(id: "m:\(group.group)\n\(option.name)", group: group, option: option, place: place + 1,
                                  name: subscriptionShortLabel(option.name), nested: nested,
-                                 latency: latency(of: option.name, measured: option.latencyMs, groups: byName, known: known),
+                                 latency: latency(of: option.name, lookup: lookup),
                                  testing: testingGroup || testingNodes.contains(option.name) || nested.map { testingGroups.contains($0.group) } == true)
             }
             guard groupMatches || !members.isEmpty else { return nil }
-            let chosen = group.options.first { $0.name == group.selected }
             return PolicyRow(id: PolicyRow.groupID(group.group), group: group, option: nil, place: index + 1,
                              name: subscriptionShortLabel(group.group), nested: nil,
-                             latency: group.selected.isEmpty ? nil : latency(of: group.selected, measured: chosen?.latencyMs, groups: byName, known: known),
+                             latency: latency(of: group.group, lookup: lookup),
                              testing: testingGroup || testingNodes.contains(group.selected),
                              members: members.sorted(using: sort))
         }
@@ -135,7 +120,7 @@ struct PolicyView: View {
 
     var body: some View {
         let organization = organization
-        let rows = PolicyRows.make(core.strategyGroups, query: filter, sort: sortOrder, nodeLatencies: core.nodeLatencies,
+        let rows = PolicyRows.make(core.strategyGroups, query: filter, sort: sortOrder, lookup: core.latencyLookup,
                                    testingGroups: core.testingGroups, testingNodes: core.testingNodes)
         let used = rows.filter { !organization.isUnused($0.group.group) }
         let unused = rows.filter { organization.isUnused($0.group.group) }
@@ -161,7 +146,7 @@ struct PolicyView: View {
                 }
                 Divider()
                 footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder,
-                                                                                 nodeLatencies: core.nodeLatencies, testingGroups: core.testingGroups,
+                                                                                 lookup: core.latencyLookup, testingGroups: core.testingGroups,
                                                                                  testingNodes: core.testingNodes))
             }
         }
@@ -200,6 +185,12 @@ struct PolicyView: View {
             guard action == .newGroup else { return }
             core.requestedPageAction = nil
             edit(nil)
+        }
+        // A node inspector's "用在" link: the group selected here.
+        .onChange(of: core.requestedPolicyGroup, initial: true) { _, name in
+            guard let name else { return }
+            core.requestedPolicyGroup = nil
+            reveal(name)
         }
         .onChange(of: core.requestedGroupEdit, initial: true) { _, name in
             guard let name else { return }
@@ -301,21 +292,12 @@ struct PolicyView: View {
                         .appHelp(subscriptionNodeLabel(step))
                 }
                 if index == shown.count - 1, !groups.contains(step), step != "DIRECT" {
-                    LatencyCell(milliseconds: PolicyRows.latency(of: step, measured: nil, groups: [:], known: knownLatencies),
+                    LatencyCell(milliseconds: PolicyRows.latency(of: step, lookup: core.latencyLookup),
                                 testing: core.isTesting(node: step))
                 }
             }
         }
         .fixedSize()
-    }
-
-    /// The latencies the core reports, by node: tested nodes and group members.
-    private var knownLatencies: [String: Int] {
-        var known = core.nodeLatencies
-        for option in core.strategyGroups.flatMap(\.options) where known[option.name] == nil {
-            if let latency = option.latencyMs { known[option.name] = latency }
-        }
-        return known
     }
 
     // MARK: table
@@ -830,8 +812,7 @@ private struct PolicyCurrentCell: View {
     /// group by the node it uses now, as the table reads it (it had no reading here).
     private func choice(_ option: GroupOption) -> String {
         let name = subscriptionShortLabel(option.name)
-        let groups = Dictionary(core.strategyGroups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let latency = PolicyRows.latency(of: option.name, measured: option.latencyMs, groups: groups, known: core.nodeLatencies)
+        guard let latency = PolicyRows.latency(of: option.name, lookup: core.latencyLookup)
         else { return name }
         return name + " · " + LatencyReading(milliseconds: latency).text
     }
@@ -1037,7 +1018,7 @@ struct PolicyInspectorPane: View {
 
     var body: some View {
         if let member = model.member, let commands = model.memberCommands, let node = core.nodeRecords[member] {
-            NodeInspector(node: node, latency: core.nodeLatencies[member] ?? core.strategyGroups.lazy.flatMap(\.options).first { $0.name == member && $0.latencyMs != nil }?.latencyMs,
+            NodeInspector(node: node, latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
                           commands: commands)
         } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
             PolicyGroupInspector(group: group, usage: model.usage, commands: commands)
@@ -1064,9 +1045,8 @@ private struct PolicyGroupInspector: View {
     let commands: CommandSet
 
     var body: some View {
-        let byName = Dictionary(core.strategyGroups.map { ($0.group, $0) }, uniquingKeysWith: { first, _ in first })
-        let latency = group.selected.isEmpty ? nil
-            : PolicyRows.latency(of: group.selected, measured: group.options.first { $0.name == group.selected }?.latencyMs, groups: byName, known: core.nodeLatencies)
+        let lookup = core.latencyLookup
+        let latency = PolicyRows.latency(of: group.group, lookup: lookup)
         // Testing again: the last reading stays, dimmed, as in the table (6.4).
         let reading = LatencyReading(milliseconds: latency, testing: core.testingGroups.contains(group.group)
                                      || (!group.selected.isEmpty && core.isTesting(node: group.selected)))
@@ -1074,7 +1054,7 @@ private struct PolicyGroupInspector: View {
         // from the members' own measurements alone, a nested group read "未测试" beside a
         // reading in the table.
         let verdicts = NodeVerdicts(group.options.filter { PolicyRows.isMeasurable($0.name) }
-            .map { PolicyRows.latency(of: $0.name, measured: $0.latencyMs, groups: byName, known: core.nodeLatencies) })
+            .map { PolicyRows.latency(of: $0.name, lookup: lookup) })
         let problem = group.problem(definition: core.groupDefinitions[group.group], subscriptions: core.subscriptions)
         Form {
             Section {

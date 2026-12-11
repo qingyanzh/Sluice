@@ -325,7 +325,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                         if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
                         else { core.test(node: optionName) }
                     }
-                    item.rowBadge = Self.latencyBadge(latencyLookup.latency(optionName) ?? option.latencyMs,
+                    item.rowBadge = Self.latencyBadge(latencyLookup.latency(optionName),
                                                       testing: core.isTesting(group: groupName, option: optionName))
                     nodes.append((item, optionName))
                 }

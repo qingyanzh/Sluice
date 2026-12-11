@@ -2496,13 +2496,6 @@
         ],
         [
           "async",
-          "deleteOwn",
-          "Task {",
-          1,
-          "63ce3cfdfa1198ee271b71048f4cb94792e68577cf456483006621e93a81b03d"
-        ],
-        [
-          "async",
           "emptyState",
           "Button(L(\"重试\")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }",
           1,
@@ -2510,10 +2503,10 @@
         ],
         [
           "async",
-          "name",
-          "Task { await core.loadNodeCatalog(); changed() }",
+          "perform",
+          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) }; refresh() }",
           1,
-          "c827b812560469609a407dc7da57fc5e9ce59c7a4236063da740c5577eee3a89"
+          "1aeeb1ac919de1813e46fd7124af4c6b72cc7fae5ab488bd560d41fec8f193b1"
         ],
         [
           "async",

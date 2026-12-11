@@ -224,11 +224,13 @@ extension Core {
         }
     }
     var networkLatency: Int? { latencyLookup.latency(currentPolicyReference) }
-    /// A node's latency, the one reading the nodes table, its inspector and its details show
-    /// (design-system.md 6.9 同源): the app's last test, else the core's group reading; REJECT
-    /// has none (`PolicyRows.isMeasurable`). Pass one `latencyLookup` for a whole table.
-    static func nodeLatency(_ reference: String, lookup: PolicyLatencyLookup) -> Int? {
-        PolicyRows.isMeasurable(reference) ? lookup.latency(reference) : nil
+    /// A node's reading (or a group's, by the node it uses now): `latencyLookup.latency`, the one
+    /// lookup every page uses (design-system.md 6.9 同源). Pass one `latencyLookup` for a whole table.
+    func nodeLatency(_ name: String) -> Int? { latencyLookup.latency(name) }
+    /// Shows a policy group selected on the policy page.
+    func reveal(policyGroup name: String) {
+        requestedPolicyGroup = name
+        requestedPane = .policy
     }
     var currentOutboundReference: String { latencyLookup.leaf(currentPolicyReference) ?? currentPolicyReference }
 
@@ -262,7 +264,7 @@ extension Core {
         let path = configPath
         let preferred = [currentPolicyReference]
         let names = MenuPolicyPresentation.testCandidates(groups: policyGroups, nodes: catalogNodes, preferred: preferred).filter {
-            force || Date().timeIntervalSince(automaticMeasuredAt[$0] ?? .distantPast) >= (nodeLatencies[$0] == -1 ? 60 : 300)
+            force || Date().timeIntervalSince(automaticMeasuredAt[$0] ?? .distantPast) >= (nodeLatencies[$0] == -1 ? 60 : Self.automaticRetestInterval)
         }
         guard !names.isEmpty else { return }
         let liveAPI = state == .running ? api : nil
@@ -348,7 +350,30 @@ extension Core {
     func cancelBatchNodeTest() {
         batchQueue = []
         batchPendingNodes = []
+        batchTotal = 0
     }
+
+    /// How far a test the person started has come ("正在测试 9/24"): a batch of nodes, or 测试全部
+    /// (the automatic run started by hand); nil when none is running or it is one node alone.
+    var nodeTestProgress: (done: Int, total: Int)? {
+        if !batchPendingNodes.isEmpty, batchTotal > 1 { return (batchTotal - batchPendingNodes.count, batchTotal) }
+        if automaticLatencyUserStarted, automaticLatencyTotal > 1 { return (automaticLatencyTotal - automaticLatencyRemaining, automaticLatencyTotal) }
+        return nil
+    }
+
+    /// A test of several nodes the person started and can stop (the nodes page's 停止测试).
+    var canStopNodeTests: Bool { !batchPendingNodes.isEmpty || (automaticLatencyUserStarted && automaticLatencyTask != nil) }
+
+    /// Stops what the person started: nothing more starts; results of tests already under way
+    /// still arrive (each node's test is one request, not cut off half way).
+    func stopNodeTests() {
+        cancelBatchNodeTest()
+        if automaticLatencyUserStarted { cancelAutomaticLatencyTests() }
+    }
+
+    /// How often the app tests every node again in the background (`scheduleAutomaticLatencyTests`;
+    /// a node that failed is tried again after a minute). The nodes page's conclusion names it.
+    nonisolated static let automaticRetestInterval: TimeInterval = 300
 
     /// At most this many node tests run at once; a batch starts the next one as each finishes.
     static let concurrentNodeTests = 16
@@ -361,6 +386,7 @@ extension Core {
         batchPath = configPath
         batchQueue = names.reversed()
         batchPendingNodes = Set(names)
+        batchTotal = names.count
         startQueuedNodeTests()
     }
 

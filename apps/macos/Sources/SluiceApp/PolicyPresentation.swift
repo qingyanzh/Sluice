@@ -26,8 +26,14 @@ struct PolicyLatencyLookup {
         }
         return nil
     }
+    /// The one reading of a node, or of a group by the node it uses now (design-system.md 6.9
+    /// 同源): the nodes table, its inspector, the policy table and inspector, the status menu and
+    /// the activity page all read this, so one node shows one figure everywhere. The app's own
+    /// test of the node first, else the core's group reading. REJECT, a group that chose nothing
+    /// and a load-balance group ("*") have no reading (`PolicyRows.isMeasurable`); DIRECT is
+    /// measured like any node.
     func latency(_ name: String) -> Int? {
-        guard let leaf = leaf(name) else { return nil }
+        guard PolicyRows.isMeasurable(name), let leaf = leaf(name), !leaf.isEmpty, leaf != "*", PolicyRows.isMeasurable(leaf) else { return nil }
         // An explicit test of a group measures its current route and test URL.
         // A cached measurement of the leaf must not hide that fresh result.
         var current = name

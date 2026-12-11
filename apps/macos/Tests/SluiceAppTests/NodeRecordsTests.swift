@@ -57,9 +57,9 @@ final class NodeRecordsTests: XCTestCase {
 
     /// REJECT carries no reading (neither 未测试 nor 超时); DIRECT shows its real result.
     func testRejectHasNoReadingAndDirectKeepsItsOwn() {
-        XCTAssertNil(PolicyRows.latency(of: "REJECT", measured: -1, groups: [:], known: [:]))
-        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", measured: 12, groups: [:], known: [:]), 12)
-        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", measured: -1, groups: [:], known: [:]), -1)
+        XCTAssertNil(PolicyRows.latency(of: "REJECT", lookup: PolicyLatencyLookup(groups: [], measurements: ["REJECT": -1])))
+        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", lookup: PolicyLatencyLookup(groups: [], measurements: ["DIRECT": 12])), 12)
+        XCTAssertEqual(PolicyRows.latency(of: "DIRECT", lookup: PolicyLatencyLookup(groups: [], measurements: ["DIRECT": -1])), -1)
         XCTAssertFalse(PolicyRows.isMeasurable("REJECT"))
         XCTAssertTrue(PolicyRows.isMeasurable("DIRECT"))
     }
