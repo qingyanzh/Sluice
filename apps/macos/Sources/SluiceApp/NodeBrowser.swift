@@ -209,6 +209,9 @@ struct NodesView: View {
     @State private var removeError: String?
     /// A row to scroll to once the table shows it (`reveal`).
     @State private var scrollTarget: String?
+    /// A node asked for before the catalog had loaded (`reveal`), and one that was not found.
+    @State private var pendingReveal: String?
+    @State private var revealMissing: String?
     /// The sources folded in the table, one per line.
     @AppStorage("nodes.collapsed") private var collapsed = ""
     /// Whether people left the window's inspector open on this page.
@@ -496,6 +499,13 @@ struct NodesView: View {
             core.requestedNodeReveal = nil
             reveal(id)
         }
+        .onChange(of: core.loadingCatalog) { _, loading in if !loading, let id = pendingReveal { reveal(id) } }
+        .onChange(of: loaded) { _, done in if done, let id = pendingReveal { reveal(id) } }
+        .alert(L("节点页中没有此节点"), isPresented: Binding(get: { revealMissing != nil }, set: { if !$0 { revealMissing = nil } })) {
+            Button("好") { revealMissing = nil }
+        } message: {
+            Text(verbatim: String(format: L("「%@」不在当前配置的节点中，可能已从订阅中移除"), subscriptionNodeLabel(revealMissing.flatMap { $0.split(separator: ":", maxSplits: 1).last.map(String.init) } ?? "")))
+        }
         .onChange(of: loaded) { _, done in if done, !previewSelection.isEmpty { selection = previewSelection } }
         .onChange(of: core.configPath) { refresh() }
         .onChange(of: core.summary.proxyCount) { refresh() }
@@ -694,16 +704,25 @@ struct NodesView: View {
 
     /// Shows one node: every source and region, no search, its source expanded, the row selected
     /// and scrolled to.
+    /// While the subscriptions' nodes are still loading, a requested node waits for them
+    /// instead of failing quietly; once loaded and still not there, the page says so.
     private func reveal(_ id: String) {
         if !loaded { refresh() }
         let all = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
-        guard let record = all.first(where: { $0.id == id }) else { return }
+        // The section is the table's own (`tableSections` over every source, unfiltered), so a
+        // profile's own chain opens under 仅此配置, not under the library's 链路.
+        let lookup = core.latencyLookup
+        let section = tableSections(all.map { row($0, lookup: lookup) }, source: .all, filtered: false)
+            .first { $0.rows.contains { $0.id == id } }
+        guard let section else {
+            if core.loadingCatalog || !loaded { pendingReveal = id } else { pendingReveal = nil; revealMissing = id }
+            return
+        }
+        pendingReveal = nil
         search = ""
         region = nil
         sourceKey = NodeSource.all.key
-        // The section `tableSections` puts it in.
-        let section = !record.canDelete ? "sub:" + (record.source ?? "") : record.isChain ? "chains" : record.inLibrary ? "manual" : "own"
-        expanded(section).wrappedValue = true
+        expanded(section.id).wrappedValue = true
         selection = [id]
         scrollTarget = id
     }

@@ -4130,6 +4130,8 @@
 "1 次" = "1 test";
 "%@ 次" = "%@ tests";
 "%@ 的成员" = "Member of %@";
-"选用它的组" = "Used by";
-"所在策略组" = "In Groups";
 "草稿已在别处更改，关闭后重新编辑" = "The draft changed elsewhere. Close this and edit again.";
+"在节点页查看（策略组不是节点）" = "View in Nodes (a policy group is not a node)";
+"在节点页查看（内置出站，不在节点页）" = "View in Nodes (a built-in outbound, not on the Nodes page)";
+"节点页中没有此节点" = "This Node Is Not on the Nodes Page";
+"「%@」不在当前配置的节点中，可能已从订阅中移除" = "“%@” is not among the current profile’s nodes; it may have been removed from its subscription.";
