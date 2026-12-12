@@ -60,9 +60,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             // The hover help of the control that asked is a child of its window and brought that
             // window back above the panel (test VM, 2026-12-06): close it, then raise the panel.
             ActionHelpPresenter.shared.hide()
-            openWindow(id: PanelWindow.id); NSApp.activate(ignoringOtherApps: true)
-            DispatchQueue.main.async {
-                NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(PanelWindow.id) == true }?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            // An open panel is brought forward directly: `openWindow` on an existing window
+            // reorders it later, after this call, and the first ⌥⌘R lost to the window that
+            // had the key (todo 21). Only a panel not open yet is created.
+            let panel = { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(PanelWindow.id) == true && $0.isVisible } }
+            if let window = panel() {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                openWindow(id: PanelWindow.id)
+                DispatchQueue.main.async { panel()?.makeKeyAndOrderFront(nil) }
             }
         }
         AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
@@ -361,6 +368,11 @@ struct SluiceApp: App {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
         }
         .defaultSize(width: 1180, height: 720)
+        .defaultWindowPlacement { _, context in
+            // Centred on the screen, at most two thirds of its width (todo 26).
+            let screen = context.defaultDisplay.visibleRect
+            return WindowPlacement(.center, size: CGSize(width: min(1180, screen.width * 2 / 3), height: min(720, screen.height * 0.8)))
+        }
         // A view opened from the policy page for a look, not a place to come back to: it came
         // back by itself at every launch (12-11).
         .restorationBehavior(.disabled)

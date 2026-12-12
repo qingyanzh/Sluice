@@ -80,7 +80,10 @@ struct PolicyGroupFacts: Equatable {
     /// A member as an item of a picker that has no badge column: its label and its reading
     /// (“香港 01 · 42 ms”); the status menu shows the same reading as a badge.
     static func choice(_ name: String, lookup: PolicyLatencyLookup) -> String {
-        let label = optionLabel(name)
+        var label = optionLabel(name)
+        // The region's flag where the name has none, as the activity page's exit cards show it
+        // (todo 26: some members of the 当前 menu had a flag and some did not).
+        if let flag = NodeRegion.flag(for: label), !label.hasPrefix(flag) { label = flag + " " + label }
         guard let latency = lookup.latency(name) else { return label }
         return label + " · " + LatencyReading(milliseconds: latency).text
     }

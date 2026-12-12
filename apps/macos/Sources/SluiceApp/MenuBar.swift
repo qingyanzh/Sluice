@@ -212,10 +212,14 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
     private func refreshImage() {
         let button = fallback.item?.button
-        let dark = (button?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        // A template image the menu bar tints itself (light or dark menu bar, selected or not):
+        // the button's own appearance follows the app's chosen appearance, not the menu bar's, so
+        // a Light app drew a black icon on a dark menu bar (VM 12-12). Only a failed core keeps
+        // its red, drawn as is.
+        let failed = core.displayedCoreState.isFailed
+        let dark = failed && (button?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let dimmed = MenuPolicyPresentation.dimsIcon(enabled: dimWhenNotProxying, systemProxy: core.displayedSystemProxyOn, enhanced: core.displayedEnhancedModeOn)
-        let ink = (core.displayedCoreState.isFailed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black)
-            .withAlphaComponent(dimmed ? 0.55 : 1)
+        let ink = (failed ? MenuPalette.reject : NSColor.black).withAlphaComponent(dimmed ? 0.55 : 1)
         let mode = OutboundMode(rawValue: core.mode) ?? .rule
         let mark: String = switch mode {
         case .direct: "D"
@@ -230,8 +234,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         if let button, let image = imageCache.image(for: key, render: {
             MenuBarLabel.image(layout: layout, upload: key.upload, download: key.download,
                                modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink, failed: key.failed)
-        }) { button.image = image }
-        let label = "Sluice，\(core.displayedCoreState.label)\(showsMode && layout.mode.showsIcon ? "，\(mode.title)" : "")\(layout.mode.showsSpeed ? "，上传每秒 \(core.displayedRates.up.menuText)，下载每秒 \(core.displayedRates.down.menuText)" : "")"
+        }) { image.isTemplate = !failed; button.image = image }
+        // Spoken in the interface's language (VM 12-12: Chinese in the English build).
+        var parts = ["Sluice", L(core.displayedCoreState.label)]
+        if showsMode && layout.mode.showsIcon { parts.append(L(mode.title)) }
+        if layout.mode.showsSpeed {
+            parts.append(String(format: L("上传每秒 %@"), core.displayedRates.up.menuText))
+            parts.append(String(format: L("下载每秒 %@"), core.displayedRates.down.menuText))
+        }
+        let label = parts.joined(separator: MenuKitText.listSeparator)
         bridge?.send(StatusLabel(visible: ApplicationVisibility(defaults: core.preferences).menuBar, displayMode: layout.mode.rawValue,
                                  fontSize: layout.font.pointSize, upload: key.upload, download: key.download, modeMark: key.modeMark,
                                  showsMode: key.showsMode, dimmed: dimmed, failed: key.failed, accessibilityLabel: label))
@@ -393,9 +404,14 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // The current route's reading at the right, in the shared value row: "162 ms", or the
         // reading and its word in the verdict's colour ("412 ms", "失败"). Choosing it
         // tests every node, as before; the shortcut belongs to 测试延迟 in the main menu.
+        // The current exit's reading as every node's: the same latency badge (user, 12-12: “网络质量
+        // 设计成和延迟一样”), not a coloured word of its own.
         let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
-        let qualityValue = Self.qualityValue(core.networkLatency)
-        let qualityRow = MenuColumnView(item: quality, name: L("网络质量"), detail: qualityValue.text, color: qualityValue.color)
+        // The badge in the value column, where the other rows' values end. Testing shows only for a
+        // test people started (9.5: background results wait for the next opening).
+        let qualityTesting = { [core] in core.isMeasuringLatency && core.isTesting(node: core.currentOutboundReference) }
+        let qualityRow = MenuColumnView(item: quality, name: L("网络质量"),
+                                        latency: Self.latencyBadge(core.networkLatency, testing: qualityTesting()))
         quality.view = qualityRow
 
         menu.addItem(.separator())
@@ -492,13 +508,13 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.addItem(.separator())
         // The system's own Quit, as in every app's menu (not one of the app's commands).
         add(to: menu, "退出", key: "q") { NSApp.terminate(nil) }
-        var lastQuality = core.networkLatency
+        // The whole badge is compared: a test that ends on the same reading still leaves 正在测试….
+        var lastQuality = Self.latencyBadge(core.networkLatency, testing: qualityTesting())
         measurementRefreshers.append { [core, weak qualityRow] lookup in
-            let next = lookup.latency(core.currentPolicyReference)
+            let next = Self.latencyBadge(lookup.latency(core.currentPolicyReference), testing: qualityTesting())
             guard next != lastQuality else { return }
             lastQuality = next
-            let value = Self.qualityValue(next)
-            qualityRow?.update(name: L("网络质量"), detail: value.text, color: value.color)
+            qualityRow?.update(latency: next)
         }
     }
 
@@ -507,16 +523,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// neutral tint.
     static func latencyBadge(_ milliseconds: Int?, testing: Bool) -> MenuRowBadge {
         if testing { return .latency(L("正在测试…"), nil) }
-        return .latency(LatencyReading(milliseconds: milliseconds).text, milliseconds)
-    }
-
-    /// The network reading at the right: the latency alone, as the released 2.1.8 wrote it
-    /// (2026-12-09), its colour giving the verdict when it is not normal; "失败" for a failed test,
-    /// "—" before any reading.
-    static func qualityValue(_ milliseconds: Int?) -> (text: String, color: NSColor) {
-        // The released 2.1.8's colours (2026-12-11): green, orange, red by the reading; grey before one.
-        let reading = LatencyReading(milliseconds: milliseconds, inTable: true)
-        return (reading.text, MenuPalette.latency(milliseconds))
+        // The reading's own badge form (`LatencyReading.badgeText`).
+        return .latency(LatencyReading(milliseconds: milliseconds).badgeText, milliseconds)
     }
 
     /// Up to five processes with the highest current rate (both directions), keyed like every

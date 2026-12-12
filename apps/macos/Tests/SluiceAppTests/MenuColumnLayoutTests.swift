@@ -107,15 +107,8 @@ final class MenuColumnLayoutTests: XCTestCase {
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .latency("失败", -1))
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(nil, testing: false), .latency("—", nil), "no reading is a dash, not 未测试 or 0 ms")
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: true), .latency("正在测试…", nil))
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(62).text, "62 ms")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(62).color, MenuPalette.latencyGood, "2.1.8's green for a normal reading")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(LatencyValue.noRoundTrip).text, "—")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(LatencyValue.noRoundTrip).color, MenuPalette.faint, "no figure, no verdict colour")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(412).text, "412 ms", "the figure alone, as 2.1.8 wrote it")
-        XCTAssertNotEqual(MenuBarStatusItem.qualityValue(412).color, .secondaryLabelColor, "a slow reading takes its verdict's colour")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(-1).text, "失败")
-        XCTAssertNotEqual(MenuBarStatusItem.qualityValue(-1).color, .secondaryLabelColor, "a failure takes its verdict's colour")
-        XCTAssertEqual(MenuBarStatusItem.qualityValue(nil).text, "—")
+        // 网络质量 is a node reading like the others: the same badge (12-12).
+        XCTAssertEqual(MenuBarStatusItem.latencyBadge(LatencyValue.noRoundTrip, testing: false), .latency("• —", LatencyValue.noRoundTrip))
     }
 
     @MainActor func testBadgesAndImageVisibilityAreTheSystems() throws {

@@ -13,6 +13,7 @@ struct PolicyFlowWindow: View {
     @State private var focus: String?
     @State private var query = ""
     @State private var loading = true
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         let groups = loadedGroups ?? core.policyGroups
@@ -35,6 +36,10 @@ struct PolicyFlowWindow: View {
                 .overlay { if loading { ProgressView() } }
             }
         }
+        // Esc first clears a highlighted group, then closes the window (todo 26).
+        .background(EscapeKey(active: true) {
+            if focus != nil { focus = nil } else { dismissWindow(id: "policy-flow") }
+        })
         .paneHeader {
             PaneHeader(title: "引用关系", subtitle: String(format: L("%lld 个策略组 · %lld 条规则"), groups.count, rules.count)) {
                 SearchField(prompt: L("节点或策略组"), text: $query)

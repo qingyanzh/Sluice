@@ -58,6 +58,20 @@ enum NoticeCode: String, CaseIterable {
 /// stop and no 请; the reason is one sentence, what was done first and then why, at most 40
 /// characters; the action is a 2–4 character verb; the raw error is only a detail field.
 enum NoticeCatalog {
+    /// Whether a notice may light the bell, decided with the notice's wording (12-12, user: “不重要
+    /// 的通知提示不要轻易打扰用户”): warnings and errors that still need a person, an update to
+    /// install, a script's own notification. Records go in the list quietly, among them warnings
+    /// that report what already happened or fixed itself (the proxy reclaimed, a background update
+    /// check, apps added to a guard, a connection the guard refused).
+    static func interrupts(_ notice: AppNotice) -> Bool {
+        switch notice.level {
+        case .status: return false
+        case .info: return [.updateAvailable, .updateReady, .scriptNotification].contains(notice.code)
+        case .warning, .error, .critical:
+            return ![.proxyReclaimed, .updateCheckFailed, .guardAppsAdded, .guardViolation].contains(notice.code)
+        }
+    }
+
     // MARK: the core's problems
 
     static func notice(for problem: CoreProblem) -> AppNotice {

@@ -103,6 +103,9 @@ public struct MenuSystemRowMetrics: Equatable {
     public private(set) var name: String
     public private(set) var detail: String?
     public private(set) var detailColor: NSColor
+    /// A latency badge as the value (网络质量), drawn as the node rows draw theirs, at the value
+    /// column's right edge (VM 12-12: through the title's tab stop it sat mid-row).
+    public private(set) var latency: (text: String, milliseconds: Int?)?
     public private(set) var metrics: MenuSystemRowMetrics?
     private let selectionBackground = MenuSelectionMaterial()
     private let titleLabel = MenuRowLabel(labelWithString: "")
@@ -137,6 +140,29 @@ public struct MenuSystemRowMetrics: Equatable {
         updateTitle()
     }
     public required init?(coder: NSCoder) { nil }
+
+    /// A row whose value is a latency badge.
+    public convenience init(item: NSMenuItem, name: String, latencyText: String, milliseconds: Int?) {
+        self.init(item: item, name: name, detail: nil, color: .secondaryLabelColor)
+        update(latencyText: latencyText, milliseconds: milliseconds)
+    }
+    /// A row whose value is the badge a node row would show (`MenuRowBadge.latency`).
+    public convenience init(item: NSMenuItem, name: String, latency badge: MenuRowBadge) {
+        self.init(item: item, name: name, detail: nil, color: .secondaryLabelColor)
+        update(latency: badge)
+    }
+
+    /// A new badge for an open menu.
+    public func update(latencyText: String, milliseconds: Int?) {
+        let text = MenuKitText.translate(latencyText)
+        latency = (text, milliseconds)
+        item?.setAccessibilityLabel(name + MenuKitText.listSeparator + MenuLatencyBadge.spoken(text, milliseconds: milliseconds))
+        needsLayout = true
+        foreground.needsDisplay = true
+    }
+    public func update(latency badge: MenuRowBadge) {
+        if case .latency(let text, let ms) = badge { update(latencyText: text, milliseconds: ms) }
+    }
 
     /// New values for an open menu: the row keeps its place and size.
     public func update(name: String, detail: String?, color: NSColor) {
@@ -222,8 +248,14 @@ public struct MenuSystemRowMetrics: Equatable {
         let left = max(titleX, valueMaxX - width)
         return NSRect(x: left, y: bounds.midY - 8, width: valueMaxX - left, height: 16)
     }
+    /// The latency badge's box, its right edge on the value column's.
+    public var badgeRect: NSRect? {
+        guard let latency else { return nil }
+        let size = MenuLatencyBadge.size(latency.text)
+        return NSRect(x: valueMaxX - size.width, y: floor(bounds.midY - size.height / 2), width: size.width, height: size.height)
+    }
     public var nameRect: NSRect {
-        let right = detail == nil ? valueMaxX : detailRect.minX - Self.columnGap
+        let right = badgeRect.map { $0.minX - Self.columnGap } ?? (detail == nil ? valueMaxX : detailRect.minX - Self.columnGap)
         let height = titleLabel.intrinsicContentSize.height
         return NSRect(x: titleX, y: floor(bounds.midY - height / 2), width: max(0, right - titleX), height: height)
     }
@@ -253,6 +285,9 @@ public struct MenuSystemRowMetrics: Equatable {
     fileprivate func drawContents() {
         guard let item else { return }
         let ink: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled ? .labelColor : .disabledControlTextColor
+        if let latency, let rect = badgeRect {
+            MenuLatencyBadge.image(latency.text, milliseconds: latency.milliseconds).draw(in: rect)
+        }
         if let detail {
             let color: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled ? detailColor : .disabledControlTextColor
             let aligned = NSMutableParagraphStyle(); aligned.alignment = .right; aligned.lineBreakMode = .byTruncatingMiddle

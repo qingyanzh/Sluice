@@ -541,6 +541,10 @@ final class Core {
     var requestedPolicyGroup: String?
     /// ⌘K from another window (the panel): the main window comes forward with its palette open.
     var requestedPalette = false
+    /// A guarded service the egress guard page should select (a guard rule's link).
+    var requestedGuardService: String?
+    /// Status reads an attached core did not answer, in a row (`poll`).
+    var attachedMisses = 0
     /// Settings pages' unsaved values by page and profile (`formDraft`).
     var formDrafts: [String: [String: String]] = [:]
     /// A rule set (`RuleSetStatus.id`) the rule sets page should select: a rule's 在规则集页查看.

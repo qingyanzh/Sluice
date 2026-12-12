@@ -75,4 +75,32 @@ final class AdvancedPagesTests: XCTestCase {
         inspector.keep(only: MainView.inspectorOwner(.dns))
         XCTAssertNil(inspector.owner)
     }
+
+    /// A guarded request's rule is the egress guard's (`GUARD,<service>`): never “gone from the
+    /// profile”, named as the guard page names the service.
+    func testAGuardRuleIsNotMissingFromTheProfile() {
+        let reading = RuleReading(rule: "GUARD,chatgpt", position: nil, guardTitles: ["chatgpt": "ChatGPT"])
+        XCTAssertEqual(reading.origin, .guarded("chatgpt"))
+        XCTAssertFalse(reading.inProfileList)
+        XCTAssertEqual(reading.title, "出口守护 · ChatGPT")
+        XCTAssertTrue(RuleReading(rule: "DOMAIN,a.com", position: nil).inProfileList)
+        XCTAssertFalse(RuleReading(rule: "FINAL", position: nil).inProfileList)
+    }
+
+    /// Records go in the list without lighting the bell; a closed problem of the core's stays
+    /// closed while it holds and is news again after it clears.
+    @MainActor func testRecordsAreQuietAndClosedProblemsStayClosed() {
+        XCTAssertFalse(NoticeCatalog.interrupts(NoticeCatalog.ruleExists("DOMAIN,a.com", policy: "Proxy")))
+        let events = AppEvents(journal: nil)
+        let problem = CoreProblem(code: "fetch.not_found", subject: .init(kind: "subscription", name: "A"))
+        events.sync(problems: [problem])
+        XCTAssertEqual(events.standingProblems.count, 1)
+        events.remove(events.standingProblems[0].id)
+        events.sync(problems: [problem])
+        XCTAssertTrue(events.standingProblems.isEmpty, "closed while it holds")
+        XCTAssertEqual(events.hiddenProblemCount, 1, "closing quiets, the activity page still counts it")
+        events.sync(problems: [])
+        events.sync(problems: [problem])
+        XCTAssertEqual(events.standingProblems.count, 1, "news again after it cleared")
+    }
 }

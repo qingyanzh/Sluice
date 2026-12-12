@@ -206,7 +206,7 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "confirm_mismatch" => ("输入的邮箱与账户不一致", "The email you typed does not match the account"),
         "not_found" => ("找不到这个资源", "Not found"),
         "account_disabled" => ("这个账户已被停用，请联系支持", "This account is disabled; contact support"),
-        "seats_full" => ("授权的设备数已用完，请先在其他设备上反激活，或升级方案", "Every device seat is in use; deactivate another Mac or upgrade your plan"),
+        "seats_full" => ("授权的设备数已用完，在其他设备上取消授权，或升级方案", "Every device seat is in use; deactivate another Mac or upgrade your plan"),
         "trial_used" => ("这台 Mac 已经使用过免费试用，请购买方案后继续使用", "This Mac has already used its free trial; buy a plan to continue"),
         "already_lifetime" => ("你已拥有终身授权，无需再次购买", "You already have a lifetime license"),
         "seats_invalid" => ("请选择 1 到 3 台设备的方案", "Choose a plan for 1 to 3 devices"),

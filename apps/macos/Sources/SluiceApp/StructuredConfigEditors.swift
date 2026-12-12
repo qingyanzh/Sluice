@@ -40,7 +40,8 @@ struct StructuredConfigEditors: View {
             switch editing {
             case .rule(let request):
                 RuleConfigSheet(rule: request.rule, isNew: request.line == nil, policies: document.policies,
-                                groups: document.groups.map(\.value.name)) { rule, atTop in
+                                groups: document.groups.map(\.value.name),
+                                hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
                     guard text == request.snapshot else { return Self.draftChanged }
                     mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
                     return nil
@@ -315,7 +316,11 @@ struct RuleConfigSheet: View {
     let policies: [String]
     /// Names in `policies` that are policy groups (the rest past DIRECT/REJECT are nodes).
     var groups: [String] = []
+    /// The profile already ends with a final rule: a new rule cannot be another (VM 12-12).
+    var hasFinal = false
     let apply: (StructuredConfig.Rule, Bool) -> String?
+    /// The rule being edited is the profile's final rule (it may stay one).
+    @State private var startedFinal = false
     @State private var error: String?
     @State private var pickingApp = false
     @State private var conditions: [RuleKind.Condition] = []
@@ -366,6 +371,7 @@ struct RuleConfigSheet: View {
         // list and footer lay out their own `DS.sheetInset` edges.
         .resizableSheet(width: 900, minWidth: 760, minHeight: 560, idealHeight: 720, inset: false)
         .onAppear {
+            startedFinal = rule.isFinal
             if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
             if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }
         }
@@ -394,13 +400,19 @@ struct RuleConfigSheet: View {
             })) {
                 ForEach(RuleKind.Category.allCases) { category in
                     let count = kinds(in: category).count
-                    if count > 0 { categoryRow(category, count: count).tag(category) }
+                    if count > 0 {
+                        let blocked = category == .fallback && finalTaken
+                        categoryRow(category, count: count).tag(category)
+                            .disabled(blocked)
+                            .appHelp(blocked ? L("配置已有最终规则，只能有一条") : "")
+                    }
                 }
             }
             .listStyle(.sidebar)
             .overlay {
                 if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
-                    Text("无匹配的类型").font(DS.body).foregroundStyle(DS.ink3)
+                    // Readable on the list's background (VM 12-12: the faintest ink did not show).
+                    Text("无匹配的类型").font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -411,6 +423,10 @@ struct RuleConfigSheet: View {
     }
 
     private var shownCategory: RuleKind.Category { kind?.category ?? .domain }
+
+    /// A profile keeps one final rule: another rule cannot become one (new, or edited from
+    /// another kind). Offered disabled with the reason, not hidden (6.1 第 6 条).
+    private var finalTaken: Bool { hasFinal && !startedFinal }
 
     private func categoryRow(_ category: RuleKind.Category, count: Int) -> some View {
         Label {

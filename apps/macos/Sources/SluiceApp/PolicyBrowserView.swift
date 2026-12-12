@@ -95,7 +95,13 @@ struct PolicyView: View {
         nonmutating set { sheet = newValue.map(PolicySheet.references) }
     }
     /// Groups opened in the table (their members shown).
-    @State private var expandedGroups: Set<String> = []
+    /// The groups people expanded, kept across visits as the nodes page keeps its sources
+    /// (todo 26: a page switch collapsed them all).
+    @AppStorage("policy.expandedGroups") private var expandedStore = ""
+    private var expandedGroups: Set<String> {
+        get { Set(expandedStore.split(separator: "\n").map(String.init)) }
+        nonmutating set { expandedStore = newValue.sorted().joined(separator: "\n") }
+    }
     /// The section of groups no rule uses: closed until opened.
     @State private var showUnused = false
     @State private var selection: String?

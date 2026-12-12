@@ -228,7 +228,9 @@ public class MenuRowItem: NSMenuItem {
             badge = rowBadge?.badge
             if case .latency(let text, let milliseconds)? = rowBadge {
                 attributedTitle = MenuLatencyBadge.title(name, text: text, milliseconds: milliseconds, rightEdge: Self.latencyRightEdge)
-                setAccessibilityLabel(name + "，" + text)
+                setAccessibilityLabel(name + MenuKitText.listSeparator + MenuLatencyBadge.spoken(text, milliseconds: milliseconds))
+                // A name cut to fit keeps its full form in the hover help.
+                toolTip = MenuLatencyBadge.fittedName(name, rightEdge: Self.latencyRightEdge).cut ? name : nil
             } else if oldValue.map({ if case .latency = $0 { true } else { false } }) == true {
                 attributedTitle = nil
                 setAccessibilityLabel(nil)
@@ -295,12 +297,4 @@ public enum MenuPalette {
     /// faint to read on the menu.
     public static let faint = NSColor.secondaryLabelColor
 
-    public static func latency(_ milliseconds: Int?) -> NSColor {
-        switch LatencyClassification(milliseconds: milliseconds) {
-        case .untested, .noRoundTrip: faint
-        case .good: latencyGood
-        case .ok: latencyMedium
-        case .slow, .timeout: latencyPoor
-        }
-    }
 }

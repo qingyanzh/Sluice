@@ -102,6 +102,12 @@ struct EgressGuardView: View {
         }
         // Leaving the page takes its inspector with it, whether the page is kept or not.
         .onDisappear { windowInspector?.detach("guard") }
+        // A guard rule's link (the request inspector): that service selected.
+        .onChange(of: core.requestedGuardService, initial: true) { _, service in
+            guard let service else { return }
+            if settings.entries.contains(where: { $0.name == service }) { selected = service }
+            core.requestedGuardService = nil
+        }
         .escapeClearsSelection(selected != nil) { selected = nil }
         .task(id: core.state) {
             await core.refreshKillSwitchStatus()

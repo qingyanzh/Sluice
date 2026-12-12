@@ -7,6 +7,11 @@ public enum MenuLatencyBadge {
     public static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     static let height: CGFloat = 17
 
+    /// How VoiceOver reads a badge: a pass without a round trip in words, not “bullet, dash”.
+    public static func spoken(_ text: String, milliseconds: Int?) -> String {
+        LatencyClassification(milliseconds: milliseconds) == .noRoundTrip ? MenuKitText.translate("测试通过，无往返延迟") : text
+    }
+
     /// The tint and the ink for a reading.
     public static func colors(_ milliseconds: Int?) -> (fill: NSColor, ink: NSColor) {
         switch LatencyClassification(milliseconds: milliseconds) {
@@ -37,6 +42,34 @@ public enum MenuLatencyBadge {
         return image
     }
 
+    /// The widest badge a row can show (a running test, a four-digit reading), in either
+    /// language; measured once.
+    static let widestBadge: CGFloat = [MenuKitText.translate("正在测试…"), "正在测试…", "9999 ms"].map { size($0).width }.max() ?? 80
+    /// The room a name has before the badge column of a row whose badge ends at `rightEdge`.
+    static func nameRoom(rightEdge: CGFloat) -> CGFloat { rightEdge - widestBadge - 12 }
+
+    /// `name` as a badge row shows it, cut in the middle to the room before the badge column,
+    /// and whether it was cut (the row then keeps the full name in its hover help).
+    public static func fittedName(_ name: String, rightEdge: CGFloat) -> (shown: String, cut: Bool) {
+        let shown = fitted(name, width: nameRoom(rightEdge: rightEdge), font: NSFont.menuFont(ofSize: 0))
+        return (shown, shown != name)
+    }
+
+    /// `name` cut in the middle (“美国 洛杉矶…测试 03”) to `width` points, whole when it fits.
+    static func fitted(_ name: String, width: CGFloat, font: NSFont) -> String {
+        let measure = { (text: String) in (text as NSString).size(withAttributes: [.font: font]).width }
+        guard width > 20, measure(name) > width else { return name }
+        let characters = Array(name)
+        var keep = characters.count
+        while keep > 2 {
+            keep -= 1
+            let head = keep / 2 + keep % 2, tail = keep / 2
+            let candidate = String(characters.prefix(head)) + "…" + String(characters.suffix(tail))
+            if measure(candidate) <= width { return candidate }
+        }
+        return String(characters.prefix(1)) + "…"
+    }
+
     /// The row's name with the badge at a right tab stop `rightEdge` points from the title's start,
     /// so the badges of a submenu line up; the system still draws the check mark and selection.
     /// The one value the status menu writes at a tab stop (`testStatusMenuWritesNoValueIntoTitles`
@@ -46,8 +79,11 @@ public enum MenuLatencyBadge {
         let font = NSFont.menuFont(ofSize: 0)
         let paragraph = NSMutableParagraphStyle()
         paragraph.tabStops = [NSTextTab(textAlignment: .right, location: rightEdge)]
-        paragraph.lineBreakMode = .byTruncatingMiddle
-        let result = NSMutableAttributedString(string: name + "\t", attributes: [.font: font, .paragraphStyle: paragraph])
+        // The name fits the room before the widest badge, cut in the middle: a long name no
+        // longer pushes its own badge out of the column or widens the submenu, and its cut does
+        // not change while a test runs (VM 12-12, a 60-node group).
+        let shown = fittedName(name, rightEdge: rightEdge).shown
+        let result = NSMutableAttributedString(string: shown + "\t", attributes: [.font: font, .paragraphStyle: paragraph])
         let attachment = NSTextAttachment()
         let image = image(text, milliseconds: milliseconds)
         attachment.image = image

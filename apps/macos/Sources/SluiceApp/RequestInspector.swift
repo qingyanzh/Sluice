@@ -91,21 +91,35 @@ struct RuleReading: Equatable {
     let detail: String?
     /// The rule as the core reported it.
     let raw: String
+    /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
+    /// line holds (the egress guard's `GUARD,<service>`). Only a profile rule can be missing from
+    /// the profile (12-12, user: a guarded app's rule read “已不在当前配置中”).
+    enum Origin: Equatable { case profile, guarded(String) }
+    let origin: Origin
+    /// Whether the profile's rule list should hold it (the final rule is always there, as its
+    /// last line or the core's default).
+    var inProfileList: Bool { origin == .profile && !["FINAL", "MATCH"].contains((raw.split(separator: ",").first.map(String.init) ?? raw).uppercased()) }
 
     /// `position` is the rule's place in the profile's list (1-based), nil when the list is not
     /// at hand; `missing` when the list was read and the rule is not in it any more.
-    init(rule: String, position: Int?) {
+    /// `guardTitles`: the guard page's name for each guarded service (`GUARD,<service>`).
+    init(rule: String, position: Int?, guardTitles: [String: String] = [:]) {
         raw = rule
         let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
         let type = (parts.first ?? rule).uppercased()
         let value = parts.count > 1 ? parts[1] : ""
         // Kept on one line (“第 7 条” never splits): the chain wraps between parts only.
         let place = position.map { unbroken(String(format: L("第 %@ 条"), DisplayFormat.count($0))) }
+        origin = Self.origin(of: rule)
         func joined(_ items: String?...) -> String? {
             let kept = items.compactMap { $0 }.filter { !$0.isEmpty }
             return kept.isEmpty ? nil : kept.joined(separator: " · ")
         }
         switch type {
+        case "GUARD":
+            // The egress guard's own routing for a guarded service, ahead of every profile rule.
+            title = String(format: L("出口守护 · %@"), guardTitles[value] ?? value)
+            detail = L("经守护的出口连接，先于配置中的规则")
         case "FINAL", "MATCH":
             title = L("最终规则"); detail = joined(L("无其他规则命中"), place)
         case "GEOIP-DAT":
@@ -128,6 +142,17 @@ struct RuleReading: Equatable {
             title = value.isEmpty ? type : RuleCell.displayValue(type: type, value: value)
             detail = joined(RuleKind.kind(type).map(\.localizedTitle) ?? type, place)
         }
+    }
+
+    /// Where a rule the core reported lives (`Origin`), without reading it for people.
+    static func origin(of rule: String) -> Origin {
+        let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
+        return (parts.first ?? "").uppercased() == "GUARD" ? .guarded(parts.count > 1 ? parts[1] : "") : .profile
+    }
+
+    /// The guard page's name for each guarded service, for `init(guardTitles:)`.
+    @MainActor static func guardTitles(_ core: Core) -> [String: String] {
+        Dictionary(core.guardSettings.entries.map { ($0.name, L($0.title)) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// "a|b" into "a" and "b"; a value without "|" has no option.
@@ -281,12 +306,13 @@ struct RequestInspector: View {
         // The rule: what it matches, then its kind and place; the raw text in the help. A rule
         // the profile no longer has is a state to notice, not a footnote (attention, 6.4).
         let position = profileRules.flatMap { RuleReading.position(of: row.rule, in: $0) }
-        let reading = RuleReading(rule: row.rule, position: position)
-        let ruleGone = profileRules != nil && position == nil && !["FINAL", "MATCH"].contains(row.ruleType.uppercased())
+        let reading = RuleReading(rule: row.rule, position: position, guardTitles: RuleReading.guardTitles(core))
+        // Only a rule the profile should hold can be gone from it (`RuleReading.inProfileList`).
+        let ruleGone = profileRules != nil && position == nil && reading.inProfileList
         var rule = RouteStep(label: L("规则"), value: reading.title, detail: ruleGone ? L("已不在当前配置中") : reading.detail,
-                             icon: "list.bullet.rectangle") {
+                             icon: reading.origin == .profile ? "list.bullet.rectangle" : "lock.shield") {
+            // `.showRule` takes a guard's rule to the egress guard page, the rest to the rules page.
             core.perform(.showRule(row.rule))
-            AppWindows.showPane?(.rule)
         }
         rule.help = reading.raw
         if ruleGone { rule.verdict = .attention }

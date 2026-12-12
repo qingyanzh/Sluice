@@ -25,7 +25,13 @@ struct LatencyReading: Equatable {
     /// "正在测试…" over it).
     var refreshing = false
     /// For VoiceOver and the hover: the reading and that a test is running.
-    var spoken: String { refreshing ? text + L("，正在测试…") : text }
+    var spoken: String {
+        if state == .noRoundTrip { return L("测试通过，无往返延迟") }
+        return refreshing ? text + L("，正在测试…") : text
+    }
+    /// The reading as a badge writes it: a pass without a round trip carries the tables' neutral
+    /// dot before its dash, so it never reads as untested (6.4).
+    var badgeText: String { state == .noRoundTrip ? "• " + text : text }
 
     /// `inTable` is kept for the call sites; every place writes the reading alone now, the
     /// words are counted in the status line (design-system.md 4 item 2). `testing`: with a

@@ -90,14 +90,16 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.length = next.statusItemLength
         }
         guard let layout else { return }
-        let dark = button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let ink = (label.failed ? MenuPalette.reject : dark ? NSColor.white : NSColor.black).withAlphaComponent(label.dimmed ? 0.55 : 1)
+        // A template image the menu bar tints itself; only a failed core keeps its red (the app's
+        // in-process item does the same, MenuBar.swift).
+        let dark = label.failed && button.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let ink = (label.failed ? MenuPalette.reject : NSColor.black).withAlphaComponent(label.dimmed ? 0.55 : 1)
         let key = MenuBarImageKey(mode: mode, font: font, upload: label.upload, download: label.download, modeMark: label.modeMark,
                                   showsMode: label.showsMode, dark: dark, ink: ink, failed: label.failed)
         if let image = imageCache.image(for: key, render: {
             MenuBarLabel.image(layout: layout, upload: label.upload, download: label.download, modeMark: label.modeMark,
                                showsMode: label.showsMode, dark: dark, ink: ink, failed: label.failed)
-        }) { button.image = image }
+        }) { image.isTemplate = !label.failed; button.image = image }
         if button.accessibilityLabel() != label.accessibilityLabel { button.setAccessibilityLabel(label.accessibilityLabel) }
     }
 
@@ -219,9 +221,17 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let column = row.column {
             let color = column.tint?.color ?? Self.color(column.color)
-            if let view = item.view as? MenuColumnView {
+            if let text = column.latencyText {
+                // The value is a latency badge (网络质量), drawn as the app draws it.
+                if let view = item.view as? MenuColumnView, view.latency != nil {
+                    view.update(latencyText: text, milliseconds: column.latencyMilliseconds)
+                } else {
+                    item.view = MenuColumnView(item: item, name: column.name, latencyText: text, milliseconds: column.latencyMilliseconds)
+                }
+            } else if let view = item.view as? MenuColumnView, view.latency == nil {
                 view.update(name: column.name, detail: column.detail, color: color)
             } else {
+                // A new view also when a badge row turns into a text row (no stale badge).
                 item.view = MenuColumnView(item: item, name: column.name, detail: column.detail, color: color)
             }
             item.title = column.name

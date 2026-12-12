@@ -65,6 +65,13 @@ struct AppEvent: Identifiable {
             .sorted { ($0.level == .warning ? 1 : 0, $1.date) < ($1.level == .warning ? 1 : 0, $0.date) }
     }
     @Published private(set) var items: [AppEvent] = []
+    /// The core's problems people closed while they still hold, by key and level: not listed
+    /// again until the core reports them cleared or worse (then they are news again). The
+    /// activity page still counts them (`hiddenProblemCount`): closing quiets, it does not fix.
+    private var dismissed: Set<String> = []
+    private var dismissedProblems: [AppEvent] = []
+    /// The core's problems people closed that still hold.
+    var hiddenProblemCount: Int { dismissedProblems.count }
     /// The event list is open (from the notice strip, ⌘K or the menu bar).
     @Published var listShown = false {
         didSet { if oldValue, !listShown { listClosedAt = Date() } }
@@ -105,6 +112,8 @@ struct AppEvent: Identifiable {
         notice.title = readableNodeReferences(in: notice.title)
         notice.reason = notice.reason.map { readableNodeReferences(in: $0) }
         let key = notice.key
+        // Only what may need people's attention lights the bell (`NoticeCatalog.interrupts`).
+        let unread = unread && NoticeCatalog.interrupts(notice)
         if let index = items.firstIndex(where: { $0.key == key && $0.resolvedAt == nil && (0..<60).contains(now.timeIntervalSince($0.date)) }) {
             var event = items.remove(at: index)
             event.date = now
@@ -118,11 +127,30 @@ struct AppEvent: Identifiable {
         var event = AppEvent(id: UUID(), key: key, date: now, notice: notice, custom: action)
         // A status line (core started, ports, attached) is a record, not news: it goes in the
         // list without lighting the bell, or every launch would leave an unread dot.
-        event.unread = unread && event.level != .status
+        event.unread = unread
         insert(event)
         journal?.record(event, now: now)
         return event.id
     }
+
+    /// Whether an event can be closed: everything but a critical problem of the core's that
+    /// still holds (the network left unrestored, say), which stays until it is fixed.
+    func canClose(_ event: AppEvent) -> Bool { !(event.key.hasPrefix("core.") && event.resolvedAt == nil && event.level == .critical) }
+
+    /// Closes one event. A problem of the core's that still holds stays closed until it clears.
+    func remove(_ id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }), canClose(items[index]) else { return }
+        let event = items.remove(at: index)
+        dismiss(event)
+    }
+
+    private func dismiss(_ event: AppEvent) {
+        guard event.key.hasPrefix("core."), event.resolvedAt == nil else { return }
+        dismissed.insert(Self.dismissKey(event.key, event.level))
+        dismissedProblems.append(event)
+    }
+
+    private static func dismissKey(_ key: String, _ level: AppEventLevel) -> String { key + "#" + level.rawValue }
 
     /// The core's current problems. A new one is posted; one still present is updated in
     /// place (not counted again, not unread again); one that is gone is marked recovered.
@@ -132,15 +160,22 @@ struct AppEvent: Identifiable {
             let notice = NoticeCatalog.notice(for: problem)
             let key = "core." + problem.key
             present.insert(key)
+            // Closed by people while it still holds at that level: not posted again.
+            if dismissed.contains(Self.dismissKey(key, notice.level)) { continue }
             if let index = items.firstIndex(where: { $0.key == key && $0.resolvedAt == nil }) {
                 items[index].notice = notice
                 continue
             }
             let since = problem.sinceMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
-            let event = AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice)
+            var event = AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice)
+            // The one rule for the bell, for the core's problems too (`NoticeCatalog.interrupts`).
+            event.unread = NoticeCatalog.interrupts(notice)
             insert(event)
             journal?.record(event, now: now)
         }
+        // A closed problem that cleared is news again the next time it happens.
+        dismissed = dismissed.filter { present.contains(String($0.split(separator: "#").first ?? "")) }
+        dismissedProblems.removeAll { !present.contains($0.key) }
         for index in items.indices where items[index].key.hasPrefix("core.") && items[index].resolvedAt == nil && !present.contains(items[index].key) {
             items[index].resolvedAt = now
             items[index].unread = false
@@ -159,7 +194,12 @@ struct AppEvent: Identifiable {
         items = items.map { var event = $0; event.unread = false; return event }
     }
 
-    func clear() { items = [] }
+    /// Clears the list as closing each event does: a problem that still holds stays closed until it
+    /// clears; a critical one stays.
+    func clear() {
+        for event in items where canClose(event) { dismiss(event) }
+        items.removeAll { canClose($0) }
+    }
 
     /// Removes the events of these codes, or only those about `subject` (situations checked
     /// again just now: whatever still holds is posted afresh).
@@ -184,6 +224,7 @@ struct AppEventsView: View {
     /// toolbar bell shows only their badge, so the list is where they are read.
     var standing: [NoticeStrip.Item] = []
     let showLogs: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentHeight: CGFloat = 340
 
     var body: some View {
@@ -236,6 +277,15 @@ struct AppEventsView: View {
                                         Text("·").foregroundStyle(DS.ink3)
                                         // The condition is over: a confirmation that it is fine again.
                                         Text(String(format: L("已恢复 %@"), DisplayFormat.moment(resolved))).foregroundStyle(Verdict.ok.color)
+                                    }
+                                    Spacer(minLength: 8)
+                                    // Each event can be closed; a standing problem stays closed until it clears.
+                                    if events.canClose(event) {
+                                        Button { withAnimation(reduceMotion ? nil : DS.spring) { events.remove(event.id) } } label: {
+                                            Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
+                                        }
+                                        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                                        .actionHelp("关闭", detail: event.key.hasPrefix("core.") && event.resolvedAt == nil ? "问题解决前不再显示" : "")
                                     }
                                 }.font(DS.footnote)
                                 Text(event.title).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)

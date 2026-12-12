@@ -3360,7 +3360,7 @@
           "deliverUpdate",
           "Task {",
           1,
-          "57c875756e27e7667b19a7493ee2ed6f5830983535fb37b48a44f145e1c0aca2"
+          "d7fd51f729ebd826f58cea24ede0cd9e02291f489ff908e1bf4e5102cd2a966a"
         ],
         [
           "async",
@@ -3536,16 +3536,16 @@
         [
           "callback",
           "installMenuBar",
-          "DispatchQueue.main.async {",
+          "DispatchQueue.main.async { MainActor.assumeIsolated { for url in links { URLCommand.handle(url, core: core) } } }",
           1,
-          "e053569c22a49c31663d2dd0f809d2c327be19d60b66722f60e358f3f39ea7f1"
+          "3a3fa89bbbf52f57423ddc2f7e766fa026779c98ec61cb4a3cd48a7c3b174d89"
         ],
         [
           "callback",
           "installMenuBar",
-          "DispatchQueue.main.async { MainActor.assumeIsolated { for url in links { URLCommand.handle(url, core: core) } } }",
+          "DispatchQueue.main.async { panel()?.makeKeyAndOrderFront(nil) }",
           1,
-          "3a3fa89bbbf52f57423ddc2f7e766fa026779c98ec61cb4a3cd48a7c3b174d89"
+          "4481f27fedf2f4e5e7247764083aca44ffedd7c582e481aed1be59602a7ba7c1"
         ],
         [
           "callback",
@@ -3715,6 +3715,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/TableClickSelection.swift": {
+      "owner": "TableClickSelection",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "handle",
+          "DispatchQueue.main.async {",
+          1,
+          "765414767fb32b339387f431a5e76e4287453211e0eea9a2582359138d0665c0"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/TakeoverKeeper.swift": {
       "owner": "Core.TakeoverKeeper",
       "lifecycle": "claimed proxy only; paced restoration; user controls release",
@@ -3849,7 +3862,7 @@
       "sites": [
         [
           "async",
-          "page",
+          "inspectorOwner",
           "Task { await HelperUpgrade.refreshAfterAppUpdate(); core.requestAutoStart() }",
           1,
           "8935db20b9c81cc08a12e7ab9e480d51aeb645d03947cace51c1c57079e7456d"
@@ -3870,14 +3883,14 @@
         ],
         [
           "system-write",
-          "page",
+          "inspectorOwner",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton()",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
         ],
         [
           "system-write",
-          "page",
+          "inspectorOwner",
           "Button(\"重新开启系统代理\") { core.setSystemProxy(true) }.glassButton(prominent: true)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"

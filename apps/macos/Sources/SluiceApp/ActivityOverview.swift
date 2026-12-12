@@ -55,6 +55,8 @@ struct ActivitySummary: Equatable {
         var problems: [(title: String, error: Bool)] = []
         /// Why the worst problem holds, in one sentence (its notice's reason or detail).
         var problemReason: String?
+        /// Problems people closed that still hold: not listed, still said (closing quiets).
+        var hiddenProblems = 0
         var mode = ""
         var exit = ""
         var profile = ""
@@ -68,7 +70,7 @@ struct ActivitySummary: Equatable {
                 && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
                 && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
                 && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
-                && a.attention == b.attention && a.problemReason == b.problemReason
+                && a.attention == b.attention && a.problemReason == b.problemReason && a.hiddenProblems == b.hiddenProblems
         }
     }
 
@@ -139,6 +141,11 @@ struct ActivitySummary: Equatable {
         if let first = f.attention.first {
             let title = f.attention.count == 1 ? L("运行正常，1 项需要注意") : String(format: L("运行正常，%d 项需要注意"), f.attention.count)
             return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
+        }
+        // Problems people closed still hold: said in the basis, never “all fine” in silence.
+        if f.hiddenProblems > 0 {
+            return .init(title: L("运行正常"), basis: basis + " · " + String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems),
+                         verdict: .attention, action: nil)
         }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
     }
@@ -316,6 +323,7 @@ extension Core {
             hasNodes: hasNodes, network: networkVerdict,
             problems: problems.map { ($0.title, $0.level != .warning) },
             problemReason: problems.first.flatMap { $0.hint ?? $0.detail },
+            hiddenProblems: events.hiddenProblemCount,
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
             listening: activityListening, attention: subscriptionAttention())
@@ -531,8 +539,19 @@ struct ActivityConclusion: View {
             Text(Localization.sentence(problem.title)).font(DS.body).lineLimit(2)
             Spacer(minLength: 8)
             problemButton(problem)
+            // A row can be closed (not a critical one); the conclusion still counts it.
+            if events.canClose(problem) { closeButton(problem) }
         }
         .help(problem.hint ?? "")
+    }
+
+    /// Closes a problem: it leaves the page and the list until it clears (`AppEvents.remove`).
+    private func closeButton(_ problem: AppEvent) -> some View {
+        Button { withAnimation(reduceMotion ? nil : DS.spring) { events.remove(problem.id) } } label: {
+            Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
+        }
+        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+        .actionHelp("关闭", detail: "问题解决前不再显示")
     }
 
     /// A problem's one action: its own, its notice's, or the event list.
