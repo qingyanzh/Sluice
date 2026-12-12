@@ -65,6 +65,9 @@ enum NoticeCatalog {
         let name = problem.subject?.name ?? ""
         let thing = subjectPhrase(problem.subject)
         let kept = cachePhrase(problem.cacheAt)
+        // A download that names no subject (a profile's check, VM 12-12) still says what failed:
+        // never a sentence that starts with “的”. Only downloads; other codes word their own.
+        let fetched = thing.isEmpty ? L("所需的远程文件") : thing
         var fields: [AppNotice.Field] = []
         if let subject = problem.subject, subject.kind != "group" { fields.append(.init(label: L("对象"), value: thing)) }
         if let status = problem.status { fields.append(.init(label: L("HTTP 状态"), value: "\(status)")) }
@@ -83,31 +86,31 @@ enum NoticeCatalog {
         let retry: NoticeAction? = problem.subject?.kind == "rule_set" || problem.subject?.kind == "database" ? .showRuleSets : .updateSubscriptions
         switch code {
         case .fetchNoNodes:
-            notice.set(fetchLevel, L("\(thing)未返回可用节点"), L("\(kept)，订阅链接可能已失效"), fix)
+            notice.set(fetchLevel, L("\(fetched)未返回可用节点"), L("\(kept)，订阅链接可能已失效"), fix)
         case .fetchTimeout:
-            notice.set(fetchLevel, L("\(thing)更新超时"), L("\(kept)，服务器未及时响应"), retry)
+            notice.set(fetchLevel, L("\(fetched)更新超时"), L("\(kept)，服务器未及时响应"), retry)
         case .fetchDns:
-            notice.set(fetchLevel, L("\(thing)的域名无法解析"), L("\(kept)，检查网络或地址拼写"), retry)
+            notice.set(fetchLevel, L("\(fetched)的域名无法解析"), L("\(kept)，检查网络或地址拼写"), retry)
         case .fetchUnreachable:
-            notice.set(fetchLevel, L("\(thing)的服务器无法连接"), L("\(kept)，连接被拒绝或中断"), retry)
+            notice.set(fetchLevel, L("\(fetched)的服务器无法连接"), L("\(kept)，连接被拒绝或中断"), retry)
         case .fetchTls:
-            notice.set(fetchLevel, L("\(thing)的安全连接失败"), L("\(kept)，证书无效或连接被拦截"), retry)
+            notice.set(fetchLevel, L("\(fetched)的安全连接失败"), L("\(kept)，证书无效或连接被拦截"), retry)
         case .fetchDenied:
-            notice.set(fetchLevel, L("\(thing)被服务器拒绝（HTTP \(problem.status ?? 403)）"), L("\(kept)，链接可能已过期或被重置"), fix)
+            notice.set(fetchLevel, L("\(fetched)被服务器拒绝（HTTP \(problem.status ?? 403)）"), L("\(kept)，链接可能已过期或被重置"), fix)
         case .fetchNotFound:
-            notice.set(fetchLevel, L("\(thing)的地址不存在（HTTP \(problem.status ?? 404)）"), L("\(kept)，链接可能复制不完整"), fix)
+            notice.set(fetchLevel, L("\(fetched)的地址不存在（HTTP \(problem.status ?? 404)）"), L("\(kept)，链接可能复制不完整"), fix)
         case .fetchRateLimited:
-            notice.set(fetchLevel, L("\(thing)更新过于频繁（HTTP 429）"), L("\(kept)，服务器暂时限制访问"), nil)
+            notice.set(fetchLevel, L("\(fetched)更新过于频繁（HTTP 429）"), L("\(kept)，服务器暂时限制访问"), nil)
         case .fetchServerError:
-            notice.set(fetchLevel, L("\(thing)的服务器异常（HTTP \(problem.status ?? 500)）"), L("\(kept)，服务商侧故障"), retry)
+            notice.set(fetchLevel, L("\(fetched)的服务器异常（HTTP \(problem.status ?? 500)）"), L("\(kept)，服务商侧故障"), retry)
         case .fetchInvalid:
-            notice.set(fetchLevel, L("\(thing)的内容无法解析"), L("\(kept)，格式不受支持或内容已损坏"), fix)
+            notice.set(fetchLevel, L("\(fetched)的内容无法解析"), L("\(kept)，格式不受支持或内容已损坏"), fix)
         case .fileProtected:
             let folder = problem.other.map(folderName) ?? L("受保护的文件夹")
             notice.set(.error, L("macOS 阻止读取\(thing)"), L("文件位于受隐私保护的「\(folder)」"),
                        problem.subject?.kind == "subscription" ? .copyFileIntoSluice(name) : nil)
         case .fileMissing:
-            notice.set(.error, L("找不到\(thing)的文件"), L("文件已被移动或删除"), fix)
+            notice.set(.error, thing.isEmpty ? L("找不到所需的文件") : L("找不到\(thing)的文件"), L("文件已被移动或删除"), fix)
         case .subscriptionDepleted:
             notice.set(.warning, L("订阅「\(name)」流量已用尽"), L("其节点可能无法连接"), .showSubscriptions)
         case .subscriptionExpired:
@@ -227,6 +230,18 @@ enum NoticeCatalog {
     /// Words for an error that comes only as text (an older status field, a form's check):
     /// a `@problem` line in it is worded by its code; text the app wrote for people keeps its
     /// first line; anything else is “操作未完成” with the text as the raw detail.
+    /// A raw failure in one short sentence for a row or an inspector: the catalogue's sentence
+    /// when it knows the error, else the raw text's first readable line without markup (an
+    /// HTML error page at times), never the bare “操作未完成”.
+    static func shortReason(_ raw: String) -> String {
+        let known = explain(raw)
+        if known.code != .failed { return known.title }
+        let plain = raw.replacingOccurrences(of: #"<[^>]*>"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? raw
+        let line = plain.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        return line.count > 120 ? String(line.prefix(119)) + "…" : line
+    }
+
     static func explain(_ raw: String) -> AppNotice {
         let lines = raw.split(separator: "\n").map(String.init)
         if let problem = lines.lazy.compactMap(CoreProblem.fatal(fromLine:)).first {

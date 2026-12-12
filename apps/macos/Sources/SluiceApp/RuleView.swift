@@ -53,12 +53,28 @@ struct RuleView: View {
     /// The table takes the keyboard back when the test popover closes, so the rule it hit shows
     /// as the active selection, not the grey one of an unfocused table.
     @FocusState private var tableFocused: Bool
+    /// The selected rules in the window's inspector (`RulesInspectorPane`).
+    @State private var inspection = RulesInspection()
+    @AppStorage("rules.inspector") private var showInspector = true
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageActive) private var pageActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     static func same(_ reported: String, _ key: String) -> Bool {
         let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
         return tidy(reported) == tidy(key) || (tidy(reported).hasPrefix("FINAL") && tidy(key) == "FINAL")
+    }
+
+    /// Whether a request's reported rule is the rule `key` (`RuleRow.matchKey`): the same text, or
+    /// the same text followed by what the core adds after it (a rule set's “|download via”, an IP
+    /// rule's “,no-resolve”).
+    static func decided(reported: String, key: String) -> Bool {
+        if same(reported, key) { return true }
+        let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
+        let (r, k) = (tidy(reported), tidy(key))
+        guard r.count > k.count, r.hasPrefix(k) else { return false }
+        return [",", "|"].contains(r[r.index(r.startIndex, offsetBy: k.count)])
     }
 
     /// The rules the search leaves.
@@ -145,11 +161,32 @@ struct RuleView: View {
         }
         // The answer points at its rule in the table: selected and scrolled into view.
         .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
+        // The selected rules in the window's inspector: one view for as long as the page shows,
+        // only the selection changes (a new view resizes the column, see the nodes page).
+        .onChange(of: RulesInspectorKey(active: pageActive, selection: selection, rules: rules, local: Set(localLines.keys),
+                                        editable: core.canChangeProfile), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            guard key.active else { inspector.detach("rules"); return }
+            if inspector.owner != "rules" {
+                inspector.attach("rules", shown: showInspector, help: "在右侧显示选中规则的匹配、出站与来源") { showInspector = $0 }
+                inspector.show("rules", RulesInspectorPane(model: inspection))
+            }
+            let place = Dictionary(uniqueKeysWithValues: rules.enumerated().map { ($1.id, $0 + 1) })
+            inspection.places = place
+            inspection.hasRules = !rules.isEmpty
+            inspection.rules = rules.filter { selection.contains($0.id) }
+            inspection.local = key.local
+            inspection.commands = { chosen in
+                guard let first = chosen.first else { return CommandSet() }
+                return rowCommands(first, targets: Set(chosen.map(\.id)))
+            }
+        }
+        .onDisappear { windowInspector?.detach("rules") }
     }
 
     /// Selects `rule` and scrolls to it, clearing the search so it is in the list.
     private func reveal(_ rule: String?) {
-        guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.same(rule, $0.matchKey) }) else { return }
+        guard let rule, rulesLoaded, let row = rules.first(where: { RuleView.decided(reported: rule, key: $0.matchKey) }) else { return }
         filter = ""
         selection = [row.id]
         core.focusedRule = nil
@@ -244,8 +281,9 @@ struct RuleView: View {
                 .width(min: 90, ideal: Self.ideal("policy"), max: 200).customizationID("policy").disabledCustomizationBehavior(.visibility)
             // Not offered for a profile written here, whose every rule is this Mac's.
             TableColumn("来源") { (rule: RuleRow) in
-                Text(verbatim: rule.source ?? L("本地")).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
-                    .appHelp(rule.source.map { L("来自「\($0)」") } ?? L("写入此配置的规则"))
+                let origin = RuleOrigin(rule: rule, local: localLines[rule.id] != nil)
+                Text(verbatim: origin.short).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
+                    .appHelp(origin.help)
             }
             .width(min: 64, ideal: Self.ideal("source"), max: 160).customizationID("source")
             .disabledCustomizationBehavior(hasSources ? [] : .visibility)
@@ -633,7 +671,7 @@ struct RuleView: View {
         let several = deletable(targets)
         // The requests this rule decided, in the panel (design-system.md 3.3).
         set.set(.showHitRequests) {
-            core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey)
+            core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey, rule: rule.matchKey)
             core.showPanel(.recent)
         }
         if targets.count > 1, !several.isEmpty {
@@ -646,7 +684,10 @@ struct RuleView: View {
                                           button: L("删除")))) { delete(local) }
         }
         if let source = rule.source, let id = rule.sourceID {
-            set.set(.toggleEnabled, enabled: editable, title: L("停用此条来自「\(source)」的规则")) { setSkipped(id, source: source, true) }
+            // The final rule catches what nothing else does: turning it off is not offered.
+            let final = rule.type.uppercased() == "FINAL" || rule.type.uppercased() == "MATCH"
+            set.set(.toggleEnabled, enabled: editable && !final,
+                    title: final ? L("停用（最终规则不能停用）") : L("停用此条来自「\(source)」的规则")) { setSkipped(id, source: source, true) }
         } else if let local {
             let movable = editable && !local.isFinal
             // Several local rules move together to an edge; one step up or down is for one rule.
@@ -773,6 +814,30 @@ struct RuleView: View {
                 if target.trimmingCharacters(in: .whitespacesAndNewlines) == submitted { result = nil; self.error = "规则测试失败\n\(error.localizedDescription)" }
             }
         }
+    }
+}
+
+/// What the rules inspector follows: the page on screen, the selection and the rules it reads.
+private struct RulesInspectorKey: Equatable {
+    let active: Bool
+    let selection: Set<Int>
+    let rules: [RuleRow]
+    let local: Set<Int>
+    let editable: Bool
+}
+
+/// Where a rule comes from, in one place for the table and the inspector: a source (template or
+/// subscription), the profile itself (本地), or neither: a module's, applied by the core and not
+/// in the profile (VM 12-12 read those as 本地).
+struct RuleOrigin {
+    let rule: RuleRow
+    let local: Bool
+    var isModule: Bool { rule.source == nil && !local }
+    var short: String { rule.source ?? (local ? L("本地") : L("来自模块")) }
+    var long: String { rule.source.map { L("来自「\($0)」") } ?? (local ? L("本地") : L("来自模块")) }
+    var help: String {
+        if rule.source != nil { return L("来源规则随来源更新，在本地只能停用") }
+        return local ? L("写入此配置的规则") : L("由启用的模块加入，在模块页管理")
     }
 }
 

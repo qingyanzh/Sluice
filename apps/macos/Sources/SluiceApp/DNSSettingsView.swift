@@ -3,14 +3,24 @@ import SwiftUI
 struct DNSSettingsView: View {
     @Environment(Core.self) private var core
     @State private var text = ""
-    @State private var editing: ProfilePageEdit?
+    @State private var saving = false
+    @State private var error: String?
 
+    /// Each address setting, its label and its placeholder: what the core uses when it is left
+    /// empty (`src/config.rs`, `src/dns.rs`), so an empty field reads as the value in effect.
     static let fields: [(String, String, String)] = [
-        ("dns-server", "普通 DNS 服务器", "留空使用系统 DNS，多台服务器用逗号分隔"),
-        ("encrypted-dns-server", "加密 DNS 服务器", "https://、h3://、tls:// 或 quic://，多台用逗号分隔"),
-        ("dns-bootstrap-server", "引导 DNS 服务器", "解析代理节点和 DNS 服务器的域名"),
-        ("fake-ip-range", "Fake IP 地址段", "默认 198.18.0.0/15")
+        ("dns-server", "普通 DNS 服务器", "系统 DNS"),
+        ("encrypted-dns-server", "加密 DNS 服务器", "未使用"),
+        ("dns-bootstrap-server", "引导 DNS 服务器", "系统 DNS"),
+        ("fake-ip-range", "Fake IP 地址段", "198.18.0.0/15"),
     ]
+    static let fieldHelp: [String: String] = [
+        "dns-server": "多台服务器用逗号分隔",
+        "encrypted-dns-server": "https://、h3://、tls:// 或 quic://，多台用逗号分隔",
+        "dns-bootstrap-server": "解析代理节点和 DNS 服务器的域名",
+        "fake-ip-range": "增强模式下分配给域名的虚拟地址段",
+    ]
+
     var body: some View {
         // A grouped form, as System Settings lays out a pane.
         Form {
@@ -24,7 +34,6 @@ struct DNSSettingsView: View {
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
-        .sheet(item: $editing) { request in DNSGeneralSheet(request: request, reloaded: reload) }
     }
     /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 7.3).
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
@@ -36,88 +45,87 @@ struct DNSSettingsView: View {
 
     private func showCache() { core.showPanel(.dns) }
 
+    /// The settings as saved, and as edited (the draft, kept while people visit other pages).
+    private var saved: DNSGeneralSettings { DNSGeneralSettings(text) }
+    private var edited: DNSGeneralSettings {
+        var settings = saved
+        for (key, value) in core.formDraft("dns") ?? [:] { settings[key] = value }
+        return settings
+    }
+    private var changes: Int { DNSGeneralSettings.keys.filter { saved[$0] != edited[$0] }.count }
+
+    private func binding(_ key: String) -> Binding<String> {
+        Binding(get: { edited[key] }, set: { value in
+            var draft = core.formDraft("dns") ?? [:]
+            draft[key] = value
+            // Back to what is saved: no longer a change.
+            if DNSGeneralSettings.keys.allSatisfy({ (draft[$0] ?? saved[$0]) == saved[$0] }) { core.setFormDraft("dns", nil) }
+            else { core.setFormDraft("dns", draft) }
+        })
+    }
+    private func flag(_ key: String) -> Binding<Bool> {
+        let value = binding(key)
+        return Binding(get: { ["true", "1"].contains(value.wrappedValue) }, set: { value.wrappedValue = $0 ? "true" : "false" })
+    }
+
+    /// The resolver's settings in place: addresses in fields (empty shows what is used then), two
+    /// switches, the IPv6 choice; changes are kept until 保存并应用 or 还原 (`FormSaveRow`).
     private var general: some View {
-        let settings = DNSGeneralSettings(text)
-        let flag = { (key: String) in L(["true", "1"].contains(settings[key]) ? "开启" : "关闭") }
-        let rows: [(String, String, Bool)] = Self.fields.map { key, label, _ in
-            (L(label), settings[key].isEmpty ? L("使用默认值") : settings[key], settings[key].isEmpty)
-        } + [
-            (L("引导失败时回退系统 DNS"), flag("dns-bootstrap-system-fallback"), false),
-            (L("加密 DNS 跟随出站规则"), flag("encrypted-dns-follow-outbound-mode"), false),
-            (L("DNS IPv6 查询"), settings["dns-ipv6"].isEmpty ? L("继承 IPv6 设置") : flag("dns-ipv6"), settings["dns-ipv6"].isEmpty),
-        ]
-        // The setting on the left, its value on the right (defaults in the quieter ink).
-        return Section {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                LabeledContent(row.0) {
-                    // Addresses read as code; words (开启, 关闭, defaults) as text.
-                    let address = row.1.contains(where: \.isNumber) || row.1.contains(".") || row.1.contains("://")
-                    Text(row.1).font(address && !row.2 ? DS.code : DS.body).foregroundStyle(row.2 ? DS.ink3 : DS.ink2)
-                        .multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+        Section {
+            ForEach(Self.fields, id: \.0) { key, label, placeholder in
+                // The label in the body face, the address in the code face (6.2).
+                LabeledContent {
+                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)))
+                        .labelsHidden().font(DS.code).multilineTextAlignment(.trailing)
+                } label: {
+                    Text(L(label))
                 }
+                .appHelp(L(Self.fieldHelp[key] ?? ""))
             }
-            HStack {
-                Spacer()
-                Button(L("编辑…")) { editing = .init(section: "General", line: nil, snapshot: text, path: core.configPath) }
-                    .disabled(!core.canChangeProfile)
+            Toggle(isOn: flag("dns-bootstrap-system-fallback")) {
+                Text(L("引导失败时回退系统 DNS"))
+                Text(L("所有引导服务器均不可用时，使用系统 DNS 解析节点域名"))
+            }
+            Toggle(isOn: flag("encrypted-dns-follow-outbound-mode")) {
+                Text(L("加密 DNS 跟随出站规则"))
+                Text(L("加密 DNS 的连接按规则选择出站，而非始终直连"))
+            }
+            Picker(L("DNS IPv6 查询"), selection: Binding(get: {
+                let value = edited["dns-ipv6"]
+                return value == "1" ? "true" : value == "0" ? "false" : value
+            }, set: { binding("dns-ipv6").wrappedValue = $0 })) {
+                Text(L("继承 IPv6 设置")).tag("")
+                Text(L("开启")).tag("true")
+                Text(L("关闭")).tag("false")
+            }
+            .tint(nil)
+            if let error { ErrorText(raw: error) }
+            if changes > 0 {
+                FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,
+                            revert: { core.setFormDraft("dns", nil); error = nil }, save: save)
             }
         } header: {
-            Text(L("DNS 设置"))
+            Text(L("解析"))
         } footer: {
-            Text(L("DNS 设置属于当前配置，检查通过后保存并应用。解析缓存可在面板的“DNS”视图中查看"))
+            Text(L("DNS 设置属于当前配置。加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
+        }
+        .disabled(!core.canChangeProfile && !saving)
+        .animation(DS.spring, value: changes > 0)
+    }
+
+    private func save() {
+        // The profile as it is on disk now, never a copy this view read earlier.
+        let snapshot = core.readConfig()
+        let next = edited
+        if let problem = next.problem { error = problem; return }
+        saving = true; error = nil
+        Task {
+            error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot)
+            saving = false
+            if error == nil { core.setFormDraft("dns", nil) }
+            reload()
         }
     }
-    private func reload() { text = core.readConfig() }
-}
 
-struct DNSGeneralSheet: View {
-    @Environment(Core.self) private var core
-    @Environment(\.dismiss) private var dismiss
-    let request: ProfilePageEdit
-    let reloaded: () -> Void
-    @State private var settings: DNSGeneralSettings
-    @State private var busy = false
-    @State private var error: String?
-    init(request: ProfilePageEdit, reloaded: @escaping () -> Void) {
-        self.request = request; self.reloaded = reloaded
-        _settings = State(initialValue: DNSGeneralSettings(request.snapshot))
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "network", title: "DNS 设置", detail: "留空使用默认值，多台服务器用逗号分隔")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(DNSSettingsView.fields, id: \.0) { key, label, prompt in
-                        SheetField(label: label, prompt: prompt, text: binding(key))
-                    }
-                    SheetRowGroup(label: "行为") {
-                        SheetSwitchRow(title: "引导失败时回退系统 DNS", detail: "所有引导服务器均不可用时，使用系统 DNS 解析节点域名",
-                                       isOn: flag("dns-bootstrap-system-fallback"))
-                        SheetSwitchRow(title: "加密 DNS 跟随出站规则", detail: "加密 DNS 的连接按规则选择出站，而非始终直连",
-                                       isOn: flag("encrypted-dns-follow-outbound-mode"))
-                    }
-                    SheetPicker(label: "DNS IPv6 查询", selection: Binding(get: {
-                        let value = settings["dns-ipv6"]
-                        return value == "1" ? "true" : value == "0" ? "false" : value
-                    }, set: { settings["dns-ipv6"] = $0 }), choices: [.init(value: "", title: "继承 IPv6 设置"), .init(value: "true", title: "开启"), .init(value: "false", title: "关闭")])
-                    Text(L("加密 DNS 被规则拒绝时可能无法解析。DoQ 仅支持直连，需经代理时请使用 DoH 或 DoT"))
-                        .font(DS.footnote).foregroundStyle(DS.ink2)
-                }.padding(.vertical, 2).disabled(busy)
-            }
-            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
-                        cancelEnabled: !busy, cancel: { dismiss() }) {
-                if let problem = settings.problem { error = problem; return }
-                guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
-                busy = true
-                Task {
-                    error = await core.saveConfig(settings.applied(to: request.snapshot), expected: request.snapshot)
-                    busy = false
-                    if core.configPath == request.path { reloaded() }
-                    if error == nil { dismiss() }
-                }
-            }
-        }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 680).interactiveDismissDisabled(busy)
-    }
-    private func binding(_ key: String) -> Binding<String> { Binding(get: { settings[key] }, set: { settings[key] = $0 }) }
-    private func flag(_ key: String) -> Binding<Bool> { Binding(get: { ["true", "1"].contains(settings[key]) }, set: { settings[key] = $0 ? "true" : "false" }) }
+    private func reload() { text = core.readConfig() }
 }

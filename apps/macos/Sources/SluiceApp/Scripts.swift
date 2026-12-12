@@ -13,7 +13,7 @@ struct ScriptRunStatus: Decodable, Equatable {
     var notes: [String] = []
     var detailTitle: String { "\(name) · \(type) · \(DisplayFormat.elapsed(milliseconds: Int64(clamping: ms))) · \(outcomeLabel)" }
     var accessibilityDetails: String { ([detailTitle] + [error].compactMap { $0 } + notes).joined(separator: "\n") }
-    var outcomeLabel: String { switch outcome { case "done": L("已完成"); case "skipped": L("已跳过"); case "error": L("执行出错"); default: outcome } }
+    var outcomeLabel: String { switch outcome { case "done": L("已完成"); case "skipped": L("已跳过"); case "error": L("失败"); default: outcome } }
 }
 
 struct ScriptStatus: Decodable, Identifiable, Equatable {
@@ -34,9 +34,9 @@ struct ScriptStatus: Decodable, Identifiable, Equatable {
     var lastDate: Date? { last.map { Date(timeIntervalSince1970: Double($0.time_ms) / 1000) } }
     var typeLabel: String {
         switch type {
-        case "http-request": L("请求")
-        case "http-response": L("响应")
-        case "rule": L("规则")
+        case "http-request": L("HTTP 请求")
+        case "http-response": L("HTTP 响应")
+        case "rule": L("规则脚本")
         case "dns": "DNS"
         case "event": L("事件")
         case "cron": L("定时")

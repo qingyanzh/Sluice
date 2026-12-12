@@ -53,6 +53,8 @@ struct ActivitySummary: Equatable {
         var network: NetworkVerdictPresentation = .allFine
         /// The core's standing problems, worst first: (title, is an error).
         var problems: [(title: String, error: Bool)] = []
+        /// Why the worst problem holds, in one sentence (its notice's reason or detail).
+        var problemReason: String?
         var mode = ""
         var exit = ""
         var profile = ""
@@ -66,7 +68,7 @@ struct ActivitySummary: Equatable {
                 && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
                 && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
                 && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
-                && a.attention == b.attention
+                && a.attention == b.attention && a.problemReason == b.problemReason
         }
     }
 
@@ -80,6 +82,9 @@ struct ActivitySummary: Equatable {
     /// The basis's hover text and VoiceOver detail: where a network conclusion comes from
     /// (`NetworkVerdictPresentation.basisHelp`).
     var help: String? = nil
+    /// The one standing problem is the conclusion itself (title, reason, its button), so its row
+    /// is not repeated under it.
+    var problemLed = false
 
     /// In order of what the user must know first: the core failing, the system left pointing at
     /// nothing, no network (layers 1–3), a broken exit, the core's problems, then the ordinary
@@ -101,11 +106,14 @@ struct ActivitySummary: Equatable {
             return .init(title: f.network.title, basis: f.network.basis, verdict: .problem, action: nil, help: f.network.basisHelp)
         }
         if !f.problems.isEmpty {
-            // Each problem is its own row under the conclusion, with its own action
-            // (`design-system.md` 7.4): the conclusion counts them and repeats none.
-            let title = f.problems.count == 1 ? L("1 个问题需要处理") : String(format: L("%d 个问题需要处理"), f.problems.count)
-            return .init(title: title, basis: L("处理后自动重新检查"), verdict: f.problems.contains { $0.error } ? .problem : .attention,
-                         action: nil)
+            // One problem is the conclusion itself, with its reason and its button; several are
+            // counted, the worst first as the reason, each its own row below (7.4, 12-12).
+            let verdict: Verdict = f.problems.contains { $0.error } ? .problem : .attention
+            if f.problems.count == 1, let only = f.problems.first {
+                return .init(title: Localization.sentence(only.title), basis: f.problemReason ?? "", verdict: verdict, action: nil, problemLed: true)
+            }
+            return .init(title: String(format: L("%d 个问题需要处理"), f.problems.count),
+                         basis: Localization.sentence(f.problems[0].title), verdict: verdict, action: nil)
         }
         if f.state == .starting {
             return .init(title: L("正在启动"), basis: f.profile, verdict: .checking, action: nil)
@@ -306,6 +314,7 @@ extension Core {
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
             hasNodes: hasNodes, network: networkVerdict,
             problems: problems.map { ($0.title, $0.level != .warning) },
+            problemReason: problems.first.flatMap { $0.hint ?? $0.detail },
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
             listening: activityListening, attention: subscriptionAttention())
@@ -374,8 +383,10 @@ struct ActivityConclusion: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(summary.title).font(DS.display)
                         .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                    Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                        .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+                    if !summary.basis.isEmpty {
+                        Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                            .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+                    }
                 }
             }
             if showsNext, let next = summary.next {
@@ -383,6 +394,9 @@ struct ActivityConclusion: View {
                     Text(next).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     actions(summary.action)
                 }
+            }
+            if summary.problemLed, let only = problems.first {
+                HStack(spacing: 8) { problemButton(only) }.padding(.leading, Self.markWidth + 12)
             }
         }
         .padding(20)
@@ -398,13 +412,15 @@ struct ActivityConclusion: View {
                     if let readings { Divider().padding(.horizontal, 20); ActivityReadingsRow(readings: readings) }
                 }
             }
-            if !problems.isEmpty || !failing.isEmpty {
+            let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
+            if !listed.isEmpty || !failing.isEmpty || untakenRow(summary) {
                 Divider().padding(.horizontal, 20)
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(problems.prefix(3)) { problem in problemRow(problem) }
-                    if problems.count > 3 {
+                    if untakenRow(summary) { untakenProblemRow }
+                    ForEach(listed.prefix(3)) { problem in problemRow(problem) }
+                    if listed.count > 3 {
                         Button { core.requestedEvents = true } label: {
-                            rowLink(String(format: L("另有 %lld 项"), problems.count - 3))
+                            rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
                         }
                         .buttonStyle(.plain)
                     }
@@ -465,11 +481,16 @@ struct ActivityConclusion: View {
         Section {
             // While the setup steps show, their "开启系统代理" step is the next step: the
             // conclusion's own next-step row would say it twice (6.7 rule 5).
-            ConclusionHeader(summary: summary, showsNext: !(setup && summary.action == .turnOnProxy)) { actions(summary.action) }
-            ForEach(problems.prefix(3)) { problem in problemRow(problem) }
-            if problems.count > 3 {
+            ConclusionHeader(summary: summary, showsNext: !(setup && summary.action == .turnOnProxy)) {
+                actions(summary.action)
+                if summary.problemLed, let only = problems.first { problemButton(only) }
+            }
+            let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
+            if untakenRow(summary) { untakenProblemRow }
+            ForEach(listed.prefix(3)) { problem in problemRow(problem) }
+            if listed.count > 3 {
                 Button { core.requestedEvents = true } label: {
-                    rowLink(String(format: L("另有 %lld 项"), problems.count - 3))
+                    rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
                 }
                 .buttonStyle(.plain)
             }
@@ -508,15 +529,36 @@ struct ActivityConclusion: View {
                 .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
             Text(Localization.sentence(problem.title)).font(DS.body).lineLimit(2)
             Spacer(minLength: 8)
-            if let custom = problem.custom {
-                Button(custom.title) { custom.perform() }.glassButton()
-            } else if let action = problem.notice.action {
-                Button(action.title) { events.perform?(action) }.glassButton()
-            } else {
-                Button("查看") { core.requestedEvents = true }.glassButton()
-            }
+            problemButton(problem)
         }
         .help(problem.hint ?? "")
+    }
+
+    /// A problem's one action: its own, its notice's, or the event list.
+    @ViewBuilder private func problemButton(_ problem: AppEvent) -> some View {
+        if let custom = problem.custom {
+            Button(custom.title) { custom.perform() }.glassButton()
+        } else if let action = problem.notice.action {
+            Button(action.title) { events.perform?(action) }.glassButton()
+        } else {
+            Button("查看") { core.requestedEvents = true }.glassButton()
+        }
+    }
+
+    /// Traffic not taken over is said even when other problems lead (12-12): the conclusion only
+    /// says it when nothing else is wrong, which hid it behind any problem.
+    private func untakenRow(_ summary: ActivitySummary) -> Bool {
+        summary.action != .turnOnProxy && summary.action != .startCore && core.state == .running
+            && !(core.displayedSystemProxyOn || core.displayedEnhancedModeOn) && !core.proxyWithoutCore
+    }
+
+    private var untakenProblemRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "circle.dashed").foregroundStyle(DS.ink2).accessibilityHidden(true)
+            Text(L("未接管流量")).font(DS.body)
+            Text(L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            Spacer(minLength: 8)
+        }
     }
 
     private func rowLink(_ title: String) -> some View {
@@ -567,10 +609,14 @@ struct ConclusionHeader<Actions: View>: View {
                 // The page's one headline reading (6.6 `display`): heavier than the toolbar title.
                 Text(summary.title).font(DS.display)
                     .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                    .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+                if !summary.basis.isEmpty {
+                    Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                        .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+                }
             }
             Spacer(minLength: 0)
+            // A problem that is the conclusion carries its own button here (12-12).
+            if summary.problemLed { actions }
         }
         .padding(.vertical, 4)
         if showsNext, let next = summary.next {

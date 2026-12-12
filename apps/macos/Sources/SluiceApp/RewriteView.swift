@@ -30,57 +30,122 @@ private struct RewriteMitmSection: View {
     let text: String
     let reloaded: () -> Void
     let certificateState: () -> MitmCertificate.State
-    @State private var editing: ProfilePageEdit?
     @State private var certificate = MitmCertificate.State.missing
     @State private var busy = false
+    @State private var saving = false
     @State private var error: String?
-    private var settings: MitmSettings { RewriteMitmConfig.settings(in: text) }
+    @State private var newHost = ""
 
-    /// Decryption as a group of the form: the two switches' states, the hosts, the certificate and
-    /// its fix, then the editor.
+    private var saved: MitmSettings { RewriteMitmConfig.settings(in: text) }
+    /// The settings as edited: the saved ones with the page's draft over them (`Core.formDraft`).
+    private var edited: MitmSettings {
+        var settings = saved
+        guard let draft = core.formDraft("mitm") else { return settings }
+        if let on = draft["enable"] { settings.enabled = on == "true" }
+        if let capture = draft["http-capture"] { settings.httpCapture = capture == "true" }
+        if let hosts = draft["hostname"] { settings.hostnames = hosts.split(separator: ",").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty } }
+        return settings
+    }
+    private var changes: Int {
+        let (a, b) = (saved, edited)
+        return [a.enabled != b.enabled, a.httpCapture != b.httpCapture, a.hostnames != b.hostnames].filter { $0 }.count
+    }
+
+    private func change(_ update: (inout MitmSettings) -> Void) {
+        var next = edited
+        update(&next)
+        next.excludeCommonAPIs(ifBroadenedFrom: edited.hostnames)
+        let base = saved
+        guard next != base else { core.setFormDraft("mitm", nil); return }
+        core.setFormDraft("mitm", ["enable": next.enabled ? "true" : "false", "http-capture": next.httpCapture ? "true" : "false",
+                                   "hostname": next.hostnames.joined(separator: ", ")])
+    }
+
+    /// Decryption in place, as the panel's MITM popover edits it: the switch, the certificate with
+    /// only the step it needs now, the hosts (each removable, added inline), plain-HTTP capture;
+    /// saved with the page's other changes in one 保存并应用 (`FormSaveRow`).
     var body: some View {
-        let trusted = certificate == .trusted || settings.customCA
+        let settings = edited
         Section {
-            LabeledContent(L("HTTPS 解密")) { Text(L(settings.enabled ? "开启" : "关闭")) }
-            LabeledContent(L("HTTP 抓包")) { Text(L(settings.httpCapture ? "开启" : "关闭")) }
-            LabeledContent(L("解密的主机")) {
-                Text(settings.hostnames.isEmpty ? L("未添加") : settings.hostnames.joined(separator: ", "))
-                    .font(settings.hostnames.isEmpty ? DS.body : DS.code).lineLimit(2).truncationMode(.middle)
+            Toggle(isOn: Binding(get: { settings.enabled }, set: { on in change { $0.enabled = on } })) {
+                Text(L("HTTPS 解密"))
+                Text(L("仅解密下面列出的主机，客户端须信任证书"))
             }
-            HStack(spacing: 8) {
-                Image(systemName: trusted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle((trusted ? Verdict.ok : Verdict.attention).color)
-                Text(certificateText).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if !settings.customCA {
-                    if certificate == .missing {
-                        Button(L("生成证书")) {
-                            busy = true
-                            Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }
-                        }.disabled(busy)
-                    } else if certificate == .untrusted {
-                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
-                            .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
+            certificateRow(settings)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("解密的主机"))
+                if settings.hostnames.isEmpty {
+                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink2)
+                } else {
+                    let apis = settings.listedAPIExclusions
+                    HostChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in change { $0.hostnames.removeAll { $0 == host } } }
+                    if !apis.isEmpty {
+                        HStack(spacing: 8) {
+                            Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.footnote).foregroundStyle(DS.ink2)
+                                .appHelp(apis.joined(separator: ", "))
+                            Button(L("全部移除")) { change { $0.hostnames.removeAll { apis.contains($0) } } }.inlineLink()
+                        }
                     }
-                    Button(L("重新检查")) { certificate = certificateState() }.disabled(busy)
+                }
+                HStack(spacing: 8) {
+                    TextField(L("添加主机"), text: $newHost, prompt: Text(L("例如 *.example.com、-skip.example.com、host:8443")))
+                        .labelsHidden().textFieldStyle(.roundedBorder).font(DS.code).onSubmit(addTyped)
+                    Button(L("添加"), action: addTyped).disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .disabled(!settings.enabled)
+            // Chips draw their own surface, which does not grey with the row: dim the whole list.
+            .opacity(settings.enabled ? 1 : 0.5)
+            Toggle(isOn: Binding(get: { settings.httpCapture }, set: { on in change { $0.httpCapture = on } })) {
+                Text(L("HTTP 抓包"))
+                Text(L("记录所有明文 HTTP 请求的头和正文，无需证书"))
+            }
             if let error { ErrorText(raw: error) }
-            HStack {
-                Spacer()
-                Button(L("编辑…")) { editing = .init(section: "MITM", line: nil, snapshot: text, path: core.configPath) }
-                    .disabled(busy || !core.canChangeProfile)
+            if changes > 0 {
+                FormSaveRow(changes: changes, saving: saving, running: core.state == .running,
+                            revert: { core.setFormDraft("mitm", nil); error = nil }, save: save)
             }
         } header: {
             Text(L("HTTPS 解密（MITM）"))
         } footer: {
-            Text(L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。明文 HTTP 无需证书"))
+            Text(L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。主机前加 - 表示排除，非 443 端口写作 host:port"))
         }
+        .disabled(!core.canChangeProfile && !saving)
+        .animation(DS.spring, value: changes > 0)
         .task(id: core.configPath) { certificate = certificateState() }
-        .sheet(item: $editing) { request in RewriteMitmSheet(request: request, reloaded: reloaded) }
     }
 
-    private var certificateText: String {
+    /// The certificate, with only the button it needs now: none for a profile's own certificate.
+    @ViewBuilder private func certificateRow(_ settings: MitmSettings) -> some View {
+        let trusted = certificate == .trusted || settings.customCA
+        LabeledContent {
+            HStack(spacing: 8) {
+                if !settings.customCA {
+                    switch certificate {
+                    case .missing:
+                        Button(L("生成证书")) {
+                            busy = true
+                            Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }
+                        }.disabled(busy)
+                    case .untrusted:
+                        Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
+                            .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
+                        Button(L("重新检查")) { certificate = certificateState() }.disabled(busy)
+                    case .trusted:
+                        EmptyView()
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: trusted ? "checkmark.seal" : certificate == .missing ? "seal" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(trusted || certificate == .missing ? DS.ink2 : Verdict.attention.color)
+                Text(certificateText(settings))
+            }
+        }
+    }
+
+    private func certificateText(_ settings: MitmSettings) -> String {
         if settings.customCA { return L("使用配置中指定的证书") }
         switch certificate {
         case .missing: return L("暂无证书")
@@ -88,53 +153,24 @@ private struct RewriteMitmSection: View {
         case .trusted: return L("证书已生成并受信任")
         }
     }
-}
 
-struct RewriteMitmSheet: View {
-    @Environment(Core.self) private var core
-    @Environment(\.dismiss) private var dismiss
-    let request: ProfilePageEdit
-    let reloaded: () -> Void
-    @State private var settings: MitmSettings
-    @State private var hosts: String
-    @State private var busy = false
-    @State private var error: String?
-    init(request: ProfilePageEdit, reloaded: @escaping () -> Void) {
-        self.request = request; self.reloaded = reloaded
-        let settings = RewriteMitmConfig.settings(in: request.snapshot)
-        _settings = State(initialValue: settings)
-        _hosts = State(initialValue: settings.hostnames.joined(separator: ", "))
+    private func addTyped() {
+        let host = newHost.trimmingCharacters(in: .whitespaces)
+        guard !host.isEmpty, !host.contains(","), !host.contains(" ") else { return }
+        newHost = ""
+        change { $0.include(host) }
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "lock.shield", title: "HTTPS 解密（MITM）", detail: "仅解密列表中的主机，客户端须信任证书")
-            SheetRowGroup {
-                SheetSwitchRow(title: "HTTPS 解密", detail: "仅解密以下列出的主机", isOn: $settings.enabled)
-                SheetSwitchRow(title: "HTTP 抓包", detail: "记录所有明文 HTTP 请求的头和正文，无需证书", isOn: $settings.httpCapture)
-            }
-            .disabled(busy)
-            VStack(alignment: .leading, spacing: 8) {
-                SheetField(label: "解密的主机", prompt: "例如 example.com, *.example.com, -skip.example.com", text: $hosts)
-                Text(L("主机以逗号分隔，前缀 - 表示排除，非 443 端口写作 host:port。列表为空时不解密"))
-                    .font(DS.footnote).foregroundStyle(DS.ink2)
-            }
-            .disabled(busy || !settings.enabled)
-            .opacity(settings.enabled ? 1 : 0.55)
-            .animation(DS.spring, value: settings.enabled)
-            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
-                        cancelEnabled: !busy, cancel: { dismiss() }) {
-                guard ProfilePageConfig.singleLine(hosts) else { error = L("主机列表只能填写一行，多台主机用逗号分隔"); return }
-                guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { error = L("配置已切换、更新或正在应用，请关闭后重新编辑"); return }
-                settings.hostnames = hosts.split(separator: ",").map { StructuredConfig.trim(String($0)) }.filter { !$0.isEmpty }
-                settings.excludeCommonAPIs(ifBroadenedFrom: RewriteMitmConfig.settings(in: request.snapshot).hostnames)
-                busy = true
-                Task {
-                    error = await core.saveConfig(RewriteMitmConfig.applying(settings, to: request.snapshot), expected: request.snapshot)
-                    busy = false
-                    if core.configPath == request.path { reloaded() }
-                    if error == nil { dismiss() }
-                }
-            }
-        }.fittedSheet(width: 600).interactiveDismissDisabled(busy)
+
+    private func save() {
+        // The profile as it is on disk now, never a copy this view read earlier.
+        let snapshot = core.readConfig()
+        let next = edited
+        saving = true; error = nil
+        Task {
+            error = await core.saveConfig(RewriteMitmConfig.applying(next, to: snapshot), expected: snapshot)
+            saving = false
+            if error == nil { core.setFormDraft("mitm", nil) }
+            reloaded()
+        }
     }
 }

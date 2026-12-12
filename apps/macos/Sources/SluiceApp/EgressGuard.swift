@@ -1467,6 +1467,8 @@ struct RequestFocus: Equatable {
     let host: String
     /// Only refused or failed requests (the activity page's failing targets).
     var failedOnly = false
+    /// The requests one rule decided (`TYPE,value` as the rules page keys it), instead of a host.
+    var rule: String? = nil
     var rowID: String? { requestID.map { "recent:\($0)" } }
 }
 

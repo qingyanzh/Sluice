@@ -28,26 +28,25 @@ struct ProxyServicePage: View {
                     if let error { ErrorText(raw: error) }
                 }
                 SettingsGroup(title: L("本机代理")) {
-                    listenRow(title: "HTTP 代理", icon: "globe", scheme: "http", listen: core.summary.httpListen,
+                    listenRow(title: "HTTP 代理", scheme: "http", listen: core.summary.httpListen,
                               detail: "浏览器、命令行和系统代理使用，支持 HTTPS 隧道", port: $httpPort)
-                    listenRow(title: "SOCKS5 代理", icon: "arrow.left.arrow.right", scheme: "socks5", listen: core.summary.socksListen,
+                    listenRow(title: "SOCKS5 代理", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
-                    SettingsRow(icon: "terminal", title: L("控制 API"), detail: L("Sluice 应用通过此接口切换策略、读取流量，仅监听本机")) {
+                    SettingsRow(title: L("控制 API"), detail: L("Sluice 应用通过此接口切换策略、读取流量，仅监听本机")) {
                         Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeStrong).foregroundStyle(DS.ink2)
                             .textSelection(.enabled)
                     }
                 }
                 SettingsGroup(title: L("局域网共享")) {
-                    SettingsRow(icon: "wifi", title: L("允许局域网设备连接"),
+                    SettingsRow(title: L("允许局域网设备连接"),
                                 detail: L("同一网络中的手机、电脑、电视可将本机设为代理")) {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
-                            save()
-                        })).labelsHidden().toggleStyle(.switch).tint(DS.accent)
+                        })).labelsHidden().toggleStyle(.switch)
                     }
                     if lan.allowLan {
-                        SettingsRow(icon: "network", title: L("连接地址"), detail: L("在其他设备的代理设置中填写")) {
+                        SettingsRow(title: L("连接地址"), detail: L("在其他设备的代理设置中填写")) {
                             VStack(alignment: .trailing, spacing: 8) {
                                 if addresses.isEmpty {
                                     Text("无局域网地址").font(DS.body).foregroundStyle(DS.ink3)
@@ -55,41 +54,39 @@ struct ProxyServicePage: View {
                                 ForEach(addresses, id: \.self) { address in
                                     HStack(spacing: 8) {
                                         ForEach(ports, id: \.0) { scheme, port in
+                                            Text(verbatim: "\(scheme) \(address):\(port)").font(DS.code).monospacedDigit().textSelection(.enabled)
                                             Button { copyText("\(address):\(port)") } label: {
-                                                Label("\(scheme) \(address):\(port)", systemImage: "doc.on.doc").monospacedDigit()
-                                            }.glassButton().appHelp("拷贝地址")
+                                                Label(L("拷贝地址"), systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                                            }
+                                            .buttonStyle(.borderless).actionHelp("拷贝地址", detail: "\(address):\(port)")
                                         }
                                     }
                                 }
                             }
                         }
-                        SettingsRow(icon: "key", title: L("认证"), detail: L("留空则无需认证，本机连接始终无需认证")) {
+                        SettingsRow(title: L("认证"), detail: L("留空则无需认证，本机连接始终无需认证")) {
                             HStack(spacing: 8) {
-                                TextField(L("用户名"), text: $lan.user).textFieldStyle(.sheet).frame(width: 130)
-                                SecureField(L("密码"), text: $lan.password).textFieldStyle(.sheet).frame(width: 130)
+                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名"))).labelsHidden().textFieldStyle(.sheet).frame(width: 130)
+                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码"))).labelsHidden().textFieldStyle(.sheet).frame(width: 130)
                             }
                         }
-                        SettingsRow(icon: "checklist", title: L("允许的地址"),
+                        SettingsRow(title: L("允许的地址"),
                                     detail: L("留空时仅接受私有地址（10/8、172.16/12、192.168/16、100.64/10），拒绝公网地址")) {
-                            TextField("192.168.1.0/24, 10.0.0.0/8", text: $lan.allowedIPs).textFieldStyle(.sheet).frame(width: 268)
+                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(verbatim: "192.168.1.0/24, 10.0.0.0/8"))
+                                .labelsHidden().textFieldStyle(.sheet).frame(width: 268)
                         }
-                        SettingsRow(icon: "point.3.connected.trianglepath.dotted", title: L("网关模式"),
+                        SettingsRow(title: L("网关模式"),
                                     detail: L("其他设备将路由器和 DNS 设为本机地址，需开启增强模式")) {
-                            Toggle(L("网关模式"), isOn: Binding(get: { lan.gatewayMode }, set: { lan.gatewayMode = $0; save() }))
-                                .labelsHidden().toggleStyle(.switch).tint(DS.accent)
+                            Toggle(L("网关模式"), isOn: $lan.gatewayMode)
+                                .labelsHidden().toggleStyle(.switch)
                         }
                     }
                 }
                 if lan.allowLan { LANDevicesSection() }
                 Section {
-                    if dirty {
-                        HStack {
-                            Spacer()
-                            Button(L("还原")) { load() }.disabled(busy)
-                            Button(busy ? L("正在保存…") : L("保存")) { save() }
-                                .keyboardShortcut(.defaultAction)
-                                .disabled(busy || lan.problem != nil || portProblem != nil)
-                        }
+                    if changes > 0 {
+                        FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
+                                    revert: load, save: save)
                     }
                 } footer: {
                     Text(String(format: L("这些设置属于配置「%@」，切换配置时随之切换"), profileName))
@@ -121,24 +118,25 @@ struct ProxyServicePage: View {
     private var hero: some View {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
         return HStack(alignment: .center, spacing: DS.inline) {
-            Image(systemName: lan.allowLan ? "wifi" : "laptopcomputer").font(DS.heading)
+            // What is in effect: the saved settings, not the unsaved edits below (VM 12-12).
+            Image(systemName: saved.allowLan ? "wifi" : "laptopcomputer").font(DS.heading)
                 .foregroundStyle(on ? Verdict.ok.color : DS.ink3).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(on ? (lan.allowLan ? L("允许本机与局域网设备连接") : L("仅允许本机连接")) : L("代理服务未运行"))
+                Text(on ? (saved.allowLan ? L("允许本机与局域网设备连接") : L("仅允许本机连接")) : L("代理服务未运行"))
                     .font(DS.heading)
                 Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             Spacer(minLength: DS.inline)
-            if lan.allowLan, lan.gatewayMode { Text(L("网关模式")).foregroundStyle(DS.ink2) }
-            if lan.allowLan, !lan.user.isEmpty { Text(L("需要认证")).foregroundStyle(DS.ink2) }
+            if saved.allowLan, saved.gatewayMode { Text(L("网关模式")).foregroundStyle(DS.ink2) }
+            if saved.allowLan, !saved.user.isEmpty { Text(L("需要认证")).foregroundStyle(DS.ink2) }
         }
         .padding(.vertical, 4)
     }
 
     private var summaryLine: String {
         var parts = ports.map { "\($0.0) :\($0.1)" }
-        if lan.allowLan, let first = addresses.first { parts.append(String(format: L("局域网地址 %@"), first)) }
+        if saved.allowLan, let first = addresses.first { parts.append(String(format: L("局域网地址 %@"), first)) }
         return parts.joined(separator: " · ")
     }
 
@@ -148,18 +146,18 @@ struct ProxyServicePage: View {
         }
     }
 
-    private func listenRow(title: String, icon: String, scheme: String, listen: String?, detail: String, port: Binding<String>) -> some View {
-        SettingsRow(icon: icon, title: L(title), detail: L(detail)) {
+    private func listenRow(title: String, scheme: String, listen: String?, detail: String, port: Binding<String>) -> some View {
+        SettingsRow(title: L(title), detail: L(detail)) {
             HStack(spacing: 8) {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
+                    Text(host).font(DS.code).foregroundStyle(DS.ink2)
+                    TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
-                        Image(systemName: "doc.on.doc")
-                    }.glassButton().actionHelp("拷贝代理地址", detail: "")
-                    Text(host).font(DS.codeStrong).foregroundStyle(DS.ink3)
-                    TextField(L("端口"), text: port).textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
-                        .onSubmit { if dirty { save() } }
+                        Label(L("拷贝代理地址"), systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless).actionHelp("拷贝代理地址", detail: "\(scheme)://\(host):\(value)")
                 } else {
-                    Text("未开启").font(DS.body).foregroundStyle(DS.ink3)
+                    Text(running ? L("未开启") : L("内核运行后可修改")).font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -172,7 +170,12 @@ struct ProxyServicePage: View {
          core.summary.socksListen.flatMap(SystemProxy.split).map { String($0.1) } ?? "")
     }
 
-    private var dirty: Bool { lan != saved || (httpPort, socksPort) != currentPorts }
+    private var dirty: Bool { changes > 0 }
+    /// How many settings differ from the saved ones (`FormSaveRow`).
+    private var changes: Int {
+        [lan.allowLan != saved.allowLan, lan.gatewayMode != saved.gatewayMode, lan.user != saved.user || lan.password != saved.password,
+         lan.allowedIPs != saved.allowedIPs, httpPort != currentPorts.0, socksPort != currentPorts.1].filter { $0 }.count
+    }
 
     private var portProblem: String? {
         for (text, listen) in [(httpPort, core.summary.httpListen), (socksPort, core.summary.socksListen)] where listen != nil {
@@ -200,7 +203,7 @@ struct ProxyServicePage: View {
                 guard let listen, let (host, old) = SystemProxy.split(listen), String(old) != port else { return nil }
                 return (key, "\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)")
             })
-            if error == nil { saved = next }
+            if error == nil { saved = next; (httpPort, socksPort) = currentPorts }
         }
     }
 }

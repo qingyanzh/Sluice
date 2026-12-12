@@ -256,6 +256,11 @@ extension Core {
         requestedPolicyGroup = name
         requestedPane = .policy
     }
+    /// Shows a rule set selected on the rule sets page.
+    func reveal(ruleSet id: String) {
+        requestedRuleSet = id
+        requestedPane = .ruleSets
+    }
     var currentOutboundReference: String { latencyLookup.leaf(currentPolicyReference) ?? currentPolicyReference }
 
     func savePresentation() {

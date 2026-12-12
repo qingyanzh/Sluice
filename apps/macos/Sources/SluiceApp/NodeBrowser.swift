@@ -1773,17 +1773,28 @@ struct NodePolicyGroupsSection: View {
                 LabeledContent {
                     if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
                 } label: {
-                    // A link in the theme blue (6.4 links): a grouped form's label styling would
-                    // otherwise draw the system link button in the text colour (VM, 2026-12-11).
-                    Button { core.reveal(policyGroup: use.group) } label: {
-                        Text(verbatim: subscriptionShortLabel(use.group)).foregroundStyle(DS.accent)
+                    InspectorLink(title: subscriptionShortLabel(use.group), help: L("在策略页查看")) {
+                        core.reveal(policyGroup: use.group)
                     }
-                    .buttonStyle(.link)
-                    .pointerStyle(.link)
-                    .appHelp(L("在策略页查看"))
                 }
             }
         }
+    }
+}
+
+/// A link in an inspector that opens another page at an object (a group, a rule, a rule set): in
+/// the theme blue (6.4 links), the pointer a hand. A grouped form's label styling would otherwise
+/// draw the system link button in the text colour (VM, 2026-12-11). Every inspector's link is this one.
+struct InspectorLink: View {
+    let title: String
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Text(verbatim: title).foregroundStyle(DS.accent) }
+            .buttonStyle(.link)
+            .pointerStyle(.link)
+            .appHelp(help)
     }
 }
 

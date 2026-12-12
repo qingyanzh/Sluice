@@ -21,6 +21,10 @@ struct ConfigView: View {
     @State private var managingProfiles = false
     /// 概况 (what the profile does, and where each part is changed) or the text itself.
     @AppStorage("config.showText") private var showText = false
+    /// Bumped when people click the error in the status line: its line comes into view again.
+    @State private var errorJump = 0
+    /// Whether the last message came from 保存 (or only from 检查).
+    @State private var lastRunSaved = true
     /// Unsaved edits always show the text, so nothing changed is out of sight.
     private var textShown: Bool { showText || draft.text != draft.saved || draft.changedOnDisk }
 
@@ -36,11 +40,34 @@ struct ConfigView: View {
                 Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }
                     .actionHelp("全部配置", detail: "切换、编辑或删除配置")
                     .solidPopover(isPresented: $managingProfiles) {
-                        ConfigPageProfileList(busy: draft.busy, switchProfile: { managingProfiles = false; requestSwitch($0) },
+                        ConfigPageProfileList(busy: draft.busy, unsaved: draft.hasChanges, switchProfile: { managingProfiles = false; requestSwitch($0) },
                                               edit: { managingProfiles = false; profileEdit = $0 }, delete: { pendingDelete = $0 },
                                               detach: { managingProfiles = false; pendingDetach = $0 })
                             .frame(width: 280, height: 420).padding(12)
                     }
+            }
+        }
+        // The text's own commands, only while it shows (docs/design-system.md 7.3): 还原, 检查,
+        // 保存并应用 (⌘S), as a document window's toolbar.
+        if textShown {
+            PageItem("profile.revert") {
+                Button { confirmRestore = true } label: { Label("还原", systemImage: "arrow.uturn.backward") }
+                    .disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk))
+                    .actionHelp("还原", detail: draft.text == draft.saved ? "无可还原的修改" : "放弃修改，恢复到磁盘上的版本")
+            }
+            PageItem("profile.check", gap: false) {
+                Button { run(save: false) } label: { Label("检查", systemImage: "checkmark.circle") }
+                    .disabled(draft.busy)
+                    .actionHelp("检查", detail: "用内核检查配置文本，不保存")
+            }
+            PageItem("profile.save", gap: false) {
+                Button { run(save: true) } label: {
+                    Label(core.state == .running ? "保存并应用" : "保存", systemImage: "square.and.arrow.down")
+                }
+                .keyboardShortcut("s")
+                .disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
+                .actionHelp(core.state == .running ? "保存并应用" : "保存",
+                            detail: draft.text == draft.saved ? "无需保存的修改" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
             }
         }
         PageItem("profile.new") {
@@ -76,17 +103,17 @@ struct ConfigView: View {
                         Button("载入磁盘版本") { confirmRestore = true }.glassButton(prominent: true)
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 }
-                HStack(alignment: .top, spacing: DS.gap) {
+                HStack(alignment: .top, spacing: 0) {
                     if geometry.size.width >= 940 {
                         ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {
-                            ConfigPageProfileList(busy: draft.busy, switchProfile: requestSwitch,
+                            ConfigPageProfileList(busy: draft.busy, unsaved: draft.hasChanges, switchProfile: requestSwitch,
                                               edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
                         }
+                        Divider()
                     }
                     if textShown {
-                        ConfigEditor(text: $draft.text, errorLine: draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) })
-                            .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                            .glass()
+                        // The text fills the content area as a document does: no card, no corner.
+                        ConfigEditor(text: $draft.text, errorLine: errorLine, jump: errorJump)
                     } else {
                         // The profile's overview as a grouped form; it does not list the other
                         // pages (docs/design-system.md 3.2, 7.3): they are in the sidebar.
@@ -97,28 +124,10 @@ struct ConfigView: View {
                         .formStyle(.grouped)
                     }
                 }
-                .padding(.horizontal, DS.gutter).padding(.bottom, textShown ? 16 : 0)
-                if textShown { HStack {
-                    if let (msg, ok) = draft.message {
-                        if ok {
-                            Label(msg, systemImage: "checkmark.circle.fill").font(DS.bodyStrong).foregroundStyle(Verdict.ok.color)
-                        } else {
-                            ErrorText(raw: msg)
-                        }
-                    }
-                    if draft.message == nil && draft.text != draft.saved {
-                        Label("有未保存的修改", systemImage: "circle.fill").font(DS.bodyStrong).foregroundStyle(DS.ink2)
-                            .labelStyle(DotLabelStyle())
-                    }
-                    Spacer()
-                    Button("还原") { confirmRestore = true }.disabled(draft.busy || (!draft.hasChanges && !draft.changedOnDisk)).appHelp(draft.text == draft.saved ? "无可还原的修改" : "放弃修改，恢复到磁盘上的版本")
-                    Button(draft.busy ? "正在检查…" : "检查") { run(save: false) }.disabled(draft.busy)
-                    Button(draft.busy ? "正在处理…" : core.state == .running ? "保存并应用" : "保存") { run(save: true) }.keyboardShortcut("s").disabled(draft.busy || !core.canChangeProfile || draft.text == draft.saved || draft.changedOnDisk)
-                        .appHelp(draft.text == draft.saved ? "无需保存的修改" : "检查通过后保存，并让运行中的内核重新加载 (⌘S)")
-                        .glassButton(prominent: true)
+                if textShown {
+                    Divider()
+                    statusLine
                 }
-                .glassButton()
-                .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { core.refreshProfiles(); load() }
@@ -129,7 +138,8 @@ struct ConfigView: View {
         // Validation feedback belongs to the submitted version of the text.
         .onChange(of: draft.text) { if !draft.busy { draft.message = nil } }
         .confirmationDialog("放弃未保存的修改", isPresented: $confirmRestore) {
-            Button("载入磁盘版本", role: .destructive) {
+            // The toolbar's word when it is the toolbar's 还原; the notice's when the disk changed.
+            Button(draft.changedOnDisk ? L("载入磁盘版本") : L("还原"), role: .destructive) {
                 do { draft.restore(try String(contentsOfFile: core.configPath, encoding: .utf8)) }
                 catch { draft.message = ("无法读取配置：\(error.localizedDescription)", false) }
             }
@@ -192,6 +202,46 @@ struct ConfigView: View {
         }
     }
 
+    /// The line `sluice check` rejected, if the last message says one.
+    private var errorLine: Int? { draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) } }
+
+    /// The text's status line (a table page's, 7.2): the check's result on the left (an error
+    /// names its line; clicking it brings the line into view), the save state on the right.
+    private var statusLine: some View {
+        HStack(spacing: 8) {
+            if let (message, ok) = draft.message {
+                let summary = Self.statusSummary(message, saved: lastRunSaved)
+                if ok {
+                    Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color).lineLimit(1)
+                } else if errorLine != nil {
+                    Button { errorJump += 1 } label: {
+                        Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                    }
+                    .buttonStyle(.plain).appHelp(message)
+                } else {
+                    Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                        .appHelp(message)
+                }
+            }
+            Spacer()
+            if draft.busy { ProgressView().controlSize(.mini) }
+            Text(draft.text != draft.saved ? L("有未保存的修改") : L("已保存"))
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink2)
+        .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
+    }
+
+    /// The check's answer in one line: its first line, then the core's own reason (the first line
+    /// alone said only “配置检查未通过”, VM 12-12); a check that did not save says nothing of saving.
+    static func statusSummary(_ message: String, saved: Bool) -> String {
+        let lines = message.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard var first = lines.first else { return message }
+        if !saved { first = first.replacingOccurrences(of: "，配置未保存", with: "").replacingOccurrences(of: "，未保存", with: "") }
+        // The core repeats “line N:” the first line already says (“第 36 行”).
+        let reason = lines.count > 1 ? lines[1].replacingOccurrences(of: #"^(line \d+:\s*)+"#, with: "", options: .regularExpression) : ""
+        return reason.isEmpty ? first : first + L("：") + reason
+    }
+
     private func load() {
         do {
             draft.refresh(path: core.configPath, disk: try String(contentsOfFile: core.configPath, encoding: .utf8))
@@ -202,6 +252,7 @@ struct ConfigView: View {
 
     private func run(save: Bool) {
         guard !draft.busy else { return }
+        lastRunSaved = save
         let submitted = draft.text
         let expected = draft.saved
         draft.busy = true
@@ -319,6 +370,8 @@ struct ConfigEditor: NSViewRepresentable {
     @Binding var text: String
     /// A line `sluice check` rejected: tinted red, numbered red in the gutter, and scrolled into view.
     var errorLine: Int?
+    /// Changes when the error should come into view again (the status line was clicked).
+    var jump = 0
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -352,8 +405,9 @@ struct ConfigEditor: NSViewRepresentable {
             Coordinator.highlight(tv)
             scroll.verticalRulerView?.needsDisplay = true
         }
-        if context.coordinator.shownError != errorLine {
+        if context.coordinator.shownError != errorLine || context.coordinator.shownJump != jump {
             context.coordinator.shownError = errorLine
+            context.coordinator.shownJump = jump
             Coordinator.markError(errorLine, in: tv)
             (scroll.verticalRulerView as? LineNumberRuler)?.errorLine = errorLine
             scroll.verticalRulerView?.needsDisplay = true
@@ -363,6 +417,7 @@ struct ConfigEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ConfigEditor
         var shownError: Int?
+        var shownJump = 0
         init(_ parent: ConfigEditor) { self.parent = parent }
 
         static func markError(_ line: Int?, in tv: NSTextView) {
@@ -427,6 +482,8 @@ struct ConfigEditor: NSViewRepresentable {
 private struct ConfigPageProfileList: View {
     @Environment(Core.self) var core
     let busy: Bool
+    /// The profile in use has unsaved edits: its row carries the system's unsaved dot.
+    var unsaved = false
     let switchProfile: (String) -> Void
     let edit: (ProfileEdit) -> Void
     let delete: (String) -> Void
@@ -457,27 +514,22 @@ private struct ConfigPageProfileList: View {
                             }
                             .accessibilityLabel("\(name)\(active ? "，当前使用" : "，切换配置")")
                             .appHelp(L("选择配置以切换"))
-                            Menu {
-                                Button("复制…") { edit(.duplicate(name)) }
-                                Button("重命名…") { edit(.rename(name)) }
-                                    .disabled(active && !core.canChangeProfile)
-                                Button("使用的节点…") { scoping = name }.disabled(active && !core.canChangeProfile)
-                                switch core.profileKinds[name] ?? .custom {
-                                case .custom: EmptyView()
-                                case .smart:
-                                    Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
-                                }
-                                Divider()
-                                Button("删除…", role: .destructive) { delete(name) }.disabled(active)
-                            } label: {
-                                Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                            if active && unsaved {
+                                // Through the selection-aware ink: white on the selected row (6.9 选中).
+                                Circle().frame(width: 7, height: 7).foregroundStyle(DS.ink2).accessibilityLabel(L("有未保存的修改"))
+                                    .appHelp(L("有未保存的修改"))
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(DS.ink2)
+                            Menu { actions(name, active: active) } label: {
+                                // The selection-aware ink: white on the selected row (6.9 选中).
+                                Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
+                            }
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
                         }
                         .padding(.vertical, 4)
+                        .contextMenu { actions(name, active: active) }
                         .tag(name)
                 }
             } header: {
@@ -491,5 +543,25 @@ private struct ConfigPageProfileList: View {
         .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
             if let scoping { NodeScopeSheet(profile: scoping) }
         }
+    }
+
+    /// A profile's commands: the row's “…” menu and its right-click alike (3.4).
+    @ViewBuilder private func actions(_ name: String, active: Bool) -> some View {
+        Button("复制…") { edit(.duplicate(name)) }
+        Button("重命名…") { edit(.rename(name)) }
+            .disabled(active && !core.canChangeProfile)
+        Button("使用的节点…") { scoping = name }.disabled(active && !core.canChangeProfile)
+        switch core.profileKinds[name] ?? .custom {
+        case .custom: EmptyView()
+        case .smart:
+            Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
+        }
+        Divider()
+        Button("在访达中显示") {
+            if let url = core.profileStore?.url(for: name) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        Divider()
+        Button("删除…", role: .destructive) { delete(name) }.disabled(active)
+            .appHelp(active ? L("正在使用的配置不能删除") : "")
     }
 }

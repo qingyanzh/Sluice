@@ -99,6 +99,13 @@ struct RuleSetsView: View {
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
 
     @State private var selection: Set<RuleSetRowModel.ID> = []
+    /// The selected sets in the window's inspector (`RuleSetsInspectorPane`).
+    @State private var inspection = RuleSetsInspection()
+    /// A set another page asked to show, until the page has read it.
+    @State private var pendingReveal: String?
+    @AppStorage("ruleSets.inspector") private var showInspector = true
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths (7.2 table pages).
     @AppStorage("ruleSets.columns") private var savedColumns = Data()
     @AppStorage("ruleSets.columns.width") private var savedColumnsWidth = 0.0
@@ -112,34 +119,47 @@ struct RuleSetsView: View {
 
     /// One flat table (docs/design-system.md 7.3, the table page): the running profile's sets
     /// with their numbers, the stopped profile's by name, then those only other profiles name.
-    private var rows: [RuleSetRowModel] {
+    private var rows: [RuleSetRowModel] { allRows.filter(\.shown) }
+
+    /// Every row, each marked whether the search leaves it (the status line counts both).
+    private var allRows: [RuleSetRowModel] {
         var out: [RuleSetRowModel] = []
         let current = L("当前配置")
         if core.state == .running {
-            for set in sets where matches(set.source) || matches(set.label) || set.rules.contains(where: { matches($0.policy) }) {
+            for set in sets {
                 let uses = set.rules.first.map { first in
-                    String(format: L("第 %lld 条 → %@"), first.index, first.policy) + (set.rules.count > 1 ? String(format: L(" 等 %lld 条"), set.rules.count) : "")
+                    String(format: L("第 %lld 条 → %@"), first.index, subscriptionShortLabel(first.policy)) + (set.rules.count > 1 ? String(format: L(" 等 %lld 条"), set.rules.count) : "")
                 } ?? L("仅用于 DNS 规则")
                 out.append(RuleSetRowModel(id: "c|" + set.id, kind: set.label, source: set.source, origin: RuleSetLabel.origin(set.source, from: set.from),
                                            entries: set.entries, hits: set.hits,
                                            updated: set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"),
-                                           failure: set.error, uses: uses, profiles: current))
+                                           failure: set.error, uses: uses, profiles: current,
+                                           shown: matches(set.source) || matches(set.label) || set.rules.contains(where: { matches($0.policy) }),
+                                           hasContent: set.updated_at != nil))
             }
         } else {
-            for item in stoppedSources where matches(item.source) {
+            for item in stoppedSources {
                 out.append(RuleSetRowModel(id: "s|\(item.kind)|\(item.source)", kind: item.kind, source: item.source,
-                                           origin: RuleSetLabel.origin(item.source, from: nil), profiles: current))
+                                           origin: RuleSetLabel.origin(item.source, from: nil), profiles: current, shown: matches(item.source)))
             }
         }
-        for item in elsewhere where matches(item.source) {
+        for item in elsewhere {
+            // A set this profile also uses is one row whose 配置 names every profile: a second row
+            // for it read as a duplicate once the 配置 column gave way (VM 12-12).
+            if let i = out.firstIndex(where: { $0.source == item.source && !$0.id.hasPrefix("o|") }) {
+                out[i].profiles += L("、") + item.profiles.joined(separator: L("、"))
+                continue
+            }
             out.append(RuleSetRowModel(id: "o|\(item.kind)|\(item.source)", kind: item.kind, source: item.source,
-                                       origin: RuleSetLabel.origin(item.source, from: nil), profiles: item.profiles.joined(separator: L("、"))))
+                                       origin: RuleSetLabel.origin(item.source, from: nil), profiles: item.profiles.joined(separator: L("、")),
+                                       shown: matches(item.source)))
         }
         return out
     }
 
     var body: some View {
-        let rows = rows
+        let all = allRows
+        let rows = all.filter(\.shown)
         VStack(spacing: 0) {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.vertical, 8) }
             // Built once its width is known, with only the columns that fit (7.2 table pages).
@@ -153,9 +173,12 @@ struct RuleSetsView: View {
             .onChange(of: savedColumns) { refit() }
             Divider()
             HStack {
-                if core.state != .running { Text(L("内核运行时显示每个规则集的条目数、更新时间和命中次数")) }
+                if updating {
+                    ProgressView().controlSize(.mini)
+                    Text(L("正在更新规则集"))
+                }
                 Spacer()
-                Text(verbatim: String(format: L("%lld 个规则集"), rows.count)).monospacedDigit()
+                Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)).monospacedDigit()
             }
             .font(DS.footnote).foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
@@ -165,6 +188,61 @@ struct RuleSetsView: View {
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
+        // A rule's 在规则集页查看: that set selected and in view, the search cleared.
+        // Taken as pending, then answered once the core's sets have loaded with that row: the
+        // request comes before the page has read them (VM 12-12: nothing was selected).
+        .onChange(of: core.requestedRuleSet, initial: true) { _, id in
+            guard let id else { return }
+            filter = ""
+            pendingReveal = "c|" + id
+            core.requestedRuleSet = nil
+            revealPending(all)
+        }
+        .onChange(of: all.map(\.id)) { revealPending(all) }
+        // The selected sets in the window's inspector: one view while the page shows.
+        .onChange(of: RuleSetsInspectorKey(active: pageActive, selection: selection, rows: all, running: core.state == .running,
+                                           updating: updating), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            guard key.active else { inspector.detach("ruleSets"); return }
+            if inspector.owner != "ruleSets" {
+                inspector.attach("ruleSets", shown: showInspector, help: "在右侧显示选中规则集的内容、来源与引用") { showInspector = $0 }
+                inspector.show("ruleSets", RuleSetsInspectorPane(model: inspection))
+            }
+            if !selection.isSubset(of: Set(key.rows.map(\.id))) { selection = selection.intersection(key.rows.map(\.id)) }
+            inspection.rows = key.rows.filter { selection.contains($0.id) }
+            inspection.hasRows = !key.rows.isEmpty
+            inspection.statuses = Dictionary(sets.map { ("c|" + $0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            inspection.updating = updating
+            inspection.update = updateAll
+            inspection.commands = { commands($0) }
+        }
+        .onDisappear { windowInspector?.detach("ruleSets") }
+    }
+
+    private func revealPending(_ rows: [RuleSetRowModel]) {
+        guard let id = pendingReveal, rows.contains(where: { $0.id == id }) else { return }
+        selection = [id]
+        pendingReveal = nil
+    }
+
+    /// “12 个规则集 · 1 个更新未完成”; while searching “显示 3 / 12 个规则集”.
+    static func statusLine(shown: Int, all: [RuleSetRowModel], searching: Bool) -> String {
+        var line = searching && shown != all.count
+            ? String(format: L("显示 %@ / %@ 个规则集"), DisplayFormat.count(shown), DisplayFormat.count(all.count))
+            : String(format: L("%@ 个规则集"), DisplayFormat.count(all.count))
+        let failed = all.filter { $0.failure != nil }.count
+        if failed > 0 { line += " · " + String(format: L("%@ 个更新未完成"), DisplayFormat.count(failed)) }
+        return line
+    }
+
+    private func updateAll() {
+        guard !updating, core.state == .running else { return }
+        updating = true
+        Task {
+            error = await core.updateRuleSets()
+            await load()
+            updating = false
+        }
     }
 
     /// The columns and the order they give way (design-system.md 7.2): the profiles first, then the
@@ -176,7 +254,7 @@ struct RuleSetsView: View {
         .init(id: "origin", ideal: 140, hide: 2),
         .init(id: "entries", ideal: 76, hide: 4),
         .init(id: "hits", ideal: 64),
-        .init(id: "updated", ideal: 100),
+        .init(id: "updated", ideal: 112),
         .init(id: "uses", ideal: 200, hide: 3),
         .init(id: "profiles", ideal: 110, hide: 1),
     ])
@@ -236,13 +314,17 @@ struct RuleSetsView: View {
             .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
             TableColumn("更新") { row in
                 if let failure = row.failure {
-                    Label(L("更新失败"), systemImage: "exclamationmark.triangle.fill").cellForeground(Verdict.problem.color)
-                        .lineLimit(1).appHelp(failure)
+                    // The old content still in use is attention; none at all is a problem (6.4).
+                    HStack(spacing: 4) {
+                        Circle().fill((row.hasContent ? Verdict.attention : Verdict.problem).color).frame(width: 7, height: 7)
+                        Text(row.hasContent ? L("更新未完成") : L("尚无可用内容")).cellForeground(DS.ink).lineLimit(1)
+                    }
+                    .appHelp(NoticeCatalog.shortReason(failure))
                 } else {
                     Text(row.updated ?? DisplayFormat.none).cellForeground(DS.ink2, soft: true).lineLimit(1)
                 }
             }
-            .width(min: 72, ideal: Self.ideal("updated"), max: 160).customizationID("updated")
+            .width(min: 96, ideal: Self.ideal("updated"), max: 160).customizationID("updated")
             TableColumn("规则与策略") { row in
                 Text(row.uses ?? DisplayFormat.none).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
             }
@@ -253,17 +335,30 @@ struct RuleSetsView: View {
             .width(min: 72, ideal: Self.ideal("profiles"), max: 220).customizationID("profiles")
         }
         .contextMenu(forSelectionType: RuleSetRowModel.ID.self) { ids in
-            let sources = rows.filter { ids.contains($0.id) }.map(\.source)
-            ContextCommands([.command(.copyRuleSetAddress)],
-                            CommandSet.one(.copyRuleSetAddress) { copyText(sources.joined(separator: "\n")) })
+            if !ids.isEmpty {
+                ContextCommands(Self.rowMenu, commands(rows.filter { ids.contains($0.id) }))
+            }
         }
         .font(DS.body)
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
         .overlay {
             if rows.isEmpty {
-                EmptyState(icon: "list.bullet.rectangle", title: filter.isEmpty ? L("暂无规则集") : L("无匹配的规则集"),
-                           detail: filter.isEmpty ? L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处") : L("尝试其他关键词"))
+                if filter.isEmpty {
+                    ContentUnavailableView {
+                        Label(L("暂无规则集"), systemImage: "list.bullet.rectangle")
+                    } description: {
+                        Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处"))
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label(L("暂无匹配的规则集"), systemImage: "magnifyingglass")
+                    } description: {
+                        Text(L("尝试其他关键词，或清除搜索"))
+                    } actions: {
+                        Button(L("清除搜索")) { filter = "" }
+                    }
+                }
             }
         }
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
@@ -272,19 +367,31 @@ struct RuleSetsView: View {
 
     @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
         PageItem("ruleSets.update") {
-            Button {
-                updating = true
-                Task {
-                    error = await core.updateRuleSets()
-                    await load()
-                    updating = false
-                }
-            } label: { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
-                .actionHelp("全部更新", detail: updating ? "正在更新…" : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
+            Button(action: updateAll) { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
+                .actionHelp("全部更新", detail: updating ? "正在更新…" : core.state != .running ? "内核运行时才能更新规则集"
+                            : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
                 .disabled(updating || core.state != .running)
         }
         PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter,
                    full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+    }
+
+    /// A rule set's menu: its address, and the rule that reads it on the rules page.
+    static let rowMenu: [CommandEntry] = [.command(.copyRuleSetAddress), .command(.showRule)]
+
+    /// What a set's menu and the inspector can do with `chosen` (the system gives a row's menu
+    /// the selection when the row is in it, else the row alone).
+    private func commands(_ chosen: [RuleSetRowModel]) -> CommandSet {
+        var set = CommandSet()
+        let sources = chosen.map(\.source)
+        set.set(.copyRuleSetAddress, title: chosen.count > 1 ? String(format: L("拷贝 %lld 个规则集地址"), chosen.count) : nil) {
+            copyText(sources.joined(separator: "\n"))
+        }
+        let firstUse = chosen.count == 1 ? sets.first(where: { "c|" + $0.id == chosen[0].id })?.rules.first : nil
+        set.set(.showRule, enabled: firstUse != nil, title: firstUse == nil ? L("在规则页查看（只在运行中的当前配置里可查）") : nil) {
+            if let rule = firstUse?.rule { core.focusedRule = rule; core.requestedPane = .rule }
+        }
+        return set
     }
 
     private func load() async {
@@ -312,7 +419,11 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var updated: String?
     var failure: String?
     var uses: String?
-    let profiles: String
+    var profiles: String
+    /// Whether the search leaves it.
+    var shown = true
+    /// A copy was loaded once, so a failed update still leaves content in use.
+    var hasContent = true
 }
 
 enum RuleSetLabel {
@@ -349,5 +460,141 @@ enum RuleSetLabel {
             return file.isEmpty || file == "/" ? host : "\(host) / \(file)"
         }
         return URL(fileURLWithPath: source).lastPathComponent
+    }
+}
+
+/// What the rule sets page shows in the window's inspector. The page sets it;
+/// `RuleSetsInspectorPane` reads it (one view while the selection changes).
+@Observable @MainActor final class RuleSetsInspection {
+    var rows: [RuleSetRowModel] = []
+    var hasRows = false
+    /// The running core's sets by row id (`"c|" + RuleSetStatus.id`).
+    var statuses: [String: RuleSetStatus] = [:]
+    var updating = false
+    @ObservationIgnored var update: () -> Void = {}
+    @ObservationIgnored var commands: ([RuleSetRowModel]) -> CommandSet = { _ in CommandSet() }
+}
+
+/// What the inspector follows on the rule sets page.
+struct RuleSetsInspectorKey: Equatable {
+    let active: Bool
+    let selection: Set<String>
+    let rows: [RuleSetRowModel]
+    let running: Bool
+    let updating: Bool
+}
+
+/// The rule sets page's inspector: one set (its content, where it is read from, which rules use
+/// it), several (how many, their entries), or what to do to see one.
+struct RuleSetsInspectorPane: View {
+    @Environment(Core.self) private var core
+    let model: RuleSetsInspection
+
+    var body: some View {
+        if model.rows.count == 1, let row = model.rows.first {
+            single(row, status: model.statuses[row.id], commands: model.commands([row]))
+        } else if model.rows.count > 1 {
+            several(model.rows, commands: model.commands(model.rows))
+        } else {
+            ContentUnavailableView {
+                Label(model.hasRows ? L("未选择规则集") : L("暂无规则集"), systemImage: "sidebar.right")
+            } description: {
+                Text(model.hasRows ? L("选择规则集以查看内容、来源与引用") : L("规则引用规则集后，在此处查看其详情"))
+            }
+        }
+    }
+
+    private func single(_ row: RuleSetRowModel, status: RuleSetStatus?, commands: CommandSet) -> some View {
+        Form {
+            Section {
+                HStack(spacing: DS.gap) {
+                    ObjectSymbol(symbol: "list.bullet.rectangle", header: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: RuleSetLabel.file(row.source)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
+                        Text(verbatim: row.kind).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 4)
+                if let failure = row.failure {
+                    // The catalogue's short reason (8.1); the core's raw text (an HTML error page
+                    // at times) only on hover.
+                    let reason = NoticeCatalog.shortReason(failure)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(row.hasContent ? L("更新未完成") : L("尚无可用内容"),
+                              systemImage: row.hasContent ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
+                            .font(DS.bodyStrong).foregroundStyle((row.hasContent ? Verdict.attention : Verdict.problem).color)
+                        Text(verbatim: [row.hasContent ? L("仍在使用上次的内容") : nil, reason].compactMap { $0 }.joined(separator: L("。")))
+                            .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                            .appHelp(failure)
+                        Button(L("全部更新"), action: model.update).disabled(model.updating || core.state != .running)
+                    }
+                }
+            }
+            Section(L("条目与命中")) {
+                LabeledContent("条目", value: row.entries.map { L("\(DisplayFormat.count($0)) 条") } ?? DisplayFormat.none)
+                LabeledContent("命中", value: row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none)
+                    .appHelp(core.state == .running ? L("本次内核运行以来") : L("内核运行时统计"))
+                LabeledContent("更新于", value: row.updated ?? DisplayFormat.none)
+            }
+            Section("来源") {
+                LabeledContent("读取自", value: row.origin)
+                LabeledContent("地址") {
+                    Text(verbatim: row.source).font(DS.codeSmall).lineLimit(4).truncationMode(.middle).textSelection(.enabled)
+                }
+            }
+            Section("引用") {
+                if let status {
+                    if status.rules.isEmpty {
+                        Text(L("仅用于 DNS 规则")).foregroundStyle(DS.ink2)
+                    }
+                    ForEach(status.rules, id: \.self) { use in
+                        LabeledContent {
+                            Text(verbatim: subscriptionShortLabel(use.policy))
+                        } label: {
+                            InspectorLink(title: String(format: L("第 %@ 条规则"), DisplayFormat.count(use.index)), help: L("在规则页查看")) {
+                                core.focusedRule = use.rule
+                                core.requestedPane = .rule
+                            }
+                        }
+                    }
+                }
+                LabeledContent("配置", value: row.profiles)
+            }
+            Section {
+                HStack {
+                    if let copy = commands[.copyRuleSetAddress] {
+                        Button(L("拷贝地址")) { copy.perform() }
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func several(_ rows: [RuleSetRowModel], commands: CommandSet) -> some View {
+        let entries = rows.compactMap(\.entries)
+        return Form {
+            Section {
+                Text(verbatim: String(format: L("已选择 %@ 个规则集"), DisplayFormat.count(rows.count))).font(DS.display).foregroundStyle(DS.ink)
+                    .padding(.vertical, 4)
+            }
+            Section(L("条目与命中")) {
+                LabeledContent("条目合计", value: entries.isEmpty ? DisplayFormat.none : L("\(DisplayFormat.count(entries.reduce(0, +))) 条"))
+                let failed = rows.filter { $0.failure != nil }.count
+                if failed > 0 {
+                    LabeledContent("更新未完成", value: L("\(DisplayFormat.count(failed)) 个"))
+                }
+            }
+            Section {
+                HStack {
+                    if let copy = commands[.copyRuleSetAddress] {
+                        Button(L("拷贝地址")) { copy.perform() }
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .formStyle(.grouped)
     }
 }

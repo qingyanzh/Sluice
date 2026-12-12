@@ -1,0 +1,55 @@
+import SluiceMenuKit
+import SwiftUI
+
+/// The last row of a settings group edited in place (DNS, 代理服务, HTTPS 解密): how many settings
+/// are changed, 还原, and 保存并应用 (⌘S; “保存” while the core is not running, since nothing is
+/// applied then). One batch of changes is written, and the core reloaded, once. Shown only while
+/// something is changed (design-system.md 7.3).
+struct FormSaveRow: View {
+    let changes: Int
+    let saving: Bool
+    /// Why it cannot be saved yet (a field that does not check), shown in place of the count.
+    var problem: String? = nil
+    let running: Bool
+    let revert: () -> Void
+    let save: () -> Void
+    /// Only the page on screen answers ⌘S: a page kept alive out of sight must not (VM 12-12,
+    /// a kept page's section saved its own stale copy of the profile).
+    @Environment(\.pageActive) private var pageActive
+
+    var body: some View {
+        HStack(spacing: DS.inline) {
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                    .font(DS.footnote).lineLimit(2)
+            } else {
+                Text(verbatim: String(format: L("已修改 %@ 项"), DisplayFormat.count(changes))).font(DS.footnote).foregroundStyle(DS.ink2)
+            }
+            Spacer(minLength: DS.inline)
+            if saving { ProgressView().controlSize(.small) }
+            Button(L("还原"), action: revert).disabled(saving)
+            Button(running ? L("保存并应用") : L("保存"), action: save)
+                .keyboardShortcut(pageActive ? KeyboardShortcut("s", modifiers: .command) : nil)
+                .buttonStyle(.borderedProminent)
+                .disabled(saving || problem != nil)
+                .appHelp(running ? L("写入当前配置并让内核重新载入") : L("写入当前配置，内核运行时生效"))
+        }
+        .transition(.opacity)
+    }
+}
+
+extension Core {
+    /// A page's unsaved settings for the current profile, kept while people visit other pages
+    /// (9.2: a page left and come back to keeps what was typed). Nil when nothing is changed.
+    func formDraft(_ page: String) -> [String: String]? { formDrafts["\(page)|\(configPath)"] }
+    func setFormDraft(_ page: String, _ values: [String: String]?) { formDrafts["\(page)|\(configPath)"] = values }
+}
+
+/// A table's column choices (shown, order, widths) kept in `@AppStorage` data, one key per view
+/// (design-system.md 7.2 第 2 条), for tables that do not fit columns to the width.
+enum StoredColumns {
+    static func binding<Row>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
+        Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
+                set: { data.wrappedValue = (try? JSONEncoder().encode($0)) ?? Data() })
+    }
+}

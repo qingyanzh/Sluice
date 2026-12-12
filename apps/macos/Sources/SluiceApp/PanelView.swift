@@ -237,6 +237,8 @@ private struct RequestsClientsView: View {
     static let choiceFits = ToolbarFit(iconsOnly: 720, withText: 720)
     static let searchFits = ToolbarFit(iconsOnly: 640, withText: 680)
 
+    /// The columns people chose from the header menu (7.2 第 2 条).
+    @AppStorage("panel.clients.columns") private var savedColumns = Data()
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,11 +249,15 @@ private struct RequestsClientsView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
-            Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("来源", value: \.id)
+            Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
+                  columnCustomization: StoredColumns.binding($savedColumns)) {
+                TableColumn("来源", value: \.id).customizationID("source").disabledCustomizationBehavior(.visibility)
                 TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
+                    .alignment(.trailing).customizationID("connections")
                 TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
+                    .alignment(.trailing).customizationID("up")
                 TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
+                    .alignment(.trailing).customizationID("down")
             }
             .font(DS.body).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
             .overlay {
