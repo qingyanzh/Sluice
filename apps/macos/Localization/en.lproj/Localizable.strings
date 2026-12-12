@@ -4282,3 +4282,7 @@
 "由外部启动的内核运行中" = "a core started elsewhere is running";
 "配置没有本机代理端口" = "the profile has no local proxy port";
 "正在切换" = "switching";
+"服务器拒绝连接" = "The server refused the connection";
+"无法连接服务器" = "Can’t connect to the server";
+"地址不存在（HTTP 404）" = "Address not found (HTTP 404)";
+"服务器拒绝访问（HTTP 403）" = "Access denied by the server (HTTP 403)";

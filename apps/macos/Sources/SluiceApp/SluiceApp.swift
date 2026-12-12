@@ -197,6 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
         MainActor.assumeIsolated { applyVisibility(preferences: preferences) }
+        // SwiftUI tables select the clicked row inside a multi-selection, as AppKit's do.
+        MainActor.assumeIsolated { TableClickSelection.install() }
         if let iconURL = Bundle.main.url(forResource: "Sluice", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon

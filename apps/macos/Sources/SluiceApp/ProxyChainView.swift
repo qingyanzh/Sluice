@@ -190,7 +190,9 @@ struct ProxyChainEditor: View {
                     }
                     Spacer()
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
+                    // Saving needs a name and a node at every hop (VM 12-12: it was enabled empty).
                     Button("保存") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                        .disabled(!canSave)
                 }
             }
         }
@@ -234,6 +236,11 @@ struct ProxyChainEditor: View {
         var seen = Set<String>()
         choices = result.filter { seen.insert($0.id).inserted }
     }
+    private var canSave: Bool {
+        !group.name.trimmingCharacters(in: .whitespaces).isEmpty && hops.count >= 2
+            && hops.allSatisfy { !$0.node.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+
     private func save() {
         group.members = hops.map(\.node)
         do {

@@ -236,6 +236,17 @@ enum NoticeCatalog {
     static func shortReason(_ raw: String) -> String {
         let known = explain(raw)
         if known.code != .failed { return known.title }
+        // A download's usual failures, worded as the catalogue words them (VM 12-12: a module's
+        // refused connection showed the whole raw chain).
+        let lower = raw.lowercased()
+        let patterns: [(String, String)] = [
+            ("connection refused", L("服务器拒绝连接")), ("connect download", L("无法连接服务器")),
+            ("timed out", L("连接超时")), ("timeout", L("连接超时")),
+            ("dns", L("无法解析服务器地址")), ("failed to lookup", L("无法解析服务器地址")),
+            ("certificate", L("安全连接失败")), ("tls", L("安全连接失败")),
+            ("404", L("地址不存在（HTTP 404）")), ("403", L("服务器拒绝访问（HTTP 403）")),
+        ]
+        if let match = patterns.first(where: { lower.contains($0.0) }) { return match.1 }
         let plain = raw.replacingOccurrences(of: #"<[^>]*>"#, with: " ", options: .regularExpression)
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? raw
         let line = plain.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
