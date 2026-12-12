@@ -13,7 +13,7 @@ struct LatencyReading: Equatable {
         case judged(Verdict)
         case none
         /// The test passed but there is no round trip to show (the test site closed the
-        /// connection): "—", in secondary ink, no dot; the inspector's 原因 row says why.
+        /// connection): "—" in secondary ink after a neutral dot; the inspector's 原因 row says why.
         case noRoundTrip
         case testing
     }
@@ -79,6 +79,8 @@ struct LatencyCell: View {
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
         HStack(spacing: 4) {
             if let verdict { Circle().fill(verdict.color).frame(width: 7, height: 7) }
+            // Passed without a round trip: a neutral dot, apart from "—" before any test (6.4).
+            else if reading.state == .noRoundTrip { Circle().fill(DS.ink3).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
                 .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.ink3)
         }

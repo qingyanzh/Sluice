@@ -1733,9 +1733,6 @@ struct NodeInspector: View {
     }
 }
 
-/// "所属策略组": the policy groups that list a node, each name a link that opens the policy page
-/// with that group selected (`Core.reveal(policyGroup:)`), "当前" only where the group uses the
-/// node now (the policy table's column word). One section for every inspector that shows a node.
 /// A node's latest reading in an inspector, one row for the nodes page and the policy page:
 /// “最近一次”, the verdict dot and the reading in its colour, dimmed while it is tested again.
 struct LatencyReadingRow: View {
@@ -1746,8 +1743,11 @@ struct LatencyReadingRow: View {
             HStack(spacing: DS.inline) {
                 if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
                     Circle().fill(verdict.color).frame(width: 8, height: 8)
+                } else if reading.state == .noRoundTrip {
+                    // Passed without a round trip: a neutral dot, so it reads apart from "never tested".
+                    Circle().fill(DS.ink3).frame(width: 8, height: 8)
                 }
-                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? DS.ink)
+                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
             }
             // Testing again: the last reading stays, dimmed, as in the table (6.4).
             .latencyRefreshing(reading)
@@ -1756,6 +1756,9 @@ struct LatencyReadingRow: View {
     }
 }
 
+/// "所属策略组": the policy groups that list a node, each name a link that opens the policy page
+/// with that group selected (`Core.reveal(policyGroup:)`), "当前" only where the group uses the
+/// node now (the policy table's column word). One section for every inspector that shows a node.
 struct NodePolicyGroupsSection: View {
     @Environment(Core.self) private var core
     let reference: String
