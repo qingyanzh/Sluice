@@ -91,6 +91,7 @@ struct PanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.pageWidth, contentWidth)
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
+        .themeButtons()
         .modifier(WindowInspectorColumn(inspector: inspector))
         // ⌘K is the main window's palette (3.3: an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (VM 12-12: nothing happened).

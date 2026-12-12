@@ -8,13 +8,13 @@ struct RewriteView: View {
     var body: some View {
         // A grouped form, as System Settings lays out a pane: decryption first, then each kind of
         // rewrite as its own group.
-        Form {
+        // The window's width (`WideForm`): decryption and the rewrites in two columns when wide.
+        WideForm {
             RewriteMitmSection(text: text, reloaded: reload, certificateState: certificateState)
             ForEach(RewriteEntry.Kind.allCases) { kind in
                 ProfileConfigSection(section: kind.rawValue, title: kind.title, text: text, reloaded: reload)
             }
         }
-        .formStyle(.grouped)
         .paneHeader {
             // ToolbarContentBuilder cannot build an empty set of page items.
             PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}

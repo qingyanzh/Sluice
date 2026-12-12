@@ -984,13 +984,15 @@ extension Core {
         defer { updatingSubscriptions = false }
         if state == .running, let api {
             let path = configPath, generation = controlGeneration
-            do {
-                try await api.updateSubscriptions()
-                let fresh = try await api.subscriptions()
-                guard acceptsControlReply(path: path, generation: generation) else { return nil }
+            // The statuses are read again whether or not the update landed: a refused update
+            // still has failures to show (VM 12-12: the old statuses stayed after an error).
+            var failure: String?
+            do { try await api.updateSubscriptions() } catch { failure = error.localizedDescription }
+            if let fresh = try? await api.subscriptions(), acceptsControlReply(path: path, generation: generation) {
                 receiveSubscriptions(fresh)
                 _ = await refreshPolicies(api)
-            } catch { return error.localizedDescription }
+            }
+            if let failure { return failure }
             await loadNodeCatalog(force: true)
             return nil
         }

@@ -512,8 +512,13 @@ impl Reloader {
 
     fn install(&self, cfg: Config, router: Router, path: &str, reason: &str, install_dns: bool) -> Result<String> {
         // A failed source without a cached body is not an intentional empty
-        // subscription. Never replace the live nodes/router with that result.
-        if let Some(source) = cfg.subscriptions.iter().find(|s| s.node_count == 0 && s.last_error.is_some()) {
+        // subscription. Never replace the live nodes/router with that result, but only
+        // when the live config has nodes from it to lose: a source that has never yielded
+        // any (a dead link) must not hold back every other source's update and status.
+        let live: std::collections::HashMap<String, usize> =
+            self.subscriptions.read().iter().map(|s| (s.group.clone(), s.node_count)).collect();
+        if let Some(source) = cfg.subscriptions.iter()
+            .find(|s| s.node_count == 0 && s.last_error.is_some() && live.get(&s.group).copied().unwrap_or(0) > 0) {
             // The live config stays, but the person learns why the update did not land.
             crate::problem::replace("config", crate::problem::of_config(&cfg));
             bail!("subscription {:?}: {}; keeping the current config", source.group,
@@ -788,6 +793,27 @@ mod tests {
         assert!(!Arc::ptr_eq(&before, &core.handle.current()));
         assert_eq!(core.subscriptions.read()[0].node_count, 0);
         assert!(core.subscriptions.read()[0].last_error.is_none());
+    }
+
+    /// A source that never yielded a node (a dead link) has nothing to lose: it must not hold
+    /// back every other source's update and status (VM 12-12: one dead subscription made every
+    /// “更新全部订阅” keep the old config and the old statuses).
+    #[tokio::test]
+    async fn a_dead_source_without_nodes_does_not_block_other_updates() {
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-dead-source-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("test.conf").to_string_lossy().into_owned();
+        let source = root.join("nodes.txt");
+        std::fs::write(&source, "HK = trojan, old.example, 443, password=fixture\n").unwrap();
+        std::fs::write(&path, "[Subscription]\nAirport = policy-path=nodes.txt\nDead = policy-path=missing.txt\n[Proxy Group]\nP = select, use=Airport\n[Rule]\nFINAL,P\n").unwrap();
+        let (cfg, router) = build(read_config(&path).unwrap(), &path, false).await.unwrap();
+        let core = Reloader::start(router, &cfg, &path);
+        assert_eq!(core.subscriptions.read().iter().find(|s| s.group == "Dead").unwrap().node_count, 0);
+        std::fs::write(&source, "HK = trojan, old.example, 443, password=fixture\nJP = trojan, jp.example, 443, password=fixture\n").unwrap();
+        core.reload("update").await.unwrap();
+        let list = core.subscriptions.read().clone();
+        assert_eq!(list.iter().find(|s| s.group == "Airport").unwrap().node_count, 2);
+        assert!(list.iter().find(|s| s.group == "Dead").unwrap().last_error.is_some());
     }
 
     #[tokio::test]

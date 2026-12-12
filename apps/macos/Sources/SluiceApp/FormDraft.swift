@@ -30,7 +30,7 @@ struct FormSaveRow: View {
             Button(L("还原"), action: revert).disabled(saving)
             Button(running ? L("保存并应用") : L("保存"), action: save)
                 .keyboardShortcut(pageActive ? KeyboardShortcut("s", modifiers: .command) : nil)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ThemeButtonStyle(prominent: true))
                 .disabled(saving || problem != nil)
                 .appHelp(running ? L("写入当前配置并让内核重新载入") : L("写入当前配置，内核运行时生效"))
         }

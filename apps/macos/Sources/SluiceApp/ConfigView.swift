@@ -117,11 +117,10 @@ struct ConfigView: View {
                     } else {
                         // The profile's overview as a grouped form; it does not list the other
                         // pages (docs/design-system.md 3.2, 7.3): they are in the sidebar.
-                        Form {
+                        WideForm {
                             ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
                                                 detach: { pendingDetach = core.activeProfileName })
                         }
-                        .formStyle(.grouped)
                     }
                 }
                 if textShown {
