@@ -44,19 +44,13 @@ final class LatencyReadingTests: XCTestCase {
         XCTAssertEqual(NodeTestFailure.reason("connect to upstream proxy: connect to 127.0.0.1:1099: Connection refused (os error 61)"), L("连接被拒绝"))
     }
 
-    /// The menu bar's quality row writes the latency alone in the released 2.1.8's colours
-    /// (2026-12-11): green, orange, red by the reading, grey before one; "失败" for a failed test.
-    @MainActor func testTheMenuBarWritesTheLatencyAlone() {
-        func before(_ milliseconds: Int?) -> (text: String, color: NSColor) {
-            guard let judged = Verdict.latency(milliseconds) else { return (DisplayFormat.none, .secondaryLabelColor) }
-            let text = LatencyClassification(milliseconds: milliseconds) == .timeout
-                ? (judged.word ?? "") : DisplayFormat.latency(milliseconds: milliseconds)
-            return (text, MenuPalette.latency(milliseconds))
+    /// The menu bar's 网络质量 row is a node reading: the latency badge every node row has
+    /// (12-12, user: “网络质量设计成和延迟一样”), its colour from the same thresholds.
+    @MainActor func testTheMenuBarQualityIsALatencyBadge() {
+        for ms in [nil, -5, -1, 1, 162, 299, 300, 412, 1_234] as [Int?] {
+            XCTAssertEqual(MenuBarStatusItem.latencyBadge(ms, testing: false), .latency(LatencyReading(milliseconds: ms).text, ms), "\(String(describing: ms))")
         }
-        for ms in [nil, -5, -1, 0, 1, 162, 299, 300, 412, 499, 500, 501, 1_234, 12_345] as [Int?] {
-            let now = MenuBarStatusItem.qualityValue(ms), old = before(ms)
-            XCTAssertEqual(now.text, old.text, "\(String(describing: ms))")
-            XCTAssertEqual(now.color, old.color, "\(String(describing: ms))")
-        }
+        // Passed without a round trip: the neutral dot, apart from never tested.
+        XCTAssertNotEqual(MenuBarStatusItem.latencyBadge(LatencyValue.noRoundTrip, testing: false), MenuBarStatusItem.latencyBadge(nil, testing: false))
     }
 }

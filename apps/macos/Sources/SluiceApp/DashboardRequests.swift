@@ -240,7 +240,8 @@ struct RuleCell: View {
         // the rule and the type only qualifies it, so in a narrow column the type gives way first
         // (it stays in the tooltip) instead of squeezing the value to a few letters.
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            RuleTypeTag(type: type, compact: true)
+            // The egress guard's own rule reads as the guard's, never its internal keyword.
+            RuleTypeTag(type: type.uppercased() == "GUARD" ? L("出口守护") : type, compact: true)
             valueText.layoutPriority(1)
         }
         .appHelp(value.isEmpty ? type : "\(type),\(value)")
@@ -260,6 +261,9 @@ extension RuleCell {
     /// Display only: the rule text itself, used to find and edit the rule, is unchanged.
     static func displayValue(type: String, value: String) -> String {
         switch type.uppercased() {
+        case "GUARD":
+            // The service by the guard page's name (the cache the guard page and inspector fill).
+            return MainActor.assumeIsolated { (GuardSettingsCache.value?.entries ?? []).first { $0.name == value }.map { L($0.title) } } ?? value
         case "GEOIP", "SRC-GEOIP": return value.uppercased()
         case "GEOSITE":
             var out = "", segment = ""

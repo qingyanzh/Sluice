@@ -4293,3 +4293,13 @@
 "第 %lld 个条件的类型不能用于组合条件" = "Condition %lld’s type can’t be combined";
 "第 %lld 个条件：%@" = "Condition %lld: %@";
 "在“%@”中生成证书后再试" = "Create it in %@, then try again";
+"出口守护 · %@" = "Egress Guard · %@";
+"受守护的服务按守护的出口连接，先于配置中的规则" = "Guarded services connect through their guarded exits, ahead of the profile’s rules";
+"在出口守护页查看" = "Show in Egress Guard";
+"问题解决前不再显示" = "Stays hidden until resolved";
+"上传每秒 %@" = "upload %@ per second";
+"下载每秒 %@" = "download %@ per second";
+"测试通过，无往返延迟" = "Passed, no round-trip time";
+"配置已有最终规则，只能有一条" = "The profile already has a final rule; it can have only one";
+"另有 %lld 个已隐藏的问题" = "%lld hidden problems remain";
+"经守护的出口连接，先于配置中的规则" = "Connects through its guarded exit, ahead of the profile’s rules";

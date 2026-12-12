@@ -124,7 +124,8 @@ struct RuleView: View {
         .sheet(item: $ruleEdit) { edit in
             let document = StructuredConfig(edit.snapshot)
             RuleConfigSheet(rule: edit.rule, isNew: edit.line == nil, policies: document.policies,
-                            groups: document.groups.map(\.value.name)) { rule, atTop in
+                            groups: document.groups.map(\.value.name),
+                            hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
                 guard core.readConfig() == edit.snapshot else { return L("配置已被修改，请关闭后重新打开") }
                 var updated = document
                 if atTop { updated.prependRule(rule) }

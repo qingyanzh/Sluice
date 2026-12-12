@@ -182,7 +182,10 @@ enum RequestMenu {
             out.append(.action(AppCommand.filterApplication.title, enabled: true, .filterApplication(facts.application)))
         }
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
-        if !facts.rule.isEmpty {
+        // A guard's rule has no row on the rules page: the entry is for profile rules only (its
+        // title is the command's, which the main menu matches it by); the inspector's chain opens
+        // the guard page for a guard's rule.
+        if !facts.rule.isEmpty, RuleReading.origin(of: facts.rule) == .profile {
             out.append(.separator)
             out.append(.action(AppCommand.showRule.title, enabled: true, .showRule(facts.rule)))
         }
@@ -356,6 +359,10 @@ extension Core {
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
         case .guardHost, .guardApp: handToGuard(intent)
+        case .showRule(let rule) where RuleReading.origin(of: rule) != .profile:
+            // The egress guard's own rule is set on its page, the service selected there.
+            if case .guarded(let service) = RuleReading.origin(of: rule) { requestedGuardService = service }
+            if let show = AppWindows.showPane { show(.egressGuard) } else { requestedPane = .egressGuard }
         case .showRule(let rule):
             UserDefaults.standard.set(RulesPage.rules.rawValue, forKey: RulesPage.key)
             focusedRule = rule

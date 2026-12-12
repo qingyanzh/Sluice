@@ -554,7 +554,7 @@ struct DashboardRequestsView: View {
             } else if paused {
                 Text(L("列表已暂停 · 流量照常转发"))
             } else if let rule = filters.rule {
-                Text(verbatim: String(format: L("仅显示规则 %@ 命中的请求"), RuleReading(rule: rule, position: nil).title))
+                Text(verbatim: String(format: L("仅显示规则 %@ 命中的请求"), RuleReading(rule: rule, position: nil, guardTitles: RuleReading.guardTitles(core)).title))
                     .lineLimit(1).truncationMode(.middle).appHelp(rule)
                 Button(L("显示全部")) { filters.rule = nil }.glassButton().controlSize(.small)
             } else if filters.failedOnly {

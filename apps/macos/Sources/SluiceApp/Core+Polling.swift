@@ -368,6 +368,18 @@ extension Core {
                     return
                 }
             }
+            // An attached core (no process of ours to watch) is gone when its API stops answering:
+            // three missed reads in a row end it as an owned core's exit does, so nothing reads
+            // “运行中” or records failed tests against nodes afterwards (todo 29).
+            if attachment != nil, let api, state == .running, tick % 2 == 0 {
+                if (try? await api.status()) == nil { attachedMisses += 1 } else { attachedMisses = 0 }
+                guard monitoringID == generation else { return }
+                if attachedMisses >= 3 {
+                    attachedMisses = 0
+                    exited(code: 1, statusKnown: false)
+                    return
+                }
+            }
             // Keep network recovery working while all windows and the event stream are closed.
             if let api, state == .running, tick % 2 == 0 {
                 await refreshCoreNetwork(api)

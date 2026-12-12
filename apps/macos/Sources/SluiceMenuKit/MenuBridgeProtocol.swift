@@ -59,8 +59,13 @@ public struct MenuRowData: Codable, Equatable, Sendable {
         public var color: MenuColorToken
         /// A value colour the app owns (a verdict), resolved in both appearances.
         public var tint: MenuTint?
-        public init(name: String, detail: String?, color: MenuColorToken, tint: MenuTint? = nil) {
+        /// The value as a latency badge (网络质量): its text and the milliseconds it is coloured by.
+        public var latencyText: String?
+        public var latencyMilliseconds: Int?
+        public init(name: String, detail: String?, color: MenuColorToken, tint: MenuTint? = nil,
+                    latencyText: String? = nil, latencyMilliseconds: Int? = nil) {
             self.name = name; self.detail = detail; self.color = color; self.tint = tint
+            self.latencyText = latencyText; self.latencyMilliseconds = latencyMilliseconds
         }
     }
 

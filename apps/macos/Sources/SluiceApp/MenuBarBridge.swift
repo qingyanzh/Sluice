@@ -204,7 +204,8 @@ struct MenuSerializer {
         if let view = item.view as? MenuColumnView {
             let known = Self.knownToken(view.detailColor)
             data.column = .init(name: view.name, detail: view.detail, color: known ?? .secondary,
-                                tint: known == nil ? MenuTint(view.detailColor) : nil)
+                                tint: known == nil ? MenuTint(view.detailColor) : nil,
+                                latencyText: view.latency?.text, latencyMilliseconds: view.latency?.milliseconds)
         } else if let title = item.attributedTitle, title.length > 0,
                   let color = title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor {
             if let token = Self.knownToken(color) { data.titleColor = token } else { data.titleTint = MenuTint(color) }

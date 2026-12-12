@@ -738,7 +738,7 @@ struct AppInspector: View {
             Section(L("命中的规则")) {
                 ForEach(rules.prefix(5), id: \.rule) { item in
                     // What it matches first, its kind under it; the rule's text on hover (7.2 item 9).
-                    let reading = RuleReading(rule: item.rule, position: nil)
+                    let reading = RuleReading(rule: item.rule, position: nil, guardTitles: RuleReading.guardTitles(core))
                     // What it matches and its kind on the left; where it sent them and how many on the right.
                     LabeledContent {
                         VStack(alignment: .trailing, spacing: 2) {
