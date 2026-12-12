@@ -84,6 +84,8 @@ struct NewProfileSheet: View {
                         }
                     }
                     .pickerStyle(.radioGroup).labelsHidden().padding(12)
+                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Picker(L("规则起点"), selection: $copyRules) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -98,6 +100,8 @@ struct NewProfileSheet: View {
                         }.tag(true)
                     }
                     .pickerStyle(.radioGroup).labelsHidden().padding(12)
+                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     HStack {
                         Text(L("分流方式"))
                         CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
@@ -235,6 +239,8 @@ struct ProfileNodeScopeSection: View {
                 }.tag(false)
             }
             .pickerStyle(.radioGroup).labelsHidden().padding(12)
+                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
                 Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("选择单个节点…")) {
                     choice.everything = false; picking = true

@@ -58,7 +58,11 @@ final class AdvancedPagesTests: XCTestCase {
     func testFailuresReadAsOneShortSentence() {
         XCTAssertEqual(ConfigView.statusSummary("第 36 行有错误，配置未保存\nline 36: line 36: rule needs TYPE,VALUE,POLICY", saved: false),
                        "第 36 行有错误：rule needs TYPE,VALUE,POLICY")
-        XCTAssertEqual(NoticeCatalog.shortReason("<html><body><h1>404 Not Found</h1></body></html>"), "404 Not Found")
+        XCTAssertEqual(NoticeCatalog.shortReason("<html><body><h1>404 Not Found</h1></body></html>"), "地址不存在（HTTP 404）")
+        XCTAssertEqual(NoticeCatalog.shortReason("could not be read: download http://127.0.0.1:8098/m.sgmodule: connect download failed: Connection refused"),
+                       "服务器拒绝连接")
+        // Nothing known: the first readable line without markup.
+        XCTAssertEqual(NoticeCatalog.shortReason("<p>Something odd</p>"), "Something odd")
     }
 
     /// The window keeps an inspector only on its own page: moving to a page without one (DNS)

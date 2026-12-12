@@ -196,7 +196,9 @@ struct RuleView: View {
     // MARK: table
 
     /// Whether the profile follows a template or source: only then do rules have a 来源.
-    private var hasSources: Bool { rules.contains { $0.source != nil } }
+    /// A module's rules come from outside the profile too (VM 12-12: with no subscription the
+    /// column was hidden and a module's rule read as local).
+    private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
     /// The columns and the order they give way (design-system.md 7.2, 9.3): the source first, then
     /// the type; the number, the target and the policy never hide. The four that stay at the
