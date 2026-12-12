@@ -110,7 +110,16 @@ enum NoticeCatalog {
             notice.set(.error, L("macOS 阻止读取\(thing)"), L("文件位于受隐私保护的「\(folder)」"),
                        problem.subject?.kind == "subscription" ? .copyFileIntoSluice(name) : nil)
         case .fileMissing:
-            notice.set(.error, thing.isEmpty ? L("找不到所需的文件") : L("找不到\(thing)的文件"), L("文件已被移动或删除"), fix)
+            // Without a subject the file is named from the core's text; the HTTPS decryption
+            // certificate is its own case (VM 12-12: a module with [MITM] read as a moved file).
+            let file = problem.raw.flatMap(Self.fileName(in:))
+            if let file, file.hasSuffix(".crt") || file.hasSuffix(".p12") || file.hasSuffix(".key") {
+                notice.set(.error, L("HTTPS 解密证书尚未生成"), String(format: L("在“%@”中生成证书后再试"), L(Pane.rewrite.title)), nil)
+            } else if thing.isEmpty {
+                notice.set(.error, file.map { String(format: L("找不到文件 %@"), $0) } ?? L("找不到所需的文件"), L("文件已被移动或删除"), fix)
+            } else {
+                notice.set(.error, L("找不到\(thing)的文件"), L("文件已被移动或删除"), fix)
+            }
         case .subscriptionDepleted:
             notice.set(.warning, L("订阅「\(name)」流量已用尽"), L("其节点可能无法连接"), .showSubscriptions)
         case .subscriptionExpired:
@@ -160,6 +169,14 @@ enum NoticeCatalog {
     }
 
     /// “订阅「测试」”, “规则集「广告」”: what a problem is about, as people call it.
+    /// The last file name a core message mentions (“…/ca.crt: No such file”), if any.
+    static func fileName(in text: String) -> String? {
+        let pattern = #"[A-Za-z0-9_.\-]+\.[A-Za-z0-9]{2,8}\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        return matches.last.flatMap { Range($0.range, in: text).map { String(text[$0]) } }
+    }
+
     static func subjectPhrase(_ subject: CoreProblem.Subject?) -> String {
         guard let subject else { return "" }
         let short = { (source: String) -> String in

@@ -46,7 +46,7 @@ struct ChainEditorRequest: Identifiable {
         let text = core.nodeLibrary.read()
         var value = group ?? StructuredConfig.Group()
         if group == nil {
-            value.name = NodeLibrary.unique(L("链路"), taken: NodeLibrary.takenNames(library: text, profiles: core.profileTexts()))
+            value.name = NodeLibrary.unique(Localization.isEnglish ? "Chain" : "链路", taken: NodeLibrary.takenNames(library: text, profiles: core.profileTexts()))
             value.type = "relay"; value.members = ["", ""]
         }
         return Self(group: value, path: core.nodeLibrary.file.path, text: text, originalName: group?.name, inLibrary: true)
@@ -181,7 +181,7 @@ struct ProxyChainEditor: View {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 8)
                 }.font(DS.body)
-                Text("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP").font(DS.body).foregroundStyle(DS.ink3)
+                Text(L("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP")).font(DS.body).foregroundStyle(DS.ink3)
                 if let error { ErrorText(raw: error) }
                 HStack(spacing: 12) {
                     if inLibrary, let originalName {

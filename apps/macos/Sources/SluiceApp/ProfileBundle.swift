@@ -329,8 +329,11 @@ extension ProfileBundle {
             alert.informativeText = String(format: L("配置包含 %lld 份配置（%@），创建于 %@。当前全部配置和节点库将先备份到配置文件夹的 .backup 文件夹，再被替换"),
                                            bundle.manifest.profiles.count, bundle.manifest.profiles.joined(separator: L("，")),
                                            DisplayFormat.dateTime(bundle.manifest.created))
-            alert.addButton(withTitle: L("替换"))
-            alert.addButton(withTitle: L("取消"))
+            // Replacing every profile is destructive: 取消 is the default, 替换 marked destructive.
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: L("替换")).hasDestructiveAction = true
+            alert.addButton(withTitle: L("取消")).keyEquivalent = "\r"
+            alert.buttons.first?.keyEquivalent = ""
             guard alert.runModal() == .alertFirstButtonReturn else { return nil }
             let store = try core.profiles()
             let backup = try await restore(bundle, into: store) { profile in
