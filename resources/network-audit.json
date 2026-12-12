@@ -86,6 +86,13 @@
           "Task {",
           1,
           "80742f2e83866da16162e5a8931047d447fb1a787fd9ef2918da92634924780e"
+        ],
+        [
+          "async",
+          "runRefresh",
+          "Task {",
+          1,
+          "6752ca16d6c2566fc777ab1abbf5a682c44e3ed277bef3e651f35b74cf568505"
         ]
       ]
     },
@@ -1564,6 +1571,40 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/EgressGuardServices.swift": {
+      "owner": "Core.Guard",
+      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
+      "sites": [
+        [
+          "async",
+          "commands",
+          "set.set(.checkService, enabled: core.state == .running && !state.checking) { Task { await core.checkGuardNow(entry.name) } }",
+          1,
+          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
+        ],
+        [
+          "async",
+          "dualStackNotice",
+          "Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }",
+          1,
+          "d949e03a4e83739e92de10e1614880d10cca1e8eaa5a127bc6f39ee11443e403"
+        ],
+        [
+          "async",
+          "dualStackNotice",
+          "Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }",
+          1,
+          "9c027cbf2f4764093f4ae04e5ebfb3ec74ffceb8bd4ae5d571bd781698ff332a"
+        ],
+        [
+          "async",
+          "routeHelp",
+          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }",
+          1,
+          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/EgressGuardView.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
@@ -1581,20 +1622,6 @@
           "Button(\"重试\") { Task { await core.refreshGuardStatus() } }",
           1,
           "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
-        ],
-        [
-          "async",
-          "dualStackNotice",
-          "Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }",
-          1,
-          "d949e03a4e83739e92de10e1614880d10cca1e8eaa5a127bc6f39ee11443e403"
-        ],
-        [
-          "async",
-          "dualStackNotice",
-          "Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }",
-          1,
-          "9c027cbf2f4764093f4ae04e5ebfb3ec74ffceb8bd4ae5d571bd781698ff332a"
         ],
         [
           "async",
@@ -1640,13 +1667,6 @@
         ],
         [
           "async",
-          "guardSection",
-          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }",
-          1,
-          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
-        ],
-        [
-          "async",
           "option",
           "Task {",
           1,
@@ -1689,6 +1709,20 @@
         [
           "async",
           "icon",
+          "add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },",
+          1,
+          "c9d80c806edf5bb77cea6a132f2cd3104ae87d01e2cbf9f8e393e4d735bae20f"
+        ],
+        [
+          "async",
+          "icon",
+          "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
+          1,
+          "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
+        ],
+        [
+          "async",
+          "icon",
           "if let account = removing { Task { await manager.perform(CodexExtensionRequest(.remove, accountID: account.id)) } }",
           1,
           "ac0c4f958a11fce58d508f2b5610cfb233700b17f002733dec9d57cf44635fd7"
@@ -1706,20 +1740,6 @@
           "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }",
           1,
           "008316e5a461c562a87472e3ca8ff7ceae49111f39807478d1f6353463b9d70a"
-        ],
-        [
-          "async",
-          "switchTarget",
-          "add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },",
-          1,
-          "c9d80c806edf5bb77cea6a132f2cd3104ae87d01e2cbf9f8e393e4d735bae20f"
-        ],
-        [
-          "async",
-          "switchTarget",
-          "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
-          1,
-          "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
         ]
       ]
     },

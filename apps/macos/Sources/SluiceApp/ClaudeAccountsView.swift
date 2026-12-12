@@ -163,8 +163,7 @@ struct ClaudeAccountsView: View {
             }
             if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
                 Section {
-                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) },
-                                      switchAccount: advice.target.map { target in { switching = destination(forKey: target) } })
+                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) })
                 }
             }
             if pendingLogin != nil {
@@ -189,19 +188,21 @@ struct ClaudeAccountsView: View {
                             Text("暂无已保存账号")
                             Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
+                    } else {
+                        // The accounts as one list in the same group, under shared column titles.
+                        SavedAccountsGrid {
+                            if !defaultLabel.isEmpty {
+                                accountCard(destination: .standard, profile: nil)
+                            }
+                            ForEach(profiles) { profile in
+                                accountCard(destination: .saved(profile.id), profile: profile)
+                            }
+                        }
                     }
                 } header: {
                     Text("已保存账号")
                 }
                 .disabled(pendingLogin != nil || extensionManager.blocksInput)
-                SavedAccountsGrid {
-                    if !defaultLabel.isEmpty {
-                        accountCard(destination: .standard, profile: nil).disabled(pendingLogin != nil || extensionManager.blocksInput)
-                    }
-                    ForEach(profiles) { profile in
-                        accountCard(destination: .saved(profile.id), profile: profile).disabled(pendingLogin != nil || extensionManager.blocksInput)
-                    }
-                }
             }
         }
         // Read from Claude Code's own logs: shown with or without the accounts extension.
@@ -266,7 +267,7 @@ struct ClaudeAccountsView: View {
         let email = displayLabel(destination)
         let remark = profile?.label ?? defaultLabel
         let detail = remark == "默认账号" || remark == "Default Account" || remark == email ? "" : remark
-        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? L("未获取套餐"),
+        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? (entry?.usesAPIBilling == true ? nil : L("未获取套餐")),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
                                     quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),

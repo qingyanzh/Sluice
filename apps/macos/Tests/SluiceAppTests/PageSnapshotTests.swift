@@ -431,12 +431,12 @@ final class PageSnapshotTests: XCTestCase {
             Section {
                 ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: tokenNow.addingTimeInterval(8_040),
                                                             target: "b", targetRemaining: 64),
-                                  label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, switchAccount: {}, now: tokenNow)
+                                  label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, now: tokenNow)
             }
             Section {
                 ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .week, used: 100, resetsAt: tokenNow.addingTimeInterval(200_000),
                                                             target: nil, targetRemaining: nil),
-                                  label: { _ in "alex@example.com" }, switchAccount: nil, now: tokenNow)
+                                  label: { _ in "alex@example.com" }, now: tokenNow)
             }
             Section {
                 FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: "扩展操作未完成", detail: "无法写入扩展目录：权限不足") {

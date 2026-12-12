@@ -110,6 +110,11 @@ extension AppCommand {
     static let trace = AppCommand(id: "request.trace", title: "路由追踪…", icon: "point.topleft.down.to.point.bottomright.curvepath")
     static let decrypt = AppCommand(id: "request.decrypt", title: "解密此主机的 HTTPS（MITM）", icon: "lock.open")
     static let addToGuard = AppCommand(id: "request.guard", title: "加入出口守护", icon: "lock.shield")
+
+    // 出口守护：所选服务
+    static let checkService = AppCommand(id: "guard.check", title: "检测", icon: "arrow.clockwise")
+    static let copyAllowedExits = AppCommand(id: "guard.copyExits", title: "拷贝允许的出口", icon: "doc.on.doc")
+    static let removeGuard = AppCommand(id: "guard.remove", title: "移除…", icon: "trash")
     static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
     static let replay = AppCommand(id: "request.replay", title: "重放", icon: "arrow.clockwise")
     static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
@@ -154,6 +159,7 @@ extension AppCommand {
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
+        checkService, copyAllowedExits, removeGuard,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
         showMainWindow, copyTerminalProxy,

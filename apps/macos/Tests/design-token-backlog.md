@@ -25,7 +25,7 @@
 | 显示文字比较 | `Localization.swift` | 1 | 判断英文表是否装入：拿“系统代理”这个键去查，比的是键本身，不是给人看的结果。不退出。 |
 | 显示文字比较 | `RequestsTable.swift` | 1 | “未识别的应用”是请求按应用分组时的分组键（哨兵值），不是显示后再比较。退出条件：分组键改成枚举（面板逐页整改时）。 |
 | 百分比 | `Components.swift` | 1 | 百分比滑块的辅助功能读数，值是人设的整数阈值，不是算出来的占比。不退出。 |
-| 百分比 | `QuotaAlert.swift` | 9 | 额度提醒：5 处是人设的整数阈值（“额度提醒 20%”、可设范围），不经取整；4 处“剩余 N%”自己向下取整，不写“<1%”。退出条件：扩展页逐页整改时剩余改用 `DisplayFormat.percent(_:rounding: .down)`，处数降到 5。 |
+| 百分比 | `QuotaAlert.swift` | 5 | 额度提醒：5 处是人设的整数阈值（“额度提醒 90%”、可设范围），不经取整；剩余已改用 `DisplayFormat.percent`（12-12）。阈值保持整数写法。 |
 | 本机 | `RequestInspector.swift` | 1 | 请求检查器“来源”里的本机地址（发起请求的本机端口），确指这台电脑。不退出。 |
 | 百分比 | `ActivityGlance.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
 | 百分比 | `NodeBrowser.swift` | 2 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |

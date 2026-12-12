@@ -67,7 +67,9 @@ final class CodexQuotaPresentationTests: XCTestCase {
         XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 天后重置"), 7))
         quota.resetsAt = now.addingTimeInterval(2 * 86_400 + 3 * 3_600 + 4 * 60)
         quota.resetsAt = now.addingTimeInterval(30)
-        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 小时 %lld 分钟后重置"), 0, 1), "under a day: no \"0 天\"")
+        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 分钟后重置"), 1), "under an hour: minutes alone, no \"0 小时\"")
+        quota.resetsAt = now.addingTimeInterval(3 * 3_600 + 5 * 60)
+        XCTAssertEqual(quota.resetText(at: now), String(format: L("%lld 小时 %lld 分钟后重置"), 3, 5), "under a day: no \"0 天\"")
         quota.resetsAt = now
         XCTAssertEqual(quota.resetText(at: now), L("等待额度重置"))
         XCTAssertEqual(quota.resetText(at: now.addingTimeInterval(60)), L("等待额度重置"))
