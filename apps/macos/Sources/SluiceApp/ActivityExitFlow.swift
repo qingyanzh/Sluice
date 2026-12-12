@@ -701,6 +701,12 @@ struct ExitFlowCard: View {
         let words = [isDefault ? L("默认") : nil, guarded ? L("守护") : nil].compactMap { $0 }
         return words.isEmpty ? nil : words.joined(separator: " · ")
     }
+    private func roleTag(_ role: String) -> some View {
+        Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(DS.ink3, lineWidth: 1))
+    }
+
     /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit.
     static func place(_ exit: ExitFlowModel.Exit) -> String? {
         let route: String? = switch exit.kind {
@@ -735,14 +741,26 @@ struct ExitFlowCard: View {
                 else if let symbol = Self.symbol(exit) {
                     Image(systemName: symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20, alignment: .leading).accessibilityHidden(true)
                 }
-                titleText.lineLimit(1).layoutPriority(1)
-                if let role = Self.role(exit) {
-                    Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .overlay(Capsule().strokeBorder(DS.ink3, lineWidth: 1))
+                // The region keeps its whole name (VM 12-12: “U…” beside the tag at 1180 pt); the
+                // tag gives way when the three do not fit, the role is in the inspector and help.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        titleText.fixedSize()
+                        if let role = Self.role(exit) { roleTag(role) }
+                        Spacer(minLength: 4)
+                        rateText
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        titleText.fixedSize()
+                        Spacer(minLength: 4)
+                        rateText
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        titleText.lineLimit(1)
+                        Spacer(minLength: 4)
+                        rateText
+                    }
                 }
-                Spacer(minLength: 4)
-                rateText
             }
             // ② the route and the checked address, one line.
             if let place = Self.place(exit) {

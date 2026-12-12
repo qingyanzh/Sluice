@@ -401,7 +401,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: L("进程与客户端")))
         if processes.isEmpty {
-            menu.addItem(info(running ? "暂无活动连接" : "—"))
+            // Connections may be open with nothing moving: the list is of traffic now.
+            menu.addItem(info(running ? "暂无流量" : "—"))
         } else {
             // E1: the app's icon (always shown: it says which app) and its busier direction's
             // rate as a badge ("↓ 3.1 MB/s").
@@ -414,9 +415,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         }
 
         menu.addItem(.separator())
-        add(to: menu, .systemProxy, enabled: state.canSetSystemProxy,
+        // A switch that cannot be used says why in its title (9.5).
+        let blocked = { (command: AppCommand) in state.takeoverBlocked.map { String(format: L("%@（%@）"), L(command.title), $0) } }
+        add(to: menu, .systemProxy, title: blocked(.systemProxy), enabled: state.canSetSystemProxy,
             checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }
-        add(to: menu, .enhancedMode,
+        add(to: menu, .enhancedMode, title: blocked(.enhancedMode),
             enabled: state.canSetSystemProxy, checked: state.enhancedMode) { [core, on = !state.enhancedMode] in core.requestEnhancedMode(on) }
         add(to: menu, .copyTerminalProxy, enabled: terminalProxyCommand != nil) { [weak self] in
             if let command = self?.terminalProxyCommand { copyText(command) }
@@ -526,7 +529,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             rates[key] = (rates[key, default: (0, 0)].up + Double(connection.rateUp), rates[key, default: (0, 0)].down + Double(connection.rateDown))
         }
         func total(_ rate: (up: Double, down: Double)) -> Double { rate.up + rate.down }
-        return rates.sorted { total($0.value) == total($1.value) ? $0.key < $1.key : total($0.value) > total($1.value) }
+        // Only what is moving now: an idle process at “↓ 0 KB/s” says nothing (VM 12-12).
+        return rates.filter { total($0.value) > 0 }
+            .sorted { total($0.value) == total($1.value) ? $0.key < $1.key : total($0.value) > total($1.value) }
             .prefix(5).map { ($0.key.isEmpty ? nil : $0.key, $0.value) }
     }
 
@@ -610,6 +615,12 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// A submenu's row; `value` (its current choice) stands at the right, next to the arrow,
     /// in the shared value row (`MenuColumnView`), in the secondary colour: a choice is an
     /// action, never coloured (6.4).
+    /// At most 28 characters, the middle left out.
+    nonisolated static func shortValue(_ value: String) -> String {
+        guard value.count > 28 else { return value }
+        return String(value.prefix(14)) + "…" + String(value.suffix(13))
+    }
+
     private func submenu(in menu: NSMenu, title: String, symbol: String? = nil, enabled: Bool = true,
                          value: String? = nil) -> NSMenu {
         let item = MenuRowItem(title: L(title), action: nil, keyEquivalent: "")
@@ -618,7 +629,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let submenu = NSMenu(title: title)
         submenu.autoenablesItems = false
         item.submenu = submenu
-        if let value { item.view = MenuColumnView(item: item, name: L(title), detail: value, color: .secondaryLabelColor) }
+        // A long choice (a node named at length) is cut in the middle, so it does not widen the
+        // whole menu (VM 12-12); the full name is in the submenu.
+        if let value { item.view = MenuColumnView(item: item, name: L(title), detail: Self.shortValue(value), color: .secondaryLabelColor) }
         menu.addItem(item)
         return submenu
     }

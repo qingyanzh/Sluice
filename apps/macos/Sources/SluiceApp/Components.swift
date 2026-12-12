@@ -1260,6 +1260,13 @@ struct EnhancedModeToolbarSwitch: View {
         guard self.owner == owner else { return }
         self.owner = nil; content = nil; remember = nil
     }
+    /// The window moved to another page: an inspector that is not that page's goes with the page
+    /// it belonged to (VM 12-12: DNS, 模块 and others showed the nodes or policy inspector). The
+    /// window decides this, not each page's disappearance, which a kept page never has.
+    func keep(only owner: String?) {
+        guard let current = self.owner, current != owner else { return }
+        detach(current)
+    }
     func toggle() { set(!isPresented) }
     func set(_ shown: Bool) { isPresented = shown; remember?(shown) }
 }

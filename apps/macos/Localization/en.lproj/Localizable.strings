@@ -4279,3 +4279,6 @@
 "系统代理与增强模式均未开启，应用可手动设置代理" = "System proxy and Enhanced Mode are off; apps can set the proxy by hand";
 "%lld 条缓存" = "%lld cached";
 "其他 1 个" = "1 other";
+"由外部启动的内核运行中" = "a core started elsewhere is running";
+"配置没有本机代理端口" = "the profile has no local proxy port";
+"正在切换" = "switching";

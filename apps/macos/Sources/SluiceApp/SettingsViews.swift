@@ -483,7 +483,9 @@ enum SettingsWindowPane: String, CaseIterable {
 struct SettingsPaneContent: View {
     let pane: SettingsWindowPane
     var body: some View {
-        Form {
+        // One column at the window's width for every category (VM 12-12: the grouped form's cap
+        // left some categories narrow and others full), the same container as the main window.
+        WideForm(twoColumnsFrom: .infinity) {
             // The pane's name heads the form, on the form's own background.
             Section {} header: {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -497,7 +499,6 @@ struct SettingsPaneContent: View {
             }
             ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0, titled: pane.sections.count > 1) }
         }
-        .formStyle(.grouped)
     }
 }
 
