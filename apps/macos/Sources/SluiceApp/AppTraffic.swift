@@ -34,6 +34,11 @@ struct AppTraffic: Identifiable, Equatable {
     static func source(exit: String, sources: [String: String], chains: Set<String>) -> String {
         if exit == "DIRECT" { return L("直连") }
         if let source = sources[exit] { return subscriptionShortLabel(source) }
+        // The core names a subscription's node “@source/name” (VM 12-12: read as 手动添加).
+        if exit.hasPrefix("@"), let slash = exit.firstIndex(of: "/") {
+            let source = String(exit[exit.index(after: exit.startIndex)..<slash])
+            return source.removingPercentEncoding ?? source
+        }
         return chains.contains(exit) ? L("链路") : L("手动添加")
     }
 
@@ -155,7 +160,8 @@ struct AppTrafficView: View {
                 TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
                     .width(min: 60, ideal: 76).alignment(.trailing).customizationID("down")
                 TableColumn("当前速率", value: \.rateDown) { row in
-                    Text(row.rateDown + row.rateUp == 0 ? DisplayFormat.none : "↓ " + DisplayFormat.bytes(unsigned: row.rateDown) + "/s")
+                    // The larger direction, as the status menu and the exit cards write it.
+                    Text(row.rateDown + row.rateUp == 0 ? DisplayFormat.none : flowReading(row.rateDown, row.rateUp))
                         .monospacedDigit().cellForeground(row.rateDown + row.rateUp == 0 ? DS.ink3 : DS.ink)
                 }
                 .width(min: 70, ideal: 96).alignment(.trailing).customizationID("rate")
@@ -190,7 +196,7 @@ struct AppTrafficView: View {
             Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink3)
             Spacer()
             Text(L("\(all.count) 个应用")).monospacedDigit()
-            Text(verbatim: "↓ " + DisplayFormat.bytes(unsigned: down) + "  ↑ " + DisplayFormat.bytes(unsigned: up)).monospacedDigit()
+            Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)])).monospacedDigit()
         }
         .font(DS.footnote).foregroundStyle(DS.ink2)
         .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)

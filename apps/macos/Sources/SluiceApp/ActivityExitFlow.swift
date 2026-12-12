@@ -540,7 +540,7 @@ struct ExitFlowAppRow: View {
     var folded: Int?
 
     private var name: String {
-        app.folded > 0 ? String(format: L("其他 %lld 个"), folded ?? app.folded)
+        app.folded > 0 ? Localization.count("其他 %lld 个", folded ?? app.folded)
             : app.id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(app.id)
     }
     private var reading: String { flowReading(rate?.down ?? app.rateDown, rate?.up ?? app.rateUp) }
@@ -688,52 +688,78 @@ struct ExitFlowCard: View {
         return lines.joined(separator: "\n")
     }
 
+    /// Line 1's tag: what the exit is to the user (默认, 守护, both), in neutral words; how the
+    /// guard's check went is line 3's, never a coloured tag (7.4, 12-12).
+    static func role(_ exit: ExitFlowModel.Exit) -> String? {
+        let guarded: Bool = if case .guarded = exit.kind { true } else { false }
+        let isDefault: Bool = switch exit.kind {
+        case .default: true
+        case .direct: exit.isDefault
+        case .guarded: exit.isDefault
+        case .policy, .folded: false
+        }
+        let words = [isDefault ? L("默认") : nil, guarded ? L("守护") : nil].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+    /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit.
+    static func place(_ exit: ExitFlowModel.Exit) -> String? {
+        let route: String? = switch exit.kind {
+        case .direct: nil
+        case .folded: L("流量较小的出口")
+        default:
+            region(exit) == nil ? exit.group.map(subscriptionShortLabel)
+                : [exit.group.map(subscriptionShortLabel), nodeName(exit)].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+                    .joined(separator: " › ")
+        }
+        let line = [route, exit.ip].compactMap { $0 }.joined(separator: " · ")
+        return line.isEmpty ? nil : line
+    }
+    /// Line 3, only when something is out of the ordinary: the exit layer's reason, a guard check
+    /// that could not run (attention: not a wrong exit), a wrong exit, the refusals (problems).
+    static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
+        var out: [(String, Verdict)] = []
+        if let problem = exit.problem { out.append((problem, .problem)) }
+        if case .guarded(_, let verified) = exit.kind {
+            if exit.checkFailed { out.append((L("检测失败"), .attention)) }
+            else if verified == false { out.append((L("出口不符"), .problem)) }
+        }
+        if let refusals = refusals(exit) { out.append((refusals, .problem)) }
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // ① where, its role, its rate.
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let flag = Self.flag(exit) { Text(verbatim: flag).font(DS.body).frame(width: 20, alignment: .leading) }
                 else if let symbol = Self.symbol(exit) {
                     Image(systemName: symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 20, alignment: .leading).accessibilityHidden(true)
                 }
-                // Names are not cut (6.7 rule 1): a long one wraps; the tag keeps its words, on a
-                // line of its own when the two do not fit side by side.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        titleText.fixedSize()
-                        Spacer(minLength: 4)
-                        if let tag { tagText(tag) }
+                titleText.lineLimit(1).layoutPriority(1)
+                if let role = Self.role(exit) {
+                    Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 2)
+                        .overlay(Capsule().strokeBorder(DS.ink3, lineWidth: 1))
+                }
+                Spacer(minLength: 4)
+                rateText
+            }
+            // ② the route and the checked address, one line.
+            if let place = Self.place(exit) {
+                Text(verbatim: place).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    .help(place)
+            }
+            // ③ exceptions only.
+            let exceptions = Self.exceptions(exit)
+            if !exceptions.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(Array(exceptions.enumerated()), id: \.offset) { _, item in
+                        HStack(spacing: 4) {
+                            Circle().fill(item.1.color).frame(width: 6, height: 6)
+                            Text(verbatim: item.0).font(DS.footnote).foregroundStyle(item.1.color).lineLimit(1)
+                        }
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        titleText.fixedSize(horizontal: false, vertical: true)
-                        if let tag { tagText(tag) }
-                    }
                 }
-            }
-            // The checked address where there is one; other exits are named by their node until
-            // the core checks every exit (7.4, step ④).
-            if let ip = exit.ip {
-                Text(verbatim: ip).font(DS.code).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
-            }
-            // "策略组 › 节点" and the rate on one line when both fit whole; otherwise the route takes
-            // the whole width and the rate goes under it (squeezed beside the rate, a node's name
-            // broke in the middle: "法兰克 / 福").
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if let route = Self.route(exit) { routeText(route).fixedSize() }
-                    Spacer(minLength: 4)
-                    rateText
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    if let route = Self.route(exit) { routeText(route).fixedSize(horizontal: false, vertical: true) }
-                    rateText.frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
-            // The exit layer failed on this node: the reason only (the node is the card).
-            if let problem = exit.problem {
-                Label(problem, systemImage: "xmark.octagon.fill").font(DS.footnote).foregroundStyle(Verdict.problem.color)
-            }
-            if let refusals = Self.refusals(exit) {
-                Text(verbatim: refusals).font(DS.footnote).foregroundStyle(Verdict.problem.color)
             }
         }
         .padding(12)
@@ -748,8 +774,8 @@ struct ExitFlowCard: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([Self.title(exit), tag?.0, exit.ip, Self.route(exit), flowReading(exit.rateDown, exit.rateUp),
-                             exit.problem, Self.refusals(exit)].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityLabel(([Self.title(exit), Self.role(exit), Self.place(exit), flowReading(exit.rateDown, exit.rateUp)]
+                             + Self.exceptions(exit).map(\.0)).compactMap { $0 }.joined(separator: "，"))
     }
 
     /// The region's flag before the name (content, design-system.md 6.5): the node's own leading

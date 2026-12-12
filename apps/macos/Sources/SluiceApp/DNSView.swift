@@ -118,7 +118,9 @@ struct DNSCacheView: View {
                     Label(feedback, systemImage: flushFailed ? "exclamationmark.triangle" : "checkmark.circle")
                         .foregroundStyle((flushFailed ? Verdict.problem : .ok).color)
                 } else {
-                    Text("显示 \(rows.count) / \(entries.count) 条缓存")
+                    // “显示 n / N” only while a search leaves fewer (7.2 第 5 条).
+                    if rows.count == entries.count { Text("\(entries.count) 条缓存") }
+                    else { Text("显示 \(rows.count) / \(entries.count) 条缓存") }
                 }
                 Spacer(minLength: 12)
                 Text(core.state == .running ? "每秒自动刷新" : "内核停止时暂停刷新")
@@ -141,7 +143,7 @@ struct DNSCacheView: View {
                 requestID = UUID()
             } label: { Label("清空缓存", systemImage: "trash") }
                 .actionHelp("清空缓存", detail: "清空内核 DNS 缓存，下次访问时重新解析")
-                .disabled(core.state != .running || working)
+                .disabled(core.state != .running || working || entries.isEmpty)
         }
         PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))

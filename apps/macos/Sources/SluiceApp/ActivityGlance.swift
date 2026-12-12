@@ -79,7 +79,14 @@ struct ActivityGlanceRow: View {
     // MARK: Subscriptions
 
     @ViewBuilder private var subscriptions: some View {
-        let list = core.subscriptions.sorted { ($0.usedFraction ?? 0) > ($1.usedFraction ?? 0) }
+        // Problems first, then what needs attention, then by use: a subscription with no nodes
+        // was hidden in “另有 N 个” behind quota warnings (VM 12-12).
+        let rank = { (s: SubscriptionStatus) -> Int in
+            switch SubscriptionHealth(s).verdict { case .problem: 0; case .attention: 1; default: 2 }
+        }
+        let list = core.subscriptions.sorted { a, b in
+            rank(a) != rank(b) ? rank(a) < rank(b) : (a.usedFraction ?? 0) > (b.usedFraction ?? 0)
+        }
         if list.isEmpty {
             Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
         }

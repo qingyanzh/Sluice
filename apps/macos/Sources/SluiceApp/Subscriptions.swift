@@ -41,7 +41,12 @@ struct SubscriptionHealth: Equatable {
     init(_ status: SubscriptionStatus?, nodes: Int? = nil, now: Date = Date()) {
         guard let status else { word = L("等待更新"); verdict = .neutral; return }
         let expiry = Self.expiry(status.expiryDate, now: now)
-        if status.lastError != nil { word = L("更新未完成"); verdict = .problem }
+        // A failed update with the last fetched nodes still in use is attention; with nothing
+        // fetched yet it is a problem (the rule sets page's words and colours, 6.4; 12-12).
+        if status.lastError != nil {
+            if status.lastFetchDate != nil || status.nodeCount > 0 { word = L("更新未完成"); verdict = .attention }
+            else { word = L("尚无可用节点"); verdict = .problem }
+        }
         else if nodes == 0, status.lastFetchDate != nil { word = L("筛选后无节点"); verdict = .attention }
         else if expiry == .problem { word = L("已过期"); verdict = .problem }
         else if let fraction = status.usedFraction, fraction >= 1 { word = L("流量已用完"); verdict = .problem }

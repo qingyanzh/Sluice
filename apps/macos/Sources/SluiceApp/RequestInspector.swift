@@ -99,7 +99,8 @@ struct RuleReading: Equatable {
         let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
         let type = (parts.first ?? rule).uppercased()
         let value = parts.count > 1 ? parts[1] : ""
-        let place = position.map { String(format: L("第 %@ 条"), DisplayFormat.count($0)) }
+        // Kept on one line (“第 7 条” never splits): the chain wraps between parts only.
+        let place = position.map { unbroken(String(format: L("第 %@ 条"), DisplayFormat.count($0))) }
         func joined(_ items: String?...) -> String? {
             let kept = items.compactMap { $0 }.filter { !$0.isEmpty }
             return kept.isEmpty ? nil : kept.joined(separator: " · ")

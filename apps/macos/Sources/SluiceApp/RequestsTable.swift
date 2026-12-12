@@ -164,6 +164,8 @@ struct DashboardRequestsView: View {
         .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
         // The main menu's 请求 acts on the selected request, as its row's menu does.
         .focusedSceneValue(\.requestCommands, menuContext(rows: rows, source: source))
+        // Esc clears the selection as on every table page (6.9 键盘; VM 12-12: it did not here).
+        .escapeClearsSelection(selection != nil) { selection = nil }
 
         .onChange(of: rows.map(\.id)) {
             if let selection, !rows.contains(where: { $0.id == selection }) { self.selection = nil }
@@ -372,6 +374,27 @@ struct DashboardRequestsView: View {
         .init(id: "downRate", ideal: 72, hide: 1),
         .init(id: "duration", ideal: 64, hide: 3),
     ])
+    /// The 活动 view answers “what is moving now” (3.3): the totals and the protocol give way
+    /// before the live rates there (VM 12-12: the rates went first and the view showed totals).
+    /// At the narrowest (680 pt beside the inspector) the start time gives way too, so the
+    /// download rate stays (VM 12-12: only 时间 / 客户端 / URL were left).
+    static let activeColumns = TableColumnFit(columns: columns.columns.map { column in
+        var column = column
+        switch column.id {
+        case "up": column.hide = 2
+        case "down": column.hide = 1
+        case "protocol": column.hide = 3
+        case "duration": column.hide = 4
+        case "time": column.hide = 5
+        case "upRate": column.hide = 6
+        case "rule": column.hide = 7
+        case "policy": column.hide = 8
+        case "downRate": column.hide = nil
+        default: break
+        }
+        return column
+    })
+    private var fit: TableColumnFit { active ? Self.activeColumns : Self.columns }
     private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
 
     private var fittedColumns: FittedColumns<DashboardRequest> {
@@ -394,7 +417,7 @@ struct DashboardRequestsView: View {
     private func refit() {
         guard tableWidth > 0 else { return }
         let stored = FittedColumns<DashboardRequest>.decode(savedColumns)
-        let next = Self.columns.hidden(width: tableWidth) { stored[visibility: $0] }
+        let next = fit.hidden(width: tableWidth) { stored[visibility: $0] }
         guard next != fitted else { return }
         settling = true
         savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
@@ -418,7 +441,7 @@ struct DashboardRequestsView: View {
             TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }
                 .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
-                .width(min: 120, ideal: fittedColumns.filling("url", in: Self.columns, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)
+                .width(min: 120, ideal: fittedColumns.filling("url", in: fit, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)
             TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }
                 .width(min: 96, ideal: Self.ideal("rule")).customizationID("rule")
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }

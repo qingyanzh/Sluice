@@ -4275,3 +4275,7 @@
 "出处" = "Origin";
 "找不到所需的文件" = "A required file is missing";
 "规则脚本" = "Rule";
+"尚无可用节点" = "No nodes yet";
+"系统代理与增强模式均未开启，应用可手动设置代理" = "System proxy and Enhanced Mode are off; apps can set the proxy by hand";
+"%lld 条缓存" = "%lld cached";
+"其他 1 个" = "1 other";

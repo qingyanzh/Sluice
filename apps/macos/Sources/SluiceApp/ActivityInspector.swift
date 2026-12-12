@@ -170,11 +170,10 @@ struct ThisMacInspector: View {
                 LabeledContent("Fake IP") { Text(verbatim: range).font(DS.code) }
             }
         }
+        // One fact once (7.4): the session's totals are the 本次流量 card's, the proxy ports the
+        // 本机网络 card's; the profile is its own group here.
         Section(L("配置")) {
             LabeledContent(L("当前配置"), value: core.activeProfileName ?? DisplayFormat.none)
-            if let stats {
-                LabeledContent(L("本次运行")) { Text(verbatim: ActivityInspectorContent.bytes(stats.down, stats.up)).monospacedDigit() }
-            }
         }
     }
 
@@ -207,9 +206,6 @@ struct ThisMacInspector: View {
             LabeledContent(L("方式"), value: takeover.title)
             if takeover.on {
                 LabeledContent(L("覆盖"), value: core.displayedEnhancedModeOn ? L("全部流量") : L("读取系统代理的应用"))
-            }
-            if let ports = ActivityGlanceRow.ports(core.summary) {
-                LabeledContent(L("代理端口")) { Text(verbatim: ports).font(DS.code) }
             }
             // A state, not the button "关闭" (Close): 开启 / 未开启 read On / Off.
             LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("未开启"))

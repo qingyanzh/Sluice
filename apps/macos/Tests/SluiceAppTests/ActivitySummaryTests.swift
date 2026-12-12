@@ -148,7 +148,9 @@ final class ActivitySummaryTests: XCTestCase {
         XCTAssertEqual(stopped.action, .turnOnProxy)
         let idle = ActivitySummary.make(facts { $0.takingOver = false })
         XCTAssertEqual(idle.action, .turnOnProxy)
-        XCTAssertTrue(idle.basis.contains("HTTP 7890"), "a running core says where apps can point by hand")
+        // The ports are the 本机网络 card's alone (7.4 one fact once, 12-12).
+        XCTAssertFalse(idle.basis.contains("HTTP 7890"), "the ports are said once, in the 本机网络 card")
+        XCTAssertTrue(idle.basis.contains("手动设置代理"))
     }
 
     func testNoNodesSaysTrafficGoesDirect() {
