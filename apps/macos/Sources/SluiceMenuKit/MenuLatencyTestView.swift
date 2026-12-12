@@ -37,6 +37,9 @@ import AppKit
         self.isTesting = isTesting; self.failure = failure; self.action = action
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.rowHeight))
         autoresizingMask = [.width]
+        // The row's own highlight says where the keyboard is; the button's focus ring drew a
+        // second blue outline as the submenu opened (VM 12-12).
+        button.focusRingType = .none
         selectionBackground.material = .selection
         selectionBackground.blendingMode = .withinWindow
         selectionBackground.state = .active
@@ -76,7 +79,7 @@ import AppKit
     /// The pointer is over the row; `hovered` also follows the keyboard (the item's highlight).
     private var pointerInside = false
     public override func mouseEntered(with event: NSEvent) { pointerInside = true; setHovered(true) }
-    public override func mouseExited(with event: NSEvent) { pointerInside = false; setHovered(enclosingMenuItem?.isHighlighted == true) }
+    public override func mouseExited(with event: NSEvent) { pointerInside = false; setHovered(false) }
     public func setHovered(_ value: Bool) {
         hovered = value
         selectionBackground.isHidden = !value
@@ -134,8 +137,11 @@ import AppKit
 
     public func refresh() {
         alignWithSystemRows()
-        // ↑↓ highlight the row as the pointer does.
-        let selected = pointerInside || enclosingMenuItem?.isHighlighted == true
+        // ↑↓ highlight the row as the pointer does. The item's highlight counts only after a key:
+        // AppKit marks the first item as a submenu opens under the pointer, which drew this row
+        // selected while the pointer was still on the parent row (VM 12-12).
+        let byKeyboard = NSApp.currentEvent.map { $0.type == .keyDown } ?? false
+        let selected = pointerInside || (byKeyboard && enclosingMenuItem?.isHighlighted == true)
         if selected != hovered { setHovered(selected) }
         let testing = isTesting()
         if testing { sawTesting = true }

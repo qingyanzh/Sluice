@@ -368,6 +368,20 @@ struct MainView: View {
                 }
     }
 
+    /// The window inspector's owner name of each page that has one (`WindowInspector.attach`).
+    static func inspectorOwner(_ pane: Pane) -> String? {
+        switch pane {
+        case .activity: "activity"
+        case .egressGuard: "guard"
+        case .nodes, .subscriptions: "nodes"
+        case .policy: "policy"
+        case .ruleSets: "ruleSets"
+        case .rule: "rules"
+        case .scripts: "scripts"
+        default: nil
+        }
+    }
+
     private var windowCommands: CommandSet {
         var set = CommandSet()
         for target in Pane.numbered + Pane.extensions + Pane.advanced where target.isAvailable() {
@@ -462,6 +476,8 @@ struct MainView: View {
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $selection) } }
+        // The inspector is the page's on screen: another page's leaves with it.
+        .onChange(of: selection) { _, pane in windowInspector.keep(only: pane.flatMap(Self.inspectorOwner)) }
         .onChange(of: core.requestedPalette, initial: true) { _, asked in
             guard asked else { return }
             core.requestedPalette = false

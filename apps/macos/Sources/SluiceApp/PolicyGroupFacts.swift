@@ -73,7 +73,8 @@ struct PolicyGroupFacts: Equatable {
 
     /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording).
     static func optionLabel(_ name: String) -> String {
-        name == "DIRECT" ? "DIRECT · 直连" : subscriptionShortLabel(name)
+        // DIRECT in the words the policy page's 当前 uses (“DIRECT · Direct” read twice in English).
+        name == "DIRECT" ? L("直连") : subscriptionShortLabel(name)
     }
 
     /// A member as an item of a picker that has no badge column: its label and its reading

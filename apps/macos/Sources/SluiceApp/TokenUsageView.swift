@@ -330,7 +330,8 @@ struct TokenUsageSection: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: DS.inline) {
                     if let colours { Circle().fill(colours[line.name] ?? DS.ink3).frame(width: 8, height: 8) }
-                    Text(verbatim: line.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
+                    Text(verbatim: L(line.name)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(line.name)
                     Spacer(minLength: DS.inline)
                     TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
                     Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)

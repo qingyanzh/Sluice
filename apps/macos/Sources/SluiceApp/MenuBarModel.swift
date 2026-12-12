@@ -15,6 +15,9 @@ struct MenuBarState: Equatable {
     let testingGroups: Set<String>
     let systemProxyOn: Bool
     let canSetSystemProxy: Bool
+    /// Why the takeover switches cannot be used now, said in their titles (9.5: a disabled item
+    /// says why); nil when they can.
+    let takeoverBlocked: String?
     let enhancedMode: Bool
     let reloading: Bool
     let displayMode: MenuBarDisplayMode
@@ -33,6 +36,10 @@ struct MenuBarState: Equatable {
         testingGroups = core.testingGroups
         systemProxyOn = core.displayedSystemProxyOn
         canSetSystemProxy = core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil)
+        takeoverBlocked = canSetSystemProxy ? nil
+            : core.attachment != nil ? L("由外部启动的内核运行中")
+            : core.summary.httpListen == nil && core.summary.socksListen == nil ? L("配置没有本机代理端口")
+            : L("正在切换")
         enhancedMode = core.displayedEnhancedModeOn
         reloading = core.reloading || core.takeoverBusy
         displayMode = core.preferences.string(forKey: "menuBarDisplayMode")

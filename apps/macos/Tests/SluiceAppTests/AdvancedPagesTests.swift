@@ -60,4 +60,15 @@ final class AdvancedPagesTests: XCTestCase {
                        "第 36 行有错误：rule needs TYPE,VALUE,POLICY")
         XCTAssertEqual(NoticeCatalog.shortReason("<html><body><h1>404 Not Found</h1></body></html>"), "404 Not Found")
     }
+
+    /// The window keeps an inspector only on its own page: moving to a page without one (DNS)
+    /// takes the last page's away; staying on the owner's page keeps it.
+    @MainActor func testTheInspectorLeavesWithItsPage() {
+        let inspector = WindowInspector()
+        inspector.attach("nodes", shown: true, help: "") { _ in }
+        inspector.keep(only: MainView.inspectorOwner(.nodes))
+        XCTAssertEqual(inspector.owner, "nodes")
+        inspector.keep(only: MainView.inspectorOwner(.dns))
+        XCTAssertNil(inspector.owner)
+    }
 }
