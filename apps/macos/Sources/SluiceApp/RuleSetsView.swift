@@ -217,6 +217,7 @@ struct RuleSetsView: View {
             inspection.commands = { commands($0) }
         }
         .onDisappear { windowInspector?.detach("ruleSets") }
+        .escapeClearsSelection(!selection.isEmpty) { selection = [] }
     }
 
     private func revealPending(_ rows: [RuleSetRowModel]) {

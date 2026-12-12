@@ -539,6 +539,8 @@ final class Core {
     var requestedGroupEdit: String?
     /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
     var requestedPolicyGroup: String?
+    /// ⌘K from another window (the panel): the main window comes forward with its palette open.
+    var requestedPalette = false
     /// Settings pages' unsaved values by page and profile (`formDraft`).
     var formDrafts: [String: [String: String]] = [:]
     /// A rule set (`RuleSetStatus.id`) the rule sets page should select: a rule's 在规则集页查看.

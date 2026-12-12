@@ -123,8 +123,9 @@ struct ActivitySummary: Equatable {
                          next: L("订阅可批量导入节点"))
         }
         if f.state != .running || !f.takingOver {
+            // The ports are the 本机网络 card's (7.4 一个事实只出现一次).
             let basis = f.state == .running && !f.listening.isEmpty
-                ? String(format: L("应用可手动使用 %@"), f.listening) : f.profile
+                ? L("系统代理与增强模式均未开启，应用可手动设置代理") : f.profile
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
                          next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
         }

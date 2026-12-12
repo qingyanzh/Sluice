@@ -462,6 +462,11 @@ struct MainView: View {
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $selection) } }
+        .onChange(of: core.requestedPalette, initial: true) { _, asked in
+            guard asked else { return }
+            core.requestedPalette = false
+            withAnimation(.easeOut(duration: 0.12)) { paletteShown = true }
+        }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .hidingSystemToolbarTitle()
         .themeRoot()
