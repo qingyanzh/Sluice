@@ -67,7 +67,7 @@ struct OptionalFeatureSettings: View {
         // where turned-on extensions appear said under it.
         Section {
             ForEach(OptionalFeature.allCases) { feature in
-                SettingsRow(icon: feature.icon, title: feature.title, detail: feature.detail) {
+                SettingsRow(title: feature.title, detail: feature.detail) {
                     Toggle(L(feature.title), isOn: binding(feature)).labelsHidden().toggleStyle(.switch)
                 }
             }

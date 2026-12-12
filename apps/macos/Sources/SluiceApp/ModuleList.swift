@@ -231,8 +231,13 @@ struct ModulesView: View {
     var body: some View {
         Group {
             if entries.isEmpty {
-                EmptyState(icon: "puzzlepiece.extension", title: L("暂无模块"), detail: L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置"),
-                           action: (L("添加模块…"), { adding = true }))
+                ContentUnavailableView {
+                    Label(L("暂无模块"), systemImage: "puzzlepiece.extension")
+                } description: {
+                    Text(L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置"))
+                } actions: {
+                    Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
+                }
             } else {
                 Form { moduleList }.formStyle(.grouped)
             }
@@ -261,11 +266,9 @@ struct ModulesView: View {
                 if let error { ErrorText(raw: error) }
                 // Earlier modules win: a row is dragged above or below another (`reorderRow`).
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                    ModuleCard(entry: entry, status: status(entry), first: index == 0, last: index == entries.count - 1,
+                    ModuleCard(entry: entry, status: status(entry), running: core.state == .running,
                                toggle: { set(index) { $0.enabled.toggle() } },
-                               edit: { editing = entry },
-                               move: { offset in move(index, by: offset) },
-                               remove: { save(entries.enumerated().filter { $0.offset != index }.map(\.element)) })
+                               commands: commands(index, entry))
                         .reorderRow(list: "modules", id: index, index: index, count: entries.count, state: $drag,
                                     accepts: entries.count > 1 && core.canChangeProfile && !busy,
                                     moving: { [index] }, allows: { ids, gap in ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) != nil },
@@ -295,6 +298,29 @@ struct ModulesView: View {
         }
     }
 
+    /// A module's menu, the row's “…” and its right-click alike (3.4).
+    static let rowMenu: [CommandEntry] = [
+        .command(.edit), .separator,
+        .command(.moveUp), .command(.moveDown), .separator,
+        .command(.copyLocation), .separator,
+        .command(.delete),
+    ]
+
+    private func commands(_ index: Int, _ entry: ModuleEntry) -> CommandSet {
+        var set = CommandSet()
+        let editable = core.canChangeProfile && !busy
+        set.set(.edit, enabled: editable, title: L("参数和更新间隔…")) { editing = entry }
+        set.set(.moveUp, enabled: editable && index > 0) { move(index, by: -1) }
+        set.set(.moveDown, enabled: editable && index < entries.count - 1) { move(index, by: 1) }
+        set.set(.copyLocation) { copyText(entry.location) }
+        set.set(.delete, enabled: editable, title: L("移除模块…"),
+                confirm: .alert(.init(title: String(format: L("移除模块「%@」"), entry.name),
+                                      message: L("模块添加的规则和重写将从此配置中移除，模块文件不会删除"), button: L("移除")))) {
+            save(entries.enumerated().filter { $0.offset != index }.map(\.element))
+        }
+        return set
+    }
+
     private func set(_ index: Int, _ change: (inout ModuleEntry) -> Void) {
         var updated = entries
         change(&updated[index])
@@ -322,13 +348,9 @@ struct ModulesView: View {
 private struct ModuleCard: View {
     let entry: ModuleEntry
     let status: ModuleStatus?
-    let first: Bool
-    let last: Bool
+    let running: Bool
     let toggle: () -> Void
-    let edit: () -> Void
-    let move: (Int) -> Void
-    let remove: () -> Void
-    @State private var confirmingRemoval = false
+    let commands: CommandSet
     @State private var showingIgnored = false
 
     private var state: (String, Color) {
@@ -336,7 +358,8 @@ private struct ModuleCard: View {
         if let error = status?.error, !error.isEmpty { return (L("未应用"), Verdict.problem.color) }
         if status?.skipped != nil { return (L("不适用于本机"), DS.ink2) }
         if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ink2) }
-        return (L("已启用"), DS.ink3)
+        // Enabled in the profile; the core applies it when it runs.
+        return (running ? L("正在应用") : L("内核运行后应用"), DS.ink2)
     }
 
     var body: some View {
@@ -355,12 +378,7 @@ private struct ModuleCard: View {
                 Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
                     .appHelp(entry.enabled ? "停用此模块" : "启用此模块")
                 Menu {
-                    Button("参数和更新间隔…", action: edit)
-                    Button("上移", action: { move(-1) }).disabled(first)
-                    Button("下移", action: { move(1) }).disabled(last)
-                    Button("拷贝地址") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(entry.location, forType: .string) }
-                    Divider()
-                    Button("移除模块", role: .destructive) { confirmingRemoval = true }
+                    ContextCommands(ModulesView.rowMenu, commands)
                 } label: { Label(L("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(DS.ink2)
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
@@ -375,8 +393,9 @@ private struct ModuleCard: View {
             }
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Verdict.attention.color)
-                    Text(L("更新失败，已沿用上次下载的版本：") + stale).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                    Text(L("更新未完成，仍在使用上次下载的版本：") + NoticeCatalog.shortReason(stale)).font(DS.body).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true).appHelp(stale)
                 }
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
@@ -398,16 +417,16 @@ private struct ModuleCard: View {
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink3)
-                    Text(message).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    // The catalogue's sentence; the core's raw text (an HTML page at times) on hover.
+                    Text(status?.error != nil ? NoticeCatalog.shortReason(message) : message).font(DS.body).foregroundStyle(DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true).appHelp(message)
                 }
             }
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .confirmationDialog(String(format: L("移除模块「%@」"), entry.name), isPresented: $confirmingRemoval) {
-            Button("移除", role: .destructive, action: remove)
-            Button("取消", role: .cancel) {}
-        } message: { Text("模块添加的规则和重写将从此配置中移除，模块文件不会删除") }
+        .contentShape(Rectangle())
+        .contextMenu { ContextCommands(ModulesView.rowMenu, commands) }
     }
 }
 

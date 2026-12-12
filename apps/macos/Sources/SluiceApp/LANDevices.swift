@@ -134,12 +134,12 @@ struct LANDevicesSection: View {
         let devices = LANDevice.summarize(recent: core.live.connections, open: core.live.activeConnections)
         return SettingsGroup(title: L("局域网设备")) {
             if devices.isEmpty {
-                SettingsRow(icon: "iphone.and.arrow.forward", title: L("暂无其他设备的请求"),
+                SettingsRow(title: L("暂无其他设备的请求"),
                             detail: L("其他设备经本机代理或网关联网后，将按地址列于此处")) { EmptyView() }
             }
             if let error { ErrorText(raw: error).padding(.leading, 32) }
             ForEach(devices) { device in
-                SettingsRow(icon: "desktopcomputer", title: names.names[device.address] ?? device.address, detail: detail(device)) {
+                SettingsRow(title: names.names[device.address] ?? device.address, detail: detail(device)) {
                     HStack(spacing: 8) {
                         if device.open > 0 { StatusBadge(text: String(format: L("%lld 条连接"), device.open), tone: DS.ink2) }
                         Text("↑\(SubscriptionFormat.bytes(device.up)) ↓\(SubscriptionFormat.bytes(device.down))").font(DS.body).monospacedDigit().foregroundStyle(DS.ink2)

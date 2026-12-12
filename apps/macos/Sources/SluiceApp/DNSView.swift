@@ -15,6 +15,8 @@ struct DNSCacheView: View {
     /// The panel's view switch, at the left of this view's toolbar.
     let view: Binding<RequestsViewKind>
     @State private var search = ""
+    /// The columns people chose from the header menu (7.2 第 2 条).
+    @AppStorage("panel.dns.columns") private var savedColumns = Data()
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
     @State private var working = false
@@ -56,27 +58,27 @@ struct DNSCacheView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
-            Table(rows) {
+            Table(rows, columnCustomization: StoredColumns.binding($savedColumns)) {
                 TableColumn("域名") { entry in
                     Text(entry.name).font(DS.body).textSelection(.enabled).appHelp(entry.name)
                         .contextMenu { ContextCommands([.command(.copyDomain)], CommandSet.one(.copyDomain) { copyText(entry.name) }) }
                 }
-                .width(min: 160, ideal: 240)
+                .width(min: 160, ideal: 240).customizationID("domain").disabledCustomizationBehavior(.visibility)
                 TableColumn("类型") { entry in
                     Text(entry.type).font(DS.footnote.monospaced()).foregroundStyle(DS.ink2)
                 }
-                .width(min: 54, ideal: 70, max: 240)
+                .width(min: 54, ideal: 70, max: 240).customizationID("type")
                 TableColumn("解析结果") { entry in
                     let answers = entry.answers.joined(separator: ", ")
                     Text(answers).font(DS.body).textSelection(.enabled).appHelp(answers)
                         .contextMenu { ContextCommands([.command(.copyAnswers)], CommandSet.one(.copyAnswers) { copyText(answers) }) }
                 }
-                .width(min: 160, ideal: 300)
+                .width(min: 160, ideal: 300).customizationID("answers").disabledCustomizationBehavior(.visibility)
                 TableColumn("剩余 TTL") { entry in
                     Text("\(entry.ttl) 秒").font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .width(min: 85, ideal: 100)
+                .width(min: 85, ideal: 100).customizationID("ttl")
             }
             .frame(maxHeight: .infinity)
             .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)

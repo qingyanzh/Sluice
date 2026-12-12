@@ -452,9 +452,9 @@ struct AccountSettingsCard: View {
         VStack(alignment: .leading, spacing: 0) {
             switch license.status {
             case .unchecked:
-                SettingsRow(icon: "person.crop.circle", title: "授权验证", detail: "此构建未启用") { EmptyView() }
+                SettingsRow(title: "授权验证", detail: "此构建未启用") { EmptyView() }
             case .signedOut:
-                SettingsRow(icon: "person.crop.circle", title: "登录 Sluice 账户",
+                SettingsRow(title: "登录 Sluice 账户",
                             detail: "注册后可免费试用 14 天，每台已登录的 Mac 占用一个授权名额") {
                     HStack(spacing: 12) {
                         Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
@@ -482,7 +482,7 @@ struct AccountSettingsCard: View {
 
     @ViewBuilder private var signedIn: some View {
         let c = license.claims
-        SettingsRow(icon: "person.crop.circle.badge.checkmark", title: c?.email ?? "Sluice", detail: statusLine) {
+        SettingsRow(title: c?.email ?? "Sluice", detail: statusLine) {
             AdaptiveToolbar(spacing: 12) {
                 StatusBadge(text: badge.0, tone: badge.1).fixedSize()
                 Button { Task { await license.refresh() } } label: {
@@ -501,7 +501,7 @@ struct AccountSettingsCard: View {
                     .glassButton(prominent: isLapsed)
             }
         }
-        SettingsRow(icon: "laptopcomputer", title: "这台 Mac", detail: deviceLine) {
+        SettingsRow(title: "这台 Mac", detail: deviceLine) {
             Button("取消这台 Mac 的授权", role: .destructive) { confirmDeactivate = true }
                 .glassButton().disabled(working)
         }

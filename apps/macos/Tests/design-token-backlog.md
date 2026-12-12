@@ -13,7 +13,7 @@
 | 强调色 | `Guide.swift` | 3 | 展开步骤的选中态与指向控件的焦点圈（6.4）。 |
 | 强调色 | `License.swift` | 1 | 账号输入字段的焦点（6.4）。 |
 | 强调色 | `ListReorder.swift` | 2 | 拖放插入位置标记（焦点，6.4）；拖动预览的图标与计数已改中性。 |
-| 强调色 | `NodeBrowser.swift` | 1 | 节点检查器“所属策略组”的组名链接（6.4 链接；分组表单的标签样式会把系统链接按钮画成正文色，所以颜色写明）。 |
+| 强调色 | `NodeBrowser.swift` | 1 | 检查器链接 `InspectorLink`（所属策略组、规则的出站与规则集、规则集的引用）（6.4 链接；分组表单的标签样式会把系统链接按钮画成正文色，所以颜色写明）。 |
 | 强调色 | `NodePicker.swift` | 1 | 已选出口的勾（6.4）。 |
 | 强调色 | `PolicyGroupEditor.swift` | 1 | 候选节点已加入的勾（行内加入开关，6.4）。 |
 | 强调色 | `SettingsViews.swift` | 1 | 当前外观选项的选中边（6.4）。 |
@@ -31,10 +31,6 @@
 | 百分比 | `NodeBrowser.swift` | 2 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |
 | 百分比 | `SubscriptionTraffic.swift` | 3 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
 | 百分比 | `Subscriptions.swift` | 2 | 订阅卡片的已用百分比手写 `Int(x * 100)`，另一处是给 `QuotaBar` 的 0–100 剩余值。属节点页（订阅视图），另一会话正在重做。退出条件：节点页整改合并后改用 `DisplayFormat.percent(_:rounding: .up)`。 |
-| 列可选 | `AppTraffic.swift` | 8 | 面板“流量”视图的列还没有 `customizationID` 与存储。退出条件：面板逐页整改时按 7.2 第 2 条补上。 |
-| 列可选 | `DNSView.swift` | 4 | 面板“DNS”视图，同上。 |
-| 列可选 | `PanelView.swift` | 4 | 面板“客户端”视图，同上。 |
-| 列可选 | `ScriptsView.swift` | 6 | 高级“脚本”页，退出条件：该页逐页整改时补上。 |
 
 ### 提示里的“请”（存量）
 
@@ -61,7 +57,6 @@
 | 请 | `Core+Routing.swift` | 1 | 存量，逐页整改时改 |
 | 请 | `Core+SystemProxy.swift` | 2 | 存量，逐页整改时改 |
 | 请 | `Core.swift` | 1 | 存量，逐页整改时改 |
-| 请 | `DNSSettingsView.swift` | 2 | 存量，逐页整改时改 |
 | 请 | `DesktopCards.swift` | 3 | 存量，逐页整改时改 |
 | 请 | `DiagnosticsExport.swift` | 2 | 存量，逐页整改时改 |
 | 请 | `EgressGuard.swift` | 2 | 存量，逐页整改时改 |
@@ -93,7 +88,6 @@
 | 请 | `ProxyChainView.swift` | 1 | 存量，逐页整改时改 |
 | 请 | `ProxyServicePage.swift` | 1 | 存量，逐页整改时改 |
 | 请 | `Reports.swift` | 3 | 存量，逐页整改时改 |
-| 请 | `RewriteView.swift` | 1 | 存量，逐页整改时改 |
 | 请 | `RuleCatalog.swift` | 5 | 存量，逐页整改时改 |
 | 请 | `RuleView.swift` | 1 | 存量，逐页整改时改 |
 | 请 | `Sheets.swift` | 1 | 存量，逐页整改时改 |

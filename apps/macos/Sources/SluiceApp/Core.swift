@@ -539,6 +539,10 @@ final class Core {
     var requestedGroupEdit: String?
     /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
     var requestedPolicyGroup: String?
+    /// Settings pages' unsaved values by page and profile (`formDraft`).
+    var formDrafts: [String: [String: String]] = [:]
+    /// A rule set (`RuleSetStatus.id`) the rule sets page should select: a rule's 在规则集页查看.
+    var requestedRuleSet: String?
     /// A node (its record id, `NodeRecord.id`) the nodes page should select and scroll to:
     /// “在节点页查看” on the policy page, whose members are nodes it does not describe again.
     var requestedNodeReveal: String?

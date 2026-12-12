@@ -9,6 +9,10 @@ struct DashboardRequestFilters: Equatable {
     var query = ""
     /// Only refused or failed requests (the activity page's “正在失败的目标 → 查看”).
     var failedOnly = false
+    /// Only the requests one rule decided (the rules page's “查看命中的请求”), compared as the
+    /// rules page compares a reported rule with its own (`RuleView.decided`): a search for the
+    /// rule's text misses GEOIP, rule sets and the final rule, which the core reports differently.
+    var rule: String?
 
     mutating func apply(_ intent: RequestIntent) {
         switch intent {
@@ -17,7 +21,7 @@ struct DashboardRequestFilters: Equatable {
         default: break
         }
     }
-    mutating func reveal() { kind = .all; selectedGroup = nil; query = ""; failedOnly = false }
+    mutating func reveal() { kind = .all; selectedGroup = nil; query = ""; failedOnly = false; rule = nil }
 
     func key(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
 
@@ -26,7 +30,10 @@ struct DashboardRequestFilters: Equatable {
     func apply(to source: [DashboardRequest], sortedBy sortOrder: [KeyPathComparator<DashboardRequest>])
         -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = source.filter { kind.admits($0.outbound) && $0.matches(query) && (!failedOnly || DashboardRequestsView.isRefusedOrFailed($0)) }
+        let matching = source.filter { row in
+            kind.admits(row.outbound) && row.matches(query) && (!failedOnly || DashboardRequestsView.isRefusedOrFailed(row))
+                && (rule.map { RuleView.decided(reported: row.rule, key: $0) } ?? true)
+        }
         let groups = Dictionary(grouping: matching, by: key)
         let selected = selectedGroup.map { groups[$0] ?? [] } ?? matching
         return (matching, groups, selected.sorted(using: sortOrder))
@@ -316,6 +323,11 @@ struct DashboardRequestsView: View {
         guard !active, let focus else { return }
         core.requestFocus = nil
         paused = false; filters.reveal(); filters.failedOnly = focus.failedOnly
+        // A rule's requests are filtered by the rule itself, never by its text in the search.
+        if let rule = focus.rule {
+            filters.rule = rule; selection = nil
+            return
+        }
         if let id = focus.rowID, core.connections.contains(where: { "recent:\($0.id)" == id }) {
             filters.query = ""; selection = id; showDetails = true
             scrollTarget = id
@@ -518,6 +530,10 @@ struct DashboardRequestsView: View {
                 Text(L("实时更新已中断，正在重连"))
             } else if paused {
                 Text(L("列表已暂停 · 流量照常转发"))
+            } else if let rule = filters.rule {
+                Text(verbatim: String(format: L("仅显示规则 %@ 命中的请求"), RuleReading(rule: rule, position: nil).title))
+                    .lineLimit(1).truncationMode(.middle).appHelp(rule)
+                Button(L("显示全部")) { filters.rule = nil }.glassButton().controlSize(.small)
             } else if filters.failedOnly {
                 Text(L("仅显示被拒绝或失败的请求"))
                 Button(L("显示全部")) { filters.failedOnly = false }.glassButton().controlSize(.small)

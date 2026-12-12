@@ -269,7 +269,7 @@ struct MitmPopover: View {
                     Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink3)
                 } else {
                     let apis = settings.listedAPIExclusions
-                    FlowChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                    HostChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
                     if !apis.isEmpty {
                         HStack(spacing: 8) {
                             Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -356,8 +356,9 @@ struct MitmPopover: View {
     }
 }
 
-/// Host chips that wrap, each removable.
-private struct FlowChips: View {
+/// Host chips that wrap, each removable; an excluded host (“-host”) in a dashed outline, so the
+/// two read apart at a glance.
+struct HostChips: View {
     let items: [String]
     let remove: (String) -> Void
     var body: some View {
@@ -369,8 +370,20 @@ private struct FlowChips: View {
                         .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                 }
                 .padding(.horizontal, 8).frame(height: 24)
-                .quietPanel(in: Capsule())
+                .modifier(HostChipSurface(excluded: host.hasPrefix("-")))
+                .appHelp(host.hasPrefix("-") ? L("排除：不解密此主机") : "")
             }
+        }
+    }
+}
+
+private struct HostChipSurface: ViewModifier {
+    let excluded: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if excluded {
+            content.overlay(Capsule().strokeBorder(DS.ink3, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+        } else {
+            content.quietPanel(in: Capsule())
         }
     }
 }

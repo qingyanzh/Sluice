@@ -369,7 +369,7 @@ struct ReportsSettingsCard: View {
                         detail: "Sluice 或内核崩溃后，下次启动时自动将崩溃报告发送给开发者，关闭此项时每次先询问，报告不含节点、密码、配置和访问记录",
                         isOn: $reports.autoSendCrashes,
                         status: "", statusOn: reports.autoSendCrashes)
-            SettingsRow(icon: "paperplane", title: "发送诊断信息给开发者",
+            SettingsRow(title: "发送诊断信息给开发者",
                         detail: "将已脱敏的日志和配置摘要连同问题描述一并发送，便于排查") {
                 Button(reports.diagnostics == .sending ? "正在发送…" : "描述问题并发送…", systemImage: "paperplane") {
                     reports.resetDiagnostics()

@@ -124,10 +124,15 @@ extension AppCommand {
     static let pauseUpdates = AppCommand(id: "request.pause", title: "暂停更新", icon: "pause")
     static let clearRequests = AppCommand(id: "request.clear", title: "清除请求", icon: "trash")
     static let copyDomain = AppCommand(id: "dns.copyDomain", title: "拷贝域名", icon: "doc.on.doc")
+    /// A rule set's row on the rule sets page, from a rule that reads it (its one home, 5).
+    static let showInRuleSets = AppCommand(id: "ruleSets.show", title: "在规则集页查看", icon: "arrow.right.circle")
     static let copyRuleSetAddress = AppCommand(id: "ruleSets.copyAddress", title: "拷贝规则集地址", icon: "doc.on.doc")
     static let copyAnswers = AppCommand(id: "dns.copyAnswers", title: "拷贝解析结果", icon: "doc.on.doc")
 
     // 代理（续）、窗口：⌘K 也有的
+    static let revealInFinder = AppCommand(id: "object.revealInFinder", title: "在访达中显示", icon: "folder")
+    static let copyLocation = AppCommand(id: "object.copyLocation", title: "拷贝地址", icon: "doc.on.doc")
+    static let copyPath = AppCommand(id: "object.copyPath", title: "拷贝路径", icon: "doc.on.doc")
     static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
     static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "lock.shield")
     static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")

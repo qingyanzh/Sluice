@@ -8,7 +8,7 @@ struct UpdateSettingsCard: View {
     var body: some View {
         // Rows of the settings form, each its own.
         Group {
-            SettingsRow(icon: updater.availableVersion == nil ? "arrow.down.circle" : "arrow.down.circle.fill", title: "软件更新",
+            SettingsRow(title: "软件更新",
                         detail: updater.info.version) {
                 HStack(spacing: 12) {
                     if let version = updater.availableVersion {
@@ -20,7 +20,7 @@ struct UpdateSettingsCard: View {
             }
             .appHelp(updater.info.build.map { String(format: L("构建号：%@"), $0) } ?? "")
             if updater.lastCheck != nil || updater.sessionInProgress { lastCheck }
-            SettingsRow(icon: "arrow.triangle.2.circlepath", title: "自动更新",
+            SettingsRow(title: "自动更新",
                         detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
                 Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
                     .disabled(!updater.isAvailable)
@@ -55,7 +55,7 @@ struct HelperSettingsCard: View {
 
     var body: some View {
         let blocked = helper.busy || core.takeoverBusy || core.isActive
-        SettingsRow(icon: "lock.shield", title: "代理辅助程序",
+        SettingsRow(title: "代理辅助程序",
                     detail: core.isActive ? "维护前请先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
                     status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
@@ -97,7 +97,7 @@ struct DiagnosticsSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(icon: "doc.zipper", title: "诊断信息",
+            SettingsRow(title: "诊断信息",
                         detail: "收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件，分享前请检查文件内容") {
                 exportButton
             }
@@ -185,7 +185,7 @@ struct CoreCapabilitiesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsRow(icon: "checklist", title: L("内核实际状态"),
+            SettingsRow(title: L("内核实际状态"),
                         detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密、上游 DNS 和虚拟地址表的实际情况")
                                                      : L("内核报告的实际状态，诊断信息中亦包含")) {
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }

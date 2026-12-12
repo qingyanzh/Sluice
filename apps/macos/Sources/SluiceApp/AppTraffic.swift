@@ -122,6 +122,8 @@ struct AppTrafficView: View {
         }
     }
 
+    /// The columns people chose from the header menu (7.2 第 2 条).
+    @AppStorage("panel.traffic.columns") private var savedColumns = Data()
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
         let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
@@ -129,33 +131,34 @@ struct AppTrafficView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
-            Table(rows, children: \.children, selection: $selection, sortOrder: $sortOrder) {
+            Table(rows, children: \.children, selection: $selection, sortOrder: $sortOrder,
+                  columnCustomization: StoredColumns.binding($savedColumns)) {
                 TableColumn("应用", value: \.appKey) { row in
                     if row.app != nil || row.exit == nil || row.children != nil { ClientCell(process: row.app) } else { Text(verbatim: "") }
                 }
-                .width(min: 140, ideal: 200)
+                .width(min: 140, ideal: 200).customizationID("app").disabledCustomizationBehavior(.visibility)
                 TableColumn("出口", value: \.exitKey) { row in
                     if let exit = row.exit { OutboundTag(name: exit) }
                     else { Text(String(format: L("%lld 个出口"), row.exits)).cellForeground(DS.ink3) }
                 }
-                .width(min: 100, ideal: 150)
+                .width(min: 100, ideal: 150).customizationID("exit").disabledCustomizationBehavior(.visibility)
                 TableColumn("策略组") { row in Text(verbatim: row.policy.map(subscriptionShortLabel) ?? "").lineLimit(1).cellForeground(DS.ink2) }
-                    .width(min: 70, ideal: 110)
+                    .width(min: 70, ideal: 110).customizationID("policy")
                 TableColumn("流量来源", value: \.sourceKey) { row in
                     Text(verbatim: row.source ?? "").lineLimit(1).cellForeground(DS.ink2)
                 }
-                .width(min: 70, ideal: 110)
+                .width(min: 70, ideal: 110).customizationID("source")
                 TableColumn("连接", value: \.connections) { Text("\($0.connections)").monospacedDigit() }
-                    .width(min: 40, ideal: 52).alignment(.trailing)
+                    .width(min: 40, ideal: 52).alignment(.trailing).customizationID("connections")
                 TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
-                    .width(min: 60, ideal: 76).alignment(.trailing)
+                    .width(min: 60, ideal: 76).alignment(.trailing).customizationID("up")
                 TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
-                    .width(min: 60, ideal: 76).alignment(.trailing)
+                    .width(min: 60, ideal: 76).alignment(.trailing).customizationID("down")
                 TableColumn("当前速率", value: \.rateDown) { row in
                     Text(row.rateDown + row.rateUp == 0 ? DisplayFormat.none : "↓ " + DisplayFormat.bytes(unsigned: row.rateDown) + "/s")
                         .monospacedDigit().cellForeground(row.rateDown + row.rateUp == 0 ? DS.ink3 : DS.ink)
                 }
-                .width(min: 70, ideal: 96).alignment(.trailing)
+                .width(min: 70, ideal: 96).alignment(.trailing).customizationID("rate")
             }
             .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
             .overlay {

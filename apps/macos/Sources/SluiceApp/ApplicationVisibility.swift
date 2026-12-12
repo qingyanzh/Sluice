@@ -34,12 +34,12 @@ struct ApplicationVisibilitySettingsCard: View {
     var body: some View {
         // Rows of the settings form, each its own (the form draws the separators).
         Group {
-            SettingsRow(icon: "menubar.rectangle", title: "显示菜单栏图标", detail: "在屏幕顶部保留代理状态和快捷操作入口") {
+            SettingsRow(title: "显示菜单栏图标", detail: "在屏幕顶部保留代理状态和快捷操作入口") {
                 Toggle("显示菜单栏图标", isOn: Binding(get: { showMenuBar }, set: {
                     ApplicationVisibility(defaults: core.preferences).settingMenuBar($0).save(to: core.preferences)
                 })).labelsHidden().toggleStyle(.switch)
             }
-            SettingsRow(icon: "dock.rectangle", title: "显示 Dock 图标", detail: "在 Dock 中显示 Sluice，方便打开主窗口") {
+            SettingsRow(title: "显示 Dock 图标", detail: "在 Dock 中显示 Sluice，方便打开主窗口") {
                 Toggle("显示 Dock 图标", isOn: Binding(get: { showDock }, set: {
                     ApplicationVisibility(defaults: core.preferences).settingDock($0).save(to: core.preferences)
                 })).labelsHidden().toggleStyle(.switch)

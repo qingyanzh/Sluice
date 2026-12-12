@@ -207,8 +207,6 @@ final class PageSnapshotTests: XCTestCase {
             ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), notice: NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed", raw: "networksetup exited 1"))), dismiss: {}, showLogs: {}))),
             ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil))),
             ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
-            ("dns-general", AnyView(DNSGeneralSheet(request: ProfilePageEdit(section: "General", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
-            ("rewrite-mitm", AnyView(RewriteMitmSheet(request: ProfilePageEdit(section: "MITM", line: nil, snapshot: core.readConfig(), path: core.configPath)) {})),
             ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
             ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
             ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),

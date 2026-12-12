@@ -1303,10 +1303,10 @@
         ],
         [
           "async",
-          "reload",
+          "save",
           "Task {",
           1,
-          "1fd3e0f0863c9406045d675e20e81e5984a828a80aecdaef5455faceb2c8b9ac"
+          "cc5cf045456212dddf3836c1dc8ceb5ad461905e81e8130105f83b3695c7f6c5"
         ]
       ]
     },
@@ -2959,7 +2959,7 @@
           "save",
           "Task {",
           1,
-          "86ae18c92a2d8656ff638f5aa8272bca0956b3abc114f692eb009a8cc944c695"
+          "64b0ee65239581d8ec08346448311bc6066e62f676c8464e7883713f686d0cc1"
         ]
       ]
     },
@@ -3117,6 +3117,20 @@
       "sites": [
         [
           "async",
+          "certificateRow",
+          "Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }",
+          1,
+          "e887ad6ea339e49e96e83a86a010ce932629dbccb0d815eed5599e0a86fddbe6"
+        ],
+        [
+          "async",
+          "change",
+          ".task(id: core.configPath) { certificate = certificateState() }",
+          1,
+          "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
+        ],
+        [
+          "async",
           "file",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
           1,
@@ -3124,24 +3138,10 @@
         ],
         [
           "async",
-          "reload",
-          ".task(id: core.configPath) { certificate = certificateState() }",
-          1,
-          "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
-        ],
-        [
-          "async",
-          "reload",
+          "save",
           "Task {",
           1,
-          "0a868816ffcaa45f6f6519c3821380c6ec5554863596b71e29f50e5d8feb8d4d"
-        ],
-        [
-          "async",
-          "reload",
-          "Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }",
-          1,
-          "e887ad6ea339e49e96e83a86a010ce932629dbccb0d815eed5599e0a86fddbe6"
+          "2209ed2c8ae557519de1239ebecb9ff9d5788766df018d63cc8edc4055b99d0e"
         ]
       ]
     },
@@ -3172,6 +3172,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/RuleInspector.swift": {
+      "owner": "RuleInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: \"\\(rule.matchKey)|\\(core.state)\") { await loadRuleSet() }",
+          1,
+          "ba927863bf2c6a691ef7eadb082056ed4198be3e9d601ff24c8043c73468698e"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/RuleSetsView.swift": {
       "owner": "RuleSetsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3192,10 +3205,10 @@
         ],
         [
           "async",
-          "table",
+          "updateAll",
           "Task {",
           1,
-          "a57582d0e49234ea139e723bb01b20000c684fc7efc607afddd40fb79bc30a08"
+          "aeddc8a7d0a3e0dd3477798fbd572ec1a8f5f0ea47f2fec2196eaa7ca377295c"
         ],
         [
           "callback",
@@ -3233,6 +3246,27 @@
         ],
         [
           "async",
+          "decided",
+          ".sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }",
+          1,
+          "be8d686f84639733da0bafb714d7dc95870e884be3a0bd40f447b112f1939cd3"
+        ],
+        [
+          "async",
+          "decided",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") {",
+          1,
+          "a66f499db34326920af9df4fead3f506eb79a7a4c8fa10593ca3122a6868abcc"
+        ],
+        [
+          "async",
+          "decided",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
           "delete",
           "Task {",
           1,
@@ -3258,27 +3292,6 @@
           "Task {",
           1,
           "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
-        ],
-        [
-          "async",
-          "same",
-          ".sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }",
-          1,
-          "be8d686f84639733da0bafb714d7dc95870e884be3a0bd40f447b112f1939cd3"
-        ],
-        [
-          "async",
-          "same",
-          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") {",
-          1,
-          "a66f499db34326920af9df4fead3f506eb79a7a4c8fa10593ca3122a6868abcc"
-        ],
-        [
-          "async",
-          "same",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
         ],
         [
           "async",
@@ -3385,45 +3398,66 @@
       "sites": [
         [
           "async",
-          "file",
-          ".onPageVisibility { active in if active { Task { await refresh() } } }",
-          1,
-          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
-        ],
-        [
-          "async",
-          "file",
-          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { guard !core.reloading else { return }; await refresh() }",
-          1,
-          "befa3fde7bfadf4dcd0ead74873d6f97b9e6e6326b085a5d76494966e37f194c"
-        ],
-        [
-          "async",
-          "file",
+          "footer",
           "Button { Task { await refresh() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "file",
-          "Task { error = await core.runScript(script.name); running.remove(script.name) }",
-          1,
-          "abec94ebfe5eb26b4a8e150219dcfba13eef31b58211a7ad5de44260035908ea"
-        ],
-        [
-          "async",
-          "file",
+          "footer",
           "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
           1,
           "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ],
         [
           "async",
-          "set",
-          "Task { error = await core.setScript(script.name, enabled: on); switches[script.name] = nil; busy = false }",
+          "refit",
+          ".onPageVisibility { active in if active { Task { await refresh() } } }",
           1,
-          "d4215ac13957bbfa7f6801276b7bad1ff1bce2d5fa22ff827155523d50191c06"
+          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
+        ],
+        [
+          "async",
+          "refit",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { guard !core.reloading else { return }; await refresh() }",
+          1,
+          "befa3fde7bfadf4dcd0ead74873d6f97b9e6e6326b085a5d76494966e37f194c"
+        ],
+        [
+          "async",
+          "refit",
+          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          1,
+          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
+          "run",
+          "Task { error = await core.runScript(script.name); running.remove(script.name) }",
+          1,
+          "abec94ebfe5eb26b4a8e150219dcfba13eef31b58211a7ad5de44260035908ea"
+        ],
+        [
+          "async",
+          "set",
+          "Task {",
+          1,
+          "b1e59e1f0470d0079c0ea5fdcbb78c79154a3b1ff1e22790c0962dc293ba10e5"
+        ],
+        [
+          "callback",
+          "dropStaleWidths",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ],
+        [
+          "callback",
+          "refit",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },

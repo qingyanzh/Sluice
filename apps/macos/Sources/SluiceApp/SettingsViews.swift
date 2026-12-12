@@ -49,7 +49,7 @@ struct FeatureCard: View {
     var accessory: AnyView?
 
     var body: some View {
-        SettingsRow(icon: icon, title: title, detail: detail) {
+        SettingsRow(title: title, detail: detail) {
             HStack(spacing: 12) {
                 if !status.isEmpty {
                     StatusWords(text: status, tone: statusTone ?? DS.ink2)
@@ -68,15 +68,14 @@ struct FeatureCard: View {
 /// (or its state in words, then why), and the switch, picker or action at the trailing end. The
 /// form draws the row, its separators and its group.
 struct SettingsRow<Controls: View>: View {
-    let icon: String
     let title: String
     let detail: String
     /// A state shown as coloured words before the description, instead of a badge.
     var status: (text: String, tone: Color)?
     var controls: Controls
 
-    init(icon: String, title: String, detail: String, status: (text: String, tone: Color)? = nil, @ViewBuilder controls: () -> Controls) {
-        self.icon = icon; self.title = title; self.detail = detail; self.status = status; self.controls = controls()
+    init(title: String, detail: String, status: (text: String, tone: Color)? = nil, @ViewBuilder controls: () -> Controls) {
+        self.title = title; self.detail = detail; self.status = status; self.controls = controls()
     }
 
     var body: some View {
@@ -127,7 +126,7 @@ struct AppearanceCard: View {
     @AppStorage("appearance") private var appearance = Appearance.system
     var body: some View {
         VStack(spacing: 0) {
-            SettingsRow(icon: appearance.icon, title: "外观", detail: "浅色为清澈的蓝白界面，深色为深色卡片界面") {
+            SettingsRow(title: "外观", detail: "跟随系统，或固定为浅色、深色") {
                 GlassSegmented(options: Appearance.allCases.map { ($0, $0.title, $0.icon) }, selection: $appearance)
                     .frame(width: 260)
             }
@@ -140,7 +139,7 @@ struct LanguageCard: View {
     @State private var pending: AppLanguage?
     private let current = AppLanguage.current
     var body: some View {
-        SettingsRow(icon: "globe", title: "语言", detail: "界面语言，切换后重新打开 Sluice") {
+        SettingsRow(title: "语言", detail: "界面语言，切换后重新打开 Sluice") {
             GlassSegmented(options: AppLanguage.allCases.map { ($0, $0.title, nil) },
                            selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
                 .frame(width: 260)
@@ -187,7 +186,7 @@ private struct DesktopCardSettingsRow: View {
     }
 
     var body: some View {
-        SettingsRow(icon: icon, title: L(kind.title), detail: L(detail)) {
+        SettingsRow(title: L(kind.title), detail: L(detail)) {
             Picker(L("大小"), selection: $size) {
                 ForEach(DesktopCardSize.allCases, id: \.self) { Text(L($0.title)).tag($0) }
             }
@@ -205,16 +204,16 @@ struct MenuBarSettingsCard: View {
     var body: some View {
         // Rows of the settings form, each its own.
         Group {
-            SettingsRow(icon: "menubar.rectangle", title: "显示内容", detail: "选择顶部状态栏显示的内容") {
+            SettingsRow(title: "显示内容", detail: "选择顶部状态栏显示的内容") {
                 Picker("菜单栏显示", selection: $displayMode) {
                     ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.menu).tint(nil).labelsHidden().fixedSize()
             }
-            SettingsRow(icon: "arrow.triangle.branch", title: "出站模式", detail: "显示当前的出站模式") {
+            SettingsRow(title: "出站模式", detail: "显示当前的出站模式") {
                 Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
             }
-            SettingsRow(icon: "circle.lefthalf.filled", title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
+            SettingsRow(title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
                 Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
                     .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
             }
@@ -280,7 +279,7 @@ struct SettingsSectionContent: View {
         case .network:
             SettingsGroup(title: titled ? "网络接管" : "") {
                         // Switched in one place (the window toolbar and the menu bar); here, what is on.
-                        SettingsRow(icon: core.displayedEnhancedModeOn ? "shield.lefthalf.filled" : "network", title: L("当前接管"),
+                        SettingsRow(title: L("当前接管"),
                                     detail: L("在主窗口侧栏或菜单栏切换系统代理与增强模式")) {
                             StatusWords(text: takeoverStatus.text, tone: takeoverStatus.tone)
                         }
@@ -288,7 +287,7 @@ struct SettingsSectionContent: View {
                                     detail: "自动开启上次使用的系统代理或增强模式",
                                     isOn: Binding(get: { core.autoStart }, set: { core.autoStart = $0 }), status: "", statusOn: core.autoStart)
                         HelperSettingsCard()
-                        SettingsRow(icon: Pane.service.icon, title: L("本机代理与局域网共享"),
+                        SettingsRow(title: L("本机代理与局域网共享"),
                                     detail: L("属于每份配置，在“代理服务”中设置")) {
                             Button(L("打开")) { AppWindows.showPane?(.service) }.glassButton()
                         }
@@ -434,7 +433,7 @@ enum SettingsWindowPane: String, CaseIterable {
         switch self {
         case .general: "登录启动、链接控制与软件更新"
         case .network: "接管状态、自动开启与辅助程序"
-        case .appearance: "界面配色与语言，浅色为清澈的蓝白界面，深色为深色卡片界面"
+        case .appearance: "外观与界面语言"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
         case .features: "Token 用量与账号切换：开启后显示在主窗口侧栏"
         case .account: "Sluice 账户与授权"
