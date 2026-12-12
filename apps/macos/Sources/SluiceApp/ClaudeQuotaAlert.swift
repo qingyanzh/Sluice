@@ -190,10 +190,9 @@ enum ClaudeAccountNames {
 struct ClaudeQuotaNotice: View {
     let advice: ClaudeQuotaAdvice
     let label: (String) -> String
-    var switchAccount: (() -> Void)?
     var now = Date()
 
     var body: some View {
-        QuotaAlertNotice(advice: advice.general, label: label, switchAccount: switchAccount, now: now)
+        QuotaAlertNotice(advice: advice.general, label: label, now: now)
     }
 }

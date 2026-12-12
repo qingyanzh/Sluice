@@ -17,7 +17,16 @@ struct EgressGuardPage: View {
 }
 
 /// The guard's state, the guarded services and the protection switches, as System Settings
-/// lays out a pane: groups of rows, the system's switches, status in words.
+/// lays out a pane: groups of rows, the system's switches, status in words. The services are
+/// one list under column titles; the selected one's detail is in the window's inspector.
+
+/// What decides the inspector's content: the page on screen, the selection, the services.
+private struct GuardInspectorKey: Equatable {
+    let active: Bool
+    let selected: String?
+    let names: [String]
+}
+
 struct EgressGuardView: View {
     @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
@@ -31,8 +40,12 @@ struct EgressGuardView: View {
     @AppStorage(GuardUsageReporter.enabledKey) private var shareUsage = true
     @State private var error: String?
     @State private var revealReal = false
-    /// Services showing every allowed exit.
-    @State private var expanded: Set<String> = []
+    /// The service shown in the window's inspector.
+    @State private var selected: String?
+    @State private var inspection = GuardInspection()
+    @AppStorage("guard.inspector") private var showInspector = true
+    @Environment(\.windowInspector) private var windowInspector
+    @Environment(\.pageActive) private var pageActive
     /// Switch positions shown at once while the change is saved and applied.
     @State private var pending: [String: Bool] = [:]
 
@@ -58,12 +71,34 @@ struct EgressGuardView: View {
                     }
                 }
             } else {
-                ForEach(settings.entries) { entry in guardSection(entry) }
+                Section {
+                    GuardServicesList(core: core, entries: settings.entries, selected: $selected,
+                                      edit: { editingIsNew = false; editing = $0 }, remove: { removing = $0 })
+                } header: {
+                    Text(L("服务 · \(settings.entries.count)"))
+                }
             }
             options(settings)
         }
         .formStyle(.grouped)
         .modifier(GuardToolbar(owner: self, settings: settings))
+        // The selected service's detail in the window's inspector: one view for as long as the
+        // page shows, only the selection changes (a new view resizes the column, see the nodes page).
+        .onChange(of: GuardInspectorKey(active: pageActive, selected: selected, names: settings.entries.map(\.name)), initial: true) { _, key in
+            guard let inspector = windowInspector else { return }
+            guard key.active else { inspector.detach("guard"); return }
+            if inspector.owner != "guard" {
+                inspector.attach("guard", shown: showInspector, help: "在右侧显示选中服务的出口检测与最近拦截") { showInspector = $0 }
+                inspector.show("guard", GuardInspectorPane(model: inspection))
+            }
+            if let name = key.selected, !key.names.contains(name) { selected = nil }
+            inspection.name = selected
+            inspection.edit = { editingIsNew = false; editing = $0 }
+            inspection.remove = { removing = $0 }
+        }
+        // Leaving the page takes its inspector with it, whether the page is kept or not.
+        .onDisappear { windowInspector?.detach("guard") }
+        .escapeClearsSelection(selected != nil) { selected = nil }
         .task(id: core.state) {
             await core.refreshKillSwitchStatus()
             var tick = 0
@@ -241,39 +276,65 @@ struct EgressGuardView: View {
 
     // MARK: Options
 
-    /// The protection switches: the system's, in one group, each with what it does under its name.
-    private func options(_ settings: EgressGuardSettings) -> some View {
+    /// The protection switches in three groups by what they guard: interception, DNS, and
+    /// watching and sharing. Two to a row (a wide page has the room), each with what it does under
+    /// its name; a switch that needs another stays in that switch's group.
+    @ViewBuilder private func options(_ settings: EgressGuardSettings) -> some View {
+        let locked = (settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile
         Section {
-            option("严格模式", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
-                   isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-            option("断网保护", detail: "开启后阻止流量直连，关闭后撤销系统断网保护",
-                   isOn: settings.killSwitch || state.killSwitchOn, enabled: settings.strict || state.killSwitchOn,
-                   status: killSwitchStatus(settings)) { s, on in s.killSwitch = on }
-            option("拦截应用内加密 DNS", detail: "强制使用系统 DNS，确保按域名识别",
-                   isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
-            option("DNS 本地应答", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
-                   isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
-            option("允许 ECH", detail: "增强模式下，经已验证出口查询加密握手配置",
-                   isOn: settings.ech, enabled: settings.localDNS, status: enhancedOnly(settings.ech)) { s, on in s.ech = on }
-            option("阻止 IPv6 绕行", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
-                   isOn: settings.blockIPv6Bypass, enabled: true, status: enhancedOnly(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
-            option("防 WebRTC 泄漏", detail: "阻止 STUN/TURN 地址探测直连，原生应用同样生效",
-                   isOn: settings.blockWebRTCLeak, enabled: true, status: enhancedOnly(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
-            Toggle(isOn: $shareFindings) {
-                Text("共享发现")
-                Text("匿名上报新发现的应用与地址，同步到所有设备")
+            optionGrid {
+                option("严格模式", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
+                       isOn: settings.strict, enabled: true) { s, on in s.strict = on }
+                option("断网保护", detail: "开启后阻止流量直连，关闭后撤销系统断网保护",
+                       isOn: settings.killSwitch || state.killSwitchOn, enabled: settings.strict || state.killSwitchOn,
+                       status: killSwitchStatus(settings)) { s, on in s.killSwitch = on }
+                option("阻止 IPv6 绕行", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
+                       isOn: settings.blockIPv6Bypass, enabled: true, status: enhancedOnly(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
+                option("防 WebRTC 泄漏", detail: "阻止 STUN/TURN 地址探测直连，原生应用同样生效",
+                       isOn: settings.blockWebRTCLeak, enabled: true, status: enhancedOnly(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
             }
-            Toggle(isOn: $shareUsage) {
-                Text("共享使用统计")
-                Text("每天匿名上报已启用守护的服务，用于确定预设的维护优先级")
-            }
-            monitorRow
         } header: {
-            Text("保护选项")
+            Text("拦截")
+        }
+        .disabled(locked)
+        Section {
+            optionGrid {
+                option("拦截应用内加密 DNS", detail: "强制使用系统 DNS，确保按域名识别",
+                       isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
+                option("DNS 本地应答", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
+                       isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+                option("允许 ECH", detail: "增强模式下，经已验证出口查询加密握手配置",
+                       isOn: settings.ech, enabled: settings.localDNS, status: enhancedOnly(settings.ech)) { s, on in s.ech = on }
+            }
+        } header: {
+            Text("DNS")
+        }
+        .disabled(locked)
+        Section {
+            monitorRow
+            optionGrid {
+                Toggle(isOn: $shareFindings) {
+                    Text("共享发现")
+                    Text("匿名上报新发现的应用与地址，同步到所有设备")
+                }
+                Toggle(isOn: $shareUsage) {
+                    Text("共享使用统计")
+                    Text("每天匿名上报已启用守护的服务，用于确定预设的维护优先级")
+                }
+            }
+        } header: {
+            Text("监测与共享")
         } footer: {
             Text("TCP 特征与延迟由出口链路决定；浏览器指纹和网站存储由浏览器管理")
         }
-        .disabled((settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile)
+        .disabled(locked)
+    }
+
+    /// Switches two to a row, each a whole system toggle (its name, what it does, the switch).
+    private func optionGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 32, alignment: .top), GridItem(.flexible(), alignment: .top)],
+                  alignment: .leading, spacing: 12) { content() }
+            .padding(.vertical, 4)
     }
 
     /// A status said next to a switch: its words, coloured only when it asks for attention.
@@ -377,109 +438,6 @@ struct EgressGuardView: View {
 
     // MARK: Guarded services
 
-    /// One guarded service as a group: its name and state, the allowed exits, how it handles UDP
-    /// and ECH, what it refused lately, and its commands.
-    private func guardSection(_ entry: EgressGuardSettings.Entry) -> some View {
-        let status = state.status?.status(of: entry.name)
-        let open = expanded.contains(entry.name)
-        let shown = open ? entry.expect : Array(entry.expect.prefix(Self.collapsedExits))
-        return Section {
-            HStack(spacing: DS.inline) {
-                GuardIcon(entry: entry, size: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: L(entry.title)).font(DS.bodyStrong).lineLimit(1)
-                    Text(Self.routeSummary(entry)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-                }
-                Spacer(minLength: DS.inline)
-                summary(status)
-            }
-            if core.state == .running, let node = status?.nodes.first(where: { $0.isProblem && $0.dualStack }), let dual = node.dualStackExit {
-                dualStackNotice(entry, node: node.node, dual: dual)
-            }
-            LabeledContent("允许的出口") {
-                Text(entry.expect.isEmpty ? L("未设置") : L("\(entry.expect.count) 个")).monospacedDigit()
-            }
-            ForEach(shown, id: \.self) { range in exitRow(range, nodes: status?.nodes ?? []) }
-            if entry.expect.count > Self.collapsedExits {
-                Button(open ? L("收起") : L("显示其余 \(entry.expect.count - Self.collapsedExits) 个出口")) {
-                    withAnimation(DS.spring) { if open { expanded.remove(entry.name) } else { expanded.insert(entry.name) } }
-                }
-            }
-            LabeledContent("协议与隐私") {
-                GuardProtocolSummary(mode: entry.udpMode, nodes: status?.nodes ?? [], ech: echSummary, alignment: .trailing)
-            }
-            let recent = status?.recent ?? []
-            LabeledContent("最近拦截") {
-                Text(core.state != .running ? L("Sluice 运行时显示")
-                     : recent.isEmpty ? L("暂无被拦截的请求")
-                     : status.map { $0.held > 0 ? L("共 \($0.blocked) 次") + " · " + L("另有 \($0.held) 次等待验证出口") : L("共 \($0.blocked) 次") } ?? "")
-                    .monospacedDigit()
-            }
-            if !recent.isEmpty || core.networkVerdict.networkDown {
-                BlockFeed(blocks: recent, running: core.state == .running, network: core.networkVerdict)
-            }
-            HStack(spacing: DS.inline) {
-                let apps = GuardApps(entry.apps)
-                let signed = entry.teams.map { L("\(GuardApps.teamVendors[$0] ?? $0) 签名的所有程序") }
-                Text(L("覆盖 \(apps.count) 个应用 · \(entry.domains.count) 个域名")).font(DS.footnote).foregroundStyle(DS.ink2)
-                    .appHelp((apps.installed.map { $0.parts.isEmpty ? $0.name : "\($0.name)（含\($0.parts.joined(separator: "、"))）" }
-                           + apps.tools.map(\.name) + signed + entry.domains).joined(separator: "\n"))
-                Spacer()
-                Button("检测") { Task { await core.checkGuardNow(entry.name) } }
-                    .disabled(core.state != .running || state.checking)
-                Button("编辑…") { editingIsNew = false; editing = entry }.disabled(!core.canChangeProfile)
-                Button("移除…", role: .destructive) { removing = entry }.disabled(!core.canChangeProfile)
-            }
-        }
-    }
-
-    /// A node whose server left over the address family not allowed: why, and the two fixes.
-    private func dualStackNotice(_ entry: EgressGuardSettings.Entry, node: String, dual: DualStackExit) -> some View {
-        FormNotice(verdict: .attention, icon: "network", title: dual.title(node), detail: dual.detail) {
-            Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }
-                .disabled(!core.canChangeProfile)
-                .appHelp(L("经节点解析目标域名，仅以该版本的 IP 交由节点连接"))
-            if let label = dual.allowLabel, let range = dual.other, !entry.expect.contains(range) {
-                Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }
-                    .disabled(!core.canChangeProfile)
-                    .appHelp(L("将 \(range) 加入允许的出口，目标服务将看到该地址"))
-            }
-        }
-    }
-
-    /// The service's state in words, its colour on the dot only (6.4).
-    private func summary(_ status: GuardStatus.Guard?) -> some View {
-        let (text, verdict) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
-        return HStack(spacing: 4) {
-            if verdict == .attention || verdict == .problem {
-                Circle().fill(verdict.color).frame(width: 7, height: 7)
-            }
-            Text(L(text)).font(DS.footnote).foregroundStyle(DS.ink2)
-        }
-        .fixedSize()
-        .appHelp(status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } }.joined(separator: "\n") ?? "")
-    }
-
-    /// One allowed exit and the nodes whose checked exit is in it right now.
-    private func exitRow(_ range: String, nodes: [GuardStatus.Node]) -> some View {
-        let matching = nodes.filter { node in node.allowed && node.ips.contains { EgressGuardSettings.range(range, contains: $0) } }
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(range).font(DS.body.monospacedDigit()).textSelection(.enabled)
-            Spacer(minLength: 8)
-            Text(matching.isEmpty ? L(core.state != .running ? "Sluice 运行时检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "正在检测" : "暂无已验证节点")
-                 : matching.map { subscriptionShortLabel($0.node) }.joined(separator: "、"))
-                .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.tail)
-                .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var echSummary: String {
-        guard core.state == .running, let privacy = state.status?.privacy else { return L("内核运行后显示 ECH 策略") }
-        return GuardPrivacyText.ech(privacy.ech)
-    }
-
-    static let collapsedExits = 4
 
     /// "遵循规则 · 仅验证", or "固定出口节点 · IPEqual 等 2 项".
     static func routeSummary(_ entry: EgressGuardSettings.Entry) -> String {
@@ -619,7 +577,7 @@ struct BlockFeed: View {
         if shownBlocks.isEmpty && !networkUnavailable {
             HStack(spacing: 8) {
                 Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink3)
-                Text(L(running ? "暂无被拦截的请求" : "Sluice 运行时显示")).font(DS.body).foregroundStyle(DS.ink3)
+                Text(L(running ? "暂无被拦截的请求" : "内核运行后显示")).font(DS.body).foregroundStyle(DS.ink3)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .center)
         } else if !shownBlocks.isEmpty {

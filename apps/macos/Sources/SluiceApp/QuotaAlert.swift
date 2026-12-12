@@ -1,4 +1,5 @@
 import SwiftUI
+import SluiceMenuKit
 
 /// The account in use is close to a quota limit, and which saved account to move to. Shared by
 /// the Claude (`ClaudeQuotaAdvisor`) and ChatGPT (`CodexQuotaAdvisor`) alerts; each service
@@ -67,11 +68,11 @@ enum QuotaAlertText {
     static func text(_ advice: QuotaAdvice, service: String, label: (String) -> String, now: Date = .now) -> (title: String, hint: String) {
         let title = String(format: L(advice.exhausted ? "%@ %@已用完" : "%@ %@即将用完"), service, L(advice.title))
         let left = Int(max(0, 100 - advice.used).rounded(.down))
-        var facts = [label(advice.account), String(format: L("剩余 %lld%%"), left)]
+        var facts = [label(advice.account), String(format: L("剩余 %@"), DisplayFormat.percent(Double(left) / 100, rounding: .down))]
         if let reset = advice.quota.resetText(at: now) { facts.append(reset) }
         let suggestion: String
         if let target = advice.target, let remaining = advice.targetRemaining {
-            suggestion = String(format: L("可切换到 %@（剩余 %lld%%）"), label(target), Int(remaining.rounded(.down)))
+            suggestion = String(format: L("可切换到 %@（剩余 %@）"), label(target), DisplayFormat.percent(remaining / 100, rounding: .down))
         } else {
             suggestion = L("其他已保存账号的额度也不足")
         }
@@ -96,12 +97,12 @@ enum QuotaAlertText {
 }
 
 /// The quota alert on an accounts page: a measured quantity shown as one, not a sentence. The
-/// window and whose it is, a bar of what is left with the figure and the reset time, then where
-/// to go; one short action ("切换账号") whose target the line above names.
+/// window and whose it is, a bar of what is left with the figure and the reset time. It names no
+/// account to go to: the list below shows every account's figures (no recommendation the reader
+/// can see for themselves, design-system.md 4.2).
 struct QuotaAlertNotice: View {
     let advice: QuotaAdvice
     let label: (String) -> String
-    var switchAccount: (() -> Void)?
     var now = Date()
 
     var body: some View {
@@ -119,25 +120,14 @@ struct QuotaAlertNotice: View {
                 }
                 HStack(spacing: 12) {
                     QuotaBar(remaining: left, label: L(quota.title)).frame(width: 150)
-                    Text(String(format: L("剩余 %lld%%"), Int(left.rounded(.down))))
+                    Text(String(format: L("剩余 %@"), DisplayFormat.percent(left / 100, rounding: .down)))
                         .font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone)
                     if let reset = quota.resetText(at: now) {
                         Text(reset).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
                     }
                 }
-                Group {
-                    if let target = advice.target, let remaining = advice.targetRemaining {
-                        Text(String(format: L("%@ 剩余 %lld%%，可切换使用"), label(target), Int(remaining.rounded(.down))))
-                    } else {
-                        Text(L("其他已保存账号的额度也不足"))
-                    }
-                }
-                .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 12)
-            if let switchAccount, advice.target != nil {
-                Button("切换账号", action: switchAccount)
-            }
         }
         .accessibilityElement(children: .contain)
     }

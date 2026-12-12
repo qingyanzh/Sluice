@@ -149,8 +149,7 @@ struct ExtensionsView: View {
             if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
                let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
                 Section {
-                    QuotaAlertNotice(advice: advice, label: { CodexQuotaAdvisor.label($0, in: manager.snapshot) },
-                                     switchAccount: switchTarget(advice).map { account in { switching = account } })
+                    QuotaAlertNotice(advice: advice, label: { CodexQuotaAdvisor.label($0, in: manager.snapshot) })
                 }
             }
             if manager.installed && manager.enabled { accountsSection }
@@ -165,13 +164,6 @@ struct ExtensionsView: View {
     /// The accounts the tokens are told apart by: the saved ones while the accounts extension is
     /// on (the token page's 账号 list), none while it is off (totals only).
     private var attributedAccounts: [CodexAccount] { accountsFeature ? savedAccounts : [] }
-
-    /// The suggested account, when the page can switch to it now.
-    private func switchTarget(_ advice: QuotaAdvice) -> CodexAccount? {
-        guard let id = advice.target, let snapshot = manager.snapshot,
-              CodexAccountSwitching.canSwitch(to: id, in: snapshot) else { return nil }
-        return snapshot.accounts.first { $0.id == id }
-    }
 
     /// What attributes the token logs to saved accounts; the figures are worked out again only
     /// when it (or the logs) changes, not on every redraw (a quota reading, a menu choice).
@@ -207,20 +199,22 @@ struct ExtensionsView: View {
                     Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
+            // The accounts as one list in the same group, under shared column titles.
+            if let snapshot = manager.snapshot, !snapshot.accounts.isEmpty {
+                SavedAccountsGrid(quotaTitles: SavedAccountsGrid<EmptyView>.titles(snapshot.accounts.map { quotas($0) })) {
+                    ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
+                }
+            }
         } header: {
             Text("已保存账号")
         }
         .disabled(manager.blocksInput)
-        if let snapshot = manager.snapshot {
-            SavedAccountsGrid {
-                ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot).disabled(manager.blocksInput) }
-            }
-        }
     }
 
-    private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {
-        let detail = account.label == account.email ? "" : account.email
-        let quotas = account.usesAPIKey ? [] : account.usage.isEmpty ? [
+    /// An account's quotas as the list shows them (none for API billing; the two usual windows,
+    /// not read yet, before the first reading).
+    private func quotas(_ account: CodexAccount) -> [SavedAccountQuota] {
+        account.usesAPIKey ? [] : account.usage.isEmpty ? [
             SavedAccountQuota(title: L("五小时额度"), remaining: nil),
             SavedAccountQuota(title: L("周额度"), remaining: nil),
         ] : account.usage.map { quota in
@@ -228,6 +222,11 @@ struct ExtensionsView: View {
                               remaining: quota.remainingPercent,
                               resetsAt: quota.resetsAt, windowMinutes: quota.windowMinutes)
         }
+    }
+
+    private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {
+        let detail = account.label == account.email ? "" : account.email
+        let quotas = self.quotas(account)
         return SavedAccountCard(label: account.label, detail: detail, plan: account.plan,
                                 currentBadge: account.id == snapshot.currentID ? "当前登录" : nil,
                                 quotas: quotas, usageNote: account.usesAPIKey ? "API 按量计费，无五小时或周额度" : nil,

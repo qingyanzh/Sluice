@@ -1315,6 +1315,7 @@
 "Codex CLI 或后台进程仍在运行，请先结束任务" = "Codex CLI or background processes are still running; finish those tasks first";
 
 "%lld 小时 %lld 分钟后重置" = "Resets in %lld hr %lld min";
+"%lld 分钟后重置" = "Resets in %lld min";
 "%lld 天 %lld 小时后重置" = "Resets in %lld d %lld hr";
 "%lld 天后重置" = "Resets in %lld d";
 "等待额度重置" = "Waiting for quota reset";
@@ -1460,6 +1461,8 @@
 "从链路中移除此中转节点" = "Remove this hop from the chain";
 
 "修改备注或移除账号" = "Edit the note or remove the account";
+"刷新用量、修改备注或移除账号" = "Refresh usage, edit the note or remove the account";
+"重置卡" = "Reset Cards";
 
 "修改订阅名称、拷贝地址或删除订阅" = "Rename the subscription, copy its URL, or delete it";
 
@@ -1634,7 +1637,7 @@
 "拦截应用内加密 DNS" = "Block In-App Encrypted DNS";
 "DNS 本地应答" = "Answer DNS Locally";
 "仅验证" = "Watch Only";
-"指定出口" = "Take Over Routing";
+"指定出口" = "Fixed Exit";
 "服务" = "Services";
 "指定出口 · %@" = "Takes over routing · %@";
 "最近拦截" = "Recently Blocked";
@@ -1677,7 +1680,7 @@
 "其他应用" = "Other Apps";
 "%lld 个" = "%lld";
 "展开其余 %lld 个" = "Show %lld More";
-"遵循规则 · 仅验证" = "Follows the rules · Watch only";
+"遵循规则 · 仅验证" = "Follow the Rules · Verify Only";
 "固定出口节点 · %@" = "Fixed exit nodes · %@";
 "固定出口节点 · %@ 等 %lld 项" = "Fixed exit nodes · %@ and %lld more";
 "其他节点" = "Other Nodes";
@@ -2332,7 +2335,7 @@
 "未能切换 Claude 账号" = "Couldn't switch the Claude account";
 "Claude %@ 的%@已用完" = "Claude %@: %@ used up";
 "Claude %@ 的%@已用 %lld%%" = "Claude %@: %@ %lld%% used";
-"可切换到 %@（剩余 %lld%%）" = "Switch to %@ (%lld%% left)";
+"可切换到 %@（剩余 %@）" = "Switch to %@ (%@ left)";
 "其他已保存账号的额度也不足" = "The other saved accounts are low on quota too";
 "额度提醒" = "Quota alert";
 "额度提醒 %lld%%" = "Quota alert %lld%%";
@@ -4155,3 +4158,24 @@
 "首次响应" = "First Response";
 "首次响应 %@" = "first response %@";
 "测试通过，没有往返延迟" = "Passed, no round trip";
+"%@ 等 %@ 个" = "%@ and %@ More";
+"%@（当前）" = "%@ (Current)";
+"显示其余 %@ 个节点" = "Show %@ More Nodes";
+"%@ / %@ 已验证" = "%@ / %@ Verified";
+"服务 · %@" = "Services · %@";
+"未选择服务" = "No Service Selected";
+"选择服务以查看出口检测与最近拦截" = "Select a service to see its exit checks and recent blocks";
+"在右侧显示选中服务的出口检测与最近拦截" = "Show the selected service's exit checks and recent blocks on the right";
+"未设置，无法验证出口" = "Not set; exits cannot be verified";
+"IPv4 与 IPv6" = "IPv4 and IPv6";
+"内核运行后检测" = "Checked once the core runs";
+"%@ 个应用 · %@ 个域名" = "%@ Apps · %@ Domains";
+" · 当前" = " · Current";
+"拦截" = "Interception";
+"监测与共享" = "Monitoring and Sharing";
+"拷贝允许的出口" = "Copy Allowed Exits";
+"其中 %@ 次等待验证出口" = "%@ of them held until the exit is verified";
+"等 %@ 个" = "and %@ more";
+"等待验证出口" = "Held for Exit Check";
+"· 当前" = "· Current";
+"%@ 个已安装应用 · %@ 个域名" = "%@ Installed Apps · %@ Domains";

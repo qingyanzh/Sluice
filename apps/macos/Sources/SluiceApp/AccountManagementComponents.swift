@@ -91,12 +91,6 @@ private struct AccountRefreshButton: View {
     }
 }
 
-/// The saved accounts, each its own group (`SavedAccountCard`), one under another.
-struct SavedAccountsGrid<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View { content }
-}
-
 struct SavedAccountQuota {
     let title: String
     let remaining: Double?
@@ -121,7 +115,9 @@ struct SavedAccountQuota {
             return hours % 24 == 0 ? String(format: L("%lld 天后重置"), hours / 24)
                 : String(format: L("%lld 天 %lld 小时后重置"), hours / 24, hours % 24)
         }
-        return String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
+        // Under an hour, minutes alone ("25 分钟后重置", not "0 小时 25 分钟").
+        return minutes < 60 ? String(format: L("%lld 分钟后重置"), minutes)
+            : String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
     }
 
     /// The quota scale's colour (`DS.quotaTint`, its one definition); a quota not read yet
@@ -146,10 +142,11 @@ struct SavedAccountQuota {
     var leftDescription: String { remaining == nil ? L("未获取") : String(format: L("剩余 %@"), leftText) }
 }
 
-/// One saved account as a group of the accounts page (design-system.md 7.3, 扩展页): its name,
-/// plan and whether it is the one in use (else the switch button) on the first row, with its
-/// other commands in a menu; then each quota with what is left and when it resets; the reset
-/// cards folded; when the figures were read, and refreshing them.
+/// One saved account as one row of the accounts page's list (design-system.md 7.3, 扩展页): the
+/// account, each quota in its column (what is left over its bar, and when it resets), the reset
+/// cards, when the figures were read, and the switch (or 当前登录) with the account's other
+/// commands in its menu. Every row of a list lines up under the same column titles
+/// (`SavedAccountsGrid`), so the titles are said once and the figures read down a column.
 struct SavedAccountCard: View {
     let label: String
     let detail: String
@@ -164,73 +161,172 @@ struct SavedAccountCard: View {
     var refreshUnavailableHelp = "请先确认账号已登录"
     var resetCards: [SavedResetCard]? = nil
     var resetCardCount: Int? = nil
-    /// Tokens this account used in the last 7 days (`TokenUsageStore`), as `TokenReport.tokens` writes it.
     var tokenNote: String? = nil
-    /// The service's colour (desktop cards); the page's groups are the system's.
     var tone: HeroTone = .blue
-    @State private var resetCardsExpanded = false
     let refresh: () async throws -> Void
     let rename: () -> Void
     let remove: () -> Void
     let activate: () -> Void
 
+    @Environment(\.savedAccountColumns) private var columns
+    @State private var showingResetCards = false
+    @State private var refreshing = false
+    @State private var refreshResult: String?
+    @State private var refreshError: String?
+
+    /// The quota for each column title of the list; a column this account has no reading for
+    /// stays empty. Without a list around it (a row on its own), the account's own quotas.
+    private var shownQuotas: [SavedAccountQuota?] {
+        let titles = columns?.quotaTitles ?? quotas.map(\.title)
+        return titles.map { title in quotas.first { $0.title == title } }
+    }
+
     var body: some View {
-        Section {
-            HStack(spacing: DS.inline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
-                    if !detail.isEmpty {
-                        Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
-                            .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(detail)
-                    }
-                }
-                Spacer(minLength: DS.inline)
-                if let plan, !plan.isEmpty {
-                    Text(plan.prefix(1).uppercased() + String(plan.dropFirst())).foregroundStyle(DS.ink2).lineLimit(1).appHelp(plan)
-                }
-                if let currentBadge {
-                    Label(L(currentBadge), systemImage: "checkmark.circle.fill").foregroundStyle(.tint).labelStyle(.titleAndIcon).fixedSize()
+        VStack(alignment: .leading, spacing: 4) {
+            SavedAccountColumns(quotaCount: shownQuotas.count) {
+                account
+                if let usageNote {
+                    Text(L(usageNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
+                        .layoutValue(key: RowColumnSpan.self, value: shownQuotas.count)
+                        .appHelp(L(usageNote))
                 } else {
-                    Button("切换", action: activate).disabled(!canSwitch).appHelp("退出并切换账号")
+                    ForEach(Array(shownQuotas.enumerated()), id: \.offset) { _, quota in SavedAccountQuotaCell(quota: quota) }
                 }
-                Menu {
-                    Button("修改备注…", action: rename)
-                    Button("移除账号…", role: .destructive, action: remove)
-                } label: {
-                    Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .actionHelp("更多", detail: "修改备注或移除账号")
+                actions
             }
-            ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in SavedAccountQuotaRow(quota: quota) }
-            if let tokenNote {
-                LabeledContent("近 7 天 Token") { TokenAmount(text: tokenNote) }
+            factsLine
+        }
+        .padding(.vertical, 4)
+        .contextMenu { commands }
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: cells
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
+            let second = [detail, plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? ""].filter { !$0.isEmpty }
+            if !second.isEmpty {
+                Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2)
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(second.joined(separator: " · "))
             }
+        }
+    }
+
+    /// When the figures were read, the reset cards and a failed refresh: one line across the
+    /// row, the labels written out (they are not under a column title).
+    private var factsLine: some View {
+        HStack(spacing: 4) {
             if usageNote == nil {
-                DisclosureGroup(isExpanded: $resetCardsExpanded) { resetCardRows } label: {
-                    LabeledContent("额度重置卡") {
-                        if let resetCardCount { Text(String(format: L("%d 张"), resetCardCount)).foregroundStyle(DS.ink2) }
-                    }
-                }
+                Text("更新于").foregroundStyle(DS.ink3)
+                updatedText
+                Text("·").foregroundStyle(DS.ink3).padding(.horizontal, 2)
+                Text("重置卡").foregroundStyle(DS.ink3)
+                resetCardCell
+            } else {
+                updatedText
             }
-            HStack(spacing: DS.inline) {
-                if let usageNote { Text(L(usageNote)).foregroundStyle(DS.ink2) }
-                else if let checkedAt {
-                    Text(L("更新于：") + DisplayFormat.moment(checkedAt)).foregroundStyle(DS.ink2)
-                        .appHelp(DisplayFormat.dateTime(checkedAt))
-                } else { Text("用量尚未获取").foregroundStyle(DS.ink2) }
-                if let usageError {
-                    Label(L(usageError), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
-                        .lineLimit(1).appHelp(L(usageError))
-                }
-                Spacer(minLength: DS.inline)
-                if usageNote == nil {
-                    AccountRefreshButton(title: "刷新用量",
-                                         unavailableHelp: canRefresh ? nil : L(refreshUnavailableHelp),
-                                         refresh: { try await refresh(); return .refreshed })
-                }
+            if let usageError {
+                Label(L(usageError), systemImage: "exclamationmark.triangle.fill").labelStyle(.titleAndIcon)
+                    .foregroundStyle(Verdict.attention.color).lineLimit(1).truncationMode(.tail)
+                    .appHelp(L(usageError)).padding(.leading, 8)
             }
-            .font(DS.footnote)
+            Spacer(minLength: 0)
+        }
+        .font(DS.footnote).lineLimit(1)
+    }
+
+    @ViewBuilder private var resetCardCell: some View {
+        let count = resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count }
+        if count == nil {
+            Text(DisplayFormat.none).foregroundStyle(DS.ink3).appHelp(L("重置卡信息未获取"))
+        } else if count == 0 && (resetCards ?? []).isEmpty {
+            Text(String(format: L("%d 张"), 0)).monospacedDigit().foregroundStyle(DS.ink2)
+        } else {
+            resetCardButton
+        }
+    }
+
+    /// The count of reset cards; the cards themselves (type, how many, when they expire) in a
+    /// popover from it.
+    private var resetCardButton: some View {
+        Button { showingResetCards = true } label: {
+            HStack(spacing: 2) {
+                Text(String(format: L("%d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
+                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(DS.ink3)
+            }
+        }
+        .buttonStyle(.plain)
+        .appHelp(L("额度重置卡"))
+        .solidPopover(isPresented: $showingResetCards, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("额度重置卡").font(DS.bodyStrong)
+                resetCardRows
+            }
+            .padding(16).frame(minWidth: 240, alignment: .leading)
+        }
+    }
+
+    /// When the figures were read, or the refresh in progress and how it went (for a moment).
+    @ViewBuilder private var updatedText: some View {
+        if refreshing {
+            ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
+        } else if let refreshResult {
+            Text(L(refreshResult)).foregroundStyle(refreshError == nil ? DS.ink2 : Verdict.attention.color)
+                .appHelp(refreshError ?? "")
+        } else if usageNote != nil {
+            EmptyView()
+        } else if let checkedAt {
+            Text(DisplayFormat.moment(checkedAt)).monospacedDigit().foregroundStyle(DS.ink2)
+                .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
+        } else {
+            Text("未获取").foregroundStyle(DS.ink3)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: DS.inline) {
+            if let currentBadge {
+                Label(L(currentBadge), systemImage: "checkmark").labelStyle(.titleAndIcon)
+                    .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
+            } else {
+                Button("切换", action: activate).disabled(!canSwitch).appHelp("退出并切换账号")
+            }
+            Menu { commands } label: {
+                Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .actionHelp("更多", detail: "刷新用量、修改备注或移除账号")
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    /// The account's commands: the row's menu and its right-click menu are this one list.
+    @ViewBuilder private var commands: some View {
+        if usageNote == nil {
+            Button("刷新用量") { runRefresh() }
+                .disabled(!canRefresh || refreshing)
+                .appHelp(canRefresh ? "" : L(refreshUnavailableHelp))
+        }
+        Button("修改备注…", action: rename)
+        Divider()
+        Button("移除账号…", role: .destructive, action: remove)
+    }
+
+    private func runRefresh() {
+        refreshing = true; refreshResult = nil; refreshError = nil
+        Task {
+            do {
+                try await refresh()
+                refreshResult = "已刷新"
+            } catch {
+                refreshResult = error is AccountRefreshPartialFailure ? "部分成功" : "刷新失败"
+                refreshError = L((error as? ClaudeUsage.Failure)?.message ?? error.localizedDescription)
+            }
+            refreshing = false
+            try? await Task.sleep(for: .seconds(refreshError == nil ? 3 : 8))
+            refreshResult = nil; refreshError = nil
         }
     }
 
@@ -257,6 +353,99 @@ struct SavedAccountCard: View {
 
     /// A day and its time ("11月20日 14:58"), as `DisplayFormat` writes it.
     static func compactDate(_ date: Date) -> String { DisplayFormat.dateTime(date) }
+}
+
+/// One quota in its column: what is left (or 已用完) with the reset time on its line, the bar
+/// under them. A column the account has no such quota for shows "—".
+struct SavedAccountQuotaCell: View {
+    let quota: SavedAccountQuota?
+    var body: some View {
+        if let quota {
+            // The figure, the bar, then the reset time on its own line: a column is narrow on a
+            // narrow window, and a countdown beside the figure was cut short there.
+            VStack(alignment: .leading, spacing: 4) {
+                figure(quota)
+                // Not read yet: the empty track, not a bar's resting sliver.
+                if quota.remaining == nil {
+                    Capsule().fill(.quaternary).frame(height: 4).accessibilityHidden(true)
+                } else {
+                    QuotaBar(remaining: quota.remaining, label: quota.title)
+                }
+                // The schedule wakes this view each minute; the countdown is from the real render
+                // time, not the minute's start.
+                TimelineView(.everyMinute) { _ in
+                    Text(quota.resetText(at: Date()) ?? "")
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                        .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(L(quota.title))
+        } else {
+            Text(DisplayFormat.none).font(DS.footnote).foregroundStyle(DS.ink3)
+        }
+    }
+
+    @ViewBuilder private func figure(_ quota: SavedAccountQuota) -> some View {
+        if let left = quota.remaining, left <= 0 {
+            Text("已用完").foregroundStyle(Verdict.problem.color)
+        } else if quota.remaining != nil {
+            Text(quota.leftText).monospacedDigit()
+        } else {
+            Text(DisplayFormat.none).foregroundStyle(DS.ink3)
+        }
+    }
+}
+
+/// The saved accounts as one list under shared column titles: the account, each quota the list's
+/// accounts have (in the order first seen), and the actions; each row's reading time, reset
+/// cards and errors are a line under it (`SavedAccountCard.factsLine`). The grouped form caps
+/// its width, so columns for those too would squeeze the quotas (checked in the VM, 12-12).
+struct SavedAccountsGrid<Content: View>: View {
+    var quotaTitles: [String] = [L("五小时额度"), L("周额度")]
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        SavedAccountColumns(quotaCount: quotaTitles.count) {
+            Text("账号")
+            ForEach(quotaTitles, id: \.self) { Text($0).lineLimit(1) }
+            Color.clear.frame(height: 1)
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink3)
+        .accessibilityHidden(true)
+        content.environment(\.savedAccountColumns, SavedAccountsLayout(quotaTitles: quotaTitles))
+    }
+
+    /// The quota titles of a list's accounts, in the order first seen (a reading for a window
+    /// only some accounts have still gets its column).
+    static func titles(_ quotas: [[SavedAccountQuota]]) -> [String] {
+        var seen: [String] = []
+        for title in quotas.joined().map(\.title) where !seen.contains(title) { seen.append(title) }
+        return seen.isEmpty ? [L("五小时额度"), L("周额度")] : seen
+    }
+}
+
+struct SavedAccountsLayout: Equatable {
+    let quotaTitles: [String]
+}
+
+private struct SavedAccountColumnsKey: EnvironmentKey { static let defaultValue: SavedAccountsLayout? = nil }
+extension EnvironmentValues {
+    var savedAccountColumns: SavedAccountsLayout? {
+        get { self[SavedAccountColumnsKey.self] }
+        set { self[SavedAccountColumnsKey.self] = newValue }
+    }
+}
+
+/// The accounts list's columns, the same for the titles and every row so they line up: the
+/// account and each quota share what the row has left by weight; the actions have a fixed width.
+struct SavedAccountColumns<Content: View>: View {
+    let quotaCount: Int
+    @ViewBuilder var content: Content
+    var body: some View {
+        RowColumns(columns: [.flex(1.2)] + Array(repeating: .flex(1), count: quotaCount) + [.fixed(132)]) { content }
+    }
 }
 
 struct SavedResetCard {
