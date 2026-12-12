@@ -409,7 +409,9 @@ struct GlassSegmented<T: Hashable>: View {
 extension View {
     /// Header above the pane's content; content scrolls under nothing, so headers stay crisp on glass.
     func paneHeader<H: View>(@ViewBuilder _ header: () -> H) -> some View {
-        VStack(spacing: 0) { header(); self }.alignPageScrollContent()
+        // The page's content buttons are the theme's (`ThemeButtonStyle`); the header's toolbar
+        // items keep the system's.
+        VStack(spacing: 0) { header(); self.themeButtons() }.alignPageScrollContent()
     }
 
     /// Content surface. On macOS 26 a Liquid Glass card over a light surface tint, so text keeps
@@ -881,6 +883,7 @@ struct MainWindowToolbar: ViewModifier {
                     ToolbarItem(id: "window.panel", placement: .primaryAction) {
                         Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
                             .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
+                            .buttonStyle(.automatic)
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
@@ -888,6 +891,7 @@ struct MainWindowToolbar: ViewModifier {
                     ToolbarItem(id: "commands", placement: .primaryAction) {
                         Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
                             .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+                            .buttonStyle(.automatic)
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
@@ -908,7 +912,8 @@ struct PageItem<Content: View>: CustomizableToolbarContent {
     let content: Content
     init(_ id: String, gap: Bool = true, @ViewBuilder content: () -> Content) { self.id = id; self.gap = gap; self.content = content() }
     var body: some CustomizableToolbarContent {
-        ToolbarItem(id: id, placement: .primaryAction) { content }
+        // The system's toolbar buttons, whatever the page's content buttons are (`themeButtons`).
+        ToolbarItem(id: id, placement: .primaryAction) { content.buttonStyle(.automatic) }
         if gap { ToolbarSpacer(.fixed, placement: .primaryAction) }
     }
 }
@@ -1099,15 +1104,15 @@ struct WindowToolbarTail: CustomizableToolbarContent {
     /// The takeover switches too: on the activity page only (elsewhere they are in the sidebar).
     var takeover = true
     var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "\(owner).notices", placement: .primaryAction) { NoticeStrip(events: core.events, toolbarButton: true) }
+        ToolbarItem(id: "\(owner).notices", placement: .primaryAction) { NoticeStrip(events: core.events, toolbarButton: true).buttonStyle(.automatic) }
             .visibilityPriority(.high)
         // The takeover switches leave the toolbar for its overflow menu last.
         if takeover {
             ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(id: "\(owner).system-proxy", placement: .primaryAction) { SystemProxyToolbarSwitch() }
+            ToolbarItem(id: "\(owner).system-proxy", placement: .primaryAction) { SystemProxyToolbarSwitch().buttonStyle(.automatic) }
                 .visibilityPriority(.high)
             ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(id: "\(owner).enhanced-mode", placement: .primaryAction) { EnhancedModeToolbarSwitch() }
+            ToolbarItem(id: "\(owner).enhanced-mode", placement: .primaryAction) { EnhancedModeToolbarSwitch().buttonStyle(.automatic) }
                 .visibilityPriority(.high)
         }
     }
@@ -1145,14 +1150,16 @@ struct TakeoverToolbarButton: View {
                 Image(systemName: icon); Text(LocalizedStringKey(title))
                 // 2.1.8's state dot after the name (user, 2026-12-09): blue on, grey off, the
                 // warning colour when on but not doing its job; the words alone read too faint.
-                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink3.opacity(0.5)))
+                // The theme blue itself: in the window toolbar `.tint` resolves to the system
+                // accent, not the theme's (user, 12-12).
+                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(DS.ink3.opacity(0.5)))
                     .frame(width: 6, height: 6).frame(width: 10, height: 10)
                     .accessibilityHidden(true)
             }
                 // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)
-                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink))
+                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(DS.ink))
                 .animation(DS.highlight, value: on)
         }
         .tint(DS.accent)
@@ -1289,6 +1296,7 @@ struct WindowInspectorColumn: ViewModifier {
                 // draw it as the page does.
                 .foregroundStyle(DS.ink)
                 .labeledContentStyle(InkLabeledContent())
+                .themeButtons()
                 // The column's width is the column's, never its content's: content that sized it
                 // would resize the page beside it as the selection changes.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1303,6 +1311,7 @@ struct WindowInspectorColumn: ViewModifier {
                             Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
                                 Label(L("检查器"), systemImage: "sidebar.right")
                             }
+                            .buttonStyle(.automatic)
                             .actionHelp(inspector.isPresented ? "隐藏检查器" : "显示检查器", detail: inspector.help)
                         }
                     }

@@ -21,12 +21,14 @@ struct ProxyServicePage: View {
     }
 
     var body: some View {
-        // A grouped form, as System Settings lays out a pane.
-        Form {
+        // The window's width (`WideForm`): who can connect across the top, the two kinds of
+        // access side by side, the devices and the save row across the bottom.
+        WideForm {
                 Section {
                     hero
                     if let error { ErrorText(raw: error) }
                 }
+                .wideSection()
                 SettingsGroup(title: L("本机代理")) {
                     listenRow(title: "HTTP 代理", scheme: "http", listen: core.summary.httpListen,
                               detail: "浏览器、命令行和系统代理使用，支持 HTTPS 隧道", port: $httpPort)
@@ -82,7 +84,7 @@ struct ProxyServicePage: View {
                         }
                     }
                 }
-                if lan.allowLan { LANDevicesSection() }
+                if lan.allowLan { LANDevicesSection().wideSection() }
                 Section {
                     if changes > 0 {
                         FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
@@ -91,8 +93,8 @@ struct ProxyServicePage: View {
                 } footer: {
                     Text(String(format: L("这些设置属于配置「%@」，切换配置时随之切换"), profileName))
                 }
+                .wideSection()
         }
-        .formStyle(.grouped)
         .paneHeader {
             PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))

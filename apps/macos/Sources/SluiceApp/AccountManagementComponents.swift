@@ -476,12 +476,9 @@ struct QuotaBar: View {
     var body: some View {
         let left = remaining.map { min(100, max(0, $0)) }
         let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 100 - $0 : $0 } ?? 0
-        ProgressView(value: shown, total: 100)
-            .progressViewStyle(.linear)
-            .tint(onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
-            // Made again when the appearance changes: after a switch between light and dark at
-            // run time the system bar drops its tint for the system accent (checked 2026-12-09).
-            .id(scheme)
+        // Drawn here in the theme's colours: the system's linear bar fell back to the system
+        // accent in places (user, 12-12: “订阅条的蓝色也不是主题蓝”).
+        ThemeBar(fraction: shown / 100, fill: onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0 / 100, rounding: .down)) } ?? L("未获取"))
@@ -494,8 +491,7 @@ struct ShareBar: View {
     let fraction: Double
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        // `.id(scheme)`: see `QuotaBar`.
-        ProgressView(value: min(1, max(0, fraction))).progressViewStyle(.linear).tint(DS.accent).id(scheme)
+        ThemeBar(fraction: fraction, fill: DS.accent)
     }
 }
 
@@ -542,5 +538,28 @@ struct WalletCard: ViewModifier {
         } else {
             content.padding(padding).frame(maxWidth: .infinity, alignment: .leading).glass()
         }
+    }
+}
+
+
+/// A thin bar in the theme's colours: a track in the system's faint fill, the share filled in
+/// `fill` with rounded ends, the system linear bar's height. One drawing for every share and
+/// quota bar, so none falls back to the system accent.
+struct ThemeBar: View {
+    let fraction: Double
+    let fill: Color
+
+    var body: some View {
+        GeometryReader { geometry in
+            Capsule().fill(Color(nsColor: .quaternaryLabelColor))
+                .overlay(alignment: .leading) {
+                    let share = min(1, max(0, fraction))
+                    if share > 0 {
+                        Capsule().fill(fill).frame(width: max(geometry.size.height, geometry.size.width * share))
+                    }
+                }
+        }
+        .frame(height: 6)
+        .animation(.easeOut(duration: 0.2), value: fraction)
     }
 }

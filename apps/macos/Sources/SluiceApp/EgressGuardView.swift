@@ -51,13 +51,16 @@ struct EgressGuardView: View {
 
     var body: some View {
         let settings = core.guardSettings
-        Form {
-            notices
+        // The window's width (`WideForm`): notices, the conclusion and the services table across
+        // it, the protection options in columns when wide.
+        WideForm {
+            notices.wideSection()
             Section {
                 conclusion(settings)
                 LabeledContent("本机 IP") { realAddress }
                 statusProblems
             }
+            .wideSection()
             if settings.entries.isEmpty {
                 // The services to pick are the toolbar's 添加守护 list: the page only says there
                 // are none yet (docs/design-system.md 7.3).
@@ -70,6 +73,7 @@ struct EgressGuardView: View {
                         Button(L("添加守护…")) { addingFromList = true }.disabled(!core.canChangeProfile)
                     }
                 }
+                .wideSection()
             } else {
                 Section {
                     GuardServicesList(core: core, entries: settings.entries, selected: $selected,
@@ -77,10 +81,10 @@ struct EgressGuardView: View {
                 } header: {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
+                .wideSection()
             }
             options(settings)
         }
-        .formStyle(.grouped)
         .modifier(GuardToolbar(owner: self, settings: settings))
         // The selected service's detail in the window's inspector: one view for as long as the
         // page shows, only the selection changes (a new view resizes the column, see the nodes page).

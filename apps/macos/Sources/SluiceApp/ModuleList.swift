@@ -239,7 +239,8 @@ struct ModulesView: View {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
             } else {
-                Form { moduleList }.formStyle(.grouped)
+                // One list across the window (`WideForm`), the order is its meaning.
+                WideForm(twoColumnsFrom: .infinity) { moduleList }
             }
         }
         .disabled(busy)

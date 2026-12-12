@@ -81,12 +81,12 @@ private struct SystemGlassButton: View {
         }
         .controlSize(size.control)
         .buttonBorderShape(circle ? .circle : .automatic)
-        if role == .prominent && !onHero {
-            button.buttonStyle(.borderedProminent).tint(DS.accentSolid)
-        } else {
-            // The windows' `.tint(DS.accent)` is for switches and selection; a bordered button
-            // keeps the system's neutral bezel.
+        if onHero {
             button.buttonStyle(.bordered).tint(nil)
+        } else {
+            // The theme's buttons in content (12-12, user: the grey bezels read as unfinished):
+            // the main action solid theme blue, the others theme-blue words on a faint wash.
+            button.buttonStyle(ThemeButtonStyle(prominent: role == .prominent, size: size))
         }
     }
 
@@ -243,4 +243,45 @@ struct NeutralButtonStyle: PrimitiveButtonStyle {
             .buttonStyle(.automatic)
             .tint(nil)
     }
+}
+
+
+/// The theme's push button in content (design-system.md 6.1, 12-12): the user found the
+/// system's grey bezel heavy and unfinished beside the theme blue. A capsule of the system's
+/// height: a page's main action is solid theme blue with white words; every other action is
+/// theme-blue words on a faint theme wash; a destructive one the same in the error red; a
+/// disabled one grey words on the faintest fill. Pressed darkens the wash. Glass stays on the
+/// control layer (toolbar, floating cards).
+struct ThemeButtonStyle: ButtonStyle {
+    var prominent = false
+    var size: GlassButtonSize = .regular
+    @Environment(\.isEnabled) private var enabled
+    /// `.controlSize(.small)` (a row's minor action) keeps its smaller size and text.
+    @Environment(\.controlSize) private var controlSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        let destructive = configuration.role == .destructive
+        let hue = destructive ? Verdict.problem.color : DS.accent
+        let small = controlSize == .small || controlSize == .mini
+        let height: CGFloat = size == .large ? 28 : small ? 20 : 24
+        configuration.label
+            .font(small ? DS.footnote : DS.body)
+            .lineLimit(1)
+            .foregroundStyle(!enabled ? DS.ink3 : prominent ? Color.white : hue)
+            .padding(.horizontal, size == .large ? 16 : small ? 8 : 12)
+            .frame(minHeight: height)
+            .background {
+                Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill))
+                               : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
+                               : AnyShapeStyle(hue.opacity(configuration.isPressed ? 0.22 : 0.12)))
+            }
+            .overlay { if prominent && configuration.isPressed { Capsule().fill(Color.black.opacity(0.12)) } }
+            .contentShape(Capsule())
+    }
+}
+
+extension View {
+    /// Content buttons drawn by the theme (`ThemeButtonStyle`): for a page's form, an inspector,
+    /// a sheet. Not for the window toolbar, which keeps the system's glass items.
+    func themeButtons() -> some View { buttonStyle(ThemeButtonStyle()) }
 }

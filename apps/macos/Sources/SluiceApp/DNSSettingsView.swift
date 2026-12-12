@@ -22,13 +22,12 @@ struct DNSSettingsView: View {
     ]
 
     var body: some View {
-        // A grouped form, as System Settings lays out a pane.
-        Form {
+        // The window's width (`WideForm`): the resolver and its two lists side by side when wide.
+        WideForm {
             general
             ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
             ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
         }
-        .formStyle(.grouped)
         .paneHeader {
             PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))

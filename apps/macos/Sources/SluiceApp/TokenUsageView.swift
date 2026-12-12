@@ -177,6 +177,8 @@ struct TokenUsageSection: View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
         let colours = palette(buckets)
+        // The period's readings across the page, then the chart under them: one group across
+        // both columns of the page (`WideForm`), the lists side by side below (12-12).
         Section {
             summary(current)
             chart(buckets, current: current, colours: colours)
@@ -193,6 +195,7 @@ struct TokenUsageSection: View {
         } footer: {
             Text(origin).font(DS.footnote).foregroundStyle(DS.ink2)
         }
+        .wideSection()
         .onAppear {
             if let previewHover { let all = report.buckets(scale); if all.count > previewHover { chosen = all[all.count - 1 - previewHover].start } }
         }
@@ -209,31 +212,51 @@ struct TokenUsageSection: View {
         }
     }
 
-    /// The period's total, then each kind of token and the cache's share as labelled rows.
+    /// The period's readings in one strip: the total large, then each kind of token and the
+    /// cache's share, each a label over its figure; three to a row when the page is narrow.
     @ViewBuilder private func summary(_ bucket: TokenReport.Bucket?) -> some View {
         let counts = bucket?.breakdown.total ?? TokenCounts()
         let prompt = counts.input &+ counts.cacheRead &+ counts.cacheWrite
-        LabeledContent {
-            if loaded, bucket != nil {
-                Text(verbatim: TokenReport.tokens(counts.total)).font(DS.display).monospacedDigit()
+        let shown = loaded && bucket != nil
+        let readings: [(String, String, String?)] = [
+            (L("输入"), shown ? TokenReport.tokens(counts.input) : DisplayFormat.none, nil),
+            (L("输出"), shown ? TokenReport.tokens(counts.output) : DisplayFormat.none, nil),
+            (L("读缓存"), shown ? TokenReport.tokens(counts.cacheRead) : DisplayFormat.none, nil),
+            (L("写缓存"), shown ? TokenReport.tokens(counts.cacheWrite) : DisplayFormat.none, nil),
+            (L("缓存命中"), shown && prompt > 0 ? percent(counts.cacheRead, of: prompt) : DisplayFormat.none,
+             L("读缓存占全部输入的比例，比例越高成本越低")),
+        ]
+        let total = VStack(alignment: .leading, spacing: 2) {
+            Text("合计").font(DS.footnote).foregroundStyle(DS.ink2)
+            if shown { TokenAmount(text: TokenReport.tokens(counts.total), font: DS.display) }
+            else { Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.ink3) }
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                total.frame(minWidth: 140, alignment: .leading)
+                ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 88, maxWidth: .infinity, alignment: .leading) }
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                total
+                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
+                    GridRow { ForEach(readings.prefix(3), id: \.0) { tile($0) } }
+                    GridRow { ForEach(readings.suffix(2), id: \.0) { tile($0) } }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func tile(_ reading: (String, String, String?)) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: reading.0).font(DS.footnote).foregroundStyle(DS.ink2)
+            if reading.1 == DisplayFormat.none {
+                Text(verbatim: reading.1).font(DS.heading).foregroundStyle(DS.ink3)
             } else {
-                Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.ink3)
-            }
-        } label: {
-            Text("合计")
-        }
-        LabeledContent("输入") { amount(counts.input) }
-        LabeledContent("输出") { amount(counts.output) }
-        LabeledContent("读缓存") { amount(counts.cacheRead) }
-        LabeledContent("写缓存") { amount(counts.cacheWrite) }
-        if loaded, prompt > 0 {
-            LabeledContent {
-                Text(verbatim: percent(counts.cacheRead, of: prompt)).monospacedDigit()
-            } label: {
-                Text("缓存命中")
-                Text("读缓存占全部输入的比例，比例越高成本越低")
+                TokenAmount(text: reading.1, font: DS.heading)
             }
         }
+        .appHelp(reading.2 ?? "")
     }
 
     private func amount(_ tokens: Int) -> some View {
@@ -287,7 +310,7 @@ struct TokenUsageSection: View {
                     }
             }
         }
-        .frame(height: 180)
+        .frame(height: 220)
         .padding(.vertical, DS.inline)
         .accessibilityLabel(L("Token 用量趋势"))
     }
@@ -302,17 +325,26 @@ struct TokenUsageSection: View {
     /// A list's rows: the name (a model with its colour's dot), the tokens and the share.
     @ViewBuilder private func lines(_ lines: [TokenReport.Line], of total: Int, colours: [String: Color]?) -> some View {
         ForEach(lines.prefix(8)) { line in
-            LabeledContent {
-                HStack(spacing: DS.inline) {
-                    Text(verbatim: TokenReport.tokens(line.counts.total)).monospacedDigit()
-                    Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
-                        .frame(minWidth: 36, alignment: .trailing)
-                }
-            } label: {
+            // The name, the tokens and the share, and the share as a thin bar under them (in the
+            // model's colour where it has one), so the largest reads at a glance.
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: DS.inline) {
                     if let colours { Circle().fill(colours[line.name] ?? DS.ink3).frame(width: 8, height: 8) }
-                    Text(verbatim: line.name).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    Text(verbatim: line.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    Spacer(minLength: DS.inline)
+                    TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
+                    Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
+                        .frame(minWidth: 40, alignment: .trailing)
                 }
+                GeometryReader { geometry in
+                    Capsule().fill(Color(nsColor: .quaternaryLabelColor))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(colours?[line.name] ?? DS.ink3)
+                                .frame(width: max(2, geometry.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1))))
+                        }
+                }
+                .frame(height: 4)
+                .accessibilityHidden(true)
             }
         }
         if lines.count > 8 {
