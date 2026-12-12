@@ -4286,3 +4286,10 @@
 "无法连接服务器" = "Can’t connect to the server";
 "地址不存在（HTTP 404）" = "Address not found (HTTP 404)";
 "服务器拒绝访问（HTTP 403）" = "Access denied by the server (HTTP 403)";
+"UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP" = "UDP: every hop needs a matching TCP or UDP channel; HTTP CONNECT and SSH carry TCP only";
+"HTTPS 解密证书尚未生成" = "The HTTPS decryption certificate hasn’t been created";
+"在“重写与解密”中生成证书后再试" = "Create it in Rewrite & Decryption, then try again";
+"找不到文件 %@" = "File %@ not found";
+"第 %lld 个条件的类型不能用于组合条件" = "Condition %lld’s type can’t be combined";
+"第 %lld 个条件：%@" = "Condition %lld: %@";
+"在“%@”中生成证书后再试" = "Create it in %@, then try again";

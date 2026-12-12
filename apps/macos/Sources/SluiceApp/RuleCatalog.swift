@@ -4,6 +4,17 @@ import Foundation
 /// with what it matches, when to use it, what its value looks like and how to check it.
 /// The rule editor, its sub-conditions and the type help all read from here.
 struct RuleKind: Identifiable, Equatable {
+    /// The kind's name in the interface's language. Two Chinese names are also page names
+    /// (规则集, 脚本), which are plural in English; a rule kind is one of them (VM 12-12).
+    var localizedTitle: String {
+        guard Localization.isEnglish else { return title }
+        switch id {
+        case "RULE-SET": return "Rule Set"
+        case "SCRIPT": return "Script"
+        default: return L(title)
+        }
+    }
+
     enum Category: String, CaseIterable, Identifiable {
         case domain, address, port, source, set, logic, fallback
         var id: Self { self }
@@ -291,9 +302,10 @@ struct RuleKind: Identifiable, Equatable {
         if parts.isEmpty { return "至少添加一个条件" }
         if kind == "NOT" && parts.count != 1 { return "“不满足”只能有一个条件" }
         for (index, part) in parts.enumerated() {
-            guard let sub = RuleKind.kind(part.type), sub.nestable else { return "第 \(index + 1) 个条件的类型不能用于组合条件" }
-            if !part.options.allSatisfy({ $0.lowercased() == "no-resolve" && sub.resolves }) { return "第 \(index + 1) 个条件的选项无法识别" }
-            if let problem = sub.problem(with: part.value) { return "第 \(index + 1) 个条件：\(problem)" }
+            // Worded here in the interface's language: an interpolated sentence has no key to look up.
+            guard let sub = RuleKind.kind(part.type), sub.nestable else { return String(format: L("第 %lld 个条件的类型不能用于组合条件"), index + 1) }
+            if !part.options.allSatisfy({ $0.lowercased() == "no-resolve" && sub.resolves }) { return String(format: L("第 %lld 个条件的选项无法识别"), index + 1) }
+            if let problem = sub.problem(with: part.value) { return String(format: L("第 %lld 个条件：%@"), index + 1, L(problem)) }
         }
         return nil
     }

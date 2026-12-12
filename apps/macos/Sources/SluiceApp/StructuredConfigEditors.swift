@@ -440,7 +440,7 @@ struct RuleConfigSheet: View {
                 if let item = items.first(where: { $0.id == id }) { choose(item) }
             })) {
                 ForEach(items) { item in
-                    Text(verbatim: L(item.title) + "  " + item.id).tag(item.id)
+                    Text(verbatim: item.localizedTitle + "  " + item.id).tag(item.id)
                 }
             }
             .pickerStyle(.radioGroup)
@@ -482,7 +482,7 @@ struct RuleConfigSheet: View {
                         // tiles, so its name heads the explanation instead.
                         if kinds(in: kind.category).count <= 1 {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(L(kind.title)).font(DS.heading).foregroundStyle(DS.ink)
+                                Text(verbatim: kind.localizedTitle).font(DS.heading).foregroundStyle(DS.ink)
                                 RuleTypeTag(type: kind.id)
                             }
                         }
@@ -517,7 +517,9 @@ struct RuleConfigSheet: View {
             if isNew && kind?.id != "FINAL" {
                 section("位置") {
                     GlassSegmented(options: [(false, L("最终规则之前"), nil), (true, L("规则开头"), nil)], selection: $atTop)
-                        .frame(width: 300)
+                        // At the column's start, under its title (VM 12-12: it sat centred).
+                        .frame(width: 300, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(atTop ? "位于规则开头，先于所有已有规则" : "位于已有规则之后、最终规则之前")
                         .font(DS.footnote).foregroundStyle(DS.ink3)
                 }
@@ -592,7 +594,7 @@ struct RuleConfigSheet: View {
                 HStack(spacing: 12) {
                     SheetPicker(selection: $condition.type, choices: RuleKind.Category.allCases.flatMap { category in
                         RuleKind.nestableKinds.filter { $0.category == category }
-                            .map { SheetChoice(value: $0.id, title: "\($0.title)  \($0.id)", section: category.title) }
+                            .map { SheetChoice(value: $0.id, title: "\($0.localizedTitle)  \($0.id)", section: category.title) }
                     }, placeholder: "条件类型").frame(width: 240)
                     QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? ""))
                         .textFieldStyle(.sheetCode)

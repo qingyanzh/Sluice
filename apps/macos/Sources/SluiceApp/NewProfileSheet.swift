@@ -107,6 +107,7 @@ struct NewProfileSheet: View {
                         CompactSegmented(options: SmartTemplate.allCases.map { ($0, L($0.title)) }, selection: $template)
                             .disabled(!copyRules)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 12)
                 }
             }

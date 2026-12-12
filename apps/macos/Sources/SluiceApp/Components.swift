@@ -454,7 +454,9 @@ extension View {
     @ViewBuilder
     func inlineLink(faint: Bool = false) -> some View {
         // The system's link button (accent words, hand pointer) or, faint, its borderless button.
-        if faint { buttonStyle(.borderless).foregroundStyle(DS.ink2).font(DS.footnote) } else { buttonStyle(.link).font(DS.footnote) }
+        // The link's theme blue set here: under the window's neutral tint the system link drew
+        // its words black or white (VM 12-12: 批量选择, 添加条件).
+        if faint { buttonStyle(.borderless).foregroundStyle(DS.ink2).font(DS.footnote) } else { buttonStyle(.link).foregroundStyle(DS.accent).font(DS.footnote) }
     }
 
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow

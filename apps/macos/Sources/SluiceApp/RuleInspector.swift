@@ -124,7 +124,7 @@ private struct RuleInspector: View {
     private func subtitle(_ kind: RuleKind?) -> String {
         let final = rule.value.isEmpty
         let set = RuleSetSources.kinds.contains(rule.type.uppercased())
-        return [final ? nil : set ? rule.type.uppercased() : kind.map { L($0.title) }, place.map { String(format: L("第 %@ 条"), DisplayFormat.count($0)) }]
+        return [final ? nil : set ? rule.type.uppercased() : kind.map(\.localizedTitle), place.map { String(format: L("第 %@ 条"), DisplayFormat.count($0)) }]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | 强调色 | `ActivityExitFlow.swift` | 3 | 活动页分流图里出口守护的线与“已核实”，以及选中应用或出口的边（6.4、7.4）。 |
 | 强调色 | `AppEvents.swift` | 2 | 通知的未读标记（6.4）。 |
-| 强调色 | `Components.swift` | 4 | 开关与选中项的“开”（6.4；自绘分段已删，用系统分段）；活动页工具栏系统代理、增强模式开启时的文字与圆点写明 `DS.accent`（工具栏里 `.tint` 取到的是系统强调色，12-12 用户指出）。 |
+| 强调色 | `Components.swift` | 5 | 文字链接 `inlineLink` 写明主题蓝（窗口根部的中性 tint 让系统链接变成黑或白字，12-12 虚拟机）；开关与选中项的“开”（6.4；自绘分段已删，用系统分段）；活动页工具栏系统代理、增强模式开启时的文字与圆点写明 `DS.accent`（工具栏里 `.tint` 取到的是系统强调色，12-12 用户指出）。 |
 | 强调色 | `AccountManagementComponents.swift` | 1 | `ShareBar` 的填充：比例条由 `ThemeBar` 自绘，系统线性进度条会丢掉主题色退回系统蓝（12-12）。 |
 | 强调色 | `DesignSystem.swift` | 1 | RowHighlight 的选中边（6.4）。 |
 | 强调色 | `DesktopCards.swift` | 1 | 图钉开关的“开”（6.4）。 |

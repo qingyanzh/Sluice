@@ -81,7 +81,7 @@ impl ScriptHost {
                     if let Some(exe) = worker::process_host().filter(|_| !host_failed) {
                         if process.is_none() {
                             match ProcessWorker::spawn(exe, uid, memory_mb) {
-                                Ok(worker) => { process = Some(worker); crate::capability::set("scripts", "sandboxed", "script worker process (dropped root, pure-computation sandbox)"); }
+                                Ok(worker) => { process = Some(worker); crate::capability::set("scripts", "sandboxed", "script worker process (dropped root, deny-all sandbox)"); }
                                 Err(e) => {
                                     log::warn!("script worker unavailable, scripts run in the kernel: {e:#}"); host_failed = true;
                                     crate::capability::set("scripts", "in-process", format!("script worker unavailable: {e:#}"));

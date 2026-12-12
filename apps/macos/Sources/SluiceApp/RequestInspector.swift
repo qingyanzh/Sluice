@@ -116,17 +116,17 @@ struct RuleReading: Equatable {
         case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET":
             // "<source>|<download via>": the set by its file name.
             let (source, _) = Self.splitOption(value)
-            title = L(RuleKind.kind(type)?.title ?? "规则集") + " " + Self.fileName(source)
+            title = (RuleKind.kind(type)?.localizedTitle ?? L("规则集")) + " " + Self.fileName(source)
             detail = joined(type == "RULE-SET" ? nil : type, place)
         case "GEOIP", "SRC-GEOIP", "GEOSITE", "IP-ASN":
             // The keyword names the database the value is looked up in: "GEOIP CN", "GEOSITE cn".
             title = "\(type) \(RuleCell.displayValue(type: type, value: value))"
-            detail = joined(RuleKind.kind(type).map { L($0.title) }, place)
+            detail = joined(RuleKind.kind(type).map(\.localizedTitle), place)
         case "AND", "OR", "NOT":
-            title = L(RuleKind.kind(type)?.title ?? type); detail = joined(type, place)
+            title = (RuleKind.kind(type)?.localizedTitle ?? type); detail = joined(type, place)
         default:
             title = value.isEmpty ? type : RuleCell.displayValue(type: type, value: value)
-            detail = joined(RuleKind.kind(type).map { L($0.title) } ?? type, place)
+            detail = joined(RuleKind.kind(type).map(\.localizedTitle) ?? type, place)
         }
     }
 

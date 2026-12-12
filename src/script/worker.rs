@@ -322,7 +322,7 @@ pub fn worker_main() -> ! {
     std::process::exit(0)
 }
 
-/// Gives up root (for the profile owner, or `nobody`) and enters the pure-computation sandbox.
+/// Gives up root (for the profile owner, or `nobody`) and enters a deny-all sandbox.
 /// First it closes every descriptor it inherited besides its pipes: the sandbox only governs
 /// what is opened later, and a descriptor the kernel left open (the utun, a listener, a
 /// connection) would otherwise stay usable by a script that escaped the engine.
@@ -343,10 +343,13 @@ fn confine() -> Result<()> {
         extern "C" {
             fn sandbox_init(profile: *const libc::c_char, flags: u64, errorbuf: *mut *mut libc::c_char) -> libc::c_int;
         }
-        // `kSBXProfilePureComputation`: no file system, network or IPC beyond the open pipes.
-        const SANDBOX_NAMED: u64 = 1;
+        // The pure-computation sandbox written out: nothing is allowed beyond the descriptors
+        // already open (the pipes and stderr). Not the built-in named profile: on macOS 27 the
+        // kernel kills any process that applies a named profile, inside `sandbox_init` itself
+        // (VM 12-12: every worker died with SIGKILL, namespace SANDBOX, and scripts fell back to
+        // running in the kernel), while the same rules given as profile text apply.
         let mut error: *mut libc::c_char = std::ptr::null_mut();
-        if sandbox_init(c"pure-computation".as_ptr(), SANDBOX_NAMED, &mut error) != 0 {
+        if sandbox_init(c"(version 1)(deny default)".as_ptr(), 0, &mut error) != 0 {
             let message = if error.is_null() { "unknown error".to_string() } else { std::ffi::CStr::from_ptr(error).to_string_lossy().into_owned() };
             bail!("cannot enter the sandbox: {message}");
         }

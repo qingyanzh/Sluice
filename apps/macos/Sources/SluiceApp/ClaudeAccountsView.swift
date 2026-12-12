@@ -27,7 +27,9 @@ struct ClaudeAccountsView: View {
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
     private var enabled: Bool { extensionManager.enabled }
-    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账号"
+    /// The default account's label as stored until people rename it (a value, not interface text).
+    static let storedDefaultLabel = "默认账号"
+    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = ClaudeAccountsView.storedDefaultLabel
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
     @AppStorage(ClaudeQuotaAdvisor.thresholdKey) private var quotaThreshold = ClaudeQuotaAdvisor.defaultThreshold
     @State private var current: Destination?
@@ -117,7 +119,7 @@ struct ClaudeAccountsView: View {
                 SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
                 SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
-                    defaultLabel = name.isEmpty ? "默认账号" : name; renamingDefault = false
+                    defaultLabel = name.isEmpty ? Self.storedDefaultLabel : name; renamingDefault = false
                 }
             }.fittedSheet(width: 440)
         }
@@ -265,8 +267,9 @@ struct ClaudeAccountsView: View {
         let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
-        let remark = profile?.label ?? defaultLabel
-        let detail = remark == "默认账号" || remark == "Default Account" || remark == email ? "" : remark
+        // The stored default label is the Chinese word; shown in the interface's language.
+        let remark = profile?.label ?? (defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel)
+        let detail = remark == Self.storedDefaultLabel || remark == L("默认账号") || remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? (entry?.usesAPIBilling == true ? nil : L("未获取套餐")),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
@@ -285,7 +288,7 @@ struct ClaudeAccountsView: View {
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }
-                                    else { self.label = defaultLabel; renamingDefault = true }
+                                    else { self.label = defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel; renamingDefault = true }
                                 },
                                 remove: { removing = destination },
                                 activate: { switching = destination })
@@ -311,7 +314,7 @@ struct ClaudeAccountsView: View {
             launchError = "请先打开 Claude，再保存当前账号"
             return
         }
-        if current == .standard && defaultLabel.isEmpty { defaultLabel = "默认账号" }
+        if current == .standard && defaultLabel.isEmpty { defaultLabel = Self.storedDefaultLabel }
         lastOpened = current.storageKey
         feedback = "已保存当前账号"
         opening = false
